@@ -345,3 +345,25 @@ def test_t4_32_records_spend_ceiling(items):
 def test_t4_26_c5_points_rca_contract_at_t4_10(items):
     bracket = _bracket(_criterion(items, "T4.26", "c5"))
     assert not _missing(bracket, ("VPA-09", "rca persona contract", "T4.10 c1's", "not T4.10a's")), bracket
+
+
+def test_t4_28_c5_names_the_dual_run_registration(items):
+    crit = _criterion(items, "T4.28", "c5")
+    found = re.findall(r"\[Amendment 2026-11-28, PLAN-code-reviewer-dual-run[^\]]*\]", crit)
+    assert len(found) == 1, found
+    phrases = ("docs/contracts/persona-dual-run.yaml", "sha256", "clean pushed head", "misses no Critical or High finding")
+    phrases += (
+        "REVISE and the Actions verdict is PROCEED",
+        "no longer verdict agreement",
+        "nits that never break",
+        "rec-5753",
+    )
+    phrases += (
+        "calibration runs never count",
+        "litellm_persona_selection",
+        "thinking or effort",
+        "rec-5072",
+        "first counted pair",
+    )
+    assert not _missing(found[0], phrases), _missing(found[0], phrases)
+    assert not MODEL_ID.search(found[0]), "no model id in the roadmap (Decision 173)"
