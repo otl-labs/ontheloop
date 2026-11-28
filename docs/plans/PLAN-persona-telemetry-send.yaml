@@ -51,18 +51,28 @@ scope:
       scripts.personas.resolve_pr (request, for API GETs only); scripts.personas.execute (registry_key);
       src.turn_capture.litellm_producer (PRODUCER, PARSER_VERSION, PRODUCER_VERSION); src.turn_capture.observations
       (OBSERVATION_COLUMNS); src.turn_capture.sessions (SESSION_COLUMNS, AGENT_COLUMNS). Never imported by persona
-      code. Over 500 SLOC it is built as a facade package scripts/personas/telemetry_send/ (github, artifact, document,
-      send submodules; Decision 128). main(argv) with --repo OWNER/NAME (the workflow passes github.repository; Decision 212), --cursor PATH and
+      code. One module; if it passes 500 SLOC it becomes a facade package scripts/personas/telemetry_send/ (github,
+      artifact, document, send submodules; Decision 128) whose __init__ keeps main and every name the tests import, so
+      the import path, the test file and every selector below stay as written. main(argv) with --repo OWNER/NAME (the workflow passes github.repository; Decision 212), --cursor PATH and
       --dry-run (lists, admits, downloads and validates, sends nothing, writes no cursor). The denominator is runs, not
       artifacts: GitHub drops an expired artifact from every listing (probed 2026-11-28, critique r2), so the loss alarm
       counts runs whose upload succeeded and whose artifact is gone. Outcome per run is one of handled, foreign,
-      unreadable, baselined, expired_unseen, no_upload, deferred, sent, empty, invalid, unsent. (1) List completed runs of
+      unreadable, baselined, expired_unseen, no_upload, deferred, sent, empty, no_rows, invalid, unsent. Runs are taken
+      newest first, so live artifacts are sent before older work. (1) List completed runs of
       persona-verdict.yml created in the last 72 h (GET /repos/{repo}/actions/workflows/persona-verdict.yml/runs?
       created=>=...&status=completed&per_page=100, paged, capped at 10 pages). A listing non-200 or a cap hit without a
-      short page is listing_incomplete: the run is red. (2) Cursor first: a JSON file {runs: {run id: {attempt, recorded_at}}}
-      pruned past 96 h; a listed run whose run_attempt is at most the recorded attempt is skipped as handled before any
-      other call (Decision 88); a higher attempt (a re-run) is admitted again. At most 200 GitHub GETs per sweep: runs
-      past the cap are deferred (counted, not recorded, never red) to the next tick. (3) Provenance
+      short page is listing_incomplete: the run is red. (2) Cursor first: a JSON file {baseline_at, runs: {run id: {attempt, recorded_at}}}
+      with runs pruned past 96 h. A missing or unreadable cursor prints cursor=missing and starts a new one with
+      baseline_at = this sweep's start; baseline_at is kept by every later sweep. A run created before baseline_at
+      and more than 24 h old (past retention) is baselined straight from the listing with no GET (counted, never red,
+      recorded); a younger one created before baseline_at is processed, and wherever it would be expired_unseen it is
+      baselined instead. When baselined > 0 the sweep prints a ::warning:: with the count. So the first sweep, a cache
+      eviction and any later sweep over runs the cap deferred never red on runs that expired before a sweep could see
+      them; a listed run whose run_attempt is at most the recorded attempt is skipped as handled before any
+      other call (Decision 88); a higher attempt (a re-run) is admitted again. The cap is 200 per-run GitHub GETs per sweep
+      (artifacts, jobs, zip and storage; the listing pages and the one repo GET are outside it), and the whole sweep
+      stops taking new runs at 11 minutes of wall clock; runs past either limit are deferred (counted, not recorded,
+      never red) to the next tick. (3) Provenance
       from the run record only: repository.id and head_repository.id equal the repository's id (GET /repos/{repo},
       once), head_branch main, path .github/workflows/persona-verdict.yml, event workflow_run. A proven mismatch is
       foreign (never sent, never red, recorded). A missing field, or a non-200 on any GET below, is unreadable (Decision
@@ -70,18 +80,17 @@ scope:
       GET /actions/runs/{id}/artifacts once and keep the unexpired artifacts named persona-verdict-results (job run) and
       persona-verdict-results-fallback (job run-fallback). With none, GET /actions/runs/{id}/jobs once: a run or
       run-fallback job whose step 'Upload verdict results' or 'Upload fallback verdict results' concluded success is
-      expired_unseen (Decision 250's loss alarm; red once, then recorded, so one lost run reds one sweep), else
-      no_upload (recorded). The two step names come from scripts/checks/ci_guards/_persona_verdict_keyed.py's UPLOAD_NAME
-      and UPLOAD_NAME_FALLBACK, held equal by a test. A missing or unreadable cursor prints cursor=missing and turns
-      expired_unseen into baselined (counted, never red, recorded), and with baselined > 0 prints a ::warning:: with
-      the count, so the first sweep and a cache eviction never red on runs that expired before the sweep
-      could see them. This alarm is never the enforcing check of telemetry_agents' arrival residual (rec-4951). (5)
+      expired_unseen (Decision 250's loss alarm, only for a run created at or after baseline_at; red once, then
+      recorded, so one lost run reds one sweep), else no_upload (recorded). The two step names come from scripts/checks/ci_guards/_persona_verdict_keyed.py's UPLOAD_NAME
+      and UPLOAD_NAME_FALLBACK, held equal by a test. This alarm is never the enforcing check of telemetry_agents' arrival residual (rec-4951). (5)
       Download each kept artifact: refuse (invalid) when its size_in_bytes exceeds 5 MiB; GET .../artifacts/{id}/zip
       with Authorization through an opener whose redirect handler follows nothing, read the 302 Location, then GET that
       URL with no Authorization header and read at most 5 MiB + 1 bytes into memory (over the cap is invalid). A
       non-200/302 answer or a transport error is unsent; a corrupt zip or duplicate member names is invalid. Read only
-      members named telemetry-<route>.json at the zip root, route a key registry_key resolves over main (a telemetry-*.json whose route does not resolve, one below the zip
-      root, or an artifact holding neither telemetry-<route>.json nor telemetry-<route>.status is invalid), each through a
+      members named telemetry-<route>.json at the zip root, route a key registry_key resolves over main (a telemetry-*.json whose route does not resolve, or one below the
+      zip root, is invalid; an artifact holding only a verdict member <route>.json, which keyed_run's early returns
+      leave (keyed_run.py:359-360, 466-484), is no_rows: counted, recorded, never red, decided from member names
+      alone; an artifact with no member at all is invalid), each through a
       bounded read of at most 5 MiB + 1 bytes (never ZipInfo.file_size; over is invalid); never extract to disk, never
       read any other member (the verdict file holds persona output); no rows member is empty. (6) Validate each
       document: keys exactly batches, diagnostics, parser_version, producer, producer_version
@@ -91,18 +100,18 @@ scope:
       run id, host_run_ref starting gha:<run id>/ with the job the artifact name binds, and agent_type equal to
       registry_key(route). A failed document is invalid
       and reds the run (main's own code wrote it). (7) Send: one transport.make_client per sweep (the env URL, SigV4 under
-      the ambient CI credentials, a CaptureState in a temporary directory as ci_pass builds it, Budget.start(600) inside
-      the job's 15 minutes) and one runner._describe per sweep (a mismatch stops the sweep red, every remaining run
+      the ambient CI credentials, state=CaptureState(a temporary directory), Budget.start(600) inside the job's 15
+      minutes; append_body labels every request component turn_capture, accepted as is) and one runner._describe per sweep (a mismatch stops the sweep red, every remaining run
       unsent); per document a runner._Sender (project_ref from ci_pass.project_ref_home) sends the batches in order,
       handling OK, register_tenant once, rechunk by halving and redeliver; a _Stop, including a 409 conflict (Decision
       207) or the deadline, is unsent with its reason token. A run is recorded in the cursor (with its run_attempt) when it is
-      foreign, no_upload, expired_unseen or baselined, or once every kept artifact is sent, empty or invalid (invalid
+      foreign, no_upload, expired_unseen or baselined, or once every kept artifact is sent, empty, no_rows or invalid (invalid
       stays red that sweep and is not re-read); unsent, unreadable and deferred runs are not, so the next tick retries
       them. transport.make_client raising CaptureUnavailable stops the sweep red with its reason token (every remaining
       run unsent); a GitHub GET transport error (URLError or timeout, which resolve_pr.request does not catch) is
       unreadable; main() wraps everything else in one catch-all that prints a fixed error_class token, never a
       traceback, and exits 1. (8) Print one line 'PERSONA_TELEMETRY_SEND runs=N handled=N foreign=N unreadable=N
-      baselined=N no_upload=N expired_unseen=N deferred=N sent=N rows=N empty=N invalid=N unsent=N listing=complete|incomplete
+      baselined=N no_upload=N expired_unseen=N deferred=N sent=N rows=N empty=N no_rows=N invalid=N unsent=N listing=complete|incomplete
       cursor=present|missing' plus one 'sent run=<id> attempt=<n> route=<route>' line per document; never a URL, host,
       response body or exception message (fixed reason tokens only, Decision 290 cl.2). Exit 1 when unreadable,
       invalid, unsent or expired_unseen is non-zero or the listing is incomplete, else 0. Writes the updated cursor
@@ -116,12 +125,16 @@ scope:
       test_foreign_artifacts_are_skipped_never_sent (wrong repository id, head repository, branch, path and event, one case
       each); test_document_validation_refuses_and_reds (extra key, wrong producer or version, unknown table, unknown column,
       wrong run id, wrong host_run_ref job, oversize listing size, oversize body, oversize member by bounded read,
-      duplicate member names, corrupt zip, non-telemetry member never read); test_cursor_skips_handled_and_reds_on_expired_unseen
+      duplicate member names, corrupt zip, unresolvable route, member below the root, empty artifact, non-telemetry
+      member never read; and a verdict-only artifact is no_rows, recorded, exit 0); test_cursor_skips_handled_and_reds_on_expired_unseen
       (the fake API drops expired artifacts from every listing, as GitHub does: a present cursor skips handled runs
       before any other call; a run whose upload step succeeded and whose artifact is gone reds once and a second sweep
       with the written cursor exits 0; a run with no successful upload step is no_upload; a two-sweep baseline case: a
       missing cursor baselines and exits 0, then the written cursor shows those runs handled, expired_unseen=0, exit 0;
-      a re-run with a higher run_attempt is admitted again; the GET cap defers; pruning at 96 h);
+      a cap-plus-baseline case: a missing cursor with more runs than the cap defers the oldest, then a second sweep over
+      the deferred, now expired runs created before baseline_at baselines them, expired_unseen=0, exit 0; a run created
+      after baseline_at that expires unsent still reds; newest-first order; the wall-clock limit defers; a re-run with a
+      higher run_attempt is admitted again; pruning at 96 h);
       test_upload_step_names_match_the_keyed_check (the sender's two step names equal _persona_verdict_keyed's
       UPLOAD_NAME and UPLOAD_NAME_FALLBACK); test_unreadable_provenance_and_listing_red_and_retry (403 and 5xx on the artifacts or
       jobs GET, a URLError on a GET, non-200 on the repo GET, a missing run field, a listing non-200, a page-cap hit,
@@ -138,7 +151,8 @@ scope:
       execute-api or telemetry host form, and none reads the writer URL parameter. Plus
       test_the_sender_sits_outside_the_covered_glob_and_holds_no_key: persona-telemetry-send.yml is outside the glob, has
       exactly the plan's permissions, no secrets but AWS_ACCOUNT_ID and AWS_ROLE_ID_ACCOUNT_PART, the github_ci_branch
-      role, no harden-runner step, the Decision 267 guard, an accepted cron shape and the add-mask step before the send.
+      role, no harden-runner step, the Decision 267 guard, an accepted cron shape and the add-mask step before the send;
+      and no run body of a covered job invokes scripts.personas.telemetry_send or any scripts.telemetry_capture module.
   - file: tests/persona_contracts/test_findings_read.py
     action: Modify
     purpose: >-
@@ -209,7 +223,7 @@ verification_plan:
   - step: 1
     phase: pre-deploy
     action: The new sender and host-guard nodes pass.
-    command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py tests/ci/test_persona_verdict_unpublished_hosts.py tests/persona_contracts/test_findings_read.py::test_sent_actions_runs_are_not_read_as_in_session -q
+    command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_rows_file_is_sent_without_publishing_writer_host tests/personas/test_telemetry_send.py::test_foreign_artifacts_are_skipped_never_sent tests/personas/test_telemetry_send.py::test_document_validation_refuses_and_reds tests/personas/test_telemetry_send.py::test_cursor_skips_handled_and_reds_on_expired_unseen tests/personas/test_telemetry_send.py::test_upload_step_names_match_the_keyed_check tests/personas/test_telemetry_send.py::test_unreadable_provenance_and_listing_red_and_retry tests/personas/test_telemetry_send.py::test_zip_redirect_carries_no_token_and_is_bounded tests/personas/test_telemetry_send.py::test_writer_answers_drive_the_exit_code tests/personas/test_telemetry_send.py::test_summary_line_prints_counts_only tests/ci/test_persona_verdict_unpublished_hosts.py::test_no_covered_job_lists_the_telemetry_writer_host tests/ci/test_persona_verdict_unpublished_hosts.py::test_the_sender_sits_outside_the_covered_glob_and_holds_no_key tests/persona_contracts/test_findings_read.py::test_sent_actions_runs_are_not_read_as_in_session -q
     expected: exit 0, no failures or errors
     fix_if: a node fails; fix the code, never the assertion
     hermetic: true
@@ -248,7 +262,7 @@ verification_plan:
     action: Read-only live probe that a retained results artifact holds a rows file of the validated shape (dry run, no send).
     command: D=$(mktemp -d) && GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.telemetry_send --repo otl-labs/ontheloop --cursor "$D/cursor.json" --dry-run
     expected: exit 0 and a PERSONA_TELEMETRY_SEND line with runs >= 1, unreadable=0, invalid=0 and unsent=0 (a results artifact of run 46093899188 held telemetry-code_reviewer.json at planning)
-    fix_if: invalid > 0 on main's own artifacts, fix the validator against the real document, never widen it past the producer's columns; unsent on the token-free storage GET, fix the download; if gh holds no token in the session, or the agent proxy refuses the storage redirect host, the step is BLOCKED (never read as a download bug), recorded so in the PR body, and VP 6 is the first live download (the token-forwarding and size-cap risks are pinned offline by test_zip_redirect_carries_no_token_and_is_bounded)
+    fix_if: invalid > 0 on main's own artifacts, read which rule refused it -- a verdict-only artifact must count no_rows (fix the member rule), a real rows document must pass (fix the validator against it, never widen it past the producer's columns); unsent on the token-free storage GET, fix the download; if gh holds no token in the session, or the agent proxy refuses the storage redirect host, the step is BLOCKED (never read as a download bug), recorded so in the PR body, and VP 6 is the first live download (the token-forwarding and size-cap risks are pinned offline by test_zip_redirect_carries_no_token_and_is_bounded)
     hermetic: false
     graduation: waive
     graduation_waiver_reason: a live, non-hermetic probe of retained artifacts that expire within a day
@@ -273,6 +287,15 @@ verification_plan:
     expected: both nodes pass and the print shows rec-5358 and rec-5551 with status closed
     fix_if: a rec still open; close it through ops_data_portal with the merge sha after its node passes on main
     hermetic: false
+  - step: 9
+    phase: pre-deploy
+    action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: run on the committed clean tree as a background task with a timeout of at least 30 minutes (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+    fix_if: fix the named check's finding in the changed files only; never loosen a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
 test_obligations:
   - source: scripts/personas/telemetry_send.py
     behavior: a valid rows file is sent as chunked append_telemetry bodies and neither the writer URL nor its host is ever printed
@@ -285,12 +308,12 @@ test_obligations:
     test_selector: tests/personas/test_telemetry_send.py::test_foreign_artifacts_are_skipped_never_sent
     red_green_expectation: red before (module absent), green after
   - source: scripts/personas/telemetry_send.py
-    behavior: a document outside the producer's shape or bound to another run is refused and reds the run
+    behavior: a document outside the producer's shape or bound to another run is refused and reds the run, while a verdict-only artifact is a recorded no_rows
     verification_step: 1
     test_selector: tests/personas/test_telemetry_send.py::test_document_validation_refuses_and_reds
     red_green_expectation: red before (module absent), green after
   - source: scripts/personas/telemetry_send.py
-    behavior: handled runs are skipped, a run whose upload succeeded but whose artifact expired unsent reds one sweep, and a missing cursor baselines and records instead of reding, so the next sweep stays green
+    behavior: handled runs are skipped, a run created after baseline_at whose artifact expired unsent reds one sweep, and runs before baseline_at, deferred or not, are baselined and recorded, so no later sweep false-reds
     verification_step: 1
     test_selector: tests/personas/test_telemetry_send.py::test_cursor_skips_handled_and_reds_on_expired_unseen
     red_green_expectation: red before (module absent), green after
@@ -446,6 +469,23 @@ gate_rounds:
       - {id: N7, severity: nit, origin: judgement, anchor: "scope[10].purpose", subject: "stop-if-short replaced by the next cited relief, named in the PR body", disposition: fixed}
       - {id: N8, severity: nit, origin: judgement, anchor: "scope[1]", subject: "facade package split stated as the over-500 default", disposition: fixed}
       - {id: N9, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "200 GET cap per sweep, the rest deferred to the next tick", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator  # operator card 2026-11-28 19:55Z; validate --pre also flagged vp-hermetic-rule-v (VP 1 now node selectors) and handoff-full-tier (VP 9 added)
+    findings:
+      - {id: B1, severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "GET cap deferral defeated the baseline; cursor keeps baseline_at, older runs baselined from the listing, newest first, cap scope stated, test added", disposition: fixed}
+      - {id: B2, severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "verdict-only artifacts from keyed_run early returns read invalid; now a recorded no_rows outcome, VP 5 fix_if corrected", disposition: fixed}
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "CaptureState wording; state=CaptureState(temporary directory)", disposition: fixed}
+      - {id: N2, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "append_body component turn_capture; accepted and stated", disposition: fixed}
+      - {id: N3, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "facade split keeps the import path, test file and selectors", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "no sweep deadline; 11-minute wall clock limit defers the rest", disposition: fixed}
+      - {id: N5, severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "guard test also refuses covered jobs invoking the sender or capture modules", disposition: fixed}
+      - {id: N6, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "carried; phase names why", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
