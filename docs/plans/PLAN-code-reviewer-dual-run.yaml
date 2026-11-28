@@ -46,7 +46,7 @@ scope:
       pr_closed_before_verdict, advisory_disabled, not_routed, no_in_session_lane] (no_in_session_lane: a PR whose
       branch matches none of docs/contracts/git-ops.yaml branching_topology.agent_branch_prefixes (CDR4-03), or whose
       changed paths are confined to docs/audit-prompts/, the pairing
-      rule as registered, CDR3-06; not_routed: the head's persona-verdict run concluded success with no code_reviewer
+      rule as registered, CDR3-06; not_routed: the head was the PR tip, its CI concluded uncancelled, and its CI-upstream persona-verdict run concluded success with no code_reviewer
       route while its PR was open, which is no failure; a PR merged before the run resolved it is
       pr_closed_before_verdict, CDR5-02);
       mark precedence per PR (CDR3-04, CDR5-01): pending while open; else uncounted with uncounted_reason calibrating
@@ -140,7 +140,16 @@ scope:
       resolves open PRs only (CDR5-02), a head when gates.code_reviewer.advisory_runs (git show of
       docs/contracts/project-configuration.yaml at the main commit current when the head's persona-verdict run was
       created, parsed by the same rule as scripts/personas/route.advisory_state) read other than enabled is
-      advisory_disabled, a head whose run concluded success with no code_reviewer route while its PR was still open is not_routed, and a PR whose
+      advisory_disabled; the head's CI-upstream run is the persona-verdict run created after that head's ci.yml run
+      completed (the trigger-upstream run shares its run-name and never routes code personas, route.py:322, so it is
+      never read as the head's verdict run, CDR6-01); on a code PR with advisory_runs enabled, any other head with no
+      code_reviewer verdict check is a loss toward no_verdict_share: cancelled_by_push when its ci.yml run was
+      cancelled or the head was no longer the PR tip when its ci.yml run or its CI-upstream run concluded (the fix
+      push supersedes it: route.py:324 and resolve_pr.py:132-143 then route nothing although the run concludes
+      success), pr_closed_before_verdict per the merge rule above, actions_failure when its run failed; not_routed
+      only for a head that was the tip, whose ci.yml run concluded uncancelled, and whose CI-upstream run still
+      routed no code_reviewer; runs and ci.yml runs come from the REST GET listings with their created_at,
+      updated_at and conclusion; and a PR whose
       branch matches none of git-ops.yaml agent_branch_prefixes, or whose changed paths are confined to
       docs/audit-prompts/, is no_in_session_lane;
       a failed Actions run is replaced by a later run_ref on the same head when one exists, else an actions_failure
@@ -311,6 +320,7 @@ verification_plan:
       tests/personas/test_dual_run.py::test_a_pr_whose_revise_head_lost_its_actions_verdict_is_not_counted
       tests/personas/test_dual_run.py::test_a_break_outranks_an_unjudged_revise_head
       tests/personas/test_dual_run.py::test_a_head_merged_before_its_verdict_run_resolved_is_pr_closed_before_verdict
+      tests/personas/test_dual_run.py::test_a_superseded_revise_head_with_only_successful_runs_reads_cancelled_by_push
       tests/personas/test_dual_run.py::test_pairs_need_a_clean_in_session_review_of_the_same_head
       tests/personas/test_dual_run.py::test_skips_are_typed_and_ceilings_invalidate_the_window
       tests/personas/test_dual_run.py::test_registration_counts_only_after_n_lock
@@ -388,7 +398,8 @@ verification_plan:
     action: >-
       Live pairing on this plan's own build PR (CDR1-03): before merge the build session runs the trial head review by
       hand on its clean pushed head, as the implement.md subsection says, and for this one PR waits for that head's
-      persona-verdict wake or fault comment before merging (a one-off VP wait, not the standing instruction; both
+      code_reviewer wake (the persona-verdict-wake:<head sha>:code_reviewer marker that wake.py builds) or a fault
+      comment from its CI-upstream run before merging (CDR6-03; a one-off VP wait, not the standing instruction; both
       comments are posted by the wake job after the run, so the end event follows the run's creation; if neither
       comes, the stalled build is visible to the coordinator, who nudges it, and it then merges and the step reads the
       typed skip, CDR5-03); after merge the read-back from the day of the PR's first pushed head through the merge day
@@ -398,7 +409,8 @@ verification_plan:
       --day-to <merge_day> --profile agent_platform | bin/venv-python -c "import json,sys; d=json.load(sys.stdin);
       e=[p for p in d['prs'] if p['change_id']=='<this_pr_number>'];
       print([(p['mark'], p['uncounted_reason'], [(h['head_sha'], h['outcome'], h['actions_run_ref'], h['in_session_run_ref']) for h in p['heads']]) for p in e]);
-      raise SystemExit(0 if len(e)==1 and e[0]['mark']=='uncounted' and any(h['in_session_run_ref'] and h['actions_run_ref'] for h in e[0]['heads']) else 1)"
+      g={'actions_failure','in_session_failure','pr_closed_before_verdict'};
+      raise SystemExit(0 if len(e)==1 and e[0]['mark']=='uncounted' and e[0]['heads'] and (any(h['in_session_run_ref'] and h['actions_run_ref'] for h in e[0]['heads']) or all(h['outcome'] in g for h in e[0]['heads'])) else 1)"
     expected: >-
       exit 0. A skip fails the step, with one exception: actions_failure, in_session_failure or
       pr_closed_before_verdict, reported with the failing run_ref or the missing wake as gap evidence, is a
@@ -455,6 +467,11 @@ test_obligations:
     behavior: a head with no code_reviewer check whose PR merged before its persona-verdict run concluded is pr_closed_before_verdict, not not_routed
     verification_step: 1
     test_selector: tests/personas/test_dual_run.py::test_a_head_merged_before_its_verdict_run_resolved_is_pr_closed_before_verdict
+    red_green_expectation: red before (package absent), green after
+  - source: scripts/personas/dual_run/pairing.py
+    behavior: a superseded head with only successful persona-verdict runs and no code_reviewer check reads cancelled_by_push and raises no_verdict_share; the trigger-upstream run is never the head's verdict run
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run.py::test_a_superseded_revise_head_with_only_successful_runs_reads_cancelled_by_push
     red_green_expectation: red before (package absent), green after
   - source: scripts/personas/dual_run/judge.py
     behavior: every paired head of a PR is judged and the PR breaks if any paired head breaks, even when its last head agrees
@@ -662,6 +679,16 @@ gate_rounds:
       - {id: CDR5-03, severity: blocking, origin: judgement, anchor: "verification_plan step 6; acceptance_criteria[6]", subject: "VP6's one-off wait had no end event after the run, and AC7 and VP6 disagreed on gaps and days", disposition: fixed}
       - {id: CDR5-04, severity: nit, origin: judgement, anchor: "scope[docs/contracts/persona-dual-run.yaml].purpose validity_min_in_session_revise", subject: "seeds alone could satisfy validity while every real REVISE head is unjudged", disposition: fixed}
       - {id: CDR5-05, severity: nit, origin: judgement, anchor: "scope[docs/contracts/persona-dual-run.yaml].purpose unjudged_revise", subject: "unjudged_revise_heads mixed losses with no-verdict states", disposition: fixed}
+  - gate: plan-critique
+    round: 6
+    verdict: REVISE
+    blocking: 1
+    nits: 2
+    category_consistency: []
+    findings:
+      - {id: CDR6-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/dual_run/pairing.py].purpose; scope[docs/contracts/persona-dual-run.yaml].purpose", subject: "push-caused verdict losses read as not_routed, outside every ceiling", disposition: fixed}
+      - {id: CDR6-02, severity: nit, origin: mechanical, anchor: "verification_plan step 6", subject: "VP6's exit code failed the accepted gap cases", disposition: fixed}
+      - {id: CDR6-03, severity: nit, origin: judgement, anchor: "verification_plan step 6", subject: "the one-off wait could end on the trigger-upstream run's comment", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
