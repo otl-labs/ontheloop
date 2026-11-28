@@ -1,16 +1,62 @@
-"""The registration contract docs/contracts/persona-dual-run.yaml, read from origin/main (never the working tree)."""
+"""The registration contract, read from origin/main (never the working tree), and the tool's read-only git access."""
 
 from __future__ import annotations
 
 import hashlib
 import re
+import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
-from scripts.personas.dual_run import gitio
+REF = "origin/main"
+Git = Callable[..., str | None]
+
+
+class GitError(RuntimeError):
+    """A typed git failure; the message is one fixed class word."""
+
+
+def make_git(root: Path) -> Git:
+    def git(*args: str) -> str | None:
+        done = subprocess.run(
+            ["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+        )
+        return done.stdout if done.returncode == 0 else None
+
+    return git
+
+
+def show(git: Git, rev: str, path: str) -> str | None:
+    return git("show", f"{rev}:{path}")
+
+
+def commits(git: Git, paths: list[str], ref: str = REF) -> list[tuple[str, int]]:
+    """(sha, committer epoch) of the commits on ref touching any path, oldest first."""
+    out = git("log", "--reverse", "--format=%H %ct", ref, "--", *paths)
+    if out is None:
+        raise GitError("git_log_failed")
+    rows = []
+    for line in out.splitlines():
+        sha, _, stamp = line.partition(" ")
+        if sha and stamp.isdigit():
+            rows.append((sha, int(stamp)))
+    return rows
+
+
+def tree_hash(git: Git, rev: str, path: str) -> str | None:
+    out = git("rev-parse", f"{rev}:{path}")
+    return out.strip() if out else None
+
+
+def ensure_full_history(git: Git) -> None:
+    if (git("rev-parse", "--is-shallow-repository") or "").strip() == "true":
+        raise GitError("shallow_clone")
+
 
 PATH = "docs/contracts/persona-dual-run.yaml"
 N_MIN = 20
@@ -121,19 +167,19 @@ def parse_row(text: str, persona: str) -> Row:
         raise RegistrationError("registration_invalid") from None
 
 
-def load_registration(git: gitio.Git, persona: str, *, text: str | None = None) -> Registration:
+def load_registration(git: Git, persona: str, *, text: str | None = None) -> Registration:
     """Read the registration from origin/main with its row history; a shallow clone is the typed error shallow_clone."""
     try:
-        gitio.ensure_full_history(git)
-    except gitio.GitError as exc:
+        ensure_full_history(git)
+    except GitError as exc:
         raise RegistrationError(str(exc)) from None
-    body = text if text is not None else gitio.show(git, gitio.REF, PATH)
+    body = text if text is not None else show(git, REF, PATH)
     if body is None:
         raise RegistrationError("registration_absent")
     row = parse_row(body, persona)
     versions: list[RowVersion] = []
-    for sha, epoch in gitio.commits(git, [PATH]):
-        old = gitio.show(git, sha, PATH)
+    for sha, epoch in commits(git, [PATH]):
+        old = show(git, sha, PATH)
         if old is None:
             continue
         try:

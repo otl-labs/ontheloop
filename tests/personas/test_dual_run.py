@@ -13,9 +13,10 @@ import pytest
 import yaml
 
 from scripts.personas import dual_run
-from scripts.personas.dual_run import count, gather, gitio, pairing, readback, records, registration, sources
+from scripts.personas.dual_run import __main__ as tool
+from scripts.personas.dual_run import count, pairing, records, registration
+from scripts.personas.dual_run.judge import Finding, HeadFacts, PrFacts, Review
 from scripts.personas.dual_run.judge import judge as judge_fn
-from scripts.personas.dual_run.model import Finding, HeadFacts, PrFacts, Review
 
 ROOT = Path(__file__).resolve().parents[2]
 PERSONA = "code_reviewer"
@@ -61,7 +62,7 @@ def agree_head(sha: str, at: float, ref: int = 1, model: str = "m") -> HeadFacts
 
 
 def window(prs: list[PrFacts], row: Any = COUNTING, resets: list[float] | None = None, until: float = 10_000.0) -> count.Reads:
-    outcomes = readback.pair_window(prs, ctx(row))
+    outcomes = tool.pair_window(prs, ctx(row))
     return count.count_window(outcomes, row, START if row.status == "counting" else None, resets or [], until)
 
 
@@ -172,10 +173,10 @@ def test_a_pr_with_a_head_before_day_from_is_read_whole() -> None:
         _commit("a3", "2026-11-28T09:00:00Z"),
     ]
     get = FakeGet({"a1": [run], "a3": [run]}, commits, tip="a3")
-    facts = gather.pr_facts(get, "o/r", 7, {}, {})
+    facts = tool.pr_facts(get, "o/r", 7, {}, {})
     assert [h.sha for h in facts.heads] == ["a1", "a3"]
-    assert facts.heads[0].actions_created_at == pytest.approx(gather.epoch("2026-11-26T10:00:00Z"))
-    assert gather.lookback_day(gather.epoch("2026-11-26T10:00:00Z") or 0) == "2026-11-24"
+    assert facts.heads[0].actions_created_at == pytest.approx(tool.epoch("2026-11-26T10:00:00Z"))
+    assert tool.lookback_day(tool.epoch("2026-11-26T10:00:00Z") or 0) == "2026-11-24"
 
 
 def _unjudged_pr(number: int, at: float) -> PrFacts:
@@ -290,28 +291,28 @@ class FakeGit:
 
 
 def test_watched_source_changes_on_main_reset_the_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sources, "selection_at", lambda git, rev, persona: "enabled/high")
+    monkeypatch.setattr(count, "selection_at", lambda git, rev, persona: "enabled/high")
     files: dict[tuple[str, str], str] = {}
     for sha, version, tree in (("c1", "2", "t1"), ("c2", "2", "t1"), ("c3", "3", "t1"), ("c4", "3", "t2")):
-        files[(sha, sources.PROJECTION)] = f"PROJECTION_VERSION = {version}\n"
-        files[(sha, sources.JUDGE_DIR + "/__tree__")] = tree
-        files[(sha, sources.IMPLEMENT)] = sources.HEADING + "\nbody\n## Step 8\n"
-    files[("c2", sources.IMPLEMENT)] = sources.HEADING + "\nbody changed\n## Step 8\n"
-    log = {"|".join(sources.WATCHED): [("c1", 10), ("c2", 20), ("c3", 30), ("c4", 40)]}
+        files[(sha, count.PROJECTION)] = f"PROJECTION_VERSION = {version}\n"
+        files[(sha, count.JUDGE_DIR + "/__tree__")] = tree
+        files[(sha, count.IMPLEMENT)] = count.HEADING + "\nbody\n## Step 8\n"
+    files[("c2", count.IMPLEMENT)] = count.HEADING + "\nbody changed\n## Step 8\n"
+    log = {"|".join(count.WATCHED): [("c1", 10), ("c2", 20), ("c3", 30), ("c4", 40)]}
     git = FakeGit(files, log)
-    assert sources.main_resets(git, PERSONA) == [20.0, 30.0, 40.0]
-    assert sources.subsection_sha(files[("c1", sources.IMPLEMENT)]) != sources.subsection_sha(files[("c2", sources.IMPLEMENT)])
+    assert count.main_resets(git, PERSONA) == [20.0, 30.0, 40.0]
+    assert count.subsection_sha(files[("c1", count.IMPLEMENT)]) != count.subsection_sha(files[("c2", count.IMPLEMENT)])
     monkeypatch.setattr(
-        sources.tier_selection,
+        count.tier_selection,
         "resolve",
-        lambda *a, **k: (_ for _ in ()).throw(sources.tier_selection.TierSelectionError("x")),
+        lambda *a, **k: (_ for _ in ()).throw(count.tier_selection.TierSelectionError("x")),
     )
     monkeypatch.undo()
-    assert sources.advisory_from_text("settings: []", PERSONA) == "enabled"
+    assert pairing.advisory_from_text("settings: []", PERSONA) == "enabled"
     row = {"id": "gates.code_reviewer.advisory_runs", "defaults": {"local": "disabled", "cloud": "disabled"}}
-    assert sources.advisory_from_text(yaml.safe_dump({"settings": [row]}), PERSONA) == "disabled"
+    assert pairing.advisory_from_text(yaml.safe_dump({"settings": [row]}), PERSONA) == "disabled"
     row["defaults"] = {"local": "enabled", "cloud": "disabled"}
-    assert sources.advisory_from_text(yaml.safe_dump({"settings": [row]}), PERSONA) == "bad"
+    assert pairing.advisory_from_text(yaml.safe_dump({"settings": [row]}), PERSONA) == "bad"
 
 
 def test_window_validity_needs_the_minimum_in_session_revise_pairs() -> None:
@@ -352,8 +353,8 @@ def test_read_back_lists_every_code_pr_and_prints_the_registration_digest(capsys
     reg = registration.load_registration(git, PERSONA, text=REG_TEXT)
     code = pr(1, [agree_head("h1", 200)])
     plan_only = pr(2, [agree_head("h2", 210)], changed_paths=("docs/plans/PLAN-x.yaml",))
-    outcomes = readback.pair_window([code, plan_only], ctx(BASE))
-    out = readback.read_back(
+    outcomes = tool.pair_window([code, plan_only], ctx(BASE))
+    out = tool.read_back(
         git, reg, outcomes, window={"day_from": "a", "day_to": "b"}, until=1000.0, main_resets=[], judge_tree="t"
     )
     assert out["registration_sha256"] == hashlib.sha256(REG_TEXT.encode()).hexdigest()
@@ -399,9 +400,9 @@ def test_tool_imports_no_writer_and_writes_nothing() -> None:
 
 def test_implement_command_dispatches_the_trial_head_review() -> None:
     text = (ROOT / ".claude/commands/implement.md").read_text(encoding="utf-8")
-    section = sources.subsection_sha(text)
-    assert section is not None and sources.HEADING in text
-    body = text.split(sources.HEADING, 1)[1].split("\n## ", 1)[0]
+    section = count.subsection_sha(text)
+    assert section is not None and count.HEADING in text
+    body = text.split(count.HEADING, 1)[1].split("\n## ", 1)[0]
     assert "calibrating" in body and "counting" in body and "clean pushed head" in body and "unbriefed" in body
     assert "does not wait for the advisory run" in body and "never acted on" in body
     assert "git fetch origin main" in body and "ignored" in body
@@ -448,19 +449,19 @@ def test_modified_or_deleted_records_invalidate_the_window() -> None:
                 return f"@100\n{path}\n"
             return super().__call__(*args)
 
-    git = Git({(gitio.REF, path): body}, {})
+    git = Git({(registration.REF, path): body}, {})
     got = records.load_records(git, PERSONA, until=1000.0)
     assert got.tampered == ["tamper1"] and got.names == {name}
     assert records.load_records(git, PERSONA, until=400.0).tampered == []
     assert records.load_records(git, PERSONA, until=1000.0, epoch_time=600.0).tampered == []
     assert records.load_records(git, PERSONA, until=1000.0, epoch_time=600.0).names == set()
-    git.files[(gitio.REF, path)] = yaml.safe_dump({**_record(), "check_sketch": "x" * 201})
+    git.files[(registration.REF, path)] = yaml.safe_dump({**_record(), "check_sketch": "x" * 201})
     assert records.load_records(git, PERSONA, until=1000.0).invalid == [name]
     reg = registration.load_registration(
         FakeGit({("r", registration.PATH): REG_TEXT}, {registration.PATH: [("r", 1)]}), PERSONA, text=REG_TEXT
     )
-    git.files[(gitio.REF, path)] = body
-    out = readback.read_back(git, reg, [], window={}, until=1000.0, main_resets=[], judge_tree=None)
+    git.files[(registration.REF, path)] = body
+    out = tool.read_back(git, reg, [], window={}, until=1000.0, main_resets=[], judge_tree=None)
     assert out["validity"]["valid"] is False and out["validity"]["records_tampered"] == ["tamper1"]
     broken = registration.Registration(PERSONA, COUNTING, "0" * 64, ())
     disagree = count.PrOutcome(
@@ -471,7 +472,7 @@ def test_modified_or_deleted_records_invalidate_the_window() -> None:
             pr(1, [head("h1", 200, [rev("i", "REVISE", (fnd(),))], [rev("litellm:gha:1/1/r", "PROCEED")])]), ctx()
         ),
     )
-    assert readback._disagreements([disagree])[0]["kind"] == "break"
+    assert tool._disagreements([disagree])[0]["kind"] == "break"
     assert broken.counting_starts is None
 
 
