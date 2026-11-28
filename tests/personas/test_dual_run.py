@@ -493,3 +493,20 @@ def test_a_late_ending_pr_from_an_older_segment_keeps_the_later_streak() -> None
     newer = [pr(n, [agree_head(f"n{n}", 400.0 + n, n)]) for n in (2, 3)]
     got = window([older, *newer], resets=[300.0])
     assert got.streak == 2
+
+
+def test_run_assembles_the_read_back_from_stubbed_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.persona_contracts import findings_read
+    from scripts.telemetry_capture import read_route
+
+    git = FakeGit({(registration.REF, registration.PATH): REG_TEXT}, {registration.PATH: [("r1", 50)]})
+    git.files[("r1", registration.PATH)] = REG_TEXT
+    monkeypatch.setattr(tool, "make_git", lambda root: git)
+    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([], {}))
+    monkeypatch.setattr(findings_read, "verdict_app_id", lambda root: 1)
+    monkeypatch.setattr(findings_read, "read_actions", lambda *a: ([], []))
+    monkeypatch.setattr(findings_read, "read_in_session", lambda *a: [])
+    monkeypatch.setattr(read_route, "make_routed_reader", lambda profile: type("R", (), {"named": None})())
+    monkeypatch.setattr(read_route, "content_reader", lambda profile: None)
+    out = tool.run(PERSONA, "2026-11-28", "2026-11-28", None)
+    assert out["status"] == "calibrating" and out["prs"] == [] and out["streak"] == 0
