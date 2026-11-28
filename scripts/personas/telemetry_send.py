@@ -1,0 +1,471 @@
+"""Keyless sweep that sends verdict persona Actions telemetry rows to the telemetry writer (rec-5551, Decision 250 cl.4).
+
+Lists main's persona-verdict.yml runs, admits each from GitHub's own run record, downloads its results artifact without
+forwarding the token, validates the rows document and sends it through the capture transport and runner. A cursor of handled
+runs makes a sweep idempotent. Prints counts and fixed tokens only: never a URL, host, response body or exception message
+(Decision 290 cl.2). Exit 1 when a run was unreadable, invalid, unsent or lost, or the listing was incomplete.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from scripts.personas.execute import registry_key
+from scripts.personas.resolve_pr import request
+from scripts.telemetry_capture.ci_pass import project_ref_home
+from scripts.telemetry_capture.runner import _describe, _Sender, _Stop
+from scripts.telemetry_capture.state import CaptureState
+from scripts.telemetry_capture.transport import Budget, CaptureUnavailable, make_client
+from src.turn_capture.litellm_producer import PARSER_VERSION, PRODUCER, PRODUCER_VERSION
+from src.turn_capture.observations import OBSERVATION_COLUMNS
+from src.turn_capture.sessions import AGENT_COLUMNS, SESSION_COLUMNS
+
+WORKFLOW = "persona-verdict.yml"
+WORKFLOW_PATH = ".github/workflows/persona-verdict.yml"
+UPLOAD_NAME = "Upload verdict results"
+UPLOAD_NAME_FALLBACK = "Upload fallback verdict results"
+ARTIFACTS = {
+    "persona-verdict-results": ("run", UPLOAD_NAME),
+    "persona-verdict-results-fallback": ("run-fallback", UPLOAD_NAME_FALLBACK),
+}
+LISTING_HOURS = 72
+PAGE_SIZE = 100
+PAGE_CAP = 10
+GET_CAP = 200
+BODY_CAP = 5 * 1024 * 1024
+BUDGET_S = 600.0
+STOP_TAKING_S = 120.0
+BASELINE_AGE = timedelta(hours=24)
+PRUNE_AGE = timedelta(hours=96)
+TABLES = (
+    ("telemetry_observations", frozenset(OBSERVATION_COLUMNS)),
+    ("telemetry_agents", frozenset(AGENT_COLUMNS)),
+    ("telemetry_sessions", frozenset(SESSION_COLUMNS)),
+)
+DOC_KEYS = frozenset({"batches", "diagnostics", "parser_version", "producer", "producer_version"})
+ROUTE = re.compile(r"telemetry-([A-Za-z0-9_-]+)\.json")
+STATUS = re.compile(r"telemetry-[A-Za-z0-9_-]+\.status")
+COUNTERS = (
+    "handled foreign unreadable baselined no_upload expired_unseen deferred sent rows empty no_rows invalid producer_failed "
+    "unsent"
+).split()
+
+
+class _Unreadable(Exception):
+    pass
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def _stamp(value: datetime) -> str:
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(UTC)
+    except ValueError:
+        return None
+
+
+def _fetch_redirect(url: str, token: str) -> tuple[int, str | None]:
+    """One authorised GET that follows nothing: (status, Location)."""
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "User-Agent": "persona-telemetry-send"})  # noqa: S310
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=60) as resp:  # noqa: S310
+            return resp.status, None
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers.get("Location")
+
+
+def _fetch_body(url: str, cap: int) -> tuple[int, bytes]:
+    """A GET with no Authorization header, reading at most cap + 1 bytes."""
+    req = urllib.request.Request(url, headers={"User-Agent": "persona-telemetry-send"})  # noqa: S310
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
+            return resp.status, resp.read(cap + 1)
+    except urllib.error.HTTPError as exc:
+        return exc.code, b""
+
+
+def load_cursor(path: Path, now: datetime) -> tuple[dict[str, Any], bool]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if _parse(data["baseline_at"]) is None or not isinstance(data["runs"], dict):
+            raise ValueError
+        return data, True
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"baseline_at": _stamp(now), "runs": {}}, False
+
+
+def save_cursor(path: Path, cursor: dict[str, Any], now: datetime) -> None:
+    keep = {}
+    for rid, entry in cursor["runs"].items():
+        when = _parse(entry.get("recorded_at")) if isinstance(entry, dict) else None
+        if when is not None and now - when <= PRUNE_AGE:
+            keep[rid] = entry
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(f"{path}.tmp")
+    tmp.write_text(json.dumps({"baseline_at": cursor["baseline_at"], "runs": keep}, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+@dataclass
+class Sweep:
+    repo: str
+    token: str
+    root: Path
+    cursor: dict[str, Any]
+    now: datetime
+    dry_run: bool
+    budget: Budget
+    counts: Counter[str] = field(default_factory=Counter)
+    gets: int = 0
+    valid: int = 0
+    lines: list[str] = field(default_factory=list)
+    repo_id: int | None = None
+    stop_reason: str | None = None
+    client: Any = None
+    protocol: Any = None
+    state: CaptureState | None = None
+    project_ref: str | None = None
+    sent_diag: Counter[str] = field(default_factory=Counter)
+
+    def get(self, path: str, *, counted: bool = True) -> Any:
+        if counted:
+            self.gets += 1
+        try:
+            status, raw = request("GET", path, self.token)
+            if status != 200:
+                raise _Unreadable
+            return json.loads(raw)
+        except (OSError, TimeoutError, ValueError):
+            raise _Unreadable from None
+
+    def list_runs(self) -> tuple[list[dict[str, Any]], bool]:
+        since = _stamp(self.now - timedelta(hours=LISTING_HOURS))
+        runs: list[dict[str, Any]] = []
+        for page in range(1, PAGE_CAP + 1):
+            query = urllib.parse.urlencode(
+                {"created": f">={since}", "status": "completed", "per_page": PAGE_SIZE, "page": page}, safe=">="
+            )
+            try:
+                batch = self.get(f"/repos/{self.repo}/actions/workflows/{WORKFLOW}/runs?{query}", counted=False)[
+                    "workflow_runs"
+                ]
+            except (_Unreadable, KeyError, TypeError):
+                return runs, False
+            runs += [r for r in batch if isinstance(r, dict)]
+            if len(batch) < PAGE_SIZE:
+                return runs, True
+        return runs, False
+
+    def record(self, rid: str, attempt: int) -> None:
+        self.cursor["runs"][rid] = {"attempt": attempt, "recorded_at": _stamp(self.now)}
+
+    def handled(self, rid: str, attempt: int) -> bool:
+        entry = self.cursor["runs"].get(rid)
+        return isinstance(entry, dict) and isinstance(entry.get("attempt"), int) and attempt <= entry["attempt"]
+
+    def admit(self, run: dict[str, Any]) -> str | None:
+        """None when the run is main's own persona-verdict run, else foreign. Raises _Unreadable on a missing field."""
+        try:
+            fields = (
+                run["repository"]["id"],
+                run["head_repository"]["id"],
+                run["head_branch"],
+                run["path"],
+                run["event"],
+            )
+        except (KeyError, TypeError):
+            raise _Unreadable from None
+        if None in fields:
+            raise _Unreadable
+        ok = fields == (self.repo_id, self.repo_id, "main", WORKFLOW_PATH, "workflow_run")
+        return None if ok else "foreign"
+
+    def one(self, run: dict[str, Any], baseline_at: datetime) -> None:
+        try:
+            rid, attempt = str(int(run["id"])), int(run["run_attempt"])
+            created = _parse(run["created_at"])
+        except (KeyError, TypeError, ValueError):
+            self.counts["unreadable"] += 1
+            return
+        if created is None:
+            self.counts["unreadable"] += 1
+            return
+        if self.handled(rid, attempt):
+            self.counts["handled"] += 1
+            return
+        old = created < baseline_at
+        if old and self.now - created > BASELINE_AGE:
+            self.counts["baselined"] += 1
+            self.record(rid, attempt)
+            return
+        if self.gets >= GET_CAP or self.budget.remaining() < STOP_TAKING_S:
+            self.counts["deferred"] += 1
+            return
+        try:
+            if self.admit(run) == "foreign":
+                self.counts["foreign"] += 1
+                self.record(rid, attempt)
+                return
+            outcome = self.artifacts(rid, attempt, run, old)
+        except _Unreadable:
+            self.counts["unreadable"] += 1
+            return
+        if outcome:
+            self.record(rid, attempt)
+
+    def artifacts(self, rid: str, attempt: int, run: dict[str, Any], old: bool) -> bool:
+        """True when the run is finished with (recorded)."""
+        listing = self.get(f"/repos/{self.repo}/actions/runs/{rid}/artifacts?per_page=100")
+        kept = [
+            a
+            for a in listing.get("artifacts", [])
+            if isinstance(a, dict) and a.get("name") in ARTIFACTS and a.get("expired") is not True
+        ]
+        if not kept:
+            return self.lost(rid, old)
+        done = True
+        for artifact in kept:
+            done &= self.artifact(rid, attempt, artifact)
+        return done
+
+    def lost(self, rid: str, old: bool) -> bool:
+        jobs = self.get(f"/repos/{self.repo}/actions/runs/{rid}/jobs?per_page=100").get("jobs", [])
+        wanted = dict(ARTIFACTS.values())
+        uploaded = any(
+            isinstance(j, dict)
+            and j.get("name") in wanted
+            and any(
+                isinstance(s, dict) and s.get("name") == wanted[j["name"]] and s.get("conclusion") == "success"
+                for s in j.get("steps", [])
+            )
+            for j in jobs
+        )
+        if not uploaded:
+            self.counts["no_upload"] += 1
+        elif old:
+            self.counts["baselined"] += 1
+        else:
+            self.counts["expired_unseen"] += 1
+        return True
+
+    def artifact(self, rid: str, attempt: int, artifact: dict[str, Any]) -> bool:
+        job = ARTIFACTS[artifact["name"]][0]
+        size = artifact.get("size_in_bytes")
+        if not isinstance(size, int) or size > BODY_CAP:
+            self.counts["invalid"] += 1
+            return True
+        data = self.download(artifact.get("id"), rid)
+        if data is None:
+            self.counts["unsent"] += 1
+            return False
+        try:
+            archive = zipfile.ZipFile(io.BytesIO(data))
+            names = archive.namelist()
+        except (zipfile.BadZipFile, ValueError):
+            self.counts["invalid"] += 1
+            return True
+        try:
+            return self.members(archive, names, rid, attempt, job)
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError):
+            self.counts["invalid"] += 1
+            return True
+
+    def download(self, artifact_id: Any, rid: str) -> bytes | None:
+        self.gets += 1
+        try:
+            status, location = _fetch_redirect(
+                f"https://api.github.com/repos/{self.repo}/actions/artifacts/{int(artifact_id)}/zip", self.token
+            )
+            if status != 302 or not location or not location.startswith("https://"):
+                return None
+            status, body = _fetch_body(location, BODY_CAP)
+        except (OSError, TimeoutError, ValueError, TypeError):
+            return None
+        return body if status == 200 and len(body) <= BODY_CAP else (b"" if status == 200 else None)
+
+    def members(self, archive: zipfile.ZipFile, names: list[str], rid: str, attempt: int, job: str) -> bool:
+        if len(set(names)) != len(names) or any("/" in n and Path(n).name.startswith("telemetry-") for n in names):
+            self.counts["invalid"] += 1
+            return True
+        if any(STATUS.fullmatch(n) for n in names):
+            self.counts["producer_failed"] += 1
+            return True
+        routes = [(n, m.group(1)) for n in names if (m := ROUTE.fullmatch(n))]
+        if not routes:
+            self.counts["no_rows" if any(n.endswith(".json") and "/" not in n for n in names) else "invalid"] += 1
+            return True
+        done = True
+        for name, route in routes:
+            done &= self.document(archive, name, route, rid, attempt, job)
+        return done
+
+    def document(self, archive: zipfile.ZipFile, name: str, route: str, rid: str, attempt: int, job: str) -> bool:
+        agent = registry_key(self.root, route)
+        with archive.open(name) as handle:
+            raw = handle.read(BODY_CAP + 1)
+        try:
+            doc = json.loads(raw) if len(raw) <= BODY_CAP and agent else None
+        except ValueError:
+            doc = None
+        items = _validate(doc, rid, job, agent) if doc is not None else None
+        if items is None:
+            self.counts["invalid"] += 1
+            return True
+        self.valid += 1
+        if not items:
+            self.counts["empty"] += 1
+            return True
+        if self.dry_run:
+            return True
+        if not self.send(items):
+            self.counts["unsent"] += 1
+            return False
+        self.counts["sent"] += 1
+        self.counts["rows"] += len(items)
+        self.lines.append(f"sent run={rid} attempt={attempt} route={route}")
+        return True
+
+    def send(self, items: list[tuple[str, dict[str, Any]]]) -> bool:
+        if self.stop_reason is not None:
+            return False
+        try:
+            if self.client is None:
+                self.project_ref = project_ref_home(self.root)
+                if self.project_ref is None:
+                    raise CaptureUnavailable("no_project_ref")
+                self.state = CaptureState(Path(tempfile.mkdtemp(prefix="persona-telemetry-send-")))
+                self.client = make_client(os.environ, self.state, self.budget)
+                self.protocol, _ = _describe(self.client)
+            _Sender(self.client, self.protocol, self.project_ref or "", time.sleep, self.sent_diag).send(
+                items, "grain_conflict"
+            )
+        except CaptureUnavailable as exc:
+            self.stop_reason = exc.reason
+            return False
+        except _Stop as stop:
+            if stop.reason == "describe_mismatch":
+                self.client, self.stop_reason = None, stop.reason
+            return False
+        return True
+
+
+def _validate(doc: Any, rid: str, job: str, agent: str | None) -> list[tuple[str, dict[str, Any]]] | None:
+    if not isinstance(doc, dict) or set(doc) != DOC_KEYS or not isinstance(doc["batches"], list):
+        return None
+    if (doc["producer"], doc["parser_version"], doc["producer_version"]) != (PRODUCER, PARSER_VERSION, PRODUCER_VERSION):
+        return None
+    order = [name for name, _ in TABLES]
+    columns = dict(TABLES)
+    position = -1
+    items: list[tuple[str, dict[str, Any]]] = []
+    for batch in doc["batches"]:
+        table = batch.get("table") if isinstance(batch, dict) else None
+        rows = batch.get("rows") if isinstance(batch, dict) else None
+        if table not in columns or order.index(table) <= position or not isinstance(rows, list):
+            return None
+        position = order.index(table)
+        for row in rows:
+            if not isinstance(row, dict) or not set(row) <= columns[table]:
+                return None
+            if table == "telemetry_agents" and not _agent_bound(row, rid, job, agent):
+                return None
+            items.append((table, row))
+    return items
+
+
+def _agent_bound(row: dict[str, Any], rid: str, job: str, agent: str | None) -> bool:
+    ref = str(row.get("host_run_ref") or "")
+    parts = ref.split("/")
+    return (
+        str(row.get("workflow_run_id")) == rid
+        and ref.startswith(f"gha:{rid}/")
+        and len(parts) > 2
+        and parts[2] == job
+        and row.get("agent_type") == agent
+    )
+
+
+def summary(sweep: Sweep, runs: int, listing_ok: bool, cursor_present: bool) -> str:
+    c = sweep.counts
+    head = f"PERSONA_TELEMETRY_SEND runs={runs} " + " ".join(f"{name}={c[name]}" for name in COUNTERS)
+    valid = f" valid={sweep.valid}" if sweep.dry_run else ""
+    listing = "complete" if listing_ok else "incomplete"
+    return f"{head}{valid} listing={listing} cursor={'present' if cursor_present else 'missing'}"
+
+
+def run_sweep(args: argparse.Namespace) -> int:
+    now = _utcnow()
+    token = os.environ.get("GH_TOKEN", "")
+    if not token:
+        print("PERSONA_TELEMETRY_SEND error=no_token")
+        return 1
+    cursor_path = Path(args.cursor)
+    cursor, present = load_cursor(cursor_path, now)
+    baseline_at = _parse(cursor["baseline_at"]) or now
+    sweep = Sweep(args.repo, token, Path.cwd(), cursor, now, args.dry_run, Budget.start(BUDGET_S))
+    runs, listing_ok = sweep.list_runs()
+    try:
+        sweep.repo_id = int(sweep.get(f"/repos/{args.repo}", counted=False)["id"])
+    except (_Unreadable, KeyError, TypeError, ValueError):
+        sweep.counts["unreadable"] += 1
+        runs = []
+    try:
+        for run in sorted(runs, key=lambda r: str(r.get("created_at")), reverse=True):
+            sweep.one(run, baseline_at)
+    finally:
+        if not args.dry_run:
+            save_cursor(cursor_path, cursor, now)
+    if sweep.counts["baselined"]:
+        print(f"::warning::{sweep.counts['baselined']} runs baselined (not sent)")
+    if sweep.stop_reason:
+        print(f"PERSONA_TELEMETRY_SEND stopped={sweep.stop_reason}")
+    for line in sweep.lines:
+        print(line)
+    print(summary(sweep, len(runs), listing_ok, present))
+    c = sweep.counts
+    bad = c["unreadable"] + c["invalid"] + c["producer_failed"] + c["unsent"] + c["expired_unseen"]
+    return 1 if bad or not listing_ok else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="telemetry_send")
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--cursor", required=True)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        return run_sweep(args)
+    except Exception as exc:  # noqa: BLE001 -- a fixed class token, never a traceback or message
+        print(f"PERSONA_TELEMETRY_SEND error={type(exc).__name__}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
