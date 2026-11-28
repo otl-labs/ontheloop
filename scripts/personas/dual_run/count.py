@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from scripts.personas.dual_run.model import HeadResult
-from scripts.personas.dual_run.registration import Row
+from scripts.llm import tier_selection
+from scripts.personas.dual_run import registration
+from scripts.personas.dual_run.judge import HeadResult
+from scripts.personas.dual_run.pairing import CONFIG, yaml_dict
+from scripts.personas.dual_run.registration import Row, commits, show, tree_hash
 
 UNPAIRED = ("no_pair", "in_session_failure")
 NO_VERDICT = ("actions_failure", "cancelled_by_push", "pr_closed_before_verdict")
@@ -156,3 +161,60 @@ def count_window(
         variance=variance,
         boundaries=boundaries,
     )
+
+
+PROJECTION = "scripts/persona_contracts/findings.py"
+IMAGE = "config/persona_image.yaml"
+IMPLEMENT = ".claude/commands/implement.md"
+JUDGE_DIR = "scripts/personas/dual_run"
+INFERENCE = "docs/contracts/inference-provider.yaml"
+WATCHED = [CONFIG, INFERENCE, IMAGE, PROJECTION, IMPLEMENT, JUDGE_DIR, registration.PATH]
+HEADING = "### Dual-run head review (T4.28 c5 trial)"
+_VERSION = re.compile(r"^PROJECTION_VERSION\s*=\s*(\d+)", re.M)
+
+
+def subsection_sha(text: str | None) -> str | None:
+    """sha256 of the trial subsection: its heading line up to the next markdown heading."""
+    if not text or HEADING not in text:
+        return None
+    body = text.split(HEADING, 1)[1]
+    end = re.search(r"^#", body, re.M)
+    section = HEADING + (body[: end.start()] if end else body)
+    return hashlib.sha256(section.encode("utf-8")).hexdigest()
+
+
+def selection_at(git: registration.Git, rev: str, persona: str) -> str:
+    """thinking/effort the code_reviewer primary resolves to at a commit; a raise is the typed value selection_error."""
+    try:
+        chosen = tier_selection.resolve(
+            persona,
+            "primary",
+            inference_provider=yaml_dict(show(git, rev, INFERENCE)),
+            project_configuration=yaml_dict(show(git, rev, CONFIG)),
+        )
+    except (tier_selection.TierSelectionError, KeyError, TypeError, ValueError, AttributeError):
+        return "selection_error"
+    return f"{chosen.thinking}/{chosen.effort}"
+
+
+def fingerprint(git: registration.Git, rev: str, persona: str) -> dict[str, Any]:
+    projection = _VERSION.search(show(git, rev, PROJECTION) or "")
+    return {
+        "selection": selection_at(git, rev, persona),
+        "image_digest": yaml_dict(show(git, rev, IMAGE)).get("digest"),
+        "projection_version": projection.group(1) if projection else None,
+        "trial_subsection": subsection_sha(show(git, rev, IMPLEMENT)),
+        "judge_tree": tree_hash(git, rev, JUDGE_DIR),
+    }
+
+
+def main_resets(git: registration.Git, persona: str) -> list[float]:
+    """Epochs of main commits after which a watched source's fingerprint differs from the previous commit's."""
+    out: list[float] = []
+    prev: dict[str, Any] | None = None
+    for sha, epoch in commits(git, WATCHED):
+        now = fingerprint(git, sha, persona)
+        if prev is not None and now != prev:
+            out.append(float(epoch))
+        prev = now
+    return out

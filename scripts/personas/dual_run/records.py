@@ -10,7 +10,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
-from scripts.personas.dual_run import gitio
+from scripts.personas.dual_run import registration
 
 ROOT_DIR = "audits/dual-run"
 KINDS = Literal["break", "divergent_high", "actions_only_high", "under_graded", "unstable"]
@@ -68,16 +68,16 @@ def _directory(persona: str) -> str:
     return f"{ROOT_DIR}/{persona}/"
 
 
-def load_records(git: gitio.Git, persona: str, *, until: float, epoch_time: float | None = None) -> Records:
+def load_records(git: registration.Git, persona: str, *, until: float, epoch_time: float | None = None) -> Records:
     """Records on main; a commit that modified or deleted one before *until* (after the epoch commit) is listed as tampered."""
     out = Records()
     directory = _directory(persona)
-    touched = git("log", "--diff-filter=MDR", "--format=%H %ct", gitio.REF, "--", directory)
+    touched = git("log", "--diff-filter=MDR", "--format=%H %ct", registration.REF, "--", directory)
     for line in (touched or "").splitlines():
         sha, _, stamp = line.partition(" ")
         if stamp.isdigit() and float(stamp) <= until and (epoch_time is None or float(stamp) > epoch_time):
             out.tampered.append(sha)
-    added = git("log", "--reverse", "--diff-filter=A", "--name-only", "--format=@%ct", gitio.REF, "--", directory) or ""
+    added = git("log", "--reverse", "--diff-filter=A", "--name-only", "--format=@%ct", registration.REF, "--", directory) or ""
     when = 0.0
     for line in added.splitlines():
         if line.startswith("@"):
@@ -85,7 +85,7 @@ def load_records(git: gitio.Git, persona: str, *, until: float, epoch_time: floa
             continue
         if not line.endswith(".yaml") or (epoch_time is not None and when <= epoch_time):
             continue
-        text = gitio.show(git, gitio.REF, line)
+        text = registration.show(git, registration.REF, line)
         if text is None:
             continue
         try:

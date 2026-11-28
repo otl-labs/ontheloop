@@ -7,9 +7,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from scripts.personas.dual_run.judge import judge
-from scripts.personas.dual_run.model import Finding, HeadFacts, HeadResult, PrFacts, Review
-from scripts.personas.dual_run.registration import Row
+import yaml
+
+from scripts.personas.dual_run.judge import Finding, HeadFacts, HeadResult, PrFacts, Review, judge
+from scripts.personas.dual_run.registration import REF, Git, Row, show
 
 AUDIT_PREFIX = "docs/audit-prompts/"
 _REF = re.compile(r"litellm:gha:(\d+)/(\d+)")
@@ -147,3 +148,58 @@ def pair_pr(pr: PrFacts, ctx: Context) -> list[HeadResult]:
             for h in pr.heads
         ]
     return [pair_head(pr, h, ctx) for h in sorted(pr.heads, key=lambda h: h.committed_at)]
+
+
+CONFIG = "docs/contracts/project-configuration.yaml"
+GIT_OPS = "docs/contracts/git-ops.yaml"
+
+
+def yaml_dict(text: str | None) -> dict[str, Any]:
+    try:
+        doc = yaml.safe_load(text) if text else None
+    except yaml.YAMLError:
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def advisory_from_text(text: str | None, persona: str) -> str:
+    """enabled, disabled or bad: gates.<persona>.advisory_runs, read by the rule scripts.personas.route.advisory_state uses."""
+    settings = yaml_dict(text).get("settings")
+    if not isinstance(settings, list):
+        return "bad"
+    rows = [r for r in settings if isinstance(r, dict) and r.get("id") == f"gates.{persona}.advisory_runs"]
+    if not rows:
+        return "enabled"
+    if len(rows) > 1:
+        return "bad"
+    defaults = rows[0].get("defaults")
+    local = defaults.get("local") if isinstance(defaults, dict) else None
+    cloud = defaults.get("cloud") if isinstance(defaults, dict) else None
+    if local != cloud or type(local) is not str or local not in ("enabled", "disabled"):
+        return "bad"
+    return local
+
+
+def advisory_reader(git: Git, persona: str):  # type: ignore[no-untyped-def]
+    """advisory_at(epoch): the state at the main commit current when a run was created (cached per commit)."""
+    cache: dict[str, str] = {}
+
+    def at(epoch: float) -> str:
+        sha = (git("log", "-1", "--format=%H", f"--until={int(epoch)}", REF, "--", CONFIG) or "").strip()
+        if not sha:
+            return "enabled"
+        if sha not in cache:
+            cache[sha] = advisory_from_text(show(git, sha, CONFIG), persona)
+        return cache[sha]
+
+    return at
+
+
+def branch_prefixes(git: Git) -> tuple[str, ...]:
+    doc = yaml_dict(show(git, REF, GIT_OPS))
+    value = (
+        (doc.get("branching_topology") or {}).get("agent_branch_prefixes")
+        if isinstance(doc.get("branching_topology"), dict)
+        else None
+    )
+    return tuple(p for p in value if isinstance(p, str)) if isinstance(value, list) else ()
