@@ -89,6 +89,8 @@ def mark_pr(pr: PrOutcome, status: str, boundaries: list[float]) -> None:
         pr.uncounted_reason = "straddle"
     elif any(h.detail.get("in_session_revise") and not _paired(h) and h.skip_reason for h in pr.heads):
         pr.uncounted_reason = "unjudged_revise"
+    elif paired and any(h.skip_reason == "no_pair" and h.actions_run_ref for h in pr.heads):
+        pr.uncounted_reason = "unreviewed_head"
     elif not paired:
         pr.mark = "skipped"
         pr.skip_reason = next((h.skip_reason for h in pr.heads), None)

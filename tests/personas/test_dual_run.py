@@ -510,3 +510,21 @@ def test_run_assembles_the_read_back_from_stubbed_sources(monkeypatch: pytest.Mo
     monkeypatch.setattr(read_route, "content_reader", lambda profile: None)
     out = tool.run(PERSONA, "2026-11-28", "2026-11-28", None)
     assert out["status"] == "calibrating" and out["prs"] == [] and out["streak"] == 0
+
+
+def test_a_pr_with_an_unreviewed_verdict_head_is_not_counted() -> None:
+    unreviewed = head("h1", 200, [], [rev("litellm:gha:1/1/r", "PROCEED")], is_tip=False)
+    got = window([pr(1, [unreviewed, agree_head("h2", 300, 2)])])
+    assert (got.prs[0].mark, got.prs[0].uncounted_reason) == ("uncounted", "unreviewed_head")
+    alone = window([pr(2, [head("h3", 400, [], [rev("litellm:gha:3/1/r", "PROCEED")])])])
+    assert alone.prs[0].mark == "skipped"
+
+
+def test_earliest_run_reads_a_pr_back_to_its_first_head() -> None:
+    early = {"created_at": "2026-11-20T10:00:00Z", "updated_at": "2026-11-20T10:05:00Z", "conclusion": "success", "event": "x"}
+    late = {**early, "created_at": "2026-11-28T10:00:00Z"}
+    get = FakeGet(
+        {"a1": [early], "a3": [late]}, [_commit("a1", "2026-11-20T09:00:00Z"), _commit("a3", "2026-11-28T09:00:00Z")], tip="a3"
+    )
+    assert tool.earliest_run(get, "o/r", 7) == pytest.approx(tool.epoch("2026-11-20T10:00:00Z"))
+    assert tool.earliest_run(FakeGet({}, [_commit("a1", "2026-11-20T09:00:00Z")], tip="a1"), "o/r", 7) is None

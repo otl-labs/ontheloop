@@ -276,13 +276,25 @@ def _github_get(path: str) -> tuple[int, bytes]:
     return resolve_pr.request("GET", path, os.environ.get("GH_TOKEN"))
 
 
+def earliest_run(get: Get, repo: str, number: int) -> float | None:
+    """Creation epoch of the earliest persona-verdict run on any commit of the PR (so earlier heads are read whole)."""
+    created = [
+        r["created_at"]
+        for c in _list(get, f"/repos/{repo}/pulls/{number}/commits")
+        for r in _runs(get, repo, WORKFLOW, str(c.get("sha")))
+        if r["created_at"] is not None
+    ]
+    return min(created) if created else None
+
+
 def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Path = ROOT) -> dict[str, object]:
     findings_read._days(day_from, day_to)
     git = make_git(root)
     reg = registration.load_registration(git, persona)
     repo = os.environ.get("GITHUB_REPOSITORY", findings_read.DEFAULT_REPO)
     numbers, first = window_pr_numbers(_github_get, repo, day_from, day_to)
-    earliest = min(first.values(), default=None)
+    firsts = [first[n] for n in numbers] + [t for t in (earliest_run(_github_get, repo, n) for n in numbers) if t is not None]
+    earliest = min(firsts, default=None)
     pr_day = day_of(earliest) if earliest is not None else day_from
     from scripts.telemetry_capture import read_route
 
