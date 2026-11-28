@@ -306,7 +306,7 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
         outcomes,
         window={"day_from": day_from, "day_to": day_to},
         until=until,
-        main_resets=pairing.main_resets(git, persona),
+        main_resets=count.main_resets(git, persona),
         judge_tree=tree_hash(git, REF, count.JUDGE_DIR),
     )
 
