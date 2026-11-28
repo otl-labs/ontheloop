@@ -250,3 +250,28 @@ def test_a_head_with_one_completed_run_is_not_a_cancelled_gap() -> None:
     runs = [_run(HEAD, "cancelled"), _run(HEAD, "success")]
     rows, gaps = findings_read.read_actions(Github({}, runs), "o/r", APP, "a", "b")
     assert rows == [] and gaps == []
+
+
+def test_sent_actions_runs_are_not_read_as_in_session() -> None:
+    key = sorted(findings_read._registry_keys().values())[0]
+    agent = {
+        "event_kind": "close",
+        "agent_type": key,
+        "observation_id": None,
+        "agent_run_id": None,
+        "tenant_id": "t",
+        "project_id": "p",
+        "session_id": "litellm:gha:9/1/run/1",
+        "entity_ref": "litellm:gha:9/1/run/1/run",
+        "host_run_ref": "gha:9/1/run/1",
+        "workflow_run_id": "9",
+    }
+    entries = [{"table_name": "telemetry_agents", "row_json": json.dumps(agent), "total_rows": 1, "roots_in_tree": 1}]
+
+    class Named:
+        def __call__(self, verb: str, **params: Any) -> list[dict[str, Any]]:
+            if verb == "telemetry_root_sessions":
+                return [{"session_id": "litellm:gha:9/1/run/1"}]
+            return entries if params["offset"] == 0 else []
+
+    assert findings_read.read_in_session(Named(), object(), "2026-11-25", "2026-11-25") == []
