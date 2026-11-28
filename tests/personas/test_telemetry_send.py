@@ -521,3 +521,21 @@ def test_summary_line_prints_counts_only(api, writer, tmp_path, capsys):
     summary = next(x for x in out.splitlines() if x.startswith("PERSONA_TELEMETRY_SEND"))
     assert all("=" in token for token in summary.split()[1:])
     assert " sent=0" in summary and "http" not in out + err
+
+
+def test_cursor_is_saved_when_the_sweep_raises(api, writer, tmp_path, capsys, monkeypatch):
+    api.add_run(851, hours_ago=1)
+    api.add_run(852, hours_ago=2)
+    api.jobs[851] = _uploaded("run", ts.UPLOAD_NAME, "skipped")
+    api.jobs[852] = _uploaded("run", ts.UPLOAD_NAME, "skipped")
+    real = ts.Sweep.artifacts
+
+    def boom(self, rid, attempt, run, old):
+        if rid == "852":
+            raise ValueError("secret")
+        return real(self, rid, attempt, run, old)
+
+    monkeypatch.setattr(ts.Sweep, "artifacts", boom)
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 1 and "error=ValueError" in out and "secret" not in out
+    assert "851" in json.loads((tmp_path / "cursor.json").read_text())["runs"]

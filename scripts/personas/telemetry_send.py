@@ -434,10 +434,14 @@ def run_sweep(args: argparse.Namespace) -> int:
     try:
         sweep.repo_id = int(sweep.get(f"/repos/{args.repo}", counted=False)["id"])
     except (_Unreadable, KeyError, TypeError, ValueError):
-        sweep.counts["unreadable"] += len(runs)
+        sweep.counts["unreadable"] += 1
         runs = []
-    for run in sorted(runs, key=lambda r: str(r.get("created_at")), reverse=True):
-        sweep.one(run, baseline_at)
+    try:
+        for run in sorted(runs, key=lambda r: str(r.get("created_at")), reverse=True):
+            sweep.one(run, baseline_at)
+    finally:
+        if not args.dry_run:
+            save_cursor(cursor_path, cursor, now)
     if sweep.counts["baselined"]:
         print(f"::warning::{sweep.counts['baselined']} runs baselined (not sent)")
     if sweep.stop_reason:
@@ -445,8 +449,6 @@ def run_sweep(args: argparse.Namespace) -> int:
     for line in sweep.lines:
         print(line)
     print(summary(sweep, len(runs), listing_ok, present))
-    if not args.dry_run:
-        save_cursor(cursor_path, cursor, now)
     c = sweep.counts
     bad = c["unreadable"] + c["invalid"] + c["producer_failed"] + c["unsent"] + c["expired_unseen"]
     return 1 if bad or not listing_ok else 0
