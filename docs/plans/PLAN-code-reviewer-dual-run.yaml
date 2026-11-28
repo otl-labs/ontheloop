@@ -44,11 +44,14 @@ scope:
       (divergent_high); a head is a PR commit that has a persona-verdict workflow run, or the PR's last tip, never a
       non-tip commit (CDR3-02); skip_reasons [no_pair, actions_failure, in_session_failure, unstable, cancelled_by_push,
       pr_closed_before_verdict, advisory_disabled, not_routed, no_in_session_lane] (no_in_session_lane: a PR whose
-      branch is not a claude/ session branch, or whose changed paths are confined to docs/audit-prompts/, the pairing
+      branch matches none of docs/contracts/git-ops.yaml branching_topology.agent_branch_prefixes (CDR4-03), or whose
+      changed paths are confined to docs/audit-prompts/, the pairing
       rule as registered, CDR3-06; not_routed: the head's persona-verdict run concluded success with no code_reviewer
       route, which is no failure);
       mark precedence per PR (CDR3-04): pending while open; else uncounted (uncounted_reason calibrating,
-      before_counting_starts, straddle or window_edge); else break if any paired head breaks; else skipped (the
+      before_counting_starts, straddle, or unjudged_revise: any head whose clean, parsed in-session review is REVISE
+      has no Actions verdict, so a lost verdict can slow the count but never hide a break, CDR4-01; operator re-scope
+      2026-11-28); else break if any paired head breaks; else skipped (the
       first head's skip_reason) when no head paired; else counted, its skipped heads listed per head;
       retry: a failed Actions run is replaced by a later run_ref on the same head when one already exists, else it is
       an actions_failure skip (nobody is asked to re-run; CDR2-07); ceilings {unpaired_share: 0.30, no_verdict_share:
@@ -101,15 +104,15 @@ scope:
       the window's PRs from the persona-verdict runs that read_actions finds over D..D, then reads each such PR whole
       (CDR3-02): the Actions lane from the creation day of its earliest head's run and the in-session lane from two
       days before that, each through day_to, so earlier heads and sessions that began on an earlier UTC day still
-      pair (CDR2-04); a PR whose read would exceed findings_read's 7-day window reads uncounted with uncounted_reason
-      window_edge; the window's PRs and their changed paths through the GitHub REST API
+      pair (CDR2-04); read_in_session reads one day per call and read_actions takes any created range, so no read
+      limit uncounts a PR (CDR4-05); the window's PRs and their changed paths through the GitHub REST API
       (GH_TOKEN, as findings_read does); the registration and records from origin/main (git show). Prints one JSON
       object with the keys registration_sha256, judge_tree_sha, persona, status, n, window, prs, resets, streak,
-      validity, ceilings, actions_only_revise_share, variance, divergent_high and undisposed (disagreements with no
+      validity, ceilings, unjudged_revise_heads (CDR4-01), actions_only_revise_share, variance, divergent_high and undisposed (disagreements with no
       record). prs lists every code PR (scripts/ci/push_scope.py confined_to_plans false) as
       {change_id (the PR number as a string), mark (counted, uncounted, pending, skipped or break), skip_reason (from
       skip_reasons, null unless skipped), uncounted_reason (calibrating, before_counting_starts, straddle or
-      window_edge, null unless uncounted), heads: [{head_sha, actions_run_ref, in_session_run_ref, outcome}]} (CDR2-03). Exit 0 on
+      unjudged_revise, null unless uncounted), heads: [{head_sha, actions_run_ref, in_session_run_ref, outcome}]} (CDR2-03). Exit 0 on
       success, 1 on a typed error line naming a class word only, never a body, token or value.
   - file: scripts/personas/dual_run/registration.py
     action: Create
@@ -132,8 +135,8 @@ scope:
       docs/contracts/project-configuration.yaml at the main commit current when the head's persona-verdict run was
       created, parsed by the same rule as scripts/personas/route.advisory_state) read other than enabled is
       advisory_disabled, a head whose run concluded success with no code_reviewer route is not_routed, and a PR whose
-      branch is not a claude/ session branch, or whose changed paths are confined to docs/audit-prompts/, is
-      no_in_session_lane;
+      branch matches none of git-ops.yaml agent_branch_prefixes, or whose changed paths are confined to
+      docs/audit-prompts/, is no_in_session_lane;
       a failed Actions run is replaced by a later run_ref on the same head when one exists, else an actions_failure
       skip; an
       in-session row whose parse_status is not parsed is an in_session_failure skip.
@@ -151,7 +154,8 @@ scope:
       Pure count over judged PRs, not pairs (CDR2-01): a PR's outcome is break if any of its paired heads breaks,
       else agree (divergent_high heads included), and each merged or closed PR adds one, in merge or close time
       order; an open PR is pending and adds nothing; a PR with a paired head before counting_starts or before the
-      last reset reads uncounted (straddle). The streak is the run of consecutive agreeing PRs since the last break
+      last reset reads uncounted (straddle), and a PR with an in-session REVISE head that has no Actions verdict reads
+      uncounted (unjudged_revise, CDR4-01). The streak is the run of consecutive agreeing PRs since the last break
       or reset; resets come from row-field changes between consecutive pairs and from watched-source changes on main
       (git log plus git show of each reset source at each commit; the selection read through
       tier_selection.resolve with role primary, where a raise is the typed value selection_error and is itself a
@@ -211,17 +215,11 @@ scope:
       pushed head (git status clean, HEAD equal to the pushed head); do not read the persona-verdict/code_reviewer
       check run or its wake comment before it returns; its Critical or High findings are fixed as Step 5's are (a new
       commit, the full tier again, a push, and a fresh head review of the new head); Medium and Low become recs as in
-      Step 5. Before any further push or merge of that PR, read that head's persona-verdict runs once (mcp__github__actions_list
-      on persona-verdict.yml, matched by the run-name's head sha, and that run's jobs) (CDR3-01): if no run is in
-      progress, go ahead; if one is in progress and its persona run job has started, wait for that head's wake or
-      fault comment, the same comment-wake reliance as the CI-green comment (docs/contracts/git-ops.yaml
-      wake_signals), because the wake job's silent skips are all decided before a persona run job starts
-      (scripts/personas/wake.py:145-175) and only cancellation, which this hold prevents, skips the wake job
-      (persona-verdict.yml if !cancelled()); if it is in progress but no persona run job has started, read once more
-      at the session's next wake of any kind and go ahead after that second read whatever it shows. A head lost
-      this way reads as cancelled_by_push or pr_closed_before_verdict and counts toward no_verdict_share. Skip the
-      read when gates.code_reviewer.advisory_runs on origin/main reads other than "enabled". No sleep, poll loop or
-      timer is used; only then may the check's status be read, and its findings are never acted on while the row is not closed.
+      Step 5. The session does not wait for the advisory run: it pushes and merges as Step 7 already says (operator
+      re-scope 2026-11-28 after critique round 4; CDR3-01, CDR4-02, CDR4-04). A head whose Actions verdict is lost to
+      a later push or the merge reads as a typed skip, and a PR whose in-session REVISE head lost it reads uncounted
+      (unjudged_revise), so the count stays safe; rec-5753's calibration measures the loss rate. The
+      persona-verdict/code_reviewer check's findings are never acted on while the row is not closed.
       Guards (CDR1-16): run git fetch origin main first; an unparseable file or an unknown status means no head review,
       and the session files a rec; a wake comment that arrives before the head review returns is ignored and never
       put in the subagent's prompt.
@@ -268,7 +266,9 @@ scope:
       Adds test_dual_run_grader_paths_are_boundary_paths, which derives its path set by an ast walk of the
       repo-local imports (module- and function-level) of every scripts/personas/dual_run/ module and of
       scripts/persona_contracts/findings_read.py and findings.py, plus the registration and records paths, and asserts
-      each is covered by boundary_patterns, so a new grader import fails it (CDR2-05).
+      each is covered by boundary_patterns, so a new grader import fails it (CDR2-05); it also fails on any
+      importlib.import_module or __import__ call in scripts/personas/dual_run/, which the ast walk could not follow
+      (CDR4-06).
 bundled_recommendations: [rec-5710, rec-5072, rec-5743]
 followon_recs: []
 infrastructure_dependencies:
@@ -287,6 +287,7 @@ acceptance_criteria:
   - A PR whose first paired head breaks and whose last paired head agrees reads as a break.
   - "This plan's own build PR is the first live pair: the build session runs the trial head review by hand on its clean pushed head before merge, and after merge the read-back over the merge day reads that PR as uncounted with at least one paired head; only an actions_failure or in_session_failure skip with its failing run_ref is an accepted gap, and no_pair fails."
   - A PR with three agreeing paired heads adds one to the streak, and an open PR is pending.
+  - A PR whose in-session REVISE head has no Actions verdict reads uncounted (unjudged_revise), never counted.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -299,7 +300,8 @@ verification_plan:
       tests/personas/test_dual_run.py::test_both_revise_on_different_highs_is_divergent_high_not_a_break
       tests/personas/test_dual_run.py::test_a_pr_whose_first_paired_head_breaks_reads_as_a_break
       tests/personas/test_dual_run.py::test_a_pr_with_three_agreeing_heads_adds_one_to_the_streak
-      tests/personas/test_dual_run.py::test_a_pr_with_a_head_before_day_from_is_read_whole_or_uncounted
+      tests/personas/test_dual_run.py::test_a_pr_with_a_head_before_day_from_is_read_whole
+      tests/personas/test_dual_run.py::test_a_pr_whose_revise_head_lost_its_actions_verdict_is_not_counted
       tests/personas/test_dual_run.py::test_pairs_need_a_clean_in_session_review_of_the_same_head
       tests/personas/test_dual_run.py::test_skips_are_typed_and_ceilings_invalidate_the_window
       tests/personas/test_dual_run.py::test_registration_counts_only_after_n_lock
@@ -376,8 +378,9 @@ verification_plan:
     phase: post-deploy
     action: >-
       Live pairing on this plan's own build PR (CDR1-03): before merge the build session runs the trial head review by
-      hand on its clean pushed head, as the implement.md subsection says, and waits for that head's persona-verdict
-      run to conclude; after merge the read-back over the merge day reads this PR as uncounted with at least one
+      hand on its clean pushed head, as the implement.md subsection says, and for this one PR waits for that head's
+      persona-verdict wake or fault comment before merging (a one-off VP wait, not the standing instruction; if none
+      arrives by the time the PR is otherwise ready, it merges and the step reads the typed skip); after merge the read-back over the merge day reads this PR as uncounted with at least one
       paired head (CDR2-04).
     command: >-
       bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from <day of the PR's first pushed head>
@@ -386,8 +389,9 @@ verification_plan:
       print([(p['mark'], p['skip_reason'], p['uncounted_reason']) for p in e]);
       raise SystemExit(0 if len(e)==1 and e[0]['mark']=='uncounted' and any(h['in_session_run_ref'] and h['actions_run_ref'] for h in e[0]['heads']) else 1)"
     expected: >-
-      exit 0. A skip fails the step, with one exception: actions_failure or in_session_failure, reported with the
-      failing run_ref as gap evidence, is a pass-with-gap the report names; no_pair or any other skip is a FAIL
+      exit 0. A skip fails the step, with one exception: actions_failure, in_session_failure or
+      pr_closed_before_verdict, reported with the failing run_ref or the missing wake as gap evidence, is a
+      pass-with-gap the report names; no_pair or any other skip is a FAIL
     fix_if: >-
       exit 1 with no_pair or the PR absent; fix the pairing key, the subject_sha match, the day window or the code-PR
       classifier forward on a new branch
@@ -422,9 +426,14 @@ test_obligations:
     test_selector: tests/personas/test_dual_run.py::test_a_pr_with_three_agreeing_heads_adds_one_to_the_streak
     red_green_expectation: red before (package absent), green after
   - source: scripts/personas/dual_run/__main__.py
-    behavior: a window PR is read back to its earliest head on both lanes, or reads uncounted window_edge past the 7-day read limit; non-tip commits with no run are not heads
+    behavior: a window PR is read back to its earliest head on both lanes; non-tip commits with no run are not heads
     verification_step: 1
-    test_selector: tests/personas/test_dual_run.py::test_a_pr_with_a_head_before_day_from_is_read_whole_or_uncounted
+    test_selector: tests/personas/test_dual_run.py::test_a_pr_with_a_head_before_day_from_is_read_whole
+    red_green_expectation: red before (package absent), green after
+  - source: scripts/personas/dual_run/count.py
+    behavior: a PR whose in-session REVISE head has no Actions verdict reads uncounted unjudged_revise and is printed in unjudged_revise_heads
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run.py::test_a_pr_whose_revise_head_lost_its_actions_verdict_is_not_counted
     red_green_expectation: red before (package absent), green after
   - source: scripts/personas/dual_run/judge.py
     behavior: every paired head of a PR is judged and the PR breaks if any paired head breaks, even when its last head agrees
@@ -463,10 +472,9 @@ test_obligations:
     red_green_expectation: red before (served_model null), green after
   - source: .claude/commands/implement.md
     behavior: >-
-      the trial head review is dispatched on the clean pushed head while the row is calibrating or counting; before a
-      further push or merge the session reads the head's persona-verdict run once, waits for the wake or fault
-      comment only when a persona run job has started, goes ahead after a second read otherwise, never sleeps or
-      polls, and skips the read when advisory_runs is not enabled
+      the trial head review is dispatched on the clean pushed head while the row is calibrating or counting, the
+      subsection names no wait on the advisory run, and the check's findings are never acted on while the row is
+      not closed
     verification_step: 1
     test_selector: tests/personas/test_dual_run.py::test_implement_command_dispatches_the_trial_head_review
     red_green_expectation: red before (subsection absent), green after
@@ -534,6 +542,7 @@ context:
   - "Build note (CDR2-14): verify that the --pre test selection maps audits/dual-run/** to tests/personas/test_dual_run.py; if it does not, rec-5751 and rec-5753 (the record-writing plans) name that node in their own VPs."
   - "No new warehouse table: dispositions are git records (operator fork 5); the data-modeling walk applies to tables only."
   - "Critique r3 escalated (a third blocking finding on the implement.md row); the Decision 287 convergence consult ruled CDR3-01 holds and chose one more round (brief and ruling: /mnt/project-files/code-reviewer-dual-run/convergence-consult/). Any later escalation goes to the operator."
+  - "Critique r4 escalated to the operator (a fourth blocking finding on the implement.md row); operator card 2026-11-28 19:55 UTC chose re-scope, 'Drop the wait, guard the count': the trial subsection names no wait on the advisory run, and a PR whose in-session REVISE head lost its Actions verdict reads uncounted (unjudged_revise); rec-5753's calibration measures the loss rate and designs any hold from that data (/mnt/project-files/code-reviewer-dual-run/ESCALATION-r4.md)."
   - "Owning planner: thread 'Plan code reviewer dual-run rec-5710' (this session); plan defects route here."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f4e5cfd117227523c15cb475339ef935bed5516ac89e8ad2ef7e8a08eca7bfd4"}
@@ -602,6 +611,22 @@ gate_rounds:
       - {id: CDR3-06, severity: nit, origin: judgement, anchor: "scope[pairing.py].purpose", subject: "the no_in_session_lane rule and its registered meaning disagreed", disposition: fixed}
       - {id: CDR3-07, severity: nit, origin: mechanical, anchor: "scope[docs/contracts/persona-dual-run.yaml].purpose ceilings", subject: "the CI-upstream qualifier cannot be read from the run listing", disposition: fixed}
       - {id: CDR3-08, severity: nit, origin: mechanical, anchor: "verification_plan step 6", subject: "VP6's window could miss the PR and printed no mark before exit", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    escalated: true
+    escalation_choice: re-scope
+    escalation_decider: operator
+    category_consistency: []
+    findings:
+      - {id: CDR4-01, severity: blocking, origin: judgement, anchor: "scope[docs/contracts/persona-dual-run.yaml].purpose; scope[count.py].purpose", subject: "a PR whose REVISE head lost its Actions verdict still counted on its later PROCEED head", disposition: fixed}
+      - {id: CDR4-02, severity: blocking, origin: judgement, anchor: "scope[.claude/commands/implement.md].purpose", subject: "the hold's one read precedes the code_reviewer run's creation, so it goes ahead too early", disposition: fixed}
+      - {id: CDR4-03, severity: nit, origin: judgement, anchor: "scope[docs/contracts/persona-dual-run.yaml].purpose; scope[pairing.py].purpose", subject: "the session-branch rule named only claude/, not every agent_branch_prefixes entry", disposition: fixed}
+      - {id: CDR4-04, severity: nit, origin: judgement, anchor: "scope[.claude/commands/implement.md].purpose", subject: "two no-comment paths remained after a persona run job starts", disposition: fixed}
+      - {id: CDR4-05, severity: nit, origin: mechanical, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "window_edge rested on a 7-day limit findings_read does not have", disposition: fixed}
+      - {id: CDR4-06, severity: nit, origin: mechanical, anchor: "test_obligations[config/agent/executor/capabilities.yaml]", subject: "string imports escape the ast-walk boundary node", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
