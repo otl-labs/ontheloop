@@ -1,0 +1,88 @@
+name: persona-telemetry-send
+
+# Keyless hourly sweep that sends the telemetry rows of main's persona-verdict.yml runs to the telemetry writer (rec-5551,
+# rec-5358). The file name sits OUTSIDE .github/workflows/persona-verdict*.yml on purpose: validate_persona_verdict_egress covers
+# every id-token job under that glob and its egress filter prints every allowed host, so the writer's host would reach a
+# public log. This job runs no egress filter: it holds no inference key, admits only artifacts GitHub records as main's own
+# persona-verdict.yml runs and treats the rows file as data. The writer URL is read at run time and masked before anything
+# else. It is an alarm watched by ci-rca, never a gate and never a required check.
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: persona-telemetry-send
+  cancel-in-progress: false
+
+jobs:
+  send:
+    if: (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      id-token: write  # OIDC token minting for assume-role
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/aws-region
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies (venv)
+        id: install-python-dependencies-venv
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --quiet --upgrade pip
+          .venv/bin/pip install -r requirements.txt
+
+      - name: Restore the sent-run cursor
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .persona-telemetry-send/cursor.json
+          key: persona-telemetry-sent-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: persona-telemetry-sent-
+
+      - name: Configure AWS credentials (OIDC -- github_ci_branch role, telemetry writer invoke)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        env:
+          MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/agent-platform-github-ci-branch
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Resolve the telemetry writer URL
+        id: resolve-the-telemetry-writer-url
+        # The URL and its bare host are masked before any other output (Decision 101).
+        run: |
+          URL=$(aws ssm get-parameter --name /agent-platform/ducklake/telemetry_writer_url --region "$AWS_REGION" --query Parameter.Value --output text)
+          HOST="${URL#https://}"
+          HOST="${HOST%%/*}"
+          echo "::add-mask::${URL}"
+          echo "::add-mask::${HOST}"
+          echo "DUCKLAKE_TELEMETRY_WRITER_URL=${URL}" >> "$GITHUB_ENV"
+
+      - name: Send persona telemetry
+        id: send-persona-telemetry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .venv/bin/python -m scripts.personas.telemetry_send --repo ${{ github.repository }} --cursor .persona-telemetry-send/cursor.json
+
+      - name: Save the sent-run cursor
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .persona-telemetry-send/cursor.json
+          key: persona-telemetry-sent-${{ github.run_id }}-${{ github.run_attempt }}
