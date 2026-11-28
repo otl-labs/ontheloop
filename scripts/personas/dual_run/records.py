@@ -1,0 +1,101 @@
+"""Disposition records under audits/dual-run/<persona>/, read from origin/main with tamper evidence."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+
+from scripts.personas.dual_run import gitio
+
+ROOT_DIR = "audits/dual-run"
+KINDS = Literal["break", "divergent_high", "actions_only_high", "under_graded", "unstable"]
+LANES = Literal[
+    "actions_miss",
+    "actions_false_alarm",
+    "in_session_miss",
+    "in_session_false_alarm",
+    "both_defensible",
+    "unstable",
+    "subject_mismatch",
+]
+CAUSES = Literal["out_of_reach", "severity_grading", "repo_rule_knowledge", "plan_conformance", "test_gap", "wrong_anchor"]
+SKETCH_MAX = 200
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    persona: str
+    head_sha: str
+    change_id: str
+    in_session_run_ref: str | None
+    actions_run_ref: str | None
+    subject: str
+    kind: KINDS
+    erring_lane: LANES
+    cause_class: CAUSES
+    deterministic_candidate: bool
+    check_sketch: str
+    disposed_on: date
+    registration_sha256: str
+
+    @field_validator("check_sketch")
+    @classmethod
+    def _short(cls, value: str) -> str:
+        if len(value) > SKETCH_MAX:
+            raise ValueError("check_sketch_too_long")
+        return value
+
+
+def record_name(head_sha: str, subject: str) -> str:
+    return f"{head_sha[:12]}-{hashlib.sha256(subject.encode('utf-8')).hexdigest()[:12]}.yaml"
+
+
+@dataclass
+class Records:
+    valid: list[Record] = field(default_factory=list)
+    names: set[str] = field(default_factory=set)
+    invalid: list[str] = field(default_factory=list)
+    tampered: list[str] = field(default_factory=list)
+
+
+def _directory(persona: str) -> str:
+    return f"{ROOT_DIR}/{persona}/"
+
+
+def load_records(git: gitio.Git, persona: str, *, until: float, epoch_time: float | None = None) -> Records:
+    """Records on main; a commit that modified or deleted one before *until* (after the epoch commit) is listed as tampered."""
+    out = Records()
+    directory = _directory(persona)
+    touched = git("log", "--diff-filter=MDR", "--format=%H %ct", gitio.REF, "--", directory)
+    for line in (touched or "").splitlines():
+        sha, _, stamp = line.partition(" ")
+        if stamp.isdigit() and float(stamp) <= until and (epoch_time is None or float(stamp) > epoch_time):
+            out.tampered.append(sha)
+    added = git("log", "--reverse", "--diff-filter=A", "--name-only", "--format=@%ct", gitio.REF, "--", directory) or ""
+    when = 0.0
+    for line in added.splitlines():
+        if line.startswith("@"):
+            when = float(line[1:] or 0)
+            continue
+        if not line.endswith(".yaml") or (epoch_time is not None and when <= epoch_time):
+            continue
+        text = gitio.show(git, gitio.REF, line)
+        if text is None:
+            continue
+        try:
+            record = Record.model_validate(yaml.safe_load(text))
+        except (ValidationError, yaml.YAMLError):
+            out.invalid.append(line.rsplit("/", 1)[-1])
+            continue
+        if line.rsplit("/", 1)[-1] != record_name(record.head_sha, record.subject):
+            out.invalid.append(line.rsplit("/", 1)[-1])
+            continue
+        out.valid.append(record)
+        out.names.add(line.rsplit("/", 1)[-1])
+    return out
