@@ -302,3 +302,11 @@ def test_a_final_post_failure_exits_non_zero(tmp_path: Path, fake: Fake) -> None
     fake.post_statuses = [500, 500, 500]
     with pytest.raises(RuntimeError):
         _run(tmp_path)
+
+
+def test_rescout_blocked_alone_never_wakes(tmp_path: Path, fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    _prepare(tmp_path, routes=[])
+    blocked = {"route": "plan_critic", "lane": "in_session", "reason": "no_scout"}
+    (tmp_path / "prepared" / "routes.json").write_text(json.dumps({"routes": [], "carried": [], "rescout_blocked": [blocked]}))
+    assert _run(tmp_path) == 0
+    assert fake.posts == []

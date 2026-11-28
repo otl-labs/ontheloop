@@ -25,7 +25,14 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.ci_guards.validate_project_region import job_outputs_aws_region_via_action
-from scripts.checks.misc._persona_verdict_container import LAUNCHER, class_problems, is_container_job, role_hosts
+from scripts.checks.misc._persona_verdict_container import (
+    LAUNCHER,
+    RUN_ROLES,
+    class_problems,
+    is_container_job,
+    role_hosts,
+    sequence_problems,
+)
 from scripts.checks.misc._persona_verdict_floor import PROBE_PREFIX, floor_problems, is_floor_line
 
 LIST_FILE = "config/persona_verdict_egress.yaml"
@@ -377,6 +384,8 @@ def _job_problems(rel: str, name: str, workflow: dict[str, Any], data: dict[str,
         hosts, found = _provider_hosts_expected(root, data)
         out.extend(found)
         out.extend(class_problems(where, rel, workflow, job, row, hosts))
+        if where in RUN_ROLES:
+            out.extend(sequence_problems(root))
     else:
         out.extend(_row_host_problems(where, root, data, row, steps))
     out.extend(_order_problems(where, steps, probe))

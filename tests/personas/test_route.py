@@ -66,9 +66,9 @@ def _route(files: list[dict[str, Any]], root: Path, draft: bool = False, unknown
 
 
 def test_live_tree_binds_no_verdict_persona() -> None:
-    assert route.bound_personas(ROOT) == {"code_reviewer", "decision_scout"}
+    assert route.bound_personas(ROOT) == {"code_reviewer", "decision_scout", "plan_critic"}
     assert _route([_f("scripts/x.py")], ROOT) == ["code_reviewer"]
-    assert _route([_f(PLAN, "added")], ROOT) == ["decision_scout"]
+    assert _route([_f(PLAN, "added")], ROOT) == ["decision_scout", "plan_critic"]
 
 
 def test_plan_class_pr_routes_scout_on_every_head_and_critic_on_ready_heads(
@@ -161,7 +161,7 @@ def test_fixture_only_diff_routes_the_fixture_personas(bound_root: Path) -> None
     assert _route([*files, _f("scripts/x.py")], ROOT) == ["code_reviewer"]
     assert _route([_f(f"{base}notes.md")], ROOT) == ["code_reviewer"]
     assert _route([_f(f"{base}proceed.txt", "removed")], ROOT) == ["code_reviewer"]
-    assert _route(files, ROOT, unknown=True) == ["code_reviewer", "decision_scout"]
+    assert _route(files, ROOT, unknown=True) == ["code_reviewer", "decision_scout", "plan_critic"]
     assert _route(files, bound_root) == ["canary_persona"]
 
 
@@ -207,6 +207,7 @@ def test_main_logs_routes_and_writes_the_routes_file(
         "fixture_paths": [f"{route.FIXTURE_DIR}proceed.txt"],
         "carried": [],
         "rescout": {},
+        "rescout_blocked": [],
     }
     assert not (tmp_path / "prepared" / route.PLAN_INPUTS).exists()
     assert (tmp_path / "out").read_text() == "routes=1\nfixture=true\nfallback_drill=false\nkeyed=true\n"
@@ -523,7 +524,10 @@ def test_keyed_is_false_outside_the_two_admitted_forms(
     assert not route.is_keyed(["code_reviewer", "decision_scout"], "ci", ROOT)
     assert not route.is_keyed(["code_reviewer"], "trigger", ROOT)
     assert route.is_keyed(["decision_scout"], "trigger", bound_root)
-    assert not route.is_keyed(["plan_critic"], "trigger", bound_root)
+    assert route.is_keyed(["plan_critic"], "trigger", bound_root)
+    assert route.is_keyed(["decision_scout", "plan_critic"], "trigger", bound_root)
+    assert not route.is_keyed(["plan_critic", "decision_scout"], "trigger", bound_root)
+    assert not route.is_keyed(["decision_scout", "plan_critic"], "ci", bound_root)
     assert not route.is_keyed(["code_reviewer"], "trigger", bound_root)
     assert not route.is_keyed(["decision_scout"], "ci", bound_root)
     assert not route.is_keyed(["plan_critic"], "ci", bound_root)

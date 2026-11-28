@@ -25,6 +25,7 @@ from scripts.checks.ci_guards._persona_verdict_keyed import (
     FLOOR,
     FLOOR_CONTAINER,
     KEYED_JOBS,
+    OUTAGE_ENV,
     PERSONA,
     PROBE,
     REGION_ENV,
@@ -219,6 +220,7 @@ def _python_step_problems(name: str, step: dict[str, Any]) -> list[str]:
             "PERSONA_AWS_REGION": REGION_ENV,
             "PERSONA_SNAPSHOT": SNAPSHOT,
             "PERSONA_ROLE": RUN_JOBS[name],
+            **({"PERSONA_OUTAGE_ROUTES": OUTAGE_ENV} if name == "run-fallback" else {}),
         }
         if _map(step.get("env")) != want or step.get("working-directory") != WORKDIR:
             out.append(f"{VERDICT}: the run persona step env is not exactly {sorted(want)} or its working directory is off")

@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from scripts.personas import execute, rescout, resolve_pr
+from scripts.personas import critique_coupling, execute, rescout, resolve_pr
 from scripts.session import merge_checks
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -335,6 +335,9 @@ def filter_upstream(
 
 
 def is_keyed(routes: list[str], upstream: str | None, root: Path) -> bool:
+    if len(routes) == 2:
+        keyed = merge_checks.TRIGGER_KEYED_PERSONAS
+        return upstream == "trigger" and routes == sorted(set(routes)) and set(routes) == keyed and len(keyed) == 2
     if len(routes) != 1:
         return False
     if upstream == "trigger":
@@ -353,6 +356,7 @@ def main(argv: list[str]) -> int:
     paths: list[str] = []
     carried: list[dict[str, Any]] = []
     rescout_map: dict[str, str] = {}
+    rescout_blocked: list[dict[str, str]] = []
     inputs: dict[str, Any] | None = None
     upstream: str | None = None
     main_root = Path(os.environ["GITHUB_WORKSPACE"]) / "main" if os.environ.get("GITHUB_WORKSPACE") else ROOT
@@ -372,8 +376,18 @@ def main(argv: list[str]) -> int:
         drill = fixture and fallback_drill(files, unknown)
         decision = rescout.decide(repo, token, resolution, routes, plans, unknown, main_root)
         routes, carried, rescout_map, inputs = decision.routes, decision.carried, decision.rescout, decision.inputs
+        routes, rescout_blocked = critique_coupling.decide(
+            {"routes": routes, "plan_paths": plans, "carried": carried}, resolution, inputs, main_root, repo, token
+        )
     ROUTES.parent.mkdir(parents=True, exist_ok=True)
-    doc = {"routes": routes, "plan_paths": plans, "fixture_paths": paths, "carried": carried, "rescout": rescout_map}
+    doc = {
+        "routes": routes,
+        "plan_paths": plans,
+        "fixture_paths": paths,
+        "carried": carried,
+        "rescout": rescout_map,
+        "rescout_blocked": rescout_blocked,
+    }
     ROUTES.write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
     if inputs is not None:
         (ROUTES.parent / PLAN_INPUTS).write_text(json.dumps(inputs, sort_keys=True), encoding="utf-8")

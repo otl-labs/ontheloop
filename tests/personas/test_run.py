@@ -22,6 +22,7 @@ ALLOWED = {
     "materialise": {"yaml", "pydantic"},
     "review_context": {"yaml", "pydantic"},
     "execute": {"yaml"},
+    "keyed_sequence": set(),
     "keyed_run": {"boto3", "botocore", "jsonschema", "yaml", "src"},
     "post_verdict": {"yaml", "jsonschema", "pydantic", *APP_TOKEN_ALLOWED},
     "app_token": APP_TOKEN_ALLOWED,
@@ -61,6 +62,15 @@ def test_override_render_verb_dispatches_to_override_main(monkeypatch: pytest.Mo
         run.importlib, "import_module", lambda name: type("M", (), {"main": staticmethod(lambda a: called.append(name) or 0)})
     )
     assert run.main(["override-render"]) == 0 and called == ["scripts.personas.override"]
+
+
+def test_keyed_sequence_verb_dispatches_to_keyed_sequence(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    called: list[str] = []
+    monkeypatch.setattr(
+        run.importlib, "import_module", lambda name: type("M", (), {"main": staticmethod(lambda a: called.append(name) or 0)})
+    )
+    assert run.main(["keyed-sequence"]) == 0 and called == ["scripts.personas.keyed_sequence"]
 
 
 def test_unknown_verb_exits_2() -> None:

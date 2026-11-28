@@ -96,8 +96,15 @@ def test_implemented_verdict_route_is_accepted_and_pending_refused(tmp_path: Pat
     pending = tmp_path / "pending"
     (pending / "prepared").mkdir(parents=True)
     (pending / "prepared" / "routes.json").write_text(json.dumps({"routes": ["plan_critic"]}))
+    synthetic = tmp_path / "synthetic"
+    (synthetic / execute.INDEX).parent.mkdir(parents=True)
+    index = yaml.safe_load((ROOT / execute.INDEX).read_text(encoding="utf-8"))
+    for row in index["personas"]:
+        if row["persona"] == "plan_critic":
+            row["implementation"] = {"status": "pending", "owning_item": "T4.29:c3"}
+    (synthetic / execute.INDEX).write_text(yaml.safe_dump(index), encoding="utf-8")
     with pytest.raises(keyed_run.Refusal) as exc:
-        keyed_run.prepared_request(pending, ROOT)
+        keyed_run.prepared_request(pending, synthetic)
     assert str(exc.value) == "route_kind"
 
 
@@ -268,3 +275,37 @@ def test_early_return_records_carry_run_ref_or_null(tmp_path: Path, monkeypatch:
     assert "run_ref" not in got and got["failure"] == "launcher_no_result"
     assert "run_ref" not in run("d", {**ENV, "GITHUB_JOB": "other"}, True, b"")
     assert keyed_run.run_ref({**ENV, "GITHUB_RUN_ATTEMPT": ""}) is None
+
+
+def test_run_ordinal_reaches_sidecar_and_run_ref() -> None:
+    env = {**ENV, "PERSONA_ROUTE": "decision_scout", "PERSONA_RUN_ORDINAL": "2"}
+    sidecar = json.loads(keyed_run.sidecar_bytes(env, ROOT, "decision_scout") or b"{}")
+    assert sidecar["host"]["retry_ordinal"] == 2
+    assert keyed_run.run_ref(env) == "litellm:gha:1/1/run/2/run"
+    other = {**env, "PERSONA_RUN_ORDINAL": "1"}
+    assert keyed_run.run_ref(other) == "litellm:gha:1/1/run/1/run" != keyed_run.run_ref(env)
+    assert keyed_run.run_ref(ENV) == "litellm:gha:1/1/run/1/run"
+
+
+def test_persona_route_selects_a_listed_route_and_refuses_others(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / "prepared").mkdir(parents=True)
+    routes = ["decision_scout", "plan_critic"]
+    (work / "prepared" / "routes.json").write_text(json.dumps({"routes": routes, "plan_paths": []}))
+    assert keyed_run.route_selector({"PERSONA_ROUTE": "plan_critic"}, routes) == "plan_critic"
+    assert keyed_run.route_selector({}, routes) is None
+    for bad in ("other_route", "Bad Id", "", "plan_critic "):
+        with pytest.raises(keyed_run.Refusal):
+            keyed_run.route_selector({"PERSONA_ROUTE": bad}, routes)
+    with pytest.raises(keyed_run.Refusal):
+        keyed_run.prepared_request(work, ROOT, {})
+
+
+def test_run_ordinal_without_route_or_malformed_defers() -> None:
+    assert keyed_run.retry_ordinal({"PERSONA_RUN_ORDINAL": "2"}) is None
+    assert keyed_run.retry_ordinal({"PERSONA_ROUTE": "decision_scout"}) is None
+    for bad in ("0", "1000", "01", "x", "-1", ""):
+        env = {**ENV, "PERSONA_ROUTE": "decision_scout", "PERSONA_RUN_ORDINAL": bad}
+        assert keyed_run.retry_ordinal(env) is None
+        assert keyed_run.sidecar_bytes(env, ROOT, "decision_scout") is None
+        assert keyed_run.run_ref(env) is None

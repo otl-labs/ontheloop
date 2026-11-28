@@ -33,7 +33,7 @@ def _problems(tmp_path: Path, edit: Callable[[Docs], None] | None = None) -> lis
     if edit:
         edit(docs)
     (tmp_path / "config").mkdir(parents=True, exist_ok=True)
-    for rel in (v.INFERENCE_PROVIDER, ".github/workflows/persona-verdict.yml"):
+    for rel in (v.INFERENCE_PROVIDER, ".github/workflows/persona-verdict.yml", c.SEQUENCE):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text((LIVE / rel).read_text(encoding="utf-8"), encoding="utf-8")
     (tmp_path / v.LIST_FILE).write_text(yaml.safe_dump(docs["cfg"]), encoding="utf-8")
@@ -272,3 +272,26 @@ def test_the_persona_role_literal_must_match_the_job() -> None:
     _named(job, "Run the fixture persona")["env"]["PERSONA_ROLE"] = "primary"
     problems = c.run_job_problems(f"{c.VERDICT}::run-fallback", wf, job, cfg["jobs"][c.VERDICT]["run-fallback"], hosts)
     assert any("PERSONA_ROLE must be exactly" in p for p in problems)
+
+
+def test_keyed_sequence_launcher_argv_is_pinned(tmp_path: Path) -> None:
+    assert c.sequence_problems(Path(_common.ROOT)) == []
+    text = (Path(_common.ROOT) / c.SEQUENCE).read_text(encoding="utf-8")
+    cases = {
+        "changed-argv": text.replace('"-S",', '"-E",', 1),
+        "second-sudo-line": text + '\nEXTRA = ["sudo", "x"]\n',
+        "egress-named-elsewhere": text + "\n# egress_launcher.py\n",
+        "not-a-literal": text.replace("LAUNCHER_ARGV = [", "LAUNCHER_ARGV = list([", 1).replace('"run"]', '"run"])', 1),
+    }
+    for name, edited in cases.items():
+        root = tmp_path / name
+        (root / c.SEQUENCE).parent.mkdir(parents=True)
+        (root / c.SEQUENCE).write_text(edited, encoding="utf-8")
+        assert c.sequence_problems(root), name
+    assert "unreadable" in c.sequence_problems(tmp_path / "absent")[0]
+
+
+def test_the_run_job_persona_line_is_the_keyed_sequence_line_only() -> None:
+    assert c.RUN_PERSONA_LINE.endswith("keyed-sequence")
+    assert not c.is_launcher_line(c.RUN_PERSONA_LINE)
+    assert "persona-request" not in c.RUN_PERSONA_LINE

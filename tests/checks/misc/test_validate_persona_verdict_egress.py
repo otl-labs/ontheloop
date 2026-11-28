@@ -74,7 +74,7 @@ def _tree(tmp_path: Path, edit: Callable[[Docs], None] | None = None) -> Path:
     if edit:
         edit(docs)
     (tmp_path / "config").mkdir(parents=True, exist_ok=True)
-    for rel in (v.INFERENCE_PROVIDER, ".github/workflows/persona-verdict.yml"):
+    for rel in (v.INFERENCE_PROVIDER, ".github/workflows/persona-verdict.yml", "scripts/personas/keyed_sequence.py"):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text((LIVE / rel).read_text(encoding="utf-8"), encoding="utf-8")
     (tmp_path / v.LIST_FILE).write_text(yaml.safe_dump(docs["cfg"]), encoding="utf-8")

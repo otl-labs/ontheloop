@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -378,6 +379,33 @@ def _carried_body(
     return _body(name, head, conclusion, title, summary, text)
 
 
+RESCOUT_TITLE = "re-scout required"
+
+
+def _rescout_body(resolution: dict[str, Any], entry: Any) -> dict[str, Any] | None:
+    """The advisory failure check of a route the coupling blocked: no model ran, no input line, never a 'verdict ' title."""
+    route_id = entry.get("route") if isinstance(entry, dict) else None
+    if not resolution.get("allowlisted") or not isinstance(route_id, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", route_id):
+        return None
+    fields = {
+        k: _escape(str(entry.get(k) or "none"))[:TITLE_CHARS]
+        for k in ("lane", "reason", "scout_fingerprint", "head_fingerprint")
+    }
+    summary = (
+        f"No persona ran: the scout verdict this head needs is not in place (lane {fields['lane']}, "
+        f"reason {fields['reason']}). "
+        f"Scout fingerprint: {fields['scout_fingerprint']}. Head fingerprint: {fields['head_fingerprint']}. "
+        "Re-run the decision scout on the plan as it is now."
+    )
+    return _body(f"persona-verdict/{route_id}", resolution["head_sha"], "failure", RESCOUT_TITLE, summary, None)
+
+
+def fallback_routes(work: Path, routes: list[str]) -> set[str]:
+    """The routes the fallback ran: those with a primary outage marker, or every route when none has one (the drill)."""
+    outage = {r for r in routes if isinstance(r, str) and (work / "results" / f"outage-{r}.json").exists()}
+    return outage or set(routes)
+
+
 def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[dict[str, Any]]:
     """Every check body, built with GH_TOKEN reads only; never touches the App role or key."""
     resolution = _read(work / "prepared" / "resolution.json")
@@ -390,10 +418,11 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
         return [plan_override(resolution, repo, read_token)]
     bodies = []
     fallback_run = os.environ.get("PERSONA_FALLBACK_RESULT", "") in FALLBACK_RAN
+    fallback_set = fallback_routes(work, routes_doc.get("routes", [])) if fallback_run else set()
     for route_id in routes_doc.get("routes", []):
         fallback = _read(work / "results-fallback" / f"{route_id}.json")
         result = fallback if fallback is not None else _read(work / "results" / f"{route_id}.json")
-        marker = FALLBACK_MARK if fallback is not None else FALLBACK_NO_RESULT if fallback_run else ""
+        marker = FALLBACK_MARK if fallback is not None else FALLBACK_NO_RESULT if route_id in fallback_set else ""
         allowlisted = bool(resolution.get("allowlisted"))
         conclusion, title, summary = judge(root, route_id, result, allowlisted)
         text: str | None = None
@@ -439,7 +468,8 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
         bodies.append(_body(f"persona-verdict/{route_id}", resolution["head_sha"], conclusion, title + marker, summary, text))
     for entry in routes_doc.get("carried") or []:
         bodies.append(_carried_body(root, resolution, entry, repo, read_token))
-    return bodies
+    blocked = (_rescout_body(resolution, e) for e in routes_doc.get("rescout_blocked") or [])
+    return bodies + [b for b in blocked if b is not None]
 
 
 def post_all(
