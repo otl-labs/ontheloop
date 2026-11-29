@@ -406,6 +406,17 @@ def fallback_routes(work: Path, routes: list[str]) -> set[str]:
     return outage or set(routes)
 
 
+def _fallback_marker(fallback: Any, route_id: str, fallback_set: set[str]) -> str:
+    if fallback is not None:
+        return FALLBACK_MARK
+    return FALLBACK_NO_RESULT if route_id in fallback_set else ""
+
+
+def _blocked_bodies(resolution: dict[str, Any], routes_doc: dict[str, Any]) -> list[dict[str, Any]]:
+    bodies = (_rescout_body(resolution, e) for e in routes_doc.get("rescout_blocked") or [])
+    return [b for b in bodies if b is not None]
+
+
 def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[dict[str, Any]]:
     """Every check body, built with GH_TOKEN reads only; never touches the App role or key."""
     resolution = _read(work / "prepared" / "resolution.json")
@@ -422,7 +433,7 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
     for route_id in routes_doc.get("routes", []):
         fallback = _read(work / "results-fallback" / f"{route_id}.json")
         result = fallback if fallback is not None else _read(work / "results" / f"{route_id}.json")
-        marker = FALLBACK_MARK if fallback is not None else FALLBACK_NO_RESULT if route_id in fallback_set else ""
+        marker = _fallback_marker(fallback, route_id, fallback_set)
         allowlisted = bool(resolution.get("allowlisted"))
         conclusion, title, summary = judge(root, route_id, result, allowlisted)
         text: str | None = None
@@ -468,8 +479,7 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
         bodies.append(_body(f"persona-verdict/{route_id}", resolution["head_sha"], conclusion, title + marker, summary, text))
     for entry in routes_doc.get("carried") or []:
         bodies.append(_carried_body(root, resolution, entry, repo, read_token))
-    blocked = (_rescout_body(resolution, e) for e in routes_doc.get("rescout_blocked") or [])
-    return bodies + [b for b in blocked if b is not None]
+    return bodies + _blocked_bodies(resolution, routes_doc)
 
 
 def post_all(

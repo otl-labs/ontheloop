@@ -593,3 +593,13 @@ def test_blind_drafts_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsy
         plan_obligations.main(["--blind-drafts", str(plan), "--plan", str(plan)])
     monkeypatch.setattr(plan_obligations, "ROOT", tmp_path / "none")
     assert plan_obligations.main(["--blind-drafts", str(plan)]) == 0
+
+
+def test_data_root_derives_data_only_and_default_derives_from_root(tmp_path: Path) -> None:
+    data = _base_scope()
+    with patch.object(plan_lint, "derive", return_value="result") as derive:
+        assert plan_obligations._derive_lint(data, None, report=False) == "result"
+        assert plan_obligations._derive_lint(data, tmp_path, report=True) == "result"
+    plain, rooted = derive.call_args_list
+    assert plain.args[1] == plan_obligations.ROOT and "data_only" not in plain.kwargs
+    assert rooted.args[1] == tmp_path and rooted.kwargs["data_only"] is True and rooted.kwargs["report"] is True

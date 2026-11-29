@@ -476,16 +476,22 @@ def _not_examined(body: Any, reads: list[dict[str, Any]]) -> list[str] | None:
     return sorted(out)
 
 
-def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, Any] | None) -> int:
+def _record_routes(env: Mapping[str, str], work: Path) -> list[str] | None:
+    """The routes this record covers: the one PERSONA_ROUTE names, else the listed ones; None for a refused selector."""
     doc = _json(work / "prepared" / "routes.json")
     routes = [r for r in (doc.get("routes") if isinstance(doc, dict) else None) or [] if isinstance(r, str) and ROUTE.match(r)]
     try:
         selected = route_selector(env, routes)
     except Refusal:
+        return None
+    return routes if selected is None else [selected]
+
+
+def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, Any] | None) -> int:
+    routes = _record_routes(env, work)
+    if routes is None:
         print("PERSONA-RECORD REFUSED routes", file=sys.stderr, flush=True)
         return 1
-    if selected is not None:
-        routes = [selected]
     results = work / "results"
     results.mkdir(parents=True, exist_ok=True)
 

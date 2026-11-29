@@ -15,7 +15,7 @@ from scripts.personas import execute, materialise, plan_input
 from scripts.personas.materialise import Unusable
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "tests" / "fixtures" / "persona_verdict" / "plan_input"
+SCOPE_FILE = "VALUE = 1\n"
 SHA = "a" * 40
 PERSONA = "plan_critic"
 PLAN_REL = "docs/plans/PLAN-sample.yaml"
@@ -55,8 +55,7 @@ def _write(root: Path, files: dict[str, str]) -> None:
 def _snap(tmp_path: Path, plan: Any = PLAN, extra: dict[str, str] | None = None) -> Path:
     snap = tmp_path / "snap"
     text = plan if isinstance(plan, str) else yaml.safe_dump(plan)
-    scope = (FIXTURES / "sample_module.py.txt").read_text(encoding="utf-8")
-    _write(snap, {PLAN_REL: text, "scripts/sample_module.py": scope, **(extra or {})})
+    _write(snap, {PLAN_REL: text, "scripts/sample_module.py": SCOPE_FILE, **(extra or {})})
     return snap
 
 

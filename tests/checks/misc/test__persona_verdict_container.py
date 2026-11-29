@@ -281,7 +281,7 @@ def test_keyed_sequence_launcher_argv_is_pinned(tmp_path: Path) -> None:
         "changed-argv": text.replace('"-S",', '"-E",', 1),
         "second-sudo-line": text + '\nEXTRA = ["sudo", "x"]\n',
         "egress-named-elsewhere": text + "\n# egress_launcher.py\n",
-        "not-a-literal": text.replace("LAUNCHER_ARGV = [", "LAUNCHER_ARGV = list([", 1).replace('"run"]', '"run"])', 1),
+        "not-a-literal": text.replace("LAUNCHER_ARGV = [", "LAUNCHER_ARGV = [os.environ,", 1),
     }
     for name, edited in cases.items():
         root = tmp_path / name
