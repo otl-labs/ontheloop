@@ -35,7 +35,8 @@ scope:
     base-vs-head, or a key present on one side only -> all (an allowlist compare, so a version or unknown new key fails closed);
     any plugins_used or filters_used entry, on either side, carrying a file_hash, file_name or model key, a plugins_used entry
     carrying a path key, or a filters_used path starting with file:// -> all (an out-of-band detector input such as a custom
-    plugin, a wordlist or a gibberish model file breaks per-file locality); otherwise targeted, files = the diff plus
+    plugin, a wordlist or a gibberish model file breaks per-file locality); a plugins_used or filters_used value that is not a list,
+    an element that is not a dict, or a path value that is not a string -> all; otherwise targeted, files = the diff plus
     every filename in the symmetric difference of the two results maps or whose entry list differs in any field (compared
     order-insensitively as sorted canonical JSON), keeping only extras that are relative, normalized paths (no leading /, no ..
     segment) naming an existing file under _common.ROOT; a results value that is not a list, or an element that is not a dict, on
@@ -74,7 +75,9 @@ scope:
     1 -> 2 with one terse amendment_log row {date, semantic_break: true, change_class: field_add, summary} naming this plan and
     Decision 235 cl.1. The precommit_escalation text also records two residuals: a custom plugin or wordlist file changing while
     the baseline does not is not escalated (pre-existing; none is in use, and derive_scope sends any such reference to all), and a
-    targeted run gets no carve-out, so a large extras set is charged to the unwaivable non-test half (rec-5772 owns the term).
+    targeted run gets no carve-out, so a large extras set is charged to the unwaivable non-test half (rec-5772 owns the term). A
+    third residual: _precommit_global_inputs recognises only the two-token --baseline PATH form, so a --baseline=PATH hook arg is
+    invisible (pre-existing, not worsened; no hook uses that form).
 - file: scripts/checks/deps/validate_presubmit_tool_pin_escalation.py
   action: Modify
   purpose: >-
@@ -88,7 +91,8 @@ scope:
     Mirror test of the new module (map_source_to_test home), four classes TestChangedAndAllModes, TestTargetedMode, TestFailClosed
     and TestMain: one node per derive_scope rule in scope row 1 (changed, config ->
     all, unreadable config -> all, unreadable or non-JSON base or head baseline -> all, version change -> all, unknown new key ->
-    all, plugins/filters change -> all, out-of-band plugin path, file:// filter and a file_hash, file_name or model key (one node each) -> all, line-only change -> targeted with the
+    all, plugins/filters change -> all, out-of-band plugin path, file:// filter and a file_hash, file_name or model key (one node each) -> all, malformed plugins_used or filters_used (non-list,
+    non-dict element, non-string path) -> all, line-only change -> targeted with the
     changed file, removed entry for a file outside the diff -> that file added, added entry -> added, is_verified flip -> added,
     generated_at-only change -> targeted with no extras, entry-order-only change -> no extras, extra for a file absent from the
     tree dropped), plus main() output.
@@ -100,7 +104,8 @@ scope:
     acceptance: the hook command carries --files over the diff, never --all-files, and the call returns False);
     TestTargetedRunIsNotEscalated (rec-5768 acceptance: an entry change for a file outside the diff puts that file in --files, the
     targeted line is printed, the call returns False, and selection_budget.escalation_carve_out with that return is 0.0);
-    TestSettingsChangeStillEscalates (plugins_used change -> --all-files, returns True); TestUnreadableBaselineFailsClosed.
+    TestSettingsChangeStillEscalates (plugins_used change -> --all-files, returns True, and the printed "Escalated to --all-files:"
+    line names docs/contracts/presubmit-tool-pin-escalation.yaml and not Decision 170, pinning the rec-4128 re-anchor); TestUnreadableBaselineFailsClosed.
 - file: tests/validate/test_precommit_escalation_predicate.py
   action: Modify
   purpose: >-
@@ -280,9 +285,9 @@ verification_plan:
     within 3 days, record it UNPROVEN on rec-5768 and to the coordinator, never a scratch PR.
   command: >-
     gh run view <run_id> --log | grep -E 'Targeted pre-commit rescan|Escalated to --all-files'; d=$(mktemp -d) && gh run download
-    <run_id> -n selection-manifest -D "$d" && jq '.budget.phase_times' "$d"/*.json
+    <run_id> -n selection-manifest -D "$d" && jq '.budget | {precommit_escalated, phase_times}' "$d"/*.json
   expected: >-
-    the targeted line is present and no Escalated line; precommit_changed is under 30, or, when it is absent from the 10 kept
+    the targeted line is present and no Escalated line; budget.precommit_escalated is false; precommit_changed is under 30, or, when it is absent from the 10 kept
     phases, the smallest kept phase time is under 30 (so precommit_changed is too)
   fix_if: an Escalated line on a line-only baseline diff, or precommit_changed at 30 or more, is a STOP to the plan owner with the run id
   hermetic: false
@@ -429,6 +434,17 @@ gate_rounds:
   - {id: 'CR2-06:scope._scaffolding.escalated_prefix_kept', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/_scaffolding.py].purpose', subject: 'Escalated to --all-files: prefix kept verbatim; only the citation changes', disposition: fixed}
   - {id: 'CR2-07:scope.semantics_tests.hermetic_root', severity: nit, origin: judgement, anchor: 'scope[tests/validate/test_precommit_escalation_semantics.py].purpose', subject: 'semantics nodes write the head baseline and extras under a patched _common.ROOT', disposition: fixed}
   - {id: 'CR2-08:scope._precommit_scope.read_order_and_coverage', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/_precommit_scope.py].purpose', subject: 'git reads go through _common.run in config, base, head order; TestMain covers main and the __main__ guard', disposition: fixed}
+- gate: plan-critique
+  round: 3
+  verdict: PROCEED
+  blocking: 0
+  nits: 5
+  findings:
+  - {id: 'CR3-01:scope._precommit_scope.malformed_settings_forms', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/_precommit_scope.py].purpose', subject: 'non-list plugins_used or filters_used, non-dict element or non-string path -> all; one TestFailClosed node', disposition: fixed}
+  - {id: 'CR3-02:scope._precommit_scope.untracked_extras', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/_precommit_scope.py].purpose', subject: 'build note: an untracked extra can only cause a spurious red, never a miss; kept as is so the git read order stays config, base, head', disposition: build-note}
+  - {id: 'CR3-03:scope._scaffolding.reanchor_unpinned', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/_scaffolding.py].purpose', subject: 'TestSettingsChangeStillEscalates asserts the Escalated line names the contract and not Decision 170', disposition: fixed}
+  - {id: 'CR3-04:contract.baseline_equals_form_residual', severity: nit, origin: judgement, anchor: 'scope[docs/contracts/presubmit-tool-pin-escalation.yaml].purpose', subject: 'contract records the pre-existing --baseline=PATH residual', disposition: fixed}
+  - {id: 'CR3-05:vp7.applied_fact_field', severity: nit, origin: judgement, anchor: 'verification_plan[7].expected', subject: 'VP 7 also reads budget.precommit_escalated == false', disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
