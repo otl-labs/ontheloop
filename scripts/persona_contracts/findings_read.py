@@ -85,6 +85,17 @@ def _final_text(content: Any, tree_session: str, rows: list[dict[str, Any]]) -> 
     return last
 
 
+def _served_model(tables: dict[str, list[dict[str, Any]]], child: str) -> str | None:
+    """The model of the child session's last model_call row (event_timestamp, then source_ordinal), else None."""
+    calls = [
+        r
+        for r in tables.get("telemetry_observations", [])
+        if r.get("observation_type") == "model_call" and str(r.get("session_id")) == child and r.get("model")
+    ]
+    calls.sort(key=lambda r: (str(r.get("event_timestamp") or ""), int(r.get("source_ordinal") or 0)))
+    return str(calls[-1]["model"]) if calls else None
+
+
 def read_in_session(named: Named, content: Any, day_from: str, day_to: str) -> list[FindingRow]:
     from scripts.telemetry_verify import rows as tree_rows
 
@@ -110,6 +121,7 @@ def read_in_session(named: Named, content: Any, day_from: str, day_to: str) -> l
                     agent.get("definition_sha256"),
                     "in_session",
                     run_ref=str(agent["entity_ref"]),
+                    served_model=_served_model(tables, child),
                 )
                 out += project_result(identity, text=text, source_event_id=event_id)
     return out
