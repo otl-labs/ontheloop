@@ -508,6 +508,13 @@ class TestCli:
         assert "declare-or-split" in out
         assert "cost table: absent" in out
 
+    def test_cli_prints_the_no_escalation_note(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+        monkeypatch.setattr("scripts.checks.deps.affected_tests.derive_affected_tests", lambda *a, **k: self._selection(4))
+        monkeypatch.setattr(mct, "read_at_base_ref", lambda root: self._absent_table())
+        monkeypatch.setattr("scripts.checks._scaffolding.precommit_escalates", lambda paths: False)
+        assert sb.main(["--paths", ".secrets.baseline"]) == 0
+        assert "does not escalate to --all-files on the current tree" in capsys.readouterr().out
+
     def test_cli_json_emits_the_same_record(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
         monkeypatch.setattr("scripts.checks.deps.affected_tests.derive_affected_tests", lambda *a, **k: self._selection(4))
         monkeypatch.setattr(mct, "read_at_base_ref", lambda root: self._absent_table())

@@ -23,6 +23,8 @@ contract:
 mechanism:
   lint_targets: [src/, tests/, scripts/]
   precommit_config_path: .pre-commit-config.yaml
+  baseline_per_file_key: results
+  baseline_ignored_keys: [generated_at]
 """
 
 
@@ -53,6 +55,23 @@ class TestValidatePresubmitToolPinEscalation:
             "precommit_config_path: .pre-commit-config.yaml", "precommit_config_path: .pre-commit.yaml"
         )
         _write_contract(tmp_path, drifted)
+        with patch("scripts.checks._common.ROOT", tmp_path):
+            failed: list[str] = []
+            validate_presubmit_tool_pin_escalation(failed)
+        assert failed == ["Presubmit tool-pin escalation contract"]
+
+    def test_fails_on_baseline_per_file_key_drift(self, tmp_path: Path) -> None:
+        _write_contract(tmp_path, _GOOD_CONTRACT.replace("baseline_per_file_key: results", "baseline_per_file_key: files"))
+        with patch("scripts.checks._common.ROOT", tmp_path):
+            failed: list[str] = []
+            validate_presubmit_tool_pin_escalation(failed)
+        assert failed == ["Presubmit tool-pin escalation contract"]
+
+    def test_fails_on_baseline_ignored_keys_drift(self, tmp_path: Path) -> None:
+        _write_contract(
+            tmp_path,
+            _GOOD_CONTRACT.replace("baseline_ignored_keys: [generated_at]", "baseline_ignored_keys: [generated_at, version]"),
+        )
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             validate_presubmit_tool_pin_escalation(failed)

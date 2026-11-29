@@ -55,6 +55,18 @@ class TestGatedEntryInputClosures:
     def _globs(name: str) -> set[str]:
         return set(next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ())
 
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "validate_differential_gate_baseline",
+            "validate_graduated_rerun_plan_readers",
+            "validate_hermeticity_flags",
+            "validate_verification_registry",
+        ],
+    )
+    def test_scaffolding_importers_cover_the_scope_module(self, name: str) -> None:
+        assert "scripts/checks/_precommit_scope.py" in self._globs(name)
+
     def test_handoff_full_tier_covers_the_plan_document_schema(self) -> None:
         assert {"scripts/roadmap/**", "scripts/checks/verification/**"} <= self._globs("validate_handoff_full_tier")
 

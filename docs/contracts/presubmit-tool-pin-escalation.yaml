@@ -6,7 +6,7 @@
 contract:
   id: presubmit-tool-pin-escalation
   class: D
-  contract_version: 1
+  contract_version: 2
   status: ratified
   ratified_via: "PLAN-tool-pin-lint-escalation"
   description: >-
@@ -16,10 +16,20 @@ contract:
     run_precommit_checks escalates to --all-files when the diff intersects a global-input set
     derived from .pre-commit-config.yaml at the BASE REF -- a pre-commit-config-only change
     cannot narrow its own trigger, and an unreadable or unparseable base-ref config escalates
-    (fail-closed) rather than skips.
+    (fail-closed) rather than skips. A diff that changes only baseline entries is scanned in
+    targeted mode (the diff plus every file whose entries changed) instead of --all-files.
   subject: presubmit-tool-pin-escalation
   evaluator:
     check: validate_presubmit_tool_pin_escalation
+
+amendment_log:
+  - date: "2026-11-29"
+    semantic_break: true
+    change_class: field_add
+    summary: >-
+      PLAN-precommit-baseline-targeted-scan (rec-5768, Decision 235 cl.1): added the targeted mode and the
+      mechanism fields baseline_per_file_key and baseline_ignored_keys; a baseline entry-only change no
+      longer escalates to --all-files.
 
 mechanism:
   lint_targets: [src/, tests/, scripts/]
@@ -29,12 +39,26 @@ mechanism:
     retained only because scripts/validate.py's --pre call site passes it positionally; removing
     the parameter would TypeError there.
   precommit_config_path: .pre-commit-config.yaml
+  baseline_per_file_key: results
+  baseline_ignored_keys: [generated_at]
   precommit_escalation: >-
-    scripts.checks._scaffolding.run_precommit_checks escalates all_files to True when the --pre
-    diff intersects the global-input set derived by parsing precommit_config_path AT ORIGIN/MAIN
-    (never HEAD or the working tree) -- the config's own path plus every path a hook's
-    `--baseline` arg names. An unreadable or unparseable base-ref config escalates rather than
-    skips (fail-closed, dec-55, mirroring _should_run_in_pre's own doctrine).
+    scripts.checks._precommit_scope.derive_scope (called through _scaffolding.precommit_scope) derives one
+    of three modes for a --pre diff. changed: the diff names no global input; the hooks run over the diff.
+    all: the diff names the pre-commit config, or a baseline path whose base-ref or head content is
+    unreadable, not JSON or malformed, or whose top-level keys other than baseline_per_file_key and
+    baseline_ignored_keys differ between base and head (version and settings included, a key on one side
+    only counts), or whose plugins_used or filters_used carry an out-of-band input (file_hash, file_name,
+    model, a plugin path, a file:// filter, or a malformed list); run_precommit_checks then runs
+    --all-files. targeted: otherwise, the hooks run over the diff plus every file whose baseline entries
+    changed (existing files only). The global-input set is parsed from precommit_config_path AT
+    ORIGIN/MAIN (never HEAD or the working tree) -- the config's own path plus every path a hook's
+    `--baseline` arg names -- and an unreadable or unparseable base-ref config is mode all (fail-closed,
+    dec-55). Only mode all counts as escalated for the Decision 208 carve-out. Residuals: a custom plugin
+    or wordlist file changing while the baseline does not is not escalated (pre-existing; none is in use,
+    and derive_scope sends any such reference to all); a targeted run gets no carve-out, so a large extras
+    set is charged to the unwaivable non-test half (rec-5772 owns the term); _precommit_global_inputs
+    recognises only the two-token `--baseline PATH` form, so a `--baseline=PATH` hook arg is invisible
+    (pre-existing, no hook uses that form).
   incident: >-
     Dependabot PR #1182 (commit 1c50e26b) bumped ruff 0.15.20 -> 0.16.7, touching only five
     requirements-pin files (zero .py). The old diff-scoped run_lint_checks filtered its `files`

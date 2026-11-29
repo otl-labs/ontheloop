@@ -406,9 +406,17 @@ class TestRunPrecommitChecksEscalation:
         assert "--all-files" in cmd
         assert failed == []
 
-    def test_escalates_on_baseline_file_named_by_a_hook(self) -> None:
+    def test_baseline_settings_change_escalates(self, tmp_path, monkeypatch) -> None:
+        base = '{"version": "1", "plugins_used": [{"name": "A"}], "filters_used": [], "results": {}}'
+        head = '{"version": "1", "plugins_used": [{"name": "B"}], "filters_used": [], "results": {}}'
+        (tmp_path / ".secrets.baseline").write_text(head, encoding="utf-8")
+        monkeypatch.setattr("scripts.checks._common.ROOT", tmp_path)
         with patch("scripts.checks._common.run") as mock_run:
-            mock_run.side_effect = [_mock_completed(0, stdout=self._CONFIG_YAML), _mock_completed(0)]
+            mock_run.side_effect = [
+                _mock_completed(0, stdout=self._CONFIG_YAML),
+                _mock_completed(0, stdout=base),
+                _mock_completed(0),
+            ]
             failed: list[str] = []
             _validate.run_precommit_checks(failed, all_files=False, files=[".secrets.baseline"])
         cmd = mock_run.call_args.args[0]
@@ -431,9 +439,14 @@ class TestRunPrecommitChecksEscalation:
             "repos:\n- repo: local\n  hooks:\n  - id: custom-secrets\n    args: ['--baseline', 'config/custom.baseline']\n"
         )
         with patch("scripts.checks._common.run") as mock_run:
-            mock_run.side_effect = [_mock_completed(0, stdout=custom_config), _mock_completed(0)]
+            mock_run.side_effect = [
+                _mock_completed(0, stdout=custom_config),
+                _mock_completed(1, stderr="fatal: path does not exist"),
+                _mock_completed(0),
+            ]
             failed: list[str] = []
             _validate.run_precommit_checks(failed, all_files=False, files=["config/custom.baseline"])
+        assert "origin/main:config/custom.baseline" in mock_run.call_args_list[1].args[0]
         cmd = mock_run.call_args.args[0]
         assert "--all-files" in cmd
 
