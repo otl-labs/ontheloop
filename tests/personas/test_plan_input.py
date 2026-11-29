@@ -138,3 +138,11 @@ def test_missing_plan_is_input_incomplete(tmp_path: Path) -> None:
     with pytest.raises(Unusable) as exc2:
         _build(_snap(tmp_path / "empty", ""))
     assert exc2.value.failure == "input_incomplete"
+
+
+def test_named_tier_items_are_projected_even_without_a_scope_match(tmp_path: Path) -> None:
+    plan = {**PLAN, "phase": "T4.29 c1 and c3", "context": ["names T4.32 too"]}
+    body = _build(_snap(tmp_path, plan))
+    items = {row["id"]: row for row in yaml.safe_load(body["roadmap_items"])["items"]}
+    assert {"T4.29", "T4.32"} <= set(items)
+    assert items["T4.29"]["matched"] == []

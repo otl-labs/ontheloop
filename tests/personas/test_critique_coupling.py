@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from scripts.personas import critique_coupling, rescout, route
@@ -125,3 +126,25 @@ def test_coupling_ignores_heads_without_the_critic() -> None:
     for routes in ([], [SCOUT]):
         doc = {"routes": routes, "plan_paths": [PLAN_REL], "carried": []}
         assert critique_coupling.decide(doc, RESOLUTION, {}, ROOT, "o/r", None) == (routes, [])
+
+
+def test_missing_inputs_are_fetched_at_the_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    text, _fp = _with_fp()
+    calls: list[tuple[Any, ...]] = []
+
+    def fetch(repo: str, token: str | None, head: str, paths: list[str]) -> dict[str, dict[str, str | None]]:
+        calls.append((repo, token, head, paths))
+        return {PLAN_REL: {"plan": text, "sidecar": None}}
+
+    monkeypatch.setattr(rescout, "head_inputs", fetch)
+    doc = {"routes": [SCOUT, CRITIC], "plan_paths": [PLAN_REL], "carried": []}
+    routes, blocked = critique_coupling.decide(doc, RESOLUTION, None, ROOT, "o/r", "tok")
+    assert routes == [SCOUT, CRITIC] and blocked == []
+    assert calls == [("o/r", "tok", RESOLUTION["head_sha"], [PLAN_REL])]
+
+    def broken(*_a: Any) -> Any:
+        raise rescout.Unreadable("gone")
+
+    monkeypatch.setattr(rescout, "head_inputs", broken)
+    routes, blocked = critique_coupling.decide(doc, RESOLUTION, None, ROOT, "o/r", "tok")
+    assert routes == [SCOUT] and blocked[0]["reason"] == "unreadable"
