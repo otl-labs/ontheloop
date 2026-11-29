@@ -6,7 +6,8 @@ slug: conformance-suite-selection
 intent: >-
   Keep the persona image conformance suite out of the fast tier's affected-test selection, as its design intended, so it runs once,
   serially, in pr-validate's own conformance step and no longer kills an xdist worker under the 60s per-test timeout (rec-5767);
-  the dedicated step's trigger also covers the suite's own direct inputs, so moving it costs no recall.
+  the dedicated step's trigger also covers every direct input of the suite, including renames and deletes, so moving it costs no
+  recall.
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-conformance-suite-selection.yaml
@@ -24,39 +25,57 @@ scope:
   action: Modify
   purpose: >-
     scan_test_texts yields only test modules: files whose basename matches a new module constant TEST_MODULE_GLOB = "test_*.py"
-    (rglob(TEST_MODULE_GLOB) in place of rglob("*.py")), the same naming pyproject.toml's python_files and every graph channel
-    already use (affected_graph._EDITED_TEST_RE, _module_to_test_path, the mirror-map and conftest-subtree rglob("test_*.py")). The
-    three text channels (data_edge, data_edge_mention, directory_reference) are today the only channels that can select a non-test
-    module, and pytest runs any file passed by path whatever its name. The scan_test_texts docstring says why. No other change.
+    (rglob(TEST_MODULE_GLOB) in place of rglob("*.py")), the naming pyproject.toml's python_files declares and the graph channels'
+    rglob("test_*.py") scans already use (affected_graph.py tests-tree import closure and mirror map, affected_tests.py conftest
+    subtree). The three text channels (data_edge, data_edge_mention, directory_reference) are today the only channels that can
+    select a non-test module, and pytest runs any file passed by path whatever its name. The scan_test_texts docstring says why;
+    scan_reference_channels' docstring "One pass over tests/**/*.py" becomes tests/**/test_*.py. No other change.
+- file: scripts/checks/deps/affected_tests.py
+  action: Modify
+  purpose: >-
+    Docstring only: _data_edge_channel's "Single-pass scan of tests/**/*.py" becomes tests/**/test_*.py, and the module docstring's
+    channel 2 line notes the text channels scan test modules only (Decision 281 cl.2: the edited-set floor is unchanged). No code
+    change.
 - file: tests/checks/deps/test_affected_channels.py
   action: Modify
   purpose: >-
     TestScanTestTexts gains test_only_test_modules_are_scanned (a tmp tree with tests/pkg/test_a.py, tests/pkg/conformance_suite.py,
     tests/pkg/helper.py and tests/pkg/conftest.py yields only tests/pkg/test_a.py) and test_test_module_glob_matches_pyproject_python_files
     (ac.TEST_MODULE_GLOB equals the single entry of pyproject.toml's [tool.pytest.ini_options] python_files, read with tomllib, so
-    the two cannot drift). The three existing nodes keep passing unchanged (they already use test_*.py names).
+    the two cannot drift). test_unreadable_entry_is_skipped_without_losing_its_siblings renames its directory fixture tests/artifact.py
+    to tests/test_artifact.py and test_yields_relpath_and_text_skipping_pycache keeps its __pycache__/test_b.py, so both still reach
+    the OSError and pycache branches they name.
 - file: tests/checks/deps/affected_tests/test_channels.py
   action: Modify
   purpose: >-
     TestDataEdgeChannel gains test_explicit_suite_referencing_a_changed_file_is_not_selected: a tmp tree whose
     tests/persona_hosts/conformance_suite.py and tests/persona_hosts/test_pin.py both quote "docs/contracts/project-configuration.yaml";
     derive_affected_tests([("M", "docs/contracts/project-configuration.yaml")]) selects tests/persona_hosts/test_pin.py and not the
-    suite, and the manifest provenance has no entry for the suite. This is rec-5767's new acceptance node.
+    suite, and the manifest provenance has no entry for the suite. This is rec-5767's new acceptance node. In
+    TestDataEdgeChannelEdgeCases, test_pycache_entries_skipped renames its fixture tests/__pycache__/cached.py to
+    tests/__pycache__/test_cached.py and test_unreadable_test_file_is_skipped_not_fatal renames tests/weird_dir.py to
+    tests/test_weird_dir.py, so neither becomes vacuous under the new filter; assertions unchanged.
 - file: scripts/ci/persona_image_changed.py
   action: Modify
   purpose: >-
-    EXTRA gains "src/turn_capture/host_run.py", the one direct first-party import of the conformance suite that neither the pin's
-    build inputs nor EXTRA covered (src/persona_hosts/ and the pin's copy list cover the rest), so a change to it runs the dedicated
-    conformance step. Nothing else changes.
+    Two edits. (1) EXTRA gains "src/turn_capture/host_run.py" (imported by the suite) and "scripts/personas/telemetry_rows.py"
+    (run by test_cli_run_is_measured as -m scripts.personas.telemetry_rows), the suite's two direct first-party inputs that neither
+    the pin's build inputs nor EXTRA covered; src/persona_hosts/ covers src.persona_hosts.local_container.cli and the pin's copy list
+    covers the two contracts. (2) decide()'s git diff passes --no-renames, so a rename or move of an input lists its old path too
+    (default rename detection lists only the destination, so a moved-out input read run=false); the fast tier's status-aware diff
+    already uses --no-renames (scripts/checks/_common.py get_status_aware_diff). Nothing else changes.
 - file: tests/ci/test_persona_image_changed.py
   action: Modify
   purpose: >-
-    The parametrized test_each_input_and_extra_path_triggers list gains "src/turn_capture/host_run.py". New
-    test_conformance_suite_direct_inputs_trigger_the_step reads tests/persona_hosts/conformance_suite.py with ast: every direct
-    `from src... / scripts... / tests... import` module resolved to its repo file, plus every string literal in the file naming an
-    existing repo path (the data files it reads), must satisfy script.touches([path], parse_inputs(live pin) + list(EXTRA)); a
-    failure names the uncovered path. Live-tree test, no git. Graduated shard persona-image-twin-ci-step kept: its node
-    test_ci_step_shape stays and passes unchanged.
+    The parametrized test_each_input_and_extra_path_triggers list gains "src/turn_capture/host_run.py" and
+    "scripts/personas/telemetry_rows.py". New test_conformance_suite_direct_inputs_trigger_the_step reads
+    tests/persona_hosts/conformance_suite.py with ast: every direct `import` / `from ... import` of a src, scripts or tests module,
+    every string literal that is a first-party dotted module name (regex ^(src|scripts|tests)(\.\w+)+$, the -m targets), each
+    resolved to its repo file (<path>.py or <path>/__init__.py), plus every string literal naming an existing repo path (the data
+    files it reads), must satisfy script.touches([path], parse_inputs(live pin) + list(EXTRA)); a failure names the uncovered path.
+    Live-tree test, no git. New test_renamed_input_still_triggers: in the _repo tmp repo, `git mv a.py moved/a.py` (a copy input
+    moved out of every covered entry) and commit; decide() returns run=true. Graduated shard persona-image-twin-ci-step kept: its
+    node test_ci_step_shape stays and passes unchanged.
 bundled_recommendations:
 - rec-5767
 followon_recs: []
@@ -66,8 +85,9 @@ acceptance_criteria:
   passes, and fails on main (main selects the suite).
 - On the real tree, a diff changing docs/contracts/project-configuration.yaml no longer selects tests/persona_hosts/conformance_suite.py
   (VP 4).
-- tests/ci/test_persona_image_changed.py::test_conformance_suite_direct_inputs_trigger_the_step passes and fails on main
-  (host_run.py uncovered).
+- tests/ci/test_persona_image_changed.py::test_conformance_suite_direct_inputs_trigger_the_step (imports, -m module strings and
+  data paths) and ::test_renamed_input_still_triggers pass, and both fail on main (host_run.py and telemetry_rows.py uncovered; a
+  moved-out input reads run=false).
 - The build PR's pr-validate runs the dedicated "Persona image conformance (local_container suite)" step and it passes (VP 7).
 - 'After the merge, #2567 rebased onto main uploads a selection manifest without the suite and no fast-tier worker crashes in it (VP 8).'
 verification_plan:
@@ -97,11 +117,12 @@ verification_plan:
   graduation_check_id: conformance-suite-selection-scan
 - step: 3
   phase: pre-deploy
-  action: The trigger covers the suite's direct inputs (the new node; absent on main, so the plan-time replay reads target_absent).
-  command: bin/venv-python -m pytest tests/ci/test_persona_image_changed.py::test_conformance_suite_direct_inputs_trigger_the_step -q
-  expected: exit 0, the node passes
-  fix_if: test_conformance_suite_direct_inputs_trigger_the_step names an uncovered path; add that path to EXTRA, never narrow the
-    test
+  action: The trigger covers the suite's direct inputs, renames included (the new nodes; absent on main, so the plan-time replay reads target_absent).
+  command: bin/venv-python -m pytest tests/ci/test_persona_image_changed.py::test_conformance_suite_direct_inputs_trigger_the_step
+    tests/ci/test_persona_image_changed.py::test_renamed_input_still_triggers -q
+  expected: exit 0, both nodes pass
+  fix_if: 'the direct-inputs node names an uncovered path: add that path to EXTRA, never narrow the test; the rename node reads
+    run=false: --no-renames is missing from the decide() diff'
   hermetic: true
   expected_literals:
   - passed
@@ -145,6 +166,7 @@ verification_plan:
     Real CI run on the build PR (it changes scripts/ci/persona_image_changed.py, an EXTRA path, so the dedicated step runs): its
     pr-validate job <job_id> shows the "Persona image inputs changed?" step printing run=true and the "Persona image conformance
     (local_container suite)" step concluding success, with its duration recorded in the PR body as the single cold build's cost.
+    A session reads it with mcp__github__actions_get (get_workflow_job); the command is the equivalent read.
   command: gh api repos/otl-labs/ontheloop/actions/jobs/<job_id> --jq '.steps[] | select(.name | startswith("Persona image conformance"))
     | .conclusion'
   expected: prints success
@@ -159,7 +181,9 @@ verification_plan:
     The real case: after the merge, #2567 (rec-5710 build) rebased onto main. Its pr-validate run <run_id> uploads a
     selection-manifest that does not list the suite, and its fast-tier log has no "node down" line. Report to the coordinator
     that rec-5767 is on main so #2567 can proceed. #2567 may still be red on the separate non-test budget breach (rec-5768); that
-    does not fail this step, but then its dedicated conformance step is skipped, so VP 7 stays the dedicated-step proof.
+    does not fail this step, but then its dedicated conformance step is skipped, so VP 7 stays the dedicated-step proof. A session
+    reads the artifact and log with mcp__github__ tools (actions_list list_workflow_run_artifacts, get_job_logs); the command is
+    the equivalent read.
   command: d=$(mktemp -d) && gh run download <run_id> -R otl-labs/ontheloop -n selection-manifest -D "$d" && ! grep -q "tests/persona_hosts/conformance_suite.py"
     "$d/selection-manifest.json" && ! gh run view <run_id> -R otl-labs/ontheloop --log | grep -q "node down" && echo SUITE-OUT-OF-FAST-TIER
   expected: prints SUITE-OUT-OF-FAST-TIER
@@ -171,8 +195,9 @@ verification_plan:
 - step: 9
   phase: post-deploy
   action: 'The squash commit carries Resolves: rec-5767 and merge_step readback reads it; ci.yml''s closure job closes the rec.'
-  command: bin/venv-python -m scripts.session.merge_step readback --slug conformance-suite-selection --sha <merge_sha>
-  expected: readback OK naming rec-5767, then (after the closure job) recs_by_ids shows rec-5767 status closed
+  command: 'bin/venv-python -m scripts.session.merge_step readback --slug conformance-suite-selection --sha <merge_sha> && bin/venv-python
+    -c "from src.common import ducklake_reader_client as c; print([r[''status''] for r in c.make_reader().named(''recs_by_ids'', ids=''rec-5767'')])"'
+  expected: readback OK naming rec-5767, then (after ci.yml's closure job) the last line prints ['closed']
   fix_if: 'MISSING: follow merge_step recover'
   hermetic: false
   graduation: waive
@@ -183,11 +208,17 @@ test_obligations:
   verification_step: 1
   test_selector: tests/checks/deps/affected_tests/test_channels.py::TestDataEdgeChannel::test_explicit_suite_referencing_a_changed_file_is_not_selected
   red_green_expectation: red before (main selects the suite through data_edge), green after
+- source: scripts/checks/deps/affected_tests.py
+  behavior: docstrings name the narrowed text-channel scan pool
+  verification_step: 5
+  command: bin/venv-python -m pytest tests/checks/deps/ tests/ci/test_persona_image_changed.py -q
+  waiver_reason: docstring-only edit with no behaviour of its own; the regression sweep in VP 5 covers the module
 - source: scripts/ci/persona_image_changed.py
-  behavior: every direct first-party import and data path of the conformance suite triggers the dedicated conformance step
+  behavior: every direct first-party import, -m module and data path of the conformance suite triggers the dedicated conformance
+    step, and a renamed or moved input still triggers it
   verification_step: 3
   test_selector: tests/ci/test_persona_image_changed.py::test_conformance_suite_direct_inputs_trigger_the_step
-  red_green_expectation: red before (src/turn_capture/host_run.py uncovered), green after
+  red_green_expectation: red before (src/turn_capture/host_run.py and scripts/personas/telemetry_rows.py uncovered), green after
 constraints:
 - 'Root-cause fix, not a timeout change: --timeout 60, --timeout-method=thread and -n auto in scripts/checks/_pytest_diff.py stay untouched;
   no timeout mark, no PERSONA_IMAGE_UNDER_TEST in --pre, no new CI job (job slots are the main CI cost, operator 2026-11-27).'
@@ -202,9 +233,11 @@ context:
   46204556670 (#2567, data_edge, worker crash), 46064115838 (#2547, data_edge_mention, passed). Kill mechanism (timeout, not OOM)
   inferred: xdist does not relay pytest-timeout''s stack dump.'
 - 'No recall lost: the full tier never runs the suite (default collection), the graph channels already exclude non-test modules,
-  and an AST scan of tests/ finds conformance_suite.py the only non-test_*.py file that defines tests. The dedicated step covers
-  the suite''s direct inputs (VP 3); its transitive imports (src/turn_capture/*, src/sensitive_values/*) were never a trigger and
-  are not made one.'
+  and an AST scan of tests/ finds conformance_suite.py the only non-test_*.py file that defines tests. Today the fast tier also
+  selects the suite on a delete or rename of a direct input (VTS-02 dotted token; measured: a D of scripts/personas/telemetry_rows.py
+  attributes it to data_edge), so the dedicated step''s trigger takes those over: every direct import and -m module, with
+  --no-renames (VP 3). The suite''s transitive imports (src/turn_capture/*, src/sensitive_values/*) were never a trigger and are not
+  made one.'
 - 'Ownership: scripts/checks/deps/ has no open PR (#2288 touches other files) and no ws-ci-reform rec; persona_image_changed.py is
   ours (#2169). Separate blocker on #2567: rec-5768 (non-test budget, escalated pre-commit scan), not bundled.'
 - 'Related-work check: scripts.ci_rca.red_overlap verdict clear (no reds).'
@@ -218,6 +251,19 @@ context:
   intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.1 2/5.'
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:a8f8083eef34d666d332b1eed3ffb345854d8f3fe281274876cc49745b5c5831'}
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 2
+  nits: 5
+  findings:
+  - {id: '5c:decide-rename', severity: blocking, origin: judgement, anchor: 'scope[3].purpose', subject: 'decide() diff gains --no-renames; test_renamed_input_still_triggers moves a covered input out (reproduced: default rename detection lists only the destination)', disposition: fixed}
+  - {id: '12e:extra-telemetry-rows', severity: blocking, origin: judgement, anchor: 'scope[3].purpose EXTRA; verification_plan[2]', subject: 'EXTRA gains telemetry_rows.py (re-measured: its D selects the suite on main); the inputs node resolves dotted -m strings; intent restated', disposition: fixed}
+  - {id: '12c-1:vacuous-osError-nodes', severity: nit, origin: mechanical, anchor: 'scope[1].purpose; scope[2].purpose', subject: 'fixtures renamed to test_artifact.py, __pycache__/test_cached.py and test_weird_dir.py so the skip branches stay exercised', disposition: fixed}
+  - {id: '8:edited-test-re-claim', severity: nit, origin: judgement, anchor: 'scope[0].purpose', subject: 'claim now names the graph channels rglob("test_*.py") scans and pyproject python_files, not _EDITED_TEST_RE', disposition: fixed}
+  - {id: '8:docstring-drift', severity: nit, origin: mechanical, anchor: 'scope[0].purpose', subject: scan_reference_channels docstring in scope; affected_tests.py docstring-only row added, disposition: fixed}
+  - {id: '12c:vp7-vp8-gh-cli', severity: nit, origin: judgement, anchor: 'verification_plan[6]; verification_plan[7]', subject: VP 7 and VP 8 name the mcp__github__ reads a session uses; the command stays the equivalent shell read, disposition: fixed}
+  - {id: '12k:vp9-closure-readback', severity: nit, origin: judgement, anchor: 'verification_plan[8]', subject: VP 9 command reads recs_by_ids after merge_step readback, disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -226,10 +272,13 @@ pre_implementation_checklist:
 - Acceptance criteria understood and verifiable
 execution_steps:
 - scripts/checks/deps/affected_channels.py -- add TEST_MODULE_GLOB and filter scan_test_texts by it; update its docstring.
-- tests/checks/deps/test_affected_channels.py and tests/checks/deps/affected_tests/test_channels.py -- add the three nodes; confirm
-  each fails against main's affected_channels.py first.
-- scripts/ci/persona_image_changed.py -- add src/turn_capture/host_run.py to EXTRA; tests/ci/test_persona_image_changed.py -- extend
-  the parametrized list and add the direct-inputs node; confirm it fails before the EXTRA edit.
+- tests/checks/deps/test_affected_channels.py and tests/checks/deps/affected_tests/test_channels.py -- add the three nodes and rename
+  the four fixtures named in scope; confirm each new node fails against main's affected_channels.py first.
+- scripts/checks/deps/affected_tests.py -- the two docstring lines only.
+- scripts/ci/persona_image_changed.py -- add src/turn_capture/host_run.py and scripts/personas/telemetry_rows.py to EXTRA and
+  --no-renames to the decide() diff; tests/ci/test_persona_image_changed.py -- extend the parametrized list, add the direct-inputs
+  and rename nodes; confirm both fail before the edit.
 - Execute the Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55).
 - 'Report: what was implemented, verification results, the dedicated step''s duration on the build PR, and the #2567 read-back.'
-rollback: Revert the squash commit; the suite returns to fast-tier selection on contract changes and the trigger loses host_run.py.
+rollback: Revert the squash commit; the suite returns to fast-tier selection on contract changes and the trigger loses its two new
+  inputs and --no-renames.
