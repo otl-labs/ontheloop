@@ -355,7 +355,7 @@ def _derive_enforced_elsewhere_pointers(scope: list[dict[str, str]], rules: dict
 
 
 def _derive_lint(data: dict[str, Any], data_root: Path | None, *, report: bool) -> plan_lint.LintResult:
-    data_only = (
+    data_only: dict[str, Any] = (
         {} if data_root is None else {"contract_path": ROOT / "docs/contracts/plan-obligations.yaml", "data_only": True}
     )
     return plan_lint.derive(data, data_root or ROOT, report=report, **data_only)
