@@ -6,6 +6,7 @@ registered, and it does not constrain permission posture (permissions, model and
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import subprocess
@@ -276,3 +277,49 @@ def test_claude_md_and_agent_definitions_are_boundary_paths(monkeypatch: pytest.
     for path in ("scripts/CLAUDE.md", ".claude/agents/scheduled/ci-rca.md"):
         assert risk_scoring.compute_automatable(path, "S") is False, path
     assert risk_scoring.compute_automatable("scripts/unrelated_helper.py", "S") is True
+
+
+def _module_files(name: str) -> list[str]:
+    base = name.replace(".", "/")
+    return [p for p in (f"{base}.py", f"{base}/__init__.py") if (ROOT / p).is_file()]
+
+
+def _repo_imports(rel: str) -> set[str]:
+    """Repo-local files a module imports (module- and function-level; relative imports resolved against its package)."""
+    path = ROOT / rel
+    package = rel.removesuffix(".py").replace("/", ".").rsplit(".", 1)[0]
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parts = package.split(".")[: len(package.split(".")) - (node.level - 1)]
+                base = ".".join([*parts, *([node.module] if node.module else [])])
+            names = [base, *[f"{base}.{a.name}" for a in node.names]]
+        for name in names:
+            if name.split(".")[0] in {"scripts", "src"}:
+                found.update(_module_files(name))
+    return found
+
+
+def test_dual_run_grader_paths_are_boundary_paths() -> None:
+    package = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "scripts/personas/dual_run").glob("*.py"))
+    roots = [*package, "scripts/persona_contracts/findings_read.py", "scripts/persona_contracts/findings.py"]
+    wanted = {"docs/contracts/persona-dual-run.yaml", "audits/dual-run/code_reviewer/x.yaml"}
+    for rel in roots:
+        wanted |= _repo_imports(rel)
+    uncovered = sorted(p for p in wanted if not p.endswith("/__init__.py") and not _covered(p, _patterns()))
+    assert not uncovered, f"grader paths missing from boundary_patterns: {uncovered}"
+    for rel in package:
+        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                fn = node.func
+                name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+                assert name not in {"import_module", "__import__"}, f"{rel}: a string import the ast walk cannot follow"
+            if isinstance(node, ast.List):
+                values = [e.value for e in node.elts if isinstance(e, ast.Constant)]
+                assert "-m" not in values, f"{rel}: a subprocess -m invocation the ast walk cannot follow"

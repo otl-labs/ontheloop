@@ -232,6 +232,27 @@ def test_escaped_entry_is_decoded_and_no_text_is_printed(
     assert capsys.readouterr().err.startswith("error: ")
 
 
+def test_in_session_rows_carry_the_served_model_of_their_model_calls() -> None:
+    named, content = _in_session_fixture()
+
+    def call(session: str, model: str, ordinal: int) -> dict[str, Any]:
+        row = {"observation_type": "model_call", "session_id": session, "model": model, "source_ordinal": ordinal}
+        return {"table_name": "telemetry_observations", "row_json": json.dumps(row), "total_rows": 5, "roots_in_tree": 1}
+
+    base = named
+
+    def with_calls(verb: str, **params: Any) -> list[dict[str, Any]]:
+        rows = base(verb, **params)
+        if verb == "session_tree_rows" and params["offset"] == 0:
+            return [*rows, call("child", "model-a", 1), call("child", "model-b", 2), call("other", "model-x", 9)]
+        return rows
+
+    rows = findings_read.read_in_session(with_calls, content, "2026-11-25", "2026-11-25")
+    assert [r.served_model for r in rows] == ["model-b"]
+    rows = findings_read.read_in_session(named, content, "2026-11-25", "2026-11-25")
+    assert [r.served_model for r in rows] == [None]
+
+
 def test_the_read_imports_no_writer_and_writes_nothing() -> None:
     tree = ast.parse(SRC.read_text(encoding="utf-8"))
     names: list[str] = []
