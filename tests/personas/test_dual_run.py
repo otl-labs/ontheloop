@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -17,6 +16,7 @@ from scripts.personas.dual_run import __main__ as tool
 from scripts.personas.dual_run import count, pairing, records, registration
 from scripts.personas.dual_run.judge import Finding, HeadFacts, PrFacts, Review
 from scripts.personas.dual_run.judge import judge as judge_fn
+from tests.personas.dual_run_fakes import FakeGet, _commit, sha, verdict_run
 
 ROOT = Path(__file__).resolve().parents[2]
 PERSONA = "code_reviewer"
@@ -131,50 +131,14 @@ def test_a_pr_with_three_agreeing_heads_adds_one_to_the_streak() -> None:
     assert [p.mark for p in got.prs] == ["counted", "pending"] and got.streak == 1
 
 
-class FakeGet:
-    def __init__(self, runs: dict[str, list[dict[str, Any]]], commits: list[dict[str, Any]], tip: str) -> None:
-        self.runs, self.commits, self.tip = runs, commits, tip
-
-    def __call__(self, path: str) -> tuple[int, bytes]:
-        if "/pulls/7/files" in path:
-            return 200, json.dumps([{"filename": "scripts/a.py"}]).encode()
-        if "/pulls/7/commits" in path:
-            return 200, json.dumps(self.commits).encode()
-        if path.endswith("/pulls/7") or "/pulls/7?" in path:
-            return 200, json.dumps(
-                {
-                    "state": "closed",
-                    "merged_at": "2026-11-28T12:00:00Z",
-                    "closed_at": "2026-11-28T12:00:00Z",
-                    "head": {"sha": self.tip, "ref": "claude/x"},
-                }
-            ).encode()
-        if "/actions/workflows/" in path:
-            sha = re.search(r"head_sha=([0-9a-z]+)", path)
-            rows = self.runs.get(sha.group(1), []) if sha else []
-            return 200, json.dumps({"workflow_runs": rows if "page=1" in path else []}).encode()
-        return 404, b""
-
-
-def _commit(sha: str, when: str, message: str = "x", login: str = "u") -> dict[str, Any]:
-    return {"sha": sha, "committer": {"login": login}, "commit": {"message": message, "committer": {"date": when}}}
-
-
 def test_a_pr_with_a_head_before_day_from_is_read_whole() -> None:
-    run = {
-        "created_at": "2026-11-26T10:00:00Z",
-        "updated_at": "2026-11-26T10:05:00Z",
-        "conclusion": "success",
-        "event": "workflow_run",
-    }
-    commits = [
-        _commit("a1", "2026-11-26T09:00:00Z"),
-        _commit("a2", "2026-11-26T11:00:00Z"),
-        _commit("a3", "2026-11-28T09:00:00Z"),
-    ]
-    get = FakeGet({"a1": [run], "a3": [run]}, commits, tip="a3")
-    facts = tool.pr_facts(get, "o/r", 7, {}, {})
-    assert [h.sha for h in facts.heads] == ["a1", "a3"]
+    a1, a2, a3 = sha("a1"), sha("a2"), sha("a3")
+    commits = [_commit(a1, "2026-11-26T09:00:00Z"), _commit(a2, "2026-11-26T11:00:00Z"), _commit(a3, "2026-11-28T09:00:00Z")]
+    runs = [verdict_run(a1, "2026-11-26T10:00:00Z"), verdict_run(a3, "2026-11-26T10:00:00Z")]
+    get = FakeGet(commits, tip=a3, verdict_runs=runs)
+    index = tool.verdict_run_index(get, "o/r", "2026-11-26", "2026-11-26")
+    facts = tool.pr_facts(get, "o/r", 7, {}, {}, index, tool._single(get, "/repos/o/r/pulls/7"))
+    assert [h.sha for h in facts.heads] == [a1, a3]
     assert facts.heads[0].actions_created_at == pytest.approx(tool.epoch("2026-11-26T10:00:00Z"))
     assert tool.lookback_day(tool.epoch("2026-11-26T10:00:00Z") or 0) == "2026-11-24"
 
@@ -293,10 +257,10 @@ class FakeGit:
 def test_watched_source_changes_on_main_reset_the_count(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(count, "selection_at", lambda git, rev, persona: "enabled/high")
     files: dict[tuple[str, str], str] = {}
-    for sha, version, tree in (("c1", "2", "t1"), ("c2", "2", "t1"), ("c3", "3", "t1"), ("c4", "3", "t2")):
-        files[(sha, count.PROJECTION)] = f"PROJECTION_VERSION = {version}\n"
-        files[(sha, count.JUDGE_DIR + "/__tree__")] = tree
-        files[(sha, count.IMPLEMENT)] = count.HEADING + "\nbody\n## Step 8\n"
+    for sha_, version, tree in (("c1", "2", "t1"), ("c2", "2", "t1"), ("c3", "3", "t1"), ("c4", "3", "t2")):
+        files[(sha_, count.PROJECTION)] = f"PROJECTION_VERSION = {version}\n"
+        files[(sha_, count.JUDGE_DIR + "/__tree__")] = tree
+        files[(sha_, count.IMPLEMENT)] = count.HEADING + "\nbody\n## Step 8\n"
     files[("c2", count.IMPLEMENT)] = count.HEADING + "\nbody changed\n## Step 8\n"
     log = {"|".join(count.WATCHED): [("c1", 10), ("c2", 20), ("c3", 30), ("c4", 40)]}
     git = FakeGit(files, log)
@@ -502,7 +466,7 @@ def test_run_assembles_the_read_back_from_stubbed_sources(monkeypatch: pytest.Mo
     git = FakeGit({(registration.REF, registration.PATH): REG_TEXT}, {registration.PATH: [("r1", 50)]})
     git.files[("r1", registration.PATH)] = REG_TEXT
     monkeypatch.setattr(tool, "make_git", lambda root: git)
-    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([], {}))
+    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([], {}, {}))
     monkeypatch.setattr(findings_read, "verdict_app_id", lambda root: 1)
     monkeypatch.setattr(findings_read, "read_actions", lambda *a: ([], []))
     monkeypatch.setattr(findings_read, "read_in_session", lambda *a: [])
@@ -521,10 +485,11 @@ def test_a_pr_with_an_unreviewed_verdict_head_is_not_counted() -> None:
 
 
 def test_earliest_run_reads_a_pr_back_to_its_first_head() -> None:
-    early = {"created_at": "2026-11-20T10:00:00Z", "updated_at": "2026-11-20T10:05:00Z", "conclusion": "success", "event": "x"}
-    late = {**early, "created_at": "2026-11-28T10:00:00Z"}
-    get = FakeGet(
-        {"a1": [early], "a3": [late]}, [_commit("a1", "2026-11-20T09:00:00Z"), _commit("a3", "2026-11-28T09:00:00Z")], tip="a3"
-    )
-    assert tool.earliest_run(get, "o/r", 7) == pytest.approx(tool.epoch("2026-11-20T10:00:00Z"))
-    assert tool.earliest_run(FakeGet({}, [_commit("a1", "2026-11-20T09:00:00Z")], tip="a1"), "o/r", 7) is None
+    a1, a3 = sha("a1"), sha("a3")
+    runs = [verdict_run(a1, "2026-11-20T10:00:00Z"), verdict_run(a3, "2026-11-28T10:00:00Z")]
+    commits = [_commit(a1, "2026-11-20T09:00:00Z"), _commit(a3, "2026-11-28T09:00:00Z")]
+    get = FakeGet(commits, tip=a3, verdict_runs=runs)
+    index = tool.verdict_run_index(get, "o/r", "2026-11-20", "2026-11-28")
+    assert tool.earliest_run(get, "o/r", 7, index) == pytest.approx(tool.epoch("2026-11-20T10:00:00Z"))
+    lone = FakeGet([_commit(a1, "2026-11-20T09:00:00Z")], tip=a1)
+    assert tool.earliest_run(lone, "o/r", 7, {}) is None
