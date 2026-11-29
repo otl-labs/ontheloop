@@ -71,10 +71,14 @@ scope:
     "scripts/personas/telemetry_rows.py". New test_conformance_suite_direct_inputs_trigger_the_step reads
     tests/persona_hosts/conformance_suite.py with ast: every direct `import` / `from ... import` of a src, scripts or tests module,
     every string literal that is a first-party dotted module name (regex ^(src|scripts|tests)(\.\w+)+$, the -m targets), each
-    resolved to its repo file (<path>.py or <path>/__init__.py), plus every string literal naming an existing repo path (the data
-    files it reads), must satisfy script.touches([path], parse_inputs(live pin) + list(EXTRA)); a failure names the uncovered path.
-    Live-tree test, no git. New test_renamed_input_still_triggers: in the _repo tmp repo, `git mv a.py moved/a.py` (a copy input
-    moved out of every covered entry) and commit; decide() returns run=true. Graduated shard persona-image-twin-ci-step kept: its
+    resolved to its repo file (<path>.py or <path>/__init__.py), plus every data-path literal (a string constant that contains
+    "/", does not start with "/", has no newline, and is_file() under ROOT, checked inside try/except OSError so the module
+    docstring and bare words such as "docker" or "logs" are not paths), must satisfy script.touches([path], parse_inputs(live pin)
+    + list(EXTRA)); a failure names the uncovered path. Measured this session on main: the rule finds 7 inputs and exactly two
+    uncovered, src/turn_capture/host_run.py and scripts/personas/telemetry_rows.py. Live-tree test, no git. New
+    test_renamed_input_still_triggers: a _repo tmp repo whose base commit already holds a.py (a copy input; _repo gains an optional
+    files argument or the node commits a.py and re-reads rev-parse HEAD as base), then `git mv a.py moved/a.py` (moved out of every
+    covered entry) and commit; decide() returns run=true. Graduated shard persona-image-twin-ci-step kept: its
     node test_ci_step_shape stays and passes unchanged.
 bundled_recommendations:
 - rec-5767
@@ -121,8 +125,9 @@ verification_plan:
   command: bin/venv-python -m pytest tests/ci/test_persona_image_changed.py::test_conformance_suite_direct_inputs_trigger_the_step
     tests/ci/test_persona_image_changed.py::test_renamed_input_still_triggers -q
   expected: exit 0, both nodes pass
-  fix_if: 'the direct-inputs node names an uncovered path: add that path to EXTRA, never narrow the test; the rename node reads
-    run=false: --no-renames is missing from the decide() diff'
+  fix_if: 'the direct-inputs node names an uncovered path: add it to EXTRA when it is a real input of the suite, or tighten the
+    literal rule only when the path is shown not to be one (never drop the import or -m legs); the rename node reads run=false:
+    --no-renames is missing from the decide() diff, or a.py is not in the base commit'
   hermetic: true
   expected_literals:
   - passed
@@ -185,7 +190,8 @@ verification_plan:
     reads the artifact and log with mcp__github__ tools (actions_list list_workflow_run_artifacts, get_job_logs); the command is
     the equivalent read.
   command: d=$(mktemp -d) && gh run download <run_id> -R otl-labs/ontheloop -n selection-manifest -D "$d" && ! grep -q "tests/persona_hosts/conformance_suite.py"
-    "$d/selection-manifest.json" && ! gh run view <run_id> -R otl-labs/ontheloop --log | grep -q "node down" && echo SUITE-OUT-OF-FAST-TIER
+    "$d/selection-manifest.json" && gh run view <run_id> -R otl-labs/ontheloop --log > "$d/log" && test -s "$d/log" && ! grep -q "node
+    down" "$d/log" && echo SUITE-OUT-OF-FAST-TIER
   expected: prints SUITE-OUT-OF-FAST-TIER
   fix_if: 'the manifest lists the suite: the build did not reach that run''s base, so check the run''s head contains the merge; a node
     down line in another test: a different defect, file a rec and report it'
@@ -215,10 +221,15 @@ test_obligations:
   waiver_reason: docstring-only edit with no behaviour of its own; the regression sweep in VP 5 covers the module
 - source: scripts/ci/persona_image_changed.py
   behavior: every direct first-party import, -m module and data path of the conformance suite triggers the dedicated conformance
-    step, and a renamed or moved input still triggers it
+    step
   verification_step: 3
   test_selector: tests/ci/test_persona_image_changed.py::test_conformance_suite_direct_inputs_trigger_the_step
   red_green_expectation: red before (src/turn_capture/host_run.py and scripts/personas/telemetry_rows.py uncovered), green after
+- source: scripts/ci/persona_image_changed.py
+  behavior: a renamed or moved input lists its old path, so the dedicated conformance step still runs
+  verification_step: 3
+  test_selector: tests/ci/test_persona_image_changed.py::test_renamed_input_still_triggers
+  red_green_expectation: red before (default rename detection lists only moved/a.py, run=false), green after
 constraints:
 - 'Root-cause fix, not a timeout change: --timeout 60, --timeout-method=thread and -n auto in scripts/checks/_pytest_diff.py stay untouched;
   no timeout mark, no PERSONA_IMAGE_UNDER_TEST in --pre, no new CI job (job slots are the main CI cost, operator 2026-11-27).'
@@ -266,6 +277,16 @@ gate_rounds:
   - {id: '12c:vp7-vp8-gh-cli', severity: nit, origin: judgement, anchor: 'verification_plan[6]; verification_plan[7]', subject: VP 7 and VP 8 name the mcp__github__ reads a session uses; the command stays the equivalent shell read, disposition: fixed}
   - {id: '12k:vp9-closure-readback', severity: nit, origin: judgement, anchor: 'verification_plan[8]', subject: VP 9 command reads recs_by_ids after merge_step readback, disposition: fixed}
 - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:c8c18657bc0ba5717607be5ff4f2bc1beeaa63c9195bc58a3e1080d03383f24d'}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 3
+  findings:
+  - {id: '12c-1:direct-inputs-literal-rule', severity: blocking, origin: judgement, anchor: 'scope[5].purpose; verification_plan[2].fix_if', subject: 'data-path leg needs a slash, relative, no newline, is_file, OSError-guarded; re-measured: 7 inputs, 2 uncovered; fix_if restated', disposition: fixed}
+  - {id: '12c-1:rename-fixture-base', severity: nit, origin: judgement, anchor: 'scope[5].purpose', subject: rename node commits a.py in the base commit before the move, disposition: fixed}
+  - {id: '12c-1:obligation-rename-selector', severity: nit, origin: mechanical, anchor: 'test_obligations[2]', subject: second obligation row links test_renamed_input_still_triggers, disposition: fixed}
+  - {id: '12c:vp8-vacuous-log-grep', severity: nit, origin: judgement, anchor: 'verification_plan[7].command', subject: VP 8 writes the log to a file and asserts it non-empty before the negative grep, disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
