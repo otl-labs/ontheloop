@@ -87,24 +87,65 @@ def _runs(get: Get, repo: str, workflow: str, sha: str) -> list[dict[str, Any]]:
     ]
 
 
-def window_pr_numbers(get: Get, repo: str, day_from: str, day_to: str) -> tuple[list[int], dict[int, float]]:
-    """PR numbers of the window's persona-verdict runs, and each PR's earliest run creation epoch (window runs only)."""
-    runs = _paged(get, f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?created={day_from}..{day_to}", "workflow_runs")
+Index = dict[str, list[dict[str, Any]]]
+
+
+def _day_runs(get: Get, repo: str, day: str) -> list[dict[str, Any]]:
+    """Every persona-verdict.yml run created on one UTC day; a listing that cannot be read whole is listing_not_complete."""
+    path = f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?created={day}"
+    rows: list[dict[str, Any]] = []
+    for page in range(1, findings_read.MAX_PAGES + 1):
+        status, raw = get(f"{path}&per_page={findings_read.PER_PAGE}&page={page}")
+        if status != 200:
+            raise ReadError("rate_limited" if status in (403, 429) else f"http_{status}")
+        try:
+            doc = json.loads(raw)
+            chunk, total = doc.get("workflow_runs"), doc.get("total_count")
+        except (ValueError, AttributeError):
+            raise ReadError("bad_shape") from None
+        if not isinstance(chunk, list):
+            raise ReadError("bad_shape")
+        rows += [r for r in chunk if isinstance(r, dict)]
+        if len(chunk) < findings_read.PER_PAGE:
+            if isinstance(total, int) and total > len(rows):
+                raise ReadError("listing_not_complete")
+            return rows
+    raise ReadError("listing_not_complete")
+
+
+def verdict_run_index(get: Get, repo: str, day_from: str, day_to: str) -> Index:
+    """Main's persona-verdict runs over the range, keyed by the PR head sha in the run title (never the run's head_sha)."""
+    index: Index = defaultdict(list)
+    for day in findings_read._days(day_from, day_to):
+        for run in _day_runs(get, repo, day):
+            match = findings_read.TITLE.match(str(run.get("display_title")))
+            if not match or run.get("event") != "workflow_run" or run.get("head_branch") != "main":
+                continue
+            index[match.group(1)].append(
+                {
+                    "created_at": epoch(run.get("created_at")),
+                    "updated_at": epoch(run.get("updated_at")),
+                    "conclusion": run.get("conclusion"),
+                    "event": run.get("event"),
+                }
+            )
+    return index
+
+
+def window_pr_numbers(get: Get, repo: str, day_from: str, day_to: str) -> tuple[list[int], dict[int, float], Index]:
+    """PR numbers of the window's persona-verdict runs, each PR's earliest window run epoch, and the window's run index."""
+    index = verdict_run_index(get, repo, day_from, day_to)
     first: dict[int, float] = {}
-    seen: dict[str, list[int]] = {}
-    for run in runs:
-        sha = str(run.get("head_sha") or "")
-        if not sha:
-            continue
-        if sha not in seen:
-            status, raw = get(f"/repos/{repo}/commits/{sha}/pulls?per_page=100")
-            if status != 200:
-                raise ReadError(f"http_{status}")
-            seen[sha] = [int(p["number"]) for p in json.loads(raw) if isinstance(p, dict) and "number" in p]
-        created = epoch(run.get("created_at")) or 0.0
-        for number in seen[sha]:
-            first[number] = min(first.get(number, created), created)
-    return sorted(first), first
+    for sha, runs in index.items():
+        status, raw = get(f"/repos/{repo}/commits/{sha}/pulls?per_page=100")
+        if status != 200:
+            raise ReadError(f"http_{status}")
+        created = min((r["created_at"] for r in runs if r["created_at"] is not None), default=0.0)
+        for p in json.loads(raw):
+            if isinstance(p, dict) and "number" in p:
+                number = int(p["number"])
+                first[number] = min(first.get(number, created), created)
+    return sorted(first), first, index
 
 
 def _single(get: Get, path: str) -> dict[str, Any]:
@@ -123,15 +164,16 @@ def pr_facts(
     number: int,
     actions: dict[str, list[Review]],
     in_session: dict[str, list[Review]],
+    index: Index,
+    pr: dict[str, Any],
 ) -> PrFacts:
-    pr = _single(get, f"/repos/{repo}/pulls/{number}")
     files = _list(get, f"/repos/{repo}/pulls/{number}/files")
     commits = _list(get, f"/repos/{repo}/pulls/{number}/commits")
     tip = str((pr.get("head") or {}).get("sha") or "")
     heads: list[HeadFacts] = []
     for commit in commits:
         sha = str(commit.get("sha"))
-        runs = _runs(get, repo, WORKFLOW, sha)
+        runs = index.get(sha, [])
         if not runs and sha != tip:
             continue
         info = commit.get("commit") or {}
@@ -276,12 +318,12 @@ def _github_get(path: str) -> tuple[int, bytes]:
     return resolve_pr.request("GET", path, os.environ.get("GH_TOKEN"))
 
 
-def earliest_run(get: Get, repo: str, number: int) -> float | None:
+def earliest_run(get: Get, repo: str, number: int, index: Index) -> float | None:
     """Creation epoch of the earliest persona-verdict run on any commit of the PR (so earlier heads are read whole)."""
     created = [
         r["created_at"]
         for c in _list(get, f"/repos/{repo}/pulls/{number}/commits")
-        for r in _runs(get, repo, WORKFLOW, str(c.get("sha")))
+        for r in index.get(str(c.get("sha")), [])
         if r["created_at"] is not None
     ]
     return min(created) if created else None
@@ -292,8 +334,16 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
     git = make_git(root)
     reg = registration.load_registration(git, persona)
     repo = os.environ.get("GITHUB_REPOSITORY", findings_read.DEFAULT_REPO)
-    numbers, first = window_pr_numbers(_github_get, repo, day_from, day_to)
-    firsts = [first[n] for n in numbers] + [t for t in (earliest_run(_github_get, repo, n) for n in numbers) if t is not None]
+    numbers, first, index = window_pr_numbers(_github_get, repo, day_from, day_to)
+    docs = {n: _single(_github_get, f"/repos/{repo}/pulls/{n}") for n in numbers}
+    opened = [t for t in (epoch(d.get("created_at")) for d in docs.values()) if t is not None]
+    if opened and day_of(min(opened)) < day_from:
+        before = (datetime.fromisoformat(day_from) - timedelta(days=1)).date().isoformat()
+        for sha, runs in verdict_run_index(_github_get, repo, day_of(min(opened)), before).items():
+            index.setdefault(sha, []).extend(runs)
+    firsts = [first[n] for n in numbers] + [
+        t for t in (earliest_run(_github_get, repo, n, index) for n in numbers) if t is not None
+    ]
     earliest = min(firsts, default=None)
     pr_day = day_of(earliest) if earliest is not None else day_from
     from scripts.telemetry_capture import read_route
@@ -308,7 +358,7 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
     )
     actions = reviews_by_head(actions_rows, key, "actions")
     in_session = reviews_by_head(in_rows, key, "in_session")
-    prs = [pr_facts(_github_get, repo, n, actions, in_session) for n in numbers]
+    prs = [pr_facts(_github_get, repo, n, actions, in_session, index, docs[n]) for n in numbers]
     ctx = pairing.Context(reg.row, pairing.branch_prefixes(git), pairing.advisory_reader(git, "code_reviewer"))
     outcomes = pair_window(prs, ctx)
     until = (datetime.fromisoformat(day_to).replace(tzinfo=UTC) + timedelta(days=1)).timestamp()

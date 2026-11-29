@@ -1,0 +1,115 @@
+"""The dual-run read-back keys persona-verdict runs by the head sha in the run title (rec-5773)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from scripts.persona_contracts import findings_read
+from scripts.personas.dual_run import __main__ as tool
+from scripts.personas.dual_run import pairing, registration
+from scripts.personas.dual_run.judge import Review
+from tests.personas.dual_run_fakes import BASE_SHA, FakeGet, _commit, sha, verdict_run
+
+PERSONA = "code_reviewer"
+ROOT = Path(__file__).resolve().parents[2]
+BASE = registration.parse_row((ROOT / registration.PATH).read_text(encoding="utf-8"), PERSONA)
+H1, H2, H3, H4 = sha("a1"), sha("a2"), sha("a3"), sha("a4")
+
+
+def _review(ref: str) -> Review:
+    return Review(
+        run_ref=ref, verdict="PROCEED", findings=(), definition_sha256="d" * 64, served_model="m", dirty=False, parsed=True
+    )
+
+
+def _index(get: FakeGet, day_from: str, day_to: str) -> dict[str, list[dict[str, Any]]]:
+    return tool.verdict_run_index(get, "o/r", day_from, day_to)
+
+
+def test_workflow_run_verdicts_keyed_by_title_head_sha_keep_non_tip_heads() -> None:
+    runs = [
+        verdict_run(H1, "2026-11-27T10:00:00Z"),
+        verdict_run(H3, "2026-11-27T11:00:00Z", event="pull_request", head_branch="claude/x", head_sha=H3),
+        verdict_run(H4, "2026-11-28T10:00:00Z"),
+    ]
+    commits = [
+        _commit(H1, "2026-11-27T09:00:00Z"),
+        _commit(H2, "2026-11-27T09:30:00Z"),
+        _commit(H3, "2026-11-27T10:30:00Z"),
+        _commit(H4, "2026-11-28T09:00:00Z"),
+    ]
+    get = FakeGet(commits, tip=H4, verdict_runs=runs)
+    index = _index(get, "2026-11-27", "2026-11-28")
+    assert set(index) == {H1, H4}
+    facts = tool.pr_facts(
+        get,
+        "o/r",
+        7,
+        {H1: [_review("litellm:gha:1/1/r")]},
+        {H1: [_review("i1")], H2: [_review("i2")]},
+        index,
+        tool._single(get, "/repos/o/r/pulls/7"),
+    )
+    assert [h.sha for h in facts.heads] == [H1, H4]
+    assert facts.heads[0].runs and facts.heads[0].actions_created_at == pytest.approx(tool.epoch("2026-11-27T10:00:00Z"))
+    paired = pairing.pair_pr(facts, pairing.Context(BASE, ("claude/",), lambda _t: "enabled"))
+    assert [(r.head_sha, r.outcome) for r in paired][0] == (H1, "agree")
+
+
+def test_window_runs_map_to_prs_by_title_head_sha() -> None:
+    runs = [verdict_run(H1, "2026-11-28T10:00:00Z"), verdict_run(H4, "2026-11-28T12:00:00Z")]
+    get = FakeGet([], tip=H4, verdict_runs=runs, commit_pulls={H1: [7], H4: [7, 9], BASE_SHA: [99]})
+    numbers, first, index = tool.window_pr_numbers(get, "o/r", "2026-11-28", "2026-11-28")
+    assert numbers == [7, 9] and set(index) == {H1, H4}
+    assert first[7] == pytest.approx(tool.epoch("2026-11-28T10:00:00Z"))
+    assert first[9] == pytest.approx(tool.epoch("2026-11-28T12:00:00Z"))
+    assert not any(f"/commits/{BASE_SHA}/" in p for p in get.paths)
+
+
+def _stub_run(monkeypatch: pytest.MonkeyPatch, get: FakeGet) -> list[tuple[Any, ...]]:
+    from scripts.telemetry_capture import read_route
+
+    ranges: list[tuple[Any, ...]] = []
+    reg = registration.Registration(PERSONA, BASE, "0" * 64, ())
+    monkeypatch.setattr(tool, "_github_get", get)
+    monkeypatch.setattr(tool, "make_git", lambda root: None)
+    monkeypatch.setattr(tool.registration, "load_registration", lambda git, persona: reg)
+    monkeypatch.setattr(tool.pairing, "branch_prefixes", lambda git: ("claude/",))
+    monkeypatch.setattr(tool.pairing, "advisory_reader", lambda git, persona: lambda _t: "enabled")
+    monkeypatch.setattr(tool.count, "main_resets", lambda git, persona: [])
+    monkeypatch.setattr(tool, "tree_hash", lambda *a: None)
+    monkeypatch.setattr(tool, "read_back", lambda *a, **k: {"ok": True})
+    monkeypatch.setattr(findings_read, "verdict_app_id", lambda root: 1)
+    monkeypatch.setattr(findings_read, "read_actions", lambda *a: (ranges.append(a[3:]) or [], []))
+    monkeypatch.setattr(findings_read, "read_in_session", lambda *a: [])
+    monkeypatch.setattr(read_route, "make_routed_reader", lambda profile: type("R", (), {"named": None})())
+    monkeypatch.setattr(read_route, "content_reader", lambda profile: None)
+    return ranges
+
+
+def test_the_run_index_is_listed_once_and_never_by_head_sha(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [
+        verdict_run(H1, "2026-11-27T10:00:00Z"),
+        verdict_run(H4, "2026-11-28T10:00:00Z"),
+        verdict_run(H4, "2026-11-28T11:00:00Z", event="push", head_branch="claude/x"),
+    ]
+    commits = [_commit(H1, "2026-11-27T09:00:00Z"), _commit(H4, "2026-11-28T09:00:00Z")]
+    get = FakeGet(commits, tip=H4, verdict_runs=runs, commit_pulls={H4: [7]}, pr_created_at="2026-11-27T08:00:00Z")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    ranges = _stub_run(monkeypatch, get)
+    assert tool.run(PERSONA, "2026-11-28", "2026-11-29", None) == {"ok": True}
+    assert ranges and ranges[0][0] == "2026-11-27"
+    assert not any("persona-verdict.yml/runs?head_sha=" in p for p in get.paths)
+    for day in ("2026-11-27", "2026-11-28", "2026-11-29"):
+        assert (
+            sum(p.startswith(f"/repos/o/r/actions/workflows/persona-verdict.yml/runs?created={day}&") for p in get.paths) == 1
+        )
+
+
+def test_a_truncated_index_day_is_listing_not_complete() -> None:
+    get = FakeGet([], tip=H4, verdict_runs=[verdict_run(H1, "2026-11-28T10:00:00Z")], total_count={"2026-11-28": 150})
+    with pytest.raises(findings_read.ReadError, match="listing_not_complete"):
+        _index(get, "2026-11-28", "2026-11-28")
