@@ -17,6 +17,7 @@ can only grow, never shrink):
      PLUS (VTS-02) a structural identifier-boundary dotted-module-token match for D-status .py,
      so a deleted module's importer is selected even when no test text mentions its path/basename
      -- PLUS extra-tree .py candidates (a changed .py outside src/|scripts/|tests/).
+     The text channels scan test modules (tests/**/test_*.py) only (Decision 281 cl.2: edited-set floor unchanged).
   3. scripts.test_coverage_checker.map_source_to_test() mirror map (read-only use).
   4. conftest-subtree rule (a changed tests/**/conftest.py selects EVERY test_*.py under it,
      PROTECTED/uncapped) -- pytest imports a conftest for every test collected beneath it, a real
@@ -171,7 +172,7 @@ def _deleted_py_dotted_patterns(entries: list[tuple[str, str]], repo_root: Path)
 
 
 def _data_edge_channel(entries: list[tuple[str, str]], repo_root: Path) -> tuple[set[str], set[str], set[str]]:
-    """Single-pass scan of tests/**/*.py yielding (precise, mention, directory_reference) hits.
+    """Single-pass scan of tests/**/test_*.py yielding (precise, mention, directory_reference) hits.
 
     precise: the full candidate PATH appears literally in the text, the candidate's basename
     appears as a whole quoted token (never a bare substring, see _quoted_token_pattern), or --
