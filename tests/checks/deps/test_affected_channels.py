@@ -169,7 +169,7 @@ class TestNewFileReferenceDirs:
 
 
 class TestScanTestTexts:
-    """One shared read of tests/**/*.py -- every text channel rides this single pass."""
+    """One shared read of tests/**/*.py -- every text channel rides this single pass (test modules only)."""
 
     def test_yields_relpath_and_text_skipping_pycache(self, tmp_path: Path) -> None:
         (tmp_path / "tests" / "pkg").mkdir(parents=True)
@@ -185,9 +185,23 @@ class TestScanTestTexts:
         """A .py-suffixed directory is what rglob hands back for a stray build artifact; reading
         it raises OSError, and one such entry must not take the whole channel down."""
         (tmp_path / "tests").mkdir()
-        (tmp_path / "tests" / "artifact.py").mkdir()
+        (tmp_path / "tests" / "test_artifact.py").mkdir()
         (tmp_path / "tests" / "test_a.py").write_text("body\n", encoding="utf-8")
         assert list(ac.scan_test_texts(tmp_path)) == [("tests/test_a.py", "body\n")]
+
+    def test_only_test_modules_are_scanned(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "tests" / "pkg"
+        pkg.mkdir(parents=True)
+        for name in ("test_a.py", "conformance_suite.py", "helper.py", "conftest.py"):
+            (pkg / name).write_text("x\n", encoding="utf-8")
+        assert [rel for rel, _ in ac.scan_test_texts(tmp_path)] == ["tests/pkg/test_a.py"]
+
+    def test_test_module_glob_matches_pyproject_python_files(self) -> None:
+        import tomllib
+
+        root = Path(__file__).resolve().parents[3]
+        data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        assert [ac.TEST_MODULE_GLOB] == data["tool"]["pytest"]["ini_options"]["python_files"]
 
 
 class TestScanReferenceChannels:
