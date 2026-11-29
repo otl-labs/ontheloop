@@ -173,6 +173,8 @@ L = "/usr/local/lib/persona-egress/egress_launcher.py"
         f"sudo python3 {L} run  # trailing comment",
         'python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" persona-request',
         f'python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" persona-request | sudo python3 {L} run',
+        'python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" keyed-sequence',
+        "python3 -I $GITHUB_WORKSPACE/main/scripts/personas/run.py keyed-sequence",
     ],
 )
 def test_the_launcher_run_line_and_persona_request_are_llm_steps(run: str) -> None:

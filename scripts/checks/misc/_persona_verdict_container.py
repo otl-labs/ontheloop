@@ -9,6 +9,7 @@ scripts/personas/, _persona_verdict_floor.py or validate_persona_verdict_egress.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from pathlib import Path
@@ -27,10 +28,13 @@ LAUNCHER = "/usr/bin/python3 -I -S /usr/local/lib/persona-egress/egress_launcher
 LAUNCHER_LINE = PROBE_PREFIX + "egress-container-request | sudo " + LAUNCHER
 LAUNCHER_RUN = LAUNCHER.removesuffix("probe") + "run"
 RUN_PROBE_LINE = RUN_PREFIX + "egress-container-request | sudo " + LAUNCHER
-RUN_PERSONA_LINE = RUN_PREFIX + "persona-request | sudo " + LAUNCHER_RUN + " | " + RUN_PREFIX + "persona-record"
+RUN_PERSONA_LINE = RUN_PREFIX + "keyed-sequence"
+SEQUENCE = "scripts/personas/keyed_sequence.py"
+SEQUENCE_ARGV = ["sudo", *LAUNCHER_RUN.split()]
 LAUNCHER_KEYS = {"name", "id", "run"}
 PERSONA_KEYS = {"name", "id", "run", "env", "working-directory"}
 PERSONA_ENV = {"AWS_ACCOUNT_ID", "PERSONA_AWS_REGION", "PERSONA_SNAPSHOT", "PERSONA_ROLE"}
+FALLBACK_ENV = PERSONA_ENV | {"PERSONA_OUTAGE_ROUTES"}
 SELF_CHECK = PROBE_PREFIX + "egress-self-check"
 RUN_SELF_CHECK = RUN_PREFIX + "egress-self-check"
 RUN_FLOOR = f"sudo {RUN_PREFIX}{CONTAINER_VERB}"
@@ -52,7 +56,28 @@ def is_container_job(job: dict[str, Any]) -> bool:
 
 
 def is_launcher_line(run: str) -> bool:
-    return run.strip() in (LAUNCHER_LINE, RUN_PROBE_LINE, RUN_PERSONA_LINE)
+    return run.strip() in (LAUNCHER_LINE, RUN_PROBE_LINE)
+
+
+def sequence_problems(root: Path) -> list[str]:
+    """keyed_sequence.py read as text, never imported: its one LAUNCHER_ARGV constant is the fixed sudo argv and the only line
+    naming sudo or egress_launcher.py (the launcher pin that moved here from the workflow's persona line)."""
+    try:
+        text = (root / SEQUENCE).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return [f"{SEQUENCE}: unreadable; the run job's launcher argv pin cannot be checked"]
+    naming = [line for line in text.splitlines() if "sudo" in line or "egress_launcher" in line]
+    constant = re.compile(r"^LAUNCHER_ARGV = (\[.*\])$")
+    found = [m for m in (constant.match(line) for line in naming) if m]
+    if len(naming) != 1 or len(found) != 1:
+        return [f"{SEQUENCE}: exactly one line may name sudo or egress_launcher.py and it must be the LAUNCHER_ARGV constant"]
+    try:
+        argv = ast.literal_eval(found[0].group(1))
+    except (ValueError, SyntaxError):
+        return [f"{SEQUENCE}: LAUNCHER_ARGV is not a literal list"]
+    if argv != SEQUENCE_ARGV:
+        return [f"{SEQUENCE}: LAUNCHER_ARGV is not exactly {SEQUENCE_ARGV}"]
+    return []
 
 
 def role_hosts(root: Path, data: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
@@ -133,16 +158,17 @@ def run_job_problems(
     probes = [i for i, r in enumerate(runs) if r == RUN_PROBE_LINE]
     persona = [i for i, r in enumerate(runs) if r == RUN_PERSONA_LINE]
     for run in runs:
-        if _sudo_runs(run) and run not in (RUN_FLOOR, RUN_PROBE_LINE, RUN_PERSONA_LINE):
-            out.append(f"{where}: the run job's only sudo lines are the floor step, the two probes and the persona step")
+        if _sudo_runs(run) and run not in (RUN_FLOOR, RUN_PROBE_LINE):
+            out.append(f"{where}: the run job's only sudo lines are the floor step and the two probes")
     if runs.count(RUN_FLOOR) != 1 or len(probes) != 2 or len(persona) != 1:
         out.append(f"{where}: the run job needs the floor step, exactly two probe steps and one persona step")
         return out
     if any(set(steps[i]) != LAUNCHER_KEYS for i in probes):
         out.append(f"{where}: a probe step's keys must be exactly name, id and run")
-    if set(steps[persona[0]]) != PERSONA_KEYS or set(steps[persona[0]].get("env") or {}) != PERSONA_ENV:
+    want_env = FALLBACK_ENV if where in RUN_ROLES and RUN_ROLES[where] != "primary" else PERSONA_ENV
+    if set(steps[persona[0]]) != PERSONA_KEYS or set(steps[persona[0]].get("env") or {}) != want_env:
         out.append(
-            f"{where}: the persona step's keys must be exactly {sorted(PERSONA_KEYS)} with env exactly {sorted(PERSONA_ENV)}"
+            f"{where}: the persona step's keys must be exactly {sorted(PERSONA_KEYS)} with env exactly {sorted(want_env)}"
         )
     role = job_role(where)
     if (steps[persona[0]].get("env") or {}).get("PERSONA_ROLE") != role:

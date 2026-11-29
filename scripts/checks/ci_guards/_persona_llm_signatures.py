@@ -25,6 +25,7 @@ RUN_PERSONA = re.compile(r"\brun_persona\b")
 INFERENCE_SMOKE = re.compile(r"\brun\.py\"?\s+inference-smoke\b|\bsmoke_test_inference_credentials\b")
 LAUNCHER_RUN = re.compile(r"egress_launcher\.py[\"']?\s+[\"']?run\b")
 PERSONA_REQUEST = re.compile(r"run\.py[\"']?\s+persona-request\b")
+KEYED_SEQUENCE = re.compile(r"run\.py[\"']?\s+keyed-sequence\b")
 COMPUTE_HOST = re.compile(r"\bpersona_compute_host\b")
 ECS_RUN_TASK = re.compile(r"\baws\s+ecs\s+run-task\b")
 CLAUDE_CODE_ACTION = "anthropics/claude-code-action"
@@ -108,7 +109,7 @@ def _direct_llm(step: dict[str, Any], variables: frozenset[str]) -> bool:
     joined = run.replace("\\\n", " ")
     return (
         _names_secret(step, variables)
-        or bool(LAUNCHER_RUN.search(joined) or PERSONA_REQUEST.search(joined))
+        or bool(LAUNCHER_RUN.search(joined) or PERSONA_REQUEST.search(joined) or KEYED_SEQUENCE.search(joined))
         or bool(
             CLAUDE_INVOCATION.search(run)
             or RETRY_WRAPPER.search(run)

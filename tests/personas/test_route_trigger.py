@@ -24,6 +24,11 @@ def _root(tmp_path: Path, advisory: str | None = None) -> Path:
     (main / "docs/contracts").mkdir(parents=True)
     for rel in (route.PERSONAS_CONTRACT, route.SCOPE_CONTRACT):
         shutil.copy(ROOT / rel, main / rel)
+    contract = yaml.safe_load((main / route.PERSONAS_CONTRACT).read_text(encoding="utf-8"))
+    for persona_row in contract["personas"]:
+        if persona_row["persona"] == "plan_critic":
+            persona_row["implementation"] = {"status": "pending", "owning_item": "T4.29:c3"}
+    (main / route.PERSONAS_CONTRACT).write_text(yaml.safe_dump(contract), encoding="utf-8")
     doc = yaml.safe_load((ROOT / route.CONFIG).read_text(encoding="utf-8"))
     for row in doc["settings"]:
         if row["id"] == "gates.verdict_app.app_id":
@@ -66,7 +71,7 @@ def test_decision_scout_keyed_on_trigger_upstream_once_implemented(tmp_path: Pat
     assert route.route(files, False, False, "o/r", "h", "m", "t", root) == []
 
 
-def test_plan_critic_not_keyed_on_trigger_even_when_implemented(tmp_path: Path) -> None:
+def test_plan_critic_keys_on_trigger_once_implemented(tmp_path: Path) -> None:
     root = _root(tmp_path)
     doc = yaml.safe_load((root / route.PERSONAS_CONTRACT).read_text(encoding="utf-8"))
     for row in doc["personas"]:
@@ -74,9 +79,10 @@ def test_plan_critic_not_keyed_on_trigger_even_when_implemented(tmp_path: Path) 
             row["implementation"] = {"status": "implemented", "location": "x"}
     (root / route.PERSONAS_CONTRACT).write_text(yaml.safe_dump(doc), encoding="utf-8")
     assert "plan_critic" in route.bound_personas(root)
-    assert not route.is_keyed(["plan_critic"], "trigger", root)
+    assert route.is_keyed(["plan_critic"], "trigger", root)
+    assert not route.is_keyed(["plan_critic"], "ci", root)
     assert not route.is_keyed([SCOUT], "ci", root)
-    assert merge_checks.TRIGGER_KEYED_PERSONAS == frozenset({SCOUT})
+    assert merge_checks.TRIGGER_KEYED_PERSONAS == frozenset({SCOUT, "plan_critic"})
 
 
 def test_trigger_advisory_runs_off_or_bad_skips_a_model_route(
