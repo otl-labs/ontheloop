@@ -137,3 +137,9 @@ class TestExpensiveMiscChecksStayFullOnly:
         default -- so promoting it would add a permanently vacuous step to every --pre run."""
         pre_names = {step.name for step in registry.pre_sequence() if step.kind == "check"}
         assert "validate_ghas_probe" not in pre_names
+
+
+def test_persona_egress_entry_runs_when_the_launcher_pin_file_changes() -> None:
+    entry = next(e for e in _manifest.ENTRIES if e.name == "validate_persona_verdict_egress")
+    assert "scripts/personas/keyed_sequence.py" in entry.pre_globs
+    assert any(fnmatch("scripts/personas/keyed_sequence.py", glob) for glob in entry.pre_globs)

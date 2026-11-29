@@ -60,6 +60,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/misc/validate_persona_verdict_egress.py",
             "scripts/checks/misc/_persona_verdict_container.py",
             "scripts/checks/misc/_persona_verdict_floor.py",
+            "scripts/personas/keyed_sequence.py",
             "scripts/checks/ci_guards/validate_project_region.py",
             "docs/contracts/inference-provider.yaml",
             "scripts/checks/_common.py",
