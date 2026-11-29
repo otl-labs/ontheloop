@@ -393,8 +393,9 @@ def _report(paths: list[str], root: Path) -> dict[str, Any]:
 
     Reads the cost table via the MODULE ATTRIBUTE `module_cost_table.read_at_base_ref` (a lazy
     module import, never `from ... import read_at_base_ref`, so every seam pin binds) and prints
-    its status; also prints whether this scope touches a pre-commit global input, via a lazy import
-    of scripts.checks._scaffolding.precommit_escalates -- no pre-commit run exists at plan time.
+    its status; also prints whether this scope escalates the pre-commit run to --all-files (derived by
+    scripts.checks._precommit_scope.derive_scope via a lazy import of _scaffolding.precommit_escalates;
+    no pre-commit run exists at plan time).
     """
     from scripts.checks.deps import (
         affected_tests,  # noqa: PLC0415
@@ -433,7 +434,7 @@ def _report(paths: list[str], root: Path) -> dict[str, Any]:
     precommit_note = (
         "touches a pre-commit global input (escalates to --all-files)"
         if (_scaffolding.precommit_escalates(paths))
-        else "does not touch a pre-commit global input"
+        else "does not escalate to --all-files on the current tree"
     )
 
     return {

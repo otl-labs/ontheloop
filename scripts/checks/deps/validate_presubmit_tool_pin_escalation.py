@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import yaml
 
-from scripts.checks import _common, _scaffolding, registry
+from scripts.checks import _common, _precommit_scope, _scaffolding, registry
 
 _CONTRACT_BASENAME = "presubmit-tool-pin-escalation.yaml"
 _CHECK_LABEL = "Presubmit tool-pin escalation contract"
@@ -48,6 +48,18 @@ def validate_presubmit_tool_pin_escalation(failed: list[str]) -> None:
     if declared_config_path != live_config_path:
         errors.append(f"precommit_config_path drift: contract declares {declared_config_path!r}, live is {live_config_path!r}")
 
+    declared_per_file_key = mechanism.get("baseline_per_file_key")
+    if declared_per_file_key != _precommit_scope.BASELINE_PER_FILE_KEY:
+        errors.append(
+            f"baseline_per_file_key drift: contract declares {declared_per_file_key!r}, "
+            f"live is {_precommit_scope.BASELINE_PER_FILE_KEY!r}"
+        )
+
+    declared_ignored = mechanism.get("baseline_ignored_keys")
+    live_ignored = sorted(_precommit_scope.BASELINE_IGNORED_KEYS)
+    if declared_ignored != live_ignored:
+        errors.append(f"baseline_ignored_keys drift: contract declares {declared_ignored!r}, live is {live_ignored!r}")
+
     if errors:
         print("Contract/mechanism drift:")
         for e in errors:
@@ -55,5 +67,8 @@ def validate_presubmit_tool_pin_escalation(failed: list[str]) -> None:
         failed.append(_CHECK_LABEL)
         return
 
-    print("Contract mechanism matches live code (lint_targets, precommit_config_path).")
-    registry.examined(2, unit="mechanism_fields")
+    print(
+        "Contract mechanism matches live code (lint_targets, precommit_config_path, baseline_per_file_key, "
+        "baseline_ignored_keys)."
+    )
+    registry.examined(4, unit="mechanism_fields")

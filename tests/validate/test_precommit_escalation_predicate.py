@@ -7,8 +7,12 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+from scripts.checks._precommit_scope import PrecommitScope
 from scripts.checks._scaffolding import precommit_escalates, run_precommit_checks
 from tests.fixtures.subprocess_stubs import _mock_completed
+
+_ALL = PrecommitScope("all", (), "x")
+_CHANGED = PrecommitScope("changed", (), "x")
 
 _CONFIG_YAML = (
     "repos:\n"
@@ -26,7 +30,7 @@ class TestPrecommitEscalatesPredicate:
             mock_run.return_value = _mock_completed(0, stdout=_CONFIG_YAML)
             assert precommit_escalates([".pre-commit-config.yaml"]) is True
 
-    def test_escalates_on_a_hook_baseline_arg(self) -> None:
+    def test_baseline_path_with_unreadable_baseline_fails_closed(self) -> None:
         with patch("scripts.checks._common.run") as mock_run:
             mock_run.return_value = _mock_completed(0, stdout=_CONFIG_YAML)
             assert precommit_escalates([".secrets.baseline"]) is True
@@ -50,7 +54,7 @@ class TestPrecommitEscalatesPredicate:
 class TestRunPrecommitBodyDelegatesToPredicate:
     def test_patching_the_predicate_flips_the_all_files_flag(self) -> None:
         with (
-            patch("scripts.checks._scaffolding.precommit_escalates", return_value=True) as mock_pred,
+            patch("scripts.checks._scaffolding.precommit_scope", return_value=_ALL) as mock_pred,
             patch("scripts.checks._common.run") as mock_run,
         ):
             mock_run.return_value = _mock_completed(0)
@@ -66,7 +70,7 @@ class TestPushContextBase:
         for base, expected in (("abc123", "abc123"), (None, "origin/main")):
             with (
                 patch.dict("os.environ", {"GITHUB_EVENT_NAME": "push"}),
-                patch("scripts.checks._scaffolding.precommit_escalates", return_value=False) as mock_pred,
+                patch("scripts.checks._scaffolding.precommit_scope", return_value=_CHANGED) as mock_pred,
                 patch("scripts.checks._common.push_context_base", return_value=base),
                 patch("scripts.checks._common.run") as mock_run,
             ):
@@ -77,7 +81,7 @@ class TestPushContextBase:
     def test_non_push_context_never_probes_push_base(self) -> None:
         with (
             patch.dict("os.environ", {"GITHUB_EVENT_NAME": "pull_request"}),
-            patch("scripts.checks._scaffolding.precommit_escalates", return_value=False) as mock_pred,
+            patch("scripts.checks._scaffolding.precommit_scope", return_value=_CHANGED) as mock_pred,
             patch("scripts.checks._common.push_context_base") as mock_base,
             patch("scripts.checks._common.run") as mock_run,
         ):
@@ -90,7 +94,7 @@ class TestPushContextBase:
 class TestRunPrecommitChecksReturnsAppliedDecision:
     def test_returns_true_when_escalated(self) -> None:
         with (
-            patch("scripts.checks._scaffolding.precommit_escalates", return_value=True),
+            patch("scripts.checks._scaffolding.precommit_scope", return_value=_ALL),
             patch("scripts.checks._common.run") as mock_run,
         ):
             mock_run.return_value = _mock_completed(0)
@@ -99,7 +103,7 @@ class TestRunPrecommitChecksReturnsAppliedDecision:
 
     def test_returns_false_when_not_escalated(self) -> None:
         with (
-            patch("scripts.checks._scaffolding.precommit_escalates", return_value=False),
+            patch("scripts.checks._scaffolding.precommit_scope", return_value=_CHANGED),
             patch("scripts.checks._common.run") as mock_run,
         ):
             mock_run.return_value = _mock_completed(0)

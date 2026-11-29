@@ -22,10 +22,9 @@ import sys
 import time
 from pathlib import Path
 
-import yaml
-
-from scripts.checks import _common, registry, validation_result
+from scripts.checks import _common, _precommit_scope, registry, validation_result
 from scripts.checks._budget_recs import _file_budget_breach_rec, _file_budget_bypass_rec  # noqa: F401
+from scripts.checks._precommit_scope import _PRECOMMIT_CONFIG_PATH, _precommit_global_inputs  # noqa: F401
 from scripts.checks._pytest_diff import (  # noqa: F401
     _PYTEST_FLAGS,
     _PYTEST_RANDOMLY_SEED,
@@ -59,54 +58,17 @@ _TRANSIENT_CLAUDE_SIGNATURES: tuple[str, ...] = ("500", "502", "503", "API Error
 _DQ_FRESHNESS_SECONDS = 3600  # 1 hour
 
 
-_PRECOMMIT_CONFIG_PATH = ".pre-commit-config.yaml"
-
-
-def _precommit_global_inputs(base_ref: str) -> frozenset[str] | None:
-    """Return the derived global-input set that escalates run_precommit_checks to --all-files:
-    the pre-commit config's own path, plus every path a hook's `--baseline` arg names (today:
-    `.secrets.baseline`, via detect-secrets). Read at `base_ref` -- never HEAD or the working
-    tree -- so a PR cannot weaken its own escalation trigger by editing the config it is
-    escalated on (Decision 170).
-
-    Returns None on any read or parse failure (config absent at `base_ref`, unreadable, or not
-    valid YAML) -- the caller must treat None as FAIL CLOSED and escalate rather than skip,
-    mirroring _should_run_in_pre's own "never silently skip on doubt" doctrine (dec-55).
-    """
-    result = _common.run(
-        ["git", "show", f"{base_ref}:{_PRECOMMIT_CONFIG_PATH}"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        cwd=_common.ROOT,
-    )
-    if result.returncode != 0:
-        return None
-    try:
-        data = yaml.safe_load(result.stdout)
-    except yaml.YAMLError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    inputs = {_PRECOMMIT_CONFIG_PATH}
-    for repo in data.get("repos") or []:
-        for hook in (repo or {}).get("hooks") or []:
-            args = (hook or {}).get("args") or []
-            for i, arg in enumerate(args):
-                if arg == "--baseline" and i + 1 < len(args):
-                    inputs.add(str(args[i + 1]))
-    return frozenset(inputs)
+def precommit_scope(files: list[str], base_ref: str = "origin/main") -> _precommit_scope.PrecommitScope:
+    """The --pre pre-commit target for `files` at `base_ref` (derivation: scripts/checks/_precommit_scope.py)."""
+    return _precommit_scope.derive_scope(files, base_ref)
 
 
 def precommit_escalates(files: list[str], base_ref: str = "origin/main") -> bool:
     """True iff `files` should escalate a not-already-all_files pre-commit run to --all-files
-    (Decision 170): the derived global-input set at `base_ref` is unreadable/unparseable (fail
-    closed, dec-55) OR `files` intersects it. Pure predicate, called from both
-    `_run_precommit_body` (the real run) and the plan-time CLI (`selection_budget._report`, which
-    has no pre-commit run to observe): the two can never disagree by construction.
+    (docs/contracts/presubmit-tool-pin-escalation.yaml). Shared predicate for `_run_precommit_body` (the real
+    run) and the plan-time CLI (`selection_budget._report`); the two agree for the same tree and base ref.
     """
-    global_inputs = _precommit_global_inputs(base_ref)
-    return global_inputs is None or bool(set(files) & global_inputs)
+    return precommit_scope(files, base_ref).mode == "all"
 
 
 def _run_precommit_body(failed: list[str], *, all_files: bool, files: list[str] | None) -> bool:
@@ -119,6 +81,7 @@ def _run_precommit_body(failed: list[str], *, all_files: bool, files: list[str] 
         return False
 
     escalated = False
+    targeted_note = ""
     target: list[str] = []
     if not all_files:
         target = files if files is not None else _common.get_changed_files()
@@ -130,9 +93,16 @@ def _run_precommit_body(failed: list[str], *, all_files: bool, files: list[str] 
         # pushes to main (Decision 205 cl.5), so the diff base is the push base there. Probed only when the
         # CI event is a push, so every other context keeps its git call sequence unchanged.
         push_base = _common.push_context_base() if os.environ.get("GITHUB_EVENT_NAME") == "push" else None
-        if precommit_escalates(target, push_base or "origin/main"):
+        scope = precommit_scope(target, push_base or "origin/main")
+        if scope.mode == "all":
             all_files = True
             escalated = True
+        elif scope.mode == "targeted":
+            targeted_note = (
+                f"Targeted pre-commit rescan: .secrets.baseline entries changed for {scope.entries_changed} file(s); "
+                f"scanning {len(scope.files)} file(s) (docs/contracts/presubmit-tool-pin-escalation.yaml)."
+            )
+            target = list(scope.files)
 
     cmd = [_common.PYTHON, "-m", "pre_commit", "run", "--show-diff-on-failure", "--color", "never"]
     if all_files:
@@ -142,7 +112,12 @@ def _run_precommit_body(failed: list[str], *, all_files: bool, files: list[str] 
 
     print(f"\n=== {name} ===")
     if escalated:
-        print("Escalated to --all-files: diff touches a derived pre-commit global input (Decision 170).")
+        print(
+            "Escalated to --all-files: diff touches a derived pre-commit global input "
+            "(docs/contracts/presubmit-tool-pin-escalation.yaml)."
+        )
+    if targeted_note:
+        print(targeted_note)
     env = {**os.environ, "SKIP": "no-commit-to-branch"}
     result = _common.run(cmd, cwd=_common.ROOT, env=env)
     if result.returncode != 0:
@@ -166,8 +141,10 @@ def run_precommit_checks(failed: list[str], *, all_files: bool, files: list[str]
     covered by .claude/hooks/never_on_main.py, and it would always fail on the
     push-to-main main-validate run (which legitimately runs on the main branch).
 
-    Escalation (Decision 170): when not already all_files, a diff that touches a derived global
-    input (see precommit_escalates) escalates to --all-files -- a pre-commit-config-only change
+    Escalation (docs/contracts/presubmit-tool-pin-escalation.yaml): when not already all_files, a diff that
+    touches a derived global input and changes the pre-commit config or a baseline setting (see
+    precommit_scope) escalates to --all-files; a baseline entry-only change scans the diff plus the files
+    whose entries changed -- a pre-commit-config-only change
     (e.g. a hook-repo version pin bump) must not be able to slip past its own hook suite by
     touching no other file. Fail-closed: an unreadable or unparseable base-ref config escalates
     rather than skips.
