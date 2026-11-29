@@ -142,8 +142,14 @@ def new_file_reference_dirs(entries: Iterable[tuple[str, str]]) -> list[str]:
     return sorted(dirs)
 
 
+TEST_MODULE_GLOB = "test_*.py"
+
+
 def scan_test_texts(repo_root: Path) -> Iterator[tuple[str, str]]:
-    """Yield (repo-relative posix path, text) for every readable tests/**/*.py, in sorted order.
+    """Yield (repo-relative posix path, text) for every readable tests/**/test_*.py, in sorted order.
+
+    Test modules only (pyproject python_files): a non-test module such as tests/persona_hosts/conformance_suite.py has its
+    own dedicated CI step and must not be selected into the fast tier by a text channel.
 
     One shared read for every text channel -- reading the 653-file, 7 MB tests tree once costs
     ~0.15 s, and doing it per-channel would multiply that against the fast tier's budget.
@@ -151,7 +157,7 @@ def scan_test_texts(repo_root: Path) -> Iterator[tuple[str, str]]:
     tests_dir = repo_root / "tests"
     if not tests_dir.is_dir():
         return
-    for path in sorted(tests_dir.rglob("*.py")):
+    for path in sorted(tests_dir.rglob(TEST_MODULE_GLOB)):
         if "__pycache__" in path.parts:
             continue
         try:
@@ -169,7 +175,7 @@ def scan_reference_channels(
     mention_basenames: Sequence[str],
     directory_paths: Sequence[str],
 ) -> tuple[set[str], set[str], set[str]]:
-    """One pass over tests/**/*.py: returns (precise, mention, directory_reference) hit sets.
+    """One pass over tests/**/test_*.py: returns (precise, mention, directory_reference) hit sets.
 
     `precise` and `mention` are disjoint -- a file that matches precisely is attributed there and
     is not re-reported as a weaker mention hit. `directory_reference` is independent and may
