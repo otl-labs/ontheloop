@@ -1,0 +1,251 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dual-run-title-head-keying
+intent: >-
+  Make the dual-run read-back see every reviewed PR head live: key each head's persona-verdict runs by the head sha in
+  the run's title instead of the run's head_sha (a workflow_run event carries the base sha), map window runs to PRs by
+  that sha, read the run index once over the window PRs' lifetime, and keep the registered head rule (a non-tip commit
+  is a head only when it has a persona-verdict run; the tip always is), so PLAN-code-reviewer-dual-run VP6's pairing
+  holds on live data (rec-5773).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-dual-run-title-head-keying.yaml
+phase: >-
+  T4.28 c5 (DUAL-RUN) forward fix: PLAN-code-reviewer-dual-run's build (#2567, squash d1fd8422) failed its VP6 live
+  pairing; this plan fixes the run keying the tool reads, before rec-5753's calibration reads the tool. c5 stays open.
+closes_criteria: []
+cites: [dec:117, dec:221, dec:229, dec:235, dec:271, dec:284]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/dual_run/__main__.py
+    action: Modify
+    purpose: >-
+      A verdict_run_index(get, repo, day_from, day_to) lists persona-verdict.yml runs created over the range once
+      (the existing _paged listing) and keys each by the PR head sha that findings_read.TITLE parses from the run's
+      display_title, never by the run's head_sha (a workflow_run run carries the base sha and head_branch main,
+      verified live on run 46199659085: head_sha 3ec75cf3 for PR head b1d3314f). window_pr_numbers maps a window run
+      to its PRs through commits/{title sha}/pulls. run() reads each window PR (pulls/{n}) for its created_at, builds
+      the index once from the earliest window PR's creation day through day_to, and passes it to pr_facts and
+      earliest_run, which no longer list runs per commit for persona-verdict.yml (ci.yml runs stay per head_sha, since
+      ci.yml runs on the PR head). The head rule is the registered one (persona-dual-run.yaml personas.code_reviewer
+      pairing, CDR3-02), unchanged: pr_facts keeps a non-tip commit as a head only when it has a run in the title-keyed
+      index, and the PR's last tip is always a head; an Actions verdict or an in-session review alone never makes a
+      non-tip commit a head (THK1-01). Title keying alone makes b1d3314f a head, since read_actions only finds a head
+      through a title-keyed run. A run whose title does not parse is skipped, as findings_read.read_actions skips it.
+      The index admits only runs from main's verdict chain, event workflow_run and head_branch main (the check
+      scripts/personas/override.py makes before it trusts a run), so a branch's own copy of persona-verdict.yml with a
+      pull_request trigger and a chosen title adds no head (Decision 271 spirit; scout r3).
+      The index is listed one UTC day at a time (created=YYYY-MM-DD per day), and a day whose response total_count
+      exceeds the rows read, or whose listing reaches findings_read.MAX_PAGES, is the typed error listing_not_complete,
+      never a silent truncation (THK1-03: _paged stops at the first short page, and GitHub caps a filtered run listing
+      at 1,000 results, inferred from its REST docs; about 50 runs a day were measured). When the window has no PRs,
+      run() reads no pulls/{n} and builds no index (THK1-06). run() reads each window PR's pulls/{n} once and passes
+      the document to pr_facts, which no longer reads it again (THK2-06). Window membership stays its own
+      day_from..day_to listing (THK2-05 drops the THK1-08 option; rec-5766 owns the wider fan-out).
+  - file: tests/personas/dual_run_fakes.py
+    action: Create
+    purpose: >-
+      The realistic GitHub fake, moved out of tests/personas/test_dual_run.py so both test files share it: FakeGet and
+      the _commit helper. A non-test_ helper module inside tests/personas/ (precedent tests/persona_backends/fakes.py,
+      tests/persona_contracts/fixture_tree.py), so validate_no_cross_test_imports passes and the fake stays inside the
+      executor boundary_patterns entry tests/personas/ (Decision 117; scout r2's flag on a tests/fixtures/ home). FakeGet models
+      persona-verdict runs as workflow_run runs whose head_sha is the base sha and whose display_title names the PR head
+      (persona-verdict pull_request <sha>), served for created= listings with a total_count; ci.yml runs stay keyed by
+      head_sha; it serves pulls/{n} with created_at and commits/{sha}/pulls, and logs every path it serves.
+  - file: tests/personas/test_dual_run.py
+    action: Modify
+    purpose: >-
+      Imports FakeGet and _commit from tests/personas/dual_run_fakes.py in place of its own copies, so the file shrinks
+      (440 of 500 SLOC now). Its existing nodes keep their names and assertions (the graduated shard
+      code-reviewer-dual-run-units is unchanged); test_a_pr_with_a_head_before_day_from_is_read_whole and
+      test_earliest_run_reads_a_pr_back_to_its_first_head move their fixture data to the realistic fake;
+      test_run_assembles_the_read_back_from_stubbed_sources keeps passing under --disable-socket because an empty window
+      reads no pulls and no index (THK1-06), or the test stubs verdict_run_index. No new node goes here (THK2-01).
+  - file: tests/personas/test_dual_run_live_keys.py
+    action: Create
+    purpose: >-
+      The four new nodes, on the shared fake. test_workflow_run_verdicts_keyed_by_title_head_sha_keep_non_tip_heads (rec-5773 acceptance):
+      a PR whose reviewed non-tip head has only base-sha runs reads that head with its runs and pairs it, and a non-tip
+      commit with an in-session review but no run is not a head, nor is a commit whose only run is a pull_request-event
+      run on a branch with a matching title; test_window_runs_map_to_prs_by_title_head_sha; and
+      test_the_run_index_is_listed_once_and_never_by_head_sha (AC3, THK1-02): FakeGet logs every path it serves, and
+      over one run() no persona-verdict.yml/runs?head_sha= path is requested and each index day is listed once; and
+      test_a_truncated_index_day_is_listing_not_complete (THK1-03): a day whose total_count exceeds its rows raises
+      listing_not_complete.
+bundled_recommendations: [rec-5773]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - tests/personas/test_dual_run_live_keys.py::test_workflow_run_verdicts_keyed_by_title_head_sha_keep_non_tip_heads passes (rec-5773 acceptance).
+  - A window run maps to its PR through the PR head sha in its title, not through the base sha.
+  - pr_facts lists no persona-verdict.yml runs by head_sha; each run-index day is listed once per read-back (test_the_run_index_is_listed_once_and_never_by_head_sha).
+  - "Live: the read-back over 2026-11-28..2026-11-29 lists PR 2567 with head b1d3314f carrying both an in-session and an Actions run_ref."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new nodes and the moved pr_facts and earliest_run nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_dual_run_live_keys.py::test_workflow_run_verdicts_keyed_by_title_head_sha_keep_non_tip_heads
+      tests/personas/test_dual_run_live_keys.py::test_window_runs_map_to_prs_by_title_head_sha
+      tests/personas/test_dual_run_live_keys.py::test_the_run_index_is_listed_once_and_never_by_head_sha
+      tests/personas/test_dual_run_live_keys.py::test_a_truncated_index_day_is_listing_not_complete
+      tests/personas/test_dual_run.py::test_a_pr_with_a_head_before_day_from_is_read_whole
+      tests/personas/test_dual_run.py::test_earliest_run_reads_a_pr_back_to_its_first_head
+      -q
+    expected: exit 0, every node passes
+    fix_if: a node fails or is missing; fix the module or create the node, never the assertion
+    hermetic: true
+    expected_literals: ["passed"]
+    graduation: graduate
+    graduation_check_id: dual-run-title-head-keying-units
+  - step: 2
+    phase: pre-deploy
+    action: Both dual-run test files and the findings_read tests pass.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_dual_run.py tests/personas/test_dual_run_live_keys.py
+      tests/persona_contracts/test_findings_read.py -q
+    expected: exit 0, no failures
+    fix_if: a node fails; fix the code, never the assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 3
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: post-deploy
+    action: >-
+      Live: PLAN-code-reviewer-dual-run VP6's window now pairs PR 2567's reviewed head (run as a Bash
+      run_in_background task with timeout 7200000; the REST fan-out is slow, rec-5766).
+    command: >-
+      git fetch origin main && bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from 2026-11-28
+      --day-to 2026-11-29 --profile agent_platform | bin/venv-python -c "import json,sys; d=json.load(sys.stdin);
+      e=[p for p in d['prs'] if p['change_id']=='2567'];
+      print([(p['mark'], p['uncounted_reason'], [(h['head_sha'][:8], h['outcome'], h['actions_run_ref'], h['in_session_run_ref']) for h in p['heads']]) for p in e]);
+      raise SystemExit(0 if len(e)==1 and any(h['head_sha'].startswith('b1d3314f') and h['in_session_run_ref'] and h['actions_run_ref'] for h in e[0]['heads']) else 1)"
+    expected: exit 0; PR 2567 lists head b1d3314f with both run_refs (the row is calibrating, so the PR reads uncounted)
+    fix_if: >-
+      exit 1; read the printed heads first. No b1d3314f head, or one with a null actions_run_ref: fix the keying or the
+      head filter forward on a new branch. A b1d3314f head with a non-null actions_run_ref whose outcome is
+      in_session_failure or no_pair (a dirty or unparsed in-session row) is a gap report on the in-session side, not a
+      keying defect: report it to the owning planner, never change the keying for it (THK2-07)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live post-merge observation of production telemetry and GitHub runs
+  - step: 5
+    phase: post-deploy
+    action: rec-5773 reads back closed after the squash merge's Resolves trailer.
+    command: >-
+      bin/venv-python -c "from src.common import ducklake_reader_client as c; rows = list(c.make_reader(profile='agent_platform').named('recs_by_ids', ids='rec-5773'));
+      raise SystemExit(0 if len(rows) == 1 and rows[0]['status'] == 'closed' else 1)"
+    expected: exit 0
+    fix_if: the rec stays open; read the trailer-closure job and close it through ops_data_portal once its acceptance passes on main
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live warehouse read-back
+test_obligations:
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: a head's persona-verdict runs are keyed by the PR head sha in the run title, and a reviewed non-tip head with only base-sha runs is kept and pairs
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_live_keys.py::test_workflow_run_verdicts_keyed_by_title_head_sha_keep_non_tip_heads
+    red_green_expectation: red before (the head_sha lookup returns no runs, so the head is dropped), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: a window run maps to its PR through the PR head sha in its title, not the base sha
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_live_keys.py::test_window_runs_map_to_prs_by_title_head_sha
+    red_green_expectation: red before (commits/{base sha}/pulls maps the run to no window PR), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: the run index is listed once per read-back and no persona-verdict.yml run is listed by head_sha
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_live_keys.py::test_the_run_index_is_listed_once_and_never_by_head_sha
+    red_green_expectation: red before (pr_facts lists persona-verdict.yml runs?head_sha= per commit), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: an index day whose total_count exceeds the rows read is listing_not_complete
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_live_keys.py::test_a_truncated_index_day_is_listing_not_complete
+    red_green_expectation: red before (no index and no total_count guard), green after
+constraints:
+  - Read-only, as the tool already is (Decision 84 I-3, Decision 284); GitHub REST GET only; no new reader verb.
+  - The Actions lane still counts only verdict-App check runs (Decision 271), through findings_read unchanged.
+  - Existing test assertions are kept; only the fake's run model changes to match live workflow_run runs (Decision 235, nothing loosened).
+  - No change to docs/contracts/persona-dual-run.yaml, so the registration sha256 and the reset-source list are unchanged; the code keeps its registered head rule. The merge edits JUDGE_DIR scripts/personas/dual_run (count.WATCHED), so count.main_resets records a reset at the merge commit, harmless while the row is calibrating (THK1-05).
+  - scripts/personas/dual_run/__main__.py stays under 500 SLOC (295 SLOC now, 341 lines); split inside the package before crossing it.
+context:
+  - "Decision-scout r1 NO_FLAGS fp v1:fa6ee2dc...; CITE dec:221,229,235,271,284. Decisions triaged: 240 of 240. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.8 4/5."
+  - "Decision-scout r3 FLAGS_FOUND fp v1:35e28af8...; CITE dec:117,221,229,235,271,284. Decisions triaged: 240 of 240. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.8 4/5. r2 WARN Decision 117 resolved by the tests/personas/ fake home; r3 SPIRIT NOTE Decision 271 resolved by admitting only workflow_run, head_branch main runs to the index."
+  - "Evidence (rec-5773): PLAN-code-reviewer-dual-run VP6 failed after #2567 merged: the read-back read PR 2567 as one head (tip 7f6db2b9, no_pair) although 51 in-session rows sat in the window and the reviewed head b1d3314f had an Actions verdict. persona-verdict runs are workflow_run events whose head_sha is the base sha; their run-name carries the PR head (persona-verdict.yml run-name, findings_read.TITLE)."
+  - "The CLI also dropped its connection twice and took 1729 s on the third try: that is rec-5766's unpaginated REST fan-out, out of scope here; the single run index removes one listing per commit, which only helps."
+  - "One plan per rec (Decision 247): PLAN-code-reviewer-dual-run is merged and built, so this forward fix is its own plan, not an amendment."
+  - "Graduated shard kept unchanged: code-reviewer-dual-run-units names tests/personas/test_dual_run.py; this plan keeps its listed nodes and their assertions (they move to the realistic fake only), so its registry entry is not touched."
+  - "Test-file home (THK2-01): tests/personas/test_dual_run.py is at 440 of 500 SLOC, so the four new nodes go in tests/personas/test_dual_run_live_keys.py and the shared fake in tests/personas/dual_run_fakes.py (inside the tests/personas/ executor boundary, so config/agent/executor/capabilities.yaml is unchanged; Decision 117), all declared in scope; no budget is raised, and each file stays under 500 SLOC."
+  - "Known bounds, for rec-5753's calibration windows (THK2-03, THK2-04): the index, read_actions and the in-session read all end at day_to, so a PR still active after day_to reads its later heads as missing and its tip as pr_closed_before_verdict (not a regression: the tip read no runs under base-sha keying either); and findings_read.read_actions still lists its created= range in one _paged call with no total_count guard, which this plan's correct earliest_run widens. The builder files one rec for both (read_actions per-day or a guard, and a forward index bound) and names it in the PR body; neither changes findings_read here (constraints[1])."
+  - "Owning planner: thread 'Plan code reviewer dual-run rec-5710' (this session)."
+  - "Build note from critique r1: rec-5773's acceptance probe reads UNDECIDABLE in plan_obligations, so the Resolves-trailer closure job may leave it open; VP5's fix_if routes that to ops_data_portal (THK1-07)."
+  - "Build notes from critique r3 (PROCEED): THK3-01 window membership reuses the per-day, trust-filtered, guarded index lister over day_from..day_to, or the builder names the window listing in the rec filed for THK2-03/04. THK3-02 the two moved nodes swap their 2-character shas for 40-hex constants of the same meaning (findings_read.TITLE needs 40 hex); the assertions keep their shape, and the changed literals get a recorded validate_weakening_candidates disposition (equivalent rename, Decision 235). THK3-03 a correct earliest_run widens read_in_session and read_actions back to the earliest window PR (VP4: about one more day, measured PR 2556 opened 2026-11-27), so the single index does not only help; a long-lived PR widens a calibration window linearly (rec-5766). THK3-04 the total_count guard compares against the rows the API returned before the trust and title filters; the fake serves push-titled and pull_request-event rows on the same day as admitted rows, and the AC3 node matches index days by exact created=YYYY-MM-DD paths."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:fa6ee2dccd586d3f55f78ae4f933ae5f236d5f4818c755c33d78e5d6343fbcf4"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4637af7cc93b7e1fd458fa6a3539349e6a9ea0d245ec387ab352fb0db9d495e3"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:35e28af85e8c4000de65348825ddf7ed4cab94aaef904b66ede0a78ad353f7c5"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    category_consistency: []
+    findings:
+      - {id: THK1-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose; constraints[3]", subject: "the head rule widened to non-tip commits with only an Actions verdict or in-session review, against the registered pairing rule", disposition: fixed}
+      - {id: THK1-02, severity: nit, origin: judgement, anchor: "acceptance_criteria[2]; test_obligations", subject: "AC3 had no asserting node and window mapping had no test_obligation", disposition: fixed}
+      - {id: THK1-03, severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "never a silent truncation did not hold against the filtered-listing result cap", disposition: fixed}
+      - {id: THK1-04, severity: nit, origin: mechanical, anchor: "verification_plan step 1", subject: "VP1 left out the moved earliest_run node", disposition: fixed}
+      - {id: THK1-05, severity: nit, origin: judgement, anchor: "constraints[3]", subject: "the merge records a judge-tree reset the constraint did not mention", disposition: applied-wording}
+      - {id: THK1-06, severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "the stubbed run() test could reach the network through the new pulls and index reads", disposition: fixed}
+      - {id: THK1-07, severity: nit, origin: mechanical, anchor: "bundled_recommendations; verification_plan step 5", subject: "rec-5773's acceptance probe is undecidable for the trailer-closure job", disposition: build-note}
+      - {id: THK1-08, severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "window membership could come from the index instead of a second listing", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: THK2-01, severity: blocking, origin: judgement, anchor: "scope[tests/personas/test_dual_run.py]; verification_plan step 1; test_obligations[*].test_selector", subject: "the over-budget split went to an undeclared test file that could not import the fake", disposition: fixed}
+      - {id: THK2-02, severity: nit, origin: judgement, anchor: "intent", subject: "the intent still stated the widened head rule", disposition: fixed}
+      - {id: THK2-03, severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "the index ends at day_to, so a PR active after day_to loses later heads", disposition: build-note}
+      - {id: THK2-04, severity: nit, origin: judgement, anchor: "constraints[1]; scope[scripts/personas/dual_run/__main__.py].purpose", subject: "read_actions' range listing can still truncate silently, over a wider range", disposition: build-note}
+      - {id: THK2-05, severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "the optional index-derived window membership was circular", disposition: fixed}
+      - {id: THK2-06, severity: nit, origin: mechanical, anchor: "constraints[4]; scope[scripts/personas/dual_run/__main__.py].purpose", subject: "the SLOC figure was a line count and pulls/{n} was read twice", disposition: fixed}
+      - {id: THK2-07, severity: nit, origin: judgement, anchor: "acceptance_criteria[3]; verification_plan step 4", subject: "VP4's fix_if sent a dirty in-session row to the keying", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: THK3-01, severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "the window listing has neither the trust filter nor the truncation guard", disposition: build-note}
+      - {id: THK3-02, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_dual_run.py].purpose; constraints[2]", subject: "the moved nodes' 2-character shas cannot parse as title shas", disposition: build-note}
+      - {id: THK3-03, severity: nit, origin: judgement, anchor: "context[3]", subject: "a correct earliest_run widens the in-session and Actions reads", disposition: build-note}
+      - {id: THK3-04, severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose; scope[tests/personas/dual_run_fakes.py]", subject: "the total_count guard must count pre-filter rows", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "tests/personas/dual_run_fakes.py, tests/personas/test_dual_run.py, tests/personas/test_dual_run_live_keys.py: move FakeGet to the fixture as base-sha workflow_run runs with title head shas, and add the four nodes in the new test file, red first."
+  - "scripts/personas/dual_run/__main__.py: verdict_run_index, window_pr_numbers by title sha, pr_facts and earliest_run on the index, the head filter."
+  - Execute the Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - "Squash-merge body carries Resolves: rec-5773."
+  - "Report: what was implemented, verification results, and the live read-back of PR 2567."
+rollback: >-
+  Revert the squash commit; the tool is read-only and nothing gates on it, so a revert changes no merge path.

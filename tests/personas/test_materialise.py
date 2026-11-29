@@ -287,6 +287,7 @@ def test_materialise_prints_input_bytes_per_route(tmp_path: Path, capsys: pytest
     size = (out / f"input-{PROBE}.json").stat().st_size
     assert capsys.readouterr().out.splitlines() == [f"PERSONA-VERDICT input {PROBE} bytes={size}"]
     assert "code_reviewer" in materialise.PROVIDERS
+    assert "plan_critic" in materialise.PROVIDERS
 
 
 def test_oversize_input_is_input_unusable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

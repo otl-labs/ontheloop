@@ -107,3 +107,19 @@ def test_run_fallback_reading_fixture_is_refused() -> None:
     assert keyed in jobs["run-fallback"]["if"]
     jobs["run-fallback"]["if"] = jobs["run-fallback"]["if"].replace(keyed, "needs.prepare.outputs.fixture == 'true'")
     assert any("condition" in p for p in k.keyed_problems({"jobs": jobs}))
+
+
+def test_outage_routes_is_a_run_output_read_only_by_run_fallback() -> None:
+    jobs = _jobs()
+    assert f.OUTAGE_ENV in str(_persona_env(jobs["run-fallback"]))
+    assert "outage_routes" in jobs["run"]["outputs"]
+    assert f.fallback_problems(jobs) == []
+    jobs["run"]["outputs"].pop("outage_routes")
+    assert any("run job's outputs" in p for p in f.fallback_problems(jobs))
+    jobs = _jobs()
+    jobs["post"]["outputs"] = {"a": "${{ needs.run.outputs.outage_routes }}"}
+    assert any("outage_routes" in p for p in f.fallback_problems(jobs) + k.keyed_problems({"jobs": jobs}))
+
+
+def _persona_env(job: dict[str, Any]) -> dict[str, Any]:
+    return dict(_persona(job).get("env", {}))

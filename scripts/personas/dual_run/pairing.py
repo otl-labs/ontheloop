@@ -1,0 +1,205 @@
+"""Builds every pair of each code PR from the lanes' rows and the PR's runs; typed skips for heads that do not pair."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import yaml
+
+from scripts.personas.dual_run.judge import Finding, HeadFacts, HeadResult, PrFacts, Review, judge
+from scripts.personas.dual_run.registration import REF, Git, Row, show
+
+AUDIT_PREFIX = "docs/audit-prompts/"
+_REF = re.compile(r"litellm:gha:(\d+)/(\d+)")
+FAILED = frozenset({"failure", "timed_out", "startup_failure"})
+
+
+@dataclass(frozen=True)
+class Context:
+    row: Row
+    branch_prefixes: tuple[str, ...]
+    advisory_at: Callable[[float], str]
+
+
+def _ref_key(review: Review) -> tuple[int, int]:
+    found = _REF.match(review.run_ref or "")
+    return (int(found.group(1)), int(found.group(2))) if found else (0, 0)
+
+
+def no_in_session_lane(pr: PrFacts, ctx: Context) -> bool:
+    if not any(pr.branch.startswith(p) for p in ctx.branch_prefixes):
+        return True
+    return bool(pr.changed_paths) and all(p.startswith(AUDIT_PREFIX) for p in pr.changed_paths)
+
+
+def in_session_side(head: HeadFacts) -> tuple[Review | None, str | None]:
+    """(the head's clean usable in-session review, else a skip reason: no_pair, in_session_failure or unstable)."""
+    clean = [r for r in head.in_session if r.dirty is False]
+    if not clean:
+        return None, "no_pair"
+    usable = [r for r in clean if r.usable]
+    if not usable:
+        return None, "in_session_failure"
+    if len({r.verdict for r in usable}) > 1:
+        return None, "unstable"
+    return usable[-1], None
+
+
+def actions_review(head: HeadFacts) -> Review | None:
+    """The latest usable Actions review of the head; a failed run is replaced by a later run_ref when one exists."""
+    usable = sorted((r for r in head.actions if r.usable), key=_ref_key)
+    return usable[-1] if usable else None
+
+
+def _ended(pr: PrFacts) -> float | None:
+    times = [t for t in (pr.merged_at, pr.closed_at) if t is not None]
+    return min(times) if times else None
+
+
+def _concluded(run: dict[str, Any]) -> float:
+    return float(run.get("updated_at") or run.get("created_at") or 0)
+
+
+def actions_loss(pr: PrFacts, head: HeadFacts) -> str:
+    """The typed reason a head has no usable Actions verdict."""
+    if any(not r.usable for r in head.actions):
+        return "actions_failure"
+    ci_done = max((_concluded(r) for r in head.ci_runs), default=None)
+    upstream = [r for r in head.runs if ci_done is not None and float(r.get("created_at") or 0) >= ci_done]
+    next_push = None if head.is_tip else _next_commit_time(pr, head)
+    times = [_concluded(r) for r in [*head.ci_runs, *upstream]]
+    superseded = next_push is not None and (not times or any(t >= next_push for t in times))
+    if any(r.get("conclusion") == "cancelled" for r in [*head.ci_runs, *head.runs]) or superseded:
+        return "cancelled_by_push"
+    ended = _ended(pr)
+    latest = max((_concluded(r) for r in head.runs), default=None)
+    if ended is not None and (latest is None or ended < latest):
+        return "pr_closed_before_verdict"
+    if any(r.get("conclusion") in FAILED for r in [*head.runs, *head.ci_runs]):
+        return "actions_failure"
+    return "not_routed"
+
+
+def _next_commit_time(pr: PrFacts, head: HeadFacts) -> float | None:
+    later = [h.committed_at for h in pr.heads if h.committed_at > head.committed_at]
+    return min(later) if later else None
+
+
+def _verdicts_differ(reviews: list[Review]) -> bool:
+    return len({r.verdict for r in reviews if r.usable}) > 1
+
+
+def _subject(finding: Finding) -> str:
+    return finding.finding_id or f"{finding.file}:{finding.line}"
+
+
+def pair_head(pr: PrFacts, head: HeadFacts, ctx: Context) -> HeadResult:
+    created = head.actions_created_at if head.actions_created_at is not None else head.committed_at
+    base = HeadResult(head.sha, None, None, "skipped", created_at=created)
+    if head.update_branch:
+        base.skip_reason = "update_branch"
+        return base
+    ref, ref_reason = in_session_side(head)
+    cand = actions_review(head)
+    base.in_session_run_ref = ref.run_ref if ref else None
+    base.actions_run_ref = cand.run_ref if cand else None
+    base.detail["variance_changed"] = _verdicts_differ(head.actions) or _verdicts_differ(head.in_session)
+    base.detail["repeats"] = len([r for r in head.actions if r.usable]) > 1 or len(head.in_session) > 1
+    if cand is not None:
+        base.detail.update(actions_definition_sha256=cand.definition_sha256, actions_served_model=cand.served_model)
+    if ref is not None:
+        base.detail.update(in_session_definition_sha256=ref.definition_sha256, in_session_served_model=ref.served_model)
+    if cand is None:
+        base.detail["in_session_revise"] = ref is not None and ref.verdict == "REVISE"
+        base.skip_reason = "advisory_disabled" if ctx.advisory_at(created) != "enabled" else actions_loss(pr, head)
+        return base
+    if ref is None:
+        base.skip_reason = ref_reason
+        if ref_reason == "unstable":
+            base.detail["disagreements"] = [("unstable", "verdict")]
+        return base
+    result = judge(ref, cand, ctx.row)
+    base.outcome = result.outcome
+    subjects: list[tuple[str, str]] = []
+    if result.outcome in ("break", "divergent_high"):
+        subjects.append((result.outcome, "verdict"))
+    subjects += [("under_graded", _subject(f)) for f in result.under_graded]
+    subjects += [("actions_only_high", _subject(f)) for f in result.unmatched_actions]
+    base.detail["disagreements"] = subjects
+    base.detail.update(
+        {
+            "unmatched_in_session": len(result.unmatched_in_session),
+            "unmatched_actions": len(result.unmatched_actions),
+            "under_graded": len(result.under_graded),
+            "actions_only_revise": cand.verdict == "REVISE" and ref.verdict == "PROCEED",
+            "in_session_revise": ref.verdict == "REVISE",
+        }
+    )
+    return base
+
+
+def pair_pr(pr: PrFacts, ctx: Context) -> list[HeadResult]:
+    if no_in_session_lane(pr, ctx):
+        return [
+            HeadResult(h.sha, None, None, "skipped", "no_in_session_lane", h.actions_created_at or h.committed_at)
+            for h in pr.heads
+        ]
+    return [pair_head(pr, h, ctx) for h in sorted(pr.heads, key=lambda h: h.committed_at)]
+
+
+CONFIG = "docs/contracts/project-configuration.yaml"
+GIT_OPS = "docs/contracts/git-ops.yaml"
+
+
+def yaml_dict(text: str | None) -> dict[str, Any]:
+    try:
+        doc = yaml.safe_load(text) if text else None
+    except yaml.YAMLError:
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def advisory_from_text(text: str | None, persona: str) -> str:
+    """enabled, disabled or bad: gates.<persona>.advisory_runs, read by the rule scripts.personas.route.advisory_state uses."""
+    settings = yaml_dict(text).get("settings")
+    if not isinstance(settings, list):
+        return "bad"
+    rows = [r for r in settings if isinstance(r, dict) and r.get("id") == f"gates.{persona}.advisory_runs"]
+    if not rows:
+        return "enabled"
+    if len(rows) > 1:
+        return "bad"
+    defaults = rows[0].get("defaults")
+    local = defaults.get("local") if isinstance(defaults, dict) else None
+    cloud = defaults.get("cloud") if isinstance(defaults, dict) else None
+    if local != cloud or type(local) is not str or local not in ("enabled", "disabled"):
+        return "bad"
+    return local
+
+
+def advisory_reader(git: Git, persona: str):  # type: ignore[no-untyped-def]
+    """advisory_at(epoch): the state at the main commit current when a run was created (cached per commit)."""
+    cache: dict[str, str] = {}
+
+    def at(epoch: float) -> str:
+        sha = (git("log", "-1", "--format=%H", f"--until={int(epoch)}", REF, "--", CONFIG) or "").strip()
+        if not sha:
+            return "enabled"
+        if sha not in cache:
+            cache[sha] = advisory_from_text(show(git, sha, CONFIG), persona)
+        return cache[sha]
+
+    return at
+
+
+def branch_prefixes(git: Git) -> tuple[str, ...]:
+    doc = yaml_dict(show(git, REF, GIT_OPS))
+    value = (
+        (doc.get("branching_topology") or {}).get("agent_branch_prefixes")
+        if isinstance(doc.get("branching_topology"), dict)
+        else None
+    )
+    return tuple(p for p in value if isinstance(p, str)) if isinstance(value, list) else ()

@@ -1,0 +1,520 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-telemetry-send
+intent: >-
+  Send every GitHub Actions verdict persona run's telemetry rows (tokens, served model, latency, retries) to the
+  production telemetry writer from one keyless scheduled job outside the covered verdict workflows, so Actions runs
+  are measurable like in-session runs before the first persona flip (NS.6), without the writer's host ever appearing
+  in a public file or job log (the operator's 2026-11-28 ruling on rec-5358, option 2).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-persona-telemetry-send.yaml
+phase: >-
+  T4.32 (rec-5551, part D of the rec-5545 split): records c1's MODEL leg for Actions runs and names c7's ENDPOINTS
+  writer-host source. c1 stays open (other legs) and c7 is met, so the plan closes no criterion and adds dated
+  amendments only (Decision 136).
+closes_criteria: []
+cites: [dec:88, dec:162, dec:200, dec:205, dec:207, dec:212, dec:250, dec:255, dec:263, dec:267, dec:275, dec:282, dec:290, dec:291]
+amends: []
+introduces: []
+scope:
+  - file: .github/workflows/persona-telemetry-send.yml
+    action: Create
+    purpose: >-
+      The keyless sender, deliberately named outside .github/workflows/persona-verdict*.yml (validate_persona_verdict_egress
+      covers every id-token job there, and its filter prints every allowed host). name persona-telemetry-send; triggers
+      schedule cron '23 * * * *' (a shape sensor_liveness.cron_period_seconds accepts) and workflow_dispatch; concurrency
+      group persona-telemetry-send, cancel-in-progress false. One job send: if (github.event_name != 'workflow_dispatch' ||
+      github.actor != 'otl-workflow-dispatcher[bot]') && (github.ref == 'refs/heads/main'), the form test_dispatch_bot_guard's
+      guard_problems accepts (Decision 267 cl.3; never
+      registered in config/lambda/scheduled_workflow_dispatcher/schedules.yaml); runs-on ubuntu-latest; timeout-minutes 15; permissions exactly
+      contents read, actions read, id-token write; no Environment; no egress filter. Steps, every action SHA-pinned as
+      elsewhere in the repo: checkout (persist-credentials false); ./.github/actions/aws-region; setup-python 3.12;
+      venv install of requirements.txt (telemetry-arrival.yml's form); actions/cache/restore of the cursor (key prefix
+      persona-telemetry-sent-); aws-actions/configure-aws-credentials for agent-platform-github-ci-branch with
+      MASK_AWS_ROLE_ID_ACCOUNT_PART (telemetry-arrival.yml:55-63's form); one shell step that reads
+      /agent-platform/ducklake/telemetry_writer_url with aws ssm get-parameter, emits ::add-mask:: for the URL and its
+      bare host before anything else, and exports DUCKLAKE_TELEMETRY_WRITER_URL (transport.URL_ENV) to GITHUB_ENV; the
+      send step (GH_TOKEN github.token) running .venv/bin/python -m scripts.personas.telemetry_send --repo ${{ github.repository }} with the cursor path; each run step carries the id its baseline entry names;
+      actions/cache/save of the new cursor with key persona-telemetry-sent-${{ github.run_id }}-${{ github.run_attempt }},
+      if always() (a crash before the cursor is written leaves no path, which the save step reports as a warning, never a
+      failure). Header comment: why the name sits outside the glob, why no filter, and that it is an alarm watched by
+      ci-rca, never a gate.
+  - file: scripts/personas/telemetry_send.py
+    action: Create
+    purpose: >-
+      Imports exactly: stdlib; scripts.telemetry_capture.transport (make_client, Budget) and responses;
+      scripts.telemetry_capture.runner (_describe, _Sender, _Stop: reused, never re-implemented; persona rows hold no
+      transcripts, so its blob delivery never runs); scripts.telemetry_capture.ci_pass (project_ref_home);
+      scripts.personas.resolve_pr (request, for API GETs only); scripts.personas.execute (registry_key);
+      src.turn_capture.litellm_producer (PRODUCER, PARSER_VERSION, PRODUCER_VERSION); src.turn_capture.observations
+      (OBSERVATION_COLUMNS); src.turn_capture.sessions (SESSION_COLUMNS, AGENT_COLUMNS). Never imported by persona
+      code. One module; if it passes 500 SLOC it becomes a facade package scripts/personas/telemetry_send/ (github,
+      artifact, document, send submodules; Decision 128) whose __init__ keeps main and every name the tests import, so
+      the import path, the test file and every selector below stay as written. main(argv) with --repo OWNER/NAME (the workflow passes github.repository; Decision 212), --cursor PATH and
+      --dry-run (lists, admits, downloads and validates, sends nothing, writes no cursor). The denominator is runs, not
+      artifacts: GitHub drops an expired artifact from every listing (probed 2026-11-28, critique r2), so the loss alarm
+      counts runs whose upload succeeded and whose artifact is gone. Outcome per run is one of handled, foreign,
+      unreadable, baselined, expired_unseen, no_upload, deferred, sent, empty, no_rows, invalid, unsent. Runs are taken
+      newest first, so live artifacts are sent before older work. (1) List completed runs of
+      persona-verdict.yml created in the last 72 h (GET /repos/{repo}/actions/workflows/persona-verdict.yml/runs?
+      created=>=...&status=completed&per_page=100, paged, capped at 10 pages). A listing non-200 or a cap hit without a
+      short page is listing_incomplete: the run is red. (2) Cursor first: a JSON file {baseline_at, runs: {run id: {attempt, recorded_at}}}
+      with runs pruned past 96 h. A missing or unreadable cursor prints cursor=missing and starts a new one with
+      baseline_at = this sweep's start; baseline_at is kept by every later sweep. A run created before baseline_at
+      and more than 24 h old (past retention) is baselined straight from the listing with no GET (counted, never red,
+      recorded); a younger one created before baseline_at is processed, and wherever it would be expired_unseen it is
+      baselined instead. When baselined > 0 the sweep prints a ::warning:: with the count. So the first sweep, a cache
+      eviction and any later sweep over runs the cap deferred never red on runs that expired before a sweep could see
+      them; a listed run whose run_attempt is at most the recorded attempt is skipped as handled before any
+      other call (Decision 88); a higher attempt (a re-run) is admitted again. The cap is 200 per-run GitHub GETs per sweep
+      (artifacts, jobs, zip and storage; the listing pages and the one repo GET are outside it), and the whole sweep
+      stops taking new runs at 11 minutes of wall clock; runs past either limit are deferred (counted, not recorded,
+      never red) to the next tick. (3) Provenance
+      from the run record only: repository.id and head_repository.id equal the repository's id (GET /repos/{repo},
+      once), head_branch main, path .github/workflows/persona-verdict.yml, event workflow_run. A proven mismatch is
+      foreign (never sent, never red, recorded). A missing field, or a non-200 on any GET below, is unreadable (Decision
+      250 cl.2): the run is red and the run id stays out of the cursor, so the next tick retries it. (4) Per admitted run,
+      GET /actions/runs/{id}/artifacts once and keep the unexpired artifacts named persona-verdict-results (job run) and
+      persona-verdict-results-fallback (job run-fallback). With none, GET /actions/runs/{id}/jobs once: a run or
+      run-fallback job whose step 'Upload verdict results' or 'Upload fallback verdict results' concluded success is
+      expired_unseen (Decision 250's loss alarm, only for a run created at or after baseline_at; red once, then
+      recorded, so one lost run reds one sweep), else no_upload (recorded). The two step names come from scripts/checks/ci_guards/_persona_verdict_keyed.py's UPLOAD_NAME
+      and UPLOAD_NAME_FALLBACK, held equal by a test. This alarm is never the enforcing check of telemetry_agents' arrival residual (rec-4951). (5)
+      Download each kept artifact: refuse (invalid) when its size_in_bytes exceeds 5 MiB; GET .../artifacts/{id}/zip
+      with Authorization through an opener whose redirect handler follows nothing, read the 302 Location, then GET that
+      URL with no Authorization header and read at most 5 MiB + 1 bytes into memory (over the cap is invalid). A
+      non-200/302 answer or a transport error is unsent; a corrupt zip or duplicate member names is invalid. Read only
+      members named telemetry-<route>.json at the zip root, route a key registry_key resolves over main (a telemetry-*.json whose route does not resolve, or one below the
+      zip root, is invalid; an artifact holding only a verdict member <route>.json, which keyed_run's early returns
+      leave (keyed_run.py:359-360, 466-484), is no_rows: counted, recorded, never red, decided from member names
+      alone; an artifact with no member at all is invalid), each through a
+      bounded read of at most 5 MiB + 1 bytes (never ZipInfo.file_size; over is invalid); never extract to disk, never
+      read any other member (the verdict file holds persona output); no rows member is empty. (6) Validate each
+      document: keys exactly batches, diagnostics, parser_version, producer, producer_version
+      (telemetry_rows.rows_document); producer, parser_version and producer_version equal litellm_producer's constants;
+      batches only telemetry_observations, telemetry_agents and telemetry_sessions, in that order; each row's keys within
+      OBSERVATION_COLUMNS, AGENT_COLUMNS or SESSION_COLUMNS; every telemetry_agents row's workflow_run_id equal to the
+      run id, host_run_ref starting gha:<run id>/ with the job the artifact name binds, and agent_type equal to
+      registry_key(route). A failed document is invalid
+      and reds the run (main's own code wrote it). (7) Send: one transport.make_client per sweep (the env URL, SigV4 under
+      the ambient CI credentials, state=CaptureState(a temporary directory), Budget.start(600) inside the job's 15
+      minutes; append_body labels every request component turn_capture, accepted as is) and one runner._describe per sweep (a mismatch stops the sweep red, every remaining run
+      unsent); per document a runner._Sender (project_ref from ci_pass.project_ref_home) sends the batches in order,
+      handling OK, register_tenant once, rechunk by halving and redeliver; a _Stop, including a 409 conflict (Decision
+      207) or the deadline, is unsent with its reason token. A run is recorded in the cursor (with its run_attempt) when it is
+      foreign, no_upload, expired_unseen or baselined, or once every kept artifact is sent, empty, no_rows or invalid (invalid
+      stays red that sweep and is not re-read); unsent, unreadable and deferred runs are not, so the next tick retries
+      them. transport.make_client raising CaptureUnavailable stops the sweep red with its reason token (every remaining
+      run unsent); a GitHub GET transport error (URLError or timeout, which resolve_pr.request does not catch) is
+      unreadable; main() wraps everything else in one catch-all that prints a fixed error_class token, never a
+      traceback, and exits 1. (8) Print one line 'PERSONA_TELEMETRY_SEND runs=N handled=N foreign=N unreadable=N
+      baselined=N no_upload=N expired_unseen=N deferred=N sent=N rows=N empty=N no_rows=N invalid=N unsent=N listing=complete|incomplete
+      cursor=present|missing' plus one 'sent run=<id> attempt=<n> route=<route>' line per document; never a URL, host,
+      response body or exception message (fixed reason tokens only, Decision 290 cl.2). Exit 1 when unreadable,
+      invalid, unsent or expired_unseen is non-zero or the listing is incomplete, else 0. Writes the updated cursor
+      before exiting (not under --dry-run).
+  - file: tests/personas/test_telemetry_send.py
+    action: Create
+    purpose: >-
+      Offline tests with a fake GitHub API and a fake writer client: the rec-5551 acceptance node
+      test_rows_file_is_sent_without_publishing_writer_host (a valid document is sent as chunked append_telemetry bodies
+      under project_ref, and captured stdout and stderr hold neither the URL nor its host even when the writer errors);
+      test_foreign_artifacts_are_skipped_never_sent (wrong repository id, head repository, branch, path and event, one case
+      each); test_document_validation_refuses_and_reds (extra key, wrong producer or version, unknown table, unknown column,
+      wrong run id, wrong host_run_ref job, oversize listing size, oversize body, oversize member by bounded read,
+      duplicate member names, corrupt zip, unresolvable route, member below the root, empty artifact, non-telemetry
+      member never read; and a verdict-only artifact is no_rows, recorded, exit 0); test_cursor_skips_handled_and_reds_on_expired_unseen
+      (the fake API drops expired artifacts from every listing, as GitHub does: a present cursor skips handled runs
+      before any other call; a run whose upload step succeeded and whose artifact is gone reds once and a second sweep
+      with the written cursor exits 0; a run with no successful upload step is no_upload; a two-sweep baseline case: a
+      missing cursor baselines and exits 0, then the written cursor shows those runs handled, expired_unseen=0, exit 0;
+      a cap-plus-baseline case: a missing cursor with more runs than the cap defers the oldest, then a second sweep over
+      the deferred, now expired runs created before baseline_at baselines them, expired_unseen=0, exit 0; a run created
+      after baseline_at that expires unsent still reds; newest-first order; the wall-clock limit defers; a re-run with a
+      higher run_attempt is admitted again; pruning at 96 h);
+      test_upload_step_names_match_the_keyed_check (the sender's two step names equal _persona_verdict_keyed's
+      UPLOAD_NAME and UPLOAD_NAME_FALLBACK); test_unreadable_provenance_and_listing_red_and_retry (403 and 5xx on the artifacts or
+      jobs GET, a URLError on a GET, non-200 on the repo GET, a missing run field, a listing non-200, a page-cap hit,
+      CaptureUnavailable and an unexpected exception each red the sweep with a fixed token and leave the run out of the
+      cursor);
+      test_zip_redirect_carries_no_token_and_is_bounded (the second request carries no Authorization header, the first
+      follows no redirect, and an over-cap body is refused after cap + 1 bytes); test_writer_answers_drive_the_exit_code
+      (OK, register_tenant once, rechunk, 409 conflict and transport failure); test_summary_line_prints_counts_only.
+  - file: tests/ci/test_persona_verdict_unpublished_hosts.py
+    action: Create
+    purpose: >-
+      rec-5358's acceptance node test_no_covered_job_lists_the_telemetry_writer_host: no job in
+      .github/workflows/persona-verdict*.yml and no row of config/persona_verdict_egress.yaml lists a lambda-url,
+      execute-api or telemetry host form, and none reads the writer URL parameter. Plus
+      test_the_sender_sits_outside_the_covered_glob_and_holds_no_key: persona-telemetry-send.yml is outside the glob, has
+      exactly the plan's permissions, no secrets but AWS_ACCOUNT_ID and AWS_ROLE_ID_ACCOUNT_PART, the github_ci_branch
+      role, no harden-runner step, the Decision 267 guard, an accepted cron shape and the add-mask step before the send;
+      and no run body of a covered job invokes scripts.personas.telemetry_send or any scripts.telemetry_capture module.
+  - file: tests/persona_contracts/test_findings_read.py
+    action: Modify
+    purpose: >-
+      Add test_sent_actions_runs_are_not_read_as_in_session: a root session whose telemetry_agents rows are a litellm
+      top-level gha run (observation_id NULL, host_run_ref gha:...) yields no in_session row, pinning the existing
+      observation_id filter that keeps sent Actions rows out of the in-session lane until rec-5752 joins them.
+  - file: config/composite_action_body_baseline.yaml
+    action: Modify
+    purpose: >-
+      r3_workflows entries, one per inline run body of persona-telemetry-send.yml, each step given an id
+      (install-python-dependencies-venv, resolve-the-telemetry-writer-url, send-persona-telemetry) with its measured line
+      count, as telemetry-arrival.yml's rows at lines 377-379 (validate_composite_action_shell_bodies, Decision 162 R3).
+      Bodies stay short; none needs a raise marker. 469 lines at planning (392 effective); re-measure.
+  - file: config/ci_rca_taxonomy.yaml
+    action: Modify
+    purpose: >-
+      One workflows-map row: persona-telemetry-send: {tier: not_a_gate, ci_rca: watched, owner: platform, rationale:
+      "rec-5551 keyless persona telemetry sweep; red on an unsent or lost rows file; files no rec itself."}. Headroom 6
+      lines at planning; other unbuilt plans also add rows (see context); whichever builds second re-measures.
+  - file: .github/workflows/ci-rca.yml
+    action: Modify
+    purpose: Add "persona-telemetry-send" to on.workflow_run.workflows so a red sweep is diagnosed (Decision 250 cl.4).
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: >-
+      Append to T4.32 c7's text the dated amendment quoted in context (TELEMETRY), and to c1's text: [Amendment
+      2026-11-28, PLAN-persona-telemetry-send, rec-5551: the CREDENTIAL leg's role keeps its writer grants unused; Actions
+      runs' telemetry is sent by the keyless sweep c7's TELEMETRY amendment names, under the CI branch role (operator
+      2026-11-28); removing the unused grants is rec-5754]. Notice class (Decision 279).
+  - file: docs/contracts/telemetry_persona_findings.yaml
+    action: Modify
+    purpose: >-
+      Every rec-5551 mention outside amendment_log (lines 23 and 38, the tenant_id, project_id and agent_run_id NULL
+      notes, and lines 264-274, the governance_notes ACTIONS LANE, DEFERRAL and MATERIALIZATION sentences) is
+      re-pointed; the 2026-11-27 amendment_log row at line 44 is history and never changes (Decision 282 cl.3): rows are now sent by persona-telemetry-send.yml, and the
+      join that fills the three ids and moves the actions lane onto the telemetry verbs is rec-5752. One amendment_log
+      row; no compaction is owed (2 full top-level rows against keep_full 5); byte budget per Decision 275.
+  - file: docs/contracts/ports.yaml
+    action: Modify
+    purpose: >-
+      Decision 212 cl.3: SA-14's assumption list adds 'the Actions artifacts and jobs APIs,' after github_app_token and its full
+      lists add docs/plans/PLAN-persona-telemetry-send.yaml (this plan holds the listing, provenance and redirect
+      detail); PC-01's sentence naming scripts/telemetry_capture/ci_pass.py (through transport.py, under a CI role)
+      adds scripts/personas/telemetry_send.py beside it. One terse amendment_log row. Byte relief first (50218 of 50251 B
+      at planning; amendment_log already fully terse), both in SA-02, lossless by citation (Decision 275 cl.4 relief
+      order): its parenthetical '(measured in 2.1.302: ... usable witness)' (269 B) becomes '(measured:
+      docs/plans/PLAN-telemetry-stop-turn-close.yaml)', and its WORKFLOW_SKILLS parenthetical drops the nine skill names
+      'orient, ... executor-rca; ' (src/turn_capture/sessions.py:37 holds them), keeping the adopter sentence. Simulated
+      at planning: 50190 of 50251 B after all edits (61 B spare; 'and jobs APIs' adds about 10). The build re-measures; if a
+      rebase leaves it short it takes the next Decision 275 cl.4 relief by citation and names it in the PR body, never a raise.
+bundled_recommendations: [rec-5551, rec-5358]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    No Terraform or IAM change. agent-platform-github-ci-branch already trusts main's workflow subject, holds
+    TelemetryWriterInvokeCI and TelemetryWriterInvokeCIViaUrlOnly (Decision 291 cl.1) and ssm Get* on
+    parameter/agent-platform/*, and cannot read /secret/* (terraform/personal/oidc_ci_roles.tf, oidc.tf:90-91); it is
+    already a declared writer class (docs/contracts/telemetry-writer-principals.yaml). Lambda: compute_affected_artifacts
+    maps docs/ROADMAP-PLATFORM.yaml to the data-pipeline artifact as a data-only asset; no build, deploy or smoke is owed
+    (Decision 79; PLAN-wording-approval-routing.yaml precedent).
+acceptance_criteria:
+  - "rec-5551's node tests/personas/test_telemetry_send.py::test_rows_file_is_sent_without_publishing_writer_host passes."
+  - "rec-5358's node tests/ci/test_persona_verdict_unpublished_hosts.py::test_no_covered_job_lists_the_telemetry_writer_host passes."
+  - ".github/workflows/persona-verdict.yml and config/persona_verdict_egress.yaml are unchanged against origin/main."
+  - "After merge, a dispatched persona-telemetry-send run on main ends success with sent >= 1 and its log holds no lambda-url or execute-api text."
+  - "The sent run's telemetry_agents rows, read through its root session's tree, carry writer-minted tenant_id and project_id."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new sender and host-guard nodes pass.
+    command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_rows_file_is_sent_without_publishing_writer_host tests/personas/test_telemetry_send.py::test_foreign_artifacts_are_skipped_never_sent tests/personas/test_telemetry_send.py::test_document_validation_refuses_and_reds tests/personas/test_telemetry_send.py::test_cursor_skips_handled_and_reds_on_expired_unseen tests/personas/test_telemetry_send.py::test_upload_step_names_match_the_keyed_check tests/personas/test_telemetry_send.py::test_unreadable_provenance_and_listing_red_and_retry tests/personas/test_telemetry_send.py::test_zip_redirect_carries_no_token_and_is_bounded tests/personas/test_telemetry_send.py::test_writer_answers_drive_the_exit_code tests/personas/test_telemetry_send.py::test_summary_line_prints_counts_only tests/ci/test_persona_verdict_unpublished_hosts.py::test_no_covered_job_lists_the_telemetry_writer_host tests/ci/test_persona_verdict_unpublished_hosts.py::test_the_sender_sits_outside_the_covered_glob_and_holds_no_key tests/persona_contracts/test_findings_read.py::test_sent_actions_runs_are_not_read_as_in_session -q
+    expected: exit 0, no failures or errors
+    fix_if: a node fails; fix the code, never the assertion
+    hermetic: true
+    expected_literals: [passed]
+    graduation: waive
+    graduation_waiver_reason: these are the test_obligations selectors pr-validate already runs on every PR; a registry row would duplicate them
+  - step: 2
+    phase: pre-deploy
+    action: The neighbouring suites the change reaches pass.
+    command: bin/venv-python -m pytest tests/personas/test_telemetry_rows.py tests/personas/test_keyed_run.py tests/persona_contracts/test_findings_read.py tests/checks/misc tests/checks/ci_guards/test_validate_persona_verdict_chain.py tests/convergence_health/test_dispatch_integrity.py tests/convergence_health/test_sensor_liveness_dispatch.py tests/verify_ci_workflow/test_dispatch_bot_guard.py -q
+    expected: exit 0
+    fix_if: a node fails; fix the code, never the assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: broad neighbouring suites already in the fast and full tiers; not a single standing check
+  - step: 3
+    phase: pre-deploy
+    action: The covered verdict workflow and its egress list are untouched.
+    command: git fetch origin main --quiet && git diff --quiet origin/main -- .github/workflows/persona-verdict.yml config/persona_verdict_egress.yaml && echo unchanged
+    expected: prints unchanged, exit 0
+    fix_if: a diff exists; revert it (this plan never edits either file)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, so it is vacuous once merged
+  - step: 4
+    phase: pre-deploy
+    action: The contracts the plan edits stay inside their budgets and validate.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0 (structural size budgets, amendment_log retention, ci_rca taxonomy, egress and chain checks green)
+    fix_if: a budget or contract check fails; apply the named relief, never a raise
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+  - step: 5
+    phase: pre-deploy
+    action: Read-only live probe that a retained results artifact holds a rows file of the validated shape (dry run, no send).
+    command: D=$(mktemp -d) && GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.telemetry_send --repo otl-labs/ontheloop --cursor "$D/cursor.json" --dry-run
+    expected: exit 0 and a PERSONA_TELEMETRY_SEND line with runs >= 1, unreadable=0, invalid=0 and unsent=0 (a results artifact of run 46093899188 held telemetry-code_reviewer.json at planning)
+    fix_if: invalid > 0 on main's own artifacts, read which rule refused it -- a verdict-only artifact must count no_rows (fix the member rule), a real rows document must pass (fix the validator against it, never widen it past the producer's columns); unsent on the token-free storage GET, fix the download; if gh holds no token in the session, or the agent proxy refuses the storage redirect host, the step is BLOCKED (never read as a download bug), recorded so in the PR body, and VP 6 is the first live download (the token-forwarding and size-cap risks are pinned offline by test_zip_redirect_carries_no_token_and_is_bounded)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live, non-hermetic probe of retained artifacts that expire within a day
+  - step: 6
+    phase: post-deploy
+    action: Read the first post-merge sweep run (scheduled or dispatched) that follows a keyed verdict run newer than any earlier sweep, and read its log.
+    command: "Accepted form, MCP steps then shell: mcp__github__actions_run_trigger(owner=otl-labs, repo=ontheloop, workflow_id=persona-telemetry-send.yml, ref=main); once it completes, mcp__github__actions_get(method=get_workflow_run) on it and require conclusion success; mcp__github__get_job_logs for its send job written to $D/pts.log (D=$(mktemp -d)); then grep -E 'PERSONA_TELEMETRY_SEND .*sent=[1-9]' $D/pts.log && ! grep -Eqi 'lambda-url|execute-api' $D/pts.log && echo host-absent"
+    expected: run conclusion success; the summary line shows sent >= 1, unreadable=0, invalid=0, unsent=0; prints host-absent
+    fix_if: sent=0 with handled >= 1 means an earlier tick already sent it, so re-dispatch after the next keyed verdict run (not a defect); unsent or invalid, read the fixed reason token and fix forward on a new branch; a host in the log is a security finding (file it and surface it at once)
+    hermetic: false
+  - step: 7
+    phase: post-deploy
+    action: The sent run's telemetry_agents rows are in production telemetry with writer-minted ids.
+    command: "bin/venv-python -c \"import os; from scripts.telemetry_capture import read_route as r; from scripts.telemetry_verify import rows as t; n=r.make_routed_reader('agent_platform').named; d=os.environ['SENT_RUN_DAY']; p='gha:'+os.environ['SENT_RUN_ID']+'/'; roots=[x for x in n('telemetry_root_sessions', day_from=d, day_to=d) if str(x.get('host_run_ref') or '').startswith(p)]; ag=[a for x in roots for a in t.decode_rows(t.read_tree(n, str(x['session_id']))).get('telemetry_agents', []) if str(a.get('host_run_ref') or '').startswith(p)]; print(len(roots), len(ag), all(a.get('tenant_id') and a.get('project_id') for a in ag))\""
+    expected: prints counts of at least 1 and 1, then True (SENT_RUN_ID is a run id from a 'sent run=' line of VP 6's log and SENT_RUN_DAY that persona run's session_started_at UTC date, the day telemetry_root_sessions windows on; Decision 199 cl.2; if 0 roots, retry with the adjacent day)
+    fix_if: zero rows after a success run; check the writer's answer counts in the send log, then the reader's catalog route; fix forward
+    hermetic: false
+  - step: 8
+    phase: post-deploy
+    action: rec-5551 and rec-5358 read back closed after the merge's Resolves trailer and their acceptance nodes pass on main.
+    command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_rows_file_is_sent_without_publishing_writer_host tests/ci/test_persona_verdict_unpublished_hosts.py::test_no_covered_job_lists_the_telemetry_writer_host -q && bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids; rows,_=fetch_recs_by_ids(make_reader('agent_platform'),['rec-5551','rec-5358']); print(sorted((r['id'],r['status']) for r in rows))"
+    expected: both nodes pass and the print shows rec-5358 and rec-5551 with status closed
+    fix_if: a rec still open; close it through ops_data_portal with the merge sha after its node passes on main
+    hermetic: false
+  - step: 9
+    phase: pre-deploy
+    action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: run on the committed clean tree as a background task with a timeout of at least 30 minutes (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+    fix_if: fix the named check's finding in the changed files only; never loosen a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+  - source: scripts/personas/telemetry_send.py
+    behavior: a valid rows file is sent as chunked append_telemetry bodies and neither the writer URL nor its host is ever printed
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_rows_file_is_sent_without_publishing_writer_host
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: an artifact whose run is not main's persona-verdict.yml in this repository is skipped and never sent
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_foreign_artifacts_are_skipped_never_sent
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: a document outside the producer's shape or bound to another run is refused and reds the run, while a verdict-only artifact is a recorded no_rows
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_document_validation_refuses_and_reds
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: handled runs are skipped, a run created after baseline_at whose artifact expired unsent reds one sweep, and runs before baseline_at, deferred or not, are baselined and recorded, so no later sweep false-reds
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_cursor_skips_handled_and_reds_on_expired_unseen
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: an unreadable run record or an incomplete listing reds the sweep and the run is retried next tick
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_unreadable_provenance_and_listing_red_and_retry
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: the artifact download never forwards the GitHub token to the storage host and refuses an over-cap body
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_zip_redirect_carries_no_token_and_is_bounded
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: the loss alarm's upload step names stay equal to the names the keyed check pins
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_upload_step_names_match_the_keyed_check
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: writer answers map to sent or unsent and the exit code
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_writer_answers_drive_the_exit_code
+    red_green_expectation: red before (module absent), green after
+  - source: .github/workflows/persona-telemetry-send.yml
+    behavior: the sender is outside the covered glob, keyless, unfiltered, guarded against the dispatcher bot and masks the URL before sending
+    verification_step: 1
+    test_selector: tests/ci/test_persona_verdict_unpublished_hosts.py::test_the_sender_sits_outside_the_covered_glob_and_holds_no_key
+    red_green_expectation: red before (workflow absent), green after
+  - source: tests/ci/test_persona_verdict_unpublished_hosts.py
+    behavior: no covered verdict job lists or reads the telemetry writer's host
+    verification_step: 1
+    test_selector: tests/ci/test_persona_verdict_unpublished_hosts.py::test_no_covered_job_lists_the_telemetry_writer_host
+    waiver_reason: a guard over files this plan leaves unchanged, so it is green before and after; its value is the regression pin rec-5358 names
+  - source: config/composite_action_body_baseline.yaml
+    behavior: every inline run body of the sweep is registered
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    red_green_expectation: red before (validate_composite_action_shell_bodies refuses an unregistered body), green after
+  - source: config/ci_rca_taxonomy.yaml
+    behavior: the sweep is a watched, not-a-gate workflow ci-rca listens to
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    red_green_expectation: red before (validate_ci_rca_adjudication refuses a new workflow without a row), green after
+  - source: .github/workflows/ci-rca.yml
+    behavior: ci-rca listens to the sweep's completions
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: one list entry the taxonomy check reads together with the row; covered by the same validate run
+  - source: docs/contracts/ports.yaml
+    behavior: the artifacts-API assumption and the new client are recorded inside the byte budget
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: a contract record, checked by the structural byte budget and amendment_log retention checks in validate
+  - source: docs/contracts/telemetry_persona_findings.yaml
+    behavior: the dated deferral names its new owner rec-5752
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: field-semantics text; the contract checks in validate cover its shape and budget
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: T4.32 c1 and c7 carry the dated amendments
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: roadmap prose; the roadmap schema checks in validate cover its shape
+  - source: tests/persona_contracts/test_findings_read.py
+    behavior: sent Actions runs never appear as in-session findings rows
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_findings_read.py::test_sent_actions_runs_are_not_read_as_in_session
+    waiver_reason: pins existing behaviour (the observation_id filter), so it is green before and after
+constraints:
+  - persona-verdict.yml and config/persona_verdict_egress.yaml are never edited (shared 489 of 500 effective lines; dual-run and persona-add plans also edit them).
+  - No job in .github/workflows/persona-verdict*.yml writes telemetry; the sender never runs an egress filter and never prints the URL, its host, a response body or an exception message.
+  - The sender reads only telemetry-<route>.json members, never the verdict file or any other member, and sends nothing an artifact's provenance does not admit.
+  - Graduated shard persona-findings-actions-lane-units is kept unchanged; this plan only adds a test to test_findings_read.py and renames or removes none of the shard's node ids.
+  - No IAM, Terraform, Lambda, secret or Environment change; no artifact retention change (validate_persona_verdict_chain and _persona_verdict_keyed pin retention-days 1).
+  - Never skip, disable or loosen a test or check to get green (Decision 235); a budget overrun takes the named relief, never a raise.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout r4 FLAGS_FOUND; CITE dec:88,162,200,205,207,212,250,255,263,267,275,282,290,291. Decisions triaged: 240 of 240. Roadmap items intersected: 9; CONFLICT: 0; RELATED: 8. Serves: NS.6 3/5."
+  - "Scout dispositions: r1 WARN 267 -> dispatcher-bot guard, not registered; r1 WARN 212 -> SA-14 and PC-01 rows with SA-02 byte relief; r1 NOTE 250 and 88 -> the cursor (skip handled, red on expired_unseen); r2 SPIRIT WARN 263 -> provenance from GitHub's records (repository ids, branch, path, event), each with a refusal case; r3 NOTE 250 -> telemetry_agents' arrival residual (data-modeling-standard.yaml:526, rec-4951) names the GitHub Actions runs of the CI agents, read here as covering persona-verdict.yml runs (no edit; rec-4951 owns the declaration), and expired_unseen is a loss alarm, never that residual's enforcing check; r3 CITE 267 -> register name corrected; r4 CITE 162 -> cited (R3 baseline rows); r4 NOTE 212 -> SA-14 names the jobs API; r4 SPIRIT NOTE 250 -> step names held equal to the keyed check's constants by a test, warning on a baseline; r4 RELATED 199 cl.2 -> VP 7's day; 101 and 213 compacted, cited as 290 and 291."
+  - "Operator 2026-11-28: rec-5358 option 2 (keyless separate job, the portal CI uses; rejected a GitHub secret and a public-safe route), recorded on rec-5358; sender identity = the existing CI branch role (card), narrower role is rec-5754. Blind Fable consult: /mnt/project-files/actions-telemetry-send/advisor-brief/ADVICE.md (adopted: sweep over per-run, forward-with-validation, red alarm watched by ci-rca, follow-ons; adapted: retention stays 1 day because two checks pin it, so the cron is hourly; the consult's results/ member prefix corrected to zip root, probed)."
+  - "Why a sweep: about 85-100 persona-verdict runs a day (Actions API, 2026-11-27); a per-run sender cannot skip no-op runs from GitHub-set fields. GitHub delivers about one hourly tick in five here (Decision 267), so a 1-day artifact gets several chances; a run whose upload succeeded and whose artifact expired unsent reds one sweep."
+  - "Why a cron and not workflow_run: ci-rca listens to the sender by workflow_run, and a sender triggered by persona-verdict's completion would make ci-rca a fourth workflow_run level, past GitHub's three (telemetry-arrival.yml:8-10)."
+  - "Probes this session: persona-verdict runs report path .github/workflows/persona-verdict.yml, event workflow_run, head_branch main (100 of 100 listed); artifact 15243045373 (run 46093899188) lists workflow_run.repository_id, head_repository_id and head_branch, and its zip root holds code_reviewer.json and telemetry-code_reviewer.json (parser_version 2, producer litellm, producer_version litellm-2; agents rows carry workflow_run_id and host_run_ref gha:46093899188/1/run/1). Probed FALSE (critique r2, 2026-11-28 14:34Z): GitHub keeps no expired artifact in the name listing or a run's artifacts listing (run 45933482494's upload succeeded, its artifacts total_count is 0), hence the run denominator. UNPROVEN until VP 6: that the writer accepts litellm rows from the branch role (both are declared, the writer validates)."
+  - "Writer bodies are idempotent insert-only MERGE (ducklake_telemetry_writer.yaml:268; Decision 207): a re-send is a no-op, a differing re-send under a stored key is a 409 the sweep counts unsent."
+  - "Decision 205: the 2026-11-27 Update (verdict job reads no upstream artifact) binds persona jobs; this sender is deterministic, not persona compute (cl.3), so no amendment."
+  - "findings_read side effect: sent rows give each Actions run a root session, but its telemetry_agents rows are top-level (observation_id NULL, telemetry_agents.yaml:92-96), so read_in_session's filter skips them; the new node pins it. Each sent root still costs read_in_session one read_tree call in its window (Neon egress, Decision 88); rec-5752's join is where a host_run_ref pre-filter belongs."
+  - "c7 TELEMETRY amendment text (consult Q7, adapted): [Amendment 2026-11-28, PLAN-persona-telemetry-send, rec-5551, the operator's 2026-11-28 ruling (rec-5358): TELEMETRY -- no job in .github/workflows/persona-verdict*.yml writes telemetry, so no covered job's list holds the writer's host; each keyed run leaves its rows file in its results artifact, and a keyless job in .github/workflows/persona-telemetry-send.yml, outside the covered files, sends it through scripts/telemetry_capture's transport under the CI branch role, reading the host at run time from the account's parameter store and never printing it. That job runs no egress filter, a named accepted residual: it holds no inference key, admits only artifacts GitHub records as main's persona-verdict.yml runs, and treats the rows file as data.]"
+  - "Shared files: config/ci_rca_taxonomy.yaml 494 of 500 (also scoped by bootstrap-ci-gated-apply, bootstrap-trusted-pr-plan, ci-policy-plan-time-lambda-arns, environment-gates-fail-closed, merge-annotate-producer, trusted-plan-cutover; whichever builds second re-measures; rec-5710 shares no file); ports.yaml also scoped by agent-proxy-signed-access, environment-gates-fail-closed, merge-annotate-producer, scheduled-workflow-dispatch, telemetry-capture-hook-labels, telemetry-claude-p-capture-adapter (whichever builds second re-measures bytes); ci-rca.yml also by merge-annotate-producer, scheduled-workflow-dispatch, telemetry-claude-p-capture-adapter; ROADMAP-PLATFORM.yaml also by loop-candidate-decisions, operator-decision-journal-kind (rebase only)."
+  - "Follow-ons filed at planning: rec-5752 (findings ids join, ends the NULL deferral), rec-5754 (narrow sender role, remove the persona-verdict role's writer grants, dated Update on Decision 263), rec-5755 (results upload when the persona step fails)."
+  - "Residual: both upload steps use if-no-files-found: ignore, so a successful upload with an empty results directory would read as expired_unseen once expired; keyed_run._record writes results/<route>.json before the upload, so this false red is loud and inferred rare, never silent."
+  - "Owner: this planning thread (Plan warehouse send for Actions telemetry rec-5551)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:564e910dc54bf10a1cc137d478833f7fc8baab8ffe9cd90fe171ac06db08960d"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:75d0b12c1e491a9fa17ff8048b8841c86ddfc58599ff32b66b04f0627110b64a"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0f28c42aa565ab1c39e7c88fc940526c030746020a0094a54411d5ec24b45740"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 5
+    nits: 11
+    findings:
+      - {id: B1, severity: blocking, origin: mechanical, anchor: "bundled_recommendations", subject: "rec-5551 missing from bundled_recommendations; added", disposition: fixed}
+      - {id: B2, severity: blocking, origin: mechanical, anchor: "verification_plan[7]", subject: "VP 8 rec read-back was prose; literal fetch_recs_by_ids command", disposition: fixed}
+      - {id: B3, severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "missing cursor then present cursor false-reds expired artifacts for about 48 h; missing cursor baselines them, two-run test", disposition: fixed}
+      - {id: B4, severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "provenance read failures counted foreign, silent loss; unreadable split out, red and retried, cursor checked first, one run GET per run id, test added", disposition: fixed}
+      - {id: B5, severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "urllib redirect forwards the token and reads unbounded; no-redirect opener, token-free storage GET, size precheck and cap+1 read, test added, VP 5 identity named", disposition: fixed}
+      - {id: N1, severity: nit, origin: mechanical, anchor: "scope[0].purpose", subject: "job if not in the guard_problems form; parenthesised, guard test in VP 2", disposition: fixed}
+      - {id: N2, severity: nit, origin: mechanical, anchor: "infrastructure_dependencies[0]", subject: "roadmap is a data-only data-pipeline asset; no deploy owed, stated", disposition: fixed}
+      - {id: N3, severity: nit, origin: mechanical, anchor: "verification_plan[4]", subject: "VP 5-7 placeholders and /tmp; gh token, mktemp, env vars, MCP form named", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "VP 7 checked session_id only; asserts tenant_id and project_id", disposition: fixed}
+      - {id: N5, severity: nit, origin: judgement, anchor: "scope[9].purpose", subject: "ports.yaml relief short; second SA-02 relief named, simulated 50190 of 50251 B", disposition: fixed}
+      - {id: N6, severity: nit, origin: judgement, anchor: "scope[8].purpose", subject: "re-pointing would edit the line 44 amendment_log row; excluded", disposition: fixed}
+      - {id: N7, severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "VP 3-5 not-applicable on canonical shapes; waive with reasons", disposition: fixed}
+      - {id: N8, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "empty while T4.32 in_progress; the phase field names why (c1 other legs, c7 met)", disposition: fixed}
+      - {id: N9, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "unspecified outcomes for page cap, download non-200, corrupt zip, oversize; each stated, artifact name bound to job", disposition: fixed}
+      - {id: N10, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "import list contradicted itself; exact list with AGENT_COLUMNS", disposition: fixed}
+      - {id: N11, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "cache save after a crash; stated as a warning", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 9
+    findings:
+      - {id: B1, severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "GitHub drops expired artifacts from listings (probed), so the alarm could never fire; denominator is now runs whose upload succeeded, red once then recorded", disposition: fixed}
+      - {id: B2, severity: blocking, origin: mechanical, anchor: "scope", subject: "new inline run bodies need config/composite_action_body_baseline.yaml r3_workflows entries; scope row, step ids and obligation added", disposition: fixed}
+      - {id: N1, severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "no repository source; --repo argument, VP 5 proxy refusal is BLOCKED", disposition: fixed}
+      - {id: N2, severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "VP 7 windowed on the sweep day; uses the persona run's created_at day", disposition: fixed}
+      - {id: N3, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "describe, Limits and Budget unnamed; reuses runner._describe and _Sender, Budget.start(600)", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "member size by bounded read, duplicate member names refused", disposition: fixed}
+      - {id: N5, severity: nit, origin: judgement, anchor: "context", subject: "rec-4951 residual text read as covering persona runs, no edit, stated", disposition: fixed}
+      - {id: N6, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "carried; phase names why", disposition: fixed}
+      - {id: N7, severity: nit, origin: mechanical, anchor: "infrastructure_dependencies[0]", subject: "carried; data-only asset stated", disposition: fixed}
+      - {id: N8, severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "VP 6 now reads the run conclusion before the log grep", disposition: fixed}
+      - {id: N9, severity: nit, origin: judgement, anchor: "context", subject: "read_tree egress per sent root noted, pre-filter belongs to rec-5752", disposition: fixed}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:7536e1ff4efb0fd64686dcd0a20549e12ebc1426504d5936e589378ff29284ec"}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 2
+    nits: 9
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: consult
+    findings:
+      - {id: B1, severity: blocking, origin: judgement, anchor: "verification_plan[6]", subject: "telemetry_root_sessions returns no tenant_id or project_id; VP 7 reads the root's tree for the agents rows", disposition: fixed}
+      - {id: B2, severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "baselined runs not recorded, so the second sweep false-reds; recorded, warning printed, two-sweep test (consult: holds)", disposition: fixed}
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "unresolvable route, sub-root member or no rows/status member now invalid; agent_type bound to the route", disposition: fixed}
+      - {id: N2, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "cursor keyed by run id only; run_attempt recorded and a re-run re-admitted", disposition: fixed}
+      - {id: N3, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "CaptureUnavailable, GET URLError and other exceptions mapped to fixed tokens", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "a prior tick may already have sent; VP 6 reads the first sweep after a newer keyed run", disposition: fixed}
+      - {id: N5, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "carried; phase names why", disposition: fixed}
+      - {id: N6, severity: nit, origin: judgement, anchor: "scope[9].purpose", subject: "no compaction owed below keep_full; stated", disposition: fixed}
+      - {id: N7, severity: nit, origin: judgement, anchor: "scope[10].purpose", subject: "stop-if-short replaced by the next cited relief, named in the PR body", disposition: fixed}
+      - {id: N8, severity: nit, origin: judgement, anchor: "scope[1]", subject: "facade package split stated as the over-500 default", disposition: fixed}
+      - {id: N9, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "200 GET cap per sweep, the rest deferred to the next tick", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator  # operator card 2026-11-28 19:55Z; validate --pre also flagged vp-hermetic-rule-v (VP 1 now node selectors) and handoff-full-tier (VP 9 added)
+    findings:
+      - {id: B1, severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "GET cap deferral defeated the baseline; cursor keeps baseline_at, older runs baselined from the listing, newest first, cap scope stated, test added", disposition: fixed}
+      - {id: B2, severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "verdict-only artifacts from keyed_run early returns read invalid; now a recorded no_rows outcome, VP 5 fix_if corrected", disposition: fixed}
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "CaptureState wording; state=CaptureState(temporary directory)", disposition: fixed}
+      - {id: N2, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "append_body component turn_capture; accepted and stated", disposition: fixed}
+      - {id: N3, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "facade split keeps the import path, test file and selectors", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "no sweep deadline; 11-minute wall clock limit defers the rest", disposition: fixed}
+      - {id: N5, severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "guard test also refuses covered jobs invoking the sender or capture modules", disposition: fixed}
+      - {id: N6, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "carried; phase names why", disposition: fixed}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    findings:
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "an artifact with <route>.json plus telemetry-<route>.status is producer_failed, recorded, red once like invalid; empty means a valid document with zero rows; test it", disposition: build-note}
+      - {id: N2, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "start Budget at sweep start and take no new run once budget.remaining() is under 120 s (deferred); keep setup plus limits inside timeout-minutes; test both clocks", disposition: build-note}
+      - {id: N3, severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "--dry-run counts valid documents as valid=N; VP 5 needs valid >= 1, else BLOCKED (no keyed run retained)", disposition: build-note}
+      - {id: N4, severity: nit, origin: judgement, anchor: "scope[2]", subject: "if the test file nears 500 SLOC, split it keeping every named node in test_telemetry_send.py and fakes in that file's scope only", disposition: build-note}
+      - {id: N5, severity: nit, origin: mechanical, anchor: "verification_plan[5]", subject: "VP 6 grep uses ' sent=[1-9]' with a leading space so unsent= never matches", disposition: build-note}
+      - {id: N6, severity: nit, origin: mechanical, anchor: "execution_steps[3]", subject: "dropped 'and compaction' to match scope[9]", disposition: applied-wording}
+      - {id: N7, severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "guard test also refuses a wildcard egress row covering on.aws or execute-api hosts and any covered run body naming the writer function", disposition: build-note}
+      - {id: N8, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "carried; phase names why, closes nothing", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - "Re-run bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-persona-telemetry-send.yaml before starting"
+execution_steps:
+  - "Pre: on the build branch, re-measure ports.yaml bytes, ci_rca_taxonomy.yaml lines and persona-verdict.yml (unchanged) against main. Post: numbers recorded in the PR body."
+  - "scripts/personas/telemetry_send.py and tests/personas/test_telemetry_send.py per scope (offline fakes only; no network in tests)."
+  - ".github/workflows/persona-telemetry-send.yml and tests/ci/test_persona_verdict_unpublished_hosts.py; the taxonomy row and the ci-rca.yml entry."
+  - "ports.yaml: apply the SA-02 byte relief first, then SA-14, PC-01 and the amendment_log row; telemetry_persona_findings.yaml re-pointing with its amendment_log row (no compaction owed); the ROADMAP T4.32 c1 and c7 amendments (texts in scope and context)."
+  - "Add the findings_read pinning node; run VP 1-5 (VP 5 is a read-only dry run under the session's gh token; without one it is BLOCKED and recorded, per its fix_if)."
+  - "Execute the Verification Plan; on an unrecoverable V3 failure stop and RCA (Decision 55)."
+  - "Report: what was implemented, verification results"
+rollback: >-
+  Revert the build PR: the sweep stops, nothing else depends on it, and rows already sent stay (append-only; they are
+  true telemetry). No infrastructure to undo.

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -17,12 +18,14 @@ from typing import Any
 
 import jsonschema
 
-from scripts.personas import app_token, execute, override, rescout, resolve_pr
+from scripts.persona_contracts import findings
+from scripts.personas import app_token, execute, findings_record, override, rescout, resolve_pr
 
 SUCCESS_VERDICTS = frozenset({"NO_FLAGS", "FLAGS_FOUND", "PROCEED"})
 FAILURE_VERDICTS = frozenset({"BLOCK", "REVISE"})
 TEXT_LIMIT = 60000
 RETRIES = 3
+TITLE_CHARS = 200
 
 
 def _read(path: Path) -> Any:
@@ -202,8 +205,105 @@ def record_text(route_id: str, head_sha: str, verdict: str, ids: list[str], out:
         if isinstance(f, dict) and isinstance(f.get("id"), str)
     }
     for fid in ids:
-        lines.append(f"- {_escape(fid).replace(' ', '_')}: {_escape(titles.get(fid, ''))}")
+        lines.append(f"- {_escape(fid).replace(' ', '_')}: {_escape(titles.get(fid, ''))[:TITLE_CHARS]}")
     return "\n".join(lines)
+
+
+def outcome_of(root: Path, route_id: str, result: Any) -> tuple[str, str | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """(run_outcome, failure_id, restricted result, parsed output) of a fresh route's result, as judge reads it."""
+    if not isinstance(result, dict) or result.get("route") != route_id:
+        return "host_failure", "no_result", None, None
+    if result.get("failure"):
+        return "host_failure", _failure_id(result["failure"]), None, None
+    if result.get("timed_out"):
+        return "host_failure", "timed_out", None, None
+    if result.get("exit_code") != 0:
+        return "host_failure", "non_zero_exit", None, None
+    try:
+        out = json.loads(str(result.get("stdout") or ""))
+    except ValueError:
+        return "host_failure", "unparseable_output", None, None
+    failed = isinstance(out, dict) and out.get("outcome") == "failure"
+    schema = execute.failure_schema_for(root, route_id) if failed else execute.schema_for(root, route_id, "output")
+    try:
+        if schema is None:
+            raise ValueError("no output schema")
+        jsonschema.validate(out, schema)
+    except (ValueError, jsonschema.ValidationError):
+        return "host_failure", "schema_invalid", None, None
+    if failed:
+        return "persona_failure", _failure_id(out.get("failure")), None, out
+    restricted = findings.restrict_result(route_id, out)
+    if restricted is None:
+        return "host_failure", "schema_invalid", None, None
+    return "verdict", None, restricted, out
+
+
+def _failure_id(value: Any) -> str:
+    return value if isinstance(value, str) and findings_record.SAFE.fullmatch(value) else "unknown"
+
+
+def _head_count(lines: list[str]) -> int:
+    n = 0
+    if lines and lines[0].startswith(override.RECORD_PREFIX):
+        n = 1
+    if len(lines) > n and rescout.INPUT_RE.match(lines[n]):
+        n += 1
+    return n
+
+
+def with_findings(text: str | None, line: str) -> str:
+    """The text with the findings line after its leading record and input lines."""
+    lines = (text or "").split("\n") if text else []
+    lines.insert(_head_count(lines), line)
+    return "\n".join(lines)
+
+
+def findings_line(
+    root: Path, route_id: str, result: Any, head_sha: str, outcome: tuple[str, str | None, dict[str, Any] | None, Any]
+) -> str | None:
+    """The findings line of a fresh covered route whose results record carries a run_ref, else None."""
+    ref = result.get("run_ref") if isinstance(result, dict) else None
+    if route_id not in findings.LISTS or not isinstance(ref, str):
+        return None
+    run_id, attempt = os.environ.get("GITHUB_RUN_ID", "0"), os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    models = result.get("served_models")
+    facts = {
+        "route": route_id,
+        "head_sha": head_sha,
+        "run_id": run_id,
+        "run_attempt": int(attempt) if attempt.isdigit() else None,
+        "run_ref": ref,
+        "session_started_at": result.get("session_started_at"),
+        "definition_sha256": result.get("definition_sha256"),
+        "served_models": [m for m in models if isinstance(m, str)] if isinstance(models, list) else [],
+        "served_model": result.get("served_model") if isinstance(result.get("served_model"), str) else None,
+        "run_outcome": outcome[0],
+        "failure_id": outcome[1],
+    }
+    return findings_record.render(facts, outcome[2])
+
+
+def extra_titles(route_id: str, out: dict[str, Any] | None, shown: list[str], room: int) -> list[str]:
+    """'- <id>: <title>' lines for the findings not already in the blocking block, cut to room characters."""
+    lines: list[str] = []
+    used = 0
+    seen = set(shown)
+    if out is None:
+        return lines
+    for spec in findings.LISTS[route_id]:
+        for item in findings.items(out, spec.path):
+            fid = spec.finding_id(item)
+            if fid is None or fid in seen:
+                continue
+            seen.add(fid)
+            title = str(item.get("title") or item.get("summary") or item.get("reason") or "")
+            line = f"- {_escape(fid).replace(' ', '_')}: {_escape(title)[:TITLE_CHARS]}"
+            used += len(line) + 1
+            if used > room:
+                return lines
+            lines.append(line)
+    return lines
 
 
 def _override_form(
@@ -218,7 +318,8 @@ def _override_form(
     marker = {"run_id": approved["run_id"], "approver": who, "approved_at": approved["approved_at"]}
     kept = rescout.input_line(source if source is not None else record)
     mark = override.OVERRIDE_PREFIX + json.dumps(marker, sort_keys=True) + " -->"
-    text = record.split("\n", 1)[0] + "\n" + (kept + "\n" if kept else "") + mark
+    found = findings_record.line_of(source if source is not None else record)
+    text = record.split("\n", 1)[0] + "\n" + (kept + "\n" if kept else "") + (found + "\n" if found else "") + mark
     return title, summary, text
 
 
@@ -278,6 +379,44 @@ def _carried_body(
     return _body(name, head, conclusion, title, summary, text)
 
 
+RESCOUT_TITLE = "re-scout required"
+
+
+def _rescout_body(resolution: dict[str, Any], entry: Any) -> dict[str, Any] | None:
+    """The advisory failure check of a route the coupling blocked: no model ran, no input line, never a 'verdict ' title."""
+    route_id = entry.get("route") if isinstance(entry, dict) else None
+    if not resolution.get("allowlisted") or not isinstance(route_id, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", route_id):
+        return None
+    fields = {
+        k: _escape(str(entry.get(k) or "none"))[:TITLE_CHARS]
+        for k in ("lane", "reason", "scout_fingerprint", "head_fingerprint")
+    }
+    summary = (
+        f"No persona ran: the scout verdict this head needs is not in place (lane {fields['lane']}, "
+        f"reason {fields['reason']}). "
+        f"Scout fingerprint: {fields['scout_fingerprint']}. Head fingerprint: {fields['head_fingerprint']}. "
+        "Re-run the decision scout on the plan as it is now."
+    )
+    return _body(f"persona-verdict/{route_id}", resolution["head_sha"], "failure", RESCOUT_TITLE, summary, None)
+
+
+def fallback_routes(work: Path, routes: list[str]) -> set[str]:
+    """The routes the fallback ran: those with a primary outage marker, or every route when none has one (the drill)."""
+    outage = {r for r in routes if isinstance(r, str) and (work / "results" / f"outage-{r}.json").exists()}
+    return outage or set(routes)
+
+
+def _fallback_marker(fallback: Any, route_id: str, fallback_set: set[str]) -> str:
+    if fallback is not None:
+        return FALLBACK_MARK
+    return FALLBACK_NO_RESULT if route_id in fallback_set else ""
+
+
+def _blocked_bodies(resolution: dict[str, Any], routes_doc: dict[str, Any]) -> list[dict[str, Any]]:
+    bodies = (_rescout_body(resolution, e) for e in routes_doc.get("rescout_blocked") or [])
+    return [b for b in bodies if b is not None]
+
+
 def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[dict[str, Any]]:
     """Every check body, built with GH_TOKEN reads only; never touches the App role or key."""
     resolution = _read(work / "prepared" / "resolution.json")
@@ -290,10 +429,11 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
         return [plan_override(resolution, repo, read_token)]
     bodies = []
     fallback_run = os.environ.get("PERSONA_FALLBACK_RESULT", "") in FALLBACK_RAN
+    fallback_set = fallback_routes(work, routes_doc.get("routes", [])) if fallback_run else set()
     for route_id in routes_doc.get("routes", []):
         fallback = _read(work / "results-fallback" / f"{route_id}.json")
         result = fallback if fallback is not None else _read(work / "results" / f"{route_id}.json")
-        marker = FALLBACK_MARK if fallback is not None else FALLBACK_NO_RESULT if fallback_run else ""
+        marker = _fallback_marker(fallback, route_id, fallback_set)
         allowlisted = bool(resolution.get("allowlisted"))
         conclusion, title, summary = judge(root, route_id, result, allowlisted)
         text: str | None = None
@@ -307,6 +447,15 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
                 root, work, route_id, resolution["head_sha"], fresh, os.environ.get("GITHUB_RUN_ID", "0")
             )
             text = rescout.with_input(text, line) if line else text
+        if allowlisted and route_id in findings.LISTS:
+            outcome = outcome_of(root, route_id, result)
+            line = findings_line(root, route_id, result, resolution["head_sha"], outcome)
+            if line:
+                text = with_findings(text, line)
+                shown = list(info[1]) if info is not None else []
+                room = TEXT_LIMIT - len(text) - 2
+                extra = extra_titles(route_id, outcome[3], shown, room // 2)
+                text = "\n".join([text, *extra]) if extra else text
         section = reads_section(result, TEXT_LIMIT - len(text or "") - 2) if allowlisted else None
         if section:
             text = f"{text}\n{section}" if text else section
@@ -330,7 +479,7 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
         bodies.append(_body(f"persona-verdict/{route_id}", resolution["head_sha"], conclusion, title + marker, summary, text))
     for entry in routes_doc.get("carried") or []:
         bodies.append(_carried_body(root, resolution, entry, repo, read_token))
-    return bodies
+    return bodies + _blocked_bodies(resolution, routes_doc)
 
 
 def post_all(

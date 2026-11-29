@@ -375,6 +375,25 @@ RUN_RED = [
             3, {"id": "s", "run": v.RUN_PREFIX + "post", "working-directory": v.WORKDIR}
         ),
     ),
+    (
+        "old-pipeline",
+        "python step",
+        lambda d: _run_named(d, "Run the fixture persona").update(
+            {"run": v.RUN_PREFIX + "persona-request | sudo /usr/bin/python3 -I -S /x run | " + v.RUN_PREFIX + "persona-record"}
+        ),
+    ),
+    (
+        "shell-loop",
+        "python step",
+        lambda d: _run_named(d, "Run the fixture persona").update(
+            {"run": "for r in a b; do " + v.RUN_PREFIX + "keyed-sequence; done"}
+        ),
+    ),
+    (
+        "upload-without-always",
+        "differs from its canonical mapping",
+        lambda d: _run_named(d, "Upload verdict results").pop("if"),
+    ),
     ("top-env", "a top-level env:", lambda d: d.update({"env": {"A": "b"}})),
     ("top-defaults", "a top-level defaults:", lambda d: d.update({"defaults": {"run": {"shell": "bash"}}})),
     ("job-env-run", "run sets env", lambda d: d["jobs"]["run"].update({"env": {"BASH_ENV": "x"}})),

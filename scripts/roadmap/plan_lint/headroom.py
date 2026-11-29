@@ -65,8 +65,10 @@ def _git_out(root: Path, *args: str) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def _byte_delta(root: Path, rel: str, size: int) -> str:
+def _byte_delta(root: Path, rel: str, size: int, data_only: bool = False) -> str:
     """The file's byte change since the newest origin/main commit at least 30 days old."""
+    if data_only:
+        return "history unavailable"
     sha = _git_out(root, "rev-list", "-1", "--before=30.days", "origin/main")
     if not sha:
         return "history unavailable"
@@ -74,7 +76,7 @@ def _byte_delta(root: Path, rel: str, size: int) -> str:
     return "new" if old is None else f"{size - int(old):+d} B"
 
 
-def _byte_note(root: Path, rel: str, text: str) -> tuple[str, bool]:
+def _byte_note(root: Path, rel: str, text: str, data_only: bool = False) -> tuple[str, bool]:
     """(headroom column text, near-cap) for a structural row carrying max_bytes; ("", False) otherwise."""
     from scripts.checks.structural import _classify  # noqa: PLC0415
 
@@ -90,7 +92,7 @@ def _byte_note(root: Path, rel: str, text: str) -> tuple[str, bool]:
         limit = int(roster[name])
     per_line = size // max(1, _classify.effective_lines(text))
     near = (limit - size) * _NEAR_CAP_DENOMINATOR < limit
-    note = f"; {size} of {limit} B, {per_line} B per effective line, 30-day delta {_byte_delta(root, rel, size)}"
+    note = f"; {size} of {limit} B, {per_line} B per effective line, 30-day delta {_byte_delta(root, rel, size, data_only)}"
     return note, near
 
 
@@ -129,7 +131,9 @@ def size_headroom(ctx: Ctx) -> list[str]:
         size, limit, unit = measured
         room = limit - size
         near_lines = room * _NEAR_CAP_DENOMINATOR < limit
-        byte_note, near_bytes = ("", False) if rel.endswith(".py") or rel in prose else _byte_note(ctx.root, rel, text)
+        byte_note, near_bytes = (
+            ("", False) if rel.endswith(".py") or rel in prose else _byte_note(ctx.root, rel, text, ctx.data_only)
+        )
         near = " NEAR_CAP" if near_lines or near_bytes else ""
         relief = _relief(rel, text) if byte_note and near else ""
         lines.append(f"{rel}: {size} of {limit} {unit}, headroom {room}{near}{note}{byte_note}{relief}")

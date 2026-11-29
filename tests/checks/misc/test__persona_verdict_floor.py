@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from scripts.checks.ci_guards import validate_persona_verdict_chain as chain
 from scripts.checks.misc import _persona_verdict_floor as f
 
 REL = ".github/workflows/persona-verdict.yml"
@@ -154,18 +155,12 @@ def test_the_plain_floor_verb_is_refused_in_a_class_job() -> None:
     assert any("must run exactly" in p or "runs sudo" in p for p in f.floor_problems(f.PROBE, "egress-container", job))
 
 
-PERSONA_LINE = (
-    f.RUN_PREFIX
-    + "persona-request | sudo /usr/bin/python3 -I -S /usr/local/lib/persona-egress/egress_launcher.py run | "
-    + f.RUN_PREFIX
-    + "persona-record"
-)
+PERSONA_LINE = f.RUN_PREFIX + "keyed-sequence"
 
 
 def test_the_run_job_persona_line_is_accepted_only_in_a_container_class_job() -> None:
     job = _container_job()
     job["steps"][4]["run"] = PERSONA_LINE
     assert f.floor_problems(f.PROBE, "egress-container", job) == []
-    plain = _job()
-    plain["steps"][4]["run"] = PERSONA_LINE
-    assert any("runs sudo" in p for p in f.floor_problems(REL, NAME, plain))
+    step = {"name": "n", "id": "i", "run": PERSONA_LINE, "env": {}, "working-directory": chain.WORKDIR}
+    assert any("not the pinned run.py argv" in p for p in chain._python_step_problems("prepare", step))  # noqa: SLF001

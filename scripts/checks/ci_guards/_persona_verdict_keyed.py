@@ -14,8 +14,8 @@ import json
 import re
 from typing import Any
 
+from scripts.checks.ci_guards._persona_verdict_fallback import OUTAGE_ENV, fallback_problems, run_fallback_condition
 from scripts.checks.ci_guards._persona_verdict_fallback import ROLES as RUN_JOBS
-from scripts.checks.ci_guards._persona_verdict_fallback import fallback_problems, run_fallback_condition
 from scripts.checks.ci_guards._shared import is_sha_pinned
 from scripts.checks.misc.validate_persona_verdict_egress import DOCKER_TOKEN, _logical_lines
 
@@ -59,7 +59,7 @@ FLOOR = "sudo " + RUN_PREFIX + "egress-floor"
 FLOOR_CONTAINER = FLOOR + "-container"
 LAUNCHER = "sudo /usr/bin/python3 -I -S /usr/local/lib/persona-egress/egress_launcher.py "
 PROBE = RUN_PREFIX + "egress-container-request | " + LAUNCHER + "probe"
-PERSONA = RUN_PREFIX + "persona-request | " + LAUNCHER + "run | " + RUN_PREFIX + "persona-record"
+PERSONA = RUN_PREFIX + "keyed-sequence"
 MKDIR = 'mkdir -p "$RUNNER_TEMP/work"'
 LITERAL_VERBS = {
     FLOOR: "egress-floor",
@@ -282,6 +282,7 @@ def _canonical_run_steps(job: str = "run") -> list[dict[str, Any]]:
             "name": upload[0],
             "uses": "actions/upload-artifact",
             "with": {"name": upload[1], "path": WORKDIR + "/results", "retention-days": 1, "if-no-files-found": "ignore"},
+            "if": "always()",
         },
         run("Probe from the container again", pre + "probe-final", PROBE),
         run("Check the egress filter again", pre + "final-check", SELF_CHECK, **{"if": "always()"}),
@@ -338,6 +339,7 @@ def _run_job_rules(job_name: str, w: str, steps: list[dict[str, Any]], run_py: l
         "AWS_ACCOUNT_ID": ACCOUNT_ENV,
         "PERSONA_SNAPSHOT": SNAPSHOT_ENV,
         "PERSONA_ROLE": RUN_JOBS[job_name],
+        **({"PERSONA_OUTAGE_ROUTES": OUTAGE_ENV} if job_name == "run-fallback" else {}),
     }
     if env != want_env:
         out.append(f"{w} persona step env is not exactly {sorted(want_env)}, pinned (PERSONA_ROLE {RUN_JOBS[job_name]})")

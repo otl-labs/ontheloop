@@ -63,6 +63,16 @@ class TestDataEdgeChannel:
             result = at.derive_affected_tests([("M", "docs/ROADMAP-PLATFORM.yaml")], repo_root=tmp_path)
         assert "tests/test_roadmap_reader.py" not in result["selected"]
 
+    def test_explicit_suite_referencing_a_changed_file_is_not_selected(self, tmp_path: Path) -> None:
+        quote = 'CFG = "docs/contracts/project-configuration.yaml"\n\ndef test_x():\n    assert CFG\n'
+        _write(tmp_path, "docs/contracts/project-configuration.yaml", "a: 1\n")
+        _write(tmp_path, "tests/persona_hosts/conformance_suite.py", quote)
+        _write(tmp_path, "tests/persona_hosts/test_pin.py", quote)
+        result = at.derive_affected_tests([("M", "docs/contracts/project-configuration.yaml")], repo_root=tmp_path)
+        assert "tests/persona_hosts/test_pin.py" in result["selected"]
+        assert "tests/persona_hosts/conformance_suite.py" not in result["selected"]
+        assert "tests/persona_hosts/conformance_suite.py" not in result["manifest"]["provenance"]
+
 
 class TestDeletedPathDataEdge:
     """Incident B: a deleted test file's bytes are referenced (by basename) from a surviving
@@ -245,7 +255,7 @@ class TestDataEdgeChannelEdgeCases:
     def test_pycache_entries_skipped(self, tmp_path: Path) -> None:
         _write(tmp_path, "docs/some.yaml", "a: 1\n")
         _write(tmp_path, "tests/test_reader.py", 'REF = "some.yaml"\n\ndef test_x():\n    assert REF\n')
-        pycache_file = tmp_path / "tests" / "__pycache__" / "cached.py"
+        pycache_file = tmp_path / "tests" / "__pycache__" / "test_cached.py"
         pycache_file.parent.mkdir(parents=True, exist_ok=True)
         pycache_file.write_text("garbage bytecode stand-in referencing some.yaml", encoding="utf-8")
         result = at.derive_affected_tests([("M", "docs/some.yaml")], repo_root=tmp_path)
@@ -257,7 +267,7 @@ class TestDataEdgeChannelEdgeCases:
         read_text() -- must be skipped gracefully, not crash the whole scan."""
         _write(tmp_path, "docs/some.yaml", "a: 1\n")
         _write(tmp_path, "tests/test_reader.py", 'REF = "some.yaml"\n\ndef test_x():\n    assert REF\n')
-        (tmp_path / "tests" / "weird_dir.py").mkdir(parents=True)
+        (tmp_path / "tests" / "test_weird_dir.py").mkdir(parents=True)
         result = at.derive_affected_tests([("M", "docs/some.yaml")], repo_root=tmp_path)
         assert "tests/test_reader.py" in result["selected"]
 

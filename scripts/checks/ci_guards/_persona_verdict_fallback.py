@@ -14,6 +14,7 @@ VERDICT = ".github/workflows/persona-verdict.yml"
 FALLBACK_JOB = "run-fallback"
 ROLES = {"run": "primary", FALLBACK_JOB: "warm_fetched_escape_hatch"}
 OUTAGE_DISJUNCT = "(needs.run.outputs.primary_outage == 'true' || needs.prepare.outputs.fallback_drill == 'true')"
+OUTAGE_ENV = "${{ needs.run.outputs.outage_routes }}"
 PERMISSIONS = {"contents": "read", "id-token": "write"}
 JOB_KEYS = {"needs", "if", "environment", "runs-on", "timeout-minutes", "permissions", "steps"}
 PREPARE_OUTPUTS = {
@@ -43,15 +44,21 @@ def fallback_problems(jobs: dict[str, Any]) -> list[str]:
     w = f"{VERDICT}: run-fallback"
     out: list[str] = []
     fallback, run = _map(jobs.get(FALLBACK_JOB)), _map(jobs.get("run"))
-    want_outputs = {"primary_outage": f"${{{{ steps.{_persona_id(run)}.outputs.primary_outage }}}}"}
+    persona = _persona_id(run)
+    want_outputs = {
+        "primary_outage": f"${{{{ steps.{persona}.outputs.primary_outage }}}}",
+        "outage_routes": f"${{{{ steps.{persona}.outputs.outage_routes }}}}",
+    }
     if run.get("outputs") != want_outputs:
         out.append(f"{w}: the run job's outputs are not exactly {want_outputs}")
     if _map(jobs.get("prepare")).get("outputs") != PREPARE_OUTPUTS:
         out.append(f"{w}: prepare's outputs are not exactly {sorted(PREPARE_OUTPUTS)} with their pinned expressions")
     for name, job in jobs.items():
         text = repr({k: v for k, v in _map(job).items() if k != "steps"})
-        if name not in ("run", FALLBACK_JOB, "prepare") and ("primary_outage" in text or "fallback_drill" in text):
-            out.append(f"{w}: job {name} names primary_outage or fallback_drill")
+        if name not in ("run", FALLBACK_JOB, "prepare") and any(
+            word in text for word in ("primary_outage", "fallback_drill", "outage_routes")
+        ):
+            out.append(f"{w}: job {name} names primary_outage, outage_routes or fallback_drill")
     for name, role in ROLES.items():
         for step in _map(jobs.get(name)).get("steps") or []:
             if isinstance(step, dict) and step.get("name") == "Run the fixture persona":

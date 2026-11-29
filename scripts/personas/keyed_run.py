@@ -24,8 +24,9 @@ import jsonschema
 import yaml
 
 from scripts.personas import execute, oidc_assume, telemetry_rows
+from scripts.personas.keyed_sequence import SELECTOR, retry_ordinal
 from src.persona_hosts import image_pin
-from src.turn_capture import host_run, transcript
+from src.turn_capture import host_run, refs, transcript
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV_SUFFIX = ":environment:persona-verdict"
@@ -40,6 +41,9 @@ MAX_READS = 2000
 TREE_CHUNK = 1 << 20
 ROUTE = re.compile(r"^[a-z][a-z0-9_]*$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
+DIGITS = re.compile(r"^[0-9]{1,20}$")
+ATTEMPT = re.compile(r"^[0-9]{1,6}$")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
 WORKFLOW_PATH = ".github/workflows/persona-verdict.yml"
 EXIT_REFUSED = 2
 STATUS_LABELS = {2: "REFUSED", 3: "DEFERRED", 4: "HALT"}
@@ -90,13 +94,27 @@ def key_parameter(root: Path, role: str) -> str:
     raise Refusal("key_parameter")
 
 
-def prepared_request(work: Path, root: Path) -> tuple[str, dict[str, Any]]:
+def route_selector(env: Mapping[str, str], routes: list[Any]) -> str | None:
+    """PERSONA_ROUTE's route when set (it must be a listed route id, else a refusal); None when unset."""
+    if SELECTOR not in env:
+        return None
+    value = env[SELECTOR]
+    if not ROUTE.fullmatch(value) or value not in routes:
+        raise Refusal("routes")
+    return value
+
+
+def prepared_request(work: Path, root: Path, env: Mapping[str, str] | None = None) -> tuple[str, dict[str, Any]]:
     """The one route and its schema-valid input, or a refusal; no network and no secret is touched."""
     doc = _json(work / "prepared" / "routes.json")
     routes = doc.get("routes") if isinstance(doc, dict) else None
-    if not isinstance(routes, list) or len(routes) != 1 or not isinstance(routes[0], str) or not ROUTE.match(routes[0]):
+    if not isinstance(routes, list) or not all(isinstance(r, str) and ROUTE.match(r) for r in routes):
         raise Refusal("routes")
-    route = routes[0]
+    route = route_selector(os.environ if env is None else env, routes)
+    if route is None:
+        if len(routes) != 1:
+            raise Refusal("routes")
+        route = routes[0]
     if route not in execute.keyed_personas(root):
         raise Refusal("route_kind")
     if (work / "prepared" / f"failure-{route}.json").exists():
@@ -194,7 +212,7 @@ def request(env: Mapping[str, str], work: Path, root: Path) -> int:
     """Return 0 after writing exactly one request object to fd 1, else 2 with nothing on stdout and one marker on stderr."""
     try:
         role = job_role(env)
-        route, body = prepared_request(work, root)
+        route, body = prepared_request(work, root, env)
         provider = role_provider(root, role)
         tree_fields, tar = _tree_fields(route, work, root)
     except Refusal as exc:
@@ -265,14 +283,15 @@ def checked_out_sha(root: Path) -> str | None:
 
 def sidecar_bytes(env: Mapping[str, str], root: Path, agent: str) -> bytes | None:
     ref = project_ref(root)
-    if env.get("GITHUB_JOB", "") not in JOB_ROLES:
+    ordinal = retry_ordinal(env)
+    if env.get("GITHUB_JOB", "") not in JOB_ROLES or ordinal is None:
         return None
     host: dict[str, Any] = {
         "kind": "gha",
         "run_id": env.get("GITHUB_RUN_ID", ""),
         "run_attempt": env.get("GITHUB_RUN_ATTEMPT", ""),
         "job": env.get("GITHUB_JOB", ""),
-        "retry_ordinal": 1,
+        "retry_ordinal": ordinal,
         "event_name": "workflow_run",
         "repository": env.get("GITHUB_REPOSITORY", ""),
         "workflow_path": WORKFLOW_PATH,
@@ -292,6 +311,48 @@ def sidecar_bytes(env: Mapping[str, str], root: Path, agent: str) -> bytes | Non
         "host": host,
     }
     return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def run_ref(env: Mapping[str, str]) -> str | None:
+    """The run's telemetry_agents entity_ref (its retry ordinal), rendered as the producer does; None for invalid run facts."""
+    run_id, attempt, job = env.get("GITHUB_RUN_ID", ""), env.get("GITHUB_RUN_ATTEMPT", ""), env.get("GITHUB_JOB", "")
+    ordinal = retry_ordinal(env)
+    if not (DIGITS.match(run_id) and ATTEMPT.match(attempt) and job in JOB_ROLES) or ordinal is None:
+        return None
+    host = host_run.HostRun("", "", "withheld", run_id, attempt, job, ordinal, "workflow_run", "", WORKFLOW_PATH, "", "", None)
+    return refs.litellm_run_ref(refs.litellm_root_ref(host_run.render_host_run_ref(host)))
+
+
+def served_model(events: Any) -> str | None:
+    """The run-close model: the last turn whose record is a dict, as LitellmProducer.run_close_model picks it."""
+    turns = events.get("turns") if isinstance(events, dict) else None
+    for turn in reversed(turns if isinstance(turns, list) else []):
+        rec = turn.get("record") if isinstance(turn, dict) else None
+        if isinstance(rec, dict):
+            model = rec.get("model") or rec.get("requested_model")
+            return model if isinstance(model, str) and model else None
+    return None
+
+
+def served_models(events: Any) -> list[str]:
+    turns = events.get("turns") if isinstance(events, dict) else None
+    models: set[str] = set()
+    for turn in turns if isinstance(turns, list) else []:
+        rec = turn.get("record") if isinstance(turn, dict) else None
+        model = (rec.get("model") or rec.get("requested_model")) if isinstance(rec, dict) else None
+        if isinstance(model, str) and model:
+            models.add(model)
+    return sorted(models)
+
+
+def started_at(results: Path, route: str) -> str | None:
+    doc = _json(results / f"telemetry-{route}.json")
+    for batch in (doc.get("batches") if isinstance(doc, dict) else None) or []:
+        for row in (batch.get("rows") if isinstance(batch, dict) and batch.get("table") == "telemetry_agents" else None) or []:
+            value = row.get("session_started_at") if isinstance(row, dict) else None
+            if isinstance(value, str):
+                return value
+    return None
 
 
 def launcher_result(raw: bytes) -> dict[str, Any] | None:
@@ -361,7 +422,11 @@ def record(env: Mapping[str, str], work: Path, root: Path, raw: bytes) -> int:
     job = env.get("GITHUB_JOB", "")
     result = launcher_result(raw)
     code = _record(env, work, root, result)
-    if job == "run" and code == 0:
+    if job == "run" and code == 0 and SELECTOR in env:
+        if primary_outage(result):
+            (work / "results").mkdir(parents=True, exist_ok=True)
+            (work / "results" / f"outage-{env[SELECTOR]}.json").write_text("{}", encoding="utf-8")
+    elif job == "run" and code == 0:
         with open(env.get("GITHUB_OUTPUT", os.devnull), "a", encoding="utf-8") as handle:
             handle.write(f"primary_outage={'true' if primary_outage(result) else 'false'}\n")
     return code
@@ -411,13 +476,29 @@ def _not_examined(body: Any, reads: list[dict[str, Any]]) -> list[str] | None:
     return sorted(out)
 
 
-def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, Any] | None) -> int:
+def _record_routes(env: Mapping[str, str], work: Path) -> list[str] | None:
+    """The routes this record covers: the one PERSONA_ROUTE names, else the listed ones; None for a refused selector."""
     doc = _json(work / "prepared" / "routes.json")
     routes = [r for r in (doc.get("routes") if isinstance(doc, dict) else None) or [] if isinstance(r, str) and ROUTE.match(r)]
+    try:
+        selected = route_selector(env, routes)
+    except Refusal:
+        return None
+    return routes if selected is None else [selected]
+
+
+def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, Any] | None) -> int:
+    routes = _record_routes(env, work)
+    if routes is None:
+        print("PERSONA-RECORD REFUSED routes", file=sys.stderr, flush=True)
+        return 1
     results = work / "results"
     results.mkdir(parents=True, exist_ok=True)
 
+    ref = run_ref(env)
+
     def put(route: str, value: dict[str, Any]) -> None:
+        value = {**value, "run_ref": ref} if ref else value
         (results / f"{route}.json").write_text(json.dumps(value, sort_keys=True), encoding="utf-8")
 
     if len(routes) != 1:
@@ -464,6 +545,13 @@ def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, An
     }
     if guidance:
         recorded["guidance"] = guidance
+    if ref:
+        header = result["events"].get("header") if isinstance(result.get("events"), dict) else None
+        digest = header.get("rendered_prompt_sha256") if isinstance(header, dict) else None
+        recorded["session_started_at"] = started_at(results, route)
+        recorded["definition_sha256"] = digest if isinstance(digest, str) and HEX64.match(digest) else None
+        recorded["served_models"] = served_models(result.get("events"))
+        recorded["served_model"] = served_model(result.get("events"))
     found = _reads(result.get("events"))
     resolution = _json(work / "prepared" / "resolution.json")
     recorded["trees"] = {

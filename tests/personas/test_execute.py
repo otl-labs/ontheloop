@@ -7,12 +7,25 @@ import os
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.personas import execute, keyed_run
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV_RUN = {"PERSONA_ROLE": "primary", "GITHUB_JOB": "run"}
 ENV_FALLBACK = {"PERSONA_ROLE": "warm_fetched_escape_hatch", "GITHUB_JOB": "run-fallback"}
+
+
+def _pending_root(tmp_path: Path) -> Path:
+    """A synthetic root whose persona index lists plan_critic as pending (the live tree has none left)."""
+    root = tmp_path / "pending-root"
+    (root / execute.INDEX).parent.mkdir(parents=True)
+    index = yaml.safe_load((ROOT / execute.INDEX).read_text(encoding="utf-8"))
+    for row in index["personas"]:
+        if row["persona"] == "plan_critic":
+            row["implementation"] = {"status": "pending", "owning_item": "T4.29:c3"}
+    (root / execute.INDEX).write_text(yaml.safe_dump(index), encoding="utf-8")
+    return root
 
 
 def test_fixture_personas_lists_the_canary() -> None:
@@ -30,9 +43,12 @@ def test_a_fixture_route_has_input_and_output_schemas() -> None:
     assert execute.schema_for(ROOT, "canary_persona", "output") is not None
 
 
-def test_a_non_fixture_route_has_no_schema() -> None:
-    assert execute.schema_for(ROOT, "decision_scout", "input") is None
-    assert execute.failure_schema_for(ROOT, "decision_scout") is None
+def test_a_non_fixture_route_has_no_schema(tmp_path: Path) -> None:
+    pending = _pending_root(tmp_path)
+    assert execute.schema_for(pending, "plan_critic", "input") is None
+    assert execute.failure_schema_for(pending, "plan_critic") is None
+    assert execute.schema_for(ROOT, "plan_critic", "input") is not None
+    assert execute.schema_for(ROOT, "decision_scout", "input") is not None
     assert execute.schema_for(ROOT, "code_reviewer", "input") is not None
     assert execute.failure_schema_for(ROOT, "code_reviewer") is not None
 
@@ -40,7 +56,8 @@ def test_a_non_fixture_route_has_no_schema() -> None:
 def test_keyed_personas_are_fixtures_and_implemented_verdicts(tmp_path: Path) -> None:
     keyed = execute.keyed_personas(ROOT)
     assert "canary_persona" in keyed and "code_reviewer" in keyed
-    assert "decision_scout" not in keyed and "plan_critic" not in keyed
+    assert "decision_scout" in keyed and "plan_critic" in keyed
+    assert "plan_critic" not in execute.keyed_personas(_pending_root(tmp_path))
     assert len(keyed) == len(set(keyed))
     index = tmp_path / execute.INDEX
     index.parent.mkdir(parents=True)
@@ -150,13 +167,14 @@ def test_valid_request_is_returned(tmp_path: Path) -> None:
     [
         ({"routes": []}, "routes"),
         ({"routes": [ROUTE, "x"]}, "routes"),
-        ({"route": "decision_scout", "body": GOOD}, "route_kind"),
+        ({"route": "plan_critic", "body": GOOD}, "route_kind"),
         ({"body": {"change_id": "o/r#1"}}, "input"),
     ],
 )
 def test_bad_requests_are_refused(tmp_path: Path, kwargs: dict, reason: str) -> None:
+    root = _pending_root(tmp_path) if kwargs.get("route") == "plan_critic" else ROOT
     with pytest.raises(keyed_run.Refusal) as exc:
-        keyed_run.prepared_request(_work(tmp_path, **kwargs), ROOT)
+        keyed_run.prepared_request(_work(tmp_path, **kwargs), root)
     assert str(exc.value) == reason
 
 

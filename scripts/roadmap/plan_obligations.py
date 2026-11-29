@@ -354,7 +354,14 @@ def _derive_enforced_elsewhere_pointers(scope: list[dict[str, str]], rules: dict
     return pointers
 
 
-def evaluate_plan(path: Path, rules: list[dict[str, Any]] | None = None) -> list[str]:
+def _derive_lint(data: dict[str, Any], data_root: Path | None, *, report: bool) -> plan_lint.LintResult:
+    data_only: dict[str, Any] = (
+        {} if data_root is None else {"contract_path": ROOT / "docs/contracts/plan-obligations.yaml", "data_only": True}
+    )
+    return plan_lint.derive(data, data_root or ROOT, report=report, **data_only)
+
+
+def evaluate_plan(path: Path, rules: list[dict[str, Any]] | None = None, *, data_root: Path | None = None) -> list[str]:
     """Evaluate one plan file's scope against the obligation map. Never raises.
 
     Grandfathers (returns []) any plan below MIN_SCHEMA_VERSION or not plan_type IMPLEMENTATION.
@@ -370,7 +377,7 @@ def evaluate_plan(path: Path, rules: list[dict[str, Any]] | None = None) -> list
         if rule_error:
             return [f"{path.name}: {rule_error}"]
     findings = _derive_findings(_scope_rows(data), rules)
-    findings.extend(plan_lint.derive(data, ROOT, report=False).gating)
+    findings.extend(_derive_lint(data, data_root, report=False).gating)
     return [f"{path.name}: {finding}" for finding in findings]
 
 
@@ -392,7 +399,7 @@ def net_new_v4_implementation_plan_paths() -> list[Path]:
     return paths
 
 
-def build_report(path: Path) -> str:
+def build_report(path: Path, *, data_root: Path | None = None) -> str:
     """Advisory, human-readable report for one plan path. Never raises.
 
     Always emits both sections: the gating `requires` findings (or "no unmet ... obligations"),
@@ -401,7 +408,7 @@ def build_report(path: Path) -> str:
     still owe a non-scope-row obligation (e.g. the Decision 170 accounting declaration). The
     pointer section is report-only: it never feeds the registered check's gating verdict.
     """
-    findings = evaluate_plan(path)
+    findings = evaluate_plan(path, data_root=data_root)
     if not findings:
         lines = [
             (
@@ -429,12 +436,12 @@ def build_report(path: Path) -> str:
                 lines.extend(f"  - {pointer}" for pointer in pointers)
 
     if not error and data is not None and not _is_grandfathered(data):
-        advisory = plan_lint.derive(data, ROOT, report=True).advisory
+        advisory = _derive_lint(data, data_root, report=True).advisory
         if advisory:
             lines.append(f"{path}: derived findings (advisory, never gating):")
             lines.extend(f"  - {line}" for line in advisory)
 
-    lines.extend(plan_decision_drafts.report_for_plan(path))
+    lines.extend(plan_decision_drafts.report_for_plan(path, data_root))
     return "\n".join(lines)
 
 

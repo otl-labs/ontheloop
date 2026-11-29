@@ -21,6 +21,8 @@ EXTRA = (
     PIN,
     "scripts/ci/persona_image_changed.py",
     "src/persona_hosts/",
+    "src/turn_capture/host_run.py",
+    "scripts/personas/telemetry_rows.py",
     "tests/persona_hosts/",
     "tests/fixtures/persona_backends/",
 )
@@ -65,7 +67,7 @@ def decide(root: Path, base: str) -> tuple[bool, str]:
         if not inputs:
             return True, "no inputs parsed from the pin"
         diff = subprocess.run(
-            ["git", "diff", "--name-only", f"{base}...HEAD"],
+            ["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"],
             cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
         )  # fmt: skip
     except (OSError, subprocess.CalledProcessError) as exc:

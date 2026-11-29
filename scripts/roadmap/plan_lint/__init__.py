@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 _CONTRACT_REL = "docs/contracts/plan-obligations.yaml"
 _ACCEPTANCE_MODULE = "scripts.roadmap.plan_lint.acceptance"
 _ACCEPTANCE_TIMEOUT_S = 60
+_DATA_ONLY_ROWS = frozenset({"size_headroom", "registry_shard_disposition", "class_d_amendment_entry", "frozen_companions"})
 
 
 @dataclass
@@ -36,6 +37,7 @@ class Ctx:
     frozen: list[dict[str, Any]]
     report: bool
     extra_advisory: list[str] = field(default_factory=list)
+    data_only: bool = False
 
 
 def _acceptance_lines(ctx: Ctx, module: str = _ACCEPTANCE_MODULE) -> list[str]:
@@ -78,20 +80,37 @@ def _scope_rows(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return [r for r in scope if isinstance(r, dict) and isinstance(r.get("file"), str) and isinstance(r.get("action"), str)]
 
 
-def derive(plan: dict[str, Any], root: Path = ROOT, *, report: bool = False, contract_path: Path | None = None) -> LintResult:
-    """Gating and advisory lint lines for one plan dict. Never raises."""
+def derive(
+    plan: dict[str, Any],
+    root: Path = ROOT,
+    *,
+    report: bool = False,
+    contract_path: Path | None = None,
+    data_only: bool = False,
+) -> LintResult:
+    """Gating and advisory lint lines for one plan dict. Never raises.
+
+    data_only runs only the rows that read files (no subprocess, no git, no import of a checkout's code); every other
+    row gives one advisory line "<row>: not evaluated (data-only root)", listed first.
+    """
     result = LintResult()
     try:
         rows, frozen, error = load_rows(contract_path or root / _CONTRACT_REL)
         if error:
             result.gating.append(error)
             return result
-        ctx = Ctx(plan, _scope_rows(plan), root, frozen, report)
+        ctx = Ctx(plan, _scope_rows(plan), root, frozen, report, data_only=data_only)
         for missing in sorted(set(rows) - set(_DISPATCH)):
             result.gating.append(f"derived_findings row {missing!r} has no derivation in scripts/roadmap/plan_lint")
         for orphan in sorted(set(_DISPATCH) - set(rows)):
             result.gating.append(f"plan_lint derivation {orphan!r} has no row in {_CONTRACT_REL} derived_findings")
+        if data_only:
+            result.advisory.extend(
+                f"{row_id}: not evaluated (data-only root)" for row_id in sorted(set(rows) & set(_DISPATCH) - _DATA_ONLY_ROWS)
+            )
         for row_id in sorted(set(rows) & set(_DISPATCH)):
+            if data_only and row_id not in _DATA_ONLY_ROWS:
+                continue
             gating = rows[row_id]["gating"]
             if not gating and not report:
                 continue

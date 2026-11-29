@@ -95,9 +95,16 @@ def test_implemented_verdict_route_is_accepted_and_pending_refused(tmp_path: Pat
     assert keyed_run.prepared_request(work, ROOT) == ("code_reviewer", body)
     pending = tmp_path / "pending"
     (pending / "prepared").mkdir(parents=True)
-    (pending / "prepared" / "routes.json").write_text(json.dumps({"routes": ["decision_scout"]}))
+    (pending / "prepared" / "routes.json").write_text(json.dumps({"routes": ["plan_critic"]}))
+    synthetic = tmp_path / "synthetic"
+    (synthetic / execute.INDEX).parent.mkdir(parents=True)
+    index = yaml.safe_load((ROOT / execute.INDEX).read_text(encoding="utf-8"))
+    for row in index["personas"]:
+        if row["persona"] == "plan_critic":
+            row["implementation"] = {"status": "pending", "owning_item": "T4.29:c3"}
+    (synthetic / execute.INDEX).write_text(yaml.safe_dump(index), encoding="utf-8")
     with pytest.raises(keyed_run.Refusal) as exc:
-        keyed_run.prepared_request(pending, ROOT)
+        keyed_run.prepared_request(pending, synthetic)
     assert str(exc.value) == "route_kind"
 
 
@@ -209,3 +216,96 @@ def test_a_head_route_without_its_tar_is_refused(
     assert keyed_run.request({**ENV, "PERSONA_ROLE": "primary"}, work, ROOT) == keyed_run.EXIT_REFUSED
     captured = capfd.readouterr()
     assert captured.out == "" and "REFUSED head_tree" in captured.err
+
+
+def _rows_file(results: Path, route: str) -> None:
+    rows = {"batches": [{"table": "telemetry_agents", "rows": [{"session_started_at": "2026-11-27T10:00:00Z"}]}]}
+    (results / f"telemetry-{route}.json").write_text(json.dumps(rows))
+
+
+def test_record_carries_run_ref_definition_hash_and_served_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    events = {
+        "header": {"rendered_prompt_sha256": "c" * 64},
+        "turns": [
+            {"record": {"model": "m-b", "requested_model": "req"}},
+            {"record": {"requested_model": "m-a"}},
+            {"record": {"model": "m-b"}},
+            {"attempts": [{"model": "attempt-only"}]},
+        ],
+    }
+    work = tmp_path / "work"
+    (work / "prepared").mkdir(parents=True)
+    (work / "prepared" / "routes.json").write_text(json.dumps({"routes": [ROUTE], "plan_paths": []}))
+    (work / "prepared" / f"input-{ROUTE}.json").write_text(json.dumps(GOOD))
+    (work / "results").mkdir()
+    monkeypatch.setattr(keyed_run, "_telemetry", lambda env, w, results, route, ev, root: _rows_file(results, route))
+    raw = json.dumps({"exit_code": 0, "timed_out": False, "stdout": "{}", "events": events}).encode()
+    assert keyed_run.record(ENV, work, ROOT, raw) == 0
+    got = json.loads((work / "results" / f"{ROUTE}.json").read_text())
+    assert got["run_ref"] == "litellm:gha:1/1/run/1/run" and got["session_started_at"] == "2026-11-27T10:00:00Z"
+    assert got["definition_sha256"] == "c" * 64 and got["served_models"] == ["m-a", "m-b"]
+    assert got["served_model"] == "m-b"
+    fallback = {"turns": [{"record": {"model": "b-model"}}, {"record": {"model": "a-model"}}, {"attempts": []}]}
+    assert keyed_run.served_model(fallback) == "a-model" and keyed_run.served_models(fallback) == ["a-model", "b-model"]
+    assert keyed_run.served_model({"turns": [{"record": {}}]}) is None and keyed_run.served_model(None) is None
+    assert keyed_run.run_ref({**ENV, "GITHUB_JOB": "run-fallback"}) == "litellm:gha:1/1/run-fallback/1/run"
+    (work / "results" / f"telemetry-{ROUTE}.json").unlink()
+    monkeypatch.setattr(keyed_run, "_telemetry", lambda *a: None)
+    bad = {"header": {"rendered_prompt_sha256": "short"}, "turns": "x"}
+    raw = json.dumps({"exit_code": 0, "timed_out": False, "stdout": "{}", "events": bad}).encode()
+    assert keyed_run.record(ENV, work, ROOT, raw) == 0
+    got = json.loads((work / "results" / f"{ROUTE}.json").read_text())
+    assert (got["session_started_at"], got["definition_sha256"], got["served_models"]) == (None, None, [])
+
+
+def test_early_return_records_carry_run_ref_or_null(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def run(name: str, env: dict[str, str], failure_file: bool, raw: bytes) -> dict:
+        work = tmp_path / name
+        (work / "prepared").mkdir(parents=True)
+        (work / "prepared" / "routes.json").write_text(json.dumps({"routes": [ROUTE], "plan_paths": []}))
+        if failure_file:
+            (work / "prepared" / f"failure-{ROUTE}.json").write_text(json.dumps({"failure": "input_incomplete"}))
+        assert keyed_run.record(env, work, ROOT, raw) == 0
+        return json.loads((work / "results" / f"{ROUTE}.json").read_text())
+
+    ref = "litellm:gha:1/1/run/1/run"
+    assert run("a", ENV, True, b"")["run_ref"] == ref
+    assert run("b", ENV, False, b"not json")["run_ref"] == ref
+    got = run("c", {**ENV, "GITHUB_RUN_ID": "x1"}, False, b"not json")
+    assert "run_ref" not in got and got["failure"] == "launcher_no_result"
+    assert "run_ref" not in run("d", {**ENV, "GITHUB_JOB": "other"}, True, b"")
+    assert keyed_run.run_ref({**ENV, "GITHUB_RUN_ATTEMPT": ""}) is None
+
+
+def test_run_ordinal_reaches_sidecar_and_run_ref() -> None:
+    env = {**ENV, "PERSONA_ROUTE": "decision_scout", "PERSONA_RUN_ORDINAL": "2"}
+    sidecar = json.loads(keyed_run.sidecar_bytes(env, ROOT, "decision_scout") or b"{}")
+    assert sidecar["host"]["retry_ordinal"] == 2
+    assert keyed_run.run_ref(env) == "litellm:gha:1/1/run/2/run"
+    other = {**env, "PERSONA_RUN_ORDINAL": "1"}
+    assert keyed_run.run_ref(other) == "litellm:gha:1/1/run/1/run" != keyed_run.run_ref(env)
+    assert keyed_run.run_ref(ENV) == "litellm:gha:1/1/run/1/run"
+
+
+def test_persona_route_selects_a_listed_route_and_refuses_others(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / "prepared").mkdir(parents=True)
+    routes = ["decision_scout", "plan_critic"]
+    (work / "prepared" / "routes.json").write_text(json.dumps({"routes": routes, "plan_paths": []}))
+    assert keyed_run.route_selector({"PERSONA_ROUTE": "plan_critic"}, routes) == "plan_critic"
+    assert keyed_run.route_selector({}, routes) is None
+    for bad in ("other_route", "Bad Id", "", "plan_critic "):
+        with pytest.raises(keyed_run.Refusal):
+            keyed_run.route_selector({"PERSONA_ROUTE": bad}, routes)
+    with pytest.raises(keyed_run.Refusal):
+        keyed_run.prepared_request(work, ROOT, {})
+
+
+def test_run_ordinal_without_route_or_malformed_defers() -> None:
+    assert keyed_run.retry_ordinal({"PERSONA_RUN_ORDINAL": "2"}) is None
+    assert keyed_run.retry_ordinal({"PERSONA_ROUTE": "decision_scout"}) is None
+    for bad in ("0", "1000", "01", "x", "-1", ""):
+        env = {**ENV, "PERSONA_ROUTE": "decision_scout", "PERSONA_RUN_ORDINAL": bad}
+        assert keyed_run.retry_ordinal(env) is None
+        assert keyed_run.sidecar_bytes(env, ROOT, "decision_scout") is None
+        assert keyed_run.run_ref(env) is None
