@@ -33,14 +33,16 @@ scope:
     from the working tree (what the hook reads); any read failure, non-JSON, non-dict top level or non-dict results -> all; any
     top-level key other than BASELINE_PER_FILE_KEY ("results") and BASELINE_IGNORED_KEYS ({"generated_at"}) not deep-equal
     base-vs-head, or a key present on one side only -> all (an allowlist compare, so a version or unknown new key fails closed);
-    a plugins_used entry carrying a path key, or a filters_used entry whose path starts with file:// or that carries a file_name
-    key, on either side -> all (an out-of-band detector input breaks per-file locality); otherwise targeted, files = the diff plus
+    any plugins_used or filters_used entry, on either side, carrying a file_hash, file_name or model key, a plugins_used entry
+    carrying a path key, or a filters_used path starting with file:// -> all (an out-of-band detector input such as a custom
+    plugin, a wordlist or a gibberish model file breaks per-file locality); otherwise targeted, files = the diff plus
     every filename in the symmetric difference of the two results maps or whose entry list differs in any field (compared
     order-insensitively as sorted canonical JSON), keeping only extras that are relative, normalized paths (no leading /, no ..
     segment) naming an existing file under _common.ROOT; a results value that is not a list, or an element that is not a dict, on
-    either side -> all. A module-level
-    main() prints one line, mode=<m> extra=<n>, then the target files, for the VP live probe (python -m
-    scripts.checks._precommit_scope --base <ref> PATH...).
+    either side -> all. Every git read goes through the module attribute _common.run (the tests' seam), and the base baseline git
+    show runs after the config read and before the head read. A module-level main() prints one line, mode=<m> extra=<n>, then the
+    target files, for the VP live probe (python -m scripts.checks._precommit_scope --base <ref> PATH...); extra counts target files
+    not in the diff. main() and its __main__ guard are covered by TestMain (tests/CLAUDE.md 100 percent rule).
 - file: scripts/checks/_scaffolding.py
   action: Modify
   purpose: >-
@@ -49,9 +51,11 @@ scope:
     precommit_escalates(files, base_ref) stays the shared predicate and becomes precommit_scope(...).mode == "all".
     _run_precommit_body calls precommit_scope once with the same base it uses today (push_base or origin/main): all -> --all-files
     and escalated True (unchanged); targeted -> --files over the scope's files, prints one line "Targeted pre-commit rescan:
-    .secrets.baseline entries changed for N file(s); scanning M file(s) (docs/contracts/presubmit-tool-pin-escalation.yaml)." and
+    .secrets.baseline entries changed for N file(s); scanning M file(s) (docs/contracts/presubmit-tool-pin-escalation.yaml)." (N
+    counts every file whose entries changed, diff files included; M is the whole target) and
     escalated False; changed -> unchanged. The return value keeps meaning "this call ran --all-files". Re-anchors the four escalation
-    citations of Decision 170 (the docstrings of the moved helper and precommit_escalates, the printed Escalated line, the Escalation
+    citations of Decision 170 (the docstrings of the moved helper and precommit_escalates, the printed Escalated line, whose "Escalated to --all-files:"
+    prefix is kept verbatim and only its parenthesised citation changes, the Escalation
     paragraph of run_precommit_checks) to the contract (rec-4128); the two Decision 170 citations that mean the accounting channel
     stay. precommit_escalates' docstring "can never disagree by construction" becomes "agree for the same tree and base ref".
   new_imports:
@@ -59,7 +63,7 @@ scope:
 - file: scripts/checks/deps/selection_budget.py
   action: Modify
   purpose: >-
-    The plan-time note's negative branch reads "does not escalate to --all-files" (a scope naming .secrets.baseline no longer
+    The plan-time note's negative branch reads "does not escalate to --all-files on the current tree" (a scope naming .secrets.baseline no longer
     escalates by path alone, so "does not touch a pre-commit global input" would be false); the positive text is unchanged;
     the _report docstring names the derivation. No budget constant or classify input changes.
 - file: docs/contracts/presubmit-tool-pin-escalation.yaml
@@ -84,14 +88,15 @@ scope:
     Mirror test of the new module (map_source_to_test home), four classes TestChangedAndAllModes, TestTargetedMode, TestFailClosed
     and TestMain: one node per derive_scope rule in scope row 1 (changed, config ->
     all, unreadable config -> all, unreadable or non-JSON base or head baseline -> all, version change -> all, unknown new key ->
-    all, plugins/filters change -> all, out-of-band plugin path and file:// filter -> all, line-only change -> targeted with the
+    all, plugins/filters change -> all, out-of-band plugin path, file:// filter and a file_hash, file_name or model key (one node each) -> all, line-only change -> targeted with the
     changed file, removed entry for a file outside the diff -> that file added, added entry -> added, is_verified flip -> added,
     generated_at-only change -> targeted with no extras, entry-order-only change -> no extras, extra for a file absent from the
     tree dropped), plus main() output.
 - file: tests/validate/test_precommit_escalation_semantics.py
   action: Create
   purpose: >-
-    Integration through run_precommit_checks with _common.run mocked: TestLineOnlyBaselineChangeDoesNotEscalate (rec-4124
+    Integration through run_precommit_checks with _common.run mocked and _common.ROOT patched to tmp_path, where the head baseline
+    and any extra files are written (never the live repo baseline, so VP 1 stays hermetic): TestLineOnlyBaselineChangeDoesNotEscalate (rec-4124
     acceptance: the hook command carries --files over the diff, never --all-files, and the call returns False);
     TestTargetedRunIsNotEscalated (rec-5768 acceptance: an entry change for a file outside the diff puts that file in --files, the
     targeted line is printed, the call returns False, and selection_budget.escalation_carve_out with that return is 0.0);
@@ -213,14 +218,19 @@ verification_plan:
 - step: 4
   phase: pre-deploy
   action: >-
-    Live probe on a real tree (the #2567 shape). In a scratch worktree of the build head, using the main checkout's interpreter by
-    absolute path (the worktree has no .venv): insert one blank line at the top of docs/contracts/project-configuration.yaml, let
-    the detect-secrets hook itself rewrite .secrets.baseline (never a hand edit; its first run exits 3 by design), stage both,
-    derive the scope against HEAD, then time the full hook suite over that target with bash's time keyword. The trap removes the
-    worktree on any exit.
+    Live probe on a real tree (the #2567 shape), run on the build's uncommitted working tree. Snapshot the working tree into a
+    throwaway commit object through a temporary index (the real index, the branch and HEAD are untouched), add a scratch worktree
+    at it, and use the main checkout's interpreter by absolute path (the worktree has no .venv): insert one blank line at the top of
+    docs/contracts/project-configuration.yaml, let the detect-secrets hook itself rewrite .secrets.baseline (never a hand edit; its
+    first run exits 3 by design), stage both, derive the scope against the snapshot, then time the full hook suite over that target
+    with bash's time keyword. The trap removes the worktree on any exit. Mechanics dry-run at plan time with a stand-in uncommitted
+    file: the file was present in the worktree, the hook rewrote the baseline, the diff-only run took elapsed=1.128, git status
+    stayed clean.
   command: >-
-    bash -c 'root=$(git rev-parse --show-toplevel); py="$root/bin/venv-python"; wt=$(mktemp -d); out=$(mktemp);
-    git worktree add -q --detach "$wt" HEAD; trap "git -C \"$root\" worktree remove --force \"$wt\"; rm -f \"$out\"" EXIT;
+    bash -c 'root=$(git rev-parse --show-toplevel); py="$root/bin/venv-python"; wt=$(mktemp -d); out=$(mktemp); idx=$(mktemp -u);
+    GIT_INDEX_FILE="$idx" git read-tree HEAD; GIT_INDEX_FILE="$idx" git add -A;
+    snap=$(git commit-tree "$(GIT_INDEX_FILE="$idx" git write-tree)" -p HEAD -m vp4-snapshot); rm -f "$idx";
+    git worktree add -q --detach "$wt" "$snap"; trap "cd \"$root\"; git worktree remove --force \"$wt\"; rm -f \"$out\"" EXIT;
     cd "$wt"; sed -i "1s/^/\\n/" docs/contracts/project-configuration.yaml; git add -A;
     "$py" -m pre_commit run detect-secrets --files docs/contracts/project-configuration.yaml; git add -A;
     git diff --name-only HEAD | sort; "$py" -m scripts.checks._precommit_scope --base HEAD $(git diff --name-only HEAD) > "$out";
@@ -230,9 +240,10 @@ verification_plan:
     docs/contracts/project-configuration.yaml; the scope line reads mode=targeted extra=0; the timed run passes every hook and
     prints elapsed under 30
   fix_if: >-
-    no baseline rewrite means the inserted line did not move the entry (pick the file named by the first baseline entry instead);
-    mode=all means the hook rewrote a settings key (record which) or the derivation mis-classified; a failing timed run or elapsed
-    over 30 means the target is wider than the diff or a hook found a real problem (read its output)
+    ModuleNotFoundError means the snapshot missed the build's files (run from the repo root); no baseline rewrite means the inserted
+    line did not move the entry (pick the file named by the first baseline entry instead); mode=all means the hook rewrote a settings
+    key (record which) or the derivation mis-classified; a failing timed run or elapsed over 30 means the target is wider than the
+    diff or a hook found a real problem (read its output)
   hermetic: false
   graduation: waive
   graduation_waiver_reason: a one-time real-tree probe; VP 1 and VP 2 hold the behaviour
@@ -263,14 +274,17 @@ verification_plan:
   phase: post-deploy
   action: >-
     Live CI proof: the first pr-validate run after merge on a PR whose diff changes .secrets.baseline (main changes it about once a
-    day). Read its log for the targeted line and its selection manifest's precommit_changed phase time. A session without gh makes
-    the same reads through mcp__github__ (actions_list, get_job_logs). If none arrives within 3 days, record it UNPROVEN on rec-5768
-    and the coordinator, never a scratch PR.
+    day). Read its job log for the targeted line, then its selection-manifest artifact for budget.phase_times.precommit_changed
+    (phase times are not printed in the log; the record keeps only the 10 slowest phases, scripts/checks/_budget_recs.py). A session
+    without gh makes the same reads through mcp__github__ (actions_list for the run and artifact, get_job_logs). If none arrives
+    within 3 days, record it UNPROVEN on rec-5768 and to the coordinator, never a scratch PR.
   command: >-
-    gh run view <run_id> --log | grep -E 'Targeted pre-commit rescan|Escalated to --all-files' ; gh run view <run_id> --log | grep -E
-    'precommit_changed'
-  expected: the targeted line is present, no Escalated line, and precommit_changed is under 30 s
-  fix_if: an Escalated line on a line-only baseline diff is a STOP to the plan owner with the run id
+    gh run view <run_id> --log | grep -E 'Targeted pre-commit rescan|Escalated to --all-files'; d=$(mktemp -d) && gh run download
+    <run_id> -n selection-manifest -D "$d" && jq '.budget.phase_times' "$d"/*.json
+  expected: >-
+    the targeted line is present and no Escalated line; precommit_changed is under 30, or, when it is absent from the 10 kept
+    phases, the smallest kept phase time is under 30 (so precommit_changed is too)
+  fix_if: an Escalated line on a line-only baseline diff, or precommit_changed at 30 or more, is a STOP to the plan owner with the run id
   hermetic: false
   graduation: waive
   graduation_waiver_reason: a one-time live proof of the merged change
@@ -401,6 +415,20 @@ gate_rounds:
   - {id: 'CR1-11:vp6.background', severity: nit, origin: judgement, anchor: 'verification_plan[6].command', subject: 'full tier as a background task, verdict from validation_result --verify-head', disposition: fixed}
   - {id: 'CR1-12:contract.amendment_row_keys', severity: nit, origin: mechanical, anchor: 'scope[docs/contracts/presubmit-tool-pin-escalation.yaml].purpose', subject: 'amendment row names date and summary', disposition: fixed}
 - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:7390da193bfe6ddff82560edb4a85eb05b755bedb2d0b24af95b5fcee4ff2192'}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 3
+  nits: 5
+  findings:
+  - {id: 'CR2-01:vp4.worktree_from_head', severity: blocking, origin: judgement, anchor: 'verification_plan[4].command', subject: 'VP 4 worktree is built from a temp-index snapshot of the working tree, not HEAD; dry-run with a stand-in uncommitted file passed (elapsed=1.128, index untouched)', disposition: fixed}
+  - {id: 'CR2-02:scope._precommit_scope.gibberish_model', severity: blocking, origin: judgement, anchor: 'scope[scripts/checks/_precommit_scope.py].purpose', subject: 'out-of-band rule generalised: any entry with file_hash, file_name or model, a plugin path, or a file:// filter -> all; one TestFailClosed node each', disposition: fixed}
+  - {id: 'CR2-03:vp7.precommit_changed_source', severity: blocking, origin: judgement, anchor: 'verification_plan[7].command', subject: 'VP 7 reads budget.phase_times from the selection-manifest artifact; absent from the 10 kept phases is accepted when the smallest kept is under 30', disposition: fixed}
+  - {id: 'CR2-04:scope._precommit_scope.extra_count_definition', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/_precommit_scope.py].purpose', subject: 'extra counts target files not in the diff; the print line N counts every entry-changed file', disposition: fixed}
+  - {id: 'CR2-05:scope.selection_budget.plan_time_note', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/deps/selection_budget.py].purpose', subject: 'negative note says "on the current tree"', disposition: fixed}
+  - {id: 'CR2-06:scope._scaffolding.escalated_prefix_kept', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/_scaffolding.py].purpose', subject: 'Escalated to --all-files: prefix kept verbatim; only the citation changes', disposition: fixed}
+  - {id: 'CR2-07:scope.semantics_tests.hermetic_root', severity: nit, origin: judgement, anchor: 'scope[tests/validate/test_precommit_escalation_semantics.py].purpose', subject: 'semantics nodes write the head baseline and extras under a patched _common.ROOT', disposition: fixed}
+  - {id: 'CR2-08:scope._precommit_scope.read_order_and_coverage', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/_precommit_scope.py].purpose', subject: 'git reads go through _common.run in config, base, head order; TestMain covers main and the __main__ guard', disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
