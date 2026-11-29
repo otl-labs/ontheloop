@@ -1,0 +1,360 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: precommit-baseline-targeted-scan
+intent: >-
+  A PR that changes .secrets.baseline no longer forces the fast tier to run every pre-commit hook over every tracked file: the
+  run covers the diff plus every file whose baseline entries changed, and escalates to --all-files only when the pre-commit
+  config or a baseline setting changes or anything fails to read, so such PRs fit the fast-tier budget while every file whose
+  secret-scan outcome could change is still scanned (rec-5768).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-precommit-baseline-targeted-scan.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-5768, High, a fast-tier red on build PRs #2567 and #2571; no tier_item claimed, so
+  the Tier Item Freshness Gate is skipped; closes no criterion). Bundles rec-4124 (same fix, narrower) and rec-4128 (citation
+  re-anchor in the same docstrings).
+closes_criteria: []
+cites:
+- dec:208
+- dec:235
+- dec:281
+amends: []
+introduces: []
+scope:
+- file: scripts/checks/_precommit_scope.py
+  action: Create
+  purpose: >-
+    Pure derivation of the --pre pre-commit target, one function derive_scope(files, base_ref) -> PrecommitScope(mode, files,
+    reason) with mode changed | targeted | all. Moves _PRECOMMIT_CONFIG_PATH and _precommit_global_inputs here unchanged (read at
+    base_ref, fail closed). Rules, in order: global inputs unreadable -> all; diff misses every global input -> changed (the diff);
+    the config path is in the diff -> all; for each --baseline path in the diff: base read with git show base_ref:path, head read
+    from the working tree (what the hook reads); any read failure, non-JSON, non-dict top level or non-dict results -> all; any
+    top-level key other than BASELINE_PER_FILE_KEY ("results") and BASELINE_IGNORED_KEYS ({"generated_at"}) not deep-equal
+    base-vs-head, or a key present on one side only -> all (an allowlist compare, so a version or unknown new key fails closed);
+    a plugins_used entry carrying a path key, or a filters_used entry whose path starts with file:// or that carries a file_name
+    key, on either side -> all (an out-of-band detector input breaks per-file locality); otherwise targeted, files = the diff plus
+    every filename in the symmetric difference of the two results maps or whose entry list differs in any field (compared
+    order-insensitively as sorted canonical JSON), keeping only extras that exist as files under _common.ROOT. A module-level
+    main() prints one line, mode=<m> extra=<n>, then the target files, for the VP live probe (python -m
+    scripts.checks._precommit_scope --base <ref> PATH...).
+- file: scripts/checks/_scaffolding.py
+  action: Modify
+  purpose: >-
+    Re-exports _PRECOMMIT_CONFIG_PATH and _precommit_global_inputs from _precommit_scope (facade back-compat; the evaluator and
+    tests keep reading them here). New precommit_scope(files, base_ref="origin/main") delegates to derive_scope;
+    precommit_escalates(files, base_ref) stays the shared predicate and becomes precommit_scope(...).mode == "all".
+    _run_precommit_body calls precommit_scope once with the same base it uses today (push_base or origin/main): all -> --all-files
+    and escalated True (unchanged); targeted -> --files over the scope's files, prints one line "Targeted pre-commit rescan:
+    .secrets.baseline entries changed for N file(s); scanning M file(s) (docs/contracts/presubmit-tool-pin-escalation.yaml)." and
+    escalated False; changed -> unchanged. The return value keeps meaning "this call ran --all-files". Re-anchors the four escalation
+    citations of Decision 170 (the docstrings of the moved helper and precommit_escalates, the printed Escalated line, the Escalation
+    paragraph of run_precommit_checks) to the contract (rec-4128); the two Decision 170 citations that mean the accounting channel
+    stay. precommit_escalates' docstring "can never disagree by construction" becomes "agree for the same tree and base ref".
+  new_imports:
+  - scripts.checks._precommit_scope
+- file: scripts/checks/deps/selection_budget.py
+  action: Modify
+  purpose: >-
+    The plan-time note's negative branch reads "does not escalate to --all-files" (a scope naming .secrets.baseline no longer
+    escalates by path alone, so "does not touch a pre-commit global input" would be false); the positive text is unchanged;
+    the _report docstring names the derivation. No budget constant or classify input changes.
+- file: docs/contracts/presubmit-tool-pin-escalation.yaml
+  action: Modify
+  purpose: >-
+    precommit_escalation text gains the targeted mode and its rules (scope row 1); new mechanism fields baseline_per_file_key:
+    results and baseline_ignored_keys: [generated_at]; the description's invariant (2) names the targeted mode; contract_version
+    1 -> 2 with one amendment_log row {semantic_break: true, change_class: field_add} naming this plan and Decision 235 cl.1.
+- file: scripts/checks/deps/validate_presubmit_tool_pin_escalation.py
+  action: Modify
+  purpose: >-
+    Derive-and-assert the two new mechanism fields against _precommit_scope.BASELINE_PER_FILE_KEY and BASELINE_IGNORED_KEYS (as
+    a sorted list); examined count 2 -> 4; the success line names all four fields.
+  new_imports:
+  - scripts.checks._precommit_scope
+- file: tests/checks/test__precommit_scope.py
+  action: Create
+  purpose: >-
+    Mirror test of the new module (map_source_to_test home): one node per derive_scope rule in scope row 1 (changed, config ->
+    all, unreadable config -> all, unreadable or non-JSON base or head baseline -> all, version change -> all, unknown new key ->
+    all, plugins/filters change -> all, out-of-band plugin path and file:// filter -> all, line-only change -> targeted with the
+    changed file, removed entry for a file outside the diff -> that file added, added entry -> added, is_verified flip -> added,
+    generated_at-only change -> targeted with no extras, entry-order-only change -> no extras, extra for a file absent from the
+    tree dropped), plus main() output.
+- file: tests/validate/test_precommit_escalation_semantics.py
+  action: Create
+  purpose: >-
+    Integration through run_precommit_checks with _common.run mocked: TestLineOnlyBaselineChangeDoesNotEscalate (rec-4124
+    acceptance: the hook command carries --files over the diff, never --all-files, and the call returns False);
+    TestTargetedRunIsNotEscalated (rec-5768 acceptance: an entry change for a file outside the diff puts that file in --files, the
+    targeted line is printed, the call returns False, and selection_budget.escalation_carve_out with that return is 0.0);
+    TestSettingsChangeStillEscalates (plugins_used change -> --all-files, returns True); TestUnreadableBaselineFailsClosed.
+- file: tests/validate/test_precommit_escalation_predicate.py
+  action: Modify
+  purpose: >-
+    TestRunPrecommitBodyDelegatesToPredicate patches precommit_scope (the call the body now makes) returning an all-mode scope
+    instead of precommit_escalates; its assertions (called once with the diff and origin/main; --all-files in the command) are
+    kept. Every other node is unchanged; test_escalates_on_a_hook_baseline_arg now reaches all through the fail-closed parse path
+    (its mocked git show returns the config text, which is not JSON) and keeps asserting True. Graduated shard
+    fast-tier-escalation-predicate-shared kept: its node_id is the whole file, which keeps passing.
+- file: tests/checks/deps/test_validate_presubmit_tool_pin_escalation.py
+  action: Modify
+  purpose: >-
+    _GOOD_CONTRACT gains the two new mechanism lines (an additive fixture change; every existing assertion is kept); adds
+    test_fails_on_baseline_per_file_key_drift and test_fails_on_baseline_ignored_keys_drift to
+    TestValidatePresubmitToolPinEscalation.
+- file: tests/checks/deps/test_selection_budget.py
+  action: Modify
+  purpose: >-
+    Adds TestCli::test_cli_prints_the_no_escalation_note (precommit_escalates patched False -> the negative note text); no existing
+    node changes. Graduated shards fast-tier-non-test-budget-dominates-recorded-worst, fast-tier-prepass-term-is-measured-fit,
+    selection-budget-branch-tests-present, selection-budget-census-clamp-mutant-caught,
+    selection-budget-census-guards-repo-size-independent and selection-budget-cli-reports-breadth kept: none of their nodes is
+    edited. NEAR_CAP (476 of 500 SLOC): the node is under 12 SLOC; measure against main at build time and, if it would cross 500,
+    stop to the plan owner for a Decision 128 decomposition, never a budget raise.
+- file: scripts/checks/deps/_manifest.py
+  action: Modify
+  purpose: >-
+    validate_presubmit_tool_pin_escalation's pre_globs gain "scripts/checks/_precommit_scope.py" (the evaluator and _scaffolding
+    now import it), so a diff touching only the new module still runs the check in --pre.
+- file: scripts/checks/verification/_manifest.py
+  action: Modify
+  purpose: >-
+    The four Entries that import _scaffolding (validate_differential_gate_baseline, validate_graduated_rerun_plan_readers,
+    validate_hermeticity_flags, validate_verification_registry) gain "scripts/checks/_precommit_scope.py" in pre_globs, beside
+    their existing scripts/checks/_scaffolding.py glob.
+- file: tests/checks/deps/test__manifest.py
+  action: Modify
+  purpose: >-
+    Adds TestGatedEntryInputClosures::test_presubmit_tool_pin_escalation_covers_the_scope_module (a floor assertion; no existing
+    node changes).
+- file: tests/checks/verification/test__manifest.py
+  action: Modify
+  purpose: >-
+    Adds TestGatedEntryInputClosures::test_scaffolding_importers_cover_the_scope_module, parametrized over the four Entries (a
+    floor assertion; no existing node changes). Graduated shard vp-replay-registered-in-both-tiers kept: its node is not edited.
+bundled_recommendations:
+- rec-4124
+- rec-4128
+followon_recs:
+- rec-5772
+infrastructure_dependencies: []
+acceptance_criteria:
+- A diff whose .secrets.baseline change is line_number and generated_at only runs pre-commit with --files over the diff and never
+  --all-files, and run_precommit_checks returns False (no Decision 208 carve-out).
+- A baseline entry change for a file outside the diff adds exactly that file to the --files target.
+- A change to the pre-commit config, to any baseline key other than results and generated_at, an out-of-band detector input, or
+  any read or parse failure still escalates to --all-files.
+- The contract declares the targeted mode and both new mechanism fields, and validate_presubmit_tool_pin_escalation fails when
+  either field drifts from the live constant.
+- On a real working tree, a line move in a baselined file plus the hook's own baseline rewrite derives targeted and the hook run
+  over the target passes in under 30 s.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The rec acceptance nodes (absent on main, so the plan-time replay reads target_absent).
+  command: bin/venv-python -m pytest tests/validate/test_precommit_escalation_semantics.py::TestLineOnlyBaselineChangeDoesNotEscalate
+    tests/validate/test_precommit_escalation_semantics.py::TestTargetedRunIsNotEscalated -q
+  expected: exit 0, every node passes
+  fix_if: a node fails; fix _precommit_scope or _run_precommit_body, never the assertion
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: graduate
+  graduation_check_id: precommit-baseline-targeted-scan-semantics
+- step: 2
+  phase: pre-deploy
+  action: The derivation's rules, one node each, and the fail-closed paths.
+  command: bin/venv-python -m pytest tests/checks/test__precommit_scope.py -q
+  expected: exit 0, every node passes
+  fix_if: a node fails; a fail-closed node reading targeted or changed is a STOP to the plan owner
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: graduate
+  graduation_check_id: precommit-baseline-targeted-scan-derive
+- step: 3
+  phase: pre-deploy
+  action: Settings changes still escalate, the evaluator pins the new fields, and the existing predicate and budget suites stay green.
+  command: bin/venv-python -m pytest tests/validate/test_precommit_escalation_semantics.py tests/validate/test_precommit_escalation_predicate.py
+    tests/checks/deps/test_validate_presubmit_tool_pin_escalation.py tests/checks/deps/test_selection_budget.py
+    tests/checks/deps/test_selection_budget_breach_rounding.py tests/checks/deps/test__manifest.py tests/checks/verification/test__manifest.py -q
+  expected: exit 0
+  fix_if: any failure; an existing node failing means the shared predicate's meaning moved, a STOP to the plan owner
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: waive
+  graduation_waiver_reason: a regression sweep over whole files; VP 1 and VP 2 graduate the new behaviour
+- step: 4
+  phase: pre-deploy
+  action: >-
+    Live probe on a real tree (the #2567 shape). In a scratch worktree of the build head: insert one blank line at the top of
+    docs/contracts/project-configuration.yaml, let the detect-secrets hook itself rewrite .secrets.baseline (never a hand edit),
+    derive the scope, then time the hook run over that target. Remove the worktree after.
+  command: >-
+    wt=$(mktemp -d) && git worktree add -q --detach "$wt" HEAD && cd "$wt" && sed -i '1i\\' docs/contracts/project-configuration.yaml
+    && { bin/venv-python -m pre_commit run detect-secrets --files docs/contracts/project-configuration.yaml || true; }
+    && git diff --name-only | sort | tee /dev/stderr
+    && bin/venv-python -m scripts.checks._precommit_scope --base HEAD $(git diff --name-only) > scope.txt && head -1 scope.txt
+    && /usr/bin/time -f 'elapsed=%e' bin/venv-python -m pre_commit run --files $(tail -n +2 scope.txt); cd - && git worktree remove --force "$wt"
+  expected: >-
+    the diff names .secrets.baseline and docs/contracts/project-configuration.yaml; the scope line reads mode=targeted extra=0;
+    the hook run passes with elapsed under 30
+  fix_if: mode=all means the hook rewrote a settings key (record which) or the derivation mis-classified; elapsed over 30 means the target is wider than the diff
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a one-time real-tree probe; VP 1 and VP 2 hold the behaviour
+- step: 5
+  phase: pre-deploy
+  action: The evaluator's two new drift nodes (absent on main, so the plan-time replay reads target_absent).
+  command: bin/venv-python -m pytest tests/checks/deps/test_validate_presubmit_tool_pin_escalation.py::TestValidatePresubmitToolPinEscalation::test_fails_on_baseline_per_file_key_drift
+    tests/checks/deps/test_validate_presubmit_tool_pin_escalation.py::TestValidatePresubmitToolPinEscalation::test_fails_on_baseline_ignored_keys_drift
+    -q
+  expected: exit 0, both nodes pass
+  fix_if: a node fails; the evaluator does not read the field or compares the wrong constant
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: graduate
+  graduation_check_id: precommit-baseline-targeted-scan-contract-pin
+- step: 6
+  phase: pre-deploy
+  action: Fast tier and full tier before handoff.
+  command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate
+  expected: both exit 0; validation_result --verify-head ok
+  fix_if: any failure, fixed on the branch
+  hermetic: false
+  graduation: not-applicable
+- step: 7
+  phase: post-deploy
+  action: >-
+    Live CI proof: the first pr-validate run after merge on a PR whose diff changes .secrets.baseline (main changes it about once a
+    day). Read its log for the targeted line and its selection manifest's precommit_changed phase time. A session without gh makes
+    the same reads through mcp__github__ (actions_list, get_job_logs). If none arrives within 3 days, record it UNPROVEN on rec-5768
+    and the coordinator, never a scratch PR.
+  command: >-
+    gh run view <run_id> --log | grep -E 'Targeted pre-commit rescan|Escalated to --all-files' ; gh run view <run_id> --log | grep -E
+    'precommit_changed'
+  expected: the targeted line is present, no Escalated line, and precommit_changed is under 30 s
+  fix_if: an Escalated line on a line-only baseline diff is a STOP to the plan owner with the run id
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a one-time live proof of the merged change
+- step: 8
+  phase: post-deploy
+  action: Closure read-back for the bundled recs.
+  command: bin/venv-python -m scripts.session.merge_step readback --slug precommit-baseline-targeted-scan --sha <merge_sha>
+  expected: readback OK naming rec-5768, rec-4124 and rec-4128, then (after ci.yml's closure job) each reads closed
+  fix_if: 'MISSING: follow merge_step recover'
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a per-merge read-back, not a repository property
+test_obligations:
+- source: scripts/checks/_precommit_scope.py
+  behavior: >-
+    every derivation rule, the targeted file set (symmetric difference plus any entry-field change, existing files only) and every
+    fail-closed path to all
+  verification_step: 2
+  command: bin/venv-python -m pytest tests/checks/test__precommit_scope.py -q
+  red_green_expectation: red before (module absent), green after
+- source: scripts/checks/_scaffolding.py
+  behavior: a line-only baseline diff runs --files over the diff and returns False; a settings change still runs --all-files
+  verification_step: 1
+  test_selector: tests/validate/test_precommit_escalation_semantics.py::TestLineOnlyBaselineChangeDoesNotEscalate
+  red_green_expectation: red before (main escalates to --all-files on any baseline path), green after
+- source: scripts/checks/_scaffolding.py
+  behavior: an entry change outside the diff adds that file and the run gets no carve-out
+  verification_step: 1
+  test_selector: tests/validate/test_precommit_escalation_semantics.py::TestTargetedRunIsNotEscalated
+  red_green_expectation: red before (main escalates and returns True), green after
+- source: scripts/checks/deps/selection_budget.py
+  behavior: the plan-time negative note says the scope does not escalate to --all-files
+  verification_step: 3
+  test_selector: tests/checks/deps/test_selection_budget.py::TestCli::test_cli_prints_the_no_escalation_note
+  red_green_expectation: red before (old text), green after
+- source: scripts/checks/deps/validate_presubmit_tool_pin_escalation.py
+  behavior: drift on baseline_per_file_key fails the evaluator
+  verification_step: 5
+  test_selector: tests/checks/deps/test_validate_presubmit_tool_pin_escalation.py::TestValidatePresubmitToolPinEscalation::test_fails_on_baseline_per_file_key_drift
+  red_green_expectation: red before (main's evaluator ignores the field), green after
+- source: scripts/checks/deps/validate_presubmit_tool_pin_escalation.py
+  behavior: drift on baseline_ignored_keys fails the evaluator
+  verification_step: 5
+  test_selector: tests/checks/deps/test_validate_presubmit_tool_pin_escalation.py::TestValidatePresubmitToolPinEscalation::test_fails_on_baseline_ignored_keys_drift
+  red_green_expectation: red before (main's evaluator ignores the field), green after
+- source: scripts/checks/deps/_manifest.py
+  behavior: the escalation evaluator's --pre gate covers the new module
+  verification_step: 3
+  test_selector: tests/checks/deps/test__manifest.py::TestGatedEntryInputClosures::test_presubmit_tool_pin_escalation_covers_the_scope_module
+  red_green_expectation: red before (glob absent), green after
+- source: scripts/checks/verification/_manifest.py
+  behavior: the four _scaffolding importers' --pre gates cover the new module
+  verification_step: 3
+  test_selector: tests/checks/verification/test__manifest.py::TestGatedEntryInputClosures::test_scaffolding_importers_cover_the_scope_module
+  red_green_expectation: red before (glob absent), green after
+constraints:
+- 'No budget change: PRECOMMIT_ESCALATION_ALLOWANCE_SECONDS, NON_TEST_BUDGET_SECONDS and classify are untouched (operator card 2026-11-29
+  05:50 UTC; the 120s term is rec-5772''s, Decision 208 reversal f). No extra CI job, no sharding (operator 2026-11-27).'
+- No edit to .pre-commit-config.yaml or .secrets.baseline by hand; the full tier's unconditional --all-files run (validate.py
+  _scaffold_precommit_all_files) is not touched.
+- No hook is removed or skipped; the targeted mode changes only which files the --pre run passes to every hook.
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'rec-5768 (primary, High, ws-agents-in-github). Approach presented 2026-11-29 04:05 UTC (/mnt/project-files/secrets-scan-budget/PRESENTATION.md);
+  operator chose "keep 120s, file a follow-on rec" (card, 05:50 UTC; rec-5772 filed, depends on rec-5768) and said "write the plan"
+  10:45 UTC. rec-4124 and rec-4128 claimed with ws-agents-in-github 10:4x UTC (read back).'
+- 'Decision 235 cl.1 (named here as that clause requires): this narrows which files the PR-time pre-commit run scans when the baseline
+  changes, from every tracked file to the diff plus every file whose baseline entries changed. Non-weakening argument: detect-secrets
+  1.4.0''s outcome for a file depends only on that file''s content, the baseline settings and that file''s results entry
+  (pre_commit_hook.py scans only given filenames; new-secret and trim logic are per filename; settings load from the baseline), so
+  every file whose outcome can differ from base is scanned; any settings change, out-of-band input or read failure still runs
+  --all-files; the other hooks read no baseline; the full tier still scans every file post-merge (Decision 281 cl.1). Advisor:
+  /mnt/project-files/secrets-scan-budget/advisor-brief/ADVICE.md (Fable 5.2, blind). Induction assumes base was green; a
+  pre-existing red on main is the full tier''s, as for every other PR.'
+- 'Evidence: #2567 and #2571 changed one line_number (docs/contracts/project-configuration.yaml entry) and generated_at; escalated
+  detect-secrets 2m52s-3m17s on runners (runs 46198785046, 46204556670, 46214111692), 3s unescalated (46064115838); local full scan
+  1m40s wall / 5m45s CPU over 6346 files. rec-4124: 12 of 13 escalated heads were line-only. Both PRs have since merged (d1fd8422,
+  2732b97f), so VP 7 reads the next baseline-changing PR.'
+- 'Decision 208 cl.2 keeps: only the all mode counts as escalated for the carve-out (the body returns the applied fact);
+  precommit_escalates stays the shared predicate, a wrapper of the same derive_scope the CI run calls, so plan time and CI agree for
+  the same tree and base ref. Reversal f (retire or re-derive the 120s term once rec-4124 lands) is deferred to rec-5772 by the
+  operator''s card choice.'
+- 'Gotcha: test fixtures that hold baseline JSON must not carry high-entropy hex (HexHighEntropyString limit 3.0) or they become new
+  baseline entries; use short placeholders such as "h1" or a trailing "# pragma: allowlist secret".'
+- 'Gotcha: pre-commit --files errors on a missing path, hence extras keep only existing files; deleted paths are already dropped from
+  the diff by _common.get_changed_files.'
+- 'Related, not bundled: rec-3591 (stop the line-number churn; the advisor found detect-secrets scan --slim in 1.4.0, unevaluated),
+  rec-4828 (require_serial; would lengthen all-files runs, sequence with rec-5772), rec-5435 (ci-reform, non-test half).'
+- 'Ownership: no open PR touches the scope files (checked 2026-11-29 04:0x and 10:4x UTC); no ws-ci-reform rec; the sibling rec-5767
+  plan (#2572/#2573, merged) touched only scripts/checks/deps/affected_*.py and scripts/ci/persona_image_changed.py.'
+- 'Breadth: selection_budget --paths over the scope predicts breadth_waived (n_selected 252, CI test half 209.8-796.8s, allowance
+  797s), declared here; "does not touch a pre-commit global input".'
+- 'Weakening dispositions: tests/validate/test_precommit_escalation_predicate.py TestRunPrecommitBodyDelegatesToPredicate changes its
+  patch target only (precommit_escalates -> precommit_scope), keeping both assertions; tests/checks/deps/test_validate_presubmit_tool_pin_escalation.py
+  _GOOD_CONTRACT gains two lines; no assertion is removed or relaxed.'
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:10993d0620a3f14dfecc9184a5c261f5568f0ce5b86a4dd60c849ae11d08f9bc'}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- scripts/checks/_precommit_scope.py -- create derive_scope, PrecommitScope, the two constants and main(); move _PRECOMMIT_CONFIG_PATH
+  and _precommit_global_inputs here unchanged.
+- scripts/checks/_scaffolding.py -- re-export the moved names, add precommit_scope, rewrite precommit_escalates as its wrapper, route
+  _run_precommit_body through one precommit_scope call, add the targeted print line, re-anchor the four escalation citations.
+- tests/checks/test__precommit_scope.py and tests/validate/test_precommit_escalation_semantics.py -- write the nodes first and confirm
+  the semantics nodes fail against main's _scaffolding.py.
+- tests/validate/test_precommit_escalation_predicate.py -- move the one patch target; confirm every node passes.
+- docs/contracts/presubmit-tool-pin-escalation.yaml, scripts/checks/deps/validate_presubmit_tool_pin_escalation.py and its test -- the
+  two mechanism fields, the version bump and amendment row, the drift nodes.
+- scripts/checks/deps/selection_budget.py and tests/checks/deps/test_selection_budget.py -- the negative note text and its node.
+- scripts/checks/deps/_manifest.py, scripts/checks/verification/_manifest.py and their mirror tests -- the pre_globs line and the floor
+  nodes.
+- Execute the Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55).
+- 'Report: what was implemented, verification results, VP 4''s mode line and elapsed, and VP 7''s run id or UNPROVEN.'
+rollback: Revert the squash commit; every .secrets.baseline change escalates to --all-files again and the contract returns to version 1.
