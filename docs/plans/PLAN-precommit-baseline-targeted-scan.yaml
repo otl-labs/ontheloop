@@ -36,7 +36,9 @@ scope:
     a plugins_used entry carrying a path key, or a filters_used entry whose path starts with file:// or that carries a file_name
     key, on either side -> all (an out-of-band detector input breaks per-file locality); otherwise targeted, files = the diff plus
     every filename in the symmetric difference of the two results maps or whose entry list differs in any field (compared
-    order-insensitively as sorted canonical JSON), keeping only extras that exist as files under _common.ROOT. A module-level
+    order-insensitively as sorted canonical JSON), keeping only extras that are relative, normalized paths (no leading /, no ..
+    segment) naming an existing file under _common.ROOT; a results value that is not a list, or an element that is not a dict, on
+    either side -> all. A module-level
     main() prints one line, mode=<m> extra=<n>, then the target files, for the VP live probe (python -m
     scripts.checks._precommit_scope --base <ref> PATH...).
 - file: scripts/checks/_scaffolding.py
@@ -65,7 +67,10 @@ scope:
   purpose: >-
     precommit_escalation text gains the targeted mode and its rules (scope row 1); new mechanism fields baseline_per_file_key:
     results and baseline_ignored_keys: [generated_at]; the description's invariant (2) names the targeted mode; contract_version
-    1 -> 2 with one amendment_log row {semantic_break: true, change_class: field_add} naming this plan and Decision 235 cl.1.
+    1 -> 2 with one terse amendment_log row {date, semantic_break: true, change_class: field_add, summary} naming this plan and
+    Decision 235 cl.1. The precommit_escalation text also records two residuals: a custom plugin or wordlist file changing while
+    the baseline does not is not escalated (pre-existing; none is in use, and derive_scope sends any such reference to all), and a
+    targeted run gets no carve-out, so a large extras set is charged to the unwaivable non-test half (rec-5772 owns the term).
 - file: scripts/checks/deps/validate_presubmit_tool_pin_escalation.py
   action: Modify
   purpose: >-
@@ -93,11 +98,27 @@ scope:
 - file: tests/validate/test_precommit_escalation_predicate.py
   action: Modify
   purpose: >-
-    TestRunPrecommitBodyDelegatesToPredicate patches precommit_scope (the call the body now makes) returning an all-mode scope
-    instead of precommit_escalates; its assertions (called once with the diff and origin/main; --all-files in the command) are
-    kept. Every other node is unchanged; test_escalates_on_a_hook_baseline_arg now reaches all through the fail-closed parse path
-    (its mocked git show returns the config text, which is not JSON) and keeps asserting True. Graduated shard
-    fast-tier-escalation-predicate-shared kept: its node_id is the whole file, which keeps passing.
+    Every node that patches scripts.checks._scaffolding.precommit_escalates to steer _run_precommit_body moves its patch target to
+    precommit_scope (the one call the body now makes), returning a PrecommitScope of mode all (where it patched True) or changed
+    (where it patched False), and keeps its assertions: TestRunPrecommitBodyDelegatesToPredicate (called once with the diff and
+    origin/main; --all-files in the command), TestPushContextBase::test_push_context_uses_push_base and
+    ::test_non_push_context_never_probes_push_base (called once with the expected base),
+    TestRunPrecommitChecksReturnsAppliedDecision::test_returns_true_when_escalated and ::test_returns_false_when_not_escalated
+    (the return value). TestPrecommitEscalatesPredicate::test_escalates_on_a_hook_baseline_arg is renamed
+    test_baseline_path_with_unreadable_baseline_fails_closed (its mocked git show returns the config text, not JSON, so it now
+    pins the fail-closed path) and keeps asserting True; the other TestPrecommitEscalatesPredicate nodes and the last three
+    TestRunPrecommitChecksReturnsAppliedDecision nodes are unchanged. Graduated shard fast-tier-escalation-predicate-shared kept:
+    its node_id is the whole file, which keeps passing.
+- file: tests/validate/test_scaffold_gates.py
+  action: Modify
+  purpose: >-
+    TestRunPrecommitChecksEscalation: test_escalates_on_baseline_file_named_by_a_hook becomes
+    test_baseline_settings_change_escalates (side_effect: the config, a base baseline JSON for git show, the pre-commit call; the
+    head baseline written under a patched _common.ROOT with a different plugins_used) and keeps asserting --all-files;
+    test_trigger_set_is_derived_not_hard_coded gains a middle side_effect item (git show of config/custom.baseline returning 1,
+    fail closed) and an assertion that that git show call names config/custom.baseline, keeping its --all-files assertion. The
+    other nodes in the class are unchanged (config path, ordinary file and unreadable-config paths never read a baseline).
+    Graduated shards precommit-escalates-on-derived-global-input and dq-unavailable-records-skip kept: their nodes are not edited.
 - file: tests/checks/deps/test_validate_presubmit_tool_pin_escalation.py
   action: Modify
   purpose: >-
@@ -135,6 +156,7 @@ scope:
     Adds TestGatedEntryInputClosures::test_scaffolding_importers_cover_the_scope_module, parametrized over the four Entries (a
     floor assertion; no existing node changes). Graduated shard vp-replay-registered-in-both-tiers kept: its node is not edited.
 bundled_recommendations:
+- rec-5768
 - rec-4124
 - rec-4128
 followon_recs:
@@ -178,10 +200,11 @@ verification_plan:
   phase: pre-deploy
   action: Settings changes still escalate, the evaluator pins the new fields, and the existing predicate and budget suites stay green.
   command: bin/venv-python -m pytest tests/validate/test_precommit_escalation_semantics.py tests/validate/test_precommit_escalation_predicate.py
+    tests/validate/test_scaffold_gates.py
     tests/checks/deps/test_validate_presubmit_tool_pin_escalation.py tests/checks/deps/test_selection_budget.py
     tests/checks/deps/test_selection_budget_breach_rounding.py tests/checks/deps/test__manifest.py tests/checks/verification/test__manifest.py -q
   expected: exit 0
-  fix_if: any failure; an existing node failing means the shared predicate's meaning moved, a STOP to the plan owner
+  fix_if: any failure; a node not named in scope failing means the shared predicate's meaning moved, a STOP to the plan owner
   hermetic: true
   expected_literals:
   - passed
@@ -190,19 +213,26 @@ verification_plan:
 - step: 4
   phase: pre-deploy
   action: >-
-    Live probe on a real tree (the #2567 shape). In a scratch worktree of the build head: insert one blank line at the top of
-    docs/contracts/project-configuration.yaml, let the detect-secrets hook itself rewrite .secrets.baseline (never a hand edit),
-    derive the scope, then time the hook run over that target. Remove the worktree after.
+    Live probe on a real tree (the #2567 shape). In a scratch worktree of the build head, using the main checkout's interpreter by
+    absolute path (the worktree has no .venv): insert one blank line at the top of docs/contracts/project-configuration.yaml, let
+    the detect-secrets hook itself rewrite .secrets.baseline (never a hand edit; its first run exits 3 by design), stage both,
+    derive the scope against HEAD, then time the full hook suite over that target with bash's time keyword. The trap removes the
+    worktree on any exit.
   command: >-
-    wt=$(mktemp -d) && git worktree add -q --detach "$wt" HEAD && cd "$wt" && sed -i '1i\\' docs/contracts/project-configuration.yaml
-    && { bin/venv-python -m pre_commit run detect-secrets --files docs/contracts/project-configuration.yaml || true; }
-    && git diff --name-only | sort | tee /dev/stderr
-    && bin/venv-python -m scripts.checks._precommit_scope --base HEAD $(git diff --name-only) > scope.txt && head -1 scope.txt
-    && /usr/bin/time -f 'elapsed=%e' bin/venv-python -m pre_commit run --files $(tail -n +2 scope.txt); cd - && git worktree remove --force "$wt"
+    bash -c 'root=$(git rev-parse --show-toplevel); py="$root/bin/venv-python"; wt=$(mktemp -d); out=$(mktemp);
+    git worktree add -q --detach "$wt" HEAD; trap "git -C \"$root\" worktree remove --force \"$wt\"; rm -f \"$out\"" EXIT;
+    cd "$wt"; sed -i "1s/^/\\n/" docs/contracts/project-configuration.yaml; git add -A;
+    "$py" -m pre_commit run detect-secrets --files docs/contracts/project-configuration.yaml; git add -A;
+    git diff --name-only HEAD | sort; "$py" -m scripts.checks._precommit_scope --base HEAD $(git diff --name-only HEAD) > "$out";
+    head -1 "$out"; TIMEFORMAT="elapsed=%R"; time "$py" -m pre_commit run --files $(tail -n +2 "$out")'
   expected: >-
-    the diff names .secrets.baseline and docs/contracts/project-configuration.yaml; the scope line reads mode=targeted extra=0;
-    the hook run passes with elapsed under 30
-  fix_if: mode=all means the hook rewrote a settings key (record which) or the derivation mis-classified; elapsed over 30 means the target is wider than the diff
+    the first hook run prints "The baseline file was updated"; the diff lists .secrets.baseline and
+    docs/contracts/project-configuration.yaml; the scope line reads mode=targeted extra=0; the timed run passes every hook and
+    prints elapsed under 30
+  fix_if: >-
+    no baseline rewrite means the inserted line did not move the entry (pick the file named by the first baseline entry instead);
+    mode=all means the hook rewrote a settings key (record which) or the derivation mis-classified; a failing timed run or elapsed
+    over 30 means the target is wider than the diff or a hook found a real problem (read its output)
   hermetic: false
   graduation: waive
   graduation_waiver_reason: a one-time real-tree probe; VP 1 and VP 2 hold the behaviour
@@ -223,7 +253,9 @@ verification_plan:
   phase: pre-deploy
   action: Fast tier and full tier before handoff.
   command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate
-  expected: both exit 0; validation_result --verify-head ok
+  expected: >-
+    --pre exits 0; the full tier, run from the top-level session as a Bash run_in_background task with timeout 7200000 (AGENTS.md),
+    reads ok from bin/venv-python -m scripts.checks.validation_result --verify-head, never from the chain's exit status
   fix_if: any failure, fixed on the branch
   hermetic: false
   graduation: not-applicable
@@ -323,17 +355,18 @@ context:
   operator''s card choice.'
 - 'Gotcha: test fixtures that hold baseline JSON must not carry high-entropy hex (HexHighEntropyString limit 3.0) or they become new
   baseline entries; use short placeholders such as "h1" or a trailing "# pragma: allowlist secret".'
-- 'Gotcha: pre-commit --files errors on a missing path, hence extras keep only existing files; deleted paths are already dropped from
-  the diff by _common.get_changed_files.'
+- 'Gotcha: pre-commit --files errors on a missing path, hence extras keep only existing files (deleted paths already leave the diff).'
 - 'Related, not bundled: rec-3591 (stop the line-number churn; the advisor found detect-secrets scan --slim in 1.4.0, unevaluated),
   rec-4828 (require_serial; would lengthen all-files runs, sequence with rec-5772), rec-5435 (ci-reform, non-test half).'
-- 'Ownership: no open PR touches the scope files (checked 2026-11-29 04:0x and 10:4x UTC); no ws-ci-reform rec; the sibling rec-5767
+- 'Ownership: no open PR touches the scope files (checked 2026-11-29 04:0x and 10:4x UTC); no ws-ci-reform rec; unbuilt PLAN-bootstrap-trusted-pr-plan.yaml also
+  scopes scripts/checks/verification/_manifest.py and its test (one pre_globs line here; the second build rebases); the sibling rec-5767
   plan (#2572/#2573, merged) touched only scripts/checks/deps/affected_*.py and scripts/ci/persona_image_changed.py.'
 - 'Breadth: selection_budget --paths over the scope predicts breadth_waived (n_selected 252, CI test half 209.8-796.8s, allowance
   797s), declared here; "does not touch a pre-commit global input".'
-- 'Weakening dispositions: tests/validate/test_precommit_escalation_predicate.py TestRunPrecommitBodyDelegatesToPredicate changes its
-  patch target only (precommit_escalates -> precommit_scope), keeping both assertions; tests/checks/deps/test_validate_presubmit_tool_pin_escalation.py
-  _GOOD_CONTRACT gains two lines; no assertion is removed or relaxed.'
+- 'Weakening dispositions: the build records each validate_weakening_candidates candidate as a keyed weakening_dispositions entry in
+  this plan: the five patch-target moves and the _GOOD_CONTRACT lines as refactor; the two renamed nodes (scope rows for
+  test_precommit_escalation_predicate.py and test_scaffold_gates.py) as planned-change citing the semantics file''s
+  TestSettingsChangeStillEscalates and TestUnreadableBaselineFailsClosed. No assertion is removed or relaxed.'
 - 'Decision-scout r1 FLAGS_FOUND (v1:10993d06..., the pre-write draft): WARN 208 (reversal f disposition) answered by the
   rec-5772 deferral; WARN 235 (cl.1 naming) answered by the Decision 235 context line. r2 NO_FLAGS on the written plan
   (v1:f5a26081...). CITE 208 (cl.2 carve-out on the applied fact; reversal f deferred), 235 (cl.1 named narrowing; cl.5 floor kept:
@@ -343,6 +376,24 @@ context:
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:10993d0620a3f14dfecc9184a5c261f5568f0ce5b86a4dd60c849ae11d08f9bc'}
 - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:f5a26081a4273543428b678f1fe288e2c56605152d1c15337bde62901a123593'}
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 4
+  nits: 8
+  findings:
+  - {id: 'CR1-01:scope.test_precommit_escalation_predicate', severity: blocking, origin: judgement, anchor: 'scope[tests/validate/test_precommit_escalation_predicate.py].purpose', subject: 'five nodes patch precommit_escalates to steer the body; all five move to precommit_scope with assertions kept; the baseline-arg node is renamed to the fail-closed property it now pins', disposition: fixed}
+  - {id: 'CR1-02:scope.missing_test_scaffold_gates', severity: blocking, origin: mechanical, anchor: scope, subject: 'tests/validate/test_scaffold_gates.py added; its two baseline nodes get a third mocked result and pin the settings-change and derived-path properties; added to VP 3', disposition: fixed}
+  - {id: 'CR1-03:bundled_recommendations', severity: blocking, origin: mechanical, anchor: 'bundled_recommendations; verification_plan[8]', subject: 'rec-5768 added, so merge_step readback and the Resolves trailer cover it', disposition: fixed}
+  - {id: 'CR1-04:vp4.command', severity: blocking, origin: judgement, anchor: 'verification_plan[4].command', subject: 'absolute interpreter path, stage after the rewrite, diff vs HEAD, bash time, trap cleanup; mechanics dry-run at plan time (elapsed=1.070)', disposition: fixed}
+  - {id: 'CR1-05:context.weakening_dispositions', severity: nit, origin: judgement, anchor: 'context[Weakening dispositions]', subject: 'context names the keyed weakening_dispositions the build records (refactor for patch moves, planned-change for the renames)', disposition: fixed}
+  - {id: 'CR1-06:scope._precommit_scope.input_forms', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/_precommit_scope.py].purpose', subject: 'non-list results value or non-dict element -> all; extras must be relative and normalized', disposition: fixed}
+  - {id: 'CR1-07:contract.residual_custom_plugin', severity: nit, origin: judgement, anchor: 'scope[docs/contracts/presubmit-tool-pin-escalation.yaml]', subject: contract records the pre-existing custom-plugin residual, disposition: fixed}
+  - {id: 'CR1-08:constraints.carve_out_edge', severity: nit, origin: judgement, anchor: 'constraints[0]', subject: 'contract records that a targeted run gets no carve-out (rec-5772 owns the term)', disposition: fixed}
+  - {id: 'CR1-09:scope.test_selection_budget.near_cap', severity: nit, origin: mechanical, anchor: 'scope[tests/checks/deps/test_selection_budget.py]', subject: 'fits; build-time stop kept', disposition: fixed}
+  - {id: 'CR1-10:scope.verification_manifest.overlap', severity: nit, origin: mechanical, anchor: 'scope[scripts/checks/verification/_manifest.py]', subject: overlap with unbuilt PLAN-bootstrap-trusted-pr-plan named in context, disposition: fixed}
+  - {id: 'CR1-11:vp6.background', severity: nit, origin: judgement, anchor: 'verification_plan[6].command', subject: 'full tier as a background task, verdict from validation_result --verify-head', disposition: fixed}
+  - {id: 'CR1-12:contract.amendment_row_keys', severity: nit, origin: mechanical, anchor: 'scope[docs/contracts/presubmit-tool-pin-escalation.yaml].purpose', subject: 'amendment row names date and summary', disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
