@@ -12,7 +12,8 @@ import hashlib
 import json
 import re
 import sys
-from collections.abc import Iterable, Mapping
+import tempfile
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,15 @@ _SLUG_RE = re.compile(r"[A-Za-z0-9._-]+")
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+TREE_FILES: tuple[str, ...] = (
+    "docs/DECISIONS.md",
+    "docs/DECISIONS_ARCHIVE.md",
+    "docs/ROADMAP-PLATFORM.yaml",
+    "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
+    "docs/contracts/north-star.yaml",
+)
+
+
 class FingerprintError(Exception):
     """An input the fingerprint cannot be computed from; the message names it."""
 
@@ -117,6 +127,19 @@ def load_tree(root: Path) -> Tree:
         edge_map=plan_edges.roadmap_edges(roadmap),
         north_star=hashlib.sha256(north_star.read_bytes()).hexdigest() if north_star.is_file() else None,
     )
+
+
+def load_tree_at(show: Callable[[str], str | None]) -> Tree:
+    """load_tree over a self-deleting temp copy (outside the repository) of each TREE_FILES path as show(path) returns it."""
+    with tempfile.TemporaryDirectory() as base:
+        for rel in TREE_FILES:
+            text = show(rel)
+            if text is None:
+                continue
+            target = Path(base) / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        return load_tree(Path(base))
 
 
 def _require(plan: Mapping[str, Any], key: str) -> Any:
