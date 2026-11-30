@@ -232,7 +232,7 @@ def test_glued_separator_does_not_hide_a_command() -> None:
     tf = "terraform -chdir=terraform/github apply"
     assert "tf-state-change" in {c for c, _ in hits(f"echo hi |& {tf}")}
     assert "tf-state-change" in {c for c, _ in hits(f"true &&>/dev/null {tf}")}
-    behind = [h for h in match.classify(f"true &>/dev/null {tf}", CONTRACT, "agent_platform", "/work/repo")]
+    behind = list(match.classify(f"true &>/dev/null {tf}", CONTRACT, "agent_platform", "/work/repo"))
     assert {h.found_after for h in behind if h.cls == "tf-state-change"} == {"true"}
     assert hits("echo x |>/dev/null") == set()
     assert hits(">f") == set()
