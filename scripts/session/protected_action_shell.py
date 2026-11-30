@@ -332,6 +332,22 @@ def _long_flag(name: str, program: str) -> bool:
     return any(flag.startswith(name) for flag in flags) and (name in flags or len(name) >= 6)
 
 
+def _flag_string(word: str, nxt: str | None, program: str, head: str) -> tuple[tuple[str, str] | None, bool]:
+    """(command string found behind one option word, whether the next word is consumed)."""
+    name, eq, value = word.partition("=")
+    if word.startswith("--"):
+        if _long_flag(name, program) and (eq or nxt is not None):
+            return (f"{head} {name}", value if eq else nxt or ""), not eq
+        return None, program == "env" and word in _ENV_VALUE_OPTIONS
+    if program == "env" and word in _ENV_VALUE_OPTIONS:
+        return None, True
+    pos = word.find("S" if program == "env" else "c", 1)
+    attached = word[pos + 1 :]
+    if pos == -1 or not (attached or nxt is not None):
+        return None, False
+    return (f"{head} {word[: pos + 1]}", attached or nxt or ""), not attached
+
+
 def _command_strings(words: list[str]) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     carrier = words[0]
@@ -346,30 +362,11 @@ def _command_strings(words: list[str]) -> list[tuple[str, str]]:
         if not word.startswith("-") or word == "-":
             if not (program == "env" and _ASSIGNMENT_RE.match(word)):
                 carrier = word
-            continue
-        if program in _C_SHELLS:
-            continue
-        nxt = words[i + 1] if i + 1 < len(words) else None
-        head = " ".join(words[:i])
-        name, eq, value = word.partition("=")
-        if word.startswith("--"):
-            if _long_flag(name, program) and (eq or nxt is not None):
-                found.append((f"{head} {name}", value if eq else nxt or ""))
-                skip_next = not eq
-            elif program == "env" and word in _ENV_VALUE_OPTIONS:
-                skip_next = True
-            continue
-        if program == "env" and word in _ENV_VALUE_OPTIONS:
-            skip_next = True
-            continue
-        letter = "S" if program == "env" else "c"
-        pos = word.find(letter, 1)
-        if pos == -1:
-            continue
-        attached = word[pos + 1 :]
-        if attached or nxt is not None:
-            found.append((f"{head} {word[: pos + 1]}", attached or nxt or ""))
-            skip_next = not attached
+        elif program not in _C_SHELLS:
+            nxt = words[i + 1] if i + 1 < len(words) else None
+            hit, skip_next = _flag_string(word, nxt, program, " ".join(words[:i]))
+            if hit:
+                found.append(hit)
     return found
 
 
