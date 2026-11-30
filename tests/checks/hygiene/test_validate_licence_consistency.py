@@ -23,9 +23,10 @@ License text copyright (c) 2024 MariaDB plc, All Rights Reserved.
 
 Parameters
 
-Licensor:             Benjamin Blake
+Licensor:             On The Loop Labs Limited
 
 Licensed Work:        On The Loop
+                      The Licensed Work is (c) 2026 On The Loop Labs Limited
 
 Additional Use Grant: You may make use of the Licensed Work for any purpose
                       that is not a production use. This enumeration is
@@ -51,7 +52,11 @@ _VALID_LICENSING = (
     "On The Loop is the same Licensed Work formerly named Theseus.\n"
 )
 
-_VALID_README = "# theseus\n\nLicensed under the Business Source License 1.1. See LICENSING.md.\n"
+_VALID_README = (
+    "# theseus\n\n"
+    "Licensed under the Business Source License 1.1. See LICENSING.md.\n\n"
+    "Copyright 2026 On The Loop Labs Limited.\n"
+)
 
 
 def _tree(tmp_path: Path, **overrides: str | None) -> Path:
@@ -89,7 +94,7 @@ class TestLicenceArtefactConsistency:
         assert any("LICENSE is missing" in f for f in failed)
 
     def test_unpopulated_parameter_fails(self, tmp_path: Path) -> None:
-        stripped = _VALID_LICENSE.replace("Licensor:             Benjamin Blake", "Licensor:")
+        stripped = _VALID_LICENSE.replace("Licensor:             On The Loop Labs Limited", "Licensor:")
         failed = _run(_tree(tmp_path, LICENSE=stripped))
         assert any("lacks a populated Licensor parameter" in f for f in failed)
 
@@ -159,6 +164,49 @@ def test_licensing_continuity_note_names_both_marks(tmp_path: Path) -> None:
     without_note = _VALID_LICENSING.replace("On The Loop is the same Licensed Work formerly named Theseus.\n", "")
     failed = _run(_tree(tmp_path, **{"LICENSING.md": without_note}))
     assert any("carries no continuity note" in f for f in failed)
+
+
+def test_former_licensor_is_rejected(tmp_path: Path) -> None:
+    """Decision 195 clause 2: only On The Loop Labs Limited passes as LICENSE's Licensor."""
+    assert _run(_tree(tmp_path)) == []
+    for other in ("Former Licensor Example", "On The Loop Labs Limited and Former Licensor Example"):
+        licence = _VALID_LICENSE.replace("Licensor:             On The Loop Labs Limited", f"Licensor:             {other}")
+        failed = _run(_tree(tmp_path, LICENSE=licence))
+        assert any("Licensor parameter must be exactly one line naming 'On The Loop Labs Limited'" in f for f in failed), other
+        assert not any("lacks a populated" in f for f in failed), other
+    two_lines = _VALID_LICENSE.replace(
+        "Licensor:             On The Loop Labs Limited\n",
+        "Licensor:             On The Loop Labs Limited\nLicensor:             Former Licensor Example\n",
+    )
+    assert any("Licensor parameter must be exactly one line" in f for f in _run(_tree(tmp_path, LICENSE=two_lines)))
+
+
+def test_licence_copyright_line_must_name_the_licensor(tmp_path: Path) -> None:
+    line = "The Licensed Work is (c) 2026 On The Loop Labs Limited"
+    variants = {
+        "another holder": line.replace("On The Loop Labs Limited", "Former Licensor Example"),
+        "company plus extra text": line + " and Former Licensor Example",
+        "absent": "",
+    }
+    for label, replacement in variants.items():
+        licence = _VALID_LICENSE.replace(line, replacement)
+        failed = _run(_tree(tmp_path, LICENSE=licence))
+        assert any("copyright line must be exactly one line naming 'On The Loop Labs Limited'" in f for f in failed), label
+    duplicated = _VALID_LICENSE.replace(
+        line, line + "\n                      The Licensed Work is (c) 2026 Former Licensor Example"
+    )
+    assert any("copyright line must be exactly one line" in f for f in _run(_tree(tmp_path, LICENSE=duplicated)))
+
+
+def test_readme_copyright_must_name_the_licensor(tmp_path: Path) -> None:
+    line = "Copyright 2026 On The Loop Labs Limited."
+    for label, replacement in {
+        "another holder": "Copyright 2026 Former Licensor Example.",
+        "company plus extra text": "Copyright 2026 On The Loop Labs Limited and Former Licensor Example.",
+        "absent": "",
+    }.items():
+        failed = _run(_tree(tmp_path, **{"README.md": _VALID_README.replace(line, replacement)}))
+        assert any("copyright line does not name 'On The Loop Labs Limited'" in f for f in failed), label
 
 
 class TestClassASlugHygiene:

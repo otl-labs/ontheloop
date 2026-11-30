@@ -19,7 +19,7 @@ option while providing no way to ask about one is the defect it avoids.
 
 Open an issue at https://github.com/benjamin-blake/theseus/issues asking to be contacted about
 commercial licensing. Do not include confidential details in a public issue -- say only that you
-want to discuss licensing, and the maintainer will arrange a private channel.
+want to discuss licensing, and On The Loop Labs will arrange a private channel.
 
 A dedicated contact address is expected once a mailbox at `otl-labs.com` is live; this page will
 name it directly at that point.
