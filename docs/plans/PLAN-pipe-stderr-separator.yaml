@@ -1,0 +1,170 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: pipe-stderr-separator
+intent: >-
+  The protected-action gate's shell walker reads a run of operator characters the way bash does, so a |& pipe, or a
+  separator written flush against a redirect (&&>f, |>f, ||<f, &<f), no longer hides the next command, and a protected
+  terraform or aws call after one is refused like the same call after a plain pipe (rec-5803).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-pipe-stderr-separator.yaml
+phase: >-
+  security_advisory (soft-warn exception category): High security rec found while planning rec-5788. No tier_item is
+  claimed and no exit criterion is closed.
+closes_criteria: []
+cites: [dec:235, dec:246]
+scope:
+  - file: scripts/session/protected_action_shell.py
+    action: Modify
+    purpose: >-
+      _normalise_tokens splits each run of operator characters (after it has split out the ( ) ; and newline breaks it
+      already splits) into bash operators read longest-first from one table: &>>, <<<, ||, |&, &&, &>, >>, >&, >|, <<,
+      <&, <>, |, &, <, >. A |& is emitted as | (a pipe; its stderr merge is a redirect, which no consumer reads), so
+      _split_simple_commands ends the command before it. Every other emitted token is unchanged in kind: separators
+      (&&, ||, |, &) split commands as today, and redirect operators reach _split_redirects as today. The unused
+      _SEPARATOR_RUNS constant is replaced by the table. No other function changes. Scratch proof:
+      /mnt/project-files/pipe-stderr-separator/prototype.diff (15 added, 4 removed lines); every existing shell, match,
+      approvals, rec-writer and hook-gate node passes with it.
+    new_imports: []
+  - file: tests/test_session_protected_action_shell.py
+    action: Modify
+    purpose: >-
+      Add test_pipe_with_stderr_is_a_separator (rec-5803's acceptance node): echo hi |& terraform apply and
+      echo hi|&terraform apply yield [[echo, hi], [terraform, apply]] with no redirects; true &&>/dev/null terraform
+      apply, true |>/dev/null terraform apply, true ||</dev/null terraform apply and true &</dev/null terraform apply
+      each yield [true] then [terraform, apply] with the redirect (> or <, /dev/null) on the second command;
+      a 2>&1 |& b x yields [a] (redirect >&, 1) then [b, x]; true |&>/dev/null terraform apply yields [true] then
+      [terraform, apply]; the recursion paths bash -c 'echo hi |& terraform apply' and echo $(echo hi |& terraform
+      apply) each include the command [terraform, apply]; controls that stay one command with their redirect and
+      arguments: a &>f b, a &>>f b, a >|f b, a <>f b, a >&2 b. Asserts on words and redirects only, never on tokens or
+      the table. Keeps the module's 100% line floor.
+    new_imports: []
+bundled_recommendations: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "A command after |&, or after a separator written flush against a redirect (&&>, |>, ||<, &<), is walked as its own command, so classify() gives echo hi |& terraform -chdir=terraform/personal apply the same tf-state-change hit as the | form."
+  - "The redirect operators &>, &>>, >|, <>, >& and a 2>&1 before a pipe keep their redirect reading: the command and its arguments are unchanged."
+  - "No existing assertion in the shell, match, approvals, rec-writer, hook-gate or launch-guard suites changes."
+  - "rec-5803 closes through the merge's Resolves trailer with its acceptance node passing."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5803's acceptance node passes.
+    command: bin/venv-python -m pytest tests/test_session_protected_action_shell.py::test_pipe_with_stderr_is_a_separator -q
+    expected: exit 0 with 1 passed; on main the node does not exist, and its assertions fail against main's walker (red before)
+    fix_if: a failure; trace the case through _normalise_tokens and _split_simple_commands, never relax an assertion
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: protected-action-pipe-stderr-separator
+  - step: 2
+    phase: pre-deploy
+    action: The real classifier refuses the rec's command against the working tree's contract.
+    command: >-
+      bin/venv-python -c "import yaml; from scripts.session.protected_action_match import classify;
+      c = yaml.safe_load(open('docs/contracts/protected-actions.yaml'));
+      print(sorted({h.cls for h in classify('echo hi |& terraform -chdir=terraform/personal apply', c, 'agent_platform', '.')}))"
+    expected: a list that contains tf-state-change (main prints an empty list)
+    fix_if: an empty list; the walker change did not reach classify()
+    hermetic: true
+    expected_literals: ["tf-state-change"]
+    graduation: waive
+    graduation_waiver_reason: Step 1's graduated node pins the walker output that classify() reads; this step is a one-off end-to-end read of the same path.
+  - step: 3
+    phase: pre-deploy
+    action: Every existing node in the walker, match, approvals, rec-writer, hook-gate and launch-guard suites (the walk() consumers) still passes.
+    command: >-
+      bin/venv-python -m pytest tests/test_session_protected_action_shell.py tests/test_session_protected_action_match.py
+      tests/test_session_protected_action_approvals.py tests/test_session_rec_writer_match.py tests/hooks/test_rec_writer_tripwire.py
+      tests/hooks/test_protected_action_gate.py tests/test_session_validate_launch_match.py tests/hooks/test_validate_launch_guard.py -q
+    expected: exit 0, no failures
+    fix_if: a failure; fix the code, never relax an assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole files on purpose (every existing node must still pass); the fast tier already selects them for any change to the gate modules.
+  - step: 4
+    phase: pre-deploy
+    action: The walker keeps its 100% line floor against its own mapped test file.
+    command: >-
+      bin/venv-python -m pytest tests/test_session_protected_action_shell.py --cov=scripts.session.protected_action_shell
+      --cov-report=term-missing --cov-fail-under=100 -q
+    expected: exit 0, 100% line coverage
+    fix_if: a missed line; add the case to the shell test file, or remove the dead line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: pytest-cov is dev-only (absent from requirements-fast.txt), so the step cannot replay in venv-less CI; the full tier's coverage checker guards the floor.
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy),
+      launched as the Bash tool's tracked background task (run_in_background true, timeout 7200000), never detached.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 6
+    phase: post-deploy
+    action: >-
+      Live hook on merged main: after git fetch origin main, confirm the working tree's walker equals merged main's,
+      then pipe a Bash payload for echo hi |& terraform -chdir=terraform/personal apply into the registered shim with an
+      empty transcript path and read its message and exit code.
+    command: >-
+      git fetch -q origin main && git diff --quiet origin/main -- scripts/session/ .claude/hooks/ && printf '%s'
+      '{"tool_name":"Bash","tool_input":{"command":"echo hi |& terraform -chdir=terraform/personal apply"},"transcript_path":"","cwd":"'"$PWD"'"}'
+      | bash .claude/hooks/protected_action_gate.sh 2>&1; echo "exit=$?"
+    expected: >-
+      the output names the session transcript as unreadable, so no approval can be verified (a classified refusal,
+      not the shim's unavailable message) and ends exit=2; on main before the merge the same payload exits 0
+    fix_if: exit=0, an unavailable message, or the diff check fails; stop and report
+    hermetic: false
+  - step: 7
+    phase: post-deploy
+    action: rec-5803 is closed by the merge's Resolves trailer.
+    command: >-
+      AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids,
+      make_reader; rows, _ = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5803']);
+      print([(r['id'], r['status']) for r in rows])"
+    expected: closed, after the closure job runs on the merge commit
+    fix_if: still open; read the closure job log for the refusal marker and fix its cause, never a direct status write
+    hermetic: false
+test_obligations:
+  - source: scripts/session/protected_action_shell.py
+    behavior: a |& pipe, or a separator flush against a redirect, ends the command before it; redirect operators keep their redirect reading
+    verification_step: 1
+    test_selector: tests/test_session_protected_action_shell.py::test_pipe_with_stderr_is_a_separator
+    red_green_expectation: red before (on main echo hi |& terraform apply walks as one command with terraform as a redirect target), green after
+constraints:
+  - "Gate modules are code-owned by the operator (.github/CODEOWNERS): the build PR merges only after his word on the final diff (Decision 246 cl.4), on top of code review PROCEED and green CI."
+  - "Deny-only: the change only splits commands the walker merged before; it removes no command from the walk and no hit from classify()."
+  - "No existing assertion is loosened (Decision 235)."
+  - "handoff_push_parse.py is not edited (it also serves the handoff gate, which already reads git push after |& as push-shaped)."
+  - "No gated contract wording: docs/contracts/protected-actions.yaml is not edited."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Probe (main 4fe3bc25, classify against the working tree's contract): echo hi |& terraform -chdir=terraform/personal apply, true &&>/dev/null ..., true |>/dev/null ..., true ||</dev/null ... and true &</dev/null ... classify as nothing; the | form gives tf-state-change and admin-credential. Cause: shlex merges adjacent punctuation, and _split_redirects reads any merged run that is not exactly a separator as a redirect."
+  - "Refiles superseded rec-5797 (Decision 103: a superseded rec is not reopened). rec-5788 (pipe-fed shell) depends on rec-5803 and builds its pipe-aware split on the | this change emits."
+  - "Shared file, minimal edit (_normalise_tokens only): the rec-5786 build (_walk, _resolve, _neutralise), and the rec-5788 and rec-5795 planners edit protected_action_shell.py; whichever build merges second rebases. scripts/session/rec_writer_match.py and scripts/session/validate_launch_match.py (rec-5695, merged #2597) import walk() and gain the same reading; their suites pass on the prototype rebased on baddf93a (172 nodes across the gate, match, shell, approvals, rec-writer and launch-guard suites)."
+  - "Blind Fable consult (/mnt/project-files/pipe-stderr-separator/advisor-brief/ADVICE.md): the table is bash's full operator set and longest-first is bash's reading; fix the whole glued class, not |& alone (one defect); keep |& as |, since no consumer reads separators and handoff_push_parse stays untouched. Accepted residuals: a quoted operator word (echo '|&' terraform ...) now hits, as echo '|' terraform ... already does on main (deny direction); sh -c 'true &>/dev/null <cmd>' stays unread, since dash reads &> as & then > (inferred, evasive form, not in this plan). The consult's reserved-word and brace forms (if/then, { }, !, coproc) are PLAN-protected-action-launchers' scope (rec-5786)."
+  - "Decision-scout verdict NO_FLAGS (round 1). CITE: 235, 246. CONTRADICT: none. SPIRIT: none. RELATED: 143, 239, 203, 283, 256, 48, 132, 163, 245, 288, 55, 103. Decisions triaged: 241 of 241. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: NS.9 3/5."
+  - "red_overlap at plan write (2026-11-30, base baddf93a): clear, no reds."
+  - "Operator 2026-11-30: paused further guard hardening, then kept rec-5803 going as the one exception (a direct terraform apply route); the whole-class option was the recommended one on his sign-off card."
+  - "Plan owner: this planning session (thread Plan pipe-stderr gate gap rec-5803); send scope gaps or amendments here."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:4e3df65072729f292cb0d5ade8c2360f1d66768be01a0fdec5bf99d352b135cd'}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "scripts/session/protected_action_shell.py: replace _SEPARATOR_RUNS with the operator table, add _split_operators, and call it from _normalise_tokens where a run is emitted (scope row 1; the prototype diff is the reference)."
+  - "tests/test_session_protected_action_shell.py: add test_pipe_with_stderr_is_a_separator (scope row 2); confirm it fails against main's walker before the source change."
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - "Commit with Resolves: rec-5803 in the squash body; the build PR needs the operator's word on the final diff (CODEOWNERS)."
+  - 'Report: what was implemented, verification results'
