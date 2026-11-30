@@ -1,0 +1,514 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: vendor-sdk-import-freeze
+intent: >-
+  Hold Decision 184 cl.2 and Decision 292 cl.4 at the import level so the cloud build can later be cut along a real
+  adapter seam: vendor SDKs (AWS, the Postgres driver, the LLM gateway, DuckDB) are imported only by adapters, held by
+  one import-linter contract per family whose exceptions never grow, and every third-party import name must be
+  classified before use, so an SDK added later starts banned (rec-5571, widened by the operator 2026-11-30).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-vendor-sdk-import-freeze.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-5571, High, release-boundary audit #2407 Q10 (i); no tier_item claimed,
+  so the Tier Item Freshness Gate is skipped; closes_criteria is empty).
+closes_criteria: []
+cites: [dec:80, dec:104, dec:168, dec:169, dec:170, dec:181, dec:184, dec:187, dec:212, dec:246, dec:276, dec:279, dec:292]
+amends: []
+introduces: []
+scope:
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: Sidecar block DECISIONS-1, the new mechanism entry, inserted after the intro.
+  - file: docs/contracts/import-boundary.yaml
+    action: Create
+    purpose: >-
+      Sidecar block BOUNDARY-1: the Class D mechanism contract holding the three delegated keys: vendor_families (each
+      family's import names: aws boto3, botocore; postgres psycopg2; llm litellm; duckdb duckdb), family_adapters (the
+      ports.yaml adapters, as port.adapter, each family implements: aws ops_verbs.function_url, table_data.s3,
+      content_blobs.s3, secrets.aws_ssm_parameter_store; postgres catalog.neon_postgres; llm run_persona.litellm;
+      duckdb catalog.neon_postgres, table_data.s3, work_item_storage.ducklake) and neutral_imports (14 names, one-line
+      reason each); evaluator check validate_vendor_sdk_boundary. Membership is the Decision's cl.1, not a contract key.
+  - file: docs/contracts/approval-routing.yaml
+    action: Modify
+    purpose: Sidecar blocks ROUTING-1 and ROUTING-2, gated.yaml_keys gains docs/contracts/import-boundary.yaml [neutral_imports, family_adapters] with an amendment_log row; the two keys that loosen the freeze need the operator, and a vendor_families change, which only tightens, rides contract amendment alone (scout r4 and r8 SPIRIT 276).
+  - file: docs/contracts/contract-population.yaml
+    action: Modify
+    purpose: >-
+      evaluator_coverage gains "import-boundary.yaml: {asserts: [neutral_imports, vendor_families, family_adapters]}" in sort order, and
+      one terse amendment_log row naming this plan and the new row.
+  - file: .importlinter
+    action: Modify
+    purpose: >-
+      (1) The [importlinter] section gains include_external_packages = True (needed for an external forbidden module;
+      the 12 existing contracts were measured still KEPT with it on). (2) One forbidden contract per vendor family,
+      section [importlinter:contract:vendor-sdk-freeze-<family>] for aws, postgres, llm and duckdb: source_modules src
+      and scripts; forbidden_modules exactly the family's names from import-boundary.yaml; allow_indirect_imports =
+      True; unmatched_ignore_imports_alerting left at its default error, so a dead exception fails; a
+      broken_contract_guidance saying to put the call behind a docs/contracts/ports.yaml adapter and never to add an
+      exception, naming validate_vendor_sdk_boundary. ignore_imports holds one per-edge entry per line (importer ->
+      package, no wildcards) under two full-line comment headers, registered adapters (an importer at the location of
+      an implemented adapter the family lists) and legacy exceptions (never grow). Seed: with the three __init__.py files in place, run
+      lint-imports with empty lists and enter every reported edge. Measured at d86b2f83: aws 55 edges, postgres 8,
+      llm 1, duckdb 2 (lower bounds for the last three until the package files land). Full-line comments only.
+    new_imports: []
+  - file: scripts/ci/__init__.py
+    action: Create
+    purpose: >-
+      Empty. scripts/ci is an implicit namespace package, which import-linter (grimp) does not scan, so its modules are
+      invisible to every contract. Already owned in .github/CODEOWNERS (owned before it existed, PLAN-trusted-plan-cutover),
+      so validate_trusted_plan_environment stays green.
+  - file: scripts/ops/__init__.py
+    action: Create
+    purpose: Empty. Makes scripts.ops a regular package so import-linter scans scripts.ops.drain_glue_orphan.
+  - file: scripts/agent_development/__init__.py
+    action: Create
+    purpose: Empty. The third directory under a root package that holds Python and lacks __init__.py.
+  - file: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    action: Create
+    purpose: >-
+      Registered check validate_vendor_sdk_boundary(failed, root=None), owner "platform", calling registry.examined per
+      leg and registry.skipped for the base-dependent legs when no base resolves (Decision 170). Reads
+      docs/contracts/import-boundary.yaml (path literal, so validate_contract_drift resolves the evaluator) and
+      .importlinter (configparser; root_packages from its [importlinter] section, never a roster). Each root package's
+      directory is located with importlib.util.find_spec (so a src-layout root such as Decision 292's
+      packages/ontheloop-py/src/ontheloop resolves once it is a root package), and a file's module name is its path
+      relative to the directory holding its root package, / replaced by ., .py and a trailing .__init__ dropped.
+      Isolation: root packages are located and the grimp graph is built in a child process run from root
+      (sys.executable -I, cwd root, root first on sys.path with site-packages kept), never with the in-process find_spec or grimp, so a tmp tree in a
+      test resolves its own packages and not the repository's already-imported scripts.
+      Leg 1, packages: walking the files git lists as tracked or untracked-not-ignored (git ls-files -co
+      --exclude-standard), so an ignored build directory never fails it, every directory under a root package's
+      directory that holds a .py file, and every directory
+      between it and the root, holds __init__.py (__pycache__ skipped); one failed entry per directory, saying
+      import-linter skips it.
+      Leg 2, families: each vendor_families key has a contract vendor-sdk-freeze-<family> whose forbidden_modules equal
+      the family's names, whose source_modules equal root_packages, whose type is forbidden, whose
+      allow_indirect_imports is true and whose ignore_imports hold no wildcard; each such section holds only the keys
+      name, type, source_modules, forbidden_modules, ignore_imports, allow_indirect_imports and
+      broken_contract_guidance, so any other option (as_packages, unmatched_ignore_imports_alerting, or one a later
+      import-linter adds) fails closed; the [importlinter] section holds only root_packages and
+      include_external_packages (= True), so any other key (contract_types, which can replace the forbidden type,
+      root_package, exclude_type_checking_imports, or a later option) fails closed naming the key; a setup.cfg with an
+      [importlinter] section, or a pyproject.toml with [tool.importlinter], fails as a shadowing config (import-linter
+      reads setup.cfg before .importlinter); a
+      vendor-sdk-freeze- contract with no family fails; every family_adapters key is a family, and every adapter it
+      lists names an implemented adapter in docs/contracts/ports.yaml (port.adapter), else it fails as stale.
+      Leg 3, classification: build the import graph of the root packages with grimp (include_external_packages True);
+      every top-level external name that some module imports and that is not in sys.stdlib_module_names is in
+      neutral_imports or in exactly one family; an unclassified name fails naming its importers, and a name in both
+      fails.
+      Malformed inputs fail loudly, one failed entry naming the file: import-boundary.yaml unparsable, a missing key,
+      or a family, adapter list or neutral entry of the wrong shape; import-boundary.yaml absent at HEAD while present
+      at base; .importlinter unparsable or without root_packages. .importlinter is read through configparser's
+      ordinary section mapping ([DEFAULT] keys and BasicInterpolation included, as import-linter's dict(config[section])
+      sees it), and ignore_imports lines are parsed as import-linter's ImportExpressionField does (partition on ->,
+      strip both sides), so the check and lint-imports see the same config. An adapter location that names a .py file other than __init__.py exempts only its own module
+      (equality); a directory or __init__.py location exempts its package by whole segments only (the module equal to
+      the prefix, or starting with prefix plus a dot), so src.persona_backends_x is not under src/persona_backends/.
+      Leg 4, ratchet: base = _common.status_diff_base(root) (None skips with a reason; RuntimeError fails loudly, the
+      decision_reads_through_fixture precedent). First authoring: when docs/contracts/import-boundary.yaml is absent at
+      base, leg 4 calls registry.skipped with "first authoring: no boundary at base", because HEAD's lists and the
+      seeded exceptions are the starting state (this plan's own PR and its post-merge push both take this path); once
+      the file exists at base, every rule below applies. Read .importlinter, import-boundary.yaml and docs/contracts/ports.yaml
+      at the base with git show. For every vendor-sdk-freeze- contract: an edge at HEAD and absent at base fails unless
+      its importer sits at the base location of an implemented adapter that the contract's family lists at base (a .py
+      file or a directory under a root package, mapped to a module or package prefix; an adapter of another family's
+      port does not exempt it, Decision 212 cl.3) or git diff -M -C --name-status base reports the importer's file as
+      moved from an old file, a rename (R) or a copy (C, Decision 292 cl.5 leaves an alias at the old path), whose
+      module held the same package edge at base and holds none at HEAD; moves pair one to one: each base (old importer,
+      package) edge admits at most one HEAD edge across all R and C rows, and a second destination from the same source
+      fails naming both importers (one exception never funds two); a contract present
+      at base and absent at HEAD fails; a contract absent at base starts with an empty legacy block; a family or a
+      family name present at base and absent at HEAD fails (the new Decision delegates removal to a new Decision);
+      family_adapters changes are not ratcheted (the key is gated under operator_approval), but an adapter that
+      family_adapters lists at base whose ports.yaml location differs at HEAD fails, unless git diff -M -C reports the
+      new path as the base location moved (R or C) and the kind is kept (a non-__init__ .py file stays one; a file that
+      becomes a package, such as ducklake_runtime.py to ducklake_runtime/__init__.py, is a widening even when git
+      reports R), or the same diff changes the family_adapters entry of a family that lists that adapter (so widening a
+      location rides the gate); a root package present at base and absent at HEAD fails.
+      Removals of edges always pass. Every failure names the edge or name and the fix. Module names map a .py path by
+      replacing / with ., dropping .py and a trailing .__init__.
+    new_imports: [scripts.checks._common, scripts.checks.registry]
+  - file: scripts/checks/deps/_manifest.py
+    action: Modify
+    purpose: >-
+      One bare-literal Entry (Decision 169): name, module and attr validate_vendor_sdk_boundary, pre=True with no
+      pre_globs (a package-less directory or a new import can appear anywhere), full_segment "full_after_lint".
+    new_imports: []
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      docs/contracts/ is exact_only (merged after this plan's scout, #2614), so the new docs/contracts/import-boundary.yaml
+      needs its own row: "docs/contracts/import-boundary.yaml: repository_only" in sort order (beside
+      approval-routing.yaml, also repository_only), plus one terse amendment_log row naming this plan and the new row
+      (Class D, so validate_contract_drift fails a content change without one; amendment_compact --check selects no
+      compactable row here, scout r10).
+  - file: config/ci_rca_taxonomy.yaml
+    action: Modify
+    purpose: Add validate_vendor_sdk_boundary dependency_gap to function_to_category beside validate_import_contracts.
+  - file: tests/checks/deps/test_validate_vendor_sdk_boundary.py
+    action: Create
+    purpose: >-
+      The coverage mirror of the check and rec-5571's acceptance file. Contract nodes build a tmp tree (root packages
+      src and scripts with __init__.py) and a config holding the repository's [importlinter] options and its
+      vendor-sdk-freeze-aws section with ignore_imports replaced, then run the venv's lint-imports there:
+      test_new_boto3_import_outside_adapter_fails (src/core.py with a function-local import boto3, empty list:
+      non-zero exit, output names vendor-sdk-freeze-aws and src.core -> boto3);
+      test_import_through_an_adapter_is_allowed (src/core.py imports src/adapter.py, which imports botocore; that edge
+      listed: exit 0); test_dead_exception_fails (a listed edge with no import: non-zero exit). Check nodes call the
+      check on a tmp git repository (a base commit, then a working change; status_diff_base monkeypatched to the base
+      sha): test_package_less_directory_fails; test_family_contract_mismatch_fails; test_unclassified_import_fails;
+      test_new_legacy_edge_fails; test_removed_edge_passes; test_swap_without_rename_fails (one edge removed, an
+      unrelated one added); test_renamed_importer_passes (git mv plus the edge renamed);
+      test_moved_importer_with_alias_passes (the module copied to a new path, the old file reduced to an alias that
+      imports no SDK, the edge moved: git reports C, the check passes);
+      test_edge_at_base_adapter_location_passes; test_adapter_registered_in_same_change_fails (ports.yaml location
+      added only at HEAD); test_adapter_of_another_family_fails (an importer at an llm adapter location adds boto3);
+      test_unknown_family_adapter_fails (a family lists a port.adapter ports.yaml lacks);
+      test_root_package_removed_fails (root_packages and every contract drop scripts);
+      test_adapter_location_widened_fails (a listed adapter's ports.yaml location goes from a file to its directory); test_family_removed_fails; test_new_family_with_exceptions_fails; test_no_base_skips;
+      test_boundary_contract_is_gated (approval-routing.yaml gated.yaml_keys lists docs/contracts/import-boundary.yaml with
+      neutral_imports and family_adapters, and not vendor_families); and
+      test_first_authoring_does_not_ratchet (no boundary file at base: legs 1-3 run, leg 4 is skipped, seeded edges
+      pass); test_contract_type_or_alerting_changed_fails (type layers, or unmatched_ignore_imports_alerting none);
+      test_wildcard_exception_fails; test_contract_option_outside_allowlist_fails (as_packages = False on the aws
+      contract; a top-level exclude_type_checking_imports = True; a top-level contract_types that replaces forbidden
+      with a no-op subclass, where lint-imports reports KEPT and the check fails); test_copy_fan_out_fails (one source copied to two destinations, alias at the old path: fails);
+      test_file_adapter_turned_package_fails (a listed .py-file location renamed to a package __init__.py, then a new
+      submodule adds boto3: fails);
+      test_shadowing_config_fails (a
+      setup.cfg holding [importlinter]); test_adapter_prefix_is_segment_bounded (src.persona_backends_x is not exempt);
+      test_malformed_boundary_fails (a family that is a string, and an .importlinter without root_packages); and
+      test_repository_is_clean (the check is in registry.all_checks() and the real tree passes legs 1-3, with
+      status_diff_base monkeypatched to HEAD so leg 4 compares HEAD with itself).
+    new_imports: [scripts.checks.deps.validate_vendor_sdk_boundary]
+bundled_recommendations: [rec-5571]
+followon_recs: [rec-5816, rec-5817]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The committed governed text equals the approved sidecar (approved_text verify exits 0).
+  - lint-imports reports every contract kept and 0 broken, the four vendor-sdk-freeze contracts among them.
+  - A new boto3 import in a non-adapter module breaks vendor-sdk-freeze-aws (rec-5571's acceptance node passes).
+  - validate_vendor_sdk_boundary fails a new legacy edge without a git-detected rename or copy, an unclassified third-party import, a package-less directory, a removed family and a family contract that disagrees with import-boundary.yaml.
+  - scripts/ci, scripts/ops and scripts/agent_development hold __init__.py and their entry points still run.
+  - The new entry measures at or under decision-entry.yaml size_governance.measured_size_norm.cap_bytes; the decisions index is fresh.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Prove the committed governed text is exactly the approved text.
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug vendor-sdk-import-freeze --expect fe6f20edb066bd21ab18773df37288cac14dad51caf2321f9be3249f9042515f
+    expected: Exit 0.
+    fix_if: A difference is reported - restore the approved words; any other change is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Duplicates validate_merge_step's approved-text binding, which runs in the PR fast tier.
+  - step: 2
+    phase: pre-deploy
+    action: rec-5571's acceptance node passes.
+    command: bin/venv-python -m pytest tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_new_boto3_import_outside_adapter_fails -q
+    expected: exit 0 with 1 passed; before the change the file does not exist and pytest exits non-zero
+    fix_if: the node fails; the contract misses a function-local import or the copied section differs from the repository's
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: vendor-sdk-new-import-outside-adapter-fails
+  - step: 3
+    phase: pre-deploy
+    action: The ratchet refuses a swap, a same-change adapter registration, another family's adapter, a copy fan-out and a file adapter turned package, admits a rename, and the gate refuses an unclassified import.
+    command: >-
+      bin/venv-python -m pytest tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_swap_without_rename_fails
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_renamed_importer_passes
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_adapter_registered_in_same_change_fails
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_unclassified_import_fails
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_adapter_of_another_family_fails
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_copy_fan_out_fails
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_file_adapter_turned_package_fails -q
+    expected: exit 0 with 7 passed
+    fix_if: a node fails; the ratchet counts instead of matching edges, reads ports.yaml at HEAD, exempts any adapter regardless of family, or the gate misses a name
+    hermetic: true
+    expected_literals: ["7 passed"]
+    graduation: graduate
+    graduation_check_id: vendor-sdk-exceptions-never-grow
+  - step: 4
+    phase: pre-deploy
+    action: Every node in the new file and the import-contract and manifest tests pass, the real tree keeps every contract, and the entry fits its cap with a fresh index.
+    command: >-
+      bin/venv-python -m pytest tests/checks/deps/test_validate_vendor_sdk_boundary.py
+      tests/checks/deps/test_validate_import_contracts.py tests/checks/deps/test__manifest.py
+      tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression::test_real_population_passes_with_baseline_legs_enabled
+      tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes
+      tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file -q &&
+      bin/venv-python -m scripts.import_governance --check-contracts &&
+      bin/venv-python -m scripts.decisions_index --check &&
+      bin/venv-python -m scripts.roadmap.plan_obligations --plan docs/plans/PLAN-vendor-sdk-import-freeze.yaml
+    expected: pytest exits 0; lint-imports reports every contract kept and 0 broken, the four vendor-sdk-freeze contracts among them; the index check exits 0; plan_obligations reports no SLOC crossing and the drafted entry within its cap
+    fix_if: a node fails, a contract is broken (an unseeded edge or a dead entry), the index is stale (regenerate with scripts.decisions_index --write), or the entry is over its cap (stop and report; never trim approved words)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole-file re-runs and live lint-imports and index runs; steps 2-3 graduate the discriminating nodes and the fast tier runs the rest.
+  - step: 5
+    phase: pre-deploy
+    action: The newly regular packages still behave as before. push_scope.py runs with python3 -I by path on purpose, mirroring ci.yml's own invocation.
+    command: >-
+      bin/venv-python -m scripts.ci.iam_simulate --help >/dev/null && bin/venv-python -m scripts.ops.drain_glue_orphan
+      --help >/dev/null && python3 -I scripts/ci/push_scope.py --help >/dev/null &&
+      bin/venv-python -m pytest tests/checks/ci_guards/test_validate_trusted_plan_environment.py -q
+    expected: every command exits 0
+    fix_if: an entry point fails or the trusted-plan ownership check reddens; stop and report to the plan owner
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Runs real CLI entry points and a whole standing test file; the full tier covers the entry points' own tests.
+  - step: 6
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 7
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy); start it backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix in scope and rerun the full tier from the start
+    hermetic: false
+    graduation: not-applicable
+  - step: 8
+    phase: post-deploy
+    action: The merge synced the entry to ops_decisions and closed rec-5571.
+    command: >-
+      bin/venv-python -m scripts.sync.ops sync && bin/venv-python -c "import json; rows=[json.loads(l) for l in
+      open('logs/.decisions-index.jsonl')]; new=[r for r in rows if (r.get('title') or '').startswith('Vendor SDKs are
+      imported only by adapters')]; assert len(new) == 1 and new[0]['status'] == 'Decided', new; print('OPS_DECISIONS_OK')"
+      && bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, missing =
+      fetch_recs_by_ids(make_reader(), ['rec-5571']); assert not missing and rows, missing; assert rows[0]['status'] ==
+      'closed', rows[0]['status'];
+      print('REC_CLOSED')"
+    expected: OPS_DECISIONS_OK and REC_CLOSED.
+    fix_if: The entry row missing - re-run the decisions backfill through the portal. rec-5571 open - close it through update_rec with the merge sha if its acceptance holds, and report.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: .importlinter
+    behavior: a new boto3 import outside an adapter breaks vendor-sdk-freeze-aws
+    verification_step: 2
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_new_boto3_import_outside_adapter_fails
+    red_green_expectation: red before (file absent), green after
+  - source: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    behavior: the exception lists never gain an edge except by a git-detected rename, adapters are read at the base, and an unclassified import fails
+    verification_step: 3
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_swap_without_rename_fails
+    red_green_expectation: red before (file absent), green after
+  - source: scripts/checks/deps/_manifest.py
+    behavior: the check is in registry.all_checks() and passes on the real tree
+    verification_step: 4
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_repository_is_clean
+    red_green_expectation: red before (file absent), green after
+  - source: scripts/ci/__init__.py
+    behavior: no directory under a root package holding Python lacks __init__.py
+    verification_step: 4
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_repository_is_clean
+    red_green_expectation: red before (file absent), green after
+  - source: docs/contracts/import-boundary.yaml
+    behavior: every vendor family has a matching contract and every third-party import name is classified
+    verification_step: 4
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_family_contract_mismatch_fails
+    red_green_expectation: red before (file absent), green after
+  - source: docs/contracts/approval-routing.yaml
+    behavior: import-boundary.yaml's neutral_imports and family_adapters keys are gated, so each changes only with approved text
+    verification_step: 4
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_boundary_contract_is_gated
+    red_green_expectation: red before (file absent), green after
+  - source: docs/contracts/contract-population.yaml
+    behavior: the evaluator_coverage row proves the check reads neutral_imports, vendor_families and family_adapters
+    verification_step: 4
+    test_selector: tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression::test_real_population_passes_with_baseline_legs_enabled
+    red_green_expectation: red if the row names a key the check does not read, green after
+  - source: scripts/ops/__init__.py
+    behavior: scripts/ops is a regular package the contracts scan
+    verification_step: 4
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_repository_is_clean
+    red_green_expectation: red before (file absent), green after
+  - source: scripts/agent_development/__init__.py
+    behavior: scripts/agent_development is a regular package the contracts scan
+    verification_step: 4
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_repository_is_clean
+    red_green_expectation: red before (file absent), green after
+  - source: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    behavior: one removed exception admits at most one moved edge, so copying a legacy importer to two paths fails
+    verification_step: 3
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_copy_fan_out_fails
+    red_green_expectation: red before (file absent), green after
+  - source: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    behavior: a listed .py-file adapter location exempts only its module, and turning it into a package is a widening
+    verification_step: 3
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_file_adapter_turned_package_fails
+    red_green_expectation: red before (file absent), green after
+  - source: .importlinter
+    behavior: a freeze contract or the [importlinter] section carrying a key outside its allowlist fails, so as_packages or contract_types cannot silently disable a contract
+    verification_step: 4
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_contract_option_outside_allowlist_fails
+    red_green_expectation: red before (file absent), green after
+  - source: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    behavior: a setup.cfg or pyproject.toml import-linter section that would shadow .importlinter fails
+    verification_step: 4
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_shadowing_config_fails
+    red_green_expectation: red before (file absent), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the new contract file is classified, so the release table still covers every tracked file
+    verification_step: 4
+    test_selector: tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file
+    red_green_expectation: red before the row (docs/contracts/ is exact_only, so import-boundary.yaml is unclassified), green after
+  - source: config/ci_rca_taxonomy.yaml
+    behavior: the new check has a ci-rca failure category
+    verification_step: 4
+    test_selector: tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes
+    red_green_expectation: red before the row (the totality guard names the unmapped check), green after
+constraints:
+  - Freeze only. No existing caller moves; no import is rewritten.
+  - Approved words are copied from docs/plans/approved/vendor-sdk-import-freeze.yaml verbatim; {{N}} and {{DATE}} are filled at build (Decision 217 cl.5).
+  - docs/contracts/ports.yaml is read, never edited (no byte headroom; rec-5274, rec-5817).
+  - No existing contract, ignore entry or test is loosened (Decisions 181, 235).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "rec-5571 (High; release-boundary audit #2407 Q10 (i); build path /mnt/project-files/decision-growth/release-boundary/BUILD-PATH.md). Claimed ws-decision-growth 2026-11-30 14:04Z; acceptance repointed to tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_new_boto3_import_outside_adapter_fails (19:4xZ, after the mirror-path rename; read back)."
+  - "Operator rulings (decision cards, 2026-11-30): extend the freeze to every vendor SDK with a gate for new ones, in this plan (17:26Z); record it as a short new mechanism Decision (17:28Z), after a dated note on Decision 212 was withdrawn because Decision 276 cl.7 bars it. The three package files: card posted 14:15Z; the operator chose Write the plan as proposed at 19:04Z (card cmsg_013HYfLbsvJq2nJyRQGvANTrQe1WxLJUsUYQATeFnLrCen, option 0)."
+  - "Advisors (blind Fable): boto3-freeze/advisor-brief/ADVICE.md (import-linter alone, close the blind spot, per-edge entries, allow indirect, a merge-base ratchet) and ADVICE-extension.md (one contract per family, prefix ratchet, default-deny over import names not requirements, the classification table). Folder: /mnt/project-files/decision-growth/release-boundary/boto3-freeze/. Taken except: duckdb is a family by the port-adapter test (it implements the catalog and table_data adapters), and the neutral list is gated under operator approval to close the advisor's named main risk."
+  - "Measured at d86b2f83: 44 modules import boto3/botocore (74 lines, 66 function-local), 3 at registered adapter locations. With the three __init__.py files in a scratch worktree: 30,245 tests collected (same as without), 5,692 related tests passed, 12 contracts KEPT, the scripts.ci and scripts.ops entry points unchanged, and the aws prototype sees 55 edges (50 without). Graph third-party names: anyio, boto3, botocore, cryptography, duckdb, jsonschema, jwt, litellm, mcp, mcp_types, networkx, packaging, psycopg2, pydantic, pytest, requests, ulid, yaml (+ grimp from the new check)."
+  - "Forks decided with notice: Lambda handlers are legacy exceptions, not adapters (reclassifying them is a later operator call); adapter locations are read from ports.yaml at the base (Decision 187), so a future AWS adapter registers first, then lands its code; a family added later starts with no exceptions."
+  - "Cloud-first seam: Decision 292 cl.4 puts each SDK under an extra so the core installs without it; these contracts are that boundary's guard. A Decision 292 cl.5 move leaves an alias at the old path, so git reports a copy (C), not a rename; the ratchet admits R and C moves whose old module drops the edge (scout r2 WARN 292). The first moving plan adds ontheloop to root_packages, and leg 2 then forces every freeze contract to cover it."
+  - "Shared files: .importlinter later gains rec-4391's import contract (Decision 220 cl.5, reuses include_external_packages). scripts/ci is shared: the build posts the pre-merge notice on #1963 (cross_workspace.non_rec_notices). DECISIONS.md: the settings-rename build (rec-4673) also inserts an entry; builds serialise and whichever lands second refills {{N}}."
+  - "Residual owners (Decision 181 cl.2): rec-5816 (vendor CLIs through subprocess), rec-5817 (ports.yaml locations that miss their SDK importers); both filed 2026-11-30, read back."
+  - "Selection budget (draft scope): breadth_waived, predicted CI test half 176.0-666.7 s of a 667 s allowance; declared, no split. The new check and the external graph add about 1 s of non-test time."
+  - "red_overlap (2026-11-30, main 7e072191): {\"verdict\": \"clear\", \"reds\": []}. The operator had deferred rec-5785 at 14:02Z (Agents in GitHub owns its fix)."
+  - "Decision scout r3 (fresh subagent, main 7e072191): FLAGS_FOUND, one NOTE on Decision 279 cl.2 (a gate clause goes in its own entry). Resolved by notice: the neutral_imports gate is a Decision 276 cl.1 delegate change_rule in the envelope, not a clause (Decision 290 precedent), so approving the direction entry whole is deliberate. r2 WARN 292 (C moves) fixed in the wording; r1 flags fixed earlier. Decisions triaged: 241 of 241 / Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.1 4/5."
+  - "Decision scout r4: FLAGS_FOUND, the r3 NOTE on Decision 279 (kept by the r3 notice) and a SPIRIT NOTE on Decision 276: gating the whole file made vendor_families need an approval run, stricter than its declared contract_amendment rule. Fixed in the wording: approval-routing gates only the neutral_imports key (gated.yaml_keys), so each delegate changes by its own rule. Scout r5: the r4 fix holds; a SPIRIT NOTE on 276 (the contract's test key restated cl.1, a ruling outside the entry) is fixed by dropping that key, and dec:187 (leg 4 reads at the base) is now cited."
+  - "Decision scout r6: FLAGS_FOUND, SPIRIT WARN on Decision 212 cl.3: the adapter exemption ignored the family, so any adapter could gain any vendor SDK edge. Fixed in the wording: each family lists the ports.yaml adapters it implements, and only those adapters' locations are exempt for that family (both read at base). Its other notes also taken: the ci_rca_taxonomy row joins scope, and a root package dropped at HEAD fails."
+  - "Decision scout r7: FLAGS_FOUND, one NOTE on Decision 181 cl.2: src/common/ducklake_runtime.py is the location of adapters of three families, so the file exempts each family. Named as a residual in the Coverage line under rec-5817 (context widened 2026-11-30, read back)."
+  - "Decision scout r8: FLAGS_FOUND, SPIRIT NOTE on Decision 276: adapters sat in vendor_families, whose contract_amendment rule let an adapter (a loosening) be added freely while its removal (a tightening) needed a Decision. Fixed in the wording: adapters move to their own key, family_adapters, delegated and gated under operator_approval like neutral_imports; vendor_families keeps names only."
+  - "Decision scout r9: FLAGS_FOUND, one SPIRIT NOTE on Decision 276: an ungated ports.yaml edit could widen a listed adapter's location (a file to its directory) and so widen the exemption. Resolved in the check, not the words: leg 4 fails a listed adapter's location change unless git reports it as a move or family_adapters changes in the same diff (node test_adapter_location_widened_fails). Every scout round since r3 found only NOTEs or one WARN, each fixed; no CONFLICT. Decisions triaged: 241 of 241 / Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.1 4/5."
+  - "Critique convergence (2026-11-30): r1-r3 each found a distinct real config bypass on the check's scope row (3rd blocking on one row). The consult handed back unruled (5c findings go to the operator). Operator 19:24Z (thread message cmsg_013HYfLbsvJq2nJyRQGvANTrQSVRSUAKCZX6H17mJffXYB): one more round, endorsing the denylist-to-allowlist change. A round-4 blocking config bypass on this row goes back to him for re-scope."
+  - "Critique r4: one blocking finding on the check row, a ratchet-pairing hole (one legacy exception copied to two paths), not a config bypass, so outside the operator's 19:24Z re-scope condition; fixed by one-to-one move pairing and the round continues."
+  - "Critique r6 stop (REVISE at round six): the only blocking finding was rec-5571's stale acceptance path, fixed and read back. Operator chose Accept and open the PR at 19:51Z (card cmsg_013HYfLbsvJq2nJyRQGvANTrGZwo2nGajgo6vyG8hBseh4). Deferral list: r6 nit adapter_location_breadth carried as a build note; no other open finding."
+  - "Rebased onto 3e85a718 (2026-11-30 ~19:55Z): main gained the release classification table (#2614, rec-5563), whose docs/contracts/ is exact_only, so release-classification.yaml joins scope for one repository_only row for the new contract. All four sidecar before-texts still occur once; the wording-check base 7e072191 is an ancestor. ci_rca_taxonomy.yaml gained a row (headroom now 4)."
+  - "Decision scout r10 (final, after the rebase): FLAGS_FOUND, one WARN on Decision 168: release-classification.yaml is Class D, so its new row needs an amendment_log row or validate_contract_drift fails at VP6. Fixed in the scope row (one terse row naming this plan). No CONFLICT; the earlier r3 NOTE on 279 cl.2 rechecked and not raised. Decisions triaged: 241 of 241 / Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.1 4/5."
+  - "Kind: direction. The entry was drafted as mechanism; the kind-blind row (a fresh subagent shown only plan_obligations --blind-drafts) read direction because the neutral_imports delegate adds a human gate, so the label escalated (approval-routing.yaml decision_entries: a label only escalates) and the approval binds the whole entry."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:956a7ca17eea3b3a271e28622605867eb1061a7ea4cf9ef82f8788f2e5bdff6b"}  # pragma: allowlist secret
+  - {gate: kind-blind, round: 1, verdict: direction}
+  - {gate: wording-check, round: 1, verdict: FAIL, digest: c84f84e377d462f5cdfe8c251fbd0f444bc80a55efb6b9710acc0b91b6f0c38d, base: 7e0721912392080b3475d907e331bce1063ea001, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: FAIL, digest: e7531fc498bce6af875a911d69d3d9a5557f05eda087bd567f036794854becb0, base: 7e0721912392080b3475d907e331bce1063ea001, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 3, verdict: PASS, digest: 81ab387fbc3ccc3f538d2a3a5e4c6021a1a63f50b807cc473bb9cd64d375628e, base: 7e0721912392080b3475d907e331bce1063ea001, selection: complete, pending_evaluators: 1}  # pragma: allowlist secret
+  - {gate: wording-check, round: 4, verdict: PASS, digest: fe6f20edb066bd21ab18773df37288cac14dad51caf2321f9be3249f9042515f, base: 7e0721912392080b3475d907e331bce1063ea001, selection: complete, pending_evaluators: 1}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5920de47a5abf1c37e57281bb9f3f9222e36c3727204643476635a984c918d58"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:da93a27376a0c9b184f66080c544b27e3218e0c354c2c4d60012a5b12bc346cf"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:bcb477db8471231f8d0f35bfe512bdd93e91d5217b9bb95310813abcb26acf09"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:bcb477db8471231f8d0f35bfe512bdd93e91d5217b9bb95310813abcb26acf09"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:deb63df0a142defd49042f2012d22a4b98910617978e12926344db338ef86d90"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 7, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5b430f77def317ebfb200da5775f59e3ab78d6bffe67bdc3d16170c00c241e21"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 8, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e1c6ed3a7b608915fdff4b1c03e51ce8758beed3d0e289a76d052a2db4aa131a"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 9, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:52993f2d127f3d9d5b31b30467ecaf40a209ea720e631a1d9ee75f09fed8fbd1"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 7
+    findings:
+      - {id: "12k:bundled_recommendations", severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: "premerge expects the bundled set; now [rec-5571]", disposition: fixed}
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg4", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "leg 4 skips when the boundary file is absent at base; node test_first_authoring_does_not_ratchet; clean node pins its base", disposition: fixed}
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg2-leg4", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "leg 2 pins type, alerting, type-checking and no wildcards; malformed inputs fail; segment-bounded prefixes; four nodes", disposition: fixed}
+      - {id: "10:context[1]", severity: blocking, origin: judgement, anchor: "context[1]", subject: "package-files card relayed to the operator again; build precondition step added", disposition: fixed}
+      - {id: "12n:scope[config/ci_rca_taxonomy.yaml]", severity: nit, origin: mechanical, anchor: "scope[config/ci_rca_taxonomy.yaml]", subject: "near cap; stop-and-report build note", disposition: fixed}
+      - {id: "12c:verification_plan[4].command", severity: nit, origin: mechanical, anchor: "verification_plan[4]", subject: "pipe to tail dropped", disposition: fixed}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "count literal replaced by all kept, 0 broken", disposition: fixed}
+      - {id: "12p:BOUNDARY-1.neutral_imports.requests", severity: nit, origin: judgement, anchor: "docs/plans/approved/vendor-sdk-import-freeze.yaml#BOUNDARY-1", subject: "requests stays neutral; the operator's approval of the list rules", disposition: build-note}
+      - {id: "8:scope[validate_vendor_sdk_boundary.py].new_imports", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].new_imports", subject: "grimp through import-linter's pin, stated", disposition: build-note}
+      - {id: "12c-1:test_obligations[_manifest.py]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "clean node asserts registry presence", disposition: fixed}
+      - {id: "12n:scope[validate_vendor_sdk_boundary.py].size", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py]", subject: "decompose into a facade if over 500 SLOC", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg2.contract_options", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "leg 2 holds each freeze section to a key allowlist and the top-level options; node test_contract_option_outside_allowlist_fails with an obligation", disposition: fixed}
+      - {id: "12c-1:scope[test_validate_vendor_sdk_boundary.py].check_nodes", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "root resolution and the grimp graph run in a child process from root", disposition: fixed}
+      - {id: "12c:execution_steps[4]", severity: nit, origin: mechanical, anchor: "execution_steps[4]", subject: "count literal replaced by every contract kept, 0 broken", disposition: fixed}
+      - {id: "10:execution_steps[9]", severity: nit, origin: judgement, anchor: "execution_steps[9]", subject: "notice names scripts/agent_development", disposition: fixed}
+      - {id: "8:out_of_scope.terraform-apply-sandbox.yml:568", severity: nit, origin: judgement, anchor: "context[shared files]", subject: "build files a rec for the stale workflow comment", disposition: build-note}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator
+    findings:
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg2.top_level_options", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "[importlinter] key allowlist (contract_types fails); setup.cfg or pyproject shadow fails; cases and node test_shadowing_config_fails with obligations", disposition: fixed}
+      - {id: "12c-1:scope[validate_vendor_sdk_boundary.py].isolation_sys_path", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "root first on sys.path, site-packages kept", disposition: fixed}
+      - {id: "12n:scope[test_validate_vendor_sdk_boundary.py].size", severity: nit, origin: judgement, anchor: "scope[tests/checks/deps/test_validate_vendor_sdk_boundary.py]", subject: "split on the mirror rule if over 500 SLOC", disposition: build-note}
+      - {id: "12c:verification_plan[8].command", severity: nit, origin: judgement, anchor: "verification_plan[8]", subject: "assert on missing before indexing rows", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    findings:
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg4.move_fan_out", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "moves pair one to one; node test_copy_fan_out_fails in VP 3 (6 passed) with an obligation", disposition: fixed}
+      - {id: "10:context[coverage].dynamic_imports", severity: nit, origin: judgement, anchor: "docs/plans/approved/vendor-sdk-import-freeze.yaml#DECISIONS-1", subject: "rec-5816 context widened to name dynamic imports (read back); no wording change", disposition: fixed}
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg2.parse_parity", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "configparser ordinary mapping and ImportExpressionField parsing stated", disposition: fixed}
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].malformed.absent_at_head", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "boundary file absent at HEAD but present at base fails loudly", disposition: fixed}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg4.file_location_descendants", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "a .py-file location exempts only its module; file to package is a widening even as R; node test_file_adapter_turned_package_fails in VP 3 (7 passed) with an obligation", disposition: fixed}
+      - {id: "10:scope[validate_vendor_sdk_boundary.py].leg4.location_change_gate_coarse", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "only a change to the family_adapters entry of a family listing that adapter admits the location change", disposition: fixed}
+      - {id: "8:scope[validate_vendor_sdk_boundary.py].leg1.filesystem_walk", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "leg 1 walks git ls-files -co --exclude-standard", disposition: fixed}
+      - {id: "10:execution_steps[0].neutral_drift_at_rebase", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "new third-party import on main: stop and report for a new approval run, never classify in place", disposition: build-note}
+      - {id: "12c:verification_plan[5].command", severity: nit, origin: mechanical, anchor: "verification_plan[5]", subject: "action says python3 -I mirrors ci.yml on purpose", disposition: fixed}
+  - gate: plan-critique
+    round: 6
+    verdict: REVISE
+    blocking: 1
+    nits: 2
+    escalated: true
+    escalation_choice: accept-with-deferral
+    escalation_decider: operator
+    category_consistency:
+      - {entry: 'Vendor SDKs are imported only by adapters -- one import-linter contract per vendor family whose exceptions never grow, and every third-party import name classified before use (Decided)', verdict: PASS}
+    findings:
+      - {id: "12k:context[0].rec_acceptance_path", severity: blocking, origin: mechanical, anchor: "context[0]", subject: "rec-5571 acceptance repointed to the mirror-path test file through update_rec and read back; context[0] updated", disposition: fixed}
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].adapter_location_breadth", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "leg 2 fails a listed adapter whose location is a root package's own directory", disposition: build-note}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "rename or copy", disposition: applied-wording}
+  - {gate: decision-scout, round: 10, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3559fed56f0bf400e20fb58366593faaa5ed7fd1724142affef029a8cb3115c8"}  # pragma: allowlist secret
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Rebase onto origin/main; confirm the last wording-check row's base is an ancestor of HEAD and each block's before-text still occurs once (else stop and report a plan defect); run bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-vendor-sdk-import-freeze.yaml and stop on a block."
+  - "Apply the four sidecar blocks verbatim (DECISIONS-1, ROUTING-1, ROUTING-2, BOUNDARY-1), filling {{N}} with the next free Decision number and {{DATE}} with the build date; regenerate docs/decisions-index.json with bin/venv-python -m scripts.decisions_index --write."
+  - "Create the three empty __init__.py files."
+  - "Edit .importlinter: include_external_packages = True; the four vendor-sdk-freeze contracts with empty lists; run lint-imports; enter every reported edge, one per line, in the two comment-headed blocks; rerun until every contract is kept, 0 broken."
+  - "Create scripts/checks/deps/validate_vendor_sdk_boundary.py, register its Entry, add the contract-population.yaml row, and any companion registration plan_obligations names."
+  - "Create tests/checks/deps/test_validate_vendor_sdk_boundary.py with the nodes in its scope row."
+  - "Build notes (critique r1 nits): if config/ci_rca_taxonomy.yaml is over its 500-line cap at rebase, stop and report (no raise). If the check passes 500 SLOC, decompose it into a facade package (Decision 128), never raise its budget. Leg 2 also fails a listed adapter whose ports.yaml location is a root package's own directory (src/ or scripts/). If main gained a third-party top-level import since this plan, so leg 3 or test_repository_is_clean is red on an unclassified name, stop and report for a new approval run; never classify it in place (neutral_imports is approved text). If the test file passes 500 SLOC, split it on the mirror rule (a shared fixtures module under tests/fixtures plus contract-node and check-node files), never raise. grimp arrives through import-linter's pin (requirements.txt, via import-linter); no new requirement is added. ops_verbs.function_url imports requests for its transport; requests stays neutral because the operator approves the list (BOUNDARY-1)."
+  - "Add the graduated shards config/agent/verification_registry/entries/vendor-sdk-new-import-outside-adapter-fails.yaml (VP 2) and vendor-sdk-exceptions-never-grow.yaml (VP 3)."
+  - "Post the pre-merge notice on #1963: new __init__.py in scripts/ci, scripts/ops and scripts/agent_development, and the vendor-sdk-freeze contracts in .importlinter. File a rec (ops_data_portal) for the stale comment in .github/workflows/terraform-apply-sandbox.yml that says scripts/ci has no __init__.py (out of scope; behaviour unchanged)."
+  - "Execute the Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
+  - "CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true in the implementation commit, which carries 'Resolves: rec-5571'; rebase (refill {{N}} if main gained a Decision); re-run red_overlap; re-run steps 1-6 and run step 7 last on that commit; push; open the PR; merge per git-ops.yaml merge_step (premerge --expect the sidecar digest, squash body carrying 'Resolves: rec-5571', readback); then step 8."
+  - "Report: what was implemented, verification results, the merge SHA and step 8's read-back."
+rollback: >-
+  Before merge, drop the branch. After merge, roll forward, never revert the Decision: a new Decision supersedes the
+  entry (Decision 177); the contracts, check and package files revert with it.
