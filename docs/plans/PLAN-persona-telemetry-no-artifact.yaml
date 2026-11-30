@@ -1,0 +1,196 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-telemetry-no-artifact
+intent: >-
+  Stop the hourly persona telemetry sweep from going red on persona-verdict runs whose upload step created no artifact
+  (the job failed or was cancelled before recording), while keeping it red on a real loss (an artifact that expired
+  unsent), so the loss alarm on verdict persona telemetry (T4.32) is trustworthy and rec-5785's red on main clears.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-telemetry-no-artifact.yaml
+phase: >-
+  T4.32 (ci_rca repair of rec-5551's sweep, PLAN-persona-telemetry-send). Closes no criterion; soft-warn category ci_rca.
+cites: [dec:226, dec:290]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/telemetry_send.py
+    action: Modify
+    purpose: >-
+      Add RETENTION = timedelta(days=1) and MARGIN = timedelta(hours=1) beside the other constants, and a no_artifact
+      counter to COUNTERS (left out of run_sweep's bad sum, so it never reds). artifacts() notes whether the run's listing
+      holds a results artifact GitHub flags expired=true and passes that and the run to lost(). lost() keeps its order:
+      upload step not success -> no_upload; old (created before baseline_at) -> baselined; then a results artifact
+      listed expired=true -> expired_unseen; else the run's created_at (already validated by one()) younger than
+      RETENTION - MARGIN at self.now -> no_artifact (an artifact that young cannot have expired, so none was created);
+      else expired_unseen. Both no_artifact and expired_unseen append one fixed line to self.lines,
+      "no_artifact run=<id> attempt=<n>" or "expired_unseen run=<id> attempt=<n>", like the existing sent line; both
+      record the run (lost() returns True as today). artifacts()'s signature (rid, attempt, run, old) is unchanged.
+    new_imports: []
+  - file: tests/personas/test_telemetry_send.py
+    action: Modify
+    purpose: >-
+      Add test_upload_success_without_an_artifact_is_not_expired_unseen (rec-5785's acceptance node): a run 2 h old,
+      upload success, no artifact -> no_artifact=1, expired_unseen=0, exit 0, a "no_artifact run=<id>" line, and a
+      second sweep counts it handled. Add test_no_artifact_age_boundary: created RETENTION - MARGIN - 1 min ago ->
+      no_artifact, exit 0; created RETENTION - MARGIN + 1 min ago (after the baseline) -> expired_unseen, exit 1, with
+      an "expired_unseen run=<id>" line; a young run whose listing holds a results artifact with expired=true ->
+      expired_unseen. Add test_retention_matches_the_upload_steps: read .github/workflows/persona-verdict.yml with
+      yaml.safe_load and assert each ARTIFACTS upload step's retention-days equals RETENTION.days, and MARGIN >=
+      timedelta(seconds=BUDGET_S). Re-age run 402 in test_cursor_skips_handled_and_reds_on_expired_unseen and run 504
+      in test_cursor_baseline_two_sweeps_and_cap so each is created after the baseline and at least RETENTION old at
+      its sweep, keeping their expired_unseen assertions (never weakened). The summary-line test asserts no_artifact=0
+      is printed.
+    new_imports: []
+bundled_recommendations: [rec-5785]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "rec-5785's node tests/personas/test_telemetry_send.py::test_upload_success_without_an_artifact_is_not_expired_unseen passes, and fails on origin/main's telemetry_send.py."
+  - "A run created after the baseline and older than RETENTION - MARGIN with a successful upload and no listed artifact still counts expired_unseen and exits 1."
+  - ".github/workflows/persona-verdict.yml, scripts/checks/ci_guards/_persona_verdict_keyed.py and .github/workflows/persona-telemetry-send.yml are unchanged against origin/main."
+  - "After merge, a persona-telemetry-send run on main that sweeps a persona-verdict run whose upload logged 'No files were found' ends success and prints that run's no_artifact line."
+  - "rec-5785 reads back closed."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new and re-aged sweep nodes pass.
+    command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_upload_success_without_an_artifact_is_not_expired_unseen tests/personas/test_telemetry_send.py::test_no_artifact_age_boundary tests/personas/test_telemetry_send.py::test_retention_matches_the_upload_steps tests/personas/test_telemetry_send.py::test_cursor_skips_handled_and_reds_on_expired_unseen tests/personas/test_telemetry_send.py::test_cursor_baseline_two_sweeps_and_cap tests/personas/test_telemetry_send.py::test_summary_line_prints_counts_only -q
+    expected: exit 0, no failures or errors
+    fix_if: a node fails; fix the code, never the assertion
+    hermetic: true
+    expected_literals: [passed]
+    graduation: waive
+    graduation_waiver_reason: these are the test_obligations selectors pr-validate already runs on every PR; a registry row would duplicate them
+  - step: 2
+    phase: pre-deploy
+    action: Red-before - the acceptance node fails against origin/main's sweep.
+    command: D=$(mktemp -d) && git fetch origin main --quiet && git show origin/main:scripts/personas/telemetry_send.py > "$D/ts.py" && cp scripts/personas/telemetry_send.py "$D/new.py" && cp "$D/ts.py" scripts/personas/telemetry_send.py && (bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_upload_success_without_an_artifact_is_not_expired_unseen -q; echo "rc=$?"); cp "$D/new.py" scripts/personas/telemetry_send.py
+    expected: the pytest run fails and prints a nonzero rc, then the branch file is restored (git diff shows only the planned change)
+    fix_if: the node passes on main's code; it does not discriminate, so tighten it to assert no_artifact and the exit code
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+  - step: 3
+    phase: pre-deploy
+    action: The whole sweep suite and the keyed-shape guards it pins pass.
+    command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py tests/checks/ci_guards/test_validate_persona_verdict_chain.py -q
+    expected: exit 0
+    fix_if: a node fails; fix the code, never the assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: whole-file suites already in the fast and full tiers
+  - step: 4
+    phase: pre-deploy
+    action: The producer workflow, its shape pins and the sender workflow are untouched.
+    command: git fetch origin main --quiet && git diff --quiet origin/main -- .github/workflows/persona-verdict.yml .github/workflows/persona-telemetry-send.yml scripts/checks/ci_guards/_persona_verdict_keyed.py && echo unchanged
+    expected: prints unchanged, exit 0
+    fix_if: a diff exists; revert it (this plan edits none of them)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+  - step: 5
+    phase: pre-deploy
+    action: Read-only live dry run against main's real persona-verdict runs with a baseline 3 days back (no send, no cursor save).
+    command: >-
+      D=$(mktemp -d) && printf '{"baseline_at": "%s", "runs": {}}' "$(date -u -d '-3 days' +%Y-%m-%dT%H:%M:%SZ)" > "$D/cursor.json" && GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.telemetry_send --repo otl-labs/ontheloop --cursor "$D/cursor.json" --dry-run
+    expected: a PERSONA_TELEMETRY_SEND line with listing=complete, unreadable=0 and invalid=0; every no_artifact line names a run whose run job's Upload verdict results step log says No files were found (spot-check one with gh api repos/otl-labs/ontheloop/actions/jobs/<job id>/logs); any expired_unseen line names a run created more than 23 h before the sweep; every sent run younger than 23 h had its artifact listed (evidence that GitHub keeps an artifact listed inside its retention)
+    fix_if: a no_artifact line names a run whose upload log shows files were uploaded, or a run younger than 23 h reads expired_unseen; fix the age test; if gh holds no token the step is BLOCKED and recorded in the PR body, and VP 6 is the first live proof
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live probe of runs and artifacts that expire within a day
+  - step: 6
+    phase: post-deploy
+    action: Real-run proof - the first post-merge persona-telemetry-send run (scheduled or dispatched) that sweeps a persona-verdict run whose upload created no artifact.
+    command: "gh api 'repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&per_page=5' --jq '.workflow_runs[] | [.id,.head_sha,.conclusion] | @tsv' then, for the first run on the merge sha or later, J=$(gh api repos/otl-labs/ontheloop/actions/runs/<run id>/jobs --jq '.jobs[0].id') && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs | grep -E 'no_artifact run=|expired_unseen run=|PERSONA_TELEMETRY_SEND '"
+    expected: conclusion success; the summary shows no_artifact >= 1 and expired_unseen=0; each no_artifact run id's Upload verdict results log says No files were found
+    fix_if: no run yet carries a no_artifact line, wait for the next persona-verdict run that fails or is cancelled before recording (about two a day observed) and re-read; expired_unseen on a young run is a defect, fix forward on a new branch
+    hermetic: false
+  - step: 7
+    phase: post-deploy
+    action: rec-5785 reads back closed after the merge's Resolves trailer and its acceptance node passes on main.
+    command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_upload_success_without_an_artifact_is_not_expired_unseen -q && bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids; rows,_=fetch_recs_by_ids(make_reader('agent_platform'),['rec-5785']); print(sorted((r['id'],r['status']) for r in rows))"
+    expected: the node passes and the print shows rec-5785 with status closed
+    fix_if: still open; close it through ops_data_portal with the merge sha after its node passes on main
+    hermetic: false
+  - step: 8
+    phase: pre-deploy
+    action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: run on the committed clean tree as a background task with a timeout of at least 30 minutes (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+    fix_if: fix the named check's finding in the changed files only; never loosen a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+  - source: scripts/personas/telemetry_send.py
+    behavior: a successful upload with no artifact on a run younger than RETENTION - MARGIN counts no_artifact, prints its run id and does not red
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_upload_success_without_an_artifact_is_not_expired_unseen
+    red_green_expectation: red before (counted expired_unseen, exit 1), green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: a run past the window, or with a listed expired artifact, still counts expired_unseen, prints its run id and reds
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_no_artifact_age_boundary
+    red_green_expectation: red before (no no_artifact counter or run-id line), green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: the sweep's RETENTION equals the producer upload steps' retention-days and MARGIN covers the sweep budget
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_retention_matches_the_upload_steps
+    red_green_expectation: red before (RETENTION absent), green after
+  - source: tests/personas/test_telemetry_send.py
+    behavior: the re-aged expired_unseen cases keep reding
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send.py::test_cursor_skips_handled_and_reds_on_expired_unseen
+    waiver_reason: a test file guarding the source rows above; its re-aged cases are green before and after by design
+constraints:
+  - persona-verdict.yml, _persona_verdict_keyed.py, validate_persona_verdict_chain.py and persona-telemetry-send.yml are never edited; retention stays 1 day.
+  - The sweep stays keyless and prints only fixed tokens, counts and run ids (Decision 290 cl.2); no URL, host, body or exception message.
+  - No extra GitHub API call per run; the age test uses the run listing's created_at.
+  - telemetry_send.py stays under 500 SLOC (421 at planning) and test_telemetry_send.py under 500 (451 at planning); re-measure at build; a crossing decomposes, never raises.
+  - Never skip, disable or loosen a test or check to get green (Decision 235); re-aged cases keep their red assertions.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout r1 FLAGS_FOUND; CITE dec:226,290. Decisions triaged: 240 of 240. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
+  - "Scout dispositions: r1 NOTE 235 -> the narrowed red condition is a planned-change disposition (test_obligations[1], acceptance_criteria[1]), not loosening: real loss past the window and a listed expired artifact still red, re-aged 402/504 keep their red assertions; the two residuals below are accepted. r1 SPIRIT NOTE 250 -> a no_artifact run has no persona-run record to arrive (Decision 231), so it is outside any arrival denominator; a persona-verdict run that fails before recording is already red on its own check run, and its run id is now printed by the sweep; no extra alarm (no rec filed). VP 5 records evidence for the expiry-timing assumption."
+  - "Root cause (observed 2026-11-30): sweep 46287124241 red with expired_unseen=2 = persona-verdict runs 46266229764 and 46239318623; run job failure, upload log 'No files were found ... No artifacts will be uploaded'. Never-created, not expired. Next two sweeps green (cursor recorded them). PLAN-persona-telemetry-send context named this residual and inferred it rare; it is not (cancel-in-progress plus if: always())."
+  - "Probe 2026-11-30: GitHub drops an expired artifact from the run's listing (run 46262365817, upload 2026-11-29 12:27Z, nothing listed 12:55Z next day), so rec-5785's suggested 'expired flag only' would turn a real loss silent; the age window is the discriminator. Inferred (not verified): GitHub never drops an artifact before created + retention."
+  - "Blind Fable consult: /mnt/project-files/persona-telemetry-expired-unseen/advisor-brief/ADVICE.md - adopted option A (age test on created_at, 1 h margin >= the 600 s sweep budget, run-id lines, re-age tests 402 and 504, retention pin). Rejected B (producer marker: no extra discrimination, guarded-workflow cost) and C (log parsing fails open on PR-controlled logs)."
+  - "Residuals: a re-run more than 23 h after creation that fails before recording still reds (safe direction); a manually deleted young artifact reads no_artifact; a run unseen past LISTING_HOURS is never counted (unchanged)."
+  - "rec-5755 (open, Low) says the upload steps lack if: always(); main already has it, so its premise is stale; untouched here."
+  - "Owner: this planning thread (Fix persona telemetry red rec-5785)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ea09b047265cd25f9d53ff861b5019c3a7ddec5a5d2a94e1d7a3d21d4c4f752e"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    findings:
+      - {id: F1, severity: nit, origin: mechanical, anchor: "verification_plan[5]", subject: "Build: VP 6 as one literal pipeline: RID = first persona-telemetry-send run on the merge sha or later, then grep its job log; no placeholder", disposition: build-note}
+      - {id: F2, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "Build: dry run prints no sent lines; read valid= instead, and compare 2-3 listed artifacts' expires_at with run created_at + 24 h (PR body)", disposition: build-note}
+      - {id: F3, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "Build: name listing lag (artifact not yet listed when a completed run is swept) as an accepted inferred residual in the PR body", disposition: build-note}
+      - {id: F4, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "Build: the retention pin also asserts matched upload step names equal {UPLOAD_NAME, UPLOAD_NAME_FALLBACK}, so it is never vacuous", disposition: build-note}
+      - {id: F5, severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "Build: bound VP 6 at 3 days; if no sweep shows no_artifact by then, record VP 5's live no_artifact lines as proof and VP 6 UNPROVEN", disposition: build-note}
+      - {id: F6, severity: nit, origin: mechanical, anchor: "phase", subject: "Build: none; ci_rca repair closing no T4.32 criterion (closes-no-criterion precedent)", disposition: build-note}
+      - {id: F7, severity: nit, origin: mechanical, anchor: "scope", subject: "Build: plan_obligations' unbuilt PLAN-persona-telemetry-send is a false positive (built in #2569); no rebase owed", disposition: build-note}
+      - {id: F8, severity: nit, origin: judgement, anchor: "constraints[3]", subject: "Build: re-measure test SLOC (451 of 500, about +30-35 expected); share fixture setup in-file first; a split needs a plan amendment", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - "Re-run bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-persona-telemetry-no-artifact.yaml before starting"
+execution_steps:
+  - "Pre: re-measure SLOC of both scope files against main. Post: numbers in the PR body."
+  - "scripts/personas/telemetry_send.py per scope: constants, counter, artifacts()/lost() split, run-id lines."
+  - "tests/personas/test_telemetry_send.py per scope: three new nodes, re-age 402 and 504, summary assertion."
+  - "Execute the Verification Plan; VP 5 under the session's gh token (BLOCKED and recorded if none); on an unrecoverable failure stop and RCA (Decision 55)."
+  - "Merge with 'Resolves: rec-5785' in the squash body; then VP 6 and 7."
+  - "Report: what was implemented, verification results"
+rollback: >-
+  Revert the build PR: the sweep goes back to counting these runs expired_unseen (red, loud, never silent). No state,
+  infrastructure or workflow to undo; the cursor format is unchanged.
