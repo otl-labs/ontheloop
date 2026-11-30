@@ -2,6 +2,78 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 293: Vendor SDKs are imported only by adapters -- one import-linter contract per vendor family whose exceptions never grow, and every third-party import name classified before use (Decided)
+
+```yaml
+number: 293
+status: Decided
+decided_date: "2026-11-30"
+kind:
+  value: direction
+  justification: >-
+    The neutral_imports and family_adapters delegates add human gates: a third-party name becomes importable outside
+    an adapter, or an adapter gains a family, only with the operator's approval. Clauses 1-4 are the means that hold
+    Decision 184 cl.2 and Decision 292 cl.4.
+significance:
+  value: numbered_decision
+  justification: >-
+    It binds how every future adapter's SDK enters the code and closes, for imports, the residual Decision 212 records
+    (cl.6 completeness unenforced). A dated note on Decision 212 (considered) cannot delegate (Decision 276 cl.7), and
+    the contract holds only the delegated lists, never the rule.
+delegates:
+  - key: docs/contracts/import-boundary.yaml#neutral_imports
+    change_rule: operator_approval
+    bounds: {text: "A name is neutral only if it implements no port's adapter; a name joins the list only with the operator's approval."}
+  - key: docs/contracts/import-boundary.yaml#vendor_families
+    change_rule: contract_amendment
+    bounds: {text: "A family or a name may be added; a family or name leaves the list only by a new Decision."}
+  - key: docs/contracts/import-boundary.yaml#family_adapters
+    change_rule: operator_approval
+    bounds: {text: "An adapter joins a family only if it is an implemented ports.yaml adapter that family's package implements."}
+```
+
+**Status:** Decided
+**Date:** 2026-11-30
+**Warehouse ID:** dec-293 (per Decision 84 backfill)
+
+**Problem:** Core code reaches vendor services directly. 44 modules import the AWS SDK and 41 of them sit outside a
+registered adapter, a count that rose during the release-boundary audit (#2407, Q10 (i)). Decision 184 cl.2 and
+Decision 292 cl.4 need every such SDK behind an adapter so the core installs without it, yet nothing stops a new
+import, and import-linter skips any directory without `__init__.py`.
+
+**Intent:** Stop vendor SDK coupling growing now, and make every SDK added later start behind an adapter, without
+moving existing callers (rec-5571; operator rulings 2026-11-30).
+
+**Decision:**
+1. **Family contracts.** A vendor family is a package that implements a port's adapter: a cloud SDK, a database engine
+   or driver, a model gateway. Each family in docs/contracts/import-boundary.yaml lists its import names
+   (`vendor_families`) and the docs/contracts/ports.yaml adapters it implements (`family_adapters`), and has one
+   import-linter forbidden contract, `vendor-sdk-freeze-<family>`, over the root packages, forbidding exactly its names
+   when imported directly; reaching one through an adapter is allowed.
+2. **Frozen exceptions.** A contract's exceptions are per edge (importer and package) and never gain one, except an
+   importer git detects as moved (renamed, or copied as under Decision 292 cl.5) from one whose exception the same
+   change removes. An importer at the location of an implemented adapter its family lists, both read at the base,
+   is exempt. A family added later starts with none, and no family contract or root package is removed.
+3. **Default deny.** Every third-party top-level name the root packages import is in `neutral_imports` or in a
+   family; an unclassified name fails. Every directory under a root package that holds Python has `__init__.py`, so
+   the contracts see every module.
+4. **Enforcement.** import-linter (Decision 80) runs the contracts; one registered check (Decision 169) runs clauses 2
+   and 3 and holds each contract to its family, in both tiers.
+
+**Options considered:** ruff banned-api with per-file ignores (rejected: no alert on a dead ignore, and an inline noqa
+widens it); one combined contract, or exempting any adapter (rejected: an adapter of one port could couple to another's
+SDK, Decision 212 cl.3); classifying requirements.in (rejected: it misses transitive imports, and distribution and
+import names differ); a frozen count in a test (rejected: the same change can raise it); a dated note on Decision 212
+(rejected: it cannot delegate, Decision 276 cl.7).
+
+**Coverage (Decision 181 cl.2):** cl.1-4 -- validate_vendor_sdk_boundary with validate_import_contracts. Residuals: a
+vendor reached through a subprocess CLI (gh, aws, docker) or raw HTTP is unseen (rec-5816); adapter locations that miss
+their SDK's importers, or that adapters of several families share, so the file exempts each of them (rec-5817).
+
+**Related:** Decisions 80, 169, 181, 184, 212, 276, 292; rec-5571, rec-5274.
+
+---
+
 ## Decision 292: A release is one ontheloop Python distribution built from packages/ontheloop-py/ -- one import package and the otl command, aws and github extras, and shipping code moved in one package at a time behind the path resolver (Decided)
 
 ```yaml
