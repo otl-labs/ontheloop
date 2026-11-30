@@ -79,7 +79,9 @@ scope:
       Isolation: root packages are located and the grimp graph is built in a child process run from root
       (sys.executable -I, cwd root, root first on sys.path with site-packages kept), never with the in-process find_spec or grimp, so a tmp tree in a
       test resolves its own packages and not the repository's already-imported scripts.
-      Leg 1, packages: every directory under a root package's directory that holds a .py file, and every directory
+      Leg 1, packages: walking the files git lists as tracked or untracked-not-ignored (git ls-files -co
+      --exclude-standard), so an ignored build directory never fails it, every directory under a root package's
+      directory that holds a .py file, and every directory
       between it and the root, holds __init__.py (__pycache__ skipped); one failed entry per directory, saying
       import-linter skips it.
       Leg 2, families: each vendor_families key has a contract vendor-sdk-freeze-<family> whose forbidden_modules equal
@@ -103,9 +105,9 @@ scope:
       at base; .importlinter unparsable or without root_packages. .importlinter is read through configparser's
       ordinary section mapping ([DEFAULT] keys and BasicInterpolation included, as import-linter's dict(config[section])
       sees it), and ignore_imports lines are parsed as import-linter's ImportExpressionField does (partition on ->,
-      strip both sides), so the check and lint-imports see the same config. An adapter location that is a directory or module matches by whole segments only (the module
-      equal to the prefix, or starting with prefix plus a dot), so src.persona_backends_x is not under
-      src/persona_backends/.
+      strip both sides), so the check and lint-imports see the same config. An adapter location that names a .py file other than __init__.py exempts only its own module
+      (equality); a directory or __init__.py location exempts its package by whole segments only (the module equal to
+      the prefix, or starting with prefix plus a dot), so src.persona_backends_x is not under src/persona_backends/.
       Leg 4, ratchet: base = _common.status_diff_base(root) (None skips with a reason; RuntimeError fails loudly, the
       decision_reads_through_fixture precedent). First authoring: when docs/contracts/import-boundary.yaml is absent at
       base, leg 4 calls registry.skipped with "first authoring: no boundary at base", because HEAD's lists and the
@@ -123,8 +125,10 @@ scope:
       family name present at base and absent at HEAD fails (the new Decision delegates removal to a new Decision);
       family_adapters changes are not ratcheted (the key is gated under operator_approval), but an adapter that
       family_adapters lists at base whose ports.yaml location differs at HEAD fails, unless git diff -M -C reports the
-      new path as the base location moved (R or C) or the same diff changes family_adapters (so widening a location to
-      a directory rides the gate); a root package present at base and absent at HEAD fails.
+      new path as the base location moved (R or C) and the kind is kept (a non-__init__ .py file stays one; a file that
+      becomes a package, such as ducklake_runtime.py to ducklake_runtime/__init__.py, is a widening even when git
+      reports R), or the same diff changes the family_adapters entry of a family that lists that adapter (so widening a
+      location rides the gate); a root package present at base and absent at HEAD fails.
       Removals of edges always pass. Every failure names the edge or name and the fix. Module names map a .py path by
       replacing / with ., dropping .py and a trailing .__init__.
     new_imports: [scripts.checks._common, scripts.checks.registry]
@@ -165,6 +169,8 @@ scope:
       test_wildcard_exception_fails; test_contract_option_outside_allowlist_fails (as_packages = False on the aws
       contract; a top-level exclude_type_checking_imports = True; a top-level contract_types that replaces forbidden
       with a no-op subclass, where lint-imports reports KEPT and the check fails); test_copy_fan_out_fails (one source copied to two destinations, alias at the old path: fails);
+      test_file_adapter_turned_package_fails (a listed .py-file location renamed to a package __init__.py, then a new
+      submodule adds boto3: fails);
       test_shadowing_config_fails (a
       setup.cfg holding [importlinter]); test_adapter_prefix_is_segment_bounded (src.persona_backends_x is not exempt);
       test_malformed_boundary_fails (a family that is a string, and an .importlinter without root_packages); and
@@ -203,18 +209,19 @@ verification_plan:
     graduation_check_id: vendor-sdk-new-import-outside-adapter-fails
   - step: 3
     phase: pre-deploy
-    action: The ratchet refuses a swap, a same-change adapter registration, another family's adapter and a copy fan-out, admits a rename, and the gate refuses an unclassified import.
+    action: The ratchet refuses a swap, a same-change adapter registration, another family's adapter, a copy fan-out and a file adapter turned package, admits a rename, and the gate refuses an unclassified import.
     command: >-
       bin/venv-python -m pytest tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_swap_without_rename_fails
       tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_renamed_importer_passes
       tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_adapter_registered_in_same_change_fails
       tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_unclassified_import_fails
       tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_adapter_of_another_family_fails
-      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_copy_fan_out_fails -q
-    expected: exit 0 with 6 passed
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_copy_fan_out_fails
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_file_adapter_turned_package_fails -q
+    expected: exit 0 with 7 passed
     fix_if: a node fails; the ratchet counts instead of matching edges, reads ports.yaml at HEAD, exempts any adapter regardless of family, or the gate misses a name
     hermetic: true
-    expected_literals: ["6 passed"]
+    expected_literals: ["7 passed"]
     graduation: graduate
     graduation_check_id: vendor-sdk-exceptions-never-grow
   - step: 4
@@ -235,7 +242,7 @@ verification_plan:
     graduation_waiver_reason: Whole-file re-runs and live lint-imports and index runs; steps 2-3 graduate the discriminating nodes and the fast tier runs the rest.
   - step: 5
     phase: pre-deploy
-    action: The newly regular packages still behave as before.
+    action: The newly regular packages still behave as before. push_scope.py runs with python3 -I by path on purpose, mirroring ci.yml's own invocation.
     command: >-
       bin/venv-python -m scripts.ci.iam_simulate --help >/dev/null && bin/venv-python -m scripts.ops.drain_glue_orphan
       --help >/dev/null && python3 -I scripts/ci/push_scope.py --help >/dev/null &&
@@ -327,6 +334,11 @@ test_obligations:
     behavior: one removed exception admits at most one moved edge, so copying a legacy importer to two paths fails
     verification_step: 3
     test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_copy_fan_out_fails
+    red_green_expectation: red before (file absent), green after
+  - source: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    behavior: a listed .py-file adapter location exempts only its module, and turning it into a package is a widening
+    verification_step: 3
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_file_adapter_turned_package_fails
     red_green_expectation: red before (file absent), green after
   - source: .importlinter
     behavior: a freeze contract or the [importlinter] section carrying a key outside its allowlist fails, so as_packages or contract_types cannot silently disable a contract
@@ -435,6 +447,17 @@ gate_rounds:
       - {id: "10:context[coverage].dynamic_imports", severity: nit, origin: judgement, anchor: "docs/plans/approved/vendor-sdk-import-freeze.yaml#DECISIONS-1", subject: "rec-5816 context widened to name dynamic imports (read back); no wording change", disposition: fixed}
       - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg2.parse_parity", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "configparser ordinary mapping and ImportExpressionField parsing stated", disposition: fixed}
       - {id: "5c:scope[validate_vendor_sdk_boundary.py].malformed.absent_at_head", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "boundary file absent at HEAD but present at base fails loudly", disposition: fixed}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg4.file_location_descendants", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "a .py-file location exempts only its module; file to package is a widening even as R; node test_file_adapter_turned_package_fails in VP 3 (7 passed) with an obligation", disposition: fixed}
+      - {id: "10:scope[validate_vendor_sdk_boundary.py].leg4.location_change_gate_coarse", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "only a change to the family_adapters entry of a family listing that adapter admits the location change", disposition: fixed}
+      - {id: "8:scope[validate_vendor_sdk_boundary.py].leg1.filesystem_walk", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "leg 1 walks git ls-files -co --exclude-standard", disposition: fixed}
+      - {id: "10:execution_steps[0].neutral_drift_at_rebase", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "new third-party import on main: stop and report for a new approval run, never classify in place", disposition: build-note}
+      - {id: "12c:verification_plan[5].command", severity: nit, origin: mechanical, anchor: "verification_plan[5]", subject: "action says python3 -I mirrors ci.yml on purpose", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -448,7 +471,7 @@ execution_steps:
   - "Edit .importlinter: include_external_packages = True; the four vendor-sdk-freeze contracts with empty lists; run lint-imports; enter every reported edge, one per line, in the two comment-headed blocks; rerun until every contract is kept, 0 broken."
   - "Create scripts/checks/deps/validate_vendor_sdk_boundary.py, register its Entry, add the contract-population.yaml row, and any companion registration plan_obligations names."
   - "Create tests/checks/deps/test_validate_vendor_sdk_boundary.py with the nodes in its scope row."
-  - "Build notes (critique r1 nits): if config/ci_rca_taxonomy.yaml is over its 500-line cap at rebase, stop and report (no raise). If the check passes 500 SLOC, decompose it into a facade package (Decision 128), never raise its budget. If the test file passes 500 SLOC, split it on the mirror rule (a shared fixtures module under tests/fixtures plus contract-node and check-node files), never raise. grimp arrives through import-linter's pin (requirements.txt, via import-linter); no new requirement is added. ops_verbs.function_url imports requests for its transport; requests stays neutral because the operator approves the list (BOUNDARY-1)."
+  - "Build notes (critique r1 nits): if config/ci_rca_taxonomy.yaml is over its 500-line cap at rebase, stop and report (no raise). If the check passes 500 SLOC, decompose it into a facade package (Decision 128), never raise its budget. If main gained a third-party top-level import since this plan, so leg 3 or test_repository_is_clean is red on an unclassified name, stop and report for a new approval run; never classify it in place (neutral_imports is approved text). If the test file passes 500 SLOC, split it on the mirror rule (a shared fixtures module under tests/fixtures plus contract-node and check-node files), never raise. grimp arrives through import-linter's pin (requirements.txt, via import-linter); no new requirement is added. ops_verbs.function_url imports requests for its transport; requests stays neutral because the operator approves the list (BOUNDARY-1)."
   - "Add the graduated shards config/agent/verification_registry/entries/vendor-sdk-new-import-outside-adapter-fails.yaml (VP 2) and vendor-sdk-exceptions-never-grow.yaml (VP 3)."
   - "Post the pre-merge notice on #1963: new __init__.py in scripts/ci, scripts/ops and scripts/agent_development, and the vendor-sdk-freeze contracts in .importlinter. File a rec (ops_data_portal) for the stale comment in .github/workflows/terraform-apply-sandbox.yml that says scripts/ci has no __init__.py (out of scope; behaviour unchanged)."
   - "Execute the Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
