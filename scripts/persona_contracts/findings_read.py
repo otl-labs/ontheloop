@@ -97,11 +97,28 @@ def _served_model(tables: dict[str, list[dict[str, Any]]], child: str) -> str | 
     return str(calls[-1]["model"]) if calls else None
 
 
+FINGERPRINT_LINE = re.compile(r"scout_input_fingerprint=(v[0-9]+:[0-9a-f]{64})")
+
+
+def printed_fingerprint(text: str | None) -> str | None:
+    """The last scout_input_fingerprint= value printed in a final text (the plan_fingerprint CLI's line), else None."""
+    found = FINGERPRINT_LINE.findall(text or "")
+    return found[-1] if found else None
+
+
 def read_in_session(named: Named, content: Any, day_from: str, day_to: str) -> list[FindingRow]:
+    return read_in_session_subjects(named, content, day_from, day_to)[0]
+
+
+def read_in_session_subjects(
+    named: Named, content: Any, day_from: str, day_to: str
+) -> tuple[list[FindingRow], dict[str, str]]:
+    """The in-session rows plus {agent_run_id: the scout-input fingerprint printed in that run's final text}."""
     from scripts.telemetry_verify import rows as tree_rows
 
     keys = set(_registry_keys().values())
     out: list[FindingRow] = []
+    subjects: dict[str, str] = {}
     for day in _days(day_from, day_to):
         for root in named("telemetry_root_sessions", day_from=day, day_to=day):
             tables = tree_rows.decode_rows(tree_rows.read_tree(named, str(root["session_id"])))
@@ -125,7 +142,10 @@ def read_in_session(named: Named, content: Any, day_from: str, day_to: str) -> l
                     served_model=_served_model(tables, child),
                 )
                 out += project_result(identity, text=text, source_event_id=event_id)
-    return out
+                printed = printed_fingerprint(text)
+                if printed is not None:
+                    subjects[run] = printed
+    return out, subjects
 
 
 def verdict_app_id(root: Path = ROOT) -> int:

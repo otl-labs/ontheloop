@@ -234,6 +234,23 @@ def test_escaped_entry_is_decoded_and_no_text_is_printed(
     assert capsys.readouterr().err.startswith("error: ")
 
 
+def test_in_session_subjects_carry_the_printed_scout_fingerprint() -> None:
+    fp = "v1:" + "c" * 64
+    other = "v1:" + "d" * 64
+    block = "PERSONA_RESULT: " + json.dumps(
+        {"verdict": "PROCEED", "findings": [], "subject_sha": "1" * 40, "subject_dirty": False}
+    )
+    final = json.dumps({"message": f"scout_input_fingerprint={other}\nlater\nscout_input_fingerprint={fp}\n{block}"})
+    named, content = _in_session_fixture(final=final)
+    rows, subjects = findings_read.read_in_session_subjects(named, content, "2026-11-25", "2026-11-25")
+    assert subjects == {"run-1": fp}
+    assert rows == findings_read.read_in_session(named, content, "2026-11-25", "2026-11-25")
+    named, content = _in_session_fixture()
+    assert findings_read.read_in_session_subjects(named, content, "2026-11-25", "2026-11-25")[1] == {}
+    assert findings_read.printed_fingerprint("xscout_input_fingerprint=v1:" + "e" * 63) is None
+    assert findings_read.printed_fingerprint(None) is None
+
+
 def test_in_session_rows_carry_the_served_model_of_their_model_calls() -> None:
     named, content = _in_session_fixture()
 

@@ -493,3 +493,70 @@ def test_earliest_run_reads_a_pr_back_to_its_first_head() -> None:
     assert tool.earliest_run(get, "o/r", 7, index) == pytest.approx(tool.epoch("2026-11-20T10:00:00Z"))
     lone = FakeGet([_commit(a1, "2026-11-20T09:00:00Z")], tip=a1)
     assert tool.earliest_run(lone, "o/r", 7, {}) is None
+
+
+SCOUT_ROW = registration.parse_row(REG_TEXT, "decision_scout")
+SCOUT_COUNTING = SCOUT_ROW.model_copy(update={"status": "counting", "n": 20, "seed_key_sha256": "a" * 64})
+SCOUT_VERDICTS = ("BLOCK", "NO_FLAGS", "FLAGS_FOUND")
+
+
+def scout_finding(severity: str, kind: str = "contradiction", anchor: str = "dec:229") -> Finding:
+    return Finding("", None, severity, f"{kind}:{anchor}", kind, anchor)
+
+
+def scout_review(ref: str, verdict: str, *findings: Finding) -> Review:
+    return rev(ref, verdict, findings, valid_verdicts=SCOUT_VERDICTS, dirty=None)
+
+
+def test_decision_scout_count_breaks_only_on_a_missed_high() -> None:
+    block = scout_finding("BLOCK")
+    missed = judge_fn(scout_review("a", "BLOCK", block), scout_review("b", "NO_FLAGS"), SCOUT_COUNTING)
+    assert missed.outcome == "break" and missed.unmatched_in_session == (block,)
+    flagged = judge_fn(scout_review("a", "BLOCK", block), scout_review("b", "FLAGS_FOUND"), SCOUT_COUNTING)
+    assert flagged.outcome == "break"
+    caught = judge_fn(scout_review("a", "BLOCK", block), scout_review("b", "BLOCK", block), SCOUT_COUNTING)
+    assert caught.outcome == "agree"
+    warn, conflict = scout_finding("WARN"), scout_finding("CONFLICT", "roadmap", "T4.30")
+    for finding in (warn, conflict, scout_finding("NOTE"), scout_finding("WARN", "spirit", "Decision 229")):
+        assert (
+            judge_fn(scout_review("a", "FLAGS_FOUND", finding), scout_review("b", "NO_FLAGS"), SCOUT_COUNTING).outcome
+            == "agree"
+        )
+    only = judge_fn(scout_review("a", "NO_FLAGS"), scout_review("b", "BLOCK", block), SCOUT_COUNTING)
+    assert only.outcome == "agree" and only.unmatched_actions == (block,)
+
+    def scout_pr(number: int, ref: Review, cand: Review) -> PrFacts:
+        facts = pr(number, [head(f"s{number}", 200.0 + number, [ref], [cand], subject_key=f"k{number}")])
+        facts.changed_paths = ("docs/plans/PLAN-x.yaml",)
+        return facts
+
+    prs = [
+        scout_pr(1, scout_review("i1", "NO_FLAGS"), scout_review("litellm:gha:1/1/r", "NO_FLAGS")),
+        scout_pr(2, scout_review("i2", "BLOCK", block), scout_review("litellm:gha:2/1/r", "NO_FLAGS")),
+        scout_pr(3, scout_review("i3", "NO_FLAGS"), scout_review("litellm:gha:3/1/r", "NO_FLAGS")),
+    ]
+    got = window(prs, row=SCOUT_COUNTING)
+    assert [p.mark for p in got.prs] == ["counted", "break", "counted"] and got.streak == 1
+
+
+def test_code_reviewer_outcomes_unchanged_under_the_generic_row() -> None:
+    assert (BASE.unit, BASE.subject_key, BASE.verdicts.blocking, BASE.verdicts.clear) == (
+        "code_pr",
+        "head",
+        ["REVISE"],
+        ["PROCEED"],
+    )
+    assert BASE.match_rule == {"kind": "file_line", "same_file": True, "line_tolerance": 5} and BASE.tracked_severities == []
+    assert BASE.seed_requirement == {"key": "seed_key_sha256"} and BASE.watched_paths == []
+    assert [(s.path, s.heading) for s in BASE.reference_protocol] == [(count.IMPLEMENT, count.HEADING)]
+    high = (fnd(),)
+    got = judge_fn(rev("a", "REVISE", high), rev("b", "PROCEED", (fnd(severity="Medium"),)), COUNTING)
+    assert (got.outcome, len(got.under_graded), got.missed_tracked) == ("break", 1, ())
+    assert judge_fn(rev("a", "REVISE", high), rev("b", "REVISE", (fnd("b.py"),)), COUNTING).outcome == "divergent_high"
+    prs = [
+        pr(1, [agree_head("h1", 200.0, 1)]),
+        pr(2, [head("h2", 300.0, [rev("i", "REVISE", high)], [rev("litellm:gha:2/1/r", "PROCEED")])]),
+    ]
+    marks = window(prs)
+    assert [p.mark for p in marks.prs] == ["counted", "break"] and "missed_tracked_share" not in marks.ceilings
+    assert set(marks.ceilings) == {"unpaired_share", "no_verdict_share", "divergent_high_share"}
