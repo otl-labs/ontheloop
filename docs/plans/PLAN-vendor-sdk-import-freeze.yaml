@@ -77,7 +77,7 @@ scope:
       packages/ontheloop-py/src/ontheloop resolves once it is a root package), and a file's module name is its path
       relative to the directory holding its root package, / replaced by ., .py and a trailing .__init__ dropped.
       Isolation: root packages are located and the grimp graph is built in a child process run from root
-      (sys.executable -I, cwd root, sys.path [root]), never with the in-process find_spec or grimp, so a tmp tree in a
+      (sys.executable -I, cwd root, root first on sys.path with site-packages kept), never with the in-process find_spec or grimp, so a tmp tree in a
       test resolves its own packages and not the repository's already-imported scripts.
       Leg 1, packages: every directory under a root package's directory that holds a .py file, and every directory
       between it and the root, holds __init__.py (__pycache__ skipped); one failed entry per directory, saying
@@ -87,8 +87,11 @@ scope:
       allow_indirect_imports is true and whose ignore_imports hold no wildcard; each such section holds only the keys
       name, type, source_modules, forbidden_modules, ignore_imports, allow_indirect_imports and
       broken_contract_guidance, so any other option (as_packages, unmatched_ignore_imports_alerting, or one a later
-      import-linter adds) fails closed; the [importlinter] section has include_external_packages = True and no
-      exclude_type_checking_imports; a
+      import-linter adds) fails closed; the [importlinter] section holds only root_packages and
+      include_external_packages (= True), so any other key (contract_types, which can replace the forbidden type,
+      root_package, exclude_type_checking_imports, or a later option) fails closed naming the key; a setup.cfg with an
+      [importlinter] section, or a pyproject.toml with [tool.importlinter], fails as a shadowing config (import-linter
+      reads setup.cfg before .importlinter); a
       vendor-sdk-freeze- contract with no family fails; every family_adapters key is a family, and every adapter it
       lists names an implemented adapter in docs/contracts/ports.yaml (port.adapter), else it fails as stale.
       Leg 3, classification: build the import graph of the root packages with grimp (include_external_packages True);
@@ -155,7 +158,9 @@ scope:
       test_first_authoring_does_not_ratchet (no boundary file at base: legs 1-3 run, leg 4 is skipped, seeded edges
       pass); test_contract_type_or_alerting_changed_fails (type layers, or unmatched_ignore_imports_alerting none);
       test_wildcard_exception_fails; test_contract_option_outside_allowlist_fails (as_packages = False on the aws
-      contract, and a top-level exclude_type_checking_imports = True); test_adapter_prefix_is_segment_bounded (src.persona_backends_x is not exempt);
+      contract; a top-level exclude_type_checking_imports = True; a top-level contract_types that replaces forbidden
+      with a no-op subclass, where lint-imports reports KEPT and the check fails); test_shadowing_config_fails (a
+      setup.cfg holding [importlinter]); test_adapter_prefix_is_segment_bounded (src.persona_backends_x is not exempt);
       test_malformed_boundary_fails (a family that is a string, and an .importlinter without root_packages); and
       test_repository_is_clean (the check is in registry.all_checks() and the real tree passes legs 1-3, with
       status_diff_base monkeypatched to HEAD so leg 4 compares HEAD with itself).
@@ -257,8 +262,9 @@ verification_plan:
       bin/venv-python -m scripts.sync.ops sync && bin/venv-python -c "import json; rows=[json.loads(l) for l in
       open('logs/.decisions-index.jsonl')]; new=[r for r in rows if (r.get('title') or '').startswith('Vendor SDKs are
       imported only by adapters')]; assert len(new) == 1 and new[0]['status'] == 'Decided', new; print('OPS_DECISIONS_OK')"
-      && bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
-      fetch_recs_by_ids(make_reader(), ['rec-5571']); assert rows[0]['status'] == 'closed', rows[0]['status'];
+      && bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, missing =
+      fetch_recs_by_ids(make_reader(), ['rec-5571']); assert not missing and rows, missing; assert rows[0]['status'] ==
+      'closed', rows[0]['status'];
       print('REC_CLOSED')"
     expected: OPS_DECISIONS_OK and REC_CLOSED.
     fix_if: The entry row missing - re-run the decisions backfill through the portal. rec-5571 open - close it through update_rec with the merge sha if its acceptance holds, and report.
@@ -311,9 +317,14 @@ test_obligations:
     test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_repository_is_clean
     red_green_expectation: red before (file absent), green after
   - source: .importlinter
-    behavior: a freeze contract or the [importlinter] section carrying an option outside the allowlist fails, so as_packages = False cannot silently disable a contract
+    behavior: a freeze contract or the [importlinter] section carrying a key outside its allowlist fails, so as_packages or contract_types cannot silently disable a contract
     verification_step: 4
     test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_contract_option_outside_allowlist_fails
+    red_green_expectation: red before (file absent), green after
+  - source: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    behavior: a setup.cfg or pyproject.toml import-linter section that would shadow .importlinter fails
+    verification_step: 4
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_shadowing_config_fails
     red_green_expectation: red before (file absent), green after
   - source: config/ci_rca_taxonomy.yaml
     behavior: the new check has a ci-rca failure category
@@ -387,6 +398,16 @@ gate_rounds:
       - {id: "12c:execution_steps[4]", severity: nit, origin: mechanical, anchor: "execution_steps[4]", subject: "count literal replaced by every contract kept, 0 broken", disposition: fixed}
       - {id: "10:execution_steps[9]", severity: nit, origin: judgement, anchor: "execution_steps[9]", subject: "notice names scripts/agent_development", disposition: fixed}
       - {id: "8:out_of_scope.terraform-apply-sandbox.yml:568", severity: nit, origin: judgement, anchor: "context[shared files]", subject: "build files a rec for the stale workflow comment", disposition: build-note}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    findings:
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg2.top_level_options", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "[importlinter] key allowlist (contract_types fails); setup.cfg or pyproject shadow fails; cases and node test_shadowing_config_fails with obligations", disposition: fixed}
+      - {id: "12c-1:scope[validate_vendor_sdk_boundary.py].isolation_sys_path", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "root first on sys.path, site-packages kept", disposition: fixed}
+      - {id: "12n:scope[test_validate_vendor_sdk_boundary.py].size", severity: nit, origin: judgement, anchor: "scope[tests/checks/deps/test_validate_vendor_sdk_boundary.py]", subject: "split on the mirror rule if over 500 SLOC", disposition: build-note}
+      - {id: "12c:verification_plan[8].command", severity: nit, origin: judgement, anchor: "verification_plan[8]", subject: "assert on missing before indexing rows", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -400,7 +421,7 @@ execution_steps:
   - "Edit .importlinter: include_external_packages = True; the four vendor-sdk-freeze contracts with empty lists; run lint-imports; enter every reported edge, one per line, in the two comment-headed blocks; rerun until every contract is kept, 0 broken."
   - "Create scripts/checks/deps/validate_vendor_sdk_boundary.py, register its Entry, add the contract-population.yaml row, and any companion registration plan_obligations names."
   - "Create tests/checks/deps/test_validate_vendor_sdk_boundary.py with the nodes in its scope row."
-  - "Build notes (critique r1 nits): if config/ci_rca_taxonomy.yaml is over its 500-line cap at rebase, stop and report (no raise). If the check passes 500 SLOC, decompose it into a facade package (Decision 128), never raise its budget. grimp arrives through import-linter's pin (requirements.txt, via import-linter); no new requirement is added. ops_verbs.function_url imports requests for its transport; requests stays neutral because the operator approves the list (BOUNDARY-1)."
+  - "Build notes (critique r1 nits): if config/ci_rca_taxonomy.yaml is over its 500-line cap at rebase, stop and report (no raise). If the check passes 500 SLOC, decompose it into a facade package (Decision 128), never raise its budget. If the test file passes 500 SLOC, split it on the mirror rule (a shared fixtures module under tests/fixtures plus contract-node and check-node files), never raise. grimp arrives through import-linter's pin (requirements.txt, via import-linter); no new requirement is added. ops_verbs.function_url imports requests for its transport; requests stays neutral because the operator approves the list (BOUNDARY-1)."
   - "Add the graduated shards config/agent/verification_registry/entries/vendor-sdk-new-import-outside-adapter-fails.yaml (VP 2) and vendor-sdk-exceptions-never-grow.yaml (VP 3)."
   - "Post the pre-merge notice on #1963: new __init__.py in scripts/ci, scripts/ops and scripts/agent_development, and the vendor-sdk-freeze contracts in .importlinter. File a rec (ops_data_portal) for the stale comment in .github/workflows/terraform-apply-sandbox.yml that says scripts/ci has no __init__.py (out of scope; behaviour unchanged)."
   - "Execute the Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
