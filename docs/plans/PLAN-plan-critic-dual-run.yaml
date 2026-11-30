@@ -60,7 +60,27 @@ scope:
       PCD1-01: when the row sets post_series_heads skip, a head with an Actions verdict and no in-session row, committed
       after a head of the same PR whose clean usable in-session review is PROCEED, gets skip_reason post_series before
       the unreviewed_head and unjudged_revise reads; a row without the field reads as today (code_reviewer unchanged).
-      Edits rec-5760's merged pairing, not today's.
+      PCD6-03: a plan_pr row with subject_key plan_blob requires a clean in-session review (in_session_side
+      require_clean True), so a subject_dirty plan_critic round reads no_pair; the scout_fingerprint row keeps
+      require_clean False. Edits rec-5760's merged pairing, not today's.
+  - file: scripts/personas/dual_run/__main__.py
+    action: Modify
+    purpose: >-
+      Build plan-defect report 2026-11-30 (scope amendment): run() builds in_session = {} for a plan_pr unit and fills
+      only the fingerprint-keyed rounds, so no plan_critic head would ever get its in-session rows (all no_pair, and
+      post_series_heads would never see a PROCEED head). For a plan_pr row with subject_key plan_blob, in_session is
+      plan_pairing.reviews(in_rows, key, "in_session", lambda r: r.subject_sha, valid), keyed by each row's subject_sha
+      (the pushed head the critic's PERSONA_RESULT names), never reviews_by_head, whose findings drop the anchor that
+      plan_row matching, under_graded and divergent_high read (PCD6-01); the scout row (subject_key scout_fingerprint)
+      keeps its rounds path unchanged.
+  - file: scripts/personas/dual_run/plan_pairing.py
+    action: Modify
+    purpose: >-
+      PCD6-02: enrich() skips a head whose plan has no fingerprint-carrying gate row before the plan_blob branch, and
+      only decision-scout rows carry scout_input_fingerprint (plan_gate_rounds), so a plan_critic head never gets a
+      subject_key. For a row with subject_key plan_blob, enrich sets head.subject_key = plan_blob(text) whenever the
+      plan text reads, with no fingerprint gate-row requirement, and leaves head.in_session as run() set it; the
+      scout_fingerprint path (fingerprint key, stale_scout, rounds) is unchanged.
   - file: scripts/personas/dual_run/registration.py
     action: Modify
     purpose: >-
@@ -202,7 +222,11 @@ scope:
       Fixture tests of the registered plan_critic row through the tool's own registration, judge, pairing and count:
       the break rule, under_graded on the same plan row, nits, Actions-only and divergent findings never breaking,
       plan_row matching, an update-branch merge head reading update_branch before plan_blob inheritance (PCD3-07), a post-PROCEED head reading post_series (PCD1-01) while the code_reviewer row, without the field, still reads it
-      unreviewed_head (PCD4-03),
+      unreviewed_head (PCD4-03), run() giving plan_blob heads their in-session rows by subject_sha so a
+      clean in-session blocking finding the Actions lane graded nit reads under_graded on the same plan row (build
+      plan-defect report, PCD6-01), enrich() keying a plan_critic head by plan_blob with no fingerprint gate row so an
+      unchanged-blob head inherits its pair through run() (PCD6-02), a subject_dirty plan_critic round reading no_pair
+      (PCD6-03),
       nothing counting while calibrating, the n_rule floor, and plan.md: the subsection the row names exists, hashes
       and holds the no-write clause, Step 9 holds the no-history-rewrite loop rule, coordinator.yaml dependency_wakeups holds the open plan PR
       carve-out (PCD3-01), Step 8 opens the PR as a draft and Step 11 marks it ready and holds neither
@@ -216,6 +240,7 @@ acceptance_criteria:
   - An in-session REVISE paired with an Actions PROCEED on the same plan head breaks; an in-session blocking finding the Actions lane graded nit on the same plan row is listed under_graded.
   - Nits, Actions-only findings and both-REVISE heads on different plan rows never break.
   - A later head whose plan blob equals a judged head's inherits that pair, so the PR is not uncounted unreviewed_head.
+  - Through run(), a plan_critic head takes its plan_blob key with no fingerprint gate row and pairs with its clean in-session review by subject_sha; a subject_dirty in-session round reads no_pair.
   - A head after the series' in-session PROCEED with an Actions verdict and no in-session row reads post_series, never unreviewed_head, so the PR still counts.
   - A draft plan PR head routes decision_scout then plan_critic, as a ready one does.
   - plan-critic-add-units sits under entries/deprecated/ byte-identical, and plan-critic-add-kept-units runs its other 22 nodes plus the draft-route successor.
@@ -237,11 +262,14 @@ verification_plan:
       tests/personas/test_dual_run_plan_critic.py::test_nothing_counts_while_the_plan_critic_row_is_calibrating
       tests/personas/test_dual_run_plan_critic.py::test_the_plan_critic_row_keeps_the_n_floor_and_a_seed_waiver
       tests/personas/test_dual_run_plan_critic.py::test_the_trial_subsection_the_row_names_exists_and_hashes
-      tests/personas/test_dual_run_plan_critic.py::test_a_row_without_post_series_heads_keeps_unreviewed_head -q
-    expected: Ten passed, none skipped.
+      tests/personas/test_dual_run_plan_critic.py::test_a_row_without_post_series_heads_keeps_unreviewed_head
+      tests/personas/test_dual_run_plan_critic.py::test_plan_blob_heads_read_their_in_session_rows_by_head
+      tests/personas/test_dual_run_plan_critic.py::test_a_plan_critic_head_takes_its_plan_blob_key_without_a_fingerprint_row
+      tests/personas/test_dual_run_plan_critic.py::test_a_dirty_plan_critic_round_reads_no_pair -q
+    expected: Thirteen passed, none skipped.
     fix_if: A node fails, is skipped or is missing.
     hermetic: true
-    expected_literals: [10 passed]
+    expected_literals: [13 passed]
     graduation: graduate
     graduation_check_id: plan-critic-dual-run-units
   - step: 2
@@ -395,6 +423,21 @@ test_obligations:
     verification_step: 1
     test_selector: tests/personas/test_dual_run_plan_critic.py::test_a_head_after_the_series_proceed_reads_post_series
     red_green_expectation: red before (the head reads unreviewed_head and uncounts the PR), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: a plan_pr row with subject_key plan_blob reads its in-session rows by head with anchors kept, so a nit-graded blocking finding reads under_graded on its plan row through run()
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_plan_critic.py::test_plan_blob_heads_read_their_in_session_rows_by_head
+    red_green_expectation: red before (every plan_critic head reads no_pair), green after
+  - source: scripts/personas/dual_run/plan_pairing.py
+    behavior: enrich keys a plan_critic head by plan_blob with no fingerprint gate row, so an unchanged-blob head inherits its pair
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_plan_critic.py::test_a_plan_critic_head_takes_its_plan_blob_key_without_a_fingerprint_row
+    red_green_expectation: red before (subject_key stays None and the head is uncounted unreviewed_head), green after
+  - source: scripts/personas/dual_run/pairing.py
+    behavior: a subject_dirty in-session plan_critic round reads no_pair; the scout row keeps require_clean False
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_plan_critic.py::test_a_dirty_plan_critic_round_reads_no_pair
+    red_green_expectation: red before (the dirty round pairs), green after
   - source: scripts/personas/dual_run/registration.py
     behavior: the Row model accepts post_series_heads and keeps the code_reviewer row valid
     verification_step: 1
@@ -445,7 +488,7 @@ test_obligations:
 constraints:
   - No workflow, job, permission, secret, IAM, image, model or spend change; the plan_critic class stays strictly above decision_scout (untouched).
   - gates.plan_critic.verdict_source stays in_session; the Actions check stays advisory (CD.12, Decision 229 cl.4, Decision 264 cl.4).
-  - The only dual_run tool code edit here is the post_series_heads skip in pairing.py and registration.py (PCD1-01); the generic plan-PR mode is rec-5760's. A missing field or rule is a plan defect routed to this planner.
+  - The only dual_run tool code edits here are the post_series_heads skip in pairing.py and registration.py (PCD1-01), __main__.py's plan_blob in-session keying by subject_sha, plan_pairing.py's plan_blob key without a fingerprint gate row, and pairing.py's require_clean for plan_blob rows (build plan-defect report, PCD6-01..03); the generic plan-PR mode is rec-5760's. A missing field or rule is a plan defect routed to this planner.
   - The registration is read from origin/main by the tool, never the working tree.
   - The Decision 229 words are the sidecar's, exactly; no other gated text changes (docs/contracts/coordinator.yaml lifecycle keeps its flip-time "ready plan PR" wording for the T4.29 c5 flip plan).
   - No model id in docs/ROADMAP-PLATFORM.yaml (Decision 173).
@@ -478,7 +521,11 @@ context:
   - "T4.29 c2 read-back (2026-11-30): rec-4028 is superseded (2026-11-18) by rec-5395, rec-5396 and rec-5388, all closed; rec-5396 carries its acceptance. Live rows (advisor-brief-2/ADVICE.md): root gha:46423448431/1/run/2, a plan-critique Actions run on 2026-11-30 (producer litellm) has model_call rows with provider, model, persona_backend and billing_shape. rec-5805 repeats the read on a calibration pair's Actions run."
   - "Decision-scout r5 (amendment, main at 5a09b2ec): FLAGS_FOUND fp v1:36cf717b...; CITE dec:229, dec:221, dec:244, dec:245, dec:246, dec:279. Decisions triaged: 241 of 241. Roadmap items intersected: 9; CONFLICT: 2; RELATED: 6. Serves: NS.6 5/5. NOTE 229 cl.2: this amendment changes build preconditions and is not a build defect report, so the operator approves its merge; stale rec-5805 sequencing (phase, roadmap row, follow-on line) and a T4.29 c2 supersession note folded."
   - "rec-5766 gate reading (PCD5-01): rec-5766 gates rec-5805's counting PR (the one that sets n and status counting); rec-5805's calibration reads may run before it lands, and rec-5805's dependency field means the N lock, not the calibration."
+  - "Build note (PCD7-02): with plan_critic heads now carrying in-session rows, a pushed head whose scout row matches but which no critique judges reads no_pair and leaves the PR uncounted unreviewed_head; plan.md's trial subsection says to push at most one head per round once the scout row matches, and rec-5805's calibration report gives the unreviewed_head cause per head."
+  - "Build note (PCD7-03): post_series counts toward neither share's numerator; count._inputs excludes only carried, stale_scout and multi_plan, so a post_series head still enters the unpaired_share and no_verdict_share denominators. count.py is out of scope here; adding post_series to the neutral set routes to rec-5805 or rec-5766."
   - "Build note (PCD5-07): test_plan_critic_count_breaks_only_on_a_missed_blocking_finding gives its fixture row status counting with one counting segment and no pair or main reset after counting_starts, so it never pins count.py's any-segment break (rec-5766 M1), which can now land after this build."
+  - "Scope amendment 2026-11-30 (build plan-defect report, verified on main 2e18acba): scripts/personas/dual_run/__main__.py run() gives a plan_pr row with subject_key plan_blob its in-session rows by subject_sha through plan_pairing.reviews (anchors kept); plan_pairing.enrich keys a plan_critic head by plan_blob without a fingerprint gate row (enrich skips a head with no fingerprint-carrying gate row before the plan_blob branch, and the plan-critique row never carries one); pairing.py requires a clean review for plan_blob rows (critique r6, PCD6-01..03); three new VP step 1 nodes. Raised by the build's defect report and fixing a scope companion, so it merges under Decision 229 cl.2's 2026-10-31 Update. PCD6-03 (require_clean for plan_blob rows) is a tightening companion the re-critique found: it restores the plan's own PCD1-02 guarantee that a mid-run write leaves the round unpaired, loosens no assertion and touches no gated text, so it merges under the same direction (scout r7 NOTE 229)."
+  - "Decision-scout r7 (amendment 2): FLAGS_FOUND fp v1:c5a53b75...; CITE dec:229, dec:221, dec:244, dec:245, dec:246, dec:279. Decisions triaged: 241 of 241. Roadmap items intersected: 9; CONFLICT: 2; RELATED: 6. Serves: NS.6 5/5. NOTE 229 cl.2: implement-scope-boundary.yaml deviation_trigger routes a build defect_class scope_companion to this planner, who lands a re-critiqued amendment under the human's standing direction; no gated text and no loosened assertion, so it merges on green after a PROCEED. PCD6-03 is recorded as a tightening companion in the scope amendment line. Constraint 3 names the __main__.py, plan_pairing.py and pairing.py edits. RELATED dec:128: __main__.py is 386 SLOC on main and unregistered, so the edit stays under 500."
   - "Owning planner: thread 'Plan plan critic dual-run' (this session); plan defects route here."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1190408b0771d39fdfeefff1e85f324583f1159bcf8e734277f19b7d1db8fd8f"}
@@ -563,6 +610,30 @@ gate_rounds:
       - {id: PCD5-05, severity: nit, origin: judgement, anchor: "context T4.29 c2 read-back line", subject: "cite the live read-back root", disposition: applied-wording}
       - {id: PCD5-06, severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "the regression sweep omits rec-5760's test_dual_run_plan.py", disposition: applied-wording}
       - {id: PCD5-07, severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "the count-break fixture must not pin the any-segment break", disposition: build-note}
+  - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a7c064d15964516125a58d134d1998f4f040c26839899698566442d9e8e2090a"}
+  - gate: plan-critique
+    round: 6
+    verdict: REVISE
+    blocking: 3
+    nits: 2
+    category_consistency: []
+    findings:
+      - {id: PCD6-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "reviews_by_head drops the anchor plan_row matching reads", disposition: fixed}
+      - {id: PCD6-02, severity: blocking, origin: judgement, anchor: "scope (missing scripts/personas/dual_run/plan_pairing.py row); acceptance_criteria[4]", subject: "enrich never keys a plan_critic head without a fingerprint gate row", disposition: fixed}
+      - {id: PCD6-03, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/dual_run/pairing.py].purpose", subject: "a dirty plan_critic round still pairs", disposition: fixed}
+      - {id: PCD6-04, severity: nit, origin: mechanical, anchor: "context Scope amendment 2026-11-30 line", subject: "name enrich's real early return", disposition: applied-wording}
+      - {id: PCD6-05, severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "recount step 1 after new nodes", disposition: applied-wording}
+  - {gate: decision-scout, round: 7, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c5a53b75ade960ac6404e6abdf729ab226827f6f19b9c07b5e4689f4d65d37c3"}
+  - gate: plan-critique
+    round: 7
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    category_consistency: []
+    findings:
+      - {id: PCD7-01, severity: nit, origin: mechanical, anchor: "constraints[2]", subject: "constraint 3 runs two clauses together", disposition: applied-wording}
+      - {id: PCD7-02, severity: nit, origin: judgement, anchor: "scope[.claude/commands/plan.md].purpose", subject: "an uncritiqued pushed head uncounts the PR", disposition: build-note}
+      - {id: PCD7-03, severity: nit, origin: judgement, anchor: "scope[docs/contracts/persona-dual-run.yaml].purpose", subject: "post_series heads still enter share denominators", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - rec-5760 and rec-5782 builds merged on main (rec-5766 moved to rec-5805; it merges before the PR that sets status counting)
