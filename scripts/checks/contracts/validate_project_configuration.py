@@ -8,7 +8,7 @@ and this repository's current home and migration status. Rules enforced here:
 (a) row ids are unique; (b) kind is a key of kinds; (c) every home named in a row is a key of
 homes and allowed for the row's kind on that substrate by kind_homes, and a secret or private row
 (or kind_homes.secret/private on any substrate) never names a tracked or in-tree home
-(platform_file, clone_file); a row naming vendor_store, container_env_file or fargate_injection
+(project_file, clone_file); a row naming vendor_store, container_env_file or fargate_injection
 cites Decision 206 clause 2 in its basis; (d) applies_when is "always", {port, adapter} declared
 in docs/contracts/ports.yaml, or {cloud} in clouds, and an id segment <port> is allowed only on an
 applies_when: always row; (e) secret/private rows carry a non-null variable and null defaults;
@@ -19,7 +19,7 @@ resolves; (g) this_repository shape, status and current_home/home consistency; (
 key; (j) ambient_trigger exists and names this contract; (k) a row id fits its applies_when; (l) the
 gates.<persona>.verdict_source row ids name exactly the kind-verdict personas of
 docs/contracts/executor-personas.yaml, one row each, each kind project with a null variable and equal local and
-cloud defaults in {in_session, actions}; and an ontheloop/platform.yaml carrying a gates key while a gates row's
+cloud defaults in {in_session, actions}; and a project_file home carrying a gates key while a gates row's
 this_repository.current_home is null is a finding (no reader reads it yet), as is one that does not parse;
 (m) exactly one gates.verdict_app.app_id row, kind project with a null variable, defaults.local equal to
 defaults.cloud, each null or a positive integer (never a bool).
@@ -28,7 +28,7 @@ defaults.cloud, each null or a positive integer (never a bool).
 from __future__ import annotations
 
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 import yaml
@@ -39,7 +39,7 @@ from scripts.checks.contracts.validate_ports_contract import _dec_numbers, _reso
 
 _CONTRACT_BASENAME = "project-configuration.yaml"
 _CHECK_LABEL = "Project configuration contract"
-_TRACKED_OR_IN_TREE_HOMES = frozenset({"platform_file", "clone_file"})
+_TRACKED_OR_IN_TREE_HOMES = frozenset({"project_file", "clone_file"})
 _D206_HOMES = frozenset({"vendor_store", "container_env_file", "fargate_injection"})
 _OTL_VARIABLE = r"^OTL_[A-Z0-9_]+$"
 _EXPORT_VARIABLE = r"^[A-Z][A-Z0-9_]*$"
@@ -64,6 +64,12 @@ class ThisRepository(_Strict):
         if self.status == "accepted" and not re.match(r"^dec-\d+$", self.owning_item):
             raise ValueError("accepted status needs a dec-NNN owning_item")
         return self
+
+
+class Files(_Strict):
+    project_file: str
+    local_root: str
+    retired: list[str]
 
 
 class Defaults(_Strict):
@@ -101,6 +107,7 @@ class ProjectConfigurationBody(_Strict):
     kind_homes: dict[str, dict[str, list[str]]]
     precedence: dict[str, list[str]]
     clouds: list[str]
+    files: Files
     not_configuration: dict[str, str]
     semantics: dict[str, str]
     settings: list[Setting]
@@ -206,7 +213,8 @@ def _check_this_repository(
     body: ProjectConfigurationBody, root: Path, items: dict[str, set[str]], decs: set[int]
 ) -> list[str]:
     findings: list[str] = []
-    local_home_path = {"platform_file": "ontheloop/platform.yaml", "clone_file": ".ontheloop/config.yaml"}
+    files = body.files
+    local_home_path = {"project_file": files.project_file, "clone_file": files.local_root + "config.yaml"}
     for row in body.settings:
         tr = row.this_repository
         if tr is None:
@@ -221,9 +229,40 @@ def _check_this_repository(
                     findings.append(f"setting {row.id}: resolved secret/private row needs a null current_home")
             elif expected is not None and tr.current_home != expected:
                 findings.append(f"setting {row.id}: resolved row's current_home does not match its local home {expected!r}")
-            if expected == "ontheloop/platform.yaml" and not (root / expected).exists():
+            if expected == files.project_file and not (root / expected).exists():
                 findings.append(f"setting {row.id}: resolved row names {expected!r}, which does not exist")
     return findings
+
+
+def _path_finding(field: str, path: str, *, folder: bool) -> str | None:
+    if folder != path.endswith("/"):
+        return f"{field} {path!r} must {'end' if folder else 'not end'} with '/'"
+    body = path.removesuffix("/")
+    pure = PurePosixPath(body)
+    if not body or body == "." or "\\" in body or pure.is_absolute() or str(pure) != body or ".." in pure.parts:
+        return f"{field} {path!r} must be a normalised relative path (no leading '/', './', '..', '//' or backslash)"
+    return None
+
+
+def _check_files(body: ProjectConfigurationBody, root: Path) -> list[str]:
+    files = body.files
+    project = _path_finding("files.project_file", files.project_file, folder=False)
+    local = _path_finding("files.local_root", files.local_root, folder=True)
+    out = [f for f in (project, local) if f]
+    if project is None and not files.project_file.endswith(".yaml"):
+        out.append(f"files.project_file {files.project_file!r} must be a .yaml file")
+    if project is None and local is None and files.project_file.startswith(files.local_root):
+        out.append(f"files.project_file {files.project_file!r} sits under files.local_root, which is never tracked")
+    for retired in files.retired:
+        if bad := _path_finding("files.retired entry", retired, folder=False):
+            out.append(bad)
+        elif retired.casefold() == files.project_file.casefold() or (
+            local is None and retired.casefold().startswith(files.local_root.casefold())
+        ):
+            out.append(f"files.retired entry {retired!r} names the settings file or per-clone state, never a retired file")
+        elif (root / retired).is_file():
+            out.append(f"{retired} is retired and must not exist; the settings file is {files.project_file}")
+    return out
 
 
 def _check_enforcement(body: ProjectConfigurationBody) -> list[str]:
@@ -285,15 +324,15 @@ def _check_gate_rows(body: ProjectConfigurationBody, root: Path) -> list[str]:
             elif local != cloud:
                 out.append(f"setting {row.id}: defaults.local and defaults.cloud must be equal")
     unread = [r for g in rows.values() for r in g if r.this_repository and r.this_repository.current_home is None]
-    platform = root / "ontheloop" / "platform.yaml"
-    if platform.is_file():
+    rel = body.files.project_file
+    if (root / rel).is_file():
         try:
-            parsed = yaml.safe_load(platform.read_text(encoding="utf-8"))
+            parsed = yaml.safe_load((root / rel).read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError) as exc:
-            out.append(f"ontheloop/platform.yaml does not parse ({exc}); a gates key there would go unread")
+            out.append(f"{rel} does not parse ({exc}); a gates key there would go unread")
         else:
             if unread and isinstance(parsed, dict) and "gates" in parsed:
-                out.append("ontheloop/platform.yaml sets a gate no reader reads (T4.24 c16 moves the reader first)")
+                out.append(f"{rel} sets a gate no reader reads (T4.24 c16 moves the reader first)")
     return out
 
 
@@ -329,6 +368,7 @@ def _rule_findings(body: ProjectConfigurationBody, root: Path) -> list[str]:
         *_check_trigger(body, root),
         *_check_gate_rows(body, root),
         *_check_verdict_app_row(body),
+        *_check_files(body, root),
     ]
 
 

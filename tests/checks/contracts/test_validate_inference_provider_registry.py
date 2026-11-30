@@ -335,20 +335,45 @@ class TestCapabilityClass:
         assert any("rule (a)" in f for f in failed)
         assert any("tier selection refused" in f for f in failed)
 
-    def test_platform_yaml_key_fails_while_current_home_null(self, tmp_path: Path) -> None:
-        contracts = _copy_real_contracts(tmp_path)
-        (tmp_path / "ontheloop").mkdir()
-        (tmp_path / "ontheloop" / "platform.yaml").write_text("project: {capability_class: {}}\n", encoding="utf-8")
-        assert any("platform.yaml" in f and "current_home is null" in f for f in _run(contracts))
+    @staticmethod
+    def _project_file(tmp_path: Path, contracts: Path) -> Path:
+        target = tmp_path / _load(contracts / _PROJECT_CONFIG_NAME)["files"]["project_file"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return target
 
-    def test_unparseable_and_non_mapping_platform_yaml_fail(self, tmp_path: Path) -> None:
+    def test_project_file_key_fails_while_current_home_null(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)
-        (tmp_path / "ontheloop").mkdir()
-        platform = tmp_path / "ontheloop" / "platform.yaml"
+        target = self._project_file(tmp_path, contracts)
+        target.write_text("project: {capability_class: {}}\n", encoding="utf-8")
+        assert any(target.name in f and "current_home is null" in f for f in _run(contracts))
+
+    def test_project_file_path_read_from_files_key(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        self._edit(contracts, _PROJECT_CONFIG_NAME, lambda c: c["files"].update(project_file="cfg/settings.yaml"))
+        (tmp_path / "cfg").mkdir()
+        (tmp_path / "cfg" / "settings.yaml").write_text("project: {capability_class: {}}\n", encoding="utf-8")
+        assert any("cfg/settings.yaml" in f and "current_home is null" in f for f in _run(contracts))
+
+    @pytest.mark.parametrize("files", [None, "x.yaml", {"project_file": ""}, {"project_file": 1}])
+    def test_missing_files_project_file_is_a_finding(self, tmp_path: Path, files: object) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+
+        def put(c: dict) -> None:
+            if files is None:
+                del c["files"]
+            else:
+                c["files"] = files
+
+        self._edit(contracts, _PROJECT_CONFIG_NAME, put)
+        assert any("has no files.project_file" in f for f in _run(contracts))
+
+    def test_unparseable_and_non_mapping_project_file_fail(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        platform = self._project_file(tmp_path, contracts)
         platform.write_text("a: [unclosed\n", encoding="utf-8")
-        assert any("platform.yaml" in f and "could not be read" in f for f in _run(contracts))
+        assert any(platform.name in f and "could not be read" in f for f in _run(contracts))
         platform.write_text("- a\n", encoding="utf-8")
-        assert any("platform.yaml" in f and "not a YAML mapping" in f for f in _run(contracts))
+        assert any(platform.name in f and "not a YAML mapping" in f for f in _run(contracts))
         platform.write_text("other: 1\n", encoding="utf-8")
         assert _run(contracts) == []
 
