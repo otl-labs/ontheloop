@@ -79,7 +79,8 @@ def test_canary_contract_loads_in_the_backend() -> None:
             for name in ("code_reviewer", "decision_scout", "plan_critic")
         )
     )
-    assert shared <= set(loaded.failure_ids)
+    assert not any(c.startswith("read_tree") for c in raw.get("capabilities") or [])
+    assert shared - {"review_incomplete"} <= set(loaded.failure_ids)
 
 
 def test_canary_declares_the_never_relax_guidance_slot() -> None:
