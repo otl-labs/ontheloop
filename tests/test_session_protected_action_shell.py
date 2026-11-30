@@ -106,6 +106,37 @@ def test_tails_and_substitutions_are_walked() -> None:
         sh.walk("ls 'unterminated")
 
 
+def redirects(text: str) -> list[list[tuple[str, str]]]:
+    return [[(r[0], r[1]) for r in c.redirects] for c in sh.walk(text, []).commands]
+
+
+def test_pipe_with_stderr_is_a_separator() -> None:
+    for text in ("echo hi |& terraform apply", "echo hi|&terraform apply"):
+        assert words(text) == [["echo", "hi"], ["terraform", "apply"]], text
+        assert redirects(text) == [[], []], text
+    glued = (
+        ("true &&>/dev/null terraform apply", ">"),
+        ("true |>/dev/null terraform apply", ">"),
+        ("true ||</dev/null terraform apply", "<"),
+        ("true &</dev/null terraform apply", "<"),
+    )
+    for text, op in glued:
+        assert words(text) == [["true"], ["terraform", "apply"]], text
+        assert redirects(text) == [[], [(op, "/dev/null")]], text
+    assert words("a 2>&1 |& b x") == [["a"], ["b", "x"]]
+    assert redirects("a 2>&1 |& b x")[0] == [(">&", "1")]
+    assert words("true |&>/dev/null terraform apply") == [["true"], ["terraform", "apply"]]
+    assert ["terraform", "apply"] in words("bash -c 'echo hi |& terraform apply'")
+    assert ["terraform", "apply"] in words("echo $(echo hi |& terraform apply)")
+    for text in ("a &>f b", "a &>>f b", "a >|f b", "a <>f b", "a >&2 b"):
+        assert words(text) == [["a", "b"]], text
+        assert len(redirects(text)[0]) == 1, text
+    assert words("echo x |>f") == [["echo", "x"], []]
+    assert redirects("echo x |>f") == [[], [(">", "f")]]
+    assert words(">f") == [[]]
+    assert redirects(">f") == [[(">", "f")]]
+
+
 def test_interpreter_kind_and_entry_matching() -> None:
     assert sh.interpreter_kind("/usr/bin/python3.12") == "python"
     assert sh.interpreter_kind("bin/venv-python") == "python"

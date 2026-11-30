@@ -388,6 +388,8 @@ def classify(command: str, contract: Mapping[str, Any], ambient_profile: str, in
     parsed = sh.walk(command, entry_points)
     hits = _inline_secret(parsed.inline, contract)
     for simple in parsed.commands:
+        if not simple.words:
+            continue
         if simple.command == "terraform":
             hits.extend(_tf_hits(simple, contract, input_cwd))
         hits.extend(_secret_hits(simple, contract))
