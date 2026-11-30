@@ -99,8 +99,11 @@ scope:
       neutral_imports or in exactly one family; an unclassified name fails naming its importers, and a name in both
       fails.
       Malformed inputs fail loudly, one failed entry naming the file: import-boundary.yaml unparsable, a missing key,
-      or a family, adapter list or neutral entry of the wrong shape; .importlinter unparsable or without
-      root_packages. An adapter location that is a directory or module matches by whole segments only (the module
+      or a family, adapter list or neutral entry of the wrong shape; import-boundary.yaml absent at HEAD while present
+      at base; .importlinter unparsable or without root_packages. .importlinter is read through configparser's
+      ordinary section mapping ([DEFAULT] keys and BasicInterpolation included, as import-linter's dict(config[section])
+      sees it), and ignore_imports lines are parsed as import-linter's ImportExpressionField does (partition on ->,
+      strip both sides), so the check and lint-imports see the same config. An adapter location that is a directory or module matches by whole segments only (the module
       equal to the prefix, or starting with prefix plus a dot), so src.persona_backends_x is not under
       src/persona_backends/.
       Leg 4, ratchet: base = _common.status_diff_base(root) (None skips with a reason; RuntimeError fails loudly, the
@@ -113,7 +116,9 @@ scope:
       file or a directory under a root package, mapped to a module or package prefix; an adapter of another family's
       port does not exempt it, Decision 212 cl.3) or git diff -M -C --name-status base reports the importer's file as
       moved from an old file, a rename (R) or a copy (C, Decision 292 cl.5 leaves an alias at the old path), whose
-      module held the same package edge at base and holds none at HEAD; a contract present
+      module held the same package edge at base and holds none at HEAD; moves pair one to one: each base (old importer,
+      package) edge admits at most one HEAD edge across all R and C rows, and a second destination from the same source
+      fails naming both importers (one exception never funds two); a contract present
       at base and absent at HEAD fails; a contract absent at base starts with an empty legacy block; a family or a
       family name present at base and absent at HEAD fails (the new Decision delegates removal to a new Decision);
       family_adapters changes are not ratcheted (the key is gated under operator_approval), but an adapter that
@@ -159,7 +164,8 @@ scope:
       pass); test_contract_type_or_alerting_changed_fails (type layers, or unmatched_ignore_imports_alerting none);
       test_wildcard_exception_fails; test_contract_option_outside_allowlist_fails (as_packages = False on the aws
       contract; a top-level exclude_type_checking_imports = True; a top-level contract_types that replaces forbidden
-      with a no-op subclass, where lint-imports reports KEPT and the check fails); test_shadowing_config_fails (a
+      with a no-op subclass, where lint-imports reports KEPT and the check fails); test_copy_fan_out_fails (one source copied to two destinations, alias at the old path: fails);
+      test_shadowing_config_fails (a
       setup.cfg holding [importlinter]); test_adapter_prefix_is_segment_bounded (src.persona_backends_x is not exempt);
       test_malformed_boundary_fails (a family that is a string, and an .importlinter without root_packages); and
       test_repository_is_clean (the check is in registry.all_checks() and the real tree passes legs 1-3, with
@@ -197,17 +203,18 @@ verification_plan:
     graduation_check_id: vendor-sdk-new-import-outside-adapter-fails
   - step: 3
     phase: pre-deploy
-    action: The ratchet refuses a swap, a same-change adapter registration and another family's adapter, admits a rename, and the gate refuses an unclassified import.
+    action: The ratchet refuses a swap, a same-change adapter registration, another family's adapter and a copy fan-out, admits a rename, and the gate refuses an unclassified import.
     command: >-
       bin/venv-python -m pytest tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_swap_without_rename_fails
       tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_renamed_importer_passes
       tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_adapter_registered_in_same_change_fails
       tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_unclassified_import_fails
-      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_adapter_of_another_family_fails -q
-    expected: exit 0 with 5 passed
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_adapter_of_another_family_fails
+      tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_copy_fan_out_fails -q
+    expected: exit 0 with 6 passed
     fix_if: a node fails; the ratchet counts instead of matching edges, reads ports.yaml at HEAD, exempts any adapter regardless of family, or the gate misses a name
     hermetic: true
-    expected_literals: ["5 passed"]
+    expected_literals: ["6 passed"]
     graduation: graduate
     graduation_check_id: vendor-sdk-exceptions-never-grow
   - step: 4
@@ -316,6 +323,11 @@ test_obligations:
     verification_step: 4
     test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_repository_is_clean
     red_green_expectation: red before (file absent), green after
+  - source: scripts/checks/deps/validate_vendor_sdk_boundary.py
+    behavior: one removed exception admits at most one moved edge, so copying a legacy importer to two paths fails
+    verification_step: 3
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_copy_fan_out_fails
+    red_green_expectation: red before (file absent), green after
   - source: .importlinter
     behavior: a freeze contract or the [importlinter] section carrying a key outside its allowlist fails, so as_packages or contract_types cannot silently disable a contract
     verification_step: 4
@@ -355,6 +367,7 @@ context:
   - "Decision scout r8: FLAGS_FOUND, SPIRIT NOTE on Decision 276: adapters sat in vendor_families, whose contract_amendment rule let an adapter (a loosening) be added freely while its removal (a tightening) needed a Decision. Fixed in the wording: adapters move to their own key, family_adapters, delegated and gated under operator_approval like neutral_imports; vendor_families keeps names only."
   - "Decision scout r9 (final): FLAGS_FOUND, one SPIRIT NOTE on Decision 276: an ungated ports.yaml edit could widen a listed adapter's location (a file to its directory) and so widen the exemption. Resolved in the check, not the words: leg 4 fails a listed adapter's location change unless git reports it as a move or family_adapters changes in the same diff (node test_adapter_location_widened_fails). Every scout round since r3 found only NOTEs or one WARN, each fixed; no CONFLICT. Decisions triaged: 241 of 241 / Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.1 4/5."
   - "Critique convergence (2026-11-30): r1-r3 each found a distinct real config bypass on the check's scope row (3rd blocking on one row). The consult handed back unruled (5c findings go to the operator). Operator 19:24Z (thread message cmsg_013HYfLbsvJq2nJyRQGvANTrQSVRSUAKCZX6H17mJffXYB): one more round, endorsing the denylist-to-allowlist change. A round-4 blocking config bypass on this row goes back to him for re-scope."
+  - "Critique r4: one blocking finding on the check row, a ratchet-pairing hole (one legacy exception copied to two paths), not a config bypass, so outside the operator's 19:24Z re-scope condition; fixed by one-to-one move pairing and the round continues."
   - "Kind: direction. The entry was drafted as mechanism; the kind-blind row (a fresh subagent shown only plan_obligations --blind-drafts) read direction because the neutral_imports delegate adds a human gate, so the label escalated (approval-routing.yaml decision_entries: a label only escalates) and the approval binds the whole entry."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:956a7ca17eea3b3a271e28622605867eb1061a7ea4cf9ef82f8788f2e5bdff6b"}  # pragma: allowlist secret
@@ -412,6 +425,16 @@ gate_rounds:
       - {id: "12c-1:scope[validate_vendor_sdk_boundary.py].isolation_sys_path", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "root first on sys.path, site-packages kept", disposition: fixed}
       - {id: "12n:scope[test_validate_vendor_sdk_boundary.py].size", severity: nit, origin: judgement, anchor: "scope[tests/checks/deps/test_validate_vendor_sdk_boundary.py]", subject: "split on the mirror rule if over 500 SLOC", disposition: build-note}
       - {id: "12c:verification_plan[8].command", severity: nit, origin: judgement, anchor: "verification_plan[8]", subject: "assert on missing before indexing rows", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    findings:
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg4.move_fan_out", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "moves pair one to one; node test_copy_fan_out_fails in VP 3 (6 passed) with an obligation", disposition: fixed}
+      - {id: "10:context[coverage].dynamic_imports", severity: nit, origin: judgement, anchor: "docs/plans/approved/vendor-sdk-import-freeze.yaml#DECISIONS-1", subject: "rec-5816 context widened to name dynamic imports (read back); no wording change", disposition: fixed}
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg2.parse_parity", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "configparser ordinary mapping and ImportExpressionField parsing stated", disposition: fixed}
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].malformed.absent_at_head", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "boundary file absent at HEAD but present at base fails loudly", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
