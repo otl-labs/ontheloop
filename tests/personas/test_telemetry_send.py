@@ -300,7 +300,7 @@ def _uploaded(job: str, step: str, conclusion: str = "success") -> list[dict[str
 def test_cursor_skips_handled_and_reds_on_expired_unseen(api, writer, tmp_path, capsys):
     api.add_run(401)
     api.add_artifact(401, telemetry_zip(401))
-    api.add_run(402)
+    api.add_run(402, hours_ago=23)
     api.jobs[402] = _uploaded("run", ts.UPLOAD_NAME)
     api.add_run(403)
     api.jobs[403] = _uploaded("run", ts.UPLOAD_NAME, "skipped")
@@ -329,7 +329,7 @@ def test_cursor_baseline_two_sweeps_and_cap(api, writer, tmp_path, capsys, monke
     code, out, _ = sweep(tmp_path, capsys, cursor=False)
     assert code == 0 and count(out, "handled") == 3 and count(out, "expired_unseen") == 0 and "cursor=present" in out
     # runs created after baseline_at that expire unsent still red
-    monkeypatch.setattr(ts, "_utcnow", lambda: NOW + timedelta(hours=2))
+    monkeypatch.setattr(ts, "_utcnow", lambda: NOW + timedelta(hours=25))
     api.add_run(504, hours_ago=-1)
     api.jobs[504] = _uploaded("run", ts.UPLOAD_NAME)
     code, out, _ = sweep(tmp_path, capsys)
@@ -520,7 +520,7 @@ def test_summary_line_prints_counts_only(api, writer, tmp_path, capsys):
     )
     summary = next(x for x in out.splitlines() if x.startswith("PERSONA_TELEMETRY_SEND"))
     assert all("=" in token for token in summary.split()[1:])
-    assert " sent=0" in summary and "http" not in out + err
+    assert " sent=0" in summary and " no_artifact=0" in summary and "http" not in out + err
 
 
 def test_cursor_is_saved_when_the_sweep_raises(api, writer, tmp_path, capsys, monkeypatch):
@@ -539,3 +539,46 @@ def test_cursor_is_saved_when_the_sweep_raises(api, writer, tmp_path, capsys, mo
     code, out, _ = sweep(tmp_path, capsys)
     assert code == 1 and "error=ValueError" in out and "secret" not in out
     assert "851" in json.loads((tmp_path / "cursor.json").read_text())["runs"]
+
+
+def test_upload_success_without_an_artifact_is_not_expired_unseen(api, writer, tmp_path, capsys):
+    api.add_run(901, hours_ago=2)
+    api.jobs[901] = _uploaded("run", ts.UPLOAD_NAME)
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and count(out, "no_artifact") == 1 and count(out, "expired_unseen") == 0
+    assert "no_artifact run=901 attempt=1" in out.splitlines()
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and count(out, "handled") == 1 and count(out, "no_artifact") == 0
+
+
+def test_no_artifact_age_boundary(api, writer, tmp_path, capsys):
+    edge = (ts.RETENTION - ts.MARGIN).total_seconds() / 3600
+    api.add_run(911, hours_ago=edge - 1 / 60)
+    api.jobs[911] = _uploaded("run", ts.UPLOAD_NAME)
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and count(out, "no_artifact") == 1 and count(out, "expired_unseen") == 0
+    api.add_run(912, hours_ago=edge + 1 / 60)
+    api.jobs[912] = _uploaded("run", ts.UPLOAD_NAME)
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 1 and count(out, "expired_unseen") == 1 and "expired_unseen run=912 attempt=1" in out.splitlines()
+    api.add_run(913, hours_ago=2)
+    api.add_artifact(913, telemetry_zip(913), expired=True)
+    api.jobs[913] = _uploaded("run", ts.UPLOAD_NAME)
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 1 and count(out, "expired_unseen") == 1 and count(out, "no_artifact") == 0
+    assert "expired_unseen run=913 attempt=1" in out.splitlines()
+
+
+def test_retention_matches_the_upload_steps():
+    import yaml
+
+    doc = yaml.safe_load((ROOT / ts.WORKFLOW_PATH).read_text(encoding="utf-8"))
+    steps = [
+        step
+        for job in doc["jobs"].values()
+        for step in job.get("steps", [])
+        if isinstance(step, dict) and step.get("name") in {ts.UPLOAD_NAME, ts.UPLOAD_NAME_FALLBACK}
+    ]
+    assert {step["name"] for step in steps} == {ts.UPLOAD_NAME, ts.UPLOAD_NAME_FALLBACK}
+    assert all(step["with"]["retention-days"] == ts.RETENTION.days for step in steps)
+    assert ts.MARGIN >= timedelta(seconds=ts.BUDGET_S)
