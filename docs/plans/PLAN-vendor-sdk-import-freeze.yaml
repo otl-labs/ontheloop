@@ -76,13 +76,19 @@ scope:
       directory is located with importlib.util.find_spec (so a src-layout root such as Decision 292's
       packages/ontheloop-py/src/ontheloop resolves once it is a root package), and a file's module name is its path
       relative to the directory holding its root package, / replaced by ., .py and a trailing .__init__ dropped.
+      Isolation: root packages are located and the grimp graph is built in a child process run from root
+      (sys.executable -I, cwd root, sys.path [root]), never with the in-process find_spec or grimp, so a tmp tree in a
+      test resolves its own packages and not the repository's already-imported scripts.
       Leg 1, packages: every directory under a root package's directory that holds a .py file, and every directory
       between it and the root, holds __init__.py (__pycache__ skipped); one failed entry per directory, saying
       import-linter skips it.
       Leg 2, families: each vendor_families key has a contract vendor-sdk-freeze-<family> whose forbidden_modules equal
       the family's names, whose source_modules equal root_packages, whose type is forbidden, whose
-      allow_indirect_imports is true, whose unmatched_ignore_imports_alerting and exclude_type_checking_imports are
-      unset (import-linter's defaults: error, and false), and whose ignore_imports hold no wildcard; a
+      allow_indirect_imports is true and whose ignore_imports hold no wildcard; each such section holds only the keys
+      name, type, source_modules, forbidden_modules, ignore_imports, allow_indirect_imports and
+      broken_contract_guidance, so any other option (as_packages, unmatched_ignore_imports_alerting, or one a later
+      import-linter adds) fails closed; the [importlinter] section has include_external_packages = True and no
+      exclude_type_checking_imports; a
       vendor-sdk-freeze- contract with no family fails; every family_adapters key is a family, and every adapter it
       lists names an implemented adapter in docs/contracts/ports.yaml (port.adapter), else it fails as stale.
       Leg 3, classification: build the import graph of the root packages with grimp (include_external_packages True);
@@ -148,7 +154,8 @@ scope:
       neutral_imports and family_adapters, and not vendor_families); and
       test_first_authoring_does_not_ratchet (no boundary file at base: legs 1-3 run, leg 4 is skipped, seeded edges
       pass); test_contract_type_or_alerting_changed_fails (type layers, or unmatched_ignore_imports_alerting none);
-      test_wildcard_exception_fails; test_adapter_prefix_is_segment_bounded (src.persona_backends_x is not exempt);
+      test_wildcard_exception_fails; test_contract_option_outside_allowlist_fails (as_packages = False on the aws
+      contract, and a top-level exclude_type_checking_imports = True); test_adapter_prefix_is_segment_bounded (src.persona_backends_x is not exempt);
       test_malformed_boundary_fails (a family that is a string, and an .importlinter without root_packages); and
       test_repository_is_clean (the check is in registry.all_checks() and the real tree passes legs 1-3, with
       status_diff_base monkeypatched to HEAD so leg 4 compares HEAD with itself).
@@ -303,6 +310,11 @@ test_obligations:
     verification_step: 4
     test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_repository_is_clean
     red_green_expectation: red before (file absent), green after
+  - source: .importlinter
+    behavior: a freeze contract or the [importlinter] section carrying an option outside the allowlist fails, so as_packages = False cannot silently disable a contract
+    verification_step: 4
+    test_selector: tests/checks/deps/test_validate_vendor_sdk_boundary.py::test_contract_option_outside_allowlist_fails
+    red_green_expectation: red before (file absent), green after
   - source: config/ci_rca_taxonomy.yaml
     behavior: the new check has a ci-rca failure category
     verification_step: 4
@@ -316,7 +328,7 @@ constraints:
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "rec-5571 (High; release-boundary audit #2407 Q10 (i); build path /mnt/project-files/decision-growth/release-boundary/BUILD-PATH.md). Claimed ws-decision-growth 2026-11-30 14:04Z; acceptance repointed to this plan's test node (read back)."
-  - "Operator rulings (decision cards, 2026-11-30): extend the freeze to every vendor SDK with a gate for new ones, in this plan (17:26Z); record it as a short new mechanism Decision (17:28Z), after a dated note on Decision 212 was withdrawn because Decision 276 cl.7 bars it. The three package files: card posted 14:15Z (recommended: write as proposed), ANSWER PENDING; relayed again through the coordinator 19:0xZ; the build's first step stops until the answer is recorded here."
+  - "Operator rulings (decision cards, 2026-11-30): extend the freeze to every vendor SDK with a gate for new ones, in this plan (17:26Z); record it as a short new mechanism Decision (17:28Z), after a dated note on Decision 212 was withdrawn because Decision 276 cl.7 bars it. The three package files: card posted 14:15Z; the operator chose Write the plan as proposed at 19:04Z (card cmsg_013HYfLbsvJq2nJyRQGvANTrQe1WxLJUsUYQATeFnLrCen, option 0)."
   - "Advisors (blind Fable): boto3-freeze/advisor-brief/ADVICE.md (import-linter alone, close the blind spot, per-edge entries, allow indirect, a merge-base ratchet) and ADVICE-extension.md (one contract per family, prefix ratchet, default-deny over import names not requirements, the classification table). Folder: /mnt/project-files/decision-growth/release-boundary/boto3-freeze/. Taken except: duckdb is a family by the port-adapter test (it implements the catalog and table_data adapters), and the neutral list is gated under operator approval to close the advisor's named main risk."
   - "Measured at d86b2f83: 44 modules import boto3/botocore (74 lines, 66 function-local), 3 at registered adapter locations. With the three __init__.py files in a scratch worktree: 30,245 tests collected (same as without), 5,692 related tests passed, 12 contracts KEPT, the scripts.ci and scripts.ops entry points unchanged, and the aws prototype sees 55 edges (50 without). Graph third-party names: anyio, boto3, botocore, cryptography, duckdb, jsonschema, jwt, litellm, mcp, mcp_types, networkx, packaging, psycopg2, pydantic, pytest, requests, ulid, yaml (+ grimp from the new check)."
   - "Forks decided with notice: Lambda handlers are legacy exceptions, not adapters (reclassifying them is a later operator call); adapter locations are read from ports.yaml at the base (Decision 187), so a future AWS adapter registers first, then lands its code; a family added later starts with no exceptions."
@@ -364,6 +376,17 @@ gate_rounds:
       - {id: "8:scope[validate_vendor_sdk_boundary.py].new_imports", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].new_imports", subject: "grimp through import-linter's pin, stated", disposition: build-note}
       - {id: "12c-1:test_obligations[_manifest.py]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "clean node asserts registry presence", disposition: fixed}
       - {id: "12n:scope[validate_vendor_sdk_boundary.py].size", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py]", subject: "decompose into a facade if over 500 SLOC", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: "5c:scope[validate_vendor_sdk_boundary.py].leg2.contract_options", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "leg 2 holds each freeze section to a key allowlist and the top-level options; node test_contract_option_outside_allowlist_fails with an obligation", disposition: fixed}
+      - {id: "12c-1:scope[test_validate_vendor_sdk_boundary.py].check_nodes", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/validate_vendor_sdk_boundary.py].purpose", subject: "root resolution and the grimp graph run in a child process from root", disposition: fixed}
+      - {id: "12c:execution_steps[4]", severity: nit, origin: mechanical, anchor: "execution_steps[4]", subject: "count literal replaced by every contract kept, 0 broken", disposition: fixed}
+      - {id: "10:execution_steps[9]", severity: nit, origin: judgement, anchor: "execution_steps[9]", subject: "notice names scripts/agent_development", disposition: fixed}
+      - {id: "8:out_of_scope.terraform-apply-sandbox.yml:568", severity: nit, origin: judgement, anchor: "context[shared files]", subject: "build files a rec for the stale workflow comment", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -371,16 +394,15 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - "Precondition: context records the operator's answer to the package-files card as Write the plan as proposed; if it is pending or declined, stop and report to the coordinator (the scope needs revising)."
   - "Rebase onto origin/main; confirm the last wording-check row's base is an ancestor of HEAD and each block's before-text still occurs once (else stop and report a plan defect); run bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-vendor-sdk-import-freeze.yaml and stop on a block."
   - "Apply the four sidecar blocks verbatim (DECISIONS-1, ROUTING-1, ROUTING-2, BOUNDARY-1), filling {{N}} with the next free Decision number and {{DATE}} with the build date; regenerate docs/decisions-index.json with bin/venv-python -m scripts.decisions_index --write."
   - "Create the three empty __init__.py files."
-  - "Edit .importlinter: include_external_packages = True; the four vendor-sdk-freeze contracts with empty lists; run lint-imports; enter every reported edge, one per line, in the two comment-headed blocks; rerun until 16 kept."
+  - "Edit .importlinter: include_external_packages = True; the four vendor-sdk-freeze contracts with empty lists; run lint-imports; enter every reported edge, one per line, in the two comment-headed blocks; rerun until every contract is kept, 0 broken."
   - "Create scripts/checks/deps/validate_vendor_sdk_boundary.py, register its Entry, add the contract-population.yaml row, and any companion registration plan_obligations names."
   - "Create tests/checks/deps/test_validate_vendor_sdk_boundary.py with the nodes in its scope row."
   - "Build notes (critique r1 nits): if config/ci_rca_taxonomy.yaml is over its 500-line cap at rebase, stop and report (no raise). If the check passes 500 SLOC, decompose it into a facade package (Decision 128), never raise its budget. grimp arrives through import-linter's pin (requirements.txt, via import-linter); no new requirement is added. ops_verbs.function_url imports requests for its transport; requests stays neutral because the operator approves the list (BOUNDARY-1)."
   - "Add the graduated shards config/agent/verification_registry/entries/vendor-sdk-new-import-outside-adapter-fails.yaml (VP 2) and vendor-sdk-exceptions-never-grow.yaml (VP 3)."
-  - "Post the pre-merge notice on #1963: new __init__.py in scripts/ci and scripts/ops, and the vendor-sdk-freeze contracts in .importlinter."
+  - "Post the pre-merge notice on #1963: new __init__.py in scripts/ci, scripts/ops and scripts/agent_development, and the vendor-sdk-freeze contracts in .importlinter. File a rec (ops_data_portal) for the stale comment in .github/workflows/terraform-apply-sandbox.yml that says scripts/ci has no __init__.py (out of scope; behaviour unchanged)."
   - "Execute the Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
   - "CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true in the implementation commit, which carries 'Resolves: rec-5571'; rebase (refill {{N}} if main gained a Decision); re-run red_overlap; re-run steps 1-6 and run step 7 last on that commit; push; open the PR; merge per git-ops.yaml merge_step (premerge --expect the sidecar digest, squash body carrying 'Resolves: rec-5571', readback); then step 8."
   - "Report: what was implemented, verification results, the merge SHA and step 8's read-back."
