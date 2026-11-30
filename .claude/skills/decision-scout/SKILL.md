@@ -25,39 +25,39 @@ See the same contract's `gate_subagent_retrieval.substrate_swap_contract`.
 
 0. **North stars first.** Read `docs/contracts/north-star.yaml` in full before the index (rationale: `gate_subagent_retrieval.north_star_lane`).
 
-1. **Triage source.** Read `docs/decisions-index.json` (rationale: `gate_subagent_retrieval.triage_source_provenance`). Derive **M** = count of `live: true` entries, never the max decision number (numbering gaps). Each live entry's `title`, `triage_excerpt` (<=320 chars), `currency` and `category_tags` is the Phase 2 signal -- never a whole-file load here.
+1. **Triage source.** Read `docs/decisions-index.json` (rationale: `gate_subagent_retrieval.triage_source_provenance`). Derive **M** = count of `live: true` entries, never the max decision number. Each live entry's `title`, `triage_excerpt` (<=320 chars), `currency` and `category_tags` is the Phase 2 signal -- never a whole-file load here.
 
 2. Read the caller's brief: **Intent** (`/plan` Step 3), **Proposed approach** (Steps 3-5), **Scope file list** (Step 4), **Verification Tier** (Step 5) and **Explicitly cited decision IDs**. Any input absent: return `Verdict: BLOCK` and one line: "Caller did not provide [missing input]. Re-dispatch after [step] completes."
 
 ### Phase 2: Triage Each Decision
 
-3. **Shortlist.** FIRST, mechanically: derive the approach's own tag set (`lambda` = creates/touches a Lambda; `terraform`/`iam` = touches a terraform/ or IAM surface; `secrets` = reads/stores a credential or authenticates externally; `deploy` = ships code/infra by any channel; `egress` = reads Neon/warehouse; `decisions-corpus`/`prose-docs` = edits governance docs) and shortlist EVERY live entry whose `category_tags` intersects it -- a mechanical set-intersection, never per-entry judgment (many decisions govern by ARTIFACT TYPE, not topic keyword). SECOND, run `bin/venv-python -m scripts.north_star_shortlist <ids>` on the north stars the approach serves or nears the failure_signal of; add what it prints (serves_only: RELATED at most); non-zero exit: their `carried_by` by hand. THEN classify every REMAINING entry PROVISIONALLY via title + `triage_excerpt`:
+3. **Shortlist.** FIRST, mechanically: derive the approach's own tag set (`lambda` = creates/touches a Lambda; `terraform`/`iam` = touches a terraform/ or IAM surface; `secrets` = reads/stores a credential or authenticates externally; `deploy` = ships code/infra by any channel; `egress` = reads Neon/warehouse; `decisions-corpus`/`prose-docs` = edits governance docs) and shortlist EVERY live entry whose `category_tags` intersects it -- a mechanical set-intersection, never per-entry judgment. SECOND, run `bin/venv-python -m scripts.north_star_shortlist <ids>` on the north stars the approach serves or nears the failure_signal of; add what it prints (serves_only: RELATED at most); non-zero exit: their `carried_by` by hand. THEN classify every REMAINING entry PROVISIONALLY via title + `triage_excerpt`:
    - **CITE** -- governs the approach; the plan MUST reference it.
    - **CONTRADICT** -- the approach violates an active decision.
    - **RELATED** -- in the neighbourhood, not mandatory.
    - **IRRELEVANT** -- discard. Tag- or `carried_by`-matched + non-IRRELEVANT + any SPIRIT candidate (step 8) =
      the final SHORTLIST.
 
-4. **Targeted read.** For every shortlisted entry, locate its heading (`rg -n "^## Decision N:" docs/DECISIONS.md`) and Read only that section (offset/limit to the next heading). Confirm or refine the provisional classification against the full text; a SPIRIT quote (step 8) may be any verbatim sentence from that section, not only the excerpt.
+4. **Targeted read.** For every shortlisted entry, locate its heading (`rg -n "^## Decision N:" docs/DECISIONS.md`) and Read only that section (to the next heading). Confirm or refine the provisional classification against the full text; a SPIRIT quote (step 8) may be any verbatim sentence from that section. Read past a section only for a CITE or CONTRADICT candidate whose class or severity turns on a file's current text: a file the section hands its detail to, or a Scope file the decision governs. Read it on main (`git show origin/main:<path>`, searched or by range, never whole); a Scope file absent there is plan-created. Never in step 3.
 
 5. For each CONTRADICT, attach a severity:
    - **BLOCK** -- the approach cannot proceed without violating the decision. Plan must pivot.
    - **WARN** -- partial conflict; a small refactor or explicit deferral note can resolve.
    - **NOTE** -- edges close to the decision's domain but does not violate it; surface for judgement.
 
-6. **Managed-service-native check (Decision 100 / Decision 75):** flag CONTRADICT WARN when a plan vendors client tooling or custom scripts to replicate a capability the managed service already exposes natively (e.g. pg_dump/pg_restore instead of Neon branching), for ALL managed services (Decision 100), even one a prior "human decision" accepted.
+6. **Managed-service-native check (Decision 100 / Decision 75):** flag CONTRADICT WARN when a plan vendors client tooling or custom scripts to replicate a capability the managed service already exposes natively, for ALL managed services, even one a prior "human decision" accepted.
 
 7. **Currency filter.** Branch on the typed `currency`, never status prose. `superseded_compacted` is the ONLY value that demotes to RELATED, noted "superseded by Decision M, awareness only". `superseded_pointer` is NEVER filtered and NEVER severity-reduced: triage exactly as `current`, annotated "read against Decision M". `amended` is treated as `current` for now. No `currency` key = archived, out of scope.
 
 8. **Spirit-alignment overlay (SPIRIT bucket).** SEPARATELY from the literal CONTRADICT triage (steps 3-5), flag an approach that violates the *spirit* of an active decision without contradicting any single clause. Emit a SPIRIT flag ONLY when ALL FOUR hold:
-   - (i) **No literal CONTRADICT on the same decision.** A decision appears in at most one of the two lanes; a clause that only describes the ruling's OWN scope (e.g. "no retro-enforcement") is not a standing forward prohibition -- route it to SPIRIT.
-   - (ii) **Verbatim-quotable violation.** Quote, VERBATIM, the text the approach works against: `**Intent:**`, a specific Problem/Rationale sentence, OR the `**Decision:**` clause (a REQUIRED marker, the most reliable fallback). Ungrounded means no flag.
-   - (iii) **WARN or NOTE severity only.** Never BLOCK -- that stays reserved for literal contradiction (step 5).
+   - (i) **No literal CONTRADICT on the same decision.** A decision appears in at most one of the two lanes; a clause that only describes the ruling's OWN scope is not a standing forward prohibition -- route it to SPIRIT.
+   - (ii) **Verbatim-quotable violation.** Quote, VERBATIM, the text the approach works against: `**Intent:**`, a specific Problem/Rationale sentence, OR the `**Decision:**` clause (a REQUIRED marker). Ungrounded means no flag.
+   - (iii) **WARN or NOTE severity only.** Never BLOCK (literal contradiction only, step 5).
    - (iv) **Capped at 3.** Keep the 3 highest-severity (WARN over NOTE) if more qualify.
 
    **North stars feed this lane only**, never CONTRADICT or BLOCK: a flag on `NS.n` or `mission` quotes its failure_signal or principle for (ii) and shares the cap, Decision flags first on a tie. If a CONTRADICT on one of its `carried_by` names the same element, fold it there as "carries NS.n".
 
-8b. **ROADMAP overlay.** Run `bin/venv-python -m scripts.roadmap.scope_projection <Scope file list>` (pure-local, credential-free; contract: `docs/contracts/exit-criteria-ledger.yaml` `roadmap_alignment_projection`). A tier_item matches when a `files_in_scope` entry equals a Scope path or is its directory prefix; K = match count. **CONFLICT**/**CITE** rows MUST name the open criterion id (`T-N.M:cK`) and the plan element it forecloses or duplicates; a row that cannot is **RELATED**. CONFLICT is ALWAYS WARN, never BLOCK. Show at most 5 rows, ordered CONFLICT > CITE > RELATED, live (`in_progress`/`not_started`) items first; append `(showing 5 of K)` when K > 5. K, c and r always report FULL counts. Non-zero exit: `Roadmap items intersected: unavailable (projection failed)` replaces the ROADMAP line, no rows, run excluded from the 40-plan tally.
+8b. **ROADMAP overlay.** Run `bin/venv-python -m scripts.roadmap.scope_projection <Scope file list>` (contract: `docs/contracts/exit-criteria-ledger.yaml` `roadmap_alignment_projection`). A tier_item matches when a `files_in_scope` entry equals a Scope path or is its directory prefix; K = match count. **CONFLICT**/**CITE** rows MUST name the open criterion id (`T-N.M:cK`) and the plan element it forecloses or duplicates; a row that cannot is **RELATED**. CONFLICT is ALWAYS WARN, never BLOCK. Show at most 5 rows, ordered CONFLICT > CITE > RELATED, live (`in_progress`/`not_started`) items first; append `(showing 5 of K)` when K > 5. K, c and r always report FULL counts. Non-zero exit: `Roadmap items intersected: unavailable (projection failed)` replaces the ROADMAP line, no rows, run excluded from the 40-plan tally.
 
 ### Phase 3: Structured Output
 
@@ -112,7 +112,7 @@ PERSONA_RESULT: {"verdict": "[NO_FLAGS|FLAGS_FOUND|BLOCK]", "contradictions": [{
 ## Quality Gate (self-check before output)
 
 Verify before returning:
-- [ ] You read north-star.yaml first, applied both mechanical shortlists (step 3) before judgment, and read ONLY shortlisted entries as targeted sections -- never a whole-file load
+- [ ] You read north-star.yaml first, applied both mechanical shortlists (step 3) before judgment, and read ONLY shortlisted sections and the files step 4 allows
 - [ ] Every CITE and CONTRADICT names an indexed decision; every CONTRADICT has a clause citation AND a severity
 - [ ] Verdict: NO_FLAGS | FLAGS_FOUND | BLOCK -- one exact string
 - [ ] "Decisions triaged: N of M" is present and N equals M (the live:true count from Phase 1 step 1)
@@ -127,6 +127,6 @@ If any checkbox is false, fix it before returning.
 ## Anti-patterns
 
 - **Over-citation (keyword-only or defensive).** Shortlist broadly (step 3), but CITE only when the decision's *clause* governs the approach's *action*; CITE only when omission would meaningfully harm the plan. Long form: `gate_subagent_retrieval.anti_patterns`.
-- **Hedged contradictions.** "This *might* contradict Decision N" is no classification: if undetermined, mark NOTE and hedge in the explanation.
+- **Hedged contradictions.** "This *might* contradict Decision N" is no classification: if undetermined, mark NOTE and say why.
 - **Editing files.** Read-only: file a rec instead.
-- **SPIRIT over-citation.** The highest-noise lane -- an unquotable "this feels misaligned" is not a flag. Three well-grounded flags beat ten hedged ones.
+- **SPIRIT over-citation.** An unquotable "this feels misaligned" is not a flag; three well-grounded flags beat ten hedged ones.

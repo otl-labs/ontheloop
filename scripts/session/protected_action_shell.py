@@ -163,11 +163,22 @@ def _heredoc_inline(text: str) -> list[str]:
 
 
 _BREAKS = frozenset("();\n")
-_SEPARATOR_RUNS = frozenset({"&&", "||", "&", "|"})
+_OPERATORS = ("&>>", "<<<", "||", "|&", "&&", "&>", ">>", ">&", ">|", "<<", "<&", "<>", "|", "&", "<", ">")
+
+
+def _split_operators(run: str) -> list[str]:
+    """Read a run of operator characters longest-first, as bash does; |& is a pipe (its stderr merge is a redirect)."""
+    out: list[str] = []
+    i = 0
+    while i < len(run):
+        op = next(o for o in _OPERATORS if run.startswith(o, i))
+        out.append("|" if op == "|&" else op)
+        i += len(op)
+    return out
 
 
 def _normalise_tokens(tokens: list[str]) -> list[str]:
-    """Split the lexer's merged punctuation tokens (such as "))" plus a newline) into separators and operators."""
+    """Split the lexer's merged punctuation tokens (such as "))" plus a newline, or "&&>") into separators and operators."""
     out: list[str] = []
     for tok in tokens:
         if not tok or not all(ch in _BREAKS or ch in _OP_CHARS for ch in tok):
@@ -176,12 +187,12 @@ def _normalise_tokens(tokens: list[str]) -> list[str]:
         run = ""
         for ch in tok:
             if ch in _BREAKS:
-                out.extend([run] if run else [])
+                out.extend(_split_operators(run))
                 out.append(ch)
                 run = ""
             else:
                 run += ch
-        out.extend([run] if run else [])
+        out.extend(_split_operators(run))
     return out
 
 
@@ -281,6 +292,8 @@ def _simple(tokens: list[str], stops: tuple[str, ...], state: dict, out: Walk) -
     rest = words[i:]
     if not rest:
         state["env"].update(env)
+        if redirects:
+            out.commands.append(Simple([], env, state["cwd"], redirects))
         return
     if rest[0] == "export":
         for word in rest[1:]:
