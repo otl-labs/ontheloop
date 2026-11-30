@@ -5,8 +5,9 @@ handoff_policy:
 slug: dual-run-count-fixes
 intent: >-
   Make the dual-run tool mark and judge exactly as its registration says before any row counts: a PR breaks only on a
-  paired head after the last reset and a PR not wholly after it reads uncounted straddle (M1), a file-level finding
-  matches on its file under a registered match_rule key (M4), and every uncounted_reason the tool emits is a
+  paired head after the last reset and a PR not wholly after it reads uncounted straddle (M1), a registered
+  "<file>:<line>" anchor reads as its file and line and a line-less finding matches on its file under a registered
+  match_rule key (M4), and every uncounted_reason the tool emits is a
   registered per-row list a test compares with the code (M2), so the N picked for each verdict persona flip is
   measured by the judge that will count (rec-5766).
 plan_type: IMPLEMENTATION
@@ -25,24 +26,39 @@ scope:
     purpose: >-
       mark_pr follows the registered mark_precedence with last = len(boundaries): pending while open; uncounted
       calibrating while not counting; break only when a paired head in segment last breaks (pr.segment = last); else
-      uncounted before_counting_starts when every paired head sits in segment 0; else uncounted straddle when any paired
+      uncounted before_counting_starts when there is a paired head and every paired head sits in segment 0 (today's
+      paired guard kept, so an unpaired PR still reaches unjudged_revise or skipped; DCF1-03); else uncounted straddle when any paired
       head sits below segment last (a PR wholly inside an older segment included, its breaking head still printed per
       head); then unjudged_revise, unreviewed_head, skipped and counted (segment last) as today. Each uncounted_reason
       is set by a single-target assignment of a string constant (no tuple assignment, no conditional expression), so the
       M2 node's AST scan reads every one. count_window's streak loop drops the now always-true segment test (a counted
       PR is always in segment last).
+  - file: scripts/personas/dual_run/__main__.py
+    action: Modify
+    purpose: >-
+      finding_of parses the registered code_reviewer anchor (docs/contracts/personas/code_reviewer.yaml anchor
+      "<file>:<line>"; telemetry_persona_findings.yaml anchor "file:line for code_reviewer") into file and line: an
+      anchor ending in a colon and digits gives file = the text before that colon and line = the digits; the id shape
+      "<file>:<line>:<dimension>" (a digit field before the last colon) is also read as file and line; any other anchor
+      gives file = the anchor and line None. Today it splits as the id shape only, so every registered-shape anchor
+      reads file "path:line" and line None and nothing matches by line (DCF1-01): this is the root cause of rec-5766 M4.
+      No other change; rec-5762's amendment #2626 edits pr_facts in this file, so whichever builds second rebases.
   - file: scripts/personas/dual_run/judge.py
     action: Modify
     purpose: >-
       matches, under kind file_line, when either finding's line is None: returns True only when the row's match_rule
-      carries file_level same_file and the two files are equal (whatever same_file says); with the key absent it
-      returns False as today. Anchor rows are unchanged (they return before the line test). Matching decides no break
-      (judge returns break from the two verdicts alone); it moves only divergent_high and under_graded.
+      carries file_level same_file, both files are non-empty and the two files are equal (whatever same_file says;
+      DCF1-02); with the key absent it returns False as today. Anchor rows are unchanged (they return before the line
+      test). Matching decides no break (judge returns break from the two verdicts alone); it moves divergent_high,
+      under_graded, the unmatched_actions subjects listed as actions_only_high dispositions and, on a row with
+      tracked_severities, missed_tracked (code_reviewer has none; DCF1-06).
   - file: scripts/personas/dual_run/registration.py
     action: Modify
     purpose: >-
       Row gains uncounted_reasons: list[str], required with no default, beside skip_reasons, so a row without it fails
-      to parse (registration_invalid). No validator change.
+      to parse (registration_invalid). Row._check refuses a file_line match_rule whose file_level is present and not
+      same_file (ValueError match_rule_unknown, beside the normaliser check), so a mistyped key never silently keeps
+      the no-match rule (DCF1-07).
   - file: docs/contracts/persona-dual-run.yaml
     action: Modify
     purpose: >-
@@ -55,19 +71,26 @@ scope:
   - file: tests/personas/test_dual_run_count.py
     action: Create
     purpose: >-
-      Four nodes with their own small builders (no import from another test module; tests/personas/test_dual_run.py
+      Five nodes with their own small builders (no import from another test module; tests/personas/test_dual_run.py
       has 35 SLOC of headroom). test_a_break_in_an_older_segment_does_not_mark_a_straddling_pr_break (rec-5766
       acceptance): a counting window with a pair reset between a PR's breaking head and its agreeing head reads
       uncounted straddle, not break. test_a_wholly_older_breaking_pr_ending_late_keeps_the_later_streak: a PR whose only
       head breaks before a main reset and which merges after two counted PRs from after the reset reads uncounted
-      straddle and the streak is 2. test_a_file_level_finding_matches_on_file_alone (rec-5766 acceptance): under the
-      committed code_reviewer row a line-None High matches a High on the same file (both REVISE reads agree, not
-      divergent_high) and a line-None High graded Medium by the Actions lane is under_graded, a different file never
-      matches, and a row copy whose match_rule lacks file_level keeps today's no-match.
-      test_emitted_uncounted_reasons_are_registered (rec-5766 acceptance): the AST of count.py's mark_pr gives the set
-      of string constants assigned to the attribute uncounted_reason; for every persona under personas in the committed
-      registration (iterated, never named) that set equals the parsed row's uncounted_reasons, with the floor that
-      calibrating is in it and it has at least 5 members.
+      straddle and the streak is 2. test_a_registered_anchor_matches_within_the_line_tolerance: FindingRows built with
+      the registered anchors "scripts/a.py:42" and "scripts/a.py:45" pass through tool.finding_of into file
+      scripts/a.py and lines 42 and 45 and, both REVISE under the committed code_reviewer row, judge agree; "scripts/a.py:42"
+      against "scripts/a.py:60" reads divergent_high; the id shape "scripts/a.py:42:testing" also gives scripts/a.py and
+      42. test_a_file_level_finding_matches_on_file_alone (rec-5766 acceptance): under the committed code_reviewer row a
+      FindingRow with the line-less anchor "scripts/a.py", through tool.finding_of, matches a High on the same file
+      (both REVISE read agree, not divergent_high) and is under_graded when the Actions lane grades it Medium; a different
+      file never matches; two empty anchors never match; a row copy whose match_rule lacks file_level keeps today's
+      no-match.
+      test_emitted_uncounted_reasons_are_registered (rec-5766 acceptance): an AST walk of all of count.py collects the
+      string constant of every single-target assignment to the attribute uncounted_reason and fails closed on any other
+      write to it (a tuple target, AnnAssign, AugAssign, setattr naming it, or a value that is not a str constant;
+      DCF1-04); for every persona under personas in the committed registration (iterated, never named) that set equals
+      the parsed row's uncounted_reasons, with the floor that calibrating is in it and it has at least 5 members; and
+      parse_row on a copy of a committed row without uncounted_reasons raises registration_invalid (DCF1-05).
   - file: tests/personas/test_dual_run.py
     action: Modify
     purpose: >-
@@ -80,7 +103,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - The three rec-5766 acceptance nodes pass (straddle break, file-level match, registered uncounted reasons).
   - A paired break before the last reset never marks a PR break nor zeroes a later streak; a PR not wholly after the last reset reads uncounted straddle.
-  - A file-level finding matches on its file under code_reviewer's registered match_rule; rows without the key keep today's rule.
+  - A registered code_reviewer anchor "<file>:<line>" reads as its file and line, so the registered line_tolerance applies; a line-less finding matches on a non-empty equal file under code_reviewer's registered file_level key; rows without the key keep today's rule.
   - Every row in docs/contracts/persona-dual-run.yaml lists uncounted_reasons equal to the set count.py emits, and a row without the list fails to parse.
 verification_plan:
   - step: 1
@@ -90,6 +113,7 @@ verification_plan:
       bin/venv-python -m pytest
       tests/personas/test_dual_run_count.py::test_a_break_in_an_older_segment_does_not_mark_a_straddling_pr_break
       tests/personas/test_dual_run_count.py::test_a_wholly_older_breaking_pr_ending_late_keeps_the_later_streak
+      tests/personas/test_dual_run_count.py::test_a_registered_anchor_matches_within_the_line_tolerance
       tests/personas/test_dual_run_count.py::test_a_file_level_finding_matches_on_file_alone
       tests/personas/test_dual_run_count.py::test_emitted_uncounted_reasons_are_registered
       -q
@@ -140,8 +164,13 @@ test_obligations:
     verification_step: 1
     test_selector: tests/personas/test_dual_run_count.py::test_a_wholly_older_breaking_pr_ending_late_keeps_the_later_streak
     red_green_expectation: red before (it marks break and zeroes the streak), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: a registered "<file>:<line>" anchor reads as file and line, so findings within the tolerance match
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_count.py::test_a_registered_anchor_matches_within_the_line_tolerance
+    red_green_expectation: red before (the anchor reads file "path:line" and line None, so nothing matches), green after
   - source: scripts/personas/dual_run/judge.py
-    behavior: a file-level finding matches on its file under file_level same_file only
+    behavior: a line-less finding matches on a non-empty equal file under file_level same_file only
     verification_step: 1
     test_selector: tests/personas/test_dual_run_count.py::test_a_file_level_finding_matches_on_file_alone
     red_green_expectation: red before (a None line never matches), green after
@@ -162,16 +191,31 @@ constraints:
   - The merge changes JUDGE_DIR's tree hash and the registration, harmless while every row is calibrating with n unset; it merges before any PR that sets status counting.
   - Every touched file stays under its SLOC budget; no budget is raised.
 context:
-  - "Decision-scout r1 NO_FLAGS fp v1:06652a5b...; CITE dec:229,235. Decisions triaged: 241 of 241. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
+  - "Decision-scout r2 NO_FLAGS fp v1:349b3717... (r1 NO_FLAGS v1:06652a5b...); CITE dec:229,235. Decisions triaged: 241 of 241. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
   - "Evidence: rec-5766 (trial review 2 of #2567). Registered text this conforms to: persona-dual-run.yaml each row's pairing ('counts only when all its paired heads follow counting_starts and the last reset, else ... straddle') and mark_precedence[2]."
   - "Blind Fable consult 2026-11-30: /mnt/project-files/dual-run-count-fixes/advisor-brief/ADVICE.md (M1 option b with straddle, no new reason; M4 file-level match registered as match_rule file_level same_file; M2 required per-row uncounted_reasons plus an AST scan; M3 and the Lows close no-change; rec-5766 gates rec-5753 and rec-5809 too)."
   - "Closed no-change in the rec closure (consult evidence): M3, the 2026-11-28 telemetry_persona_findings row's semantic_break true with projection_version 2 is consistent (findings.py's projection output is unchanged; the value comes from findings_read; rows marking a break never change, contract-population.yaml amendment_log_retention); private findings_read and pairing symbols (no ruff SLF/PLC rule; a rename resets the count for no behaviour change); function-local read_route import; repeated per-PR commits listing (read-only, no correctness effect); variance_changed compares verdicts, as registered; project-configuration compaction confirmed (amendment_compact --check compactable=0)."
   - "Graduated shards kept: code-reviewer-dual-run-units, decision-scout-dual-run-units and dual-run-title-head-keying-units name tests/personas/test_dual_run.py; their nodes keep names, and only decision-scout-dual-run-units' test_code_reviewer_outcomes_unchanged_under_the_generic_row changes one pinned dict to the new registered value. Record a validate_weakening_candidates disposition (refactor: the registration changed) if it flags it."
   - "rec-5766 acceptance was rewritten 2026-11-30 (read back) to the runnable form, and rec-5766 now depends on rec-5762 while rec-5753 and rec-5809 depend on rec-5766: bin/venv-python -m pytest tests/personas/test_dual_run_count.py::test_a_break_in_an_older_segment_does_not_mark_a_straddling_pr_break tests/personas/test_dual_run_count.py::test_a_file_level_finding_matches_on_file_alone tests/personas/test_dual_run_count.py::test_emitted_uncounted_reasons_are_registered -q (the nodes move to a new file for SLOC headroom; today's bare paths are undecidable)."
   - "Owning planner: thread 'Plan dual-run counting fixes rec-5766'. Operator said write the plan 2026-11-30 23:38 UTC; an explicit exception to his 2026-11-30 pause on follow-ons."
-  - "Order: builds after rec-5762's build merges (both edit registration.py and the registration; the plan_critic row needs uncounted_reasons). rec-5766 gates the counting PR of rec-5805, rec-5753 and rec-5809 (a later merge would reset the count: scripts/personas/dual_run is a reset source)."
+  - "Order: builds after rec-5762's build merges (both edit registration.py, the registration and __main__.py, whose pr_facts rec-5762's amendment #2626 changes; the plan_critic row needs uncounted_reasons). rec-5766 gates the counting PR of rec-5805, rec-5753 and rec-5809 (a later merge would reset the count: scripts/personas/dual_run is a reset source)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:06652a5b0fb34af5d1182c6ec82ec311a8b5ed675964b60b80806d003d12ecbc"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: DCF1-01, severity: blocking, origin: judgement, anchor: "scope[file=scripts/personas/dual_run/judge.py]", subject: "finding_of splits the registered file:line anchor as the id shape, so every live code_reviewer finding reads line None and M4 fixed the wrong place", disposition: fixed}
+      - {id: DCF1-02, severity: nit, origin: judgement, anchor: "scope[file=scripts/personas/dual_run/judge.py].purpose", subject: "file_level would match two empty files", disposition: fixed}
+      - {id: DCF1-03, severity: nit, origin: judgement, anchor: "scope[file=scripts/personas/dual_run/count.py].purpose", subject: "before_counting_starts is vacuous with no paired head; keep the paired guard", disposition: fixed}
+      - {id: DCF1-04, severity: nit, origin: judgement, anchor: "scope[file=tests/personas/test_dual_run_count.py].purpose", subject: "AST scan must fail closed on other write forms", disposition: fixed}
+      - {id: DCF1-05, severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "no node asserts a row without uncounted_reasons fails to parse", disposition: fixed}
+      - {id: DCF1-06, severity: nit, origin: judgement, anchor: "scope[file=scripts/personas/dual_run/judge.py].purpose", subject: "matching also moves actions_only_high subjects and missed_tracked", disposition: fixed}
+      - {id: DCF1-07, severity: nit, origin: judgement, anchor: "scope[file=scripts/personas/dual_run/registration.py].purpose", subject: "a mistyped file_level value silently keeps no-match", disposition: fixed}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:349b371746db370203a6132546f59adfd2d146e1391ca9e094e0c16285113592"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
