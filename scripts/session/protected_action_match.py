@@ -210,17 +210,20 @@ def _option_value(words: list[str], flags: tuple[str, ...]) -> str | None:
 def _entry_spec(simple: sh.Simple, entry_points: list[str]) -> str | None:
     words = simple.words
     operand = None
+    sourced: list[str] = []
     if simple.command in ("bash", "sh", "source", "."):
         i = 1
         while i < len(words) and words[i].startswith(("-", "+")):
             word = words[i]
             takes = word in _SHELL_ARG_OPTIONS or (not word.startswith("--") and word[-1] in "oO")
+            if word in _SHELL_ARG_OPTIONS and i + 1 < len(words):
+                sourced.append(words[i + 1])
             i += 2 if takes else 1
         operand = words[i] if i < len(words) else None
     for spec in entry_points:
         path, *args = spec.split()
-        script = operand if operand is not None else words[0]
-        if script.endswith(path) and all(a in words for a in args):
+        scripts = [operand if operand is not None else words[0], *sourced]
+        if any(script.endswith(path) for script in scripts) and all(a in words for a in args):
             return spec
     return None
 

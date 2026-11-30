@@ -451,6 +451,9 @@ def test_entry_point_found_after_shell_option_argument() -> None:
         f"bash +o history {ENTRY}",
         f"bash --rcfile x {ENTRY}",
         f"bash --init-file x {ENTRY}",
+        f"bash -i --rcfile {ENTRY}",
+        f"bash -i --init-file {ENTRY}",
+        f"bash --init-file {ENTRY} -i",
         f"bash -e {ENTRY}",
         f"source {ENTRY}",
     ):

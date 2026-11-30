@@ -36,6 +36,7 @@ SHELL_NAMES = frozenset({"bash", "sh"})
 WRITE_COMMANDS = frozenset({"tee", "sed", "cp", "mv", "rm", "truncate", "dd", "ln"})
 TAIL_MARKERS = frozenset({"--", "-exec", "-execdir"})
 _CODE_LETTERS = {"python": "c", "perl": "eE", "node": "ep"}
+_INTERPRETER_NAME_RE = re.compile(r"venv-python|python[0-9.]*|perl|node")
 _INTERPRETER_LINE_RE = re.compile(r"(?:^|[\s/|&;(])(?:venv-python|perl|node|python[0-9.]*)(?=[\s]|$)")
 _OP_CHARS = frozenset("<>&|")
 _SHELL_LINE_RE = re.compile(r"(?:^|[\s/|&;(])(?:bash|sh|zsh|dash)(?=[\s<]|$)")
@@ -314,7 +315,7 @@ def _simple(
         if word in TAIL_MARKERS:
             _simple(command_words[idx + 1 :], stops, {"env": dict(env), "cwd": cwd}, out)
             break
-        if _starts_command(word, stops):
+        if _starts_command(word):
             _simple(command_words[idx:], stops, {"env": dict(env), "cwd": cwd}, out, found_after or command_words[0], False)
             break
     if scan_strings:
@@ -322,7 +323,7 @@ def _simple(
             _walk(arg, stops, out, where)
 
 
-def _starts_command(word: str, stops: tuple[str, ...]) -> bool:
+def _starts_command(word: str) -> bool:
     base = _basename(word)
     return base in WRAPPERS or base in ("terraform", "aws") or base in WRITE_COMMANDS
 
@@ -357,7 +358,7 @@ def _command_strings(words: list[str]) -> list[tuple[str, str]]:
             skip_next = False
             continue
         program = _basename(carrier)
-        if interpreter_kind(carrier):
+        if _INTERPRETER_NAME_RE.fullmatch(program):
             break
         if not word.startswith("-") or word == "-":
             if not (program == "env" and _ASSIGNMENT_RE.match(word)):
