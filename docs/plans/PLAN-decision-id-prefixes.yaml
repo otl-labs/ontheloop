@@ -1,0 +1,190 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: decision-id-prefixes
+intent: >-
+  Record in one Decision that a decision id names its issuer, not its tier (otl-NNN for On The Loop's decisions, dec-NNN
+  for a project's own), its form and #cN clause suffix, that ids are never reused or renamed, how this repository aliases
+  the two, what a release ships and how an upgrade treats an adopter's override (failing only on a deliberately
+  declared material change), and add the id grammar the entry delegates to decision-entry.yaml, so the enforces
+  edge (rec-5578) writes ids once (rec-5566, audit RB-05, T4.24 c7, Decision 196 cl.6).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-decision-id-prefixes.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no live tier_item claimed, so the Tier Item Freshness Gate is skipped):
+  rec-5566, release-boundary audit RB-05, the first slice of T4.24 c7 (deferred_post_mvp). Closes no roadmap criterion.
+cites: [dec:84, dec:196, dec:217, dec:276, dec:279]
+amends: [dec:196]
+scope:
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      Sidecar blocks DECISIONS-1 (the new direction entry, inserted after the intro) and DECISIONS-2 (a dated Amended-by
+      note appended to Decision 196).
+  - file: docs/contracts/decision-entry.yaml
+    action: Modify
+    purpose: >-
+      Sidecar blocks CONTRACT-1 (a terse amendment_log row) and CONTRACT-2 (the new top-level id_grammar key, issuers and
+      pattern, that the entry delegates).
+  - file: tests/checks/decisions/test_tier_id_prefixes.py
+    action: Create
+    purpose: rec-5566's acceptance node test_tier_b_and_c_prefixes_are_recorded, plus test_id_grammar_accepts_canonical_ids_only.
+bundled_recommendations: [rec-5566]
+followon_recs: []
+infrastructure_dependencies:
+  - "LAMBDA-DEPLOY DEFERRED (CD.16 / Decision 79): no Lambda-packaged file is in scope; DECISIONS.md reaches ops_decisions through the post-merge backfill only"
+acceptance_criteria:
+  - The committed governed text equals the approved sidecar (approved_text verify exits 0).
+  - Both new tests pass on HEAD and fail on origin/main.
+  - The new entry measures at or under decision-entry.yaml size_governance.measured_size_norm.cap_bytes.
+  - validate --pre passes, the decisions index is fresh and the full tier passes before hand-off.
+  - rec-5566 is closed by the merge's Resolves trailer, and the residual notes on rec-5578, rec-5580 and rec-5583 read back.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Prove the committed governed text is exactly the approved text.
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug decision-id-prefixes --expect 9d4fbfd649976173e758655ff7a08e2b4f889019a9c0cd47df76612599cefe1c
+    expected: Exit 0.
+    fix_if: A difference is reported - restore the approved words; any other change is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Duplicates validate_merge_step's approved-text binding, which runs in the PR fast tier.
+  - step: 2
+    phase: pre-deploy
+    action: Run the new tests; they must fail on origin/main and pass on HEAD.
+    command: bin/venv-python -m pytest tests/checks/decisions/test_tier_id_prefixes.py -q
+    expected: All 17 pass.
+    expected_literals: [17 passed]
+    fix_if: A failure - a sidecar block or the test was applied wrongly; fix the application, never the assertion.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The fast tier's affected-set selection runs the module on every PR touching DECISIONS.md or decision-entry.yaml.
+  - step: 3
+    phase: pre-deploy
+    action: Prove the index is fresh and the entry fits its cap.
+    command: >-
+      bin/venv-python -m scripts.decisions_index --check && bin/venv-python -c "import json, yaml; from scripts.decisions_md
+      import iter_decision_sections; from scripts.checks.decisions import entry_measure as m;
+      cap=yaml.safe_load(open('docs/contracts/decision-entry.yaml'))['size_governance']['measured_size_norm']['cap_bytes'];
+      rows=json.load(open('docs/decisions-index.json'))['decisions']; n=[r['number'] for r in rows if (r.get('title') or
+      '').startswith('A decision id names its issuer')]; assert len(n) == 1, n; t=open('docs/DECISIONS.md').read();
+      s=next(s for h, s in iter_decision_sections(t) if h.group(0).startswith(f'## Decision {n[0]}:'));
+      size=m.measured_bytes(s, (m.METADATA_ENVELOPE, m.REVERSAL_CONDITIONS, m.OPTIONS_CONSIDERED)); print('measured', size,
+      'cap', cap); assert size <= cap; print('DECISION_ID_ENTRY_FITS')"
+    expected: Exit 0, the two figures and the marker.
+    expected_literals: [DECISION_ID_ENTRY_FITS]
+    fix_if: Index stale - regenerate with scripts.decisions_index --write. Over the cap - stop and report; never trim approved words.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: validate_decisions_index_freshness and validate_decisions_size enforce both in the fast tier.
+  - step: 4
+    phase: pre-deploy
+    action: Run the decision, index and contract suites.
+    command: bin/venv-python -m pytest tests/checks/decisions tests/decisions_md tests/test_decisions_index.py tests/checks/contracts -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; a fix outside scope is a plan defect. Run it backgrounded.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier's affected-set selection runs these modules on every PR touching their sources.
+  - step: 5
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 6
+    phase: pre-deploy
+    action: Run the full tier before hand-off (backgrounded, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: Prove the merge synced the entry to ops_decisions, closed rec-5566 and kept the residual notes.
+    command: >-
+      bin/venv-python -m scripts.sync.ops sync && bin/venv-python -c "import json; rows=[json.loads(l) for l in
+      open('logs/.decisions-index.jsonl')]; new=[r for r in rows if (r.get('title') or '').startswith('A decision id names
+      its issuer')]; assert len(new) == 1 and new[0]['status'] == 'Decided', new; print('OPS_DECISIONS_OK')" &&
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5566', 'rec-5578', 'rec-5580', 'rec-5583']); r={x['id']:
+      x for x in rows}; assert r['rec-5566']['status'] == 'closed', r['rec-5566']['status']; assert all('otl-' in
+      r[k]['context'] for k in ('rec-5578', 'rec-5580', 'rec-5583')); print('RECS_OK')"
+    expected: OPS_DECISIONS_OK and RECS_OK.
+    fix_if: The entry row missing - re-run the decisions backfill through the portal. rec-5566 open - close it through update_rec with the merge sha. A note missing - re-apply it through update_rec.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: docs/DECISIONS.md
+    behavior: The new entry keeps its seven clauses, its kind, its amends edge on 196, its delegation of id_grammar and the phrases that fix the issuer meaning, form, minting, alias, upgrade rule and deliberate loudness; Decision 196 carries the Amended-by note.
+    verification_step: 2
+    test_selector: tests/checks/decisions/test_tier_id_prefixes.py::test_tier_b_and_c_prefixes_are_recorded
+    red_green_expectation: red before (no such entry), green after
+  - source: docs/contracts/decision-entry.yaml
+    behavior: id_grammar names the two issuers and its pattern accepts only canonical ids (lowercase, at least three digits, no extra zero, #cN clause).
+    verification_step: 2
+    test_selector: tests/checks/decisions/test_tier_id_prefixes.py::test_id_grammar_accepts_canonical_ids_only
+    red_green_expectation: red before (no id_grammar key), green after
+constraints:
+  - Approved words are copied from docs/plans/approved/decision-id-prefixes.yaml verbatim; {{N}} and {{DATE}} are filled at build (decision-entry.yaml metadata_envelope.number_assignment).
+  - No existing reference is migrated (Decision {{N}} cl.4); scripts/decisions_md.py is untouched (the parser is rec-5823's).
+  - The Tier B membership test (rec-5578) and snapshot text (rec-5580) are out of scope (operator ruling 2026-11-24).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Operator rulings: 2026-11-24 13:34Z rec-5566 waits for the 'what a release ships' discussion; the coordinator relayed on 2026-11-30 that Tier B test and snapshot text wait until reached and only the prefixes are settled here; 'start the plans at 19:00Z' (2026-11-30 17:59Z). Red rec-5785 deferred 2026-11-30 14:02Z (Agents in GitHub). Scheme card 'Issuer prefixes: otl-N and dec-N' (operator agreed in words 19:15Z); shipped prose cites otl ids and the customer-zero sentence (cl.4) agreed 19:22Z; card 'Fail until re-confirmed' tapped 19:26Z; 'make it rare, deliberately, and explicit' 19:29Z (cl.6 and the reversal conditions); alignment sign-off 'write the plan' 19:30Z."
+  - "Advisor (blind Fable, web-verified, 2026-11-30): /mnt/project-files/decision-growth/release-boundary/tier-prefixes/advisor-brief/ADVICE.md. Issuer not tier (ESLint plugin namespaces, Ruff codes, PEP/RFC series); stable never-reused ids (Nygard, PEP 1, RFC 7322); per-release ids rejected (OWASP ASVS asks citers to version-qualify); otl-/dec- tokens; home-repo alias; dangling-override finding; one parser. Not taken: a status index file format and a third-issuer reserved list (left to rec-5580 and a later Decision)."
+  - "Decision-scout round 1 FLAGS_FOUND (draft entry): 217 NOTE (slug vs number identity) answered in cl.3 (the generated index resolves each id to its file, Decision 217 cl.5 and cl.7); RELATED 134 cl.3 shared parser folded into cl.7; CITE added dec:279. Round 2 FLAGS_FOUND (plan and sidecar): 196 NOTE (cl.5-6 per-release status lists vs cl.4's no-history rule) answered in cl.5's words: a status, never the amendment history 196 cl.4 keeps out, so cl.4 is read, not amended; the id_grammar comment and the residual line now name cl.7 for the parser. Contradictions: none. Decisions triaged: 241 of 241. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.4 3/5. CITE list: dec:84, dec:196, dec:217, dec:276, dec:279."
+  - "Decision-scout round 3 FLAGS_FOUND (final sidecar): rounds 1-2 answers judged to hold. 279 NOTE (cl.2 'a gate clause goes in its own entry'): cl.5-6 are not a gate clause: they rule what an adopter's own checks do at upgrade, not an approval this repository grants or a mechanism earning autonomy here, so they stay with the id rules they depend on. 165 NOTE (unpadded legacy markers such as '# raise-approved: dec-75' vs id_grammar's canonical pattern): id_grammar is the canonical form new ids are written in; cl.4 keeps legacy forms, and rec-5823 (note appended 2026-11-30, read back) makes the parser normalise dec-N of any width so Decision 165's retroactive scan never breaks. Contradictions: none. Decisions triaged: 241 of 241. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.7 3/5."
+  - "Kind: direction (adopters write these ids into their supersedes edges); the approval binds the whole entry, so no kind-blind row is needed. The entry amends Decision 196 cl.6, a pre-276 clause that changes only by Decision (Decision 276 cl.7), and reads Decision 217 cl.5-7 (numbering, clause ids, index) without amending it."
+  - "Rehearsal (origin/main 6ad49d47, N=293): the 17 new test cases fail before (no entry, no id_grammar) and pass after; tests/checks/decisions, tests/decisions_md and tests/test_decisions_index.py pass (1060); the entry measures 4780 of 5120 B (options 641 of 1024 B). Drafts: /mnt/project-files/decision-growth/release-boundary/tier-prefixes/ (entry-draft.md, note-196.md, amendment-row.yaml, build-drafts/, gen_sidecar.py)."
+  - "Residual owners (Decision 181 cl.2): cl.7 rec-5823 (filed 2026-11-30, read back). The build appends a dated note to rec-5578 (enforces cites otl ids), rec-5580 (snapshot cites otl ids, lists every shipped otl id's status and marks material changes first) and rec-5583 (report an override of a no-longer-live otl id)."
+  - "red_overlap (2026-11-30, main 6ad49d47): clear, no reds. The build re-runs it (execution step 1)."
+  - "Approval (Decision 246; direction entry, approved whole): pending -- dispatched after plan-critique PROCEED."
+  - "Parallel: rec-4673 (settings rename) and rec-5571 (boto3 freeze) plans may also insert Decisions; whichever builds second refills {{N}} at rebase. rec-5578 must not build concurrently with this plan (BUILD-PATH.md)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c2a1f3142985b24f7a5564daad5a7e87e8cbef6361bfa123ccba07b42e703a7d"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a0bec4015b06ba26b7a7fbd520329a0e04d4322e3e405d1b71b8b246a321933a"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d1aa9dbfc61d061bad900fedcb55e5eebd686470e8c81cadbc5b5ab48131a499"}
+  - {gate: wording-check, round: 1, verdict: PASS, digest: b8068ba8383e231035f0230ca09f4a3c5a013a5b8d8923afd701b5e4e44b37f5, base: 6ad49d477d75db9075dc8bd50fbbeaa7f98b3615, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: PASS, digest: 9d4fbfd649976173e758655ff7a08e2b4f889019a9c0cd47df76612599cefe1c, base: 6ad49d477d75db9075dc8bd50fbbeaa7f98b3615, selection: complete}  # pragma: allowlist secret
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Rebase onto origin/main; confirm the last wording-check row's base is an ancestor of HEAD and each block's before-text still occurs once (else stop and report a plan defect); run bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-decision-id-prefixes.yaml and stop on a block.
+  - Apply the four sidecar blocks' after-text verbatim, filling {{N}} with the next free Decision number and {{DATE}} with the build date; regenerate docs/decisions-index.json with bin/venv-python -m scripts.decisions_index --write.
+  - Create tests/checks/decisions/test_tier_id_prefixes.py from /mnt/project-files/decision-growth/release-boundary/tier-prefixes/build-drafts/test_tier_id_prefixes.py; confirm it fails on origin/main (git worktree add ../rb origin/main; copy the test into it; run step 2's pytest there and expect failures; git worktree remove ../rb).
+  - Execute Verification Plan steps 1-5 - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55).
+  - >-
+    CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true in the
+    implementation commit, which carries 'Resolves: rec-5566'; git fetch origin main && git rebase origin/main (refill
+    {{N}} if main gained a Decision); re-run red_overlap; re-run steps 1-5 on the closure commit and run step 6 last on
+    that same commit, backgrounded from the top-level session with a 2 h limit; push.
+  - >-
+    Handoff: open the PR ready for review only after steps 1-6 pass; subscribe to its activity; merge per
+    docs/contracts/git-ops.yaml resolves_trailer and merge_step (merge_step premerge --expect the sidecar digest, squash
+    commit_message carrying 'Resolves: rec-5566', expectedHeadSha, merge_step readback).
+  - >-
+    After the merge, append through bin/venv-python -m scripts.ops_data_portal --update-rec (context written back whole
+    with the note appended, read back with recs_by_ids): rec-5578 "[{{DATE}} NOTE] Decision {{N}}: enforces edges cite
+    On The Loop's decisions as otl-NNN (#cN for a clause), read through rec-5823's parser."; rec-5580 "[{{DATE}} NOTE]
+    Decision {{N}} cl.4-6: the snapshot cites otl ids only, lists the status of every otl id ever shipped (live,
+    amended, superseded, no longer shipped) and lists material changes first."; rec-5583 "[{{DATE}} NOTE] Decision {{N}} cl.5-6: an override fails at upgrade
+    only when a clause it overrides was declared materially changed or its otl target was superseded, never silently."; then run step 7.
+  - >-
+    Report, as separate facts: what was implemented; the readiness state (bin/venv-python -m
+    scripts.session.github_readiness); the full-tier exit plus validation_result --verify-head for the pushed HEAD;
+    structured postflight evidence (bin/venv-python -m scripts.session.postflight --evidence); the push, PR number, CI
+    result and read-back merge SHA; step 7's read-back.
+rollback: >-
+  Before merge, drop the branch. After merge, roll forward, never revert: a new Decision supersedes this entry
+  (Decision 177), and id_grammar follows it.
