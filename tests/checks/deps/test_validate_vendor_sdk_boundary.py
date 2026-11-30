@@ -93,6 +93,11 @@ class Repo:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
 
+    def commit(self) -> None:
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "next")
+        self.base = self.git("rev-parse", "HEAD").stdout.strip()
+
     def linter(self, edges: dict[str, list[str]], **kw: object) -> None:
         self.write(".importlinter", _linter(edges, **kw))  # type: ignore[arg-type]
 
@@ -366,3 +371,132 @@ def test_repository_is_clean(monkeypatch: pytest.MonkeyPatch) -> None:
     failed: list[str] = []
     vsb.validate_vendor_sdk_boundary(failed, root=REPO)
     assert failed == []
+
+
+def _fails_with(repo: Repo, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    assert any(text in f for f in _check(repo, monkeypatch))
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [("a: [", "does not parse"), ("- 1\n", "not a mapping"), ("neutral_imports: {yaml: ''}\n", "vendor_families")],
+)
+def test_malformed_boundary_shapes_fail(repo: Repo, monkeypatch: pytest.MonkeyPatch, content: str, expected: str) -> None:
+    repo.write("docs/contracts/import-boundary.yaml", content)
+    _fails_with(repo, monkeypatch, expected)
+
+
+def test_neutral_imports_shape_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.boundary(neutral_imports={"yaml": ""})
+    _fails_with(repo, monkeypatch, "neutral_imports must map")
+
+
+def test_unparsable_ports_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.write("docs/contracts/ports.yaml", "a: [")
+    _fails_with(repo, monkeypatch, "stale entry")
+
+
+def test_missing_and_unparsable_linter_fail(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.write(".importlinter", "[importlinter\n")
+    _fails_with(repo, monkeypatch, "does not parse")
+    (repo.path / ".importlinter").unlink()
+    _fails_with(repo, monkeypatch, "is absent")
+
+
+def test_boundary_absent_at_head_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    (repo.path / "docs/contracts/import-boundary.yaml").unlink()
+    _fails_with(repo, monkeypatch, "is absent")
+
+
+def test_unbuildable_graph_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.write("src/bad.py", "def (:\n")
+    _fails_with(repo, monkeypatch, "import graph could not be built")
+
+
+def test_unlocatable_root_package_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.linter(_EDGES, roots="src scripts ghost")
+    _fails_with(repo, monkeypatch, "ghost cannot be located")
+
+
+def test_include_external_packages_must_be_true(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.write(
+        ".importlinter", _linter(_EDGES).replace("include_external_packages = True", "include_external_packages = False")
+    )
+    _fails_with(repo, monkeypatch, "include_external_packages must be True")
+
+
+def test_pyproject_shadow_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.write("pyproject.toml", "[tool.importlinter]\nroot_packages = ['src']\n")
+    _fails_with(repo, monkeypatch, "pyproject.toml")
+
+
+def test_contract_roots_and_indirect_flag_fail(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.linter(_EDGES, extra={"aws": {"allow_indirect_imports": "False", "source_modules": "\n    src"}})
+    failed = _check(repo, monkeypatch)
+    assert any("source_modules must equal" in f for f in failed)
+    assert any("allow_indirect_imports must be True" in f for f in failed)
+
+
+def test_adapter_location_of_whole_root_package_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.ports(
+        {
+            "ports": [
+                {"id": "store", "adapters": [{"id": "s3", "status": "implemented", "location": "src/"}]},
+                _PORTS["ports"][1],
+            ]
+        }
+    )
+    _fails_with(repo, monkeypatch, "whole root package")
+
+
+def test_contract_and_family_must_pair(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.linter(_EDGES, fams={"aws": ["boto3", "botocore"], "duckdb": ["duckdb"]})
+    failed = _check(repo, monkeypatch)
+    assert any("has no family in vendor_families" in f for f in failed)
+    assert any("vendor family llm has no" in f for f in failed)
+
+
+def test_name_in_neutral_and_family_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.boundary(neutral_imports={"yaml": "parsing", "boto3": "wrong"})
+    repo.write("src/core.py", "import yaml\nimport boto3\n")
+    _fails_with(repo, monkeypatch, "more than one of neutral_imports")
+
+
+def test_family_dropping_a_name_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.boundary(
+        vendor_families={"aws": ["boto3"], "llm": ["litellm"]}, neutral_imports={"yaml": "parsing", "botocore": "moved"}
+    )
+    repo.linter({"aws": ["scripts.legacy -> boto3"], "llm": _EDGES["llm"]}, fams={"aws": ["boto3"], "llm": ["litellm"]})
+    _fails_with(repo, monkeypatch, "dropped names")
+
+
+def test_unresolvable_base_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(root: object = None) -> str:
+        raise RuntimeError("no base")
+
+    monkeypatch.setattr(_common, "status_diff_base", boom)
+    failed: list[str] = []
+    vsb.validate_vendor_sdk_boundary(failed, root=repo.path)
+    assert any("diff base could not be resolved" in f for f in failed)
+
+
+def test_broken_linter_at_base_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    good = (repo.path / ".importlinter").read_text(encoding="utf-8")
+    repo.write(".importlinter", "[importlinter\n")
+    repo.commit()
+    repo.write(".importlinter", good)
+    _fails_with(repo, monkeypatch, "does not parse")
+
+
+def test_adapter_outside_root_packages_exempts_nothing(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    adapters = [*_PORTS["ports"][0]["adapters"], {"id": "tf", "status": "implemented", "location": "terraform/x.tf"}]
+    repo.ports({"ports": [{"id": "store", "adapters": adapters}, _PORTS["ports"][1]]})
+    repo.boundary(family_adapters={"aws": ["store.s3", "store.tf"], "llm": ["model.litellm"]})
+    repo.commit()
+    repo.write("scripts/other.py", "import boto3\n")
+    repo.linter({**_EDGES, "aws": [*_EDGES["aws"], "scripts.other -> boto3"]})
+    _fails_with(repo, monkeypatch, "scripts.other -> boto3")
+
+
+def test_families_leg_needs_a_parsed_config() -> None:
+    assert vsb._leg_families(REPO, vsb._Snap()) == []

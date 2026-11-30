@@ -240,10 +240,7 @@ def _leg_packages(root: Path, dirs: dict[str, str | None]) -> tuple[list[str], i
 
 def _leg_shadow(root: Path, cfg: configparser.ConfigParser) -> list[str]:
     errs: list[str] = []
-    try:
-        top = dict(cfg["importlinter"])
-    except (KeyError, configparser.Error):
-        return [f"{_LINTER} has no [importlinter] section"]
+    top = dict(cfg["importlinter"])
     for key in sorted(set(top) - _TOP_KEYS):
         errs.append(f"{_LINTER} [importlinter] key {key} is outside the allowlist {sorted(_TOP_KEYS)}")
     if top.get("include_external_packages", "").strip().lower() != "true":
