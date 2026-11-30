@@ -113,7 +113,7 @@ def test_rejects_unknown_kind(root: Path, capsys: pytest.CaptureFixture[str]) ->
 
 # (c) the defining rule: a secret or private row may never name a tracked or in-tree home.
 def test_rejects_secret_row_in_tracked_home(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, lambda d: _row(d, "ports.change_surface.github.token")["homes"].update(local="platform_file"))
+    _mutate(root, lambda d: _row(d, "ports.change_surface.github.token")["homes"].update(local="project_file"))
     _expect_failure(root, capsys, "secret/private row names tracked/in-tree home")
 
 
@@ -128,7 +128,7 @@ def test_rejects_kind_homes_secret_naming_tracked_home(root: Path, capsys: pytes
 
 
 def test_rejects_home_not_allowed_for_kind(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, lambda d: _row(d, "clouds.aws.profile")["homes"].update(local="platform_file"))
+    _mutate(root, lambda d: _row(d, "clouds.aws.profile")["homes"].update(local="project_file"))
     _expect_failure(root, capsys, "is not allowed for kind")
 
 
@@ -340,23 +340,25 @@ def test_rejects_gates_row_value_outside_the_enum(root: Path, capsys: pytest.Cap
     _expect_failure(root, capsys, "defaults must each be in_session or actions")
 
 
-def test_rejects_platform_file_with_an_unread_gates_key(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (root / "ontheloop").mkdir()
-    (root / "ontheloop" / "platform.yaml").write_text(
-        "gates:\n  plan_critic:\n    verdict_source: actions\n", encoding="utf-8"
-    )
+def _project_file(root: Path) -> Path:
+    target = root / yaml.safe_load((root / _CONTRACT).read_text(encoding="utf-8"))["files"]["project_file"]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def test_rejects_project_file_with_an_unread_gates_key(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _project_file(root).write_text("gates:\n  plan_critic:\n    verdict_source: actions\n", encoding="utf-8")
     _expect_failure(root, capsys, "sets a gate no reader reads")
 
 
-def test_rejects_unparseable_platform_file(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (root / "ontheloop").mkdir()
-    (root / "ontheloop" / "platform.yaml").write_text("gates: [unclosed\n", encoding="utf-8")
-    _expect_failure(root, capsys, "ontheloop/platform.yaml does not parse")
+def test_rejects_unparseable_project_file(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    target = _project_file(root)
+    target.write_text("gates: [unclosed\n", encoding="utf-8")
+    _expect_failure(root, capsys, f"{target.relative_to(root).as_posix()} does not parse")
 
 
-def test_platform_file_without_a_gates_key_passes(root: Path) -> None:
-    (root / "ontheloop").mkdir()
-    (root / "ontheloop" / "platform.yaml").write_text("other: 1\n", encoding="utf-8")
+def test_project_file_without_a_gates_key_passes(root: Path) -> None:
+    _project_file(root).write_text("other: 1\n", encoding="utf-8")
     _seed_every_reader(root)
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
@@ -405,3 +407,79 @@ def test_rule_m_rejects_a_bad_verdict_app_row(
 ) -> None:
     _mutate(root, mutate)
     _expect_failure(root, capsys, needle)
+
+
+def _set_files(**values: Any) -> Callable[[dict[str, Any]], None]:
+    return lambda d: d["files"].update(values)
+
+
+def test_paths_are_read_from_the_files_key(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, _set_files(project_file="cfg/settings.yaml"))
+    (root / "cfg").mkdir()
+    (root / "cfg" / "settings.yaml").write_text("gates:\n  plan_critic:\n    verdict_source: actions\n", encoding="utf-8")
+    _expect_failure(root, capsys, "cfg/settings.yaml sets a gate no reader reads")
+
+
+def test_resolved_row_home_reads_the_files_key(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, _set_files(project_file="cfg/settings.yaml"))
+    _mutate(
+        root,
+        lambda d: _row(d, "clouds.aws.region")["this_repository"].update(status="resolved", current_home="cfg/settings.yaml"),
+    )
+    _expect_failure(root, capsys, "resolved row names 'cfg/settings.yaml', which does not exist")
+
+
+def test_retired_path_present_is_a_finding(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, _set_files(retired=["old/settings.yaml"]))
+    (root / "old").mkdir()
+    (root / "old" / "settings.yaml").write_text("other: 1\n", encoding="utf-8")
+    _expect_failure(root, capsys, "old/settings.yaml is retired and must not exist")
+
+
+def test_retired_folder_or_absent_path_is_not_a_finding(root: Path) -> None:
+    _mutate(root, _set_files(retired=["old/settings.yaml", "gone/settings.yaml"]))
+    (root / "old" / "settings.yaml").mkdir(parents=True)
+    _seed_every_reader(root)
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert failed == []
+
+
+@pytest.mark.parametrize(
+    ("values", "needle"),
+    [
+        ({"project_file": "/abs/settings.yaml"}, "must be a normalised relative path"),
+        ({"project_file": "./ontheloop/settings.yaml"}, "must be a normalised relative path"),
+        ({"project_file": "ontheloop//settings.yaml"}, "must be a normalised relative path"),
+        ({"project_file": "ontheloop\\settings.yaml"}, "must be a normalised relative path"),
+        ({"project_file": "../settings.yaml"}, "must be a normalised relative path"),
+        ({"project_file": "ontheloop/settings.toml"}, "must be a .yaml file"),
+        ({"project_file": "ontheloop/"}, "must not end with '/'"),
+        ({"local_root": "state"}, "must end with '/'"),
+        ({"local_root": "./"}, "must be a normalised relative path"),
+        ({"local_root": "/"}, "must be a normalised relative path"),
+        ({"local_root": "state/", "project_file": "state/settings.yaml"}, "sits under files.local_root"),
+        ({"retired": ["../old.yaml"]}, "files.retired entry '../old.yaml' must be a normalised relative path"),
+        ({"retired": ["old/"]}, "files.retired entry 'old/' must not end with '/'"),
+        ({"project_file": "cfg/s.yaml", "retired": ["cfg/s.yaml"]}, "names the settings file or per-clone state"),
+        ({"project_file": "cfg/s.yaml", "retired": ["CFG/S.yaml"]}, "names the settings file or per-clone state"),
+        ({"local_root": "state/", "retired": ["state/config.yaml"]}, "names the settings file or per-clone state"),
+    ],
+)
+def test_files_shape_is_checked(root: Path, capsys: pytest.CaptureFixture[str], values: dict[str, Any], needle: str) -> None:
+    _mutate(root, _set_files(**values))
+    _expect_failure(root, capsys, needle)
+
+
+@pytest.mark.parametrize("files", [None, {"project_file": "x.yaml"}, {"project_file": 1, "local_root": "a/", "retired": []}])
+def test_files_block_that_does_not_load_fails(root: Path, capsys: pytest.CaptureFixture[str], files: Any) -> None:
+    def _put(d: dict[str, Any]) -> None:
+        if files is None:
+            del d["files"]
+        else:
+            d["files"] = files
+
+    _mutate(root, _put)
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert failed == ["Project configuration contract"]
