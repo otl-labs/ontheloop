@@ -1,0 +1,278 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: pipe-fed-shell
+intent: >-
+  The protected-action gate refuses a command that names a protected keyword when a shell or interpreter in it reads
+  its program from a pipe or a process substitution (echo '<cmd>' | bash, bash <(...), source <(...),
+  echo '<code>' | python3), because the gate cannot read that program; the refusal says to pass the program as an
+  argument, which the gate does read (rec-5788, Decision 203 fail-closed).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-pipe-fed-shell.yaml
+phase: >-
+  security_advisory (soft-warn exception category): rec-5788, a gate gap named as a known limit by
+  PLAN-protected-action-launchers. No tier_item is claimed and no exit criterion is closed.
+closes_criteria: []
+cites: [dec:203, dec:235, dec:239, dec:246, dec:279]
+scope:
+  - file: scripts/session/protected_action_shell.py
+    action: Modify
+    purpose: >-
+      Built on PLAN-protected-action-launchers' walk() (rec-5786) and rec-5803's |& normalisation. Walk gains
+      stdin_programs (a list, default empty, de-duplicated in first-seen order in walk()): one entry per program reader
+      that takes its program from standard input, written as the simple command's words up to and including the
+      reader (bash, setsid bash, then bash). A reader is any word of a simple command whose basename is in a new
+      STDIN_SHELLS (bash, sh, zsh, dash, ksh, fish) or that interpreter_kind names (python with any suffix,
+      venv-python, perl, node), whatever words come before it, or source or . as the command's first word. After the
+      reader's options (consuming the next word: a shell's -o, +o, -O, +O, any combined single-dash option word ending
+      in o or O, --rcfile, --init-file; python's -W and -X; node's -r, --require, --import), it takes its program from
+      standard input unless it carries a command-string or code flag (a shell's c in a single-dash option word,
+      --command or a prefix of it six characters or longer, also as =value; an interpreter's _CODE_LETTERS letter,
+      --eval, or python's m), and then only when (a) it names no operand, names -, or (a shell) carries s in a
+      single-dash option word, and the text is fed, or (b) its operand is /dev/stdin, /dev/fd/N or /proc/self/fd/N.
+      For source and ., the operand alone decides: (b), or no operand while fed. Fed: the tokens of the text _walk is
+      reading hold a | (|& is normalised to | by rec-5803) or a < or > token followed by (, or an enclosing _walk was
+      fed; _walk takes a fed_in argument (default False) and passes its fed value into every $(...) and backtick
+      span, -c and eval string and here-string program it walks, so a group, compound command, function body or
+      nested -c string inherits it. The tokens are lexed once before that recursion; the recursion order and every
+      Simple and inline entry stay as they are. stdin_programs is computed once per simple command at the _walk
+      level, never again in _simple's candidate or tail-marker recursion. walk() raises nothing it did not raise
+      before. Scratch proof: /mnt/project-files/pipe-fed-shell/evidence/prototype-v2.diff on top of the rec-5786
+      prototype (base-rec5786-prototype-v4.diff), about 75 added lines across three modules; probe-v2.txt.
+    new_imports: []
+  - file: scripts/session/protected_action_match.py
+    action: Modify
+    purpose: >-
+      New public class UnreadProgram(ValueError). classify() raises it, before any hit is computed, when the walk has
+      stdin_programs, with the refusal text "protected-action-gate: <entries, comma-joined> reads its program from a
+      pipe or a process substitution, which the gate cannot read, and the command names a protected keyword; no
+      approve line clears this. Pass the program as an argument (bash -c '<program>', python3 -c '<code>') so the gate
+      can read it; if a shell or interpreter name here is only text (grep bash), write it so it is not the bare name
+      ([b]ash)." tamper_message refuses a command naming the transcript whose walk has stdin_programs, as it refuses
+      one with a heredoc. Nothing else changes; a walk with no stdin_programs classifies exactly as before.
+    new_imports: []
+  - file: .claude/hooks/protected_action_gate.py
+    action: Modify
+    purpose: >-
+      _decide catches match.UnreadProgram before its existing except ValueError and writes str(exc) to stderr with exit
+      2; every other ValueError keeps today's message. classify_prev is unchanged (a previous command that raises
+      matches nothing).
+    new_imports: []
+  - file: docs/contracts/protected-actions.yaml
+    action: Modify
+    purpose: >-
+      Exactly the approved-text sidecar's four blocks: gate.shell_parsing gains the program-reader sentence;
+      fail_closed gains an item (refused whatever approve lines exist, naming the reader and the fix; the tamper rule
+      refuses such a command naming the transcript); known_limits replaces rec-5786's "program text a shell reads from
+      a pipe or a process substitution or that source reads from standard input (rec-5788)" with what stays open
+      (readers it does not name, such as ssh, busybox sh or a shell named by a variable, and words read from standard
+      input, such as xargs arguments or "$(cat)"); one new amendment_log entry. contract_version stays 2 (additive:
+      the gate refuses more and allows nothing it refused before). Gated wording (approval-routing.yaml gated.files).
+    new_imports: []
+  - file: docs/plans/approved/pipe-fed-shell.yaml
+    action: Create
+    purpose: >-
+      Approved-text sidecar for the contract blocks (Decision 246), written against the contract as rec-5786's build
+      leaves it; the operator approves it on its approval run before the plan PR merges.
+    new_imports: []
+  - file: tests/test_session_protected_action_shell.py
+    action: Modify
+    purpose: >-
+      Add test_shell_reading_a_pipe_fails_closed (rec-5788's acceptance node): walk(...).stdin_programs names the
+      expected reader for echo '<tf cmd>' | bash, | sh -x, | bash -s, | bash -, |& bash, | zsh, | ksh, | fish,
+      | setsid bash (setsid bash), | nohup bash, | env -i bash --norc, bash <(...), bash -x <(...), bash < <(...),
+      source <(...), . <(...), | source /dev/stdin, | bash /dev/fd/0, tee >(bash).
+      Add test_fed_state_reaches_groups_and_nested_strings: | (bash), | { :; bash; }, | if true; then bash; fi,
+      | while read -r l; do bash; done, f(){ bash; }; ... | f, | bash -c 'bash', $(echo x | bash) each record a reader.
+      Add test_interpreter_reading_a_pipe_is_recorded: | python3, | python3 -, | python3 -W ignore, | bin/venv-python,
+      | perl, | node, python3 <(...).
+      Add test_program_on_the_command_line_records_nothing (stdin_programs == []): | bash <entry> check,
+      | bash -euo pipefail -c '<cmd>', | bash -lc '<cmd>', | fish --command='<cmd>', | python3 -m json.tool,
+      | python3 -c '<code>', | python3 tools/x.py, bash < scripts/x.sh, plain bash <entry>, diff <(a) <(b),
+      | grep -c '[b]ash', terraform version; bash scripts/x.sh, and every walk() result's commands and inline
+      unchanged against the same command with the pipe removed where the reader is absent. Keeps the module's 100%
+      line floor.
+    new_imports: []
+  - file: tests/test_session_protected_action_match.py
+    action: Modify
+    purpose: >-
+      Add test_unread_program_refuses_classification: classify raises UnreadProgram (an instance of ValueError) for
+      echo '<tf cmd>' | bash, bash <(...), | setsid bash and echo '<boto3 secret code>' | python3, its text naming the
+      reader, "no approve line clears this" and "[b]ash"; the accepted false positives grep -rn terraform docs |
+      grep -c bash and find terraform -name '*.sh' | xargs bash raise it, and their self-serve forms (grep -c '[b]ash')
+      classify as nothing; | bash -euo pipefail -c '<tf cmd>' and echo x | bash <entry> check keep their hits.
+      Add test_unread_program_is_a_transcript_write: tamper_message refuses echo 'rm T' | bash and
+      echo 'open(T, "w")' | python3, and passes cat T | grep rm and tail -5 T. Keeps the module's 100% line floor.
+    new_imports: []
+  - file: tests/hooks/test_protected_action_gate.py
+    action: Modify
+    purpose: >-
+      Add test_program_read_from_a_pipe_is_refused: the real hook refuses echo '<APPLY>' | bash (exit 2, stderr
+      holding "reads its program from a pipe" and "bash -c") even with a transcript holding the approve line for
+      tf-state-change github; a command naming no coarse keyword (curl -s https://example.invalid/x | bash) exits 0;
+      an unbalanced-quote terraform command still gets the existing "could not be parsed" message. No existing node
+      or pin changes.
+    new_imports: []
+bundled_recommendations: [rec-5788]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "Every pipe, process-substitution and stdin-path form in the shell test's lists records its reader, and classify raises UnreadProgram for each that names a coarse keyword; the command-line controls record nothing and classify as before."
+  - "The real hook refuses echo '<terraform apply>' | bash with the reader-naming message even when an approve line for that apply exists, and allows a pipe into bash that names no coarse keyword."
+  - "tamper_message refuses a pipe-fed reader in a command naming the transcript and still passes cat and tail reads."
+  - "docs/contracts/protected-actions.yaml equals main with the sidecar's blocks applied; the sidecar's approval run is approved."
+  - "No existing assertion is loosened or changed."
+  - "rec-5788 closes through the merge's Resolves trailer with its acceptance node passing."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5788's acceptance node passes.
+    command: bin/venv-python -m pytest tests/test_session_protected_action_shell.py::test_shell_reading_a_pipe_fails_closed -q
+    expected: exit 0 with 1 passed; on main the node does not exist (red before)
+    fix_if: a form records no reader; trace it through _walk's fed value and _reads_stdin
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: protected-action-stdin-program
+  - step: 2
+    phase: pre-deploy
+    action: Every new node this plan names passes.
+    command: >-
+      bin/venv-python -m pytest tests/test_session_protected_action_shell.py::test_shell_reading_a_pipe_fails_closed
+      tests/test_session_protected_action_shell.py::test_fed_state_reaches_groups_and_nested_strings
+      tests/test_session_protected_action_shell.py::test_interpreter_reading_a_pipe_is_recorded
+      tests/test_session_protected_action_shell.py::test_program_on_the_command_line_records_nothing
+      tests/test_session_protected_action_match.py::test_unread_program_refuses_classification
+      tests/test_session_protected_action_match.py::test_unread_program_is_a_transcript_write
+      tests/hooks/test_protected_action_gate.py::test_program_read_from_a_pipe_is_refused -q
+    expected: exit 0, no failures; each node exists (pytest exits 4 on a missing node)
+    fix_if: a failure; fix the code or add the missing case, never relax an assertion
+    hermetic: true
+    expected_literals: ["7 passed"]
+    graduation: waive
+    graduation_waiver_reason: The fast tier already selects these files for any change to the gate modules (mirror mapping plus the hook tests); a shard would duplicate that selection.
+  - step: 3
+    phase: pre-deploy
+    action: Every existing node in the gate, walker, match, approvals, launcher and tripwire suites still passes.
+    command: >-
+      bin/venv-python -m pytest tests/test_session_protected_action_shell.py tests/test_session_protected_action_match.py
+      tests/test_session_protected_action_launchers.py tests/hooks/test_protected_action_gate.py tests/test_session_rec_writer_match.py
+      tests/hooks/test_rec_writer_tripwire.py tests/test_session_protected_action_approvals.py -q
+    expected: exit 0, no failures
+    fix_if: a failure; fix the code, never relax an assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole files on purpose (every existing node must still pass); the fast tier already selects them for any change to the gate modules.
+  - step: 4
+    phase: pre-deploy
+    action: Both changed gate modules keep their 100% line floor against their own mapped test file.
+    command: >-
+      bin/venv-python -m pytest tests/test_session_protected_action_shell.py --cov=scripts.session.protected_action_shell
+      --cov-report=term-missing --cov-fail-under=100 -q && bin/venv-python -m pytest tests/test_session_protected_action_match.py
+      --cov=scripts.session.protected_action_match --cov-report=term-missing --cov-fail-under=100 -q
+    expected: exit 0, both modules at 100% line coverage from their own test file
+    fix_if: a missed line; add the case to that module's own test file, or remove the dead line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: pytest-cov is dev-only (absent from requirements-fast.txt), so the step cannot replay in venv-less CI; the coverage checker in the full tier guards the floor.
+  - step: 5
+    phase: pre-deploy
+    action: The contract carries exactly the approved words.
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug pipe-fed-shell --base origin/main
+    expected: exit 0
+    fix_if: verify names a difference; make the contract match the sidecar, never the reverse
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Reads origin/main, so it is not hermetic; validate_merge_step enforces the same binding in PR CI.
+  - step: 6
+    phase: pre-deploy
+    action: >-
+      Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy),
+      launched as the Bash tool's tracked background task (run_in_background true, timeout 7200000), never detached.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Live hook on merged main: after git fetch origin main, confirm the working tree's gate modules equal merged
+      main's, then pipe a Bash payload for echo '<terraform apply>' | bash into the registered shim and read its
+      message and exit code.
+    command: >-
+      git fetch -q origin main && git diff --quiet origin/main -- scripts/session/ .claude/hooks/ && printf '%s'
+      '{"tool_name":"Bash","tool_input":{"command":"echo '"'"'terraform -chdir=terraform/personal apply'"'"' | bash"},"transcript_path":"","cwd":"'"$PWD"'"}'
+      | bash .claude/hooks/protected_action_gate.sh 2>&1; echo "exit=$?"
+    expected: >-
+      the output says bash reads its program from a pipe or a process substitution and ends exit=2; on main before
+      the merge the same payload exits 0
+    fix_if: exit=0, an unavailable message, or the diff check fails; stop and report
+    hermetic: false
+  - step: 8
+    phase: post-deploy
+    action: rec-5788 is closed by the merge's Resolves trailer.
+    command: >-
+      AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids,
+      make_reader; rows, _ = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5788']);
+      print([(r['id'], r['status']) for r in rows])"
+    expected: closed, after the closure job runs on the merge commit
+    fix_if: still open; read the closure job log for the refusal marker and fix its cause, never a direct status write
+    hermetic: false
+test_obligations:
+  - source: scripts/session/protected_action_shell.py
+    behavior: a shell or interpreter that takes its program from a pipe, a process substitution or a stdin path is recorded, through groups and nested strings
+    verification_step: 1
+    test_selector: tests/test_session_protected_action_shell.py::test_shell_reading_a_pipe_fails_closed
+    red_green_expectation: red before (the node and Walk.stdin_programs do not exist on main), green after
+  - source: scripts/session/protected_action_match.py
+    behavior: classify refuses such a command with UnreadProgram and its message; tamper refuses it when it names the transcript
+    verification_step: 2
+    test_selector: tests/test_session_protected_action_match.py::test_unread_program_refuses_classification
+    red_green_expectation: red before (UnreadProgram does not exist on main, so the node errors), green after
+  - source: .claude/hooks/protected_action_gate.py
+    behavior: the hook prints the UnreadProgram message and exits 2 whatever approve lines exist
+    verification_step: 2
+    test_selector: tests/hooks/test_protected_action_gate.py::test_program_read_from_a_pipe_is_refused
+    red_green_expectation: red before (echo '<APPLY>' | bash exits 0 on main), green after
+  - source: docs/contracts/protected-actions.yaml
+    behavior: the contract carries exactly the sidecar's four blocks
+    verification_step: 5
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug pipe-fed-shell --base origin/main
+    red_green_expectation: red before (the contract lacks the sidecar's words, so verify names the differences), green after
+constraints:
+  - "docs/contracts/protected-actions.yaml is gated: the build changes only the sidecar's words."
+  - "Gate modules are code-owned by the operator (.github/CODEOWNERS): the build PR merges only after his word on the final diff (Decision 246 cl.4), on top of code review PROCEED and green CI."
+  - "Deny-only: nothing removes a command, an inline entry or a hit; the new check only refuses."
+  - "No existing assertion is loosened or changed (Decision 235)."
+  - "handoff_push_parse.py is not edited (it also serves the handoff gate)."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Build order: starts only after rec-5786's build (PLAN-protected-action-launchers) and rec-5803's build (|& read as a pipe) are on main; rec-5788 depends on both. The build re-reads walk() on main and fits this change to it."
+  - "Probe: /mnt/project-files/pipe-fed-shell/evidence/probe.txt (main 4fe3bc25 and the rec-5786 prototype: every form classifies as nothing) and probe-v2.txt (prototype v2: every form refused, controls unchanged; 98 of the 99 existing gate, walker, match, approvals and tripwire nodes pass, the one failure being the assertion rec-5786 already replaces)."
+  - "Blind Fable consult (advisor-brief/ADVICE.md): any reader word counts, no launcher list (matches rec-5786's generic scan); a flag on the walk plus a ValueError subclass from classify, not a raise in walk() (the rec-writer tripwire fails open on any exception); one sidecar against the post-rec-5786 contract; |& planned separately and first (rec-5803). Its extra risks are folded in: fed state inherited by groups and nested strings, --command not read as stdin, interpreters covered (also asked by the rec-5795 planner), words read from standard input named as a known limit."
+  - "Accepted false positives (fail closed, only in a command that names a coarse keyword): a bare reader name after a pipe that is only text (grep -c bash, xargs bash) and a bare reader with no program anywhere in a piped command; the refusal names the [b]ash rewrite, which the match test proves classifies as nothing."
+  - "Wording sequencing: the known_limits block's before words are rec-5786's approved after words, so the wording check, the approval run and the plan PR merge wait until rec-5786's build is on main; the other three blocks anchor on words main has today."
+  - "Shared walker: rec_writer_match and PLAN-validate-launch-guard (rec-5695) read walk(); the new Walk field is additive and neither reads it. rec-5795's plan (python -W hides -c) edits the same modules and gate.shell_parsing; whichever builds second rebases."
+  - "Graduated shard protected-action-gate-hook (tests/hooks/test_protected_action_gate.py::test_protected_action_denied_without_authorisation) is kept unchanged: this plan adds a node to that file and changes none."
+  - "PLAN-protected-action-launchers and PLAN-telemetry-content-edit-hook (both unbuilt) also scope protected-actions.yaml; this sidecar shares no words with the telemetry plan's blocks; whichever lands second rebases. If that plan's PROTECTED edit hook is live when this build starts, write this plan's path to .claude/protected_edit_plan as its message says."
+  - "Decision-scout verdict NO_FLAGS (round 1). CITE: 203, 235, 239, 246, 279. CONTRADICT: none. SPIRIT: none. RELATED: 143, 163, 283, 245, 264, 288, 262, 275, 282, 168, 132, 128, 117, 185. Decisions triaged: 241 of 241. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.9 4/5."
+  - "Plan owner: this planning session (thread Plan pipe-fed shell gap in guard); send scope gaps or amendments here."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:e435df3420acc2a2edaf286a685d5c5448c1a1c39ad01feaae3e1185fb658391"}  # pragma: allowlist secret
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Confirm rec-5786's and rec-5803's builds are merged (git log origin/main); stop and tell the plan owner if not."
+  - "Set implementation_declared: true in this plan file in the build commit."
+  - "Write the new tests first (scope rows 6-8) and run them red on the unchanged modules."
+  - "Change protected_action_shell.py, protected_action_match.py and the hook per their scope rows. Post: VP 1, VP 2, VP 3 and VP 4 pass."
+  - "Apply the sidecar's four blocks to docs/contracts/protected-actions.yaml exactly. Post: VP 5 passes."
+  - "CLOSURE (implement skill Commit Flows): commit with Resolves: rec-5788; rebase; VP 6; push; PR; code review in a fresh context; ask the operator for his word on the final diff; merge on his word, PROCEED and green CI with the Resolves trailer in the squash body; then VP 7 and VP 8."
