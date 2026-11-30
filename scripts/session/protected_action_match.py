@@ -8,6 +8,7 @@ the source of every list here except COARSE and the verb tables, which the hook 
 
 from __future__ import annotations
 
+import dataclasses
 import posixpath
 import re
 from collections.abc import Mapping
@@ -35,6 +36,7 @@ _UNNAMEABLE_FLAGS = ("--filters", "--cli-input-json", "--cli-input-yaml")
 _LOADED_PREFIXES = ("file://", "fileb://", "http://", "https://")
 _DECRYPT_RE = re.compile(r"WithDecryption['\"]?\s*[=:]\s*['\"]?True")
 _PROFILE_RE = re.compile(r"profile(?:_name)?['\"]?\s*[=:]\s*['\"]?([A-Za-z0-9_.@-]+)", re.IGNORECASE)
+_SHELL_ARG_OPTIONS = frozenset({"--rcfile", "--init-file"})
 _NON_LITERAL = re.compile(r"[$`*?{}\[\]~]")
 
 
@@ -49,6 +51,7 @@ class Hit:
     root_dir: str | None = None
     from_cwd: bool = False
     exact: bool = False
+    found_after: str = ""
 
 
 def fast_path_ok(command: str, ambient_profile: str, admin_profiles: tuple[str, ...] = ("agent_platform_admin",)) -> bool:
@@ -207,12 +210,20 @@ def _option_value(words: list[str], flags: tuple[str, ...]) -> str | None:
 def _entry_spec(simple: sh.Simple, entry_points: list[str]) -> str | None:
     words = simple.words
     operand = None
+    sourced: list[str] = []
     if simple.command in ("bash", "sh", "source", "."):
-        operand = next((w for w in words[1:] if not w.startswith("-")), None)
+        i = 1
+        while i < len(words) and words[i].startswith(("-", "+")):
+            word = words[i]
+            takes = word in _SHELL_ARG_OPTIONS or (not word.startswith("--") and word[-1] in "oO")
+            if word in _SHELL_ARG_OPTIONS and i + 1 < len(words):
+                sourced.append(words[i + 1])
+            i += 2 if takes else 1
+        operand = words[i] if i < len(words) else None
     for spec in entry_points:
         path, *args = spec.split()
-        script = operand if operand is not None else words[0]
-        if script.endswith(path) and all(a in words for a in args):
+        scripts = [operand if operand is not None else words[0], *sourced]
+        if any(script.endswith(path) for script in scripts) and all(a in words for a in args):
             return spec
     return None
 
@@ -377,8 +388,47 @@ def _merge(hits: list[Hit]) -> list[Hit]:
                 hit.root_dir,
                 hit.from_cwd,
                 hit.exact,
+                old.found_after if old.found_after and hit.found_after else "",
             )
     return list(merged.values())
+
+
+_TF_SUBCOMMANDS = frozenset(
+    {
+        "init",
+        "validate",
+        "plan",
+        "apply",
+        "destroy",
+        "console",
+        "fmt",
+        "force-unlock",
+        "get",
+        "graph",
+        "import",
+        "login",
+        "logout",
+        "metadata",
+        "output",
+        "providers",
+        "refresh",
+        "show",
+        "state",
+        "taint",
+        "test",
+        "untaint",
+        "version",
+        "workspace",
+    }
+)
+
+
+def _plausible_call(simple: sh.Simple) -> bool:
+    if simple.command == "terraform":
+        return _terraform_parts(simple)[1] in _TF_SUBCOMMANDS
+    if simple.command == "aws":
+        return any(re.fullmatch(r"[a-z0-9][a-z0-9-]*", w) for w in simple.words[1:])
+    return True
 
 
 def classify(command: str, contract: Mapping[str, Any], ambient_profile: str, input_cwd: str) -> list[Hit]:
@@ -390,8 +440,12 @@ def classify(command: str, contract: Mapping[str, Any], ambient_profile: str, in
     for simple in parsed.commands:
         if not simple.words:
             continue
+        if simple.found_after and not _plausible_call(simple):
+            continue
+        found: list[Hit] = []
         if simple.command == "terraform":
-            hits.extend(_tf_hits(simple, contract, input_cwd))
-        hits.extend(_secret_hits(simple, contract))
-        hits.extend(_admin_hits(simple, contract, parsed.inline, ambient_profile, input_cwd))
+            found.extend(_tf_hits(simple, contract, input_cwd))
+        found.extend(_secret_hits(simple, contract))
+        found.extend(_admin_hits(simple, contract, parsed.inline, ambient_profile, input_cwd))
+        hits.extend(dataclasses.replace(h, found_after=simple.found_after) for h in found)
     return _merge(hits)

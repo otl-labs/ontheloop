@@ -16,6 +16,7 @@ contract:
     agent_surface: .claude/commands/implement.md
 
 amendment_log:
+  - {date: "2026-11-30", semantic_break: false, change_class: field_add, summary: "PLAN-decision-scout-dual-run (rec-5760): per-row generic fields (unit, subject_key, verdicts, tracked_severities, seed_requirement, reference_protocol, watched_paths, kind-keyed match_rule and severity entries) with the code_reviewer values unchanged in effect; new row decision_scout (calibrating, n unset); the plan-PR mode of scripts/personas/dual_run. rec-5762 adds its own row."}
   - {date: "2026-11-28", semantic_break: false, change_class: field_add, summary: "PLAN-code-reviewer-dual-run (rec-5710): created; one row, code_reviewer, status calibrating, n unset (rec-5753 sets it with status counting)."}
   - {date: "2026-11-30", semantic_break: false, change_class: field_add, summary: "PLAN-dual-run-read-bounds (rec-5782): read rule added to pairing (each window PR read whole through read_through) and findings_read.py joins reset_sources; the row is calibrating with n unset, so nothing has counted."}
 
@@ -40,7 +41,15 @@ personas:
       read_through.
     blocking_severities: [Critical, High]
     nit_severities: [Medium, Low]
-    match_rule: {same_file: true, line_tolerance: 5}
+    match_rule: {kind: file_line, same_file: true, line_tolerance: 5}
+    unit: code_pr
+    subject_key: head
+    verdicts: {blocking: [REVISE], clear: [PROCEED]}
+    tracked_severities: []
+    seed_requirement: {key: seed_key_sha256}
+    reference_protocol:
+      - {path: .claude/commands/implement.md, heading: "### Dual-run head review (T4.28 c5 trial)"}
+    watched_paths: []
     break_rule: >-
       The in-session verdict is REVISE and the Actions verdict on the same head is PROCEED (an in-session Critical or High
       the Actions lane missed or graded below High, with no Critical or High of its own).
@@ -107,6 +116,124 @@ personas:
       kind: [break, divergent_high, actions_only_high, under_graded, unstable]
       erring_lane: [actions_miss, actions_false_alarm, in_session_miss, in_session_false_alarm, both_defensible, unstable, subject_mismatch]
       cause_class: [out_of_reach, severity_grading, repo_rule_knowledge, plan_conformance, test_gap, wrong_anchor]
+      check_sketch_max_chars: 200
+      append_only: true
+    records_epoch: 0
+
+  decision_scout:
+    status: calibrating
+    status_vocabulary: [calibrating, counting, closed]
+    n: null
+    n_rule: "rec-5809 sets an integer of at least 20 together with status counting after an uncounted calibration; nothing counts before; the seed bank (rec-5808) fills seed_key_sha256"
+    seed_key_sha256: null
+    seed_requirement: {key: seed_key_sha256}
+    unit: plan_pr
+    subject_key: scout_fingerprint
+    lanes: {reference: in_session, candidate: actions}
+    verdicts: {blocking: [BLOCK], clear: [NO_FLAGS, FLAGS_FOUND]}
+    pairing: >-
+      A pair is the Actions decision_scout check run from the verdict App (Decision 271) on a plan PR head, read from its
+      findings line, and the in-session scout round, the telemetry decision-scout run whose printed
+      scout_input_fingerprint equals the plan's last decision-scout gate_rounds row at that head. The tool recomputes the
+      head fingerprint (scripts.roadmap.plan_fingerprint, the plan's own cites, main at the Actions run's base sha;
+      Decision 288's single extractor) and pairs only when it equals that row, else the head reads stale_scout. A
+      carried Actions verdict resolves to its originating run and is judged once, every other carried head reads
+      carried. Heads of one PR that share a fingerprint are one judged input. A round whose fingerprint no PR head's last
+      gate row carries never pairs, and the in-session read reaches back lookback_day (2 days) before the window's
+      earliest Actions run, so an older round reads no_pair (both stated limits). A plan PR enters the count once merged
+      or closed, in merge or close time order; an open PR is pending. A PR changing more than one plan reads multi_plan.
+    blocking_severities:
+      - {kind: contradiction, severity: BLOCK}
+    tracked_severities:
+      - {kind: contradiction, severity: WARN}
+      - {kind: roadmap, severity: CONFLICT}
+    nit_severities:
+      - {kind: contradiction, severity: NOTE}
+      - {kind: spirit, severity: WARN}
+      - {kind: spirit, severity: NOTE}
+      - {kind: roadmap, severity: CITE}
+      - {kind: roadmap, severity: RELATED}
+    match_rule: {kind: anchor, normaliser: decision_anchor}
+    break_rule: "The in-session verdict is BLOCK and the Actions verdict on the same input is not BLOCK."
+    not_a_break: [actions_only_finding, actions_block_on_in_session_clear, any_nit, missed_tracked, divergent_high]
+    divergent_high: "both lanes BLOCK and an in-session BLOCK target has no Actions BLOCK on the same target"
+    skip_reasons:
+      - no_pair
+      - actions_failure
+      - in_session_failure
+      - unstable
+      - cancelled_by_push
+      - pr_closed_before_verdict
+      - advisory_disabled
+      - not_routed
+      - no_in_session_lane
+      - update_branch
+      - carried
+      - stale_scout
+      - multi_plan
+    skip_reason_meaning:
+      no_in_session_lane: "the PR branch matches none of docs/contracts/git-ops.yaml branching_topology.agent_branch_prefixes"
+      not_routed: "the head was the PR tip, its CI concluded uncancelled, and every qualifying CI-upstream persona-verdict run concluded success with no decision_scout check; no failure"
+      pr_closed_before_verdict: "the PR merged or closed before the head's persona-verdict run concluded, or before it ran"
+      update_branch: "the head is a GitHub-authored merge of the base branch into the PR branch; counts toward neither share"
+      unstable: "the plan's in-session rounds on one fingerprint disagree on the verdict; counts toward neither share"
+      carried: "the Actions verdict on the head was carried from an earlier head; judged once at its origin, counts toward neither share"
+      stale_scout: "the head's recomputed fingerprint differs from the plan's last decision-scout gate row (or cannot be recomputed); counts toward neither share"
+      multi_plan: "the PR changes more than one plan; counts toward neither share"
+    mark_precedence:
+      - "pending while the PR is open"
+      - "uncounted (calibrating) while the row is calibrating"
+      - "break if any paired head created after counting_starts and the last reset breaks, whatever its other heads read"
+      - "uncounted (before_counting_starts, straddle, unjudged_revise or unreviewed_head); unjudged_revise: a head whose parsed in-session round is BLOCK has no Actions verdict"
+      - "skipped (the first head's skip_reason) when no head paired"
+      - "counted, its skipped heads listed per head"
+    retry: "a failed Actions run is replaced by a later run_ref on the same head when one exists, else it is an actions_failure skip; nobody is asked to re-run"
+    ceilings:
+      unpaired_share: 0.30
+      no_verdict_share: 0.10
+      divergent_high_share: 0.20
+      missed_tracked_share: 0.20
+    ceilings_rule: >-
+      Shares are over distinct judged inputs (a PR and a subject key), not heads; carried, stale_scout and multi_plan heads
+      sit in none. unpaired_share counts no_pair and in_session_failure inputs; no_verdict_share counts actions_failure,
+      cancelled_by_push and pr_closed_before_verdict inputs; divergent_high_share is divergent_high inputs over paired
+      inputs; missed_tracked_share is paired inputs holding an in-session contradiction WARN or roadmap CONFLICT whose
+      target appears nowhere in the Actions result, over paired inputs. Above any ceiling the window is invalid.
+    validity_min_in_session_revise: 5
+    variance: {heads: 20, actions_attempts: 3, in_session_runs_on_seeds: 2, max_changed_heads: 1}
+    variance_note: >-
+      How a second Actions attempt is obtained is rec-5809's to settle before n is set; a row edit before n is set is not
+      a reset; until then the read uses only the attempts that exist. Live plan PRs reach the Actions lane after the
+      in-session scout's pivots, so live BLOCK pairs are rare and the validity minimum is met from the seed stratum
+      (stated limit; rec-5808).
+    reference_protocol:
+      - {path: .claude/skills/planning/SKILL.md, heading: "## Decision Scout Gate (Workflow Step 6, project alignment recon)"}
+      - {path: .claude/commands/plan.md, heading: "### Dual-run blindness (T4.29 c4, T4.30 c4)"}
+    watched_paths:
+      - scripts/roadmap/plan_fingerprint.py
+      - scripts/personas/rescout.py
+      - scripts/personas/scout_input.py
+    reset_sources:
+      - actions_definition_sha256
+      - actions_served_model
+      - in_session_definition_sha256
+      - in_session_served_model
+      - decision_scout_selection_thinking_or_effort
+      - config/persona_image.yaml digest
+      - scripts/persona_contracts/findings.py PROJECTION_VERSION
+      - each reference_protocol section hash
+      - each watched_paths blob hash on origin/main
+      - scripts/personas/dual_run/ git tree hash on origin/main
+      - scripts/persona_contracts/findings_read.py blob hash on origin/main
+      - this_row_after_n_is_set
+    reset_rule: "each change restarts the count at the first counted pair after it; a DECISIONS.md change is input, never a reset"
+    counting_starts: "heads whose Actions run was created after the main commit that first sets status counting"
+    disposition:
+      path: "audits/dual-run/<persona>/<head_sha first 12>-<first 12 hex of sha256 of the subject>.yaml"
+      fields: [persona, head_sha, change_id, in_session_run_ref, actions_run_ref, subject, kind, erring_lane, cause_class, deterministic_candidate, check_sketch, disposed_on, registration_sha256]
+      kind: [break, divergent_high, actions_only_high, under_graded, unstable, missed_tracked]
+      erring_lane: [actions_miss, actions_false_alarm, in_session_miss, in_session_false_alarm, both_defensible, unstable, subject_mismatch]
+      cause_class: [out_of_reach, severity_grading, repo_rule_knowledge, plan_conformance, test_gap, wrong_anchor, input_asymmetry, cite_gap]
       check_sketch_max_chars: 200
       append_only: true
     records_epoch: 0

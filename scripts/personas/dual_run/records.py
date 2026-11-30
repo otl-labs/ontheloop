@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Literal
+from typing import Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
@@ -13,17 +13,19 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 from scripts.personas.dual_run import registration
 
 ROOT_DIR = "audits/dual-run"
-KINDS = Literal["break", "divergent_high", "actions_only_high", "under_graded", "unstable"]
-LANES = Literal[
-    "actions_miss",
-    "actions_false_alarm",
-    "in_session_miss",
-    "in_session_false_alarm",
-    "both_defensible",
-    "unstable",
-    "subject_mismatch",
-]
-CAUSES = Literal["out_of_reach", "severity_grading", "repo_rule_knowledge", "plan_conformance", "test_gap", "wrong_anchor"]
+DEFAULT_VOCABULARIES: dict[str, list[str]] = {
+    "kind": ["break", "divergent_high", "actions_only_high", "under_graded", "unstable"],
+    "erring_lane": [
+        "actions_miss",
+        "actions_false_alarm",
+        "in_session_miss",
+        "in_session_false_alarm",
+        "both_defensible",
+        "unstable",
+        "subject_mismatch",
+    ],
+    "cause_class": ["out_of_reach", "severity_grading", "repo_rule_knowledge", "plan_conformance", "test_gap", "wrong_anchor"],
+}
 SKETCH_MAX = 200
 
 
@@ -36,9 +38,9 @@ class Record(BaseModel):
     in_session_run_ref: str | None
     actions_run_ref: str | None
     subject: str
-    kind: KINDS
-    erring_lane: LANES
-    cause_class: CAUSES
+    kind: str
+    erring_lane: str
+    cause_class: str
     deterministic_candidate: bool
     check_sketch: str
     disposed_on: date
@@ -50,6 +52,17 @@ class Record(BaseModel):
         if len(value) > SKETCH_MAX:
             raise ValueError("check_sketch_too_long")
         return value
+
+
+def vocabularies(disposition: dict[str, Any] | None) -> dict[str, list[str]]:
+    """The row's disposition vocabularies (kind, erring_lane, cause_class); the code_reviewer lists when no row is given."""
+    if disposition is None:
+        return DEFAULT_VOCABULARIES
+    return {k: [str(v) for v in disposition.get(k, [])] for k in DEFAULT_VOCABULARIES}
+
+
+def in_vocabulary(record: Record, vocab: dict[str, list[str]]) -> bool:
+    return all(getattr(record, key) in values for key, values in vocab.items())
 
 
 def record_name(head_sha: str, subject: str) -> str:
@@ -68,9 +81,17 @@ def _directory(persona: str) -> str:
     return f"{ROOT_DIR}/{persona}/"
 
 
-def load_records(git: registration.Git, persona: str, *, until: float, epoch_time: float | None = None) -> Records:
+def load_records(
+    git: registration.Git,
+    persona: str,
+    *,
+    until: float,
+    epoch_time: float | None = None,
+    disposition: dict[str, Any] | None = None,
+) -> Records:
     """Records on main; a commit that modified or deleted one before *until* (after the epoch commit) is listed as tampered."""
     out = Records()
+    vocab = vocabularies(disposition)
     directory = _directory(persona)
     touched = git("log", "--diff-filter=MDR", "--format=%H %ct", registration.REF, "--", directory)
     for line in (touched or "").splitlines():
@@ -93,7 +114,7 @@ def load_records(git: registration.Git, persona: str, *, until: float, epoch_tim
         except (ValidationError, yaml.YAMLError):
             out.invalid.append(line.rsplit("/", 1)[-1])
             continue
-        if line.rsplit("/", 1)[-1] != record_name(record.head_sha, record.subject):
+        if line.rsplit("/", 1)[-1] != record_name(record.head_sha, record.subject) or not in_vocabulary(record, vocab):
             out.invalid.append(line.rsplit("/", 1)[-1])
             continue
         out.valid.append(record)

@@ -8,7 +8,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
@@ -60,11 +60,29 @@ def ensure_full_history(git: Git) -> None:
 
 PATH = "docs/contracts/persona-dual-run.yaml"
 N_MIN = 20
+NORMALISERS = ("decision_anchor", "plan_row")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
 class RegistrationError(RuntimeError):
     """A typed registration failure; the message is one fixed class word."""
+
+
+Severity = str | dict[str, str]
+
+
+class Verdicts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    blocking: list[str]
+    clear: list[str]
+
+
+class Section(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+    heading: str
 
 
 class Row(BaseModel):
@@ -77,9 +95,16 @@ class Row(BaseModel):
     seed_key_sha256: str | None
     lanes: dict[str, str]
     pairing: str
-    blocking_severities: list[str]
-    nit_severities: list[str]
+    unit: Literal["code_pr", "plan_pr"] = "code_pr"
+    subject_key: str = "head"
+    verdicts: Verdicts = Verdicts(blocking=["REVISE"], clear=["PROCEED"])
+    blocking_severities: list[Severity]
+    nit_severities: list[Severity]
+    tracked_severities: list[Severity] = []
     match_rule: dict[str, Any]
+    seed_requirement: dict[str, str] = {"key": "seed_key_sha256"}
+    reference_protocol: list[Section] = []
+    watched_paths: list[str] = []
     break_rule: str
     not_a_break: list[str]
     divergent_high: str
@@ -98,13 +123,23 @@ class Row(BaseModel):
     disposition: dict[str, Any]
     records_epoch: int
 
+    def _seed_ok(self) -> bool:
+        waiver = self.seed_requirement.get("waiver")
+        if waiver is not None:
+            return bool(waiver.strip())
+        field = self.seed_requirement.get("key")
+        value = getattr(self, field, None) if field == "seed_key_sha256" else None
+        return isinstance(value, str) and bool(_HEX64.match(value))
+
     @model_validator(mode="after")
     def _check(self) -> Row:
         if self.status not in self.status_vocabulary:
             raise ValueError("status_unknown")
+        if self.match_rule.get("kind") == "anchor" and self.match_rule.get("normaliser") not in NORMALISERS:
+            raise ValueError("normaliser_unknown")
         if self.status == "counting":
             ok_n = isinstance(self.n, int) and not isinstance(self.n, bool) and self.n >= N_MIN
-            if not ok_n or not (isinstance(self.seed_key_sha256, str) and _HEX64.match(self.seed_key_sha256)):
+            if not ok_n or not self._seed_ok():
                 raise ValueError("counting_requires_n_and_seed_key")
         return self
 
