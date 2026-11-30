@@ -38,6 +38,11 @@ TAIL_MARKERS = frozenset({"--", "-exec", "-execdir"})
 _CODE_LETTERS = {"python": "c", "perl": "eE", "node": "ep"}
 _INTERPRETER_LINE_RE = re.compile(r"(?:^|[\s/|&;(])(?:venv-python|perl|node|python[0-9.]*)(?=[\s]|$)")
 _OP_CHARS = frozenset("<>&|")
+_SHELL_LINE_RE = re.compile(r"(?:^|[\s/|&;(])(?:bash|sh|zsh|dash)(?=[\s<]|$)")
+_C_SHELLS = frozenset({"bash", "sh", "zsh", "dash"})
+_LONG_COMMAND_FLAGS = frozenset({"--command", "--session-command"})
+_ENV_VALUE_OPTIONS = frozenset({"-u", "-C", "--unset", "--chdir"})
+RESERVED = frozenset({"!", "{", "if", "then", "elif", "else", "while", "until", "do", "coproc"})
 
 
 @dataclass
@@ -48,6 +53,7 @@ class Simple:
     redirects: list[tuple[str, str]] = field(default_factory=list)
     code: list[str] = field(default_factory=list)
     carries_inline: bool = False
+    found_after: str = ""
 
     @property
     def command(self) -> str:
@@ -99,10 +105,14 @@ def _arithmetic_end(text: str, i: int) -> int:
     return len(text)
 
 
-def _neutralise(text: str) -> tuple[str, list[str], bool]:
-    """Replace each unquoted <<< and each << inside $((...)) or ((...)); return (copy, here-string code, saw heredoc)."""
+def _neutralise(text: str) -> tuple[str, list[str], list[str], bool]:
+    """Replace each unquoted <<< and each << inside $((...)) or ((...)).
+
+    Returns (copy, here-string code, here-string shell programs, saw heredoc).
+    """
     out: list[str] = []
     code: list[str] = []
+    programs: list[str] = []
     saw = False
     i, n = 0, len(text)
     while i < n:
@@ -124,6 +134,8 @@ def _neutralise(text: str) -> tuple[str, list[str], bool]:
             line = text[line_start : n if line_end == -1 else line_end]
             if _INTERPRETER_LINE_RE.search(line):
                 code.append(word)
+            if _SHELL_LINE_RE.search(line):
+                programs.append(word)
             saw = True
             out.append("<")
             i += 3
@@ -135,7 +147,7 @@ def _neutralise(text: str) -> tuple[str, list[str], bool]:
             saw = saw or text.startswith("<<", i)
             out.append(c)
             i += 1
-    return "".join(out), code, saw
+    return "".join(out), code, programs, saw
 
 
 def _heredoc_inline(text: str) -> list[str]:
@@ -234,9 +246,7 @@ def is_entry(word: str, entry_paths: Iterable[str]) -> bool:
     return any(word.endswith(path) for path in entry_paths)
 
 
-def _resolve(
-    rest: list[str], env: dict[str, str], cwd: str | None, stops: tuple[str, ...]
-) -> tuple[list[str], str | None] | None:
+def _resolve(rest: list[str], env: dict[str, str], cwd: str | None, stops: tuple[str, ...]) -> tuple[list[str], str | None]:
     if _basename(rest[0]) not in WRAPPERS:
         return rest, cwd
     in_env = _basename(rest[0]) == "env"
@@ -261,7 +271,7 @@ def _resolve(
         else:
             in_env = in_env or base == "env"
         i += 1
-    return None
+    return rest, cwd
 
 
 def _join(base: str | None, path: str) -> str:
@@ -270,7 +280,9 @@ def _join(base: str | None, path: str) -> str:
     return path
 
 
-def _simple(tokens: list[str], stops: tuple[str, ...], state: dict, out: Walk) -> None:
+def _simple(
+    tokens: list[str], stops: tuple[str, ...], state: dict, out: Walk, found_after: str = "", scan_strings: bool = True
+) -> None:
     words, redirects = _split_redirects(tokens)
     env = dict(state["env"])
     i = 0
@@ -279,6 +291,8 @@ def _simple(tokens: list[str], stops: tuple[str, ...], state: dict, out: Walk) -
         env[key] = value
         i += 1
     rest = words[i:]
+    while rest and rest[0] in RESERVED:
+        rest = rest[1:]
     if not rest:
         state["env"].update(env)
         return
@@ -291,22 +305,76 @@ def _simple(tokens: list[str], stops: tuple[str, ...], state: dict, out: Walk) -
     if _basename(rest[0]) in ("cd", "pushd") and len(rest) > 1:
         state["cwd"] = _join(state["cwd"], rest[1])
         return
-    resolved = _resolve(rest, env, state["cwd"], stops)
-    if resolved is None:
-        return
-    command_words, cwd = resolved
+    command_words, cwd = _resolve(rest, env, state["cwd"], stops)
     code, flagged = inline_code(command_words)
-    simple = Simple(command_words, env, cwd, redirects, code, flagged)
+    simple = Simple(command_words, env, cwd, redirects, code, flagged, found_after)
     out.commands.append(simple)
     out.inline.extend(code)
     for idx, word in enumerate(command_words[1:], start=1):
         if word in TAIL_MARKERS:
             _simple(command_words[idx + 1 :], stops, {"env": dict(env), "cwd": cwd}, out)
             break
+        if _starts_command(word, stops):
+            _simple(command_words[idx:], stops, {"env": dict(env), "cwd": cwd}, out, found_after or command_words[0], False)
+            break
+    if scan_strings:
+        for where, arg in _command_strings(command_words):
+            _walk(arg, stops, out, where)
 
 
-def _walk(text: str, stops: tuple[str, ...], out: Walk) -> None:
-    text, here_code, saw = _neutralise(text)
+def _starts_command(word: str, stops: tuple[str, ...]) -> bool:
+    base = _basename(word)
+    return base in WRAPPERS or base in ("terraform", "aws") or base in WRITE_COMMANDS
+
+
+def _long_flag(name: str, program: str) -> bool:
+    flags = _LONG_COMMAND_FLAGS | ({"--split-string"} if program == "env" else set())
+    return any(flag.startswith(name) for flag in flags) and (name in flags or len(name) >= 6)
+
+
+def _command_strings(words: list[str]) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    carrier = words[0]
+    skip_next = False
+    for i, word in enumerate(words[1:], start=1):
+        if skip_next:
+            skip_next = False
+            continue
+        program = _basename(carrier)
+        if interpreter_kind(carrier):
+            break
+        if not word.startswith("-") or word == "-":
+            if not (program == "env" and _ASSIGNMENT_RE.match(word)):
+                carrier = word
+            continue
+        if program in _C_SHELLS:
+            continue
+        nxt = words[i + 1] if i + 1 < len(words) else None
+        head = " ".join(words[:i])
+        name, eq, value = word.partition("=")
+        if word.startswith("--"):
+            if _long_flag(name, program) and (eq or nxt is not None):
+                found.append((f"{head} {name}", value if eq else nxt or ""))
+                skip_next = not eq
+            elif program == "env" and word in _ENV_VALUE_OPTIONS:
+                skip_next = True
+            continue
+        if program == "env" and word in _ENV_VALUE_OPTIONS:
+            skip_next = True
+            continue
+        letter = "S" if program == "env" else "c"
+        pos = word.find(letter, 1)
+        if pos == -1:
+            continue
+        attached = word[pos + 1 :]
+        if attached or nxt is not None:
+            found.append((f"{head} {word[: pos + 1]}", attached or nxt or ""))
+            skip_next = not attached
+    return found
+
+
+def _walk(text: str, stops: tuple[str, ...], out: Walk, found_after: str = "") -> None:
+    text, here_code, programs, saw = _neutralise(text)
     out.heredoc = out.heredoc or saw
     out.inline.extend(here_code)
     out.inline.extend(_heredoc_inline(text))
@@ -315,16 +383,19 @@ def _walk(text: str, stops: tuple[str, ...], out: Walk) -> None:
         _walk(inner, stops, out)
     for arg in _shell_c_and_eval_args(stripped):
         _walk(arg, stops, out)
+    for prog in programs:
+        _walk(prog, stops, out)
     elided = stripped
     for start, end, _ in reversed(_find_balanced_spans(stripped)):
         elided = elided[:start] + "SUBSTX" + elided[end:]
     state: dict = {"env": {}, "cwd": None}
     for tokens in _split_simple_commands(_normalise_tokens(_tokenize(elided))):
-        _simple(tokens, stops, state, out)
+        _simple(tokens, stops, state, out, found_after)
 
 
 def walk(text: str, entry_paths: Iterable[str] = ()) -> Walk:
     """Simple commands and inline code of *text*; raises ValueError on a lexer error."""
     out = Walk()
     _walk(text, tuple(entry_paths), out)
+    out.inline = list(dict.fromkeys(out.inline))
     return out
