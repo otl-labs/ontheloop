@@ -2,6 +2,81 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 292: A release is one ontheloop Python distribution built from packages/ontheloop-py/ -- one import package and the otl command, aws and github extras, and shipping code moved in one package at a time behind the path resolver (Decided)
+
+```yaml
+number: 292
+status: Decided
+decided_date: "2026-11-30"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 sets what adopters are shipped and clause 2 the names they import; undoing either changes a commitment
+    to every adopter.
+significance:
+  value: numbered_decision
+  justification: >-
+    Adopters import these names, so a reversal after the first release breaks every adopter; T4.24 c5 asks for the
+    form on record with rationale. A note in package-registry-reservation.yaml (considered) records name reservations
+    only and cannot bind how code moves.
+```
+
+**Status:** Decided
+**Date:** 2026-11-30
+**Warehouse ID:** dec-292 (per Decision 84 backfill)
+
+**Problem:** Where release code lives and how it imports is unrecorded (audit RB-16, #2407). T4.24 names a root
+src/ontheloop/ that does not exist, packages/ontheloop-py/ is a 0.0.0 placeholder with its own build file, and about
+900 modules import as scripts.* or src.*, top-level names that would collide in an adopter's environment.
+
+**Intent:** Fix the release's form, import namespace, build root and migration rule in the mainstream Python shape
+before any code moves into it (rec-5565; operator ruling 2026-11-24).
+
+**Decision:**
+1. **Artifact form.** A release is the `ontheloop` distribution, a wheel and an sdist published to PyPI; this records
+   T4.24 c5. A container image or Lambda package this repository runs is a deployment artifact, never the release; how
+   it takes shipped code is its own channel's rule (Decision 79 for the Lambdas).
+2. **One import package.** The distribution installs one regular top-level package, `ontheloop`, and the `otl`
+   command (`ontheloop.cli:main`, also `python -m ontheloop`; Decisions 196 cl.7 and 198 cl.3). No release ships a
+   top-level `scripts` or `src` package. Documented names are public; a private module carries a leading underscore
+   or lives under `ontheloop._internal`.
+3. **Build root.** packages/ontheloop-py/ is the single build root, in src layout (packages/ontheloop-py/src/ontheloop/)
+   with its own pyproject.toml; the root pyproject.toml stays tool configuration only and no root src/ontheloop/ is
+   created. This repository's CI and tests import it through an editable install; once Decision 185 cl.3 binds, the
+   executor's kernel is an installed release, never that install.
+4. **Extras.** A cloud or code-host SDK is an optional dependency under a lowercase extra named for the integration,
+   `aws` and `github` first; the core installs without them. This repository installs both (cloud first, 2026-11-24).
+5. **Moves.** Only code the release classification marks as shipping moves (rec-5563), one package per change, lowest
+   dependency layer first. A package moves onto the path resolver (rec-5564) in an earlier change than its move. A
+   move rewrites every importer in this repository in the same change with one re-runnable script, and leaves the old
+   path as an alias of the new module that warns, for branches opened before the move, until a removal date the
+   moving plan names; a lint ban stops new imports of the old path. `ontheloop` never imports `scripts` or `src`, under
+   an import-linter contract from the first move. A shipped command's call sites move to `otl` in the same change;
+   repository-only code keeps its names.
+6. **Instance root.** The tracked ontheloop/ root (Decision 211 cl.5) keeps its name and holds content only, never a
+   Python module or `__init__.py`, so an installed `ontheloop` always wins the import (PEP 420).
+7. **Metadata.** The first plan that builds the distribution (rec-5593) sets its metadata in
+   packages/ontheloop-py/pyproject.toml by the PyPA conventions: a static version read through importlib.metadata,
+   py.typed, PEP 639 licence fields that follow the repository's LICENSE (Decision 289), development dependencies as
+   dependency groups, and package data read through importlib.resources. Version and compatibility policy stays with
+   T4.24's deferred remainder and rec-5683.
+
+**Options considered:** a root src/ontheloop/ build root (rejected: every non-shipped file becomes a build exclusion);
+core plus adapter distributions (rejected for now: one team and one release cadence; adapters stay splittable under
+ontheloop.adapters); one late codemod of every shipped module (rejected: it must close the whole shipped set at once
+and collides with every open branch); renaming repository-only src.* (rejected: it never ships, so collides with
+nothing); a container image as the release (rejected: adopters run it inside their own repository and CI).
+
+**Coverage (Decision 181 cl.2):** cl.3 -- tests/checks/decisions/test_release_namespace_decision.py pins the roadmap's
+build root; cl.2's single top-level package and cl.6 -- residual owned by rec-5790; cl.5's import ban and lint ban --
+the first moving plan's checks; cl.1, cl.4 and cl.7 -- rec-5593's installed-wheel test; cl.5's order -- procedural,
+held by scout and plan critique.
+
+**Related:** Decisions 79, 171, 181, 184, 185, 194, 196, 198, 209, 211, 212, 224, 240, 289; rec-5562, rec-5563,
+rec-5564, rec-5593, rec-5683, rec-5790, rec-4673.
+
+---
+
 ## Decision 291: Identity-trusting DuckLake Lambdas in one entry -- reachable only through their Function URL or named API route under permissions-boundary Denies, and telemetry writes on their own functions with scoped catalog logins (supersedes Decision 213; amends Decision 91) (Decided)
 
 ```yaml
