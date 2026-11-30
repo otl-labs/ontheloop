@@ -165,6 +165,11 @@ class TestMapSourceToTest:
             == ROOT / "tests" / "test_backlog_health_probe.py"
         )
 
+    def test_maps_paths_package_to_flat_homes(self) -> None:
+        """scripts/paths/<stem>.py (the path resolver, rec-5824) resolves to tests/test_paths_<stem>.py via
+        _NESTED_SUBPACKAGE_TEST_PREFIX, so the resolver falls under the changed-source test-presence gate."""
+        assert map_source_to_test(ROOT / "scripts" / "paths" / "roots.py") == ROOT / "tests" / "test_paths_roots.py"
+
     def test_returns_none_for_unmapped_path(self, tmp_path: Path) -> None:
         """Paths not under src/ or scripts/ return None."""
         source = tmp_path / "docs" / "README.py"

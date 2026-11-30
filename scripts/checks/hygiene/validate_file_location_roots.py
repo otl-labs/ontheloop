@@ -1,0 +1,237 @@
+"""Module-location roots in core code never rise against the base (rec-5824; release-boundary audit RB-01).
+
+A root is an expression derived from ``__file__`` that climbs above the module's own directory: two or more hops,
+where ``__file__`` is 0, each ``.parent``, ``os.path.dirname`` or ``'..'`` segment adds 1 and ``parents[n]`` adds n+1,
+directly or through a name bound from such an expression in the same module. Each outermost root expression counts
+once. An installed build would read project data from its own install directory through one. scripts.paths resolves
+roots instead; its release-root accessor (scripts/paths/roots.py) is the one exemption. Per changed .py file under the
+core trees, HEAD's count must not exceed the base's (decision_reads_through_fixture precedent, rec-5638), so parallel
+migrations shrink their own files without a shared baseline. A one-hop sibling read
+(``Path(__file__).parent / 'data.yaml'``) is package data and is measured by --census, never gated.
+
+Known blind spots: ``__file__`` passed through ``inspect.getfile``, ``sys.modules[...].__file__``, ``__spec__.origin``,
+``os.pardir`` or ``Path(__file__).parts`` slicing is not traced; a root built in one module and imported by another
+counts once, where it is built; a revert that restores a root reads as a rise (no marker route, Decision 187).
+"""
+
+from __future__ import annotations
+
+import ast
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+from scripts.checks import _common, registry
+
+TREES = ("scripts", "src", ".claude/hooks", "packages/ontheloop-py/src")
+GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
+EXEMPT = frozenset({"scripts/paths/roots.py"})
+_PASSTHROUGH = frozenset({"resolve", "absolute", "abspath", "realpath", "normpath", "expanduser"})
+_PATH_CTORS = frozenset({"Path", "PurePath", "PosixPath"})
+_DECOMPOSE = "when decomposing a module, keep the root in the module that had it and import it from there"
+
+
+def _fix(rel: str) -> str:
+    if rel.startswith(".claude/hooks/"):
+        return f"read CLAUDE_PROJECT_DIR, which Claude Code sets for every hook; {_DECOMPOSE}"
+    if rel.startswith(("src/", "packages/")):
+        return (
+            "read data shipped beside the module with importlib.resources.files(__package__), and project data "
+            f"through scripts.paths; {_DECOMPOSE}"
+        )
+    return f"resolve the path through scripts.paths (current().project_root or a role accessor); {_DECOMPOSE}"
+
+
+def _call_name(node: ast.Call) -> str:
+    func = node.func
+    return func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+
+
+def _ups(parts: list[ast.expr]) -> int:
+    total = 0
+    for part in parts:
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            total += sum(1 for seg in part.value.replace("\\", "/").split("/") if seg == "..")
+    return total
+
+
+def _hops(node: ast.AST, tainted: dict[str, int]) -> int | None:
+    """Directory hops above the module file this expression climbs, or None when it is not __file__-derived."""
+    if isinstance(node, ast.Name):
+        return 0 if node.id == "__file__" else tainted.get(node.id)
+    if isinstance(node, ast.Attribute) and node.attr == "parent":
+        inner = _hops(node.value, tainted)
+        return None if inner is None else inner + 1
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == "parents":
+        inner = _hops(node.value.value, tainted)
+        index = node.slice
+        known = isinstance(index, ast.Constant) and isinstance(index.value, int) and index.value >= 0
+        step = index.value + 1 if known and isinstance(index, ast.Constant) else 2
+        return None if inner is None else inner + step
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        inner = _hops(node.left, tainted)
+        ups = _ups([node.right])
+        return inner + ups if inner is not None and ups else None
+    if isinstance(node, ast.Call):
+        name = _call_name(node)
+        if name in _PATH_CTORS and node.args:
+            return _hops(node.args[0], tainted)
+        if name in _PASSTHROUGH:
+            func = node.func
+            target = node.args[0] if node.args else func.value if isinstance(func, ast.Attribute) else None
+            return _hops(target, tainted) if target is not None else None
+        if name == "dirname" and node.args:
+            inner = _hops(node.args[0], tainted)
+            return None if inner is None else inner + 1
+        if name == "join" and node.args:
+            inner = _hops(node.args[0], tainted)
+            ups = _ups(list(node.args[1:]))
+            return inner + ups if inner is not None and ups else None
+    return None
+
+
+def root_sites(text: str) -> tuple[list[int], list[int]]:
+    """(lines of each outermost counted root, lines of each one-hop sibling read) for one module's source."""
+    tree = ast.parse(text)
+    tainted: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            hops = _hops(node.value, tainted)
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if hops is not None:
+                for target in targets:
+                    if isinstance(target, ast.Name):
+                        tainted[target.id] = hops
+    roots: list[int] = []
+    siblings: list[int] = []
+
+    def visit(node: ast.AST) -> None:
+        hops = None if isinstance(node, ast.Name) else _hops(node, tainted)
+        if hops is not None and hops >= 2:
+            roots.append(node.lineno)
+            return
+        if hops == 1:
+            siblings.append(node.lineno)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    return sorted(roots), sorted(siblings)
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return _common.run(["git", *args], cwd=str(root), capture_output=True)
+
+
+def _decode(data: bytes) -> str:
+    return data.decode("utf-8", errors="replace")
+
+
+def _count(text: str) -> int | None:
+    try:
+        return len(root_sites(text)[0])
+    except (SyntaxError, ValueError):
+        return None
+
+
+def _changed(root: Path, base: str, failed: list[str]) -> list[tuple[str, str]] | None:
+    """(old_path, new_path) for each added, modified, renamed or copied core .py plus untracked ones; deletions are ignored."""
+    diff = _git(root, "diff", "-z", "--name-status", "-M", base, "--", *GLOBS)
+    if diff.returncode != 0:
+        failed.append(f"file-location roots: git diff against {base} failed: {_decode(diff.stderr).strip()}")
+        return None
+    tokens = [t for t in _decode(diff.stdout).split("\0") if t]
+    pairs: list[tuple[str, str]] = []
+    i = 0
+    while i < len(tokens):
+        status = tokens[i][0]
+        if status in ("R", "C"):
+            old, new = tokens[i + 1], tokens[i + 2]
+            i += 3
+        else:
+            old = new = tokens[i + 1]
+            i += 2
+        if status != "D":
+            pairs.append((old, new))
+    listing = _git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", *GLOBS)
+    if listing.returncode != 0:
+        failed.append(f"file-location roots: untracked listing failed: {_decode(listing.stderr).strip()}")
+        return None
+    pairs.extend((p, p) for p in _decode(listing.stdout).split("\0") if p)
+    return [(old, new) for old, new in pairs if new not in EXEMPT]
+
+
+@registry.register("validate_file_location_roots", owner="platform")
+def validate_file_location_roots(failed: list[str], root: Path | None = None) -> None:
+    """Fail when a changed core file's count of module-location roots rises over the base."""
+    tree = Path(root) if root is not None else _common.ROOT
+    try:
+        base = _common.status_diff_base(root)
+    except RuntimeError as exc:
+        failed.append(f"file-location roots: no usable base: {exc}")
+        registry.examined(0, unit="source_files")
+        return
+    if base is None:
+        registry.skipped("no base ref resolves (neither the push-context base nor the merge base with origin/main)")
+        return
+    pairs = _changed(tree, base, failed)
+    if pairs is None:
+        registry.examined(0, unit="source_files")
+        return
+    for old, new in pairs:
+        head = _count(_decode((tree / new).read_bytes()))
+        if head is None:
+            failed.append(f"file-location roots: {new} does not parse; fix its syntax")
+            continue
+        shown = _git(tree, "show", f"{base}:{old}")
+        base_count = _count(_decode(shown.stdout)) if shown.returncode == 0 else 0
+        if base_count is None:
+            continue
+        if head > base_count:
+            lines = ", ".join(str(n) for n in root_sites(_decode((tree / new).read_bytes()))[0])
+            failed.append(f"{new}: module-location roots rose from {base_count} to {head} (lines {lines}); {_fix(new)}")
+    registry.examined(len(pairs), unit="source_files")
+
+
+def _package(rel: str) -> str:
+    for tree in sorted(TREES, key=len, reverse=True):
+        if rel.startswith(tree + "/"):
+            rest = rel[len(tree) + 1 :].split("/")
+            return tree if len(rest) == 1 else f"{tree}/{rest[0]}"
+    return rel
+
+
+def census(root: Path) -> dict[str, tuple[int, int]]:
+    """Per package: (counted roots, one-hop sibling reads) across every tracked core .py file."""
+    listing = _git(root, "ls-files", "-z", "--", *GLOBS)
+    roots_by: Counter[str] = Counter()
+    sibs_by: Counter[str] = Counter()
+    for rel in (p for p in _decode(listing.stdout).split("\0") if p and p not in EXEMPT):
+        try:
+            found, sib = root_sites((root / rel).read_text(encoding="utf-8", errors="replace"))
+        except (SyntaxError, ValueError, OSError):
+            continue
+        roots_by[_package(rel)] += len(found)
+        sibs_by[_package(rel)] += len(sib)
+    return {pkg: (roots_by[pkg], sibs_by[pkg]) for pkg in sorted(set(roots_by) | set(sibs_by))}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args == ["--census"]:
+        table = census(_common.ROOT)
+        for pkg, (found, sib) in table.items():
+            print(f"{pkg}: roots={found} sibling_reads={sib}")
+        print(f"TOTAL: roots={sum(v[0] for v in table.values())} sibling_reads={sum(v[1] for v in table.values())}")
+        return 0
+    failed: list[str] = []
+    validate_file_location_roots(failed)
+    for line in failed:
+        print(line)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
