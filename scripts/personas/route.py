@@ -135,12 +135,8 @@ def _fetch_text(repo: str, path: str, ref: str, token: str | None) -> str | None
         return None
 
 
-def _persona_set(klass: str, draft: bool) -> set[str]:
-    return {
-        p
-        for p, c in merge_checks.PERSONA_CLASSES.items()
-        if c == klass and not (draft and p in merge_checks.READY_HEAD_PERSONAS)
-    }
+def _persona_set(klass: str) -> set[str]:
+    return {p for p, c in merge_checks.PERSONA_CLASSES.items() if c == klass}
 
 
 def plan_files(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -189,10 +185,10 @@ def route(
     paths = path_set(files)
     sets: set[str] = set()
     if unknown:
-        sets = _persona_set("plan", draft) | _persona_set("code", draft)
+        sets = _persona_set("plan") | _persona_set("code")
     else:
         klass = merge_checks.pr_class(paths)
-        sets = _persona_set(klass, draft)
+        sets = _persona_set(klass)
         plans = plan_files(files)
         permitted = permitted_fields(root)
 
@@ -203,9 +199,9 @@ def route(
             return is_revision(_fetch_text(repo, name, merge_base, token), _fetch_text(repo, name, head_sha, token), permitted)
 
         if klass == "code" and any(revised(f) for f in plans):
-            sets |= _persona_set("plan", draft)
+            sets |= _persona_set("plan")
         if klass == "plan" and plans and len(plans) == len(files) and not any(revised(f) for f in plans):
-            sets |= _persona_set("code", draft)
+            sets |= _persona_set("code")
     fixtures = fixture_routes(files, unknown, root)
     if fixtures:
         return fixtures
@@ -214,7 +210,7 @@ def route(
 
 def code_personas() -> set[str]:
     """The code-class personas, from merge_checks; these are the ones the CI upstream routes."""
-    return _persona_set("code", False)
+    return _persona_set("code")
 
 
 def _event() -> dict[str, Any]:

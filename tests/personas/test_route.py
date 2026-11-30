@@ -71,12 +71,10 @@ def test_live_tree_binds_no_verdict_persona() -> None:
     assert _route([_f(PLAN, "added")], ROOT) == ["decision_scout", "plan_critic"]
 
 
-def test_plan_class_pr_routes_scout_on_every_head_and_critic_on_ready_heads(
-    bound_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_plan_class_pr_routes_scout_and_critic_on_every_head(bound_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _texts(monkeypatch, "a: 1\n", "a: 2\n")
     files = [_f(PLAN)]
-    assert _route(files, bound_root, draft=True) == ["decision_scout"]
+    assert _route(files, bound_root, draft=True) == ["decision_scout", "plan_critic"]
     assert _route(files, bound_root, draft=False) == ["decision_scout", "plan_critic"]
 
 
@@ -85,7 +83,11 @@ def test_code_class_pr_routes_reviewer(bound_root: Path) -> None:
 
 
 def test_code_pr_adding_or_revising_a_plan_gets_both_sets(bound_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert _route([_f("scripts/x.py"), _f(PLAN, "added")], bound_root, draft=True) == ["code_reviewer", "decision_scout"]
+    assert _route([_f("scripts/x.py"), _f(PLAN, "added")], bound_root, draft=True) == [
+        "code_reviewer",
+        "decision_scout",
+        "plan_critic",
+    ]
     _texts(monkeypatch, "scope: [a]\n", "scope: [a, b]\n")
     assert _route([_f("scripts/x.py"), _f(PLAN)], bound_root) == ["code_reviewer", "decision_scout", "plan_critic"]
 
@@ -112,7 +114,7 @@ def test_plans_only_bookkeeping_edit_gets_the_plan_set_and_the_reviewer(
     bound_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _texts(monkeypatch, "scope: [a]\nimplementation_declared: false\n", "scope: [a]\nimplementation_declared: true\n")
-    assert _route([_f(PLAN)], bound_root, draft=True) == ["code_reviewer", "decision_scout"]
+    assert _route([_f(PLAN)], bound_root, draft=True) == ["code_reviewer", "decision_scout", "plan_critic"]
 
 
 def test_branch_name_is_never_consulted(bound_root: Path) -> None:
@@ -133,7 +135,11 @@ def test_rename_into_plans_is_code_class_via_previous_filename(bound_root: Path)
 
 def test_truncated_or_incomplete_list_routes_both_sets(bound_root: Path) -> None:
     assert _route([_f("scripts/x.py")], bound_root, unknown=True) == ["code_reviewer", "decision_scout", "plan_critic"]
-    assert _route([_f("scripts/x.py")], bound_root, draft=True, unknown=True) == ["code_reviewer", "decision_scout"]
+    assert _route([_f("scripts/x.py")], bound_root, draft=True, unknown=True) == [
+        "code_reviewer",
+        "decision_scout",
+        "plan_critic",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -170,8 +176,7 @@ def test_class_and_head_rule_come_from_merge_checks(bound_root: Path, monkeypatc
         merge_checks, "PERSONA_CLASSES", {"code_reviewer": "code", "decision_scout": "plan", "plan_critic": "code"}
     )
     assert _route([_f("scripts/x.py")], bound_root) == ["code_reviewer", "plan_critic"]
-    monkeypatch.setattr(merge_checks, "READY_HEAD_PERSONAS", frozenset({"code_reviewer"}))
-    assert _route([_f("scripts/x.py")], bound_root, draft=True) == ["plan_critic"]
+    assert _route([_f("scripts/x.py")], bound_root, draft=True) == ["code_reviewer", "plan_critic"]
 
 
 def test_changed_files_paginates_and_marks_a_300_file_list_unknown(monkeypatch: pytest.MonkeyPatch) -> None:

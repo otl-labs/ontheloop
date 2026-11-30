@@ -102,6 +102,7 @@ class Row(BaseModel):
     nit_severities: list[Severity]
     tracked_severities: list[Severity] = []
     match_rule: dict[str, Any]
+    post_series_heads: Literal["skip"] | None = None
     seed_requirement: dict[str, str] = {"key": "seed_key_sha256"}
     reference_protocol: list[Section] = []
     watched_paths: list[str] = []

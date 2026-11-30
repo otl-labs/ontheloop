@@ -5079,6 +5079,11 @@ child criteria; the self-review gap -- rec-4476.
 > launch hidden inside a script a step runs, or behind a marketplace action, stays a residual. No clause
 > changes.
 
+> **Update (2026-11-30, PLAN-plan-critic-dual-run, rec-5762):** cl.4's "plan-critique runs from
+> ready_for_review on the head SHA" now reads: plan-critique runs on every head SHA of a plan PR, draft or
+> ready (operator 2026-11-30). /plan opens the plan PR as a draft after its first push and marks it ready at
+> the critique loop's first PROCEED, so each critique round's head carries a verdict for the dual-run.
+
 ---
 
 ## Decision 228: A telemetry session's end is read from its turns -- idle at rest reads the last turn's outcome, idle mid-turn reads abandoned, and a producer close row is optional evidence (amends Decision 199 clause 1) (Decided)

@@ -188,10 +188,19 @@ def test_switch_backs() -> None:
     assert mc.switch_backs(actions, actions) == []
 
 
-def test_ready_head_personas_are_plan_class_personas() -> None:
-    assert mc.READY_HEAD_PERSONAS
-    assert mc.READY_HEAD_PERSONAS <= set(mc.PERSONA_CLASSES)
-    assert all(mc.PERSONA_CLASSES[p] == "plan" for p in mc.READY_HEAD_PERSONAS)
+def test_no_persona_is_restricted_to_ready_heads() -> None:
+    from scripts.personas import route
+
+    for klass in sorted(set(mc.PERSONA_CLASSES.values())):
+        assert route._persona_set(klass) == {p for p, c in mc.PERSONA_CLASSES.items() if c == klass}
+    assert route.route([{"filename": "docs/plans/PLAN-x.yaml", "status": "added"}], False, True, "o/r", "h", "b", "t") == [
+        "decision_scout",
+        "plan_critic",
+    ]
+    assert route.route([{"filename": "docs/plans/PLAN-x.yaml", "status": "added"}], False, False, "o/r", "h", "b", "t") == [
+        "decision_scout",
+        "plan_critic",
+    ]
 
 
 _CODE = "persona-verdict/code_reviewer"
