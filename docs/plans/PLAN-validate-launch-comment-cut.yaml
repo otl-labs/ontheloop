@@ -29,8 +29,10 @@ scope:
       (2) Fallback cut: on the lexer-fallback (ValueError) path the EXEMPT search reads the text with every comment
       removed by re.sub(r"(?m)(?<![^\s;&|()<>])#[^\n]*", "", text); the test that the text names scripts.validate or
       scripts/validate.py still reads the whole text, so a fallback cut only ever adds refusals. (3) Comment-stripped
-      second view: a new pure function strip_comments(text) -> str removes each shell comment from the command text
-      the way bash does, quote- and heredoc-aware: outside single quotes, double quotes and a backslash-escaped
+      second view: a new pure function strip_comments(text) -> str first takes protected_action_shell._neutralise(text)[0]
+      (read-only import; it rewrites each unquoted <<< here-string and each << inside $((...)) or ((...)), as walk()
+      does before any heredoc handling, so every << left is a heredoc operator as walk() reads it), then removes each
+      shell comment from that copy the way bash does, quote- and heredoc-aware: outside single quotes, double quotes and a backslash-escaped
       character, a # whose preceding character is absent, whitespace or one of ; & | ( ) < > starts a comment that
       runs to the end of its line (the newline is kept); a heredoc body, from the line after a << or <<- operator found
       outside quotes and comments (handoff_push_parse._HEREDOC_OP_RE) through its delimiter line
@@ -41,11 +43,12 @@ scope:
       can only add a refusal, never remove one, and every rec-5695 row keeps its outcome. The stripped view closes the
       forms where comment text misleads the pre-lex passes and hides the launch: paired apostrophes across two
       comments, a << heredoc operator inside a comment, a backslash ending a comment, and an unclosed $( inside a
-      comment (each probed 2026-11-30 against walk(): no full-tier launch found). The fast path is unchanged (the
+      comment, including after a here-string or an arithmetic << (each probed 2026-11-30 against walk(): no full-tier
+      launch found). The fast path is unchanged (the
       stripped text names no token the raw text lacks). EXEMPT, DETACH, the reasons and the refusal text are
-      unchanged. Imports _HEREDOC_OP_RE and _find_delimiter_line read-only, as the module already imports
-      handoff_push_parse helpers.
-    new_imports: [scripts.session.handoff_push_parse]
+      unchanged. Imports _neutralise, _HEREDOC_OP_RE and _find_delimiter_line read-only, as the module already imports
+      protected_action_shell and handoff_push_parse helpers.
+    new_imports: [scripts.session.protected_action_shell, scripts.session.handoff_push_parse]
   - file: tests/test_session_validate_launch_match.py
     action: Modify
     purpose: >-
@@ -60,28 +63,36 @@ scope:
       (monitor); C6 bin/venv-python scripts/validate.py # --terraform-only, fg (untracked); C7 bin/venv-python -m
       scripts.validate # it's not --pre, fg (unparsed: the raw view falls back); C8 bin/venv-python -m
       scripts.validate --pre # it's the fast tier, fg (None); C9 echo $'it\'s' && bin/venv-python -m
-      scripts.validate # not --pre, fg (unparsed: both views fall back and the fallback cut drops --pre); C10 the --pre
-      form of C9, fg (None); H1 echo a # it's fine\nbin/venv-python -m scripts.validate # isn't it, fg (untracked);
+      scripts.validate # not --pre, fg (unparsed: both views fall back and the fallback cut drops --pre); C10 echo
+      $'it\'s' && bin/venv-python -m scripts.validate --pre # fast, fg (None); H1 echo a # it's fine\nbin/venv-python -m scripts.validate # isn't it, fg (untracked);
       H2 echo hi # <<EOF\nbin/venv-python -m scripts.validate\nEOF, fg (untracked); H3 python3 foo.py # note
-      then a backslash, \n, bin/venv-python -m scripts.validate, fg (untracked); H4 echo a # uses $(\nbin/venv-python -m
+      followed by a backslash immediately before \n, then bin/venv-python -m scripts.validate, fg (untracked: bash ends the
+      comment at the newline, the pre-lex pass joins the lines); H4 echo a # uses $(\nbin/venv-python -m
       scripts.validate, fg (untracked); H5 echo hi # <<EOF\nbin/venv-python -m scripts.validate &\nEOF, tracked flags
-      (detached). test_strip_comments, parametrised over exactly these input and output pairs: a # b\nc gives a \nc;
+      (detached); H6 cat <<< x\necho a # it's\nbin/venv-python -m scripts.validate # isn't it, fg (untracked); H7 echo
+      $((1<<2))\necho a # it's\nbin/venv-python -m scripts.validate # isn't it, fg (untracked). test_strip_comments,
+      parametrised over at least these input and output pairs (the builder may add pairs to reach the file's line
+      coverage, never remove one): a # b\nc gives a \nc;
       a;# b gives a;; a '#' b, a "x # y" b, a \# b and a$# b#c ${#x} are unchanged; cat <<'EOF'\nx # y\nEOF\nz # w
-      gives cat <<'EOF'\nx # y\nEOF\nz  (the heredoc body is kept, the later comment goes).
+      gives cat <<'EOF'\nx # y\nEOF\nz  (the heredoc body is kept, the later comment goes); cat <<< x # c\ny # d gives
+      cat < x \ny  (the here-string is neutralised, not read as a heredoc); "a\" # b" # c gives "a\" # b"  (an escaped
+      quote inside double quotes).
 bundled_recommendations: [rec-5789]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - "A full-tier scripts.validate launch whose only EXEMPT word sits in a shell comment is refused with its usual reason, parsed or through the lexer fallback (rows C1, C2, C4 to C7, C9)."
-  - "A launch hidden from the parser by comment text (paired apostrophes, a << operator, a trailing backslash or an unclosed $( inside a comment) is found and refused (rows H1 to H5)."
+  - "A launch hidden from the parser by comment text (paired apostrophes, a << operator, a trailing backslash or an unclosed $( inside a comment) is found and refused (rows H1 to H7)."
   - "A --pre launch followed by a comment is still allowed, parsed or through the lexer fallback (rows C3, C8, C10); strip_comments keeps quoted, escaped and heredoc-body # text (test_strip_comments); every rec-5695 row keeps its outcome."
   - "rec-5789 is closed by the merge's Resolves trailer, its acceptance node passing."
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: Run rec-5789's acceptance node.
-    command: bin/venv-python -m pytest tests/test_session_validate_launch_match.py::test_trailing_comment_does_not_exempt -q
-    expected: exit 0 with every row passing. Red before (node absent; once rows exist, C1, C2, C4 to C7, C9 and H1 to H5 fail on the unfixed classifier), green after.
+    action: Run rec-5789's acceptance node and the strip_comments node.
+    command: >-
+      bin/venv-python -m pytest tests/test_session_validate_launch_match.py::test_trailing_comment_does_not_exempt
+      tests/test_session_validate_launch_match.py::test_strip_comments -q
+    expected: exit 0 with every row passing. Red before (node absent; once rows exist, C1, C2, C4 to C7, C9 and H1 to H7 fail on the unfixed classifier; strip_comments absent), green after.
     fix_if: a refused row returns None (a cut or the stripped view is missing on that path) or an allowed row is refused (a cut reaches before the EXEMPT word)
     hermetic: true
     expected_literals: ["passed"]
@@ -137,10 +148,10 @@ test_obligations:
     behavior: A shell comment never supplies the EXEMPT word that exempts a full-tier launch and never hides a launch, on the parsed path or the lexer fallback.
     verification_step: 1
     test_selector: tests/test_session_validate_launch_match.py::test_trailing_comment_does_not_exempt
-    red_green_expectation: red before (node absent; rows C1, C2, C4 to C7, C9 and H1 to H5 fail on the unfixed classifier), green after.
+    red_green_expectation: red before (node absent; rows C1, C2, C4 to C7, C9 and H1 to H7 fail on the unfixed classifier), green after.
   - source: scripts/session/validate_launch_match.py
     behavior: strip_comments removes only what bash treats as a comment, keeping quoted, escaped and heredoc-body # text.
-    verification_step: 2
+    verification_step: 1
     test_selector: tests/test_session_validate_launch_match.py::test_strip_comments
     red_green_expectation: red before (strip_comments absent), green after.
 constraints:
@@ -155,7 +166,7 @@ context:
   - "Decision-scout verdict NO_FLAGS (round 2, current, on the full-fix draft). CITE: 163. CONTRADICT: none. SPIRIT: none. RELATED: 203, 235, 246, 279, 181, 254, 281, 117, 185, 55, 128, 132, 244, 189, 288, 262, 212. Decisions triaged: 240 of 240. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.8 3/5."
   - "Decision-scout verdict NO_FLAGS (round 1, on the token-cut-only draft). CITE: 163. CONTRADICT: none. SPIRIT: none. RELATED: 203, 254, 235, 181, 189, 132, 244, 185, 117, 212, 281, 60, 128, 55, 288, 279, 287. Decisions triaged: 240 of 240. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.8 3/5."
   - "Design settled on a blind Fable consult (/mnt/project-files/validate-launch-comment-cut/advisor-brief/ADVICE.md): the cut alone is safe but leaves the H1 to H4 forms; a quote-aware pre-lex strip closes them; the fallback cuts the EXEMPT search only; the bash shim stays as it is; the detachment scan keeps reading comment words unless a quote-aware strip feeds it. Adapted: the strip runs as a second view refused-if-either, so a mis-strip can never allow."
-  - "Declared residuals: comments inside a bash -c or eval string walk() recurses into are not stripped (the token cut still applies there, the H1 to H4 forms do not); comments in backtick bodies; the hook-down shim still passes a payload whose long EXEMPT flag sits in a comment (rec-5695's coarse-scan residual). Accepted false refusals: a quoted or escaped word starting with # before --pre ('#tag' --pre); a # the strip reads as a comment that bash does not (inside ${...} or [[ ]]); a launch beside a & or DETACH word inside a comment (the raw view still reads comment words, rec-5695's accepted false positive)."
+  - "Declared residuals: comments inside a bash -c or eval string walk() recurses into, or inside a $(...) within double quotes (bash parses it afresh, strip_comments keeps double-quoted text), are not stripped (the token cut still applies there, the H forms do not); comments in backtick bodies; the hook-down shim still passes a payload whose long EXEMPT flag sits in a comment (rec-5695's coarse-scan residual). Accepted false refusals: a quoted or escaped word starting with # before --pre ('#tag' --pre); a # the strip reads as a comment that bash does not (inside ${...} or [[ ]]); a launch beside a & or DETACH word inside a comment (the raw view still reads comment words, rec-5695's accepted false positive)."
   - "Operator sign-off 2026-11-30 16:10 UTC (decision card): write the plan, full fix (token cut, fallback cut, stripped second view)."
   - "The protected-action gate shares the H1 to H4 forms through walk(); filed as rec-5798 (read back open, tagged ws-agents-in-github), not fixed here."
   - "Coupling: the unbuilt rec-5786 plan (PLAN-protected-action-launchers, #2596) edits protected_action_shell.walk(); whichever builds second runs tests/test_session_validate_launch_match.py beside its own."
@@ -163,6 +174,18 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:29bfbd2bf3691c78b0aaf838976712e179d490e8935a441987ac208188aa4fec"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:fdfded1b4214d76e052abdd7141cc0b37c4313b993cc0cabe086a456e2b4764d"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    findings:
+      - {id: VLC1-01, severity: blocking, origin: judgement, anchor: "scope[scripts/session/validate_launch_match.py].purpose", subject: "strip_comments read <<< or arithmetic << as a heredoc; it now strips _neutralise(text)[0]; rows H6 H7 and a here-string pair added (re-measured)", disposition: fixed}
+      - {id: VLC1-02, severity: nit, origin: mechanical, anchor: "scope[tests/test_session_validate_launch_match.py].purpose", subject: "strip pairs are a floor the builder may extend for line coverage; escaped-quote pair added", disposition: fixed}
+      - {id: VLC1-03, severity: nit, origin: judgement, anchor: "scope[tests/test_session_validate_launch_match.py].purpose", subject: "C10 written as a literal command", disposition: fixed}
+      - {id: VLC1-04, severity: nit, origin: judgement, anchor: "scope[tests/test_session_validate_launch_match.py].purpose", subject: "H3 states the backslash directly precedes the newline", disposition: fixed}
+      - {id: VLC1-05, severity: nit, origin: judgement, anchor: "context[Declared residuals]", subject: "double-quoted $(...) comment declared as a residual", disposition: fixed}
+      - {id: VLC1-06, severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "test_strip_comments joins VP 1 (graduated); obligation points at step 1", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - rec-5695's build merged to main and its two scope files present
