@@ -24,9 +24,13 @@ scope:
       a command naming neither scripts.validate nor scripts/validate.py returns None unparsed. Launch grammar (Python's
       own argv grammar): in each simple command from protected_action_shell.walk(command) (which recurses into bash -c,
       eval and $(...)), take the FIRST word whose interpreter_kind is python (any words before it, such as setsid,
-      nohup or screen -dm, do not hide it); scan the words after it: -c ends the scan (inline code, no launch); -X and
-      -W consume the next word; -m<module> (joined) or -m followed by the next word names the module and ends the scan;
-      any other word starting with - is an interpreter option; the first other word is the script and ends the scan.
+      nohup or screen -dm, do not hide it); scan the words after it as CPython does: a word starting with exactly one
+      dash and longer than one character is a group of short options whose letters are read in order, and at the first
+      of c, m, W or X the rest of the word, or else the next word, is that option's argument (c ends the scan: inline
+      code, no launch; m names the module and ends the scan; W and X consume it and the scan continues), so -um, -Im,
+      -Bm and -mscripts.validate all name a module; a word starting with -- is a long interpreter option and never
+      letter-scanned (so --check-hash-based-pycs is not -c); the first word that does not start with -, or a lone -,
+      is the script and ends the scan.
       It is a launch when the module equals scripts.validate or the script's path ends in scripts/validate.py; so
       bin/venv-python -m ruff check scripts/validate.py is not a launch. The launch's own arguments are the words after
       the module or script. A launch is pre-class when one of those arguments equals a word in EXEMPT = (--pre,
@@ -37,7 +41,7 @@ scope:
       handoff_push_parse._tokenize passed through protected_action_shell._normalise_tokens (so the merged runs &
       plus newline, &) and &; split), are detached when one equals the lone control operator & (never &&, >&, &>, |&),
       or when one's basename (handoff_push_parse._basename) is in DETACH = (nohup, setsid, disown, screen, tmux, at,
-      batch, systemd-run, daemonize), so /usr/bin/setsid counts. Any detached launch, pre-class included, is refused
+      batch, systemd-run, daemonize, coproc), so /usr/bin/setsid counts. Any detached launch, pre-class included, is refused
       as detached. A full-tier launch is then refused with the first that applies: subagent (is_subagent true; detail
       says hand back to the parent session, never retry); monitor (tool_name Monitor); untracked
       (tool_input.run_in_background is not the boolean true, or tool_input.timeout is not the integer 7200000). A
@@ -74,9 +78,10 @@ scope:
       string's end (so --prefix and a transcript path such as /root/.claude/projects/-home-user-x/s.jsonl never match); -h and --help are not in this
       coarse set, so a help run is refused while the hook is down. Otherwise deny with "validate-launch-guard
       unavailable (<why>): refusing a scripts.validate launch it cannot check" plus the remedy line. It never parses
-      run_in_background in bash. No GITHUB_ACTIONS carve-out: Actions-hosted Claude runs load no project hooks (they
-      run with --setting-sources user, PLAN-ci-claude-p-explicit-permissions) and none runs the full tier, so a
-      carve-out would only add an untested branch.
+      run_in_background in bash. No GITHUB_ACTIONS carve-out: the claude -p runs in scripts/ci/claude_p_retry.sh load
+      no project hooks (--setting-sources user, PLAN-ci-claude-p-explicit-permissions), and no Actions-hosted Claude
+      prompt (including .github/workflows/claude.yml) runs the full tier; were one to, a refusal is the right outcome,
+      so a carve-out would only add an untested branch.
   - file: .claude/settings.json
     action: Modify
     purpose: >-
@@ -97,6 +102,20 @@ scope:
       the entries scripts/session/validate_launch_match.py and tests/test_session_validate_launch_match.py, so the
       executor cannot neuter the guard through its classifier (the hook files are already covered by .claude/hooks/;
       the protected-action gate's classifiers are listed the same way). No other line changes.
+  - file: docs/contracts/ports.yaml
+    action: Modify
+    purpose: >-
+      Decision 212 record of this hook's harness coupling: one flow-style structural_assumptions row after SA-16,
+      {id: SA-17, assumption: "The validate launch guard (.claude/hooks/validate_launch_guard.sh/.py,
+      scripts/session/validate_launch_match.py) assumes Claude Code's Bash tool_input fields run_in_background (a
+      boolean) and timeout (integer milliseconds, harness maximum 7200000 for a background task), Monitor's
+      tool_input.command, agent_id only on a subagent's call, a tracked background task holding the cloud container
+      while it runs, and .claude/settings.json plus the rendered plugin hooks.json as its registration; another harness
+      needs its own launch check.", location: .claude/hooks/validate_launch_guard.py, status: open, owning_item:
+      "T4.24:c9"}, and one amendment_log row at the top of amendment_log: {date: "<build date>", semantic_break:
+      false, change_class: field_add, summary: "PLAN-validate-launch-guard (rec-5695, Decision 212): structural_assumptions
+      gains SA-17 (the validate launch guard assumes Claude Code's Bash and Monitor tool_input fields and agent_id)."}.
+      No contract_version change.
   - file: tests/test_session_validate_launch_match.py
     action: Create
     purpose: >-
@@ -115,8 +134,11 @@ scope:
       started (tracked flags set, detached); D9 x=$(bin/venv-python -m scripts.validate &) (detached); D10
       bin/venv-python -m scripts.validate &; echo started (detached); D11 /usr/bin/setsid bin/venv-python -m
       scripts.validate > o 2>&1 (tracked flags set, detached); U6 bin/venv-python -mscripts.validate in the foreground
-      (untracked); U7 bin/venv-python -I -u scripts/validate.py in the foreground (untracked); P3 the --pre form of D8
-      (detached). test_allowed_commands,
+      (untracked); U7 bin/venv-python -I -u scripts/validate.py in the foreground (untracked); U8 bin/venv-python -um
+      scripts.validate in the foreground (untracked); U9 bin/venv-python -m scripts.validate --pre && bin/venv-python -m
+      scripts.validate in the foreground (untracked: each launch is classified on its own arguments); D12
+      bin/venv-python -Bm scripts.validate > o 2>&1 & (detached); D13 coproc bin/venv-python -m scripts.validate with
+      tracked flags set (detached); P3 the --pre form of D8 (detached). test_allowed_commands,
       parametrised over exactly these: A1 bin/venv-python -m scripts.validate with run_in_background true and timeout
       7200000; A2 bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result
       --verify-head (tracked); A3 bin/venv-python -m scripts.validate 2>&1 | tail -40 (tracked); A4 bin/venv-python -m
@@ -128,7 +150,7 @@ scope:
       scripts/validate.py in the foreground; A13 bin/venv-python -m pytest tests/test_validate.py -q in the
       foreground; A14 bin/venv-python -m mypy scripts/validate.py in the foreground; A15 bin/venv-python -m
       scripts.validate --update-sloc-budgets in the foreground; A16 bin/venv-python -c "import scripts.validate" in the
-      foreground. test_fast_path_skips_parsing (walk monkeypatched to raise; a command naming
+      foreground; A17 bin/venv-python -Ic "import scripts.validate" in the foreground. test_fast_path_skips_parsing (walk monkeypatched to raise; a command naming
       neither token returns None). test_unparsable_command_fails_closed (_tokenize monkeypatched to raise ValueError:
       bin/venv-python -m scripts.validate and bin/venv-python -m scripts.validate && bin/venv-python -m
       scripts.checks.validation_result --verify-head are refused as unparsed (-h inside --verify-head does not
@@ -206,14 +228,16 @@ verification_plan:
     graduation_waiver_reason: Duplicates step 1's subprocess node and two allowed rows; step 1 graduates the standing guard.
   - step: 4
     phase: pre-deploy
-    action: Re-run the standing guards on the files this plan edits (render parity, HB-1 markers, group-count pin, the tripwire's registration, capture registration, settings denies).
+    action: Re-run the standing guards on the files this plan edits (render parity, HB-1 markers, group-count pin, the tripwire's registration, capture registration, settings denies, the boundary instruction-surfaces template).
     command: >-
       bin/venv-python -m pytest tests/hooks/test_plugin_hooks.py tests/hooks/test_hook_block_marker.py
       tests/hooks/test_capture_hook_registration.py tests/hooks/test_settings_tool_denies.py
       tests/hooks/test_protected_action_gate.py::test_registered_rendered_and_code_owned
-      tests/hooks/test_rec_writer_tripwire.py::test_hook_registered_for_bash_and_monitor -q
-    expected: exit 0 with no failures
-    fix_if: render parity fails (re-run plugin_hooks.py render, never hand-edit hooks.json); a marker node fails (the shim's trap); the group-count pin fails (the hook went into a new group)
+      tests/hooks/test_rec_writer_tripwire.py::test_hook_registered_for_bash_and_monitor
+      tests/checks/executor/test_boundary_patterns_cover_instruction_surfaces.py -q &&
+      bin/venv-python -c "from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as v; f = []; v(f); raise SystemExit(1 if f else 0)"
+    expected: exit 0 with no failures, then validate_ports_contract prints its PASS line and exits 0
+    fix_if: render parity fails (re-run plugin_hooks.py render, never hand-edit hooks.json); a marker node fails (the shim's trap); the group-count pin fails (the hook went into a new group); the instruction-surfaces template rejects the new hook command
     hermetic: false
     graduation: waive
     graduation_waiver_reason: Existing standing guards, already in every --pre selection that touches these files; this step only re-runs them.
@@ -283,6 +307,14 @@ test_obligations:
     verification_step: 2
     test_selector: tests/hooks/test_validate_launch_guard.py::test_classifier_inside_executor_boundary
     red_green_expectation: red before (no entry), green after.
+  - source: docs/contracts/ports.yaml
+    behavior: Records the hook's harness coupling as SA-17.
+    verification_step: 4
+    command: >-
+      bin/venv-python -c "from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as v; f = []; v(f); raise SystemExit(1 if f else 0)"
+    waiver_reason: >-
+      Contract prose, not behaviour: the row records a coupling for adopters and drives no code path; the contract
+      check validate_ports_contract in VP 4 proves it is well formed.
   - source: .claude/hooks/hooks.json
     behavior: Equals the render of .claude/settings.json.
     verification_step: 4
@@ -304,10 +336,11 @@ context:
   - "The implement skill's commit-flow block (.claude/skills/implement/SKILL.md, bare bin/venv-python -m scripts.validate) reads as a foreground run, which this hook refuses with the remedy; AGENTS.md already says the tracked form wins. Aligning the skill is rec-5787 (filed at critique r1, depends on rec-5695), out of this plan's scope."
   - "Design forks settled on a blind Fable consult (/mnt/project-files/validate-launch-guard/advisor-brief/ADVICE.md): full tier = every launch without an EXEMPT flag; timeout must equal 7200000; subagent and Monitor full-tier launches refused; fail-closed shim with a coarse fallback; appended to the existing Bash|Monitor group; detachment anywhere in the command for a full-tier launch."
   - "Why the existing group: a new group would move the PreToolUse count pin (test_protected_action_gate.py, 5) that unbuilt PLAN-telemetry-content-edit-hook (amendment #2331) also moves; test_rec_writer_tripwire.py's registration check uses any(), so a second hook in its group passes."
-  - "Declared residuals: launches hidden in a script file, Makefile, alias, function or variable (including a module name built at run time); an absent agent_id reads as top-level; an unparsable or hook-down --pre command passes even when detached (both fallbacks refuse full-tier text only); detachment through a tool outside DETACH (for example a double fork in inline code)."
-  - "Coupling with the rec-5786 plan (thread Close setsid gap in protected-action guard, unbuilt): it edits protected_action_shell.walk(), which this classifier imports, and may re-walk quoted strings. Allowed rows A7 (a quoted commit message naming a launch) and A8 guard that seam: whichever plan builds second runs tests/test_session_validate_launch_match.py and tests/hooks/test_validate_launch_guard.py beside its own, and a regression there is a plan defect for the second build, never a loosened row."
+  - "Declared residuals: launches hidden in a script file, Makefile, alias, function or variable (including a module name built at run time); an absent agent_id reads as top-level; an unparsable or hook-down command that carries an EXEMPT flag passes even when detached or when it also holds a full-tier launch (both fallbacks refuse only full-tier text), and while the hook is down the shim's coarse scan also reads the model-written tool_input.description, so a full-tier launch described as running after --pre passes; detachment through a tool outside DETACH (for example a double fork in inline code); quote-split names (scripts.valid\"\"ate), scripts//validate.py, a relative validate.py after cd scripts, and value-taking long interpreter options before -m (--check-hash-based-pycs default is read as the script default, a missed launch)."
+  - "Coupling with the rec-5786 plan (thread Close setsid gap in protected-action guard, unbuilt): it edits protected_action_shell.walk(), which this classifier imports; its consult settled that walk() only adds candidate commands (a wrapper with nothing after it keeps its command; the operand of -c, -S, --split-string and --command is parsed for any program, and a parse error there raises, which reaches this plan's unparsed refusal when the text names a full-tier launch) and does not re-walk quoted strings. Allowed rows A7 (a quoted commit message naming a launch) and A8 guard that seam: whichever plan builds second runs tests/test_session_validate_launch_match.py and tests/hooks/test_validate_launch_guard.py beside its own, and a regression there is a plan defect for the second build, never a loosened row."
   - "Operator ruling (decision card, 2026-11-30 12:58Z): also refuse detached --pre launches, widening rec-5695's non-pre wording; the untracked, Monitor and subagent rules stay full-tier only."
-  - "Accepted false positives: a full-tier launch beside an unrelated & or a DETACH word in the same command is refused (remedy: launch validate alone); while the hook cannot run, any full-tier-looking payload is refused."
+  - "Accepted false positives: any launch, --pre included, beside an unrelated & or an unquoted DETACH word (at, batch, screen, tmux) in the same command is refused (remedy: launch validate alone); an unquoted mention after an interpreter word, such as echo python -m scripts.validate, is read as a launch and refused as untracked; while the hook cannot run, any full-tier-looking payload is refused."
+  - "Harness coupling (Decision 212): the hook assumes Bash tool_input.run_in_background (boolean), tool_input.timeout (integer ms, max 7200000), Monitor's tool_input.command and agent_id only from a subagent; recorded as ports.yaml SA-17 (scope row)."
   - "Found in passing: the protected-action gate does not resolve setsid, so setsid terraform ... apply classifies as nothing (probed 2026-11-30); filed as rec-5786, not fixed here."
   - "rec-3039 (prescribed setsid nohup ... & disown for dispatch briefs, the pattern this hook refuses) superseded 2026-11-30 on the operator's decision card, with a resolution keeping its liveness note (read back status superseded)."
   - "red_overlap at plan write (2026-11-30): blocked by rec-5785 (persona telemetry_send expired_unseen red; slo_breached, Critical, no shared files). Deferral: this plan edits no file its fix touches (scripts/personas/telemetry_send.py and its tests) and cannot affect that red; the coordinator is told so it can dispatch the repair. The build re-runs red_overlap and proceeds under the same deferral or waits for the operator."
@@ -331,6 +364,23 @@ gate_rounds:
       - {id: VLG1-07, severity: nit, origin: judgement, anchor: "scope[scripts/session/validate_launch_match.py].purpose", subject: "--update-sloc-budgets joins EXEMPT, matching validate.py's own full-run predicate (row A15)", disposition: fixed}
       - {id: VLG1-08, severity: nit, origin: judgement, anchor: "followon_recs", subject: "implement skill commit-flow wording filed as rec-5787 (a separate rec, not a deferred half)", disposition: fixed}
       - {id: VLG1-09, severity: nit, origin: judgement, anchor: "scope[.claude/hooks/validate_launch_guard.sh].purpose", subject: "no GITHUB_ACTIONS carve-out, intent stated", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: consult
+    findings:
+      - {id: VLG2-01, severity: blocking, origin: judgement, anchor: "scope[scripts/session/validate_launch_match.py].purpose", subject: "grouped short options (-um, -Im, -Bm) bypassed the grammar; consult ruled it holds, one more round; single-dash groups now scanned as CPython does", disposition: fixed}
+      - {id: VLG2-02, severity: nit, origin: judgement, anchor: "scope[tests/test_session_validate_launch_match.py].purpose", subject: "row U9 pins per-launch classification; residual wording widened", disposition: fixed}
+      - {id: VLG2-03, severity: nit, origin: judgement, anchor: "context[Declared residuals]", subject: "coproc joins DETACH (row D13); quote-split, double-slash, relative and long-option forms declared", disposition: fixed}
+      - {id: VLG2-04, severity: nit, origin: mechanical, anchor: "verification_plan[4]", subject: "VP4 adds the boundary instruction-surfaces template test", disposition: fixed}
+      - {id: VLG2-05, severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "accepted false positives name unquoted interpreter mentions and stray DETACH words beside --pre", disposition: fixed}
+      - {id: VLG2-06, severity: nit, origin: judgement, anchor: "context", subject: "harness coupling recorded as ports.yaml SA-17 (new scope row)", disposition: fixed}
+      - {id: VLG2-07, severity: nit, origin: judgement, anchor: "scope[.claude/hooks/validate_launch_guard.sh].purpose", subject: "hook-down description-field pass declared as a residual", disposition: fixed}
+      - {id: VLG2-08, severity: nit, origin: judgement, anchor: "scope[.claude/hooks/validate_launch_guard.sh].purpose", subject: "carve-out rationale names claude_p_retry.sh and claude.yml", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -342,6 +392,7 @@ execution_steps:
   - "Create scripts/session/validate_launch_match.py per its scope row. Post: step 2's classifier tables pass."
   - "Create .claude/hooks/validate_launch_guard.py and .claude/hooks/validate_launch_guard.sh per their scope rows. Post: step 3 prints rc=2 then rc=0 twice."
   - "Append the boundary_patterns entries to config/agent/executor/capabilities.yaml per its scope row."
+  - "Add SA-17 and its amendment_log row to docs/contracts/ports.yaml per its scope row; post: validate_ports_contract passes (VP 4's last command)."
   - "Modify .claude/settings.json (append to the ^(Bash|Monitor)$ group), then run bin/venv-python .claude/hooks/plugin_hooks.py render. Post: step 4 passes."
   - Execute Verification Plan -- run each pre-deploy step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - "CLOSURE (implement skill Commit Flows): set implementation_declared: true; commit; fetch and rebase on origin/main (re-render hooks.json if a sibling plan changed settings.json); re-run red_overlap; VP 5 as its action says; push; open the PR; subscribe; code review; on code review PROCEED and green CI, ask the operator's word on the final diff (hook code), then squash-merge with Resolves: rec-5695; then VP 6 and VP 7, reporting PR number, CI run ids and the read-back merge SHA."
