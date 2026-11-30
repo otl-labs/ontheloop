@@ -39,12 +39,17 @@ scope:
   action: Modify
   purpose: '_scope_files reads each scope path at base_root (the trusted main checkout, already the source of every rule document)
     through snapshot.read_bytes, never the head snapshot, so a plan branch behind main is judged against current files (consult 2026-11-30,
-    plan_input.py:89-108 wired at :206); its markers read at main. Path cleaning and symlink refusal unchanged.'
+    plan_input.py:89-108 wired at :206); its markers read at main. Path cleaning and symlink refusal unchanged. A path with any
+    component tree main skips (egress_trees._skipped: .git, __pycache__, *.pyc, control characters) is listed as (not in tree main)
+    and never read, so the bundle shows no more of the main checkout than read_tree main does (critique r1 CRI1-03).'
 - file: tests/personas/test_plan_input.py
   action: Modify
   purpose: 'Adds test_scope_files_are_read_at_main_not_head (a stale head copy of a scope file never reaches scope_files; main''s text
-    does). test_scope_files_mark_absent_paths and test_plan_critic_input_has_every_contract_field are updated in place to the new source
-    (the same absent and not-UTF-8 markers, now at main, the not-UTF-8 case on a tracked binary under main), never dropped or weakened.
+    does) and test_scope_files_show_no_more_of_main_than_tree_main (.git/config, a __pycache__ file and a .pyc file in base_root are
+    each listed as (not in tree main) and their contents never appear). Both build a temporary base_root holding the rule documents
+    (the test_rule_documents_read_base_root pattern), so neither depends on repository layout. test_scope_files_mark_absent_paths and
+    test_plan_critic_input_has_every_contract_field are updated in place to the new source (the same absent and not-UTF-8 markers,
+    now at main, on the temporary base), never dropped or weakened.
     Graduated shard plan-critic-add-units kept: its selected nodes stay and pass.'
 - file: docs/plans/approved/plan-critic-read-tree.yaml
   action: Create
@@ -61,30 +66,32 @@ scope:
     merges second rebases, keeping both. Graduated shard reviewer-read-tree-wording-contract kept: its node stays and
     passes.'
 bundled_recommendations:
+- rec-5761
 - rec-5398
 - rec-5140
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
 - tests/persona_contracts/test_verdict_persona_contracts.py::test_plan_critic_opts_into_read_tree, ::test_plan_critic_step_8_judges_splits_by_the_split_test,
-  ::test_plan_critic_reads_the_blind_kind_label and tests/personas/test_plan_input.py::test_scope_files_are_read_at_main_not_head pass,
-  and each fails on main before the build.
+  ::test_plan_critic_reads_the_blind_kind_label, tests/personas/test_plan_input.py::test_scope_files_are_read_at_main_not_head and
+  ::test_scope_files_show_no_more_of_main_than_tree_main pass, and each fails on main before the build.
 - 'scripts.roadmap.approved_text verify --slug plan-critic-read-tree passes on the build head: the two bound files carry exactly the
   approved words.'
-- After merge and the image re-pin, the first plan PR whose plan_critic run reads the tree records at least one ok read_tree read in
-  its plan_critic results (VP 6).
+- After merge and the image re-pin, on the first plan PR whose claims need a file outside its scope, the plan_critic results record
+  at least one ok tree main read and no tree head read (VP 6).
 verification_plan:
 - step: 1
   phase: pre-deploy
-  action: The four new nodes pass (absent before the build, so the plan-time replay reads target_absent).
+  action: The five new nodes pass (absent before the build, so the plan-time replay reads target_absent).
   command: bin/venv-python -m pytest tests/persona_contracts/test_verdict_persona_contracts.py::test_plan_critic_opts_into_read_tree
     tests/persona_contracts/test_verdict_persona_contracts.py::test_plan_critic_step_8_judges_splits_by_the_split_test tests/persona_contracts/test_verdict_persona_contracts.py::test_plan_critic_reads_the_blind_kind_label
-    tests/personas/test_plan_input.py::test_scope_files_are_read_at_main_not_head -q
-  expected: exit 0, four passed
+    tests/personas/test_plan_input.py::test_scope_files_are_read_at_main_not_head tests/personas/test_plan_input.py::test_scope_files_show_no_more_of_main_than_tree_main
+    -q
+  expected: exit 0, five passed
   fix_if: a node fails; fix the contract text only through the plan owner (the words are approved), never the assertion
   hermetic: true
   expected_literals:
-  - 4 passed
+  - 5 passed
   graduation: graduate
   graduation_check_id: plan-critic-read-tree-contract
 - step: 2
@@ -114,8 +121,12 @@ verification_plan:
 - step: 4
   phase: post-deploy
   action: 'The squash commit carries Resolves: rec-5761, rec-5398, rec-5140 and merge_step readback reads it.'
-  command: bin/venv-python -m scripts.session.merge_step readback --slug plan-critic-read-tree --sha <merge_sha>
-  expected: readback OK naming rec-5761, rec-5398 and rec-5140, then (after ci.yml's closure job) recs_by_ids shows all three status closed
+  command: bin/venv-python -m scripts.session.merge_step readback --slug plan-critic-read-tree --sha <merge_sha> && bin/venv-python
+    -c "from src.common import ducklake_reader_client as c; rows = list(c.make_reader().named('recs_by_ids', ids='rec-5761,rec-5398,rec-5140'));
+    print(sorted((r['id'], r['status']) for r in rows)); raise SystemExit(0 if len(rows) == 3 and all(r['status'] == 'closed' for
+    r in rows) else 1)"
+  expected: readback OK naming rec-5761, rec-5398 and rec-5140; run after ci.yml's closure job, the reader line lists all three closed
+    and exits 0
   fix_if: 'MISSING: follow merge_step recover'
   hermetic: false
   graduation: waive
@@ -169,6 +180,11 @@ test_obligations:
   verification_step: 1
   test_selector: tests/personas/test_plan_input.py::test_scope_files_are_read_at_main_not_head
   red_green_expectation: red before (scope files are read from the head snapshot), green after
+- source: scripts/personas/plan_input.py
+  behavior: scope_files never shows a path tree main skips (.git, __pycache__, .pyc)
+  verification_step: 1
+  test_selector: tests/personas/test_plan_input.py::test_scope_files_show_no_more_of_main_than_tree_main
+  red_green_expectation: red before (the head snapshot lists the path as absent at head), green after
 - source: docs/contracts/personas/rendered/plan_critic.txt
   behavior: the rendered prompt matches its template and hash
   verification_step: 3
@@ -192,8 +208,7 @@ context:
   merge-base copies, stale when behind); requiring up-to-date branches rejected (terraform/github/repo.tf:113-116, Decision 288); a
   merge-ref tree cannot be the rule source. Its finding that scope_files came from head is fixed here. Residual: a plan PR that also
   edits a scope file shows that edit to neither the bundle nor tree main; the sidecar is the sanctioned carrier.'
-- 'Two plans, not one: agreed 2026-11-30 with the rec-5759 planner (decision_scout opt-in). Shared touch points only: the test file (second
-  to merge rebases) and the image re-pin (one may cover both).'
+- 'Two plans (agreed with the rec-5759 planner): shared touch points are the test file and the image re-pin only.'
 - 'Wording class: persona contracts are notice class (Decision 279); the sidecar is used because rec-5761 asks for the operator''s approval
   run. All code the wording needs is on main (rec-5724 built), so the wording check runs at plan time (rec-5723 gap does not apply).'
 - 'Decided with notice (consistency-only, PLAN-reviewer-read-tree-wording precedent): code_reviewer''s caps, failure meaning and How to
@@ -202,10 +217,13 @@ context:
 - 'Lane asymmetry: the in-session critique skill is unchanged. Its step 8 already points at /plan Step 4 (rec-5390); it does not name
   the kind-blind row, which validate_approval_routing enforces on every plan anyway; it reads rules from its working tree (rec-4476
   and rec-5722 own that residual).'
-- 'Known window: between this build''s merge and the re-pin PR''s merge the image still carries contract 3, so runs read only their bundle;
-  VP 5 closes it. Definition-hash change restarts any dual-run count (T4.29 c4); none has started.'
-- 'Decision 280 cl.1 (scout r1 NOTE): the /plan Step 4 item 5 pointer and the command example are this repository''s rules in the
-  hash-pinned prompt, allowed by 280''s Coverage residual (rules stay in the five contracts until rec-5585). Worded as a rule file read
+- 'Known window: between this build''s merge and the re-pin PR''s merge the image still carries contract 3, so runs read only their bundle,
+  and since the workflow runs main''s plan_input.py at once, contract 3''s scope_files description ("at head_sha") is wrong for that
+  window (advisory runs only; critique r1 CRI1-09); VP 5 closes it. Definition-hash change restarts any dual-run count (T4.29 c4); none has started.'
+- 'Decision 280 cl.1 (scout r1 NOTE; critique r1 CRI1-05): the /plan Step 4 item 5 pointer, its inline paraphrase of the split
+  criteria and the command example are this repository''s rules in the hash-pinned prompt, allowed by 280''s Coverage residual (rules
+  stay in the five contracts until rec-5585, whose migration takes this paraphrase too; the paraphrase stays so a capped run can judge
+  a split without spending a read). Worded as a rule file read
   in tree main as a standard under the quoted-content clause, never guidance that relaxes the method (PLAN-reviewer-read-tree-wording
   CRI5-01 precedent).'
 - 'Decision 247 cl.3 (scout r1 CITE): its interim text still allows child recs or atomic plans; step 8 names child recs with dependency
@@ -219,8 +237,7 @@ context:
   items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.8 3/5.'
 - 'Operator 2026-11-30 18:07 UTC: write the plan (after the tree consult). Recs at plan write: rec-5398 and rec-5140 acceptance moved
   to their pytest nodes (read back); rec-5821 filed (Low, tune plan_critic read_tree caps, dep rec-5761; sibling of rec-5721).'
-- Related open recs not bundled - rec-5585 (move repository rules out of persona templates; the /plan Step 4 pointer is such a rule),
-  rec-5762 (dual-run, waits on this plan), rec-5759 (scout sibling).
+- Related, not bundled - rec-5585 (persona-template rule migration), rec-5762 (dual-run), rec-5759 (scout sibling).
 gate_rounds:
 - gate: decision-scout
   round: 1
@@ -235,6 +252,21 @@ gate_rounds:
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:ddb27e4cb30f07a532b872ef673a90dc865674c9300c48f59868096c6b3b3b04
 - {gate: wording-check, round: 1, verdict: PASS, digest: 7086f08e6768a14a60c86f91c1d94b1ab472bd67900973ac045c020fb6e5af87, base: 1bf837b6707337126ff4e79b99ec92a6a43d12e8, selection: complete}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 3
+  nits: 6
+  findings:
+  - {id: CRI1-01, severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: rec-5761 added so the Resolves trailer set equals the bundle, disposition: fixed}
+  - {id: CRI1-02, severity: blocking, origin: mechanical, anchor: gate_rounds, subject: wording-check round 1 PASS row recorded (digest equals approved_text record), disposition: fixed}
+  - {id: CRI1-03, severity: blocking, origin: judgement, anchor: 'scope[scripts/personas/plan_input.py].purpose', subject: 'a scope path with a component tree main skips (.git, __pycache__, .pyc) is listed as not in tree main and never read; new node pins it', disposition: fixed}
+  - {id: CRI1-04, severity: nit, origin: judgement, anchor: 'verification_plan[3]', subject: VP 4 chains a recs_by_ids closed check, disposition: fixed}
+  - {id: CRI1-05, severity: nit, origin: judgement, anchor: approved_text plan-critic-yaml step 8, subject: 'paraphrase kept so a capped run judges a split without a read; recorded as a rec-5585 migration item in context', disposition: fixed}
+  - {id: CRI1-06, severity: nit, origin: judgement, anchor: 'acceptance_criteria[2]', subject: AC 3 restated on a plan PR whose claims need a file outside its scope, disposition: fixed}
+  - {id: CRI1-07, severity: nit, origin: mechanical, anchor: 'verification_plan[5].command', subject: 'no GitHub MCP server in these sessions; gh run download is the session-side artifact read, as in PLAN-reviewer-read-tree-wording VP 6', disposition: disputed}
+  - {id: CRI1-08, severity: nit, origin: judgement, anchor: 'scope[tests/personas/test_plan_input.py].purpose', subject: tests build a temporary base_root (rule-documents pattern) instead of a tracked binary or plan_input.py's own text, disposition: fixed}
+  - {id: CRI1-09, severity: nit, origin: judgement, anchor: context, subject: Known window names the contract-3 scope_files description gap, disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - The last gate_rounds wording-check row is PASS (its digest equals approved_text record's digest) with a complete selection, and the
