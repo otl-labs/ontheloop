@@ -83,7 +83,7 @@ verification_plan:
   - step: 1
     phase: pre-deploy
     action: Prove the committed governed text is exactly the approved text.
-    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug settings-file-rename --expect <wording-check digest>
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug settings-file-rename --expect 225bf0a9f907f6ba2f93c7a08e808dc1ddd2500fd7a7f585e5d9637b949f9427  # pragma: allowlist secret
     expected: Exit 0.
     fix_if: A difference is reported - restore the approved words; any other change is a plan defect.
     hermetic: false
@@ -108,7 +108,8 @@ verification_plan:
       bin/venv-python -m pytest tests/checks/contracts/test_validate_project_configuration.py
       tests/checks/contracts/test_validate_inference_provider_registry.py tests/checks/contracts/test__manifest.py
       tests/checks/contracts/test__glossary_words.py tests/checks/contracts/test_validate_glossary.py
-      tests/checks/decisions tests/test_decisions_index.py -q &&
+      tests/checks/contracts/test_approval_routing_contract.py tests/test_approval_routing.py
+      tests/checks/roadmap/test_validate_approval_routing.py tests/checks/decisions tests/test_decisions_index.py -q &&
       for c in rendered-maps-never-commit-guard visual-grammar-durable-structure; do bin/venv-python -m
       scripts.checks.verification.validate_graduated_rerun --check-id $c --root . | bin/venv-python -c "import json,
       sys; d = json.load(sys.stdin); assert d['passed'], d" || exit 1; done
@@ -122,8 +123,11 @@ verification_plan:
     action: Prove the index is fresh, the entry fits its cap and no live governed text keeps either old path.
     command: >-
       bin/venv-python -m scripts.decisions_index --check &&
-      ! git grep -n -e "ontheloop/platform\.yaml" -e "\.ontheloop/" -- docs/contracts/north-star.yaml
-      docs/contracts/visual-grammar.yaml .gitignore .pre-commit-config.yaml .claude/skills scripts src &&
+      ! git grep -n -e "ontheloop/platform\.yaml" -e "\.ontheloop/" -- docs/contracts/visual-grammar.yaml .gitignore
+      .pre-commit-config.yaml .claude/skills scripts src &&
+      bin/venv-python -c "import yaml; p={x['id']: x for x in yaml.safe_load(open('docs/contracts/north-star.yaml'))['principles']}['NS.3'];
+      t=p['principle'] + p['detail'] + p['failure_signal']; assert 'platform.yaml' not in t and '.ontheloop/' not in t
+      and 'ontheloop/project.yaml' in t, p; print('NS3_NEW_PATH')" &&
       bin/venv-python -c "import json, yaml; from scripts.decisions_md import iter_decision_sections; from
       scripts.checks.decisions import entry_measure as m; cap=yaml.safe_load(open('docs/contracts/decision-entry.yaml'))['size_governance']['measured_size_norm']['cap_bytes'];
       rows=json.load(open('docs/decisions-index.json'))['decisions']; n=[r['number'] for r in rows if (r.get('title') or
@@ -131,9 +135,12 @@ verification_plan:
       s=next(s for h, s in iter_decision_sections(t) if h.group(0).startswith(f'## Decision {n[0]}:')); size=m.measured_bytes(s,
       (m.METADATA_ENVELOPE, m.REVERSAL_CONDITIONS, m.OPTIONS_CONSIDERED)); print('measured', size, 'cap', cap); assert size <= cap;
       print('SETTINGS_RENAME_FITS')"
-    expected: Exit 0, the two figures and the marker.
-    expected_literals: [SETTINGS_RENAME_FITS]
-    fix_if: Index stale - regenerate with scripts.decisions_index --write. A literal left - name the files key. Over the cap - stop and report; never trim approved words.
+    expected: Exit 0, NS3_NEW_PATH, the two figures and SETTINGS_RENAME_FITS.
+    expected_literals: [NS3_NEW_PATH, SETTINGS_RENAME_FITS]
+    fix_if: >-
+      Index stale - regenerate with scripts.decisions_index --write. A literal left in live text - name the files key
+      (amendment_log rows are records and stay; north-star.yaml is checked on NS.3 only). Over the cap - stop and
+      report; never trim approved words.
     hermetic: true
     graduation: waive
     graduation_waiver_reason: validate_decisions_index_freshness and validate_decisions_size enforce the index and cap in the fast tier; the literal sweep is one-time migration evidence.
@@ -173,7 +180,7 @@ test_obligations:
     behavior: The files key joins the gated set in the approved words.
     verification_step: 1
     command: bin/venv-python -m scripts.roadmap.approved_text verify --slug settings-file-rename
-    waiver_reason: Approved governed text bound by the approval run; validate_approval_routing checks the key resolves.
+    waiver_reason: Approved governed text bound by the approval run; tests/checks/contracts/test_approval_routing_contract.py::test_yaml_keys_files_parse_with_each_listed_key checks the key resolves (step 3).
   - source: docs/contracts/project-configuration.yaml
     behavior: The settings file is ontheloop/project.yaml and ontheloop/platform.yaml is retired; a tree holding the old file fails.
     verification_step: 2
@@ -217,17 +224,23 @@ test_obligations:
   - source: config/agent/verification_registry/entries/rendered-maps-never-commit-guard.yaml
     behavior: The repaired record passes on HEAD.
     verification_step: 3
-    command: scripts.checks.verification.validate_graduated_rerun --check-id $c --root .
+    command: >-
+      for c in rendered-maps-never-commit-guard visual-grammar-durable-structure; do bin/venv-python -m
+      scripts.checks.verification.validate_graduated_rerun --check-id $c --root .
     waiver_reason: A graduated record is its own regression guard; validate_graduated_rerun re-runs it in the full tier and run_differential admits the repair.
   - source: config/agent/verification_registry/entries/visual-grammar-durable-structure.yaml
     behavior: The repaired record passes on HEAD.
     verification_step: 3
-    command: scripts.checks.verification.validate_graduated_rerun --check-id $c --root .
+    command: >-
+      for c in rendered-maps-never-commit-guard visual-grammar-durable-structure; do bin/venv-python -m
+      scripts.checks.verification.validate_graduated_rerun --check-id $c --root .
     waiver_reason: A graduated record is its own regression guard; validate_graduated_rerun re-runs it in the full tier and run_differential admits the repair.
   - source: docs/contracts/verification-registry.yaml
     behavior: One governance note and one terse log row.
     verification_step: 3
-    command: scripts.checks.verification.validate_graduated_rerun --check-id $c --root .
+    command: >-
+      for c in rendered-maps-never-commit-guard visual-grammar-durable-structure; do bin/venv-python -m
+      scripts.checks.verification.validate_graduated_rerun --check-id $c --root .
     waiver_reason: Provenance prose only; validate_contract_drift checks the log row in the fast tier.
 constraints:
   - Approved words are copied from docs/plans/approved/settings-file-rename.yaml verbatim; {{N}} and {{DATE}} are filled at build (Decision 217 cl.5).
@@ -243,13 +256,34 @@ context:
   - "Prerequisite: PLAN-settings-paths-from-contract (rec-5794) gives project-configuration.yaml the files key and makes both checks, the manifest glob, tier_selection, ports.yaml SA-13, the consult skill and every settings-file test read it; this plan changes only its values, the delegating Decision and the texts outside that contract."
   - "Graduated shards: rendered-maps-never-commit-guard and visual-grammar-durable-structure are repaired in place (claim-preserving; each fails on origin/main and passes on HEAD, so run_differential admits it). Kept unedited: roadmap-t434-local-sandboxed-persona-host and roadmap-port-adoption-criteria (the roadmap is a record and is not edited), and project-configuration-ambient-trigger and project-configuration-secret-never-tracked (their nodes and claims are unchanged)."
   - "Dry run (2026-11-30, scratch tree = origin/main b94db494, after the namespace build #2595 (Decision 292) and plan 1's build #2608, with N=293): apply_nongated.py beside the draft applies every non-gated edit; with both tests and the placed sidecar words, 1402 tests in step 3's modules plus the Tier A guard suite pass; validate_project_configuration, inference registry, contract drift (retention), size, prose, decision append-only, currency, conformance, size, index freshness, glossary, north_star and Tier A guard checks are clean; both repaired records pass."
+  - "Decision-scout round 3 (HEAD 452d8405): NO_FLAGS; round 2's two flags resolved. Serves: NS.3 3/5."
+  - "Critique round 1 (HEAD 452d8405): REVISE, 3 blocking, 7 nits (gate row below). The step 4 sweep now checks NS.3 itself, since the approved north-star amendment_log row names the old path; the guard texts say the hook rejects only ontheloop/.local/maps/ and the filename shape while .gitignore ignores the whole root. N1 and N2 changed the entry's kind justification (names clauses 1, 3 and 4) and Coverage (names test_clone_file_lives_under_ontheloop_local for the whole-root ignore) before any approval run, so the sidecar digest moved and the wording check and scout re-ran."
+  - "Dry run r2 (2026-11-30, scratch tree = origin/main 016433f4, which changes no scoped file since b94db494, N=293): every non-gated edit, both tests and the placed sidecar words; steps 2 and 4 green (measured 3030, cap 5120), step 3's modules 1379 passed, both repaired records pass."
   - "red_overlap (2026-11-30, main b94db494): clear."
-  - "Parallel: the namespace build inserts its Decision after the DECISIONS.md intro too; whichever builds second refills {{N}}. Decisions 212 and 224 gain notes here only."
+  - "Parallel: the namespace build is merged (Decision 292, #2595). Unbuilt plans that add a Decision (rec-5571, rec-5566) insert after the DECISIONS.md intro too and serialise with this build; whichever builds second refills {{N}}. PLAN-plan-critic-dual-run and PLAN-retire-ci-only-red-records also scope verification-registry.yaml: whichever builds second rebases inside its cap. Decisions 212 and 224 gain notes here only."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:144ab28af7406a394e5adcf62aa6b2479b6a05ff5654424ec09328228fe029fd"}
   - {gate: wording-check, round: 1, verdict: PASS, digest: f8335601fb54c1fcdd68a8273270ea2550e1c7390d5f3f5e1ad88ab2916bda11, base: b94db494b562d54661c1ec6e84da544cd1ca9acb, selection: complete}  # pragma: allowlist secret
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6cb9f7978190465df4cc4a61fdcf879a6bd1883d3a7c8a29df9bc8dd678fd819"}
   - {gate: wording-check, round: 2, verdict: PASS, digest: f9ab729ac46b324f50ad903a2ea2e42c130694a91689c222183673d71b4d8ae6, base: b94db494b562d54661c1ec6e84da544cd1ca9acb, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:87ec2da4077d471a4e4b840768e66299deca491363b34b74267182200ca117e3"}
+  - {gate: wording-check, round: 3, verdict: PASS, digest: eb561b93b483d0ab566bfe9cc265b0e9522885848fffd279f6c0be1d9fcced14, base: b94db494b562d54661c1ec6e84da544cd1ca9acb, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 7
+    findings:
+      - {id: "5b:gate_rounds", severity: blocking, origin: mechanical, anchor: "gate_rounds[-1]", subject: "last wording-check row's digest is stale", disposition: fixed}
+      - {id: "12c:vp-step-4", severity: blocking, origin: mechanical, anchor: "verification_plan[3]", subject: "step 4's sweep trips on the approved north-star amendment_log row", disposition: fixed}
+      - {id: "5c:guard-prose", severity: blocking, origin: judgement, anchor: "execution_steps[4],execution_steps[5]", subject: "guard prose says the hook rejects a force-add of any per-clone file", disposition: fixed}
+      - {id: "12p:kind-justification", severity: nit, origin: judgement, anchor: "approved/decisions-new.kind.justification", subject: "kind justification names no deciding clause", disposition: fixed}
+      - {id: "12p:coverage-cl2", severity: nit, origin: judgement, anchor: "approved/decisions-new.Coverage", subject: "Coverage of cl.2 names only the maps leg", disposition: fixed}
+      - {id: "12c-1:approval-routing-waiver", severity: nit, origin: judgement, anchor: "test_obligations[0].waiver_reason", subject: "waiver names the wrong check for key resolution", disposition: fixed}
+      - {id: "12c:vp-step-3-suites", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "step 3 lacks the approval-routing test modules", disposition: fixed}
+      - {id: "10:stale-parallel-context", severity: nit, origin: judgement, anchor: "context[9]", subject: "Parallel line predates the namespace merge", disposition: fixed}
+      - {id: "12c-1:obligation-commands", severity: nit, origin: mechanical, anchor: "test_obligations[8..10].command", subject: "record obligation commands cannot run alone", disposition: fixed}
+      - {id: "12n:registry-relief", severity: nit, origin: judgement, anchor: "execution_steps[6]", subject: "name the relief order at headroom 3", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -277,16 +311,22 @@ execution_steps:
     docs/contracts/visual-grammar.yaml rendered_output: default_folder ontheloop/.local/maps/; default_folder_note
     "Inside the ignored ontheloop/.local/ per-clone root of Decision <N> clause 2, which also homes
     ontheloop/.local/config.yaml. This repository ignores that whole root at its own root until rec-5579 creates
-    ontheloop/ and its .gitignore."; never_commit_regex '^ontheloop/\.local/maps/|\.otl-map\.[^/]+$'; guard's first
-    clause ".gitignore ignores the root-anchored per-clone root /ontheloop/.local/ and the filename shape at any
-    depth", the rest unchanged. Add at the top of amendment_log {date: <build date>, semantic_break: false,
+    ontheloop/ and its .gitignore."; never_commit_regex '^ontheloop/\.local/maps/|\.otl-map\.[^/]+$'; guard
+    ".gitignore ignores the root-anchored per-clone root /ontheloop/.local/ and the filename shape at any depth, and
+    the block-rendered-maps pre-commit hook (language fail, files equal to never_commit_regex, whose folder leg is
+    root-anchored too) rejects the default folder ontheloop/.local/maps/ and the filename shape, including a
+    force-add. scripts.validate runs the hook in both tiers: changed files on a pull request, every file after
+    merge." (the hook does not cover other per-clone files; the record's miss list asserts ontheloop/.local/config.yaml
+    passes it). Add at the top of amendment_log {date: <build date>, semantic_break: false,
     change_class: field_add, summary: "PLAN-settings-file-rename (rec-5793, Decision <N>): rendered maps default to
     ontheloop/.local/maps/; never_commit_regex and guard follow."}.
   - >-
     .gitignore: replace the line /.ontheloop/maps/ with /ontheloop/.local/ and make the stanza comment's second and
     third lines "# user who asked, never committed -- the root-anchored per-clone root that holds the renderer's
     default" / "# folder, and the reserved filename shape at any depth. The block-rendered-maps pre-commit hook
-    rejects" / "# both, including a force-add.". .pre-commit-config.yaml block-rendered-maps:
+    rejects" / "# the default folder ontheloop/.local/maps/ and the shape, including a force-add.".
+    .pre-commit-config.yaml: the comment above block-rendered-maps ends "# .gitignore ignores the whole per-clone root
+    /ontheloop/.local/ and the shape." for "# .gitignore ignores the same two."; block-rendered-maps:
     description "Rejects any file in the render folder ontheloop/.local/maps/ or carrying the reserved render filename
     shape."; entry "... keep them in ontheloop/.local/maps/ (git-ignored); ..."; files
     '^ontheloop/\.local/maps/|\.otl-map\.[^/]+$'.
@@ -300,8 +340,9 @@ execution_steps:
     date>): rendered-maps-never-commit-guard and visual-grammar-durable-structure were repaired IN PLACE -- their probes
     name ontheloop/.local/ for .ontheloop/; every other asserted condition is byte-identical, so the repairs are
     CLAIM-PRESERVING and keep check_id, plan_slug and graduated_at. Each fails on origin/main and passes on HEAD, so
-    run_differential admits it." (the contract sits at 497 of 500 effective lines after it; compact, never grow, if a
-    rebase moves it) and add an amendment_log row (governance_note_add)
+    run_differential admits it." (the contract sits at 497 of 500 effective lines after it; if a rebase moves it past the cap,
+    first shorten this note to "PLAN-settings-file-rename (rec-5793, Decision <N>, <build date>): both rendered-maps
+    records repaired in place, claim-preserving (see the plan).", then compact older rows by citation; never grow) and add an amendment_log row (governance_note_add)
     naming it.
   - >-
     Tests in test_validate_project_configuration.py: test_retired_platform_file_is_a_finding (the real contract's files
