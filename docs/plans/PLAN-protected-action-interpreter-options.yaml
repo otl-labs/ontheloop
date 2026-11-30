@@ -1,0 +1,215 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: protected-action-interpreter-options
+intent: >-
+  The protected-action gate finds an interpreter's inline code whatever options come before the code flag: an option's
+  value word (python3 -W ignore -c, python3 -X utf8 -c, perl -I lib -e, node -r ./x.js -e) or an earlier -e (perl and
+  node run each) no longer hides it, and node --print and node -pe are read as code flags, so a secret read or a
+  transcript write in inline code reaches the operator's early warning (rec-5795).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-protected-action-interpreter-options.yaml
+phase: >-
+  security_advisory (soft-warn exception category): Medium security rec found by plan critique round 4 of
+  PLAN-protected-action-launchers (PAL4-06). No tier_item is claimed and no exit criterion is closed.
+closes_criteria: []
+cites: [dec:203, dec:235, dec:246, dec:279]
+scope:
+  - file: scripts/session/protected_action_shell.py
+    action: Modify
+    purpose: >-
+      inline_code() reads an interpreter's options the way the interpreter does. From each interpreter word it scans
+      the later words and stops at --, at -, after python's -c code or -m module, and at a non-option word in script
+      position. A non-option word is in script position when it follows the interpreter word, a flag-only option word
+      or another non-option word; right after any other option word it is that option's value and is skipped. Every
+      dash word is still examined as a code flag, even one that may be the previous option's value. Flag-only option
+      words: python, a single-dash word not ending in W or X (the python value-option table PLAN-protected-action-launchers'
+      build adds for PAL4-01, reused, never a second copy; if that build kept no module-level table, this build adds
+      one and points the carrier rule at it); perl, a single-dash word not ending in I, e or E; node, a module-level
+      allowlist (-c, --check, -i, --interactive, -v, -h, --watch, --inspect, --inspect-brk, --enable-source-maps,
+      --trace-warnings, --no-* words) and for all three any --name=value word. A python long option without = takes
+      a value. Code flags: python -c (also inside a combined word, as today; ends the scan); perl -e and -E (also
+      combined, as today; the value word is consumed and the scan goes on, so perl -e 1 -e CODE yields both strings);
+      node -e, -p, any other single-dash word holding e or p, --eval and --print (value is the next word, never the
+      rest of its own word, so node -pe CODE yields CODE, not e; --eval= and --print= values are taken as written;
+      the scan goes on, and a dash word after -p is scanned as an option, so node -p -e CODE yields CODE). Simple,
+      Walk, walk(), WRAPPERS and every other public name keep their values; no other function changes.
+    new_imports: []
+  - file: tests/test_session_protected_action_shell.py
+    action: Modify
+    purpose: >-
+      Add test_inline_code_found_after_interpreter_option_argument (rec-5795's acceptance node): with CODE a
+      placeholder, inline_code finds CODE and flags it for python3 -W ignore -c, python3 -X utf8 -c,
+      python3 --check-hash-based-pycs never -c, python3 -bW ignore -c, bin/venv-python -W ignore -c, perl -I lib -e,
+      perl -lI lib -e, node -r ./x.js -e, node --title t --input-type module -e, node --some-future-option value -e
+      (an unknown option fails closed), node --print, node -pe and node -p -e; perl -e 1 -e CODE yields [1, CODE] and
+      node -e 1 -e CODE yields [1, CODE]. Add test_script_arguments_are_not_inline_code: python3 tool.py -c conf,
+      python3 -u tool.py -c conf, python3 -m pytest -c pytest.ini, python3 -- -c x, node app.js -p 3000,
+      node --no-warnings app.js -e x, node -c app.js -e x, node -- -e x, perl script.pl -verbose and
+      perl -w script.pl -e x each yield ([], False); python3 -c CODE -c arg and perl -e CODE file -e x yield only
+      CODE. Add test_unknown_node_option_before_a_script_is_a_known_false_positive: node --unknown-flag app.js -p 3000
+      is flagged (pins the bounded false-positive class). Every existing inline-code assertion stays unchanged. Keeps
+      the module's 100% line floor.
+    new_imports: []
+  - file: tests/test_session_protected_action_match.py
+    action: Modify
+    purpose: >-
+      Add test_inline_code_after_interpreter_option_reaches_the_rules: classify() of python3 -W ignore -c holding a
+      get_secret_value call (built from parts so no literal trips the session's own gate) yields a secret-read hit;
+      tamper_message refuses python3 -X utf8 -c code naming the transcript directory and allows
+      python3 tool.py -c conf <transcript>.
+    new_imports: []
+  - file: tests/test_session_rec_writer_match.py
+    action: Modify
+    purpose: >-
+      Add test_script_argument_does_not_exempt_a_writer_call: a command whose script argument contains
+      ops_data_portal beside a direct writer call still hits, because _runs_portal treats inline text naming the
+      portal as an exemption and a script's own arguments are not inline code; and a writer call in node --print
+      code hits.
+    new_imports: []
+  - file: docs/contracts/protected-actions.yaml
+    action: Modify
+    purpose: >-
+      Exactly the approved-text sidecar's two blocks: gate.shell_parsing's inline-code sentence names --print and
+      -pe, every perl and node -e string, and the option rule (an option's value hides no later code flag); one new
+      amendment_log entry. contract_version stays 2 (additive: the gate collects more inline code and allows nothing
+      an interpreter would run that it refused before). Gated wording (approval-routing.yaml gated.files).
+    new_imports: []
+  - file: docs/plans/approved/protected-action-interpreter-options.yaml
+    action: Create
+    purpose: >-
+      Approved-text sidecar for the two contract blocks (Decision 246); the operator approves it on its approved-text
+      approval run before the plan PR merges.
+    new_imports: []
+bundled_recommendations: [rec-5795]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "Every form rec-5795 and the consult list as missed (python -W/-X/--check-hash-based-pycs values, perl -I values, a second perl or node -e, node -r and other value options, an unknown node option, node --print, node -pe, node -p -e) yields its code as inline code; the script-argument controls yield none."
+  - "classify() raises the secret-read hit and tamper_message refuses the transcript write for the -W and -X forms."
+  - "No existing assertion is loosened (Decision 235)."
+  - "docs/contracts/protected-actions.yaml equals main with the sidecar's blocks applied; the sidecar's approval run is approved."
+  - "rec-5795 closes through the merge's Resolves trailer with its acceptance node passing."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5795's acceptance node passes.
+    command: bin/venv-python -m pytest tests/test_session_protected_action_shell.py::test_inline_code_found_after_interpreter_option_argument -q
+    expected: exit 0 with 1 passed; on main the node does not exist (red before)
+    fix_if: a form yields no code; trace it through inline_code's option scan
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: protected-action-interpreter-option-hides-code
+  - step: 2
+    phase: pre-deploy
+    action: Every new node passes.
+    command: >-
+      bin/venv-python -m pytest tests/test_session_protected_action_shell.py::test_script_arguments_are_not_inline_code
+      tests/test_session_protected_action_shell.py::test_unknown_node_option_before_a_script_is_a_known_false_positive
+      tests/test_session_protected_action_match.py::test_inline_code_after_interpreter_option_reaches_the_rules
+      tests/test_session_rec_writer_match.py::test_script_argument_does_not_exempt_a_writer_call -q
+    expected: exit 0, 4 passed; each node exists (pytest exits 4 on a missing node)
+    fix_if: a failure; fix the code, never relax an assertion
+    hermetic: true
+    expected_literals: ["4 passed"]
+    graduation: waive
+    graduation_waiver_reason: The fast tier already selects these files for any change to the gate modules (mirror mapping); a shard would duplicate that selection.
+  - step: 3
+    phase: pre-deploy
+    action: Every existing node in the walker, match, gate, rec-writer and tripwire suites still passes beside the new ones.
+    command: >-
+      bin/venv-python -m pytest tests/test_session_protected_action_shell.py tests/test_session_protected_action_match.py
+      tests/hooks/test_protected_action_gate.py tests/test_session_rec_writer_match.py tests/hooks/test_rec_writer_tripwire.py
+      tests/test_session_protected_action_launchers.py -q
+    expected: exit 0, no failures
+    fix_if: a failure; fix the code, never relax an assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole files on purpose (every existing node must still pass); the fast tier already selects them for any change to the gate modules.
+  - step: 4
+    phase: pre-deploy
+    action: The shell module keeps its 100% line floor against its own mapped test file.
+    command: >-
+      bin/venv-python -m pytest tests/test_session_protected_action_shell.py --cov=scripts.session.protected_action_shell
+      --cov-report=term-missing --cov-fail-under=100 -q
+    expected: exit 0, the module at 100% line coverage from its own test file
+    fix_if: a missed line; add the case to the shell test file, or remove the dead line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: pytest-cov is dev-only (absent from requirements-fast.txt), so the step cannot replay in venv-less CI; the full tier's coverage checker guards the floor.
+  - step: 5
+    phase: pre-deploy
+    action: The contract carries exactly the approved words.
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug protected-action-interpreter-options --base origin/main
+    expected: exit 0
+    fix_if: verify names a difference; make the contract match the sidecar, never the reverse
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Reads origin/main, so it is not hermetic; validate_merge_step enforces the same binding in PR CI.
+  - step: 6
+    phase: pre-deploy
+    action: >-
+      Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy),
+      launched as the Bash tool's tracked background task (run_in_background true, timeout 7200000), never detached.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 7
+    phase: post-deploy
+    action: rec-5795 is closed by the merge's Resolves trailer.
+    command: >-
+      AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids,
+      make_reader; rows, _ = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5795']);
+      print([(r['id'], r['status']) for r in rows])"
+    expected: closed, after the closure job runs on the merge commit
+    fix_if: still open; read the closure job log for the refusal marker and fix its cause, never a direct status write
+    hermetic: false
+test_obligations:
+  - source: scripts/session/protected_action_shell.py
+    behavior: an interpreter's inline code is found after option values and earlier -e strings, and a script's own arguments are not inline code
+    verification_step: 1
+    test_selector: tests/test_session_protected_action_shell.py::test_inline_code_found_after_interpreter_option_argument
+    red_green_expectation: red before (python3 -W ignore -c CODE yields no code on main), green after
+  - source: docs/contracts/protected-actions.yaml
+    behavior: the contract carries exactly the sidecar's two blocks
+    verification_step: 5
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug protected-action-interpreter-options --base origin/main
+    red_green_expectation: red before (the contract on main lacks the sidecar's words, so verify names the differences), green after
+constraints:
+  - "Starts only after PLAN-protected-action-launchers' build (rec-5786) merges; rebase onto it and reuse its python value-option table (one table per fact)."
+  - "docs/contracts/protected-actions.yaml is gated: the build changes only the sidecar's words."
+  - "Gate modules are code-owned by the operator (.github/CODEOWNERS): the build PR merges only after his word on the final diff, on top of code review PROCEED and green CI."
+  - "Deny-only for the protected-action rules: the change only adds inline code; no existing inline-code assertion changes. One consumer reads inline code as an exemption: the rec-writer tripwire skips a command whose inline code names ops_data_portal, so python3 -W ignore -c '#ops_data_portal'; <writer call> becomes exempt as python3 -c '#ops_data_portal'; <writer call> already is on main (measured); no new bypass, the hole is rec-5804 (filed 2026-11-30)."
+  - "handoff_push_parse.py is not edited."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Probe on main 4fe3bc25: python3 -W ignore -c, -X utf8 -c, --check-hash-based-pycs never -c, perl -I lib -e, perl -e 1 -e, node -r x -e, node --require x --eval, node --print and node --input-type module -e collect no code; node -pe CODE collects e (consult, measured)."
+  - "Design settled on a blind Fable consult (claude-fable-5-2): /mnt/project-files/protected-action-interpreter-options/advisor-brief/ADVICE.md. Chosen: a flag-only table (stale entry fails closed), not a value-option table (stale entry fails open; node has about 180 options) and not a scan of every later word (rec_writer_match._runs_portal treats inline text naming ops_data_portal as an exemption, so over-collection would loosen that gate). Interpreter facts measured on Python 3.13, perl 5.38, node 22."
+  - "Bounded false positive: an option missing from the flag-only list directly before a script whose arguments look like code flags (node --unknown-flag app.js -p 3000) adds that text as inline code; pinned by a test."
+  - "Not covered here: code an interpreter reads from a pipe or process substitution (echo CODE | python3) is rec-5788's mechanism, relayed to its planner 2026-11-30; ruby and php inline code is rec-4996 (not bundled, separate outcome)."
+  - "red_overlap verdict clear (0 reds) on 175668b3."
+  - "Operator 2026-11-30 16:33 UTC (this thread): said write the plan after the high-level explanation (flag-only option list, bounded false positive, rec-5804 filed, rec-4996 not bundled)."
+  - "Overlap: PLAN-protected-action-launchers (build running) edits this module and the contract; rec-5788's plan edits _walk and later contract sentences; no shared anchor with this sidecar (coordinator told 2026-11-30)."
+  - "Decision-scout verdict NO_FLAGS (round 1). CITE: 235, 246, 279 (203 kept as the gate's fail-closed precedent). CONTRADICT: none. SPIRIT: none. RELATED: 203, 239, 117, 282, 84, 181, 189, 244, 159, 163, 168, 287. Decisions triaged: 241 of 241. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.9 4/5."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:6d51b1f58bec964e836d4ac156f458081ebdca20a3d70c47db043c7ee8052099"}
+  - {gate: wording-check, round: 1, verdict: PASS, digest: c746728a0f2228badeb4116364747b9d0a6c26d70677589f1b8b70b2cf191acb, base: 4fe3bc250253edc838ead906fba0ac5f53f967c5, selection: complete}  # pragma: allowlist secret
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - PLAN-protected-action-launchers' build merged; branch rebased onto it
+execution_steps:
+  - "Write the new tests first (scope rows 2-4) and run them red on the unchanged module."
+  - "scripts/session/protected_action_shell.py: rewrite inline_code's option scan as scope row 1 says, reusing the python value-option table rec-5786's build added."
+  - "docs/contracts/protected-actions.yaml: apply the sidecar's two blocks exactly (approved_text apply or by hand), filling {{DATE}}."
+  - "Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)"
+  - "Report: what was implemented, verification results"
