@@ -228,6 +228,34 @@ def test_ambient_rule_gates_only_aws_and_terraform_words() -> None:
     assert plain[0].ambient_only
 
 
+def test_glued_separator_does_not_hide_a_command() -> None:
+    tf = "terraform -chdir=terraform/github apply"
+    assert "tf-state-change" in {c for c, _ in hits(f"echo hi |& {tf}")}
+    assert "tf-state-change" in {c for c, _ in hits(f"true &&>/dev/null {tf}")}
+    behind = [h for h in match.classify(f"true &>/dev/null {tf}", CONTRACT, "agent_platform", "/work/repo")]
+    assert {h.found_after for h in behind if h.cls == "tf-state-change"} == {"true"}
+    assert hits("echo x |>/dev/null") == set()
+    assert hits(">f") == set()
+
+
+def test_redirect_only_command_is_a_transcript_write() -> None:
+    def deny(command: str) -> str | None:
+        return match.tamper_message("Bash", {"command": command}, TRANSCRIPT, HOME, "/work")
+
+    for command in (
+        f"echo x |>{TRANSCRIPT}",
+        f"true &&>{TRANSCRIPT}",
+        f"true ||>>{TRANSCRIPT}",
+        f"echo x |&>{TRANSCRIPT}",
+        f"echo x | >{TRANSCRIPT}",
+        f">{TRANSCRIPT}",
+        f"echo x; >{TRANSCRIPT}",
+    ):
+        assert deny(command), command
+    for command in (f"cat {TRANSCRIPT}", f"tail -5 {TRANSCRIPT}", f"cat {TRANSCRIPT} | grep x"):
+        assert deny(command) is None, command
+
+
 def test_tamper_forms() -> None:
     def deny(command: str, cwd: str = "/work") -> str | None:
         return match.tamper_message("Bash", {"command": command}, TRANSCRIPT, HOME, cwd)

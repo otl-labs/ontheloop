@@ -438,6 +438,8 @@ def classify(command: str, contract: Mapping[str, Any], ambient_profile: str, in
     parsed = sh.walk(command, entry_points)
     hits = _inline_secret(parsed.inline, contract)
     for simple in parsed.commands:
+        if not simple.words:
+            continue
         if simple.found_after and not _plausible_call(simple):
             continue
         found: list[Hit] = []
