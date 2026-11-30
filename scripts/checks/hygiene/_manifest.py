@@ -151,4 +151,17 @@ ENTRIES: tuple[Entry, ...] = (
         ),
         full_segment="full_after_lint",
     ),
+    Entry(
+        name="validate_file_location_roots",
+        module="scripts.checks.hygiene.validate_file_location_roots",
+        attr="validate_file_location_roots",
+        pre=True,
+        pre_globs=(
+            "scripts/*.py",
+            "src/*.py",
+            ".claude/hooks/*.py",
+            "packages/ontheloop-py/src/*.py",
+        ),
+        full_segment="full_after_lint",
+    ),
 )
