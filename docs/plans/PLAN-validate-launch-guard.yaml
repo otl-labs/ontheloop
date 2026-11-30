@@ -21,22 +21,32 @@ scope:
     action: Create
     purpose: >-
       Pure classifier, no I/O. decide(tool_name, tool_input, is_subagent) -> Refusal(reason, detail) | None. Fast path:
-      a command naming neither scripts.validate nor scripts/validate.py returns None unparsed. A launch is a simple
-      command from protected_action_shell.walk(command) (which recurses into bash -c, eval and $(...)) holding a word
-      whose interpreter_kind is python followed later by the words -m and scripts.validate, or by a word ending
-      scripts/validate.py; any words before the interpreter (setsid, nohup, screen -dm and the like) do not hide it.
-      A launch is pre-class when a word after the module or path is in EXEMPT = (--pre, --terraform-only,
-      --verifier-coverage, --coverage, -h, --help); every other launch is full tier (--full-env and --ignore-budget only
-      modify --pre; --update-sloc-budgets is unmeasured, so it stays full tier). No launch returns None. Any launch,
-      pre-class included, is refused as detached when any token of the command, or of any bash -c, sh -c or eval string
-      it carries, from handoff_push_parse._tokenize, equals the control operator & (never && or the redirection >&),
-      or equals one of DETACH = (nohup, setsid, disown, screen, tmux, at, batch, systemd-run, daemonize). A full-tier
-      launch is then refused with the first that applies: subagent (is_subagent true; detail says hand back to the
-      parent session, never retry); monitor (tool_name Monitor); untracked (tool_input.run_in_background is not the
-      boolean true, or tool_input.timeout is not the integer 7200000). A pre-class launch that is not detached returns
-      None, whatever its tool, tracking or caller. A lexer ValueError on a command that names the module or path and none of EXEMPT returns
-      Refusal(unparsed); with an EXEMPT word it returns None. Imports protected_action_shell and handoff_push_parse
-      read-only; never edits them or their WRAPPERS.
+      a command naming neither scripts.validate nor scripts/validate.py returns None unparsed. Launch grammar (Python's
+      own argv grammar): in each simple command from protected_action_shell.walk(command) (which recurses into bash -c,
+      eval and $(...)), take the FIRST word whose interpreter_kind is python (any words before it, such as setsid,
+      nohup or screen -dm, do not hide it); scan the words after it: -c ends the scan (inline code, no launch); -X and
+      -W consume the next word; -m<module> (joined) or -m followed by the next word names the module and ends the scan;
+      any other word starting with - is an interpreter option; the first other word is the script and ends the scan.
+      It is a launch when the module equals scripts.validate or the script's path ends in scripts/validate.py; so
+      bin/venv-python -m ruff check scripts/validate.py is not a launch. The launch's own arguments are the words after
+      the module or script. A launch is pre-class when one of those arguments equals a word in EXEMPT = (--pre,
+      --terraform-only, --verifier-coverage, --coverage, --update-sloc-budgets, -h, --help) (whole-word equality,
+      never a substring; --update-sloc-budgets because scripts/validate.py's own full-run predicate excludes it);
+      every other launch is full tier (--full-env and --ignore-budget only modify --pre). No launch returns None.
+      Detachment: the command's tokens, and those of any bash -c, sh -c or eval string it carries, from
+      handoff_push_parse._tokenize passed through protected_action_shell._normalise_tokens (so the merged runs &
+      plus newline, &) and &; split), are detached when one equals the lone control operator & (never &&, >&, &>, |&),
+      or when one's basename (handoff_push_parse._basename) is in DETACH = (nohup, setsid, disown, screen, tmux, at,
+      batch, systemd-run, daemonize), so /usr/bin/setsid counts. Any detached launch, pre-class included, is refused
+      as detached. A full-tier launch is then refused with the first that applies: subagent (is_subagent true; detail
+      says hand back to the parent session, never retry); monitor (tool_name Monitor); untracked
+      (tool_input.run_in_background is not the boolean true, or tool_input.timeout is not the integer 7200000). A
+      pre-class launch that is not detached returns None, whatever its tool, tracking or caller. Lexer fallback: on a
+      ValueError, the command text (never the payload) is checked with word-bounded regexes: when it names
+      scripts.validate or scripts/validate.py and no EXEMPT word stands alone (not inside another word, so -h in
+      --verify-head does not count), return Refusal(unparsed); otherwise None. Imports protected_action_shell and
+      handoff_push_parse read-only (their underscored helpers included, as protected_action_shell itself does); never
+      edits them or their WRAPPERS.
     new_imports: [scripts.session.protected_action_shell, scripts.session.handoff_push_parse]
   - file: .claude/hooks/validate_launch_guard.py
     action: Create
@@ -58,9 +68,15 @@ scope:
       Prefilter: a payload naming neither scripts.validate nor scripts/validate.py exits 0 without starting Python
       (it runs on every Bash and Monitor call). The EXIT trap prints "HOOK-BLOCK v1 hook=validate_launch_guard" on exit
       2 only. Runs timeout -k 5 20 "$ROOT/bin/venv-python" -I the .py with the payload; passes exit 0 and exit 2 (with
-      its stderr) through. Any other exit, a timeout or a missing .py goes to fail(): deny with "validate-launch-guard
-      unavailable (<why>): refusing a scripts.validate launch it cannot check" plus the remedy line when the payload
-      names none of the EXEMPT flags, else exit 0. It never parses run_in_background in bash.
+      its stderr) through. Any other exit, a timeout or a missing .py goes to fail(): exit 0 when the payload holds
+      one of the long EXEMPT flags (--pre, --terraform-only, --verifier-coverage, --coverage, --update-sloc-budgets)
+      as a whole word, tested with a bash regex bounded on both sides by a character outside [A-Za-z0-9_-] or the
+      string's end (so --prefix and a transcript path such as /root/.claude/projects/-home-user-x/s.jsonl never match); -h and --help are not in this
+      coarse set, so a help run is refused while the hook is down. Otherwise deny with "validate-launch-guard
+      unavailable (<why>): refusing a scripts.validate launch it cannot check" plus the remedy line. It never parses
+      run_in_background in bash. No GITHUB_ACTIONS carve-out: Actions-hosted Claude runs load no project hooks (they
+      run with --setting-sources user, PLAN-ci-claude-p-explicit-permissions) and none runs the full tier, so a
+      carve-out would only add an untested branch.
   - file: .claude/settings.json
     action: Modify
     purpose: >-
@@ -95,7 +111,12 @@ scope:
       (untracked); U5 bin/venv-python -m scripts.validate --no-such-flag in the foreground (untracked); S1 the tracked
       form with is_subagent true (subagent); M1 the tracked form through Monitor (monitor); P1 bin/venv-python -m
       scripts.validate --pre & (detached); P2 nohup bin/venv-python -m scripts.validate --pre > o 2>&1 with
-      run_in_background true (detached). test_allowed_commands,
+      run_in_background true (detached); D8 bin/venv-python -m scripts.validate > o 2>&1 & then a newline then echo
+      started (tracked flags set, detached); D9 x=$(bin/venv-python -m scripts.validate &) (detached); D10
+      bin/venv-python -m scripts.validate &; echo started (detached); D11 /usr/bin/setsid bin/venv-python -m
+      scripts.validate > o 2>&1 (tracked flags set, detached); U6 bin/venv-python -mscripts.validate in the foreground
+      (untracked); U7 bin/venv-python -I -u scripts/validate.py in the foreground (untracked); P3 the --pre form of D8
+      (detached). test_allowed_commands,
       parametrised over exactly these: A1 bin/venv-python -m scripts.validate with run_in_background true and timeout
       7200000; A2 bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result
       --verify-head (tracked); A3 bin/venv-python -m scripts.validate 2>&1 | tail -40 (tracked); A4 bin/venv-python -m
@@ -103,9 +124,15 @@ scope:
       foreground; A6 grep -rn scripts.validate scripts/ &; A7 git commit -m "run bin/venv-python -m scripts.validate
       later"; A8 printf '%s' '{"command":"nohup bin/venv-python -m scripts.validate &"}' | cat; A9 bin/venv-python -m
       scripts.validate_something_else &; A10 bin/venv-python -m scripts.validate --pre with run_in_background true and
-      no timeout; A11 bin/venv-python -m scripts.validate --pre through Monitor. test_fast_path_skips_parsing (walk monkeypatched to raise; a command naming
+      no timeout; A11 bin/venv-python -m scripts.validate --pre through Monitor; A12 bin/venv-python -m ruff check
+      scripts/validate.py in the foreground; A13 bin/venv-python -m pytest tests/test_validate.py -q in the
+      foreground; A14 bin/venv-python -m mypy scripts/validate.py in the foreground; A15 bin/venv-python -m
+      scripts.validate --update-sloc-budgets in the foreground; A16 bin/venv-python -c "import scripts.validate" in the
+      foreground. test_fast_path_skips_parsing (walk monkeypatched to raise; a command naming
       neither token returns None). test_unparsable_command_fails_closed (_tokenize monkeypatched to raise ValueError:
-      a full-tier command is refused as unparsed, a --pre command returns None).
+      bin/venv-python -m scripts.validate and bin/venv-python -m scripts.validate && bin/venv-python -m
+      scripts.checks.validation_result --verify-head are refused as unparsed (-h inside --verify-head does not
+      exempt it); bin/venv-python -m scripts.validate --pre returns None).
   - file: tests/hooks/test_validate_launch_guard.py
     action: Create
     purpose: >-
@@ -118,8 +145,10 @@ scope:
       full_tier (row A1: exit 0, no output). test_malformed_input_allows (in-process over invalid JSON, a JSON list, a
       Bash payload with no command, an Edit payload naming scripts.validate: exit 0, no output).
       test_shim_fails_closed_on_full_tier, parametrised over a stub .py exiting 1, a stub exiting 124 and an absent .py
-      (row U1 payload: exit 2 with the unavailable line and the marker). test_shim_fails_open_for_exempt_and_unrelated
-      (stub exit 1 with a --pre payload: exit 0; a stub that would exit 2 with an ls payload: exit 0 because the
+      (row U1 payload carrying a realistic transcript_path /root/.claude/projects/-home-user-x/s.jsonl and cwd /home/user/x: exit 2 with the
+      unavailable line and the marker). test_shim_fails_open_for_exempt_and_unrelated (stub exit 1 with a --pre
+      payload carrying the same transcript_path: exit 0; stub exit 1 with a payload whose command is bin/venv-python
+      -m scripts.validate --prefix-probe: exit 2; a stub that would exit 2 with an ls payload: exit 0 because the
       prefilter never starts Python). test_hook_registered_for_bash_and_monitor (.claude/settings.json and
       .claude/hooks/hooks.json each register validate_launch_guard.sh with timeout 60 in a group whose matcher matches
       Bash and Monitor and none of Edit, Write, MultiEdit, NotebookEdit). test_classifier_inside_executor_boundary
@@ -154,11 +183,10 @@ verification_plan:
     fix_if: >-
       an allowed row is refused (narrow the launch match, never drop the row); a refused row passes (widen the parse);
       a fail-open case prints or exits 2
-    hermetic: true
-    expected_literals: [" passed"]
+    hermetic: false
     graduation: waive
     graduation_waiver_reason: >-
-      Whole-file run whose node count is a moment claim; step 1 graduates the standing guard and both files join every
+      Whole-file run (hermetic false: it re-runs whole in-scope targets, vp-hermetic rule v) whose node count is a moment claim; step 1 graduates the standing guard and both files join every
       --pre selection that touches them.
   - step: 3
     phase: pre-deploy
@@ -192,10 +220,11 @@ verification_plan:
   - step: 5
     phase: pre-deploy
     action: >-
-      Fast tier in the foreground, then the full tier and HEAD attestation after the build commit and rebase, before
-      the push (handoff_policy). Launch the full tier as AGENTS.md says, which the new hook now checks: from the
-      top-level session, one Bash call with run_in_background true and timeout 7200000, no &, nohup, setsid or disown;
-      say it started and end the turn.
+      After the build commit and rebase, before the push (handoff_policy): first bin/venv-python -m scripts.validate
+      --pre as its own foreground call (exit 0, recorded), then this command as AGENTS.md says: from the top-level
+      session, one Bash call with run_in_background true and timeout 7200000, no &, nohup, setsid or disown; say it
+      started and end the turn. The build session's hooks loaded at its start, so the new hook does not police this
+      run; the rule does.
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
     expected: --pre exited 0 first; the full tier exits 0 and the validation result attests the current HEAD's tree
     fix_if: any failure; fix and rerun the full tier from the start
@@ -205,8 +234,10 @@ verification_plan:
   - step: 6
     phase: post-deploy
     action: >-
-      After the squash merge, in a fresh project thread on this repository, run this as a foreground Bash tool call.
-      The flag does not exist, so if the hook did not load, validate exits at once on an argparse error and runs nothing.
+      After the squash merge, the build asks the coordinator for a fresh project thread on this repository (its own
+      session loaded the old hooks), which runs this as a foreground Bash tool call and reports the tool result; the
+      build records it. The flag does not exist (argparse allow_abbrev is off), so if the hook did not load, validate
+      exits at once on a usage error and runs nothing.
     command: bin/venv-python -m scripts.validate --no-such-flag-probe
     expected: "the tool call is refused before it runs, with validate-launch-guard: refused (untracked)"
     fix_if: an argparse usage error is printed (the hook did not load); check plugin_hooks check output and the thread's checkout of main, then send a plan-defect report
@@ -223,12 +254,12 @@ verification_plan:
     hermetic: false
 test_obligations:
   - source: scripts/session/validate_launch_match.py
-    behavior: Refuses the sixteen detached (full-tier and --pre), untracked, subagent and Monitor launches with their reason.
+    behavior: Refuses the detached (full-tier and --pre, including merged-punctuation and absolute-path launcher forms), untracked, joined -m, subagent and Monitor launches with their reason.
     verification_step: 2
     test_selector: tests/test_session_validate_launch_match.py::test_refused_launches
     red_green_expectation: red before (module and test absent), green after.
   - source: scripts/session/validate_launch_match.py
-    behavior: Passes the tracked full tier, exempt modes and commands that only mention the module.
+    behavior: Passes the tracked full tier, exempt modes, other modules and tools that name scripts/validate.py as an argument, and commands that only mention the module.
     verification_step: 2
     test_selector: tests/test_session_validate_launch_match.py::test_allowed_commands
     red_green_expectation: red before (module and test absent), green after.
@@ -270,10 +301,11 @@ context:
   - "Decision-scout round 2 (after the operator's --pre ruling) FLAGS_FOUND: SPIRIT 185 [NOTE] (the classifier holds all the decision logic but sat outside capabilities.yaml boundary_patterns, unlike the protected-action gate's classifiers). Pivot adopted: the classifier and its test join boundary_patterns as a pure end-append (scope row). Decisions triaged: 240 of 240. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: mission 3/5."
   - "Decision-scout verdict NO_FLAGS (round 1). CITE: 163, 203, 254. CONTRADICT: none. SPIRIT: none. RELATED: 117, 235, 185, 281, 76, 55, 138, 181, 279, 287, 228. Decisions triaged: 240 of 240. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23, prefix match only). Serves: mission 3/5."
   - "Retirement trigger (Decision 254 cl.7): when rec-5019's per-PR GitHub full tier goes live (actions-capacity.yaml github-full-tier-per-ready-pr live_signal), the local pre-handoff full tier this hook polices goes, and the hook narrows or retires with it."
-  - "The implement skill's commit-flow block (.claude/skills/implement/SKILL.md, bare bin/venv-python -m scripts.validate) reads as a foreground run, which this hook refuses with the remedy; AGENTS.md already says the tracked form wins. The skill wording is notice-class and out of this plan's scope."
+  - "The implement skill's commit-flow block (.claude/skills/implement/SKILL.md, bare bin/venv-python -m scripts.validate) reads as a foreground run, which this hook refuses with the remedy; AGENTS.md already says the tracked form wins. Aligning the skill is rec-5787 (filed at critique r1, depends on rec-5695), out of this plan's scope."
   - "Design forks settled on a blind Fable consult (/mnt/project-files/validate-launch-guard/advisor-brief/ADVICE.md): full tier = every launch without an EXEMPT flag; timeout must equal 7200000; subagent and Monitor full-tier launches refused; fail-closed shim with a coarse fallback; appended to the existing Bash|Monitor group; detachment anywhere in the command for a full-tier launch."
   - "Why the existing group: a new group would move the PreToolUse count pin (test_protected_action_gate.py, 5) that unbuilt PLAN-telemetry-content-edit-hook (amendment #2331) also moves; test_rec_writer_tripwire.py's registration check uses any(), so a second hook in its group passes."
-  - "Declared residuals: launches hidden in a script file, Makefile, alias or variable; an absent agent_id reads as top-level; an unparsable --pre command passes (the lexer fallback refuses full-tier text only)."
+  - "Declared residuals: launches hidden in a script file, Makefile, alias, function or variable (including a module name built at run time); an absent agent_id reads as top-level; an unparsable or hook-down --pre command passes even when detached (both fallbacks refuse full-tier text only); detachment through a tool outside DETACH (for example a double fork in inline code)."
+  - "Coupling with the rec-5786 plan (thread Close setsid gap in protected-action guard, unbuilt): it edits protected_action_shell.walk(), which this classifier imports, and may re-walk quoted strings. Allowed rows A7 (a quoted commit message naming a launch) and A8 guard that seam: whichever plan builds second runs tests/test_session_validate_launch_match.py and tests/hooks/test_validate_launch_guard.py beside its own, and a regression there is a plan defect for the second build, never a loosened row."
   - "Operator ruling (decision card, 2026-11-30 12:58Z): also refuse detached --pre launches, widening rec-5695's non-pre wording; the untracked, Monitor and subagent rules stay full-tier only."
   - "Accepted false positives: a full-tier launch beside an unrelated & or a DETACH word in the same command is refused (remedy: launch validate alone); while the hook cannot run, any full-tier-looking payload is refused."
   - "Found in passing: the protected-action gate does not resolve setsid, so setsid terraform ... apply classifies as nothing (probed 2026-11-30); filed as rec-5786, not fixed here."
@@ -284,6 +316,21 @@ gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:e3cc25714a09bd8c276cc49e887d76e4b90e0f813e02a69e41cd156eca32d295"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e535a5e012731794e31f5c7c700e618db43aff0134a8ee4079e4cec15f389b2e"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:95b478cda1d4c3cf333e8871c4f0ab026e583b4f07b4fcbe6175a437052c5156"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 5
+    findings:
+      - {id: VLG1-01, severity: blocking, origin: judgement, anchor: "scope[.claude/hooks/validate_launch_guard.sh].purpose", subject: "fallback EXEMPT substring match fails open (-h in transcript_path); now whole-word on long flags only, -h/--help dropped from the shim, realistic-payload shim rows added", disposition: fixed}
+      - {id: VLG1-02, severity: blocking, origin: mechanical, anchor: "scope[scripts/session/validate_launch_match.py].purpose", subject: "merged & runs (& newline, &), &;) missed; tokens now pass through _normalise_tokens; rows D8 D9 D10 P3 added", disposition: fixed}
+      - {id: VLG1-03, severity: blocking, origin: judgement, anchor: "scope[scripts/session/validate_launch_match.py].purpose", subject: "launch grammar over-matched tool arguments; now Python argv grammar; rows A12-A16 added", disposition: fixed}
+      - {id: VLG1-04, severity: blocking, origin: judgement, anchor: "context[Declared residuals]", subject: "joined -m and absolute-path launchers; joined -m and DETACH basename now matched (rows U6 U7 D11); residuals widened", disposition: fixed}
+      - {id: VLG1-05, severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "VP5 wording: --pre first as its own call; build session's hooks predate the hook", disposition: fixed}
+      - {id: VLG1-06, severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "VP6 names the coordinator-requested fresh thread and who records the result", disposition: fixed}
+      - {id: VLG1-07, severity: nit, origin: judgement, anchor: "scope[scripts/session/validate_launch_match.py].purpose", subject: "--update-sloc-budgets joins EXEMPT, matching validate.py's own full-run predicate (row A15)", disposition: fixed}
+      - {id: VLG1-08, severity: nit, origin: judgement, anchor: "followon_recs", subject: "implement skill commit-flow wording filed as rec-5787 (a separate rec, not a deferred half)", disposition: fixed}
+      - {id: VLG1-09, severity: nit, origin: judgement, anchor: "scope[.claude/hooks/validate_launch_guard.sh].purpose", subject: "no GITHUB_ACTIONS carve-out, intent stated", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
