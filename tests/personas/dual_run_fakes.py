@@ -43,10 +43,14 @@ class FakeGet:
         commit_pulls: dict[str, list[int]] | None = None,
         pr_created_at: str = "2026-11-26T08:00:00Z",
         total_count: dict[str, int] | None = None,
+        pr_state: str = "closed",
+        merged_at: str | None = "2026-11-28T12:00:00Z",
+        closed_at: str | None = "2026-11-28T12:00:00Z",
     ) -> None:
         self.commits, self.tip = commits, tip
         self.verdict_runs, self.ci_runs, self.commit_pulls = verdict_runs or [], ci_runs or {}, commit_pulls or {}
         self.pr_created_at, self.total_count = pr_created_at, total_count or {}
+        self.pr_state, self.merged_at, self.closed_at = pr_state, merged_at, closed_at
         self.paths: list[str] = []
 
     def _listing(self, path: str, rows: list[dict[str, Any]], total: int | None = None) -> tuple[int, bytes]:
@@ -65,10 +69,10 @@ class FakeGet:
             return 200, json.dumps(self.commits).encode()
         if path.endswith("/pulls/7") or "/pulls/7?" in path:
             doc = {
-                "state": "closed",
+                "state": self.pr_state,
                 "created_at": self.pr_created_at,
-                "merged_at": "2026-11-28T12:00:00Z",
-                "closed_at": "2026-11-28T12:00:00Z",
+                "merged_at": self.merged_at,
+                "closed_at": self.closed_at,
                 "head": {"sha": self.tip, "ref": "claude/x"},
             }
             return 200, json.dumps(doc).encode()

@@ -84,7 +84,7 @@ def _stub_run(monkeypatch: pytest.MonkeyPatch, get: FakeGet) -> list[tuple[Any, 
     monkeypatch.setattr(tool, "read_back", lambda *a, **k: {"ok": True})
     monkeypatch.setattr(findings_read, "verdict_app_id", lambda root: 1)
     monkeypatch.setattr(findings_read, "read_actions", lambda *a: (ranges.append(a[3:]) or [], []))
-    monkeypatch.setattr(findings_read, "read_in_session", lambda *a: [])
+    monkeypatch.setattr(findings_read, "read_in_session", lambda *a: ranges.append(("in_session", *a[2:])) or [])
     monkeypatch.setattr(read_route, "make_routed_reader", lambda profile: type("R", (), {"named": None})())
     monkeypatch.setattr(read_route, "content_reader", lambda profile: None)
     return ranges
@@ -113,3 +113,69 @@ def test_a_truncated_index_day_is_listing_not_complete() -> None:
     get = FakeGet([], tip=H4, verdict_runs=[verdict_run(H1, "2026-11-28T10:00:00Z")], total_count={"2026-11-28": 150})
     with pytest.raises(findings_read.ReadError, match="listing_not_complete"):
         _index(get, "2026-11-28", "2026-11-28")
+
+
+def _spy_read_back(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    seen: dict[str, Any] = {}
+
+    def spy(*a: Any, **k: Any) -> dict[str, Any]:
+        seen.update(k)
+        return {"ok": True}
+
+    monkeypatch.setattr(tool, "read_back", spy)
+    return seen
+
+
+def test_a_pr_merged_after_day_to_is_read_through_its_merge_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [verdict_run(H1, "2026-11-27T10:00:00Z"), verdict_run(H4, "2026-11-28T10:00:00Z")]
+    commits = [_commit(H1, "2026-11-27T09:00:00Z"), _commit(H4, "2026-11-28T09:00:00Z")]
+    get = FakeGet(commits, tip=H4, verdict_runs=runs, commit_pulls={H1: [7]}, pr_created_at="2026-11-27T08:00:00Z")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    ranges = _stub_run(monkeypatch, get)
+    seen = _spy_read_back(monkeypatch)
+    monkeypatch.setattr(tool, "read_day", lambda: "2026-11-30")
+    assert tool.run(PERSONA, "2026-11-27", "2026-11-27", None) == {"ok": True}
+    assert [r for r in ranges if r[0] != "in_session"][0] == ("2026-11-27", "2026-11-28")
+    assert [r for r in ranges if r[0] == "in_session"][0][-1] == "2026-11-28"
+    assert seen["window"] == {"day_from": "2026-11-27", "day_to": "2026-11-27", "read_through": "2026-11-28"}
+    assert seen["until"] == tool.epoch("2026-11-29T00:00:00Z")
+    for day in ("2026-11-27", "2026-11-28"):
+        assert (
+            sum(p.startswith(f"/repos/o/r/actions/workflows/persona-verdict.yml/runs?created={day}&") for p in get.paths) == 1
+        )
+
+
+def test_an_open_pr_is_read_through_the_read_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [verdict_run(H1, "2026-11-27T10:00:00Z")]
+    commits = [_commit(H1, "2026-11-27T09:00:00Z")]
+    kwargs = {"commit_pulls": {H1: [7]}, "pr_created_at": "2026-11-27T08:00:00Z"}
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(tool, "read_day", lambda: "2026-11-29")
+    opened = FakeGet(commits, tip=H1, verdict_runs=runs, pr_state="open", merged_at=None, closed_at=None, **kwargs)
+    _stub_run(monkeypatch, opened)
+    seen = _spy_read_back(monkeypatch)
+    tool.run(PERSONA, "2026-11-27", "2026-11-27", None)
+    assert seen["window"]["read_through"] == "2026-11-29"
+    ended = FakeGet(
+        commits, tip=H1, verdict_runs=runs, merged_at="2026-11-27T12:00:00Z", closed_at="2026-11-27T12:00:00Z", **kwargs
+    )
+    _stub_run(monkeypatch, ended)
+    seen = _spy_read_back(monkeypatch)
+    tool.run(PERSONA, "2026-11-27", "2026-11-27", None)
+    assert seen["window"]["read_through"] == "2026-11-27"
+
+
+def test_a_findings_read_change_on_main_resets_the_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.personas.dual_run import count
+
+    assert count.FINDINGS_READ in count.WATCHED
+    blobs = {"c1": "aaa", "c2": "aaa", "c3": "bbb"}
+
+    def fake_tree(git: Any, rev: str, path: str) -> str | None:
+        return blobs[rev] if path == count.FINDINGS_READ else "same"
+
+    monkeypatch.setattr(count, "tree_hash", fake_tree)
+    monkeypatch.setattr(count, "show", lambda git, rev, path: None)
+    monkeypatch.setattr(count, "selection_at", lambda git, rev, persona: "same")
+    monkeypatch.setattr(count, "commits", lambda git, paths: [("c1", 1), ("c2", 2), ("c3", 3)])
+    assert count.main_resets(None, PERSONA) == [3.0]  # type: ignore[arg-type]

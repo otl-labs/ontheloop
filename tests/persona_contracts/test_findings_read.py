@@ -79,7 +79,9 @@ def test_both_lanes_project_rows_and_foreign_app_runs_are_ignored() -> None:
     )
     assert rows[1].finding_id == "a.py:1:testing" and rows[1].anchor == "a.py:1"
     failed = _line(run_outcome="persona_failure", failure_id="review_incomplete")
-    rows, _ = findings_read.read_actions(Github({HEAD: [_check(3, text=failed)]}, [_run(HEAD)]), "o/r", APP, "d", "d")
+    rows, _ = findings_read.read_actions(
+        Github({HEAD: [_check(3, text=failed)]}, [_run(HEAD)]), "o/r", APP, "2026-11-27", "2026-11-27"
+    )
     assert [(r.run_outcome, r.failure_id, r.verdict) for r in rows] == [("persona_failure", "review_incomplete", None)]
     lane = _in_session_fixture()
     both = findings_read.read_in_session(*lane, "2026-11-25", "2026-11-25")
@@ -98,7 +100,7 @@ def test_missing_records_are_gaps_and_reruns_dedupe_by_run_ref() -> None:
     }
     runs = [_run(HEAD), _run(OTHER, "cancelled"), _run("f" * 40, "cancelled")]
     runs.append({"display_title": "something else", "conclusion": "cancelled"})
-    rows, gaps = findings_read.read_actions(Github(checks, runs), "o/r", APP, "a", "b")
+    rows, gaps = findings_read.read_actions(Github(checks, runs), "o/r", APP, "2026-11-27", "2026-11-27")
     assert (
         {r.run_ref for r in rows} == {"litellm:gha:9/1/run/1/run"} and rows[0].run_outcome == "host_failure" and len(rows) == 1
     )
@@ -110,10 +112,10 @@ def test_missing_records_are_gaps_and_reruns_dedupe_by_run_ref() -> None:
     }
     for status, code in ((403, "rate_limited"), (500, "http_500")):
         with pytest.raises(findings_read.ReadError, match=code):
-            findings_read.read_actions(Github({}, [], status), "o/r", APP, "a", "b")
+            findings_read.read_actions(Github({}, [], status), "o/r", APP, "2026-11-27", "2026-11-27")
     endless = Github({}, [_run(HEAD)] * findings_read.PER_PAGE)
     with pytest.raises(findings_read.ReadError, match="listing_not_complete"):
-        findings_read.read_actions(endless, "o/r", APP, "a", "b")
+        findings_read.read_actions(endless, "o/r", APP, "2026-11-27", "2026-11-27")
 
 
 def _b64(text: str) -> dict[str, Any]:
@@ -269,7 +271,7 @@ def test_the_read_imports_no_writer_and_writes_nothing() -> None:
 
 def test_a_head_with_one_completed_run_is_not_a_cancelled_gap() -> None:
     runs = [_run(HEAD, "cancelled"), _run(HEAD, "success")]
-    rows, gaps = findings_read.read_actions(Github({}, runs), "o/r", APP, "a", "b")
+    rows, gaps = findings_read.read_actions(Github({}, runs), "o/r", APP, "2026-11-27", "2026-11-27")
     assert rows == [] and gaps == []
 
 
@@ -296,3 +298,31 @@ def test_sent_actions_runs_are_not_read_as_in_session() -> None:
             return entries if params["offset"] == 0 else []
 
     assert findings_read.read_in_session(Named(), object(), "2026-11-25", "2026-11-25") == []
+
+
+def test_read_actions_lists_per_day_and_guards_total_count() -> None:
+    get = Github({}, [_run(HEAD)])
+    findings_read.read_actions(get, "o/r", APP, "2026-11-25", "2026-11-27")
+    listing = [p for p in get.paths if "/actions/workflows/" in p]
+    for day in ("2026-11-25", "2026-11-26", "2026-11-27"):
+        assert sum(f"runs?created={day}&" in p for p in listing) == 1
+    assert not any(".." in p for p in listing)
+
+    def served(rows: int, total: int | None) -> Any:
+        def get(path: str) -> tuple[int, bytes]:
+            page = int(path.rsplit("page=", 1)[1])
+            start = (page - 1) * findings_read.PER_PAGE
+            doc: dict[str, Any] = {"workflow_runs": [_run(HEAD)] * max(0, min(findings_read.PER_PAGE, rows - start))}
+            if total is not None:
+                doc["total_count"] = total
+            return 200, json.dumps(doc).encode()
+
+        return get
+
+    with pytest.raises(findings_read.ReadError, match="listing_not_complete"):
+        findings_read.read_actions(served(150, 400), "o/r", APP, "2026-11-27", "2026-11-27")
+    cap = findings_read.RESULT_CAP
+    for total in (cap, None):
+        with pytest.raises(findings_read.ReadError, match="listing_not_complete"):
+            findings_read.day_runs(served(cap, total), "o/r", "2026-11-27")
+    assert len(findings_read.day_runs(served(150, 150), "o/r", "2026-11-27")) == 150
