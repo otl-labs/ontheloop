@@ -19,6 +19,8 @@ cites:
 - dec:205
 - dec:267
 - dec:55
+- dec:246
+- dec:177
 amends: []
 introduces: []
 scope:
@@ -50,7 +52,8 @@ scope:
     for each failed job, its first failed step is named "Check the egress filter", its credential step (CREDENTIAL_STEPS: run and
     run-fallback "Run the fixture persona", post "Post the check runs", smoke "Smoke the primary role", refusal "Show the role refuses
     a job outside the Environment") concluded skipped, and its log (GET jobs/{id}/logs, timestamp prefix stripped) has a first
-    EGRESS-PLACEMENT line with vendor=Amazon EC2 and an iface other than eth0 and a first EGRESS-SELF-CHECK FAIL line whose id set
+    EGRESS-PLACEMENT line with vendor=Amazon EC2 and a non-empty iface other than eth0 (an empty one is refused as
+    no_placement_line) and a first EGRESS-SELF-CHECK FAIL line whose id set
     holds default_iface and is a subset of {default_iface, raw_ip_443}; the run''s display_title matches exactly
     "persona-verdict pull_request <40 lowercase hex>", and that sha is head.sha of exactly one open pull request
     (GET commits/{sha}/pulls) whose head repository is this repository. Then it POSTs runs/{id}/rerun-failed-jobs once and prints
@@ -87,7 +90,8 @@ scope:
     integrity-breach condition has the operator delete the App key first, except that an off_register_run finding naming
     github-actions[bot] is answered by disabling persona-placement-rerun.yml and, at the operator''s call, the other workflows whose
     jobs hold Actions write (Decision 267''s Update of 2026-11-30), and a disabled_workflow finding is first checked with the
-    operator, who may have disabled the workflow". It is the guidance get_rec_write_guidance serves for that source.'
+    operator, who may have disabled the workflow". It is the source''s standing interpretation, read from the file
+    (get_rec_write_guidance serves only its canonical_id).'
 - file: config/ci_rca_taxonomy.yaml
   action: Modify
   purpose: 'workflows row persona-placement-rerun: {tier: not_a_gate, ci_rca: excluded, owner: platform, rationale: per-PR recovery of
@@ -105,8 +109,8 @@ scope:
   purpose: 'Decision table over the recorded fixtures through a fake opener (no network): a run job stopped on AWS -> one
     rerun-failed-jobs request (test_reruns_a_run_job_stopped_on_aws_placement); a post job stopped on AWS -> one request
     (test_reruns_a_post_job_stopped_on_aws_placement); test_refuses_a_failure_outside_the_placement_signature, parametrized over: the
-    run failed at the egress floor (run 46227273925), smoke failed at its credential step (run 44953882362), a FAIL set wider than
-    {default_iface, raw_ip_443}, FAIL raw_ip_443 alone, vendor not Amazon EC2, iface eth0, a log with no EGRESS lines, an
+    run failed at the egress floor (run 46227273925), smoke failed at its credential step (run 44953882362 attempt 2), a FAIL set wider than
+    {default_iface, raw_ip_443}, FAIL raw_ip_443 alone, vendor not Amazon EC2, iface eth0, an empty iface, a log with no EGRESS lines, an
     EGRESS-PLACEMENT line with no EGRESS-SELF-CHECK FAIL line, conclusion failure with no job concluded failure, the
     credential step not skipped, a cancelled job, a timed_out job, a failed prepare job, attempt 3, an attempt mismatch, a
     non-integer PLACEMENT_RUN_ID, a moved head, a closed pull request, two open pull requests on one sha, a fork head, a
@@ -132,8 +136,9 @@ scope:
     detect-secrets flags nothing; no token, account id or private hostname.'
 - file: tests/personas/fixtures/placement_rerun/smoke_credential_failure.json
   action: Create
-  purpose: 'Trimmed record of run 44953882362 (smoke failed at its credential step): the run, attempt-jobs and pulls objects (only the fields the verb reads) and the job log
-    excerpt as a list of lines. Every head sha is the one low-entropy value aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa in display_title and pulls alike, so
+  purpose: 'Trimmed record of run 44953882362 attempt 2, read with PLACEMENT_RUN_ATTEMPT=2 (smoke failed at its credential step;
+    attempt 1 was itself an AWS placement stop that matches the signature, so it is not the record): the run (run_attempt 2),
+    attempts/2/jobs and pulls objects (only the fields the verb reads) and the attempt-2 smoke job log excerpt as a list of lines. Every head sha is the one low-entropy value aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa in display_title and pulls alike, so
     detect-secrets flags nothing; no token, account id or private hostname.'
 - file: tests/ci/test_persona_placement_rerun_workflow.py
   action: Create
@@ -241,8 +246,9 @@ verification_plan:
     github-actions[bot]; (iv) whether a persona-placement-rerun run titled for attempt 2 exists (the reading of whether workflow_run
     fires for a re-run attempt); (v) the head''s persona-verdict/ check runs; (vi) the off_register_run read is clear; (vii) whether a
     wake comment followed attempt 2.'
-  command: 'gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?status=failure&created=>=<merged_at>&per_page=100"
-    --jq ''.workflow_runs[] | [.id, .created_at, .run_attempt, .display_title] | @tsv'' && gh api
+  command: 'for p in 1 2 3 4 5 6; do gh api
+    "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?status=failure&created=>=<merged_at>&per_page=100&page=$p"
+    --jq ''.workflow_runs[] | [.id, .created_at, .run_attempt, .display_title] | @tsv''; done && gh api
     "repos/otl-labs/ontheloop/actions/runs/<candidate_id>/attempts/1/jobs" --jq ''.jobs[] | select(.conclusion == "failure") |
     [.id, .name, ([.steps[] | select(.conclusion == "failure")][0].name)] | @tsv'' && for p in 1 2 3 4 5 6; do gh api
     "repos/otl-labs/ontheloop/actions/workflows/persona-placement-rerun.yml/runs?per_page=100&page=$p&created=>=<pv_created>"
@@ -255,7 +261,7 @@ verification_plan:
     | [.name, .conclusion, .completed_at] | @tsv'' && GH_TOKEN="$(gh auth token)" bin/venv-python -m scripts.convergence_health
     --dispatch-integrity-probe off_register_run && gh api "repos/otl-labs/ontheloop/issues/<pr_number>/comments?per_page=100" --jq
     ''.[] | select(.user.login == "github-actions[bot]") | [.created_at, (.body | split("\n")[0])] | @tsv'''
-  expected: 'Discovery: <pv_run_id> is the first failed run, in created order, with a failed job whose first failed step is "Check the
+  expected: 'Discovery: <pv_run_id> is the earliest-created failed run, across those pages, with a failed job whose first failed step is "Check the
     egress filter" and whose log''s first EGRESS-PLACEMENT line reads vendor=Amazon EC2 (gh api repos/otl-labs/ontheloop/actions/jobs/<job_id>/logs).
     (i) one run id; (ii) the requested line; (iii) github-actions[bot], completed, a conclusion and attempt 2''s start time;
     (iv) a row means
@@ -380,20 +386,20 @@ context:
   per-(head, route) wake, so attempt 2''s verdict lands on the checks (the gate reads the newest) with no new wake (wake.py skips
   marked pairs; 46241570242); override-event runs are refused; a request racing a manual re-run exits 1.'
 - 'Listing volume (18:20 UTC probe): 556 runs in 3 h, 91 persona-verdict; one added run each: about 650 of the 1000-run listing.'
-- 'Decision 212: the verb assumes persona-verdict.yml''s job and step names, log markers and the Actions re-run, jobs and log APIs
-  (SA-14, SA-16 cover the shapes); ports.yaml is at 50187 of 50251 B, so the workflow test pins the coupling instead of a new row.'
+- 'Decision 212: the verb assumes persona-verdict.yml''s job and step names, log markers and the jobs, job-log, re-run and pulls
+  APIs; SA-14 names only jobs and artifacts and ports.yaml has 64 B headroom, so the fixtures and workflow test pin the rest.'
 - 'Shared files: ci_rca_taxonomy.yaml is NEAR_CAP (495 of 500) and, with DECISIONS.md and dispatch_integrity.py, is scoped by unbuilt
   plans (plan_obligations lists them); whichever builds second rebases. red_overlap 2026-11-30: clear.'
 - 'Tripwire (operator 17:45-17:46 UTC, on rec-5455, which stays open): revisit AWS containment when, over 7 days, over 1 in 4 jobs
   land on AWS or over 5% of verdict runs end with no verdict after re-runs.'
-- 'Decision-scout r1-r4 (r4 v1:4a42d6e0...): FLAGS_FOUND. CONTRADICT 143 WARN: the operator chose the Decision 267 Update route (card,
-  17:45 UTC; he approves its words by the approval run); the dated Update is the append-only qualification of 267''s "No clause of
-  Decision 143 changes for any other identity" (Decision 177). 264 WARN (r3; the CLOSURE auto-merge fallback): the operator''s
-  temporary merge ruling of 13:46 UTC, as in PLAN-scout-read-tree; auto-merge still waits for every required check. 205 NOTE:
-  verdict-shell reading, scope above. 212 NOTE: the Decision 212 line above. SPIRIT 55 NOTE: deterministic recovery (cl.2). SPIRIT 267
-  NOTE: no first-run probe that this token cannot approve a pending deployment (248 cl.8): it holds no deployments permission and
-  github-actions[bot] is no Environment''s reviewer (inferred). Decisions triaged: 241 of 241. Roadmap items intersected: 6;
-  CONFLICT: 0; RELATED: 5. Serves: NS.3 2/5.'
+- 'Decision-scout r1-r6 (r6 v1:abc235db...): FLAGS_FOUND, no BLOCK. CONTRADICT 143 WARN: the operator chose the Decision 267 Update
+  route (card, 17:45 UTC; he approves its words by the approval run), the dated qualification (Decision 177) of 267''s "No clause
+  of Decision 143 changes for any other identity". 267 WARN: the Update names the integrity-breach condition it qualifies (a breach
+  naming github-actions[bot] only); no first-run probe that this token cannot approve a pending deployment (248 cl.8): it holds no
+  deployments permission and github-actions[bot] is no Environment''s reviewer (inferred). 264 (r5 WARN, r6 CITE): CLOSURE''s gh REST
+  merge and auto-merge fallback are the operator''s 13:46 UTC ruling, 264 cl.6 residual rec-2827; an operator UI merge (cl.3) stays
+  open. 205, 212 NOTE: lines above. SPIRIT 55 NOTE: cl.2 deterministic recovery; rec-5455 and the tripwire keep the stop visible.
+  Triaged 241 of 241; roadmap 7, CONFLICT 0; NS.3 2/5.'
 gate_rounds:
 - gate: decision-scout
   round: 1
@@ -464,6 +470,29 @@ gate_rounds:
   - {id: PPR3-03, severity: nit, origin: mechanical, anchor: "verification_plan[3].graduation_waiver_reason", subject: "VP 3 graduates (the replay reads target_absent)", disposition: applied-wording}
   - {id: PPR3-04, severity: nit, origin: judgement, anchor: "verification_plan[7].command", subject: "VP 7 discovers <pv_run_id> from the persona-verdict side", disposition: applied-wording}
   - {id: PPR3-05, severity: nit, origin: mechanical, anchor: "scope[tests/personas/fixtures/placement_rerun/run_on_aws.json].purpose", subject: "positive fixtures record the PR as open at run end", disposition: applied-wording}
+- gate: decision-scout
+  round: 5
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:5e1fb0c59e222b006d761b2415a2f3e347985ccfbd76c2e2a8b5e6040380ada0
+- gate: plan-critique
+  round: 4
+  verdict: PROCEED
+  blocking: 0
+  nits: 7
+  category_consistency: []
+  findings:
+  - {id: PPR4-01, severity: nit, origin: judgement, anchor: "rollback", subject: "rollback keeps the Decision 267 Update (append-only, Decision 177) and appends a dated reversal Update", disposition: applied-wording}
+  - {id: PPR4-02, severity: nit, origin: judgement, anchor: "docs/plans/approved/persona-placement-rerun.yaml#blocks[decision-267-update].after", subject: "unseen list adds a github-actions[bot] ci-rca.yml dispatch from any job and a re-run of a run created before the three-hour window", disposition: applied-wording}
+  - {id: PPR4-03, severity: nit, origin: judgement, anchor: "scope[config/agent/data_quality/source_registry.yaml].purpose", subject: "get_rec_write_guidance serves only canonical_ids, not this row's guidance", disposition: applied-wording}
+  - {id: PPR4-04, severity: nit, origin: judgement, anchor: "verification_plan[7].command", subject: "discovery read pages the failed-run listing; earliest-created across pages", disposition: applied-wording}
+  - {id: PPR4-05, severity: nit, origin: judgement, anchor: "context[Decision 212]", subject: "SA-14 names jobs and artifacts APIs only; fixtures and the workflow test pin the rest", disposition: applied-wording}
+  - {id: PPR4-06, severity: nit, origin: judgement, anchor: "scope[scripts/personas/placement_rerun.py].purpose", subject: "an empty iface is refused as no_placement_line; case added", disposition: applied-wording}
+  - {id: PPR4-07, severity: nit, origin: judgement, anchor: "scope[tests/personas/fixtures/placement_rerun/smoke_credential_failure.json].purpose", subject: "smoke fixture recorded from run 44953882362 attempt 2; attempt 1 is an AWS placement stop", disposition: applied-wording}
+- {gate: wording-check, round: 4, verdict: PASS, digest: 851ec5c93cac9a6556a656b286c650a853239638543d3e3ea6812da8f531154b, base: 6ad49d477d75db9075dc8bd50fbbeaa7f98b3615, selection: complete}  # pragma: allowlist secret
+- gate: decision-scout
+  round: 6
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:abc235db239db6c260925d0c5ba67ce04a0378db1ee6444dcc1cfca93fb39a61
 pre_implementation_checklist:
 - Branch confirmed not on main
 - The last gate_rounds wording-check row is PASS on the committed sidecar (its digest equals approved_text record's digest) with a complete
@@ -490,5 +519,6 @@ execution_steps:
   confirming by hand that every required check concluded success on that head (Decision 264); if a hook blocks it, enable auto-merge,
   else file a rec and stop to the operator. Then VP 6 and VP 7.'
 - 'Report: what was implemented, verification results, run ids, and whether workflow_run fired for attempt 2.'
-rollback: Revert the build PR; persona-verdict runs stopped on AWS go back to ending with no verdict, and Decision 267's Update is
-  reverted with it.
+rollback: Revert the build PR's workflow, code, config and test changes but keep docs/DECISIONS.md's Decision 267 Update
+  (append-only, Decision 177), appending a dated Update to Decision 267 that records the job's removal and the residual's
+  withdrawal; persona-verdict runs stopped on AWS go back to ending with no verdict.
