@@ -1,0 +1,219 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: settings-paths-from-contract
+intent: >-
+  Give docs/contracts/project-configuration.yaml one files key holding the tracked settings-file path, the per-clone
+  root and a retired-path list, and make the two checks that read those paths read them there, so the rename that
+  follows (rec-4673, rec-5793) changes values in one contract key under one Decision instead of literals in code
+  (rec-5794).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-settings-paths-from-contract.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item criterion claimed, so the Tier Item Freshness Gate is
+  skipped). Executes rec-5794 (High), the prerequisite split from rec-4673 by the fast-tier --pre budget (release-boundary
+  audit slice order 3, audits/release-boundary-79f93f087.yaml). It serves deferred T4.24 and closes no criterion.
+cites: [dec:187, dec:211, dec:212, dec:224, dec:240]
+scope:
+  - file: docs/contracts/project-configuration.yaml
+    action: Modify
+    purpose: >-
+      New top-level files key {project_file: ontheloop/platform.yaml, local_root: .ontheloop/, retired: []} holding
+      today's values unchanged; semantics gains a files entry; one new amendment_log row (field_add).
+  - file: scripts/checks/contracts/validate_project_configuration.py
+    action: Modify
+    purpose: >-
+      The body model gains files; a new rule (n) checks its shape and fails a retired path that exists; the local home
+      map, the resolved-row existence check and the rule (l) gates leg read files instead of the literal paths.
+  - file: scripts/checks/contracts/validate_inference_provider_registry.py
+    action: Modify
+    purpose: The capability_class leg reads the settings-file path from project-configuration.yaml files.project_file.
+  - file: scripts/checks/contracts/_manifest.py
+    action: Modify
+    purpose: validate_project_configuration's pre_globs replace "ontheloop/platform.yaml" with the name-neutral "ontheloop/*.yaml".
+  - file: scripts/llm/tier_selection.py
+    action: Modify
+    purpose: The module docstring and the end_user_primary_only refusal text name the settings file by its files key, not by path.
+  - file: tests/checks/contracts/test_validate_project_configuration.py
+    action: Modify
+    purpose: New tests for the files key (paths read from it, retired path, shape); existing fixtures unchanged.
+  - file: tests/checks/contracts/test_validate_inference_provider_registry.py
+    action: Modify
+    purpose: New test that the capability_class leg reads the path from files.project_file.
+  - file: tests/checks/contracts/test__manifest.py
+    action: Modify
+    purpose: The rule (l) rerun parametrization adds a second ontheloop/*.yaml path.
+bundled_recommendations: [rec-5794]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - project-configuration.yaml carries files with project_file ontheloop/platform.yaml, local_root .ontheloop/ and retired [] (values unchanged).
+  - validate_project_configuration and validate_inference_provider_registry read every settings-file and per-clone path from files; neither module, the contracts manifest nor tier_selection.py holds the literal ontheloop/platform.yaml.
+  - rec-5794's acceptance node and the new tests pass on HEAD and fail on origin/main.
+  - Both checks pass on the real tree; validate --pre and the full tier pass before hand-off.
+  - rec-5794 is closed by the merge's Resolves trailer and read back closed.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the new tests; each must fail on origin/main and pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/contracts/test_validate_project_configuration.py::test_paths_are_read_from_the_files_key
+      tests/checks/contracts/test_validate_project_configuration.py::test_retired_path_present_is_a_finding
+      tests/checks/contracts/test_validate_project_configuration.py::test_files_shape_is_checked
+      tests/checks/contracts/test_validate_inference_provider_registry.py::TestCapabilityClass::test_project_file_path_read_from_files_key -q
+    expected: All four pass.
+    fix_if: A failure - fix the check or the contract, never the assertion.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The fast tier's affected-set selection runs both mirror test files on every PR touching either check or the contract.
+  - step: 2
+    phase: pre-deploy
+    action: Run the touched test modules whole, including tier_selection's refusal tests.
+    command: >-
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_project_configuration.py
+      tests/checks/contracts/test_validate_inference_provider_registry.py tests/checks/contracts/test__manifest.py
+      tests/test_llm_tier_selection.py tests/test_llm_litellm_cold_start.py tests/test_llm_litellm_transport.py -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; outside scope is a plan defect.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The same modules run in the fast tier's affected-set selection whenever their sources change.
+  - step: 3
+    phase: pre-deploy
+    action: Both checks pass on the real tree, and no scoped source keeps the literal path.
+    command: >-
+      bin/venv-python -c "from scripts.checks.contracts.validate_project_configuration import validate_project_configuration as a;
+      from scripts.checks.contracts.validate_inference_provider_registry import validate_inference_provider_registry as b;
+      f=[]; a(f); b(f); assert f == [], f; print('PATHS_FROM_CONTRACT_OK')" &&
+      ! git grep -n "platform\.yaml" -- scripts/checks/contracts/validate_project_configuration.py
+      scripts/checks/contracts/validate_inference_provider_registry.py scripts/checks/contracts/_manifest.py scripts/llm/tier_selection.py
+    expected: Exit 0 and the marker.
+    expected_literals: [PATHS_FROM_CONTRACT_OK]
+    fix_if: A finding on the real tree - fix the contract key or the check; a remaining literal - read it from files.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: Both checks run in the fast and full tiers; the literal sweep is a one-time migration proof rec-4673's follow-on rename supersedes.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 5
+    phase: pre-deploy
+    action: Run the full tier before hand-off (backgrounded, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: Prove the merge closed rec-5794.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5794']); assert rows and rows[0]['status'] ==
+      'closed', rows; print('REC_5794_CLOSED')"
+    expected: REC_5794_CLOSED.
+    fix_if: Still open - close it through ops_data_portal --update-rec with the merge sha once its acceptance node passes on main.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: docs/contracts/project-configuration.yaml
+    behavior: The files key exists with today's values and the check reads paths from it.
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_paths_are_read_from_the_files_key
+    red_green_expectation: red before (the body model forbids a files key), green after
+  - source: scripts/checks/contracts/validate_project_configuration.py
+    behavior: Rule (n) fails a retired path that exists in the tree.
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_retired_path_present_is_a_finding
+    red_green_expectation: red before (no files key or rule), green after
+  - source: scripts/checks/contracts/validate_inference_provider_registry.py
+    behavior: The capability_class leg reads the settings file at files.project_file.
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_inference_provider_registry.py::TestCapabilityClass::test_project_file_path_read_from_files_key
+    red_green_expectation: red before (the leg reads ontheloop/platform.yaml only), green after
+  - source: scripts/checks/contracts/_manifest.py
+    behavior: A diff touching any ontheloop/*.yaml reruns validate_project_configuration.
+    verification_step: 2
+    test_selector: tests/checks/contracts/test__manifest.py
+    red_green_expectation: red before for the added ontheloop/settings.yaml parameter (the glob names one file), green after
+  - source: scripts/llm/tier_selection.py
+    behavior: The end_user_primary_only refusal keeps its tag; only its text changes.
+    verification_step: 2
+    test_selector: tests/test_llm_tier_selection.py
+    waiver_reason: Text-only edit of a docstring and a refusal message; the refusal tag tests already guard the behaviour, and no test should pin prose.
+constraints:
+  - No path value changes; ontheloop/platform.yaml and .ontheloop/ stay the values until rec-4673's Decision (Decisions 212 cl.8, 224 cl.2, 211 cl.5 stand unchanged).
+  - Records (plans, Decision bodies, the roadmap, audit prompts) are not edited (Decision 240 cl.4).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Split: rec-5794 is the prerequisite filed 2026-11-30 from rec-4673 by the fast-tier --pre budget; the whole rename measured breach (selection_budget 335-393 selected, test half up to 1428s against 1110s), this half measures breadth_waived (223 selected, up to 708s). rec-4673 (bundling rec-5793) depends on it and plans next in the same thread; its Decision delegates files (Decision 276 cl.1, operator ruling 2026-11-30 15:06Z) and flips project_file to ontheloop/project.yaml and local_root to ontheloop/.local/ (ruling 15:05Z)."
+  - "Advisor (fresh Fable, 2026-11-30): /mnt/project-files/decision-growth/release-boundary/settings-rename/advisor-brief/ADVICE.md -- markers test for the file, never the bare folder; read paths from one place."
+  - "Decision-scout round 1: NO_FLAGS. CITE: 224, 212, 211, 240, 187 (the pre_globs edit is a widening, a coverage superset, so no demotion marker). Decisions triaged: 240 of 240. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.4 2/5. Scout note: project-configuration.yaml's homes prose, semantics.id and header still restate both paths; the rec-4673 rename edits them."
+  - "Rule (n) design: project_file is a relative .yaml path with no '..' and not under local_root; local_root is relative and ends with '/'; each retired entry is relative and a finding only when it exists under the root, naming files.project_file as the live path. retired stays [] here; rec-4673 adds ontheloop/platform.yaml."
+  - "validate_inference_provider_registry already loads project-configuration.yaml through tier_selection._load_one in its capability_class leg (scripts/checks/contracts/validate_inference_provider_registry.py:138); move that load before the settings-file read and pass the mapping in. A missing or non-string files.project_file is a finding, never a fallback literal."
+  - "Rehearsal (origin/main e1e11a39, scratch worktree): the contract key, the validator model and rule (n), the inference leg reorder, the glob and the text edit left all 452 tests in step 2's modules green and both checks clean on the real tree; diff without the new tests: /mnt/project-files/decision-growth/release-boundary/settings-rename/paths-plan/rehearsal-r1.diff."
+  - "red_overlap (2026-11-30, main e1e11a39): blocked only by rec-5785 (slo_breached, product_regression, no shared paths). Deferral: the operator deferred rec-5785 at 2026-11-30 14:02Z because Agents in GitHub owns its fix; this plan touches no file in its affected set."
+  - "Graduated shards kept, not edited (their nodes and claims are unchanged): actions-capacity-evaluator-and-steps, contract-pointer-evaluators-mirror-tests, ducklake-partition-spec-preglob-closure, inference-local-server-credential-holder, inference-provider-registry-prints-pass-line, project-configuration-ambient-trigger, project-configuration-secret-never-tracked."
+  - "Parallel: PLAN-release-namespace-decision (rec-5565) builds now and touches none of these files. Unbuilt plans also scoping project-configuration.yaml (PLAN-agent-proxy-signed-access, PLAN-scheduled-workflow-dispatch, PLAN-telemetry-capture-hook-labels) or _manifest.py (PLAN-merge-annotate-producer): whichever builds second rebases."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:1a271b626a6a6cc9af2ddd62c536af8130e55715a98baaa89aea96478b3ed6bd"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Rebase onto origin/main; run bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-settings-paths-from-contract.yaml and stop on a block other than the operator-deferred rec-5785.
+  - >-
+    docs/contracts/project-configuration.yaml: add after the precedence key a files key:
+    files: {project_file: ontheloop/platform.yaml, local_root: .ontheloop/, retired: []}; add to semantics
+    files: "Where the tracked settings file and each clone's per-clone root sit, relative to the repository root, and
+    the retired paths that must not exist; checks and the path resolver read them here, never a literal." Add one
+    amendment_log row at the top: {date: <build date>, semantic_break: false, change_class: field_add, summary:
+    "PLAN-settings-paths-from-contract (rec-5794): files holds the settings-file path, the per-clone root and the
+    retired paths; values unchanged."}.
+  - >-
+    scripts/checks/contracts/validate_project_configuration.py: add a strict Files model (project_file: str,
+    local_root: str, retired: list[str]) and the files field on ProjectConfigurationBody; add _check_files (rule (n)
+    per the context line) to _rule_findings; build local_home_path from files ({"platform_file": files.project_file,
+    "clone_file": files.local_root + "config.yaml"}); the resolved-row existence check compares against
+    files.project_file; _check_gate_rows takes body.files.project_file for its path and names that path in both
+    findings; update the module docstring's rule list ((l) names files.project_file; add (n)).
+  - >-
+    scripts/checks/contracts/validate_inference_provider_registry.py: load project-configuration.yaml first, rename _platform_file_findings to _project_file_findings taking that mapping, and resolve the path as target_dir.parent.parent / files.project_file; a missing or non-string value appends a capability_class-leg finding.
+  - >-
+    scripts/checks/contracts/_manifest.py: in validate_project_configuration's pre_globs replace "ontheloop/platform.yaml" with "ontheloop/*.yaml".
+  - >-
+    scripts/llm/tier_selection.py: in the docstring and the end_user_primary_only message replace "ontheloop/platform.yaml" with "the project settings file (project-configuration.yaml files.project_file)", rewrapping both within the 127-column limit; keep the tag.
+  - >-
+    Tests: in test_validate_project_configuration.py add test_paths_are_read_from_the_files_key (set files.project_file
+    to ontheloop/other.yaml, write a gates key there and expect "sets a gate no reader reads" naming ontheloop/other.yaml;
+    the same key in ontheloop/platform.yaml then raises no finding), test_retired_path_present_is_a_finding (retired
+    [ontheloop/old.yaml], file present, expect a finding naming it and files.project_file; absent, no finding) and
+    test_files_shape_is_checked (local_root without a trailing '/', an absolute project_file and a project_file under
+    local_root each fail). In test_validate_inference_provider_registry.py add
+    TestCapabilityClass::test_project_file_path_read_from_files_key (files.project_file set to ontheloop/other.yaml with
+    a capability_class key there fails naming other.yaml). In test__manifest.py add "ontheloop/settings.yaml" to the
+    rule (l) parametrization. Confirm each new test fails on origin/main (git worktree add ../pc origin/main; copy the
+    test files in; run step 1's pytest there; git worktree remove ../pc).
+  - Execute Verification Plan steps 1-4 - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55).
+  - >-
+    CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true in the
+    implementation commit, which carries 'Resolves: rec-5794'; rebase onto origin/main; re-run red_overlap and steps
+    1-4; run step 5 last on that same commit, backgrounded from the top-level session with a 2 h limit; push.
+  - >-
+    Handoff: open the PR ready for review only after steps 1-5 pass; subscribe to its activity; merge per
+    docs/contracts/git-ops.yaml merge_step (squash, 'Resolves: rec-5794' in the commit message, expectedHeadSha,
+    readback); then run step 6. Then tell the planning thread for rec-4673 that this merged.
+  - 'Report: what was implemented, verification results, push, PR number, CI result, read-back merge SHA and step 6.'
+rollback: Before merge, drop the branch. After merge, revert the squash commit; no data or Decision depends on it until rec-4673 builds.
