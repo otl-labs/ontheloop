@@ -1,0 +1,177 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: validate-launch-comment-cut
+intent: >-
+  The validate launch guard (rec-5695) stops letting shell comments decide a launch's class: a full-tier
+  scripts.validate launch followed by a comment such as "# not --pre", or hidden from the parser by comment text, is
+  refused like any other untracked, Monitor, subagent or detached launch instead of passing (rec-5789, critique
+  finding VLG4-01).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-validate-launch-comment-cut.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5789, the deferred half of PLAN-validate-launch-guard (rec-5695) the
+  operator accepted with deferral at critique round 4 on 2026-11-30. No tier_item is claimed and no exit criterion is
+  closed.
+closes_criteria: []
+cites: [dec:163]
+scope:
+  - file: scripts/session/validate_launch_match.py
+    action: Modify
+    purpose: >-
+      Created by the rec-5695 build (PLAN-validate-launch-guard); this plan builds only after that build has merged.
+      Three changes. (1) Token cut: on the parsed path the launch's own arguments are the words after the module or
+      script up to, and not including, the first word that starts with # (bash starts a comment only at a word that
+      begins with #; a#b, $# and ${#x} are not cut). It applies only after the module or script, so the
+      interpreter-option scan is unchanged; a newline is already a separator, so the cut never reaches the next line.
+      (2) Fallback cut: on the lexer-fallback (ValueError) path the EXEMPT search reads the text with every comment
+      removed by re.sub(r"(?m)(?<![^\s;&|()<>])#[^\n]*", "", text); the test that the text names scripts.validate or
+      scripts/validate.py still reads the whole text, so a fallback cut only ever adds refusals. (3) Comment-stripped
+      second view: a new pure function strip_comments(text) -> str removes each shell comment from the command text
+      the way bash does, quote- and heredoc-aware: outside single quotes, double quotes and a backslash-escaped
+      character, a # whose preceding character is absent, whitespace or one of ; & | ( ) < > starts a comment that
+      runs to the end of its line (the newline is kept); a heredoc body, from the line after a << or <<- operator found
+      outside quotes and comments (handoff_push_parse._HEREDOC_OP_RE) through its delimiter line
+      (handoff_push_parse._find_delimiter_line), is copied unchanged; nothing else changes. decide() then classifies
+      the command twice with the same rec-5695 logic (walk, launch match, detachment scan, token cut, fallback):
+      first the raw text, then strip_comments(raw text), and returns the raw view's refusal if it has one, else the
+      stripped view's, else None. A launch is therefore allowed only when both views allow it, so a mis-stripped #
+      can only add a refusal, never remove one, and every rec-5695 row keeps its outcome. The stripped view closes the
+      forms where comment text misleads the pre-lex passes and hides the launch: paired apostrophes across two
+      comments, a << heredoc operator inside a comment, a backslash ending a comment, and an unclosed $( inside a
+      comment (each probed 2026-11-30 against walk(): no full-tier launch found). The fast path is unchanged (the
+      stripped text names no token the raw text lacks). EXEMPT, DETACH, the reasons and the refusal text are
+      unchanged. Imports _HEREDOC_OP_RE and _find_delimiter_line read-only, as the module already imports
+      handoff_push_parse helpers.
+    new_imports: [scripts.session.handoff_push_parse]
+  - file: tests/test_session_validate_launch_match.py
+    action: Modify
+    purpose: >-
+      Created by the rec-5695 build. Adds two nodes; the rec-5695 tables (test_refused_launches,
+      test_allowed_commands) and every other node stay as they are. "Tracked flags" means run_in_background true and
+      timeout 7200000; "fg" means neither is set; \n is a newline. test_trailing_comment_does_not_exempt (rec-5789's
+      acceptance node), calling decide(tool_name, tool_input, is_subagent), parametrised over exactly these rows: C1
+      bin/venv-python -m scripts.validate  # full tier, not --pre, fg (untracked); C2 bin/venv-python -m
+      scripts.validate # -h, tracked flags, is_subagent true (subagent); C3 bin/venv-python -m scripts.validate --pre #
+      fast tier, fg (None); C4 bash -c "bin/venv-python -m scripts.validate # --pre", fg (untracked: the token cut at
+      the nested level walk() reaches); C5 bin/venv-python -m scripts.validate # --pre through Monitor, tracked flags
+      (monitor); C6 bin/venv-python scripts/validate.py # --terraform-only, fg (untracked); C7 bin/venv-python -m
+      scripts.validate # it's not --pre, fg (unparsed: the raw view falls back); C8 bin/venv-python -m
+      scripts.validate --pre # it's the fast tier, fg (None); C9 echo $'it\'s' && bin/venv-python -m
+      scripts.validate # not --pre, fg (unparsed: both views fall back and the fallback cut drops --pre); C10 the --pre
+      form of C9, fg (None); H1 echo a # it's fine\nbin/venv-python -m scripts.validate # isn't it, fg (untracked);
+      H2 echo hi # <<EOF\nbin/venv-python -m scripts.validate\nEOF, fg (untracked); H3 python3 foo.py # note
+      then a backslash, \n, bin/venv-python -m scripts.validate, fg (untracked); H4 echo a # uses $(\nbin/venv-python -m
+      scripts.validate, fg (untracked); H5 echo hi # <<EOF\nbin/venv-python -m scripts.validate &\nEOF, tracked flags
+      (detached). test_strip_comments, parametrised over exactly these input and output pairs: a # b\nc gives a \nc;
+      a;# b gives a;; a '#' b, a "x # y" b, a \# b and a$# b#c ${#x} are unchanged; cat <<'EOF'\nx # y\nEOF\nz # w
+      gives cat <<'EOF'\nx # y\nEOF\nz  (the heredoc body is kept, the later comment goes).
+bundled_recommendations: [rec-5789]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "A full-tier scripts.validate launch whose only EXEMPT word sits in a shell comment is refused with its usual reason, parsed or through the lexer fallback (rows C1, C2, C4 to C7, C9)."
+  - "A launch hidden from the parser by comment text (paired apostrophes, a << operator, a trailing backslash or an unclosed $( inside a comment) is found and refused (rows H1 to H5)."
+  - "A --pre launch followed by a comment is still allowed, parsed or through the lexer fallback (rows C3, C8, C10); strip_comments keeps quoted, escaped and heredoc-body # text (test_strip_comments); every rec-5695 row keeps its outcome."
+  - "rec-5789 is closed by the merge's Resolves trailer, its acceptance node passing."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run rec-5789's acceptance node.
+    command: bin/venv-python -m pytest tests/test_session_validate_launch_match.py::test_trailing_comment_does_not_exempt -q
+    expected: exit 0 with every row passing. Red before (node absent; once rows exist, C1, C2, C4 to C7, C9 and H1 to H5 fail on the unfixed classifier), green after.
+    fix_if: a refused row returns None (a cut or the stripped view is missing on that path) or an allowed row is refused (a cut reaches before the EXEMPT word)
+    hermetic: true
+    expected_literals: ["passed"]
+    graduation: graduate
+    graduation_check_id: validate-launch-comment-cut
+  - step: 2
+    phase: pre-deploy
+    action: Re-run every classifier and hook node, so no rec-5695 row changes outcome.
+    command: bin/venv-python -m pytest tests/test_session_validate_launch_match.py tests/hooks/test_validate_launch_guard.py -q
+    expected: exit 0 with no failures
+    fix_if: a rec-5695 row changed outcome (narrow the cut, never edit the row)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Whole-file run (hermetic false: it re-runs whole in-scope targets, vp-hermetic rule v) whose node count is a
+      moment claim; step 1 graduates the new guard and both files join every --pre selection that touches them.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      After the build commit and rebase, before the push (handoff_policy): first bin/venv-python -m scripts.validate
+      --pre as its own foreground call (exit 0, recorded), then this command from the top-level session as one Bash
+      call with run_in_background true and timeout 7200000, no &, nohup, setsid or disown; say it started and end the
+      turn.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: --pre exited 0 first; the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 4
+    phase: post-deploy
+    action: >-
+      After the squash merge, the build asks the coordinator for a fresh project thread on this repository (its own
+      session loaded the old hooks), which runs this as a foreground Bash tool call and reports the tool result; the
+      build records it. The flag does not exist (argparse allow_abbrev is off), so if the guard let it through,
+      validate exits at once on a usage error and runs nothing.
+    command: "bin/venv-python -m scripts.validate --no-such-flag-probe  # not --pre"
+    expected: "the tool call is refused before it runs, with validate-launch-guard: refused (untracked)"
+    fix_if: an argparse usage error is printed (the comment still exempts it, or the hook did not load); send a plan-defect report
+    hermetic: false
+  - step: 5
+    phase: post-deploy
+    action: rec-5789 is closed by the merge's Resolves trailer.
+    command: >-
+      AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids,
+      make_reader; rows, _ = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5789']); print([(r['id'],
+      r['status']) for r in rows])"
+    expected: rec-5789 closed after the closure job runs on the merge commit
+    fix_if: still open; read the closure job log for the refusal marker and fix its cause, never a direct status write
+    hermetic: false
+test_obligations:
+  - source: scripts/session/validate_launch_match.py
+    behavior: A shell comment never supplies the EXEMPT word that exempts a full-tier launch and never hides a launch, on the parsed path or the lexer fallback.
+    verification_step: 1
+    test_selector: tests/test_session_validate_launch_match.py::test_trailing_comment_does_not_exempt
+    red_green_expectation: red before (node absent; rows C1, C2, C4 to C7, C9 and H1 to H5 fail on the unfixed classifier), green after.
+  - source: scripts/session/validate_launch_match.py
+    behavior: strip_comments removes only what bash treats as a comment, keeping quoted, escaped and heredoc-body # text.
+    verification_step: 2
+    test_selector: tests/test_session_validate_launch_match.py::test_strip_comments
+    red_green_expectation: red before (strip_comments absent), green after.
+constraints:
+  - "Build order: this plan builds only after the rec-5695 build (PLAN-validate-launch-guard) has merged to main; until then its scope files do not exist on main."
+  - "Monotone: the raw view classifies as rec-5695 does plus the two cuts, which only remove words from the EXEMPT test; the stripped view can only add a refusal. No rec-5695 row changes outcome."
+  - "Never edit scripts/session/protected_action_shell.py, handoff_push_parse.py, the hook .py or .sh shim, or any protected-action gate module."
+  - "No assertion anywhere is loosened (Decision 235). No rescue agents or workaround loops (Decision 55)."
+  - "Hook code: the build asks the operator's word on the final diff before merging (coordinator.yaml standing_authorisation)."
+context:
+  - "Depends on rec-5695 (plan PR #2590, merged a6d44d2d; build in the thread Build validation hook guard rec-5695). The scope rows describe the classifier as that plan specifies it; if the build landed it differently, the builder returns to this plan's owner, never adapts the cut alone."
+  - "Defect: handoff_push_parse._tokenize sets commenters to empty (handoff_push_parse.py:291), so comment words reach the launch's arguments; an apostrophe in a comment makes the lexer raise, reaching the regex fallback, which had the same hole; and comment text misleads strip_heredocs, strip_line_continuations and the balanced-span pass ahead of the lexer (rows H1 to H4), all probed 2026-11-30."
+  - "Decision-scout verdict NO_FLAGS (round 2, current, on the full-fix draft). CITE: 163. CONTRADICT: none. SPIRIT: none. RELATED: 203, 235, 246, 279, 181, 254, 281, 117, 185, 55, 128, 132, 244, 189, 288, 262, 212. Decisions triaged: 240 of 240. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.8 3/5."
+  - "Decision-scout verdict NO_FLAGS (round 1, on the token-cut-only draft). CITE: 163. CONTRADICT: none. SPIRIT: none. RELATED: 203, 254, 235, 181, 189, 132, 244, 185, 117, 212, 281, 60, 128, 55, 288, 279, 287. Decisions triaged: 240 of 240. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.8 3/5."
+  - "Design settled on a blind Fable consult (/mnt/project-files/validate-launch-comment-cut/advisor-brief/ADVICE.md): the cut alone is safe but leaves the H1 to H4 forms; a quote-aware pre-lex strip closes them; the fallback cuts the EXEMPT search only; the bash shim stays as it is; the detachment scan keeps reading comment words unless a quote-aware strip feeds it. Adapted: the strip runs as a second view refused-if-either, so a mis-strip can never allow."
+  - "Declared residuals: comments inside a bash -c or eval string walk() recurses into are not stripped (the token cut still applies there, the H1 to H4 forms do not); comments in backtick bodies; the hook-down shim still passes a payload whose long EXEMPT flag sits in a comment (rec-5695's coarse-scan residual). Accepted false refusals: a quoted or escaped word starting with # before --pre ('#tag' --pre); a # the strip reads as a comment that bash does not (inside ${...} or [[ ]]); a launch beside a & or DETACH word inside a comment (the raw view still reads comment words, rec-5695's accepted false positive)."
+  - "Operator sign-off 2026-11-30 16:10 UTC (decision card): write the plan, full fix (token cut, fallback cut, stripped second view)."
+  - "The protected-action gate shares the H1 to H4 forms through walk(); filed as rec-5798 (read back open, tagged ws-agents-in-github), not fixed here."
+  - "Coupling: the unbuilt rec-5786 plan (PLAN-protected-action-launchers, #2596) edits protected_action_shell.walk(); whichever builds second runs tests/test_session_validate_launch_match.py beside its own."
+  - "Plan owner: thread Plan shell comment gap in launch guard (Agents in GitHub); scope gaps and amendments go there."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:29bfbd2bf3691c78b0aaf838976712e179d490e8935a441987ac208188aa4fec"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:fdfded1b4214d76e052abdd7141cc0b37c4313b993cc0cabe086a456e2b4764d"}  # pragma: allowlist secret
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - rec-5695's build merged to main and its two scope files present
+  - docs/PROJECT_CONTEXT.md read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Add test_trailing_comment_does_not_exempt and test_strip_comments per their scope row; run them red on the unfixed classifier."
+  - "Apply the token cut, the fallback cut and the stripped second view in scripts/session/validate_launch_match.py per its scope row (decompose per Decision 128 if it would pass its SLOC budget); if the rec-5695 build recorded the trailing-comment residual in the module's docstring or comments, remove that line. Post: VP 1 and VP 2 pass."
+  - Execute Verification Plan -- run each pre-deploy step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - "CLOSURE (implement skill Commit Flows): set implementation_declared: true; commit; fetch and rebase on origin/main; re-run red_overlap; VP 3 as its action says; push; open the PR; subscribe; code review; on code review PROCEED and green CI, ask the operator's word on the final diff (hook code), then squash-merge with Resolves: rec-5789; then VP 4 and VP 5, reporting PR number, CI run ids and the read-back merge SHA."
+  - 'Report: what was implemented, verification results'
