@@ -1,0 +1,328 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-placement-rerun
+intent: >-
+  A persona-verdict job that GitHub places on an AWS-hosted runner stops fail-closed at its egress self-check (harden-runner's agent
+  filters eth0 only), so the pull request gets no verdict; a separate keyless workflow re-runs exactly such stopped jobs on a fresh
+  runner, up to attempt 3 and only while the pull request's head is unchanged, so the verdict lands without changing any containment
+  check or credential-bearing job, and its repository-wide Actions write is recorded as an accepted residual under Decision 267's
+  detective controls (rec-5812).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-persona-placement-rerun.yaml
+phase: 'T4.32 (persona foundation): restores verdict-plane availability under c7''s fail-closed self-check; cites c1 (trigger policy);
+  no criterion closes here.'
+closes_criteria: []
+cites:
+- dec:205
+- dec:267
+- dec:55
+amends: []
+introduces: []
+scope:
+- file: .github/workflows/persona-placement-rerun.yml
+  action: Create
+  purpose: 'name persona-placement-rerun; on workflow_run [persona-verdict] types [completed] only; top-level permissions {}; one job
+    rerun, if github.event.workflow_run.conclusion == ''failure'' && github.event.workflow_run.head_branch == ''main'' &&
+    github.event.workflow_run.event == ''workflow_run'' && github.event.workflow_run.run_attempt < 3; job permissions exactly
+    {actions: write, contents: read, pull-requests: read}; no secrets context, Environment, id-token or cache; runs-on ubuntu-latest;
+    timeout-minutes 10; concurrency group persona-placement-rerun-<github.event.workflow_run.id>, cancel-in-progress false; steps:
+    actions/checkout at the SHA persona-verdict.yml pins (3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1), ref github.sha, path main,
+    persist-credentials false; then one step whose run is exactly python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py"
+    placement-rerun, with env GH_TOKEN (github.token), PLACEMENT_RUN_ID (github.event.workflow_run.id) and PLACEMENT_RUN_ATTEMPT
+    (github.event.workflow_run.run_attempt). No ${{ }} expression appears in any run: text. A header comment names rec-5812, Decision
+    267''s Update and the reversal (harden-runner#721).'
+- file: scripts/personas/placement_rerun.py
+  action: Create
+  purpose: 'Stdlib-only verb (urllib, json, os, re); GITHUB_API_URL and GITHUB_REPOSITORY from the runner env; Authorization added with
+    Request.add_unredirected_header so the token never follows the job-log redirect. Refuses (exit 0, one line PLACEMENT-RERUN
+    outcome=refused reason=<token>, tokens from a closed set) unless all of: the run (GET runs/{PLACEMENT_RUN_ID}) has path
+    .github/workflows/persona-verdict.yml, repository this repo, head_branch main, event workflow_run, status completed, conclusion
+    failure, and run_attempt equal to PLACEMENT_RUN_ATTEMPT and below 3; no job of that attempt (GET runs/{id}/attempts/{n}/jobs)
+    concluded cancelled or timed_out; at least one job failed and every failed job is one of run, run-fallback, post, smoke, refusal;
+    for each failed job, its first failed step is named "Check the egress filter", its credential step (CREDENTIAL_STEPS: run and
+    run-fallback "Run the fixture persona", post "Post the check runs", smoke "Smoke the primary role", refusal "Show the role refuses
+    a job outside the Environment") concluded skipped, and its log (GET jobs/{id}/logs, timestamp prefix stripped) has a first
+    EGRESS-PLACEMENT line with vendor=Amazon EC2 and an iface other than eth0 and a first EGRESS-SELF-CHECK FAIL line whose id set
+    holds default_iface and is a subset of {default_iface, raw_ip_443}; the run''s display_title matches exactly
+    "persona-verdict pull_request <40 lowercase hex>", and that sha is head.sha of exactly one open pull request
+    (GET commits/{sha}/pulls) whose head repository is this repository. Then it POSTs runs/{id}/rerun-failed-jobs once and prints
+    PLACEMENT-RERUN outcome=requested run=<id> attempt=<n> jobs=<sorted names>. Any API error prints PLACEMENT-RERUN outcome=error
+    step=<fixed step token> status=<int> and exits 1. No API text other than the integers and job names it matched is printed. Its
+    docstring names rec-5455, step-security/harden-runner#721 and the reversal. It is verdict-shell code (Decision 205 cl.2), as
+    post_verdict.py and resolve_pr.py are: scripts/personas/ is outside the persona image''s build.copy.'
+- file: scripts/personas/run.py
+  action: Modify
+  purpose: VERBS gains "placement-rerun" -> "placement_rerun".
+- file: scripts/convergence_health/dispatch_integrity.py
+  action: Modify
+  purpose: 'off_register_findings also returns a finding for (a) a run with run_attempt > 1 whose triggering_actor is
+    github-actions[bot] and whose workflow file is not persona-verdict.yml, and (b) a workflow_dispatch run whose actor is
+    github-actions[bot] and whose workflow file is not ci-rca.yml (terraform-apply-sandbox.yml''s existing failure-path dispatch). The
+    detective control the sidecar''s Update names; no other class, window or page count changes.'
+- file: tests/convergence_health/test_dispatch_integrity.py
+  action: Modify
+  purpose: 'test_each_breach_files_its_class_once gains two cases (ids actions-bot-rerun and actions-bot-dispatch); new
+    test_placement_rerun_and_ci_rca_fallback_are_clear (a github-actions[bot] re-run of persona-verdict.yml and its dispatch of
+    ci-rca.yml file nothing).'
+- file: config/ci_rca_taxonomy.yaml
+  action: Modify
+  purpose: 'workflows row persona-placement-rerun: {tier: not_a_gate, ci_rca: excluded, owner: platform, rationale: per-PR recovery of
+    the verdict chain on main''s definition; a miss shows as a missing verdict on that pull request, as for persona-verdict}.'
+- file: docs/DECISIONS.md
+  action: Modify
+  purpose: Decision 267 gains the sidecar's dated Update (second Actions-write holder, its narrowing, the widened control, reversal).
+- file: docs/plans/approved/persona-placement-rerun.yaml
+  action: Create
+  purpose: Approved-text sidecar for the Decision 267 Update (Decision 246 approval run). Committed with the plan, never edited by the
+    build.
+- file: tests/personas/test_placement_rerun.py
+  action: Create
+  purpose: 'Decision table over the recorded fixtures through a fake opener (no network): a run job stopped on AWS -> one
+    rerun-failed-jobs request (test_reruns_a_run_job_stopped_on_aws_placement); a post job stopped on AWS -> one request
+    (test_reruns_a_post_job_stopped_on_aws_placement); test_refuses_a_failure_outside_the_placement_signature, parametrized over: the
+    OIDC refusal on Azure (run 46469347391), a FAIL set wider than {default_iface, raw_ip_443}, FAIL raw_ip_443 alone, vendor not
+    Amazon EC2, iface eth0, a failed later step with the egress check passed, the credential step not skipped, a cancelled job, a
+    failed prepare job, attempt 3, an attempt mismatch, a moved head, a closed pull request, a fork head, a display_title off the
+    pattern, a foreign workflow path, conclusion success -> no POST and the reason token. Plus
+    test_authorization_is_not_sent_on_redirect, test_api_error_exits_1_without_api_text and test_refusal_prints_only_fixed_tokens.'
+- file: tests/personas/fixtures/placement_rerun/
+  action: Create
+  purpose: Trimmed JSON (run, jobs, pulls) and log excerpts recorded from runs 46456795886 (run on AWS), 46466021597 (post on AWS) and
+    46469347391 (OIDC refusal on Azure); no token, account id or hostname of a private resource; the refusal variants are derived
+    from these in the test.
+- file: tests/ci/test_persona_placement_rerun_workflow.py
+  action: Create
+  purpose: 'Pins persona-placement-rerun.yml: trigger, job condition, closed permission set, no secrets context, Environment or
+    id-token, credential-free main checkout at the pinned SHA, the exact run line and env-only event fields; and that
+    persona-verdict.yml still names each job in placement_rerun.CREDENTIAL_STEPS with that credential step and a step named
+    "Check the egress filter" before it, so a rename there fails here.'
+- file: tests/personas/test_run.py
+  action: Modify
+  purpose: 'ALLOWED gains "placement_rerun": set() (stdlib only, the job installs nothing); test_egress_verbs_dispatch gains
+    ("placement-rerun", "placement_rerun").'
+bundled_recommendations:
+- rec-5812
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- tests/personas/test_placement_rerun.py::test_reruns_a_run_job_stopped_on_aws_placement and
+  tests/personas/test_placement_rerun.py::test_refuses_a_failure_outside_the_placement_signature pass (rec-5812 acceptance), and fail
+  on main before the build.
+- tests/ci/test_persona_placement_rerun_workflow.py, tests/personas/test_run.py and tests/convergence_health/test_dispatch_integrity.py
+  pass.
+- scripts.roadmap.approved_text verify --slug persona-placement-rerun passes on the build head.
+- 'After merge, the first persona-verdict run with an AWS placement stop is followed by a persona-placement-rerun run that prints
+  PLACEMENT-RERUN outcome=requested; attempt 2 of that run is triggered by github-actions[bot] and its re-run jobs post the pull
+  request''s persona-verdict check (VP 7).'
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The re-run verb's decision table passes (the file is absent before the build, so the plan-time replay reads target_absent).
+  command: bin/venv-python -m pytest tests/personas/test_placement_rerun.py -q
+  expected: exit 0, all passed
+  fix_if: a node fails; fix the verb, never widen the signature or an assertion (Decision 235)
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: graduate
+  graduation_check_id: persona-placement-rerun-signature
+- step: 2
+  phase: pre-deploy
+  action: The workflow shape is pinned and persona-verdict.yml still carries the steps the verb reads.
+  command: bin/venv-python -m pytest tests/ci/test_persona_placement_rerun_workflow.py -q
+  expected: exit 0, all passed
+  fix_if: a node fails; fix the workflow file to the scoped shape, never the assertion
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: graduate
+  graduation_check_id: persona-placement-rerun-workflow-shape
+- step: 3
+  phase: pre-deploy
+  action: The verb is registered and import-closed, and the widened integrity read files and clears as scoped.
+  command: bin/venv-python -m pytest tests/personas/test_run.py tests/convergence_health/test_dispatch_integrity.py -q
+  expected: exit 0, all passed
+  fix_if: a node fails; fix the code in scope
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: waive
+  graduation_waiver_reason: existing test files already collected by every tier; the new nodes add cases to them
+- step: 4
+  phase: pre-deploy
+  action: DECISIONS.md carries exactly the approved words.
+  command: bin/venv-python -m scripts.roadmap.approved_text verify --slug persona-placement-rerun
+  expected: exit 0
+  fix_if: 'a block differs: apply the sidecar block exactly'
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: validate_merge_step already enforces it on every build PR
+- step: 5
+  phase: pre-deploy
+  action: Full tier before handoff.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: Full tier passes and --verify-head confirms it for the head. Start it as a harness-tracked background run (Bash
+    run_in_background, timeout 7200000) from the top-level session with HOME set to an empty directory.
+  fix_if: a failure in scope is fixed (the Decision 267 words only through the plan owner); one outside scope is a STOP to the plan
+    owner; never loosen a check or an assertion (Decision 235)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: is the full tier itself
+- step: 6
+  phase: post-deploy
+  action: 'The squash commit carries Resolves: rec-5812 and merge_step readback reads it.'
+  command: bin/venv-python -m scripts.session.merge_step readback --slug persona-placement-rerun --sha <merge_sha>
+  expected: readback OK naming rec-5812; after ci.yml's closure job, recs_by_ids shows rec-5812 status closed
+  fix_if: 'MISSING: follow merge_step recover'
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a per-merge read-back, not a repository property
+- step: 7
+  phase: post-deploy
+  action: 'Live proof on the first persona-verdict run after the merge that stops on an AWS placement (<pv_run_id>, found by watching
+    failed persona-verdict runs; about one keyed run in four): the persona-placement-rerun run whose event names it (<pr_run_id>)
+    printed PLACEMENT-RERUN outcome=requested; attempt 2 of <pv_run_id> has triggering_actor github-actions[bot]; and either attempt
+    2 concluded success with the post job posting the persona-verdict check, or it stopped on AWS again and a second
+    persona-placement-rerun run exists for attempt 2 (record which: this is the reading of whether workflow_run fires for re-run
+    attempts). The next convergence-health tick reads off_register_run clear.'
+  command: gh run view <pr_run_id> -R otl-labs/ontheloop --log | grep -F "PLACEMENT-RERUN outcome=requested run=<pv_run_id>" && gh api
+    repos/otl-labs/ontheloop/actions/runs/<pv_run_id>/attempts/2 --jq '[.triggering_actor.login, .status, .conclusion] | @tsv'
+    && gh api "repos/otl-labs/ontheloop/actions/workflows/persona-placement-rerun.yml/runs?per_page=50" --jq '[.workflow_runs[] |
+    select(.display_title != null)] | length'
+  expected: the grep prints the requested line; the attempt read prints github-actions[bot] then completed and a conclusion; the
+    persona-verdict check on that pull request's head is newer than attempt 1 when the conclusion is success. Within 48 hours of the
+    merge, or the plan owner records no AWS stop in the window and repeats on the next one.
+  fix_if: 'no persona-placement-rerun run for <pv_run_id>: read why (condition or refusal reason) and stop to the plan owner with the
+    run ids; a refusal on a run that matches the signature is a build defect; triggering_actor not github-actions[bot]: the widened
+    tick cannot see these re-runs, stop to the plan owner (Decision 267 Update re-decides); workflow_run not fired for attempt 2 when
+    it stopped again: file the follow-on rec (residual about 4% of keyed runs) and report it'
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a one-time live proof on a real placement stop
+test_obligations:
+- source: scripts/personas/placement_rerun.py
+  behavior: re-runs a persona-verdict run's failed jobs only on the closed AWS placement signature, open same-repo head and attempt
+    below 3, and refuses every other failure with a fixed reason token
+  verification_step: 1
+  test_selector: tests/personas/test_placement_rerun.py::test_reruns_a_run_job_stopped_on_aws_placement
+  red_green_expectation: red before (module absent), green after
+- source: scripts/personas/placement_rerun.py
+  behavior: refuses every failure outside the placement signature without a re-run request
+  verification_step: 1
+  test_selector: tests/personas/test_placement_rerun.py::test_refuses_a_failure_outside_the_placement_signature
+  red_green_expectation: red before (module absent), green after
+- source: .github/workflows/persona-placement-rerun.yml
+  behavior: the keyless re-run job's trigger, condition, closed permissions, credential-free main checkout and env-only event fields
+  verification_step: 2
+  test_selector: tests/ci/test_persona_placement_rerun_workflow.py
+  red_green_expectation: red before (workflow absent), green after
+- source: scripts/personas/run.py
+  behavior: the placement-rerun verb dispatches to placement_rerun and its import closure is stdlib only
+  verification_step: 3
+  test_selector: tests/personas/test_run.py
+  red_green_expectation: red before (verb and module absent), green after
+- source: scripts/convergence_health/dispatch_integrity.py
+  behavior: a github-actions[bot] re-run outside persona-verdict.yml or dispatch outside ci-rca.yml is an off_register_run breach
+  verification_step: 3
+  test_selector: tests/convergence_health/test_dispatch_integrity.py::test_each_breach_files_its_class_once
+  red_green_expectation: red before (the two new cases read clear on main), green after
+- source: config/ci_rca_taxonomy.yaml
+  behavior: the new workflow is classified
+  verification_step: 5
+  command: bin/venv-python -m scripts.validate
+  waiver_reason: a taxonomy row enforced by validate_ci_rca_taxonomy on every PR; no behaviour of its own
+- source: docs/DECISIONS.md
+  behavior: Decision 267 carries the approved Update
+  verification_step: 4
+  command: bin/venv-python -m scripts.roadmap.approved_text verify --slug persona-placement-rerun
+  waiver_reason: approved wording verified by approved_text and validate_merge_step; no behaviour of its own
+constraints:
+- persona-verdict.yml, scripts/personas/egress_*.py, config/persona_verdict_egress.yaml, the floor, the launcher and every
+  credential-bearing job stay byte-for-byte unchanged; no containment check is relaxed and the self-check still fails every
+  AWS-placed job (Decision 235).
+- The re-run job holds actions write, contents read and pull-requests read only, and no secret, Environment, id-token or cache.
+- The verb never re-runs on a partial match; every refusal and error line is a fixed token set (no free text from the API in output).
+- docs/DECISIONS.md changes by exactly the sidecar's block; any other wording change goes back to the plan owner.
+- No rescue agents or workaround loops (Decision 55); the root cause stays with rec-5455 and step-security/harden-runner#721.
+- dispatch_integrity.py is CI Reform's file (ws-ci-reform); the edit is only the two finding rules scoped above.
+- 'Graduated shard kept, no node it lists removed or renamed: persona-verdict-fixture-run-units (tests/personas/test_run.py).'
+context:
+- 'Operator 2026-11-30 17:45 UTC: option 1, the CI re-run with the exception recorded (Decision 267 Update plus a widened integrity
+  tick). 17:46 UTC: "ok to include in the plan, write the plan", which covers the edit to CI Reform''s dispatch_integrity.py (no open
+  PR touched it at plan time).'
+- 'Diagnosis (2026-11-30): nothing changed. GitHub places a share of ubuntu-latest jobs on AWS us-east-1 (NIC enp39s0); the pinned
+  harden-runner agent (v0.18.1) writes its rules for eth0, so the self-check stops the job before any credential step (the 20 Nov
+  fail-closed design, rec-5455; ports.yaml SA-16). Since 27 Nov: run on AWS 11 of 79 jobs, post 26 of 282; 18 of 74 keyed runs (24%)
+  produced no verdict. Upstream step-security/harden-runner#721 is open; neither agent v0.18.2 nor harden-runner v2.23.0 changes the
+  eth0 rule.'
+- 'OIDC refusal run 46469347391 (Azure, egress passed, token request hung 15 s): an inferred one-off; a refusal fixture here.'
+- 'Blind consult (/mnt/project-files/persona-placement-retry/advisor-brief/): external re-runner, three attempts, outcome tripwire.
+  Spare jobs rejected (persona-verdict.yml 493 of 500 effective lines; keyed_run.JOB_ROLES pairs roles to job name run); a registered
+  check rejected for the pin (scripts/checks/ci_guards/_manifest.py 497 of 500 SLOC).'
+- 'A re-run keeps the original commit, event payload and main definition: run re-assumes the persona-verdict role under unchanged
+  trust (Decision 263), post reads the App key through the same role (273) and the newest check run decides (264, 271).'
+- 'T4.32 c1 and Decision 205 cl.1: a re-run opens no new route into an LLM step (same event, commit and definition), and
+  no step of persona-placement-rerun.yml matches _persona_llm_signatures, so validate_persona_trigger_policy needs no change; bot
+  re-runs and dispatches are watched by the widened off_register_run read instead.'
+- 'Decision 143 / 267: the job''s GITHUB_TOKEN holds repository-wide Actions write (re-run, cancel, dispatch, delete runs, disable
+  workflows, approve fork runs, rewrite the OIDC subject template), narrowed only by main''s code. Recorded as a second holder under
+  Decision 267 cl.5 (sidecar), held by the existing oidc_subject and disabled_workflow ticks plus the widened off_register_run read.
+  That a GITHUB_TOKEN re-run carries triggering_actor github-actions[bot] is proven by VP 7; that a GITHUB_TOKEN dispatch carries
+  actor github-actions[bot] is inferred from GitHub''s documentation (no such run in this repository to read).'
+- 'Residuals: a push landing between the head check and the re-run request lets the re-run join persona-verdict''s concurrency group
+  (cancel-in-progress true) and cancel the newer head''s run, which then needs its own re-run; if workflow_run does not fire for
+  attempt 2 (terraform-apply-sandbox.yml records it as unreliable), the residual is about 4% of keyed runs and VP 7 files a follow-on
+  rec; the fault comment still posts per failed attempt; an override-event run is refused; a request racing a manual re-run exits
+  1. Each failed persona-verdict run costs one short keyless job.'
+- 'Decision 212: the verb assumes persona-verdict.yml''s job and step names, log markers and the Actions re-run, jobs and log APIs
+  (SA-14, SA-16 cover the shapes); ports.yaml is at 50187 of 50251 B, so the workflow test pins the coupling instead of a new row.'
+- 'Shared files: ci_rca_taxonomy.yaml is NEAR_CAP (495 of 500; one row added) and, with DECISIONS.md and dispatch_integrity.py, is
+  scoped by unbuilt plans (plan_obligations lists them); whichever builds second rebases. red_overlap 2026-11-30: clear.'
+- 'Tripwire (operator 2026-11-30 17:45-17:46 UTC, noted on rec-5455 by the planner): revisit making containment work on AWS when, over
+  a rolling 7 days, more than 1 in 4 covered jobs land on AWS, or more than 5% of verdict runs end with no verdict after re-runs.
+  rec-5455 stays open for upstream tracking; this plan covers only its re-run half.'
+- 'Decision-scout r1 (draft) and r2 (v1:96bcf88a...): FLAGS_FOUND. CONTRADICT 143 WARN: the operator chose the Decision 267 Update
+  route (card, 17:45 UTC; he approves its words by the approval run). 205 NOTE (persona code never calls GitHub): shell-layer reading,
+  scope above. SPIRIT 55 NOTE: rec-5455 owns the root cause, docstring names it. SPIRIT 267 NOTE (Update or numbered Decision): Update,
+  as chosen. CITE 205, 267, 55; T4.32 CITE (c1). RELATED 263, 271, 264, 235, 181, 212, 273. Decisions triaged: 241 of 241. Roadmap
+  items intersected: 6; CONFLICT: 0; RELATED: 5. Serves: NS.3 3/5.'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:32fee8510d92dfa1f9f82de34c10c05b6edb59c9497b68852a3c5f5883f96d1f
+- gate: decision-scout
+  round: 2
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:96bcf88ae94dfeb0645c3a7350fe802c2c3b028ef37d16e0709f1968cb37e5c6
+- {gate: wording-check, round: 1, verdict: PASS, digest: e9e33ddd6fbaf6810a8e912057adeb3cea734d395ba200d1db9398aea9645d36, base: 7e0721912392080b3475d907e331bce1063ea001, selection: complete}  # pragma: allowlist secret
+pre_implementation_checklist:
+- Branch confirmed not on main
+- The last gate_rounds wording-check row is PASS on the committed sidecar (its digest equals approved_text record's digest) with a complete
+  selection, and the operator approved that sidecar's approval run
+- 'If main moved under DECISIONS.md since the sidecar: regenerate it; the after-block may differ only in before text; any other change
+  returns to plan-critique'
+- docs/PROJECT_CONTEXT.md read
+- Only the plan-cited decision sections read
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- 'Set implementation_declared: true in this plan file in the build commit.'
+- 'Record the fixtures from the three named runs (gh api run, jobs and log reads, trimmed to the fields and lines the verb reads), then
+  write placement_rerun.py and its tests. Post: VP 1 passes.'
+- 'Add the workflow, the verb registration and the taxonomy row, and its tests. Post: VP 2 and VP 3 pass (test_run.py included).'
+- 'Widen off_register_findings and add its cases. Post: VP 3 passes.'
+- 'Apply the sidecar''s block to docs/DECISIONS.md exactly. Post: VP 4 passes.'
+- Execute the Verification Plan pre-deploy steps; then validate --pre; then the full tier as a tracked background run (Bash
+  run_in_background, timeout 7200000) and bin/venv-python -m scripts.checks.validation_result --verify-head.
+- 'CLOSURE (implement skill Commit Flows): PR titled build(persona-placement-rerun); code review in a fresh context; the operator
+  reviews the final diff before merge (egress-adjacent security code, coordinator rule); squash-merge on green with Resolves: rec-5812.
+  While the GitHub MCP server is missing (operator ruling 2026-11-30), merge with gh REST passing sha=<the verified head> after
+  confirming by hand that every required check concluded success on that head (Decision 264); if a hook blocks it, enable auto-merge,
+  else file a rec and stop to the operator. Then VP 6 and VP 7.'
+- 'Report: what was implemented, verification results, run ids, and whether workflow_run fired for attempt 2.'
+rollback: Revert the build PR; persona-verdict runs stopped on AWS go back to ending with no verdict, and Decision 267's Update is
+  reverted with it.
