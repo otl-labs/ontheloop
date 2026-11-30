@@ -66,8 +66,9 @@ def _hops(node: ast.AST, tainted: dict[str, int]) -> int | None:
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == "parents":
         inner = _hops(node.value.value, tainted)
         index = node.slice
-        known = isinstance(index, ast.Constant) and isinstance(index.value, int) and index.value >= 0
-        step = index.value + 1 if known and isinstance(index, ast.Constant) else 2
+        step = 2
+        if isinstance(index, ast.Constant) and isinstance(index.value, int) and index.value >= 0:
+            step = index.value + 1
         return None if inner is None else inner + step
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
         inner = _hops(node.left, tainted)
@@ -108,11 +109,12 @@ def root_sites(text: str) -> tuple[list[int], list[int]]:
 
     def visit(node: ast.AST) -> None:
         hops = None if isinstance(node, ast.Name) else _hops(node, tainted)
+        line = getattr(node, "lineno", 0)
         if hops is not None and hops >= 2:
-            roots.append(node.lineno)
+            roots.append(line)
             return
         if hops == 1:
-            siblings.append(node.lineno)
+            siblings.append(line)
             return
         for child in ast.iter_child_nodes(node):
             visit(child)
