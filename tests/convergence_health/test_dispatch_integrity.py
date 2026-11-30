@@ -14,6 +14,7 @@ from scripts.executor.acceptance_lint import lint_acceptance_command
 
 API = "https://api.github.com/repos/x/y"
 BOT = "otl-workflow-dispatcher[bot]"
+ACTIONS_BOT = "github-actions[bot]"
 NOW = datetime(2026, 11, 16, 12, 0, 0, tzinfo=timezone.utc)
 
 
@@ -103,8 +104,26 @@ def test_clear_state_writes_nothing(capsys: pytest.CaptureFixture[str]) -> None:
         (Fake(all_runs=[[_run(6, "ghas-probe.yml", actor="person", trigger=BOT)]]), "off_register_run"),
         (Fake(actor_runs=[[_run(7, "terraform-drift.yml", actor=BOT, branch="dev")]]), "off_register_run"),
         (Fake(workflows=[{"path": ".github/workflows/ci-rca.yml", "state": "disabled_manually"}]), "disabled_workflow"),
+        (Fake(all_runs=[[_run(10, "ci.yml", event="push", trigger=ACTIONS_BOT, attempt=2)]]), "off_register_run"),
+        (
+            Fake(all_runs=[[_run(11, "persona-verdict.yml", event="workflow_run", trigger=ACTIONS_BOT, attempt=4)]]),
+            "off_register_run",
+        ),
+        (Fake(all_runs=[[_run(12, "terraform-drift.yml", actor=ACTIONS_BOT)]]), "off_register_run"),
+        (Fake(all_runs=[[_run(13, "reconcile.yml", actor="person", trigger=ACTIONS_BOT)]]), "off_register_run"),
     ],
-    ids=["oidc", "bot-dispatch", "bot-rerun", "bot-trigger-dispatch", "other-branch", "disabled"],
+    ids=[
+        "oidc",
+        "bot-dispatch",
+        "bot-rerun",
+        "bot-trigger-dispatch",
+        "other-branch",
+        "disabled",
+        "actions-bot-rerun",
+        "actions-bot-rerun-past-cap",
+        "actions-bot-dispatch",
+        "actions-bot-trigger-dispatch",
+    ],  # fmt: skip
 )
 def test_each_breach_files_its_class_once(fake: Fake, cls: str) -> None:
     actions, portal = _tick(fake)
@@ -112,6 +131,30 @@ def test_each_breach_files_its_class_once(fake: Fake, cls: str) -> None:
     filed = [f for a, f in portal.calls if a == "file"]
     assert len(filed) == 1 and filed[0]["priority"] == "High" and f"class={cls} " in filed[0]["context"]
     assert filed[0]["source"] == "workflow_dispatch_integrity"
+
+
+def test_actions_bot_findings_name_the_bot() -> None:
+    runs = [
+        _run(10, "ci.yml", event="push", trigger=ACTIONS_BOT, attempt=2),
+        _run(12, "terraform-drift.yml", actor=ACTIONS_BOT),
+    ]
+    findings = di.off_register_findings(runs, di.load_register())
+    assert findings == ["run:10:ci.yml:github-actions[bot]", "run:12:terraform-drift.yml:github-actions[bot]"]
+    _, portal = _tick(Fake(all_runs=[runs]))
+    (filed,) = [f for a, f in portal.calls if a == "file"]
+    assert "github-actions[bot]" in filed["title"] and "dispatcher App" in filed["title"]
+    assert "run:10:ci.yml:github-actions[bot]" in filed["context"]
+
+
+def test_placement_rerun_and_ci_rca_fallback_are_clear() -> None:
+    runs = [
+        _run(14, "persona-verdict.yml", event="workflow_run", trigger=ACTIONS_BOT, attempt=2),
+        _run(15, "persona-verdict.yml", event="workflow_run", trigger=ACTIONS_BOT, attempt=3),
+        _run(16, "ci-rca.yml", actor=ACTIONS_BOT),
+    ]
+    assert di.off_register_findings(runs, di.load_register()) == []
+    _, portal = _tick(Fake(all_runs=[runs]))
+    assert portal.calls == []
 
 
 def test_ci_rca_child_of_bot_canary_is_clear_but_its_rerun_is_not() -> None:

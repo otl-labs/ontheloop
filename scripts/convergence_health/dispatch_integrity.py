@@ -28,9 +28,16 @@ PAGE_SIZE = 100
 PAGES_ACTOR = 5
 PAGES_ALL = 10
 PAGES_WORKFLOWS = 2
+ACTIONS_BOT = "github-actions[bot]"
+PLACEMENT_WORKFLOW = "persona-verdict.yml"
+PLACEMENT_ATTEMPT_CAP = 3
+FALLBACK_DISPATCH = "ci-rca.yml"
 _TITLES = {
     "oidc_subject": "Dispatcher integrity breach: the repository OIDC subject template is not GitHub's default",
-    "off_register_run": "Dispatcher integrity breach: the dispatcher bot started or re-ran a run outside its register",
+    "off_register_run": (
+        "Dispatcher integrity breach: a bot (the dispatcher App or github-actions[bot]) "
+        "started or re-ran a run outside its register"
+    ),
     "disabled_workflow": "Dispatcher integrity breach: a workflow is disabled (check with the operator first)",
     BLIND: "Dispatcher integrity reads are blind: a read failed or a run listing was truncated",
 }
@@ -81,6 +88,13 @@ def _login(run: dict[str, Any], key: str) -> Optional[str]:
     return (run.get(key) or {}).get("login")
 
 
+def _actions_bot_breach(run: dict[str, Any], workflow: str, actor: Optional[str], trigger: Optional[str]) -> bool:
+    attempt = int(run.get("run_attempt") or 1)
+    if attempt > 1 and trigger == ACTIONS_BOT and (workflow != PLACEMENT_WORKFLOW or attempt > PLACEMENT_ATTEMPT_CAP):
+        return True
+    return run.get("event") == "workflow_dispatch" and ACTIONS_BOT in (actor, trigger) and workflow != FALLBACK_DISPATCH
+
+
 def off_register_findings(runs: list[dict[str, Any]], register: dict[str, Any]) -> list[str]:
     bot = register["app"]["bot_login"]
     allowed = {row["workflow"] for row in register["schedules"].values()}
@@ -96,6 +110,8 @@ def off_register_findings(runs: list[dict[str, Any]], register: dict[str, Any]) 
             findings.add(f"run:{run.get('id')}:{workflow}")
         elif int(run.get("run_attempt") or 1) > 1 and trigger == bot and not on_register:
             findings.add(f"run:{run.get('id')}:{workflow}")
+        elif _actions_bot_breach(run, workflow, actor, trigger):
+            findings.add(f"run:{run.get('id')}:{workflow}:{ACTIONS_BOT}")
     return sorted(findings)
 
 
