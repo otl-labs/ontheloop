@@ -92,7 +92,7 @@ Decided, not yet built; the build items are `deferred_post_mvp`, and the Decisio
 
 ## License
 
-Copyright 2026 Benjamin Blake.
+Copyright 2026 On The Loop Labs Limited.
 
 This repository is source-available under the **Business Source License 1.1**. See [LICENSE](LICENSE).
 Non-production use - evaluation, research, internal development and testing - is permitted by that licence; production use
@@ -110,6 +110,8 @@ Contributions require an assignment of copyright or an equivalently broad grant,
 ownership and GitHub's inbound=outbound terms do not supply it. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Third-party dependencies remain subject to their respective licenses.
+
+On The Loop is a trade mark of On The Loop Labs Limited.
 
 Project names, trademarks, service marks, and logos are not granted under this license. All associated trademark rights are
 reserved.

@@ -10,4 +10,4 @@ canonical content.
 Use GitHub's private security advisory mechanism as the primary channel:
 - Navigate to the Security tab of this repository and select "Report a vulnerability".
 
-For urgent or out-of-band contact, reach the maintainer at benjaminblake94@gmail.com.
+For urgent or out-of-band contact, email On The Loop Labs at security@otl-labs.com.

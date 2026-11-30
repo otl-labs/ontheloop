@@ -13,7 +13,7 @@ Source stamp: ROADMAP-PLATFORM.yaml @ 8eb0d35afc9a02fa2f660b61176d12aedb395094; 
 
 ## Thesis
 
-This repository builds On The Loop, an agentic software-engineering framework. Its purpose is to let LLM agents plan, build, verify, deploy, monitor, and improve software safely and reliably with minimal human oversight.
+On The Loop Labs builds On The Loop, an agentic software-engineering framework. Its purpose is to let LLM agents plan, build, verify, deploy, monitor and improve software safely and reliably with minimal human oversight.
 
 It is the governed harness around model intelligence. Models, compute providers, tools, and adopter products are replaceable. What lasts is the control plane that gives agents bounded authority, typed capabilities, reliable state, independent verification, deployment controls, operational memory, and evidence-backed feedback loops.
 
