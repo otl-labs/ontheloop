@@ -1,0 +1,161 @@
+"""Loader and bucket lookup for docs/contracts/release-classification.yaml (rec-5563).
+
+The sole read path for consumers of the release classification table. A lookup, not Decision 292 cl.5's path
+resolver (rec-5564's role-to-path seam). Never raises at import; load() raises ValueError on a bad table.
+
+CLI: python -m scripts.checks.contracts.release_table --path P | --list KIND
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from scripts.checks import _common
+
+CONTRACT_REL = "docs/contracts/release-classification.yaml"
+
+
+@dataclass(frozen=True)
+class Row:
+    kind: str
+    bucket: str | None = None
+    parts: tuple[str, ...] = ()
+    rec: str | None = None
+
+
+def _loader() -> type[yaml.SafeLoader]:
+    class Loader(yaml.SafeLoader):
+        pass
+
+    def construct(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[Any] = set()
+        for key_node, _value in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise yaml.YAMLError(f"duplicate key {key!r}")
+            seen.add(key)
+        return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
+
+    Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct)
+    return Loader
+
+
+_LOADER = _loader()
+
+
+def _row(key: str, value: Any) -> Row:
+    if isinstance(value, str):
+        return Row("bucket", bucket=value)
+    if isinstance(value, dict) and set(value) == {"split", "rec"}:
+        parts = value["split"]
+        if not isinstance(parts, list) or not all(isinstance(p, str) for p in parts) or not isinstance(value["rec"], str):
+            raise ValueError(f"row {key!r}: split must be a list of bucket names and rec a string")
+        return Row("split", parts=tuple(parts), rec=value["rec"])
+    if isinstance(value, dict) and set(value) == {"candidate", "rec"}:
+        if not isinstance(value["candidate"], str) or not isinstance(value["rec"], str):
+            raise ValueError(f"row {key!r}: candidate and rec must be strings")
+        return Row("candidate", bucket=value["candidate"], rec=value["rec"])
+    raise ValueError(f"row {key!r}: must be a bucket name, {{split, rec}} or {{candidate, rec}}")
+
+
+def _rows(name: str, section: Any) -> dict[str, Row]:
+    if not isinstance(section, dict):
+        raise ValueError(f"{name} must be a mapping")
+    out: dict[str, Row] = {}
+    for key, value in section.items():
+        if not isinstance(key, str):
+            raise ValueError(f"{name} key {key!r} must be a string")
+        out[key] = _row(key, value)
+    return out
+
+
+@dataclass(frozen=True)
+class Table:
+    data: dict[str, Any]
+    directories: dict[str, Row]
+    files: dict[str, Row]
+    exact_only: tuple[str, ...]
+
+    def inherited(self, path: str) -> Row | None:
+        best = ""
+        for directory in self.directories:
+            if path.startswith(directory) and len(directory) > len(best):
+                best = directory
+        return self.directories[best] if best else None
+
+    def resolve(self, path: str) -> Row | None:
+        if path in self.files:
+            return self.files[path]
+        if any(path.startswith(d) for d in self.exact_only):
+            return None
+        return self.inherited(path)
+
+
+def loads(text: str, label: str = "release classification") -> Table:
+    try:
+        data = yaml.load(text, Loader=_LOADER)  # noqa: S506 - SafeLoader subclass
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{label}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{label}: not a YAML mapping")
+    exact = data.get("exact_only", [])
+    if not isinstance(exact, list) or not all(isinstance(e, str) for e in exact):
+        raise ValueError("exact_only must be a list of directory strings")
+    return Table(data, _rows("directories", data.get("directories", {})), _rows("files", data.get("files", {})), tuple(exact))
+
+
+def load(path: Path | None = None) -> Table:
+    target = path if path is not None else _common.ROOT / CONTRACT_REL
+    return loads(target.read_text(encoding="utf-8"), str(target))
+
+
+def tracked_paths(root: Path | None = None) -> list[str]:
+    cwd = root if root is not None else _common.ROOT
+    found: set[str] = set()
+    for extra in ([], ["--others", "--exclude-standard"]):
+        result = _common.run(["git", "ls-files", "-z", *extra], capture_output=True, cwd=cwd)
+        if result.returncode != 0:
+            raise ValueError("git ls-files failed")
+        found.update(p for p in result.stdout.decode("utf-8", "replace").split("\0") if p)
+    return sorted(found)
+
+
+def _kind(row: Row | None) -> str:
+    if row is None:
+        return "unclassified"
+    return row.bucket if row.kind == "bucket" and row.bucket else row.kind
+
+
+def _describe(path: str, row: Row | None) -> str:
+    if row is None:
+        return f"{path} unclassified"
+    if row.kind == "split":
+        return f"{path} split:{'+'.join(row.parts)} {row.rec}"
+    if row.kind == "candidate":
+        return f"{path} candidate:{row.bucket} {row.rec}"
+    return f"{path} {row.bucket}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="release_table")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--path")
+    group.add_argument("--list", dest="kind")
+    args = parser.parse_args(argv)
+    table = load()
+    if args.path is not None:
+        print(_describe(args.path, table.resolve(args.path)))
+        return 0
+    for path in tracked_paths():
+        if _kind(table.resolve(path)) == args.kind:
+            print(path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

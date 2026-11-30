@@ -1,0 +1,256 @@
+"""Mirror test for scripts/checks/contracts/validate_release_classification.py (rec-5563)."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import yaml
+
+from scripts.checks import _common, registry
+from scripts.checks.contracts import validate_release_classification as mod
+
+RO, CE, RSD = "repository_only", "core_engine", "release_schema_defaults"
+BUCKETS = {
+    b: {"ships": "x", "meaning": "y"}
+    for b in ("core_engine", "release_schema_defaults", "init_scaffold", "optional_profile", "repository_only")
+}
+EXACT = [".claude/commands/", ".claude/skills/", "docs/contracts/"]
+
+
+def split(parts: list[str], rec: str = "rec-1") -> dict[str, Any]:
+    return {"split": parts, "rec": rec}
+
+
+def mk(dirs: dict, files: dict, pins: Any = None, exact: Any = None, **extra: Any) -> str:
+    body: dict[str, Any] = {
+        "buckets": BUCKETS,
+        "row_grammar": "g",
+        "exact_only": EXACT if exact is None else exact,
+        "pins": pins or {"split_max": 0, "candidate_max": 0},
+        "directories": dirs,
+        "files": files,
+    }
+    body.update(extra)
+    return yaml.safe_dump(body, sort_keys=False)
+
+
+def run(tmp_path: Path, text: str, paths: list[str], base_text: str | None = None) -> list[str]:
+    contract = tmp_path / "c.yaml"
+    contract.write_text(text, encoding="utf-8")
+    failed: list[str] = []
+    mod.validate_release_classification(failed, contract_path=contract, paths=paths, base_text=base_text)
+    return failed
+
+
+@pytest.fixture(autouse=True)
+def no_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_common, "status_diff_base", lambda root=None: None)
+
+
+def cached_paths() -> list[str]:
+    out = subprocess.run(["git", "ls-files", "-z", "--cached"], capture_output=True, check=True, cwd=_common.ROOT)
+    return [p for p in out.stdout.decode().split("\0") if p]
+
+
+def test_unclassified_contract_fails(tmp_path: Path) -> None:
+    text = mk({"docs/": RO}, {})
+    failed = run(tmp_path, text, ["docs/contracts/new.yaml"])
+    assert len(failed) == 1 and "docs/contracts/new.yaml" in failed[0] and "exact_only" in failed[0]
+
+
+def test_directory_default_covers_new_file(tmp_path: Path) -> None:
+    assert run(tmp_path, mk({"docs/": RO}, {}), ["docs/a.md"]) == []
+    declaration = registry.pop_declaration()
+    assert declaration is not None and declaration.kind == "examined" and declaration.count == 1
+
+
+def test_exact_path_overrides_directory_default(tmp_path: Path) -> None:
+    text = mk({"docs/": RO}, {"docs/a.md": CE})
+    assert run(tmp_path, text, ["docs/a.md", "docs/b.md"]) == []
+
+
+def test_deepest_directory_wins(tmp_path: Path) -> None:
+    text = mk({"docs/": RO, "docs/x/": CE}, {})
+    assert run(tmp_path, text, ["docs/x/a.md"]) == []
+    from scripts.checks.contracts import release_table
+
+    table = release_table.loads(text)
+    assert table.resolve("docs/x/a.md").bucket == CE
+
+
+def test_exact_only_directory_ignores_parent_default(tmp_path: Path) -> None:
+    failed = run(tmp_path, mk({".claude/": RO}, {}), [".claude/skills/x/SKILL.md"])
+    assert len(failed) == 1 and ".claude/skills/x/SKILL.md" in failed[0]
+
+
+def test_stale_file_row_fails(tmp_path: Path) -> None:
+    failed = run(tmp_path, mk({"docs/": RO}, {"docs/gone.md": CE}), ["docs/a.md"])
+    assert len(failed) == 1 and "stale" in failed[0] and "docs/gone.md" in failed[0]
+
+
+def test_stale_directory_row_fails(tmp_path: Path) -> None:
+    failed = run(tmp_path, mk({"docs/": RO, "nope/": CE}, {}), ["docs/a.md"])
+    assert len(failed) == 1 and "nope/" in failed[0]
+
+
+def test_directory_row_under_exact_only_fails(tmp_path: Path) -> None:
+    text = mk({"docs/": RO, "docs/contracts/sub/": CE}, {})
+    failed = run(tmp_path, text, ["docs/contracts/sub/a.yaml"])
+    assert any("docs/contracts/sub/" in f and "stale" in f for f in failed)
+
+
+def test_redundant_override_fails(tmp_path: Path) -> None:
+    failed = run(tmp_path, mk({"docs/": RO}, {"docs/a.md": RO}), ["docs/a.md"])
+    assert len(failed) == 1 and "redundant" in failed[0] and "docs/a.md" in failed[0]
+
+
+def test_redundant_directory_row_fails(tmp_path: Path) -> None:
+    failed = run(tmp_path, mk({"docs/": RO, "docs/x/": RO}, {}), ["docs/x/a.md"])
+    assert len(failed) == 1 and "redundant" in failed[0] and "docs/x/" in failed[0]
+
+
+def test_split_row_needs_two_buckets_and_rec(tmp_path: Path) -> None:
+    ok = mk({"docs/": RO}, {"docs/a.md": split([RSD, RO])}, pins={"split_max": 1, "candidate_max": 0})
+    assert run(tmp_path, ok, ["docs/a.md"]) == []
+    for bad in (
+        split([RO]),
+        split([RO, RO]),
+        split([RO, "nope"]),
+        split([RO, RSD]),
+        split([RSD, RO], "5"),
+        {"split": [RSD, RO]},
+    ):
+        text = mk({"docs/": RO}, {"docs/a.md": bad}, pins={"split_max": 1, "candidate_max": 0})
+        failed = run(tmp_path, text, ["docs/a.md"])
+        assert len(failed) == 1 and "docs/a.md" in failed[0], bad
+
+
+def test_candidate_row_needs_shipping_bucket_and_rec(tmp_path: Path) -> None:
+    pins = {"split_max": 0, "candidate_max": 1}
+    ok = mk({"docs/": RO}, {"docs/a.md": {"candidate": CE, "rec": "rec-2"}}, pins=pins)
+    assert run(tmp_path, ok, ["docs/a.md"]) == []
+    for bad in (
+        {"candidate": RO, "rec": "rec-2"},
+        {"candidate": CE, "rec": "x"},
+        {"candidate": CE, "rec": "rec-2", "extra": 1},
+    ):
+        failed = run(tmp_path, mk({"docs/": RO}, {"docs/a.md": bad}, pins=pins), ["docs/a.md"])
+        assert len(failed) == 1 and "docs/a.md" in failed[0], bad
+
+
+def test_unknown_bucket_fails(tmp_path: Path) -> None:
+    failed = run(tmp_path, mk({"docs/": "nope"}, {}), ["docs/a.md"])
+    assert len(failed) == 1 and "unknown bucket" in failed[0]
+    assert "must not end in /" in run(tmp_path, mk({"docs/": RO}, {"docs/a/": RO}), ["docs/a.md"])[0]
+    assert "exact_only entry" in run(tmp_path, mk({"docs/": RO, ".claude/skills/": RO}, {}), ["docs/a.md"])[0]
+    assert "lacks required" in run(tmp_path, mk({"docs/": RO}, {}, exact=[".claude/skills/"]), ["docs/a.md"])[0]
+    assert "exact_only" in run(tmp_path, mk({"docs/": RO}, {}, exact="x"), ["docs/a.md"])[0]
+    assert "missing" in run(tmp_path, yaml.safe_dump({"directories": {}, "files": {}, "buckets": BUCKETS}), [])[0]
+    assert "missing key" in run(tmp_path, yaml.safe_dump({"directories": {}, "files": {}}), [])[0]
+    odd = mk({"docs/": RO}, {}, buckets={"core_engine": {"ships": "x"}})
+    assert "bucket" in run(tmp_path, odd, ["docs/a.md"])[0]
+    assert "mapping" in run(tmp_path, mk({"docs/": RO}, {}, buckets="x"), ["docs/a.md"])[0]
+
+
+def test_unsorted_rows_fail(tmp_path: Path) -> None:
+    failed = run(tmp_path, mk({"docs/": RO, "bin/": RO}, {}), ["docs/a.md", "bin/b"])
+    assert len(failed) == 1 and "sorted" in failed[0] and "directories" in failed[0]
+    failed = run(tmp_path, mk({"docs/": RO}, {"docs/b.md": CE, "docs/a.md": CE}), ["docs/a.md", "docs/b.md"])
+    assert len(failed) == 1 and "files" in failed[0]
+
+
+def test_pins_must_equal_counts(tmp_path: Path) -> None:
+    files = {"docs/a.md": split([RSD, RO]), "docs/b.md": {"candidate": CE, "rec": "rec-3"}}
+    failed = run(tmp_path, mk({"docs/": RO}, files, pins={"split_max": 2, "candidate_max": 0}), ["docs/a.md", "docs/b.md"])
+    assert len(failed) == 2 and "split_max" in failed[0] and "candidate_max" in failed[1]
+    for pins in (
+        {"split_max": True, "candidate_max": 0},
+        {"split_max": -1, "candidate_max": 0},
+        {"split_max": "1", "candidate_max": 0},
+        {"split_max": 0},
+    ):
+        failed = run(tmp_path, mk({"docs/": RO}, {}, pins=pins), ["docs/a.md"])
+        assert len(failed) == 1 and "pins" in failed[0], pins
+
+
+def test_pin_raise_against_base_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base = mk({"docs/": RO}, {"docs/a.md": split([RSD, RO], "rec-1")}, pins={"split_max": 1, "candidate_max": 0})
+    paths = ["docs/a.md", "docs/b.md"]
+    joined = mk(
+        {"docs/": RO},
+        {"docs/a.md": split([RSD, RO], "rec-1"), "docs/b.md": split([RSD, RO], "rec-1")},
+        pins={"split_max": 2, "candidate_max": 0},
+    )
+    assert run(tmp_path, joined, paths, base_text=base) == []
+    new_owner = mk(
+        {"docs/": RO},
+        {"docs/a.md": split([RSD, RO], "rec-1"), "docs/b.md": split([RSD, RO], "rec-9")},
+        pins={"split_max": 2, "candidate_max": 0},
+    )
+    failed = run(tmp_path, new_owner, paths, base_text=base)
+    assert len(failed) == 1 and "docs/b.md" in failed[0] and "rec-9" in failed[0]
+    assert run(tmp_path, new_owner, paths, base_text=": : not yaml: [") == []
+    no_pins = yaml.safe_dump({"directories": {}, "files": {}})
+    assert run(tmp_path, new_owner, paths, base_text=no_pins) == []
+    assert run(tmp_path, new_owner, paths, base_text="- a list") == []
+    monkeypatch.setattr(_common, "status_diff_base", lambda root=None: "abc")
+    monkeypatch.setattr(_common, "run", lambda cmd, **kw: SimpleNamespace(returncode=128, stdout=""))
+    assert run(tmp_path, new_owner, paths) == []
+    monkeypatch.setattr(_common, "run", lambda cmd, **kw: SimpleNamespace(returncode=0, stdout=base))
+    assert len(run(tmp_path, new_owner, paths)) == 1
+
+
+def test_malformed_contract_fails_without_raising(tmp_path: Path) -> None:
+    failed: list[str] = []
+    mod.validate_release_classification(failed, contract_path=tmp_path / "missing.yaml", paths=[])
+    assert len(failed) == 1 and "missing.yaml" in failed[0]
+    for text in (
+        "a: [",
+        "directories: {}\nfiles:\n  a: repository_only\n  a: core_engine\n",
+        "- x\n",
+        "exact_only: 3\n",
+        "directories: {1: repository_only}\nfiles: {}\n",
+        "directories: []\nfiles: {}\n",
+    ):
+        assert len(run(tmp_path, text, [])) == 1, text
+    both = mk({"docs/": RO}, {"docs/a.md": {"split": [RSD, RO], "candidate": CE, "rec": "rec-1"}})
+    assert len(run(tmp_path, both, ["docs/a.md"])) == 1
+
+    def boom(root: Path | None = None) -> list[str]:
+        raise ValueError("git ls-files failed")
+
+    contract = tmp_path / "ok.yaml"
+    contract.write_text(mk({"docs/": RO}, {}), encoding="utf-8")
+    failed = []
+    import scripts.checks.contracts.release_table as rt
+
+    original = rt.tracked_paths
+    rt.tracked_paths = boom  # type: ignore[assignment]
+    try:
+        mod.validate_release_classification(failed, contract_path=contract)
+    finally:
+        rt.tracked_paths = original
+    assert len(failed) == 1 and "git ls-files" in failed[0]
+
+
+def test_live_table_classifies_every_tracked_file() -> None:
+    failed: list[str] = []
+    mod.validate_release_classification(failed, paths=cached_paths())
+    assert failed == []
+    declaration = registry.pop_declaration()
+    assert declaration is not None and declaration.kind == "examined" and declaration.count > 0
+
+
+def test_live_table_fails_on_new_unclassified_contract() -> None:
+    failed: list[str] = []
+    mod.validate_release_classification(failed, paths=[*cached_paths(), "docs/contracts/zz-probe.yaml"])
+    assert len(failed) == 1 and "docs/contracts/zz-probe.yaml" in failed[0]
+
+
+def test_manifest_entry_runs_on_every_pr() -> None:
+    entry = registry._ALL_ENTRIES["validate_release_classification"]
+    assert entry.pre is True and entry.pre_globs is None and entry.full_segment == "full_after_lint"
