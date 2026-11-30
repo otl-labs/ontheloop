@@ -362,6 +362,11 @@ conditions:
 **Related:** Decisions 184 and 194 (amended), 171, 195, 209, 211, 212, 233, 234, 240, 286; rec-3148, rec-3153,
 rec-3154, rec-3921, rec-5680, rec-5681, rec-5682, rec-5683, rec-5684, rec-5685, rec-5686.
 
+> **Update (2026-11-30):** Clause 1's condition (a) holds: the founder-to-company IP assignment executed on
+> 2026-11-19, which the operator attested by its date and fact, and LICENSE names On The Loop Labs Limited as
+> Licensor (Decision 195, Update of the same date; rec-5681). The flip still waits on condition (b), rec-3153's
+> dependency-licence audit.
+
 ---
 
 ## Decision 288: An agent merge of a plan is refused when main has changed what its decision scout read -- compared by the scout-input fingerprint on the PR head and on main with the PR's changes, fail closed, no agent override (amends Decision 83) (Decided)
@@ -7207,6 +7212,15 @@ keystone of).
 
 > **Update (2026-11-02):** The `account-move-decided` reversal condition is discharged by Decision 242:
 > migrate, not rebuild; the account is assigned in place to the company.
+
+> **Update (2026-11-30):** The `assignment-executes` reversal condition is discharged: the founder signed and
+> dated the written founder-to-company IP assignment on 2026-11-19; it is held in the company's records, not in
+> this repository. Clause 2's two edits landed in one commit: LICENSE names On The Loop Labs Limited as Licensor
+> and `validate_licence_consistency.py`'s regex pins that name (PLAN-company-licensor; rec-5681). The operator
+> deferred the contributor provenance audit and a CLA or DCO mechanism until the first outside contribution, and
+> both are settled before any commercial licence is sold if a sale comes first (rec-3154). The contribution
+> posture for the Apache-2.0 era is rec-5685's (Decision 289 cl.4). Decision 171 clause 5's premise stays
+> unverified, as recorded above.
 
 ---
 

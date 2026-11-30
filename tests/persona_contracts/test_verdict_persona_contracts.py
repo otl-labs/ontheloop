@@ -209,3 +209,17 @@ def test_code_reviewer_reads_trees_under_its_budget():
     skill = " ".join((ROOT / PERSONAS["code_reviewer"][2]).read_text(encoding="utf-8").split())
     assert rule in template
     assert rule in skill
+
+
+def test_decision_scout_declares_read_tree() -> None:
+    contract = _load(PERSONAS["decision_scout"][0])
+    assert "read_tree:main" in contract["capabilities"]
+    read_tree = contract["budget"]["read_tree"]
+    for key in ("max_calls", "max_read_bytes", "max_search_results", "max_total_bytes"):
+        assert isinstance(read_tree[key], int) and not isinstance(read_tree[key], bool) and read_tree[key] > 0
+    assert "review_incomplete" in {f["id"] for f in contract["failure_outputs"]}
+    rule = "whose class or severity turns on a file's current text"
+    template = " ".join(contract["prompt_template"].split())
+    skill = " ".join((ROOT / PERSONAS["decision_scout"][2]).read_text(encoding="utf-8").split())
+    assert rule in template
+    assert rule in skill

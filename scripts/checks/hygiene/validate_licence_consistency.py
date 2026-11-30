@@ -4,10 +4,12 @@ Two invariants, one check:
 
 1. **Licence-file consistency.** LICENSE is parameterised BUSL-1.1 with every Parameter
    populated and no template placeholder surviving; its Licensed Work parameter names the
-   ratified mark (Decision 198). LICENSE-APACHE holds the preserved Apache-2.0 text.
-   LICENSING.md states the forward-only boundary, names a real 40-hex commit, and carries a
-   single-line continuity note naming both the ratified mark and the former one (Decision 198).
-   README agrees with all three.
+   ratified mark (Decision 198), its Licensor parameter and its Licensed Work copyright line
+   name the company, On The Loop Labs Limited (Decision 195 clause 2; any other name fails),
+   and README's copyright line names the same holder. LICENSE-APACHE holds the preserved
+   Apache-2.0 text. LICENSING.md states the forward-only boundary, names a real 40-hex commit,
+   and carries a single-line continuity note naming both the ratified mark and the former one
+   (Decision 198). README agrees with all three.
 
 2. **No class-(a) old-slug survivor.** The repository slug moved
    benjamin-blake/agent-platform -> benjamin-blake/theseus, but roughly twenty BARE
@@ -65,14 +67,22 @@ _CLASS_A_PATTERNS: dict[str, re.Pattern[str]] = {
     "bin/setup-cloud-env.sh": re.compile(r"single-repo\s*\(agent-platform\)"),
 }
 
+_LICENSOR = "On The Loop Labs Limited"
+
 _BUSL_REQUIRED = (
     (re.compile(r"^Business Source License 1\.1", re.M), "BUSL-1.1 header"),
-    (re.compile(r"^Licensor: +Benjamin Blake\s*$", re.M), "Licensor parameter"),
+    (re.compile(r"^Licensor: +\S", re.M), "Licensor parameter"),
     (re.compile(r"^Licensed Work: +\S", re.M), "Licensed Work parameter"),
     (re.compile(r"^Change Date: +20\d{2}-\d{2}-\d{2}\s*$", re.M), "Change Date parameter"),
     (re.compile(r"^Change License: +\S", re.M), "Change License parameter"),
     (re.compile(r"^Additional Use Grant: +\S", re.M), "Additional Use Grant parameter"),
 )
+
+_LICENSOR_LINE = re.compile(r"^Licensor:", re.M)
+_LICENSOR_PIN = re.compile(r"^Licensor: +" + re.escape(_LICENSOR) + r"\s*$", re.M)
+_COPYRIGHT_LINE = re.compile(r"^[ \t]*The Licensed Work is \(c\) 20\d{2} ", re.M)
+_COPYRIGHT_PIN = re.compile(r"^[ \t]*The Licensed Work is \(c\) 20\d{2} " + re.escape(_LICENSOR) + r"\s*$", re.M)
+_README_COPYRIGHT_PIN = re.compile(r"^Copyright 20\d{2} " + re.escape(_LICENSOR) + r"\.\s*$", re.M)
 
 _PLACEHOLDER = re.compile(r"\[[^\]\n]*\]")
 _SHA40 = re.compile(r"\b[0-9a-f]{40}\b")
@@ -89,6 +99,19 @@ def _read(rel: str) -> str | None:
     if not path.is_file():
         return None
     return path.read_text(encoding="utf-8")
+
+
+def _check_licensor_pins(licence: str, failed: list[str]) -> None:
+    """Decision 195 clause 2: the Licensor and the Licensed Work copyright line name the company.
+
+    Each is exactly one line, so a second line naming another party cannot ride along.
+    """
+    if len(_LICENSOR_LINE.findall(licence)) != 1 or not _LICENSOR_PIN.search(licence):
+        failed.append(f"licence consistency: {_LICENSE}'s Licensor parameter must be exactly one line naming {_LICENSOR!r}")
+    if len(_COPYRIGHT_LINE.findall(licence)) != 1 or not _COPYRIGHT_PIN.search(licence):
+        failed.append(
+            f"licence consistency: {_LICENSE}'s Licensed Work copyright line must be exactly one line naming {_LICENSOR!r}"
+        )
 
 
 def _check_licence_files(failed: list[str]) -> int:
@@ -125,6 +148,7 @@ def _check_licence_files(failed: list[str]) -> int:
                 f"licence consistency: {_LICENSE}'s Parameters block still contains a bracket "
                 "placeholder -- an unfilled parameter makes the grant defective"
             )
+        _check_licensor_pins(licence, failed)
         # Licensed-work brand invariant, predicate 1: the Licensed Work parameter names the
         # ratified mark, not merely SOME non-empty value (the _BUSL_REQUIRED check above).
         if not _LICENSED_WORK_MARK.search(licence):
@@ -178,6 +202,8 @@ def _check_licence_files(failed: list[str]) -> int:
             failed.append(f"licence consistency: {_README} does not state the BUSL-1.1 licence")
         if _LICENSING not in readme:
             failed.append(f"licence consistency: {_README} does not link {_LICENSING}")
+        if not _README_COPYRIGHT_PIN.search(readme):
+            failed.append(f"licence consistency: {_README}'s copyright line does not name {_LICENSOR!r}")
 
     return examined
 

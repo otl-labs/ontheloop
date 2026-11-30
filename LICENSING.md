@@ -48,6 +48,10 @@ Licensor's own published history it is a reliable test; unscoped, a post-flip BU
 revert `LICENSE` in their own copy and self-certify the result as Apache-2.0. Provenance, not file
 content alone, is what makes the rule sound.
 
+In this rule "the Licensor" means whoever was the Licensor when the commit was published: the
+founder for commits published before 2026-11-19, and On The Loop Labs Limited, the founder's
+successor in title, from that date. The change of Licensor narrows no licence already granted.
+
 ## Why this file is not named NOTICE
 
 Apache-2.0 section 4(d) gives a root `NOTICE` file a specific meaning in redistribution: a

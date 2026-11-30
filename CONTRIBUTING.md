@@ -12,7 +12,7 @@ and discussion are welcome. If that changes, this file changes with it.
 
 Read this section before opening a pull request, because it is the part with real consequences.
 
-The maintainer offers On The Loop under two licences: BUSL-1.1 to everyone, and a separate commercial
+On The Loop Labs Limited offers On The Loop under two licences: BUSL-1.1 to everyone, and a separate commercial
 licence to anyone who needs production use before the Change Date. **Offering the same code under
 two licences requires holding the copyright in all of it, or holding a licence broad enough to
 sublicense it.**
@@ -24,7 +24,7 @@ because BUSL-1.1 grants no right to sublicense. So inbound=outbound alone does n
 licensing.
 
 Accordingly, any contribution accepted into this repository must come with an assignment of
-copyright to the maintainer, or a licence grant broad enough to permit commercial relicensing. If
+copyright to On The Loop Labs Limited, or a licence grant broad enough to permit commercial relicensing. If
 you are not willing to grant that, please do not open a pull request -- and please raise an issue
 instead, which costs you nothing and may well be the better route anyway.
 
@@ -35,15 +35,19 @@ otherwise.
 
 ## Provenance of the existing code
 
+The founder assigned the copyright and other intellectual property rights in On The Loop to
+On The Loop Labs Limited by a signed written assignment dated 2026-11-19 (Decision 195).
+Third-party material keeps its own licence.
+
 Two facts are recorded here plainly rather than left for someone to discover:
 
-1. **The sole-ownership premise has not been formally audited.** The maintainer authored or
+1. **The sole-ownership premise has not been formally audited.** The founder authored or
    directed the work, but no repository-wide authorship audit has been run to confirm that no
    third-party contribution carries rights inconsistent with dual licensing.
 
 2. **Most commits carry a `Co-Authored-By` trailer naming an AI assistant.** The project's own
    git-ops conventions mandate that trailer, and it keeps accruing. A trailer is an attribution
-   convention, not an assignment of copyright, and the maintainer's position is that it does not
+   convention, not an assignment of copyright, and On The Loop Labs Limited's position is that it does not
    create a competing rights holder. It is named here because a dual-licensing posture that rests
    on sole copyright ownership should not quietly omit it.
 
