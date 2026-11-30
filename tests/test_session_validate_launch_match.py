@@ -6,7 +6,6 @@ from typing import Any
 
 import pytest
 
-from scripts.session import protected_action_shell, validate_launch_match
 from scripts.session.validate_launch_match import decide
 
 V = "bin/venv-python -m scripts.validate"
@@ -60,7 +59,7 @@ def test_refused_launches(row: str, command: str, flags: dict[str, Any], tool: s
 
 ALLOWED = [
     ("A1", V, TRACKED, "Bash"),
-    ("A2", f"{V} && {V.replace('scripts.validate', 'scripts.checks.validation_result')} --verify-head", TRACKED, "Bash"),
+    ("A2", f"{V} && bin/venv-python -m scripts.checks.validation_result --verify-head", TRACKED, "Bash"),
     ("A3", f"{V} 2>&1 | tail -40", TRACKED, "Bash"),
     ("A4", f"{V} --pre", NONE, "Bash"),
     ("A5", f"{V} --terraform-only", NONE, "Bash"),
@@ -90,7 +89,7 @@ def test_fast_path_skips_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*_a: Any, **_k: Any) -> Any:
         raise AssertionError("parsed")
 
-    monkeypatch.setattr(protected_action_shell, "walk", boom)
+    monkeypatch.setattr("scripts.session.protected_action_shell.walk", boom)
     assert _call("ls -la", NONE) is None
 
 
@@ -98,8 +97,8 @@ def test_unparsable_command_fails_closed(monkeypatch: pytest.MonkeyPatch) -> Non
     def bad(*_a: Any, **_k: Any) -> Any:
         raise ValueError("lexer")
 
-    monkeypatch.setattr(protected_action_shell, "_tokenize", bad)
-    monkeypatch.setattr(validate_launch_match, "_tokenize", bad)
+    monkeypatch.setattr("scripts.session.protected_action_shell._tokenize", bad)
+    monkeypatch.setattr("scripts.session.validate_launch_match._tokenize", bad)
     assert _call(V, NONE) == "unparsed"
     assert _call(f"{V} && bin/venv-python -m scripts.checks.validation_result --verify-head", NONE) == "unparsed"
     assert _call(f"{V} --pre", NONE) is None

@@ -33,8 +33,8 @@ EXEMPT = (
 )
 DETACH = frozenset({"nohup", "setsid", "disown", "screen", "tmux", "at", "batch", "systemd-run", "daemonize", "coproc"})
 TRACKED_TIMEOUT = 7200000
-_MODULE = "scripts.validate"
 _SCRIPT_SUFFIX = "scripts/validate.py"
+_MODULE = _SCRIPT_SUFFIX[: -len(".py")].replace("/", ".")
 _NAMES_RE = re.compile(r"scripts\.validate(?![\w])|scripts/validate\.py")
 _EXEMPT_RE = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(w) for w in EXEMPT) + r")(?![\w-])")
 _TRACKED_FORM = "bin/venv-python -m scripts.validate as its own Bash call with run_in_background: true and timeout: 7200000"

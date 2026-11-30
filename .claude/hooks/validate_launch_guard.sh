@@ -19,7 +19,7 @@ case "$PAYLOAD" in
     *) exit 0 ;;
 esac
 
-REMEDY="Launch the full tier as its own Bash call with run_in_background: true and timeout: 7200000 from the top-level session, with no &, nohup, setsid or disown; say it started and end the turn (AGENTS.md Git-ops procedure)."
+REMEDY="Launch the full tier as its own Bash call with run_in_background: true and timeout: 7200000 from the top-level session, with no &, nohup, setsid or disown; say it started and end the turn (AGENTS.md, tracked-launch rule)."
 EXEMPT_RE='(^|[^A-Za-z0-9_-])--(pre|terraform-only|verifier-coverage|coverage|update-sloc-budgets)($|[^A-Za-z0-9_-])'
 
 fail() {

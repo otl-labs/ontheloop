@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
-from scripts.checks.executor.validate_executor_boundary import _load_boundary_patterns
 from src.turn_capture.markers import format_hook_block_marker
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -141,6 +141,7 @@ def test_hook_registered_for_bash_and_monitor(rel: str) -> None:
 
 
 def test_classifier_inside_executor_boundary() -> None:
-    patterns = _load_boundary_patterns()
+    caps = yaml.safe_load((ROOT / "config/agent/executor/capabilities.yaml").read_text(encoding="utf-8"))
+    patterns = caps["boundary_patterns"]
     for path in ("scripts/session/validate_launch_match.py", "tests/test_session_validate_launch_match.py"):
         assert any(p in path for p in patterns), path
