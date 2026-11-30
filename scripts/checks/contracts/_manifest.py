@@ -10,6 +10,13 @@ from scripts.checks._schema import Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
+        name="validate_release_classification",
+        module="scripts.checks.contracts.validate_release_classification",
+        attr="validate_release_classification",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_prompt_compliance",
         module="scripts.checks.contracts.validate_prompt_compliance",
         attr="validate_prompt_compliance",
@@ -331,7 +338,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "docs/contracts/project-configuration.yaml",
             "docs/contracts/executor-personas.yaml",
-            "ontheloop/platform.yaml",
+            "ontheloop/*.yaml",
             "docs/contracts/ports.yaml",
             "scripts/CLAUDE.md",
             "docs/ROADMAP-PLATFORM.yaml",

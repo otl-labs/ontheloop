@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import sys
+import urllib.parse
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,7 +21,7 @@ from scripts.persona_contracts import findings_read
 from scripts.persona_contracts.findings import FindingRow
 from scripts.persona_contracts.findings_read import Get, ReadError, _paged
 from scripts.personas import resolve_pr
-from scripts.personas.dual_run import count, pairing, records, registration
+from scripts.personas.dual_run import count, pairing, plan_pairing, records, registration
 from scripts.personas.dual_run.judge import Finding, HeadFacts, PrFacts, Review
 from scripts.personas.dual_run.registration import REF, Git, GitError, RegistrationError, make_git, tree_hash
 
@@ -48,7 +49,9 @@ def finding_of(row: FindingRow) -> Finding:
     return Finding(file, line, row.severity, row.finding_id)
 
 
-def reviews_by_head(rows: list[FindingRow], agent_type: str, lane: str) -> dict[str, list[Review]]:
+def reviews_by_head(
+    rows: list[FindingRow], agent_type: str, lane: str, valid: tuple[str, ...] = ("PROCEED", "REVISE")
+) -> dict[str, list[Review]]:
     """Reviews per subject head: one per run_ref, a verdict row plus its finding rows."""
     grouped: dict[tuple[str, str], list[FindingRow]] = defaultdict(list)
     for row in rows:
@@ -69,6 +72,7 @@ def reviews_by_head(rows: list[FindingRow], agent_type: str, lane: str) -> dict[
                 definition_sha256=verdict.definition_sha256,
                 served_model=verdict.served_model,
                 run_outcome=verdict.run_outcome,
+                valid_verdicts=valid,
             )
         )
     return out
@@ -104,6 +108,7 @@ def verdict_run_index(get: Get, repo: str, day_from: str, day_to: str) -> Index:
                     "updated_at": epoch(run.get("updated_at")),
                     "conclusion": run.get("conclusion"),
                     "event": run.get("event"),
+                    "base_sha": run.get("head_sha"),
                 }
             )
     return index
@@ -157,6 +162,7 @@ def pr_facts(
         message = str(info.get("message") or "")
         committer = commit.get("committer") or {}
         created = [r["created_at"] for r in runs if r["created_at"] is not None]
+        first = min((r for r in runs if r["created_at"] is not None), key=lambda r: r["created_at"], default=None)
         heads.append(
             HeadFacts(
                 sha=sha,
@@ -168,6 +174,7 @@ def pr_facts(
                 ci_runs=_runs(get, repo, CI_WORKFLOW, sha),
                 update_branch=message.startswith(UPDATE_BRANCH_MESSAGE) and committer.get("login") == "web-flow",
                 is_tip=sha == tip,
+                base_sha=str(first["base_sha"]) if first and first.get("base_sha") else None,
             )
         )
     return PrFacts(
@@ -203,8 +210,9 @@ def lookback_day(first_run_epoch: float) -> str:
 
 def pair_window(prs: list[PrFacts], ctx: pairing.Context) -> list[count.PrOutcome]:
     out: list[count.PrOutcome] = []
+    plan_unit = ctx.row.unit == "plan_pr"
     for pr in prs:
-        if confined_to_plans(set(pr.changed_paths)):
+        if confined_to_plans(set(pr.changed_paths)) != plan_unit:
             continue
         ended = pairing._ended(pr)
         state = "open" if pr.state == "open" else ("merged" if pr.merged_at else "closed")
@@ -236,7 +244,9 @@ def read_back(
     judge_tree: str | None,
 ) -> dict[str, Any]:
     reads = count.count_window(prs, reg.row, reg.counting_starts, [*main_resets, *reg.row_reset_epochs], until)
-    recs = records.load_records(git, reg.persona, until=until, epoch_time=reg.records_epoch_time)
+    recs = records.load_records(
+        git, reg.persona, until=until, epoch_time=reg.records_epoch_time, disposition=reg.row.disposition
+    )
     found = _disagreements(prs)
     undisposed = [d for d in found if records.record_name(d["head_sha"], d["subject"]) not in recs.names]
     validity = dict(reads.validity)
@@ -244,7 +254,7 @@ def read_back(
         validity["valid"] = False
         validity["records_tampered"] = recs.tampered
         validity["records_invalid"] = recs.invalid
-    return {
+    out = {
         "registration_sha256": reg.sha256,
         "judge_tree_sha": judge_tree,
         "persona": reg.persona,
@@ -263,6 +273,7 @@ def read_back(
                         "actions_run_ref": h.actions_run_ref,
                         "in_session_run_ref": h.in_session_run_ref,
                         "outcome": h.skip_reason or h.outcome,
+                        **({"cite_difference": h.detail["cite_difference"]} if h.detail.get("cite_difference") else {}),
                     }
                     for h in p.heads
                 ],
@@ -280,6 +291,12 @@ def read_back(
         "divergent_high": [d for d in found if d["kind"] == "divergent_high"],
         "undisposed": undisposed,
     }
+    if reg.row.unit == "plan_pr":
+        heads = [h for p in reads.prs for h in p.heads]
+        out["missed_tracked_share"] = reads.ceilings.get("missed_tracked_share")
+        out["carried_heads"] = sum(h.skip_reason == "carried" for h in heads)
+        out["stale_scout_heads"] = sum(h.skip_reason == "stale_scout" for h in heads)
+    return out
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -320,6 +337,28 @@ def read_through_day(docs: list[dict[str, Any]], day_to: str) -> str:
     return max(day_to, min(today, max(ends))) if ends else day_to
 
 
+def _show_at(git: Git, repo: str) -> plan_pairing.ShowAt:
+    """git show of a path at a rev when the clone holds it, else the REST raw contents at the ref."""
+
+    def at(rev: str, path: str) -> str | None:
+        text = registration.show(git, rev, path)
+        if text is not None:
+            return text
+        status, raw = resolve_pr.request(
+            "GET",
+            f"/repos/{repo}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(rev)}",
+            os.environ.get("GH_TOKEN"),
+            accept="application/vnd.github.raw+json",
+        )
+        if status == 404:
+            return None
+        if status != 200:
+            raise ReadError(f"http_{status}")
+        return raw.decode("utf-8", errors="replace")
+
+    return at
+
+
 def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Path = ROOT) -> dict[str, object]:
     findings_read._days(day_from, day_to)
     git = make_git(root)
@@ -345,17 +384,35 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
     from scripts.telemetry_capture import read_route
 
     key = findings_read._registry_keys()[persona]
-    actions_rows, _gaps = findings_read.read_actions(
-        _github_get, repo, findings_read.verdict_app_id(root), min(pr_day, day_from), through
-    )
+    app_id = findings_read.verdict_app_id(root)
+    actions_rows, gaps = findings_read.read_actions(_github_get, repo, app_id, min(pr_day, day_from), through)
     lookback = lookback_day(earliest) if earliest is not None else day_from
-    in_rows = findings_read.read_in_session(
-        read_route.make_routed_reader(profile).named, read_route.content_reader(profile), min(lookback, day_from), through
-    )
-    actions = reviews_by_head(actions_rows, key, "actions")
-    in_session = reviews_by_head(in_rows, key, "in_session")
+    named, content = read_route.make_routed_reader(profile).named, read_route.content_reader(profile)
+    valid = (*reg.row.verdicts.blocking, *reg.row.verdicts.clear)
+    rounds: dict[str, list[Review]] = {}
+    if reg.row.unit == "plan_pr":
+        in_rows, printed = findings_read.read_in_session_subjects(named, content, min(lookback, day_from), through)
+        in_session: dict[str, list[Review]] = {}
+        rounds = plan_pairing.reviews(in_rows, key, "in_session", lambda r: printed.get(str(r.agent_run_id)), valid)
+    else:
+        in_rows = findings_read.read_in_session(named, content, min(lookback, day_from), through)
+        in_session = reviews_by_head(in_rows, key, "in_session", valid)
+    if reg.row.unit == "plan_pr":
+        actions = plan_pairing.reviews(actions_rows, key, "actions", lambda r: r.subject_sha, valid)
+    else:
+        actions = reviews_by_head(actions_rows, key, "actions", valid)
     prs = [pr_facts(_github_get, repo, n, actions, in_session, index, docs[n]) for n in numbers]
-    ctx = pairing.Context(reg.row, pairing.branch_prefixes(git), pairing.advisory_reader(git, "code_reviewer"))
+    if reg.row.unit == "plan_pr":
+        carried = {
+            g["head_sha"]: plan_pairing.carried_origin(_github_get, repo, app_id, g["head_sha"], persona)
+            for g in gaps
+            if g.get("reason") == "carried" and g.get("route") == persona
+        }
+        show_at = _show_at(git, repo)
+        trees = plan_pairing.tree_loader(show_at)
+        for facts in prs:
+            plan_pairing.enrich(facts, reg.row, persona, show_at, trees, rounds, carried)
+    ctx = pairing.Context(reg.row, pairing.branch_prefixes(git), pairing.advisory_reader(git, persona))
     outcomes = pair_window(prs, ctx)
     until = (datetime.fromisoformat(through).replace(tzinfo=UTC) + timedelta(days=1)).timestamp()
     return read_back(
@@ -364,7 +421,7 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
         outcomes,
         window={"day_from": day_from, "day_to": day_to, "read_through": through},
         until=until,
-        main_resets=count.main_resets(git, persona),
+        main_resets=count.main_resets(git, persona, reg.row) if count.row_extras(reg.row) else count.main_resets(git, persona),
         judge_tree=tree_hash(git, REF, count.JUDGE_DIR),
     )
 

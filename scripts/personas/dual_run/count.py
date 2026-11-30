@@ -102,6 +102,31 @@ def _share(num: int, den: int) -> float | None:
     return round(num / den, 4) if den else None
 
 
+NEUTRAL = ("carried", "stale_scout", "multi_plan")
+
+
+def _inputs(prs: list[PrOutcome]) -> list[tuple[PrOutcome, HeadResult]]:
+    """One representative head per (PR, subject key): a paired head when the key has one, else its first head.
+
+    A row whose subject key is the head gives every head its own input; carried and stale_scout heads sit in no input.
+    """
+    groups: dict[tuple[str, str], list[HeadResult]] = {}
+    owners: dict[str, PrOutcome] = {}
+    for p in prs:
+        if p.lane_absent:
+            continue
+        owners[p.change_id] = p
+        for h in p.heads:
+            if h.skip_reason in NEUTRAL:
+                continue
+            groups.setdefault((p.change_id, h.subject_key or h.head_sha), []).append(h)
+    out = []
+    for (change_id, _key), heads in groups.items():
+        chosen = next((h for h in heads if _paired(h)), heads[0])
+        out.append((owners[change_id], chosen))
+    return out
+
+
 def count_window(
     prs: list[PrOutcome], row: Row, counting_starts: float | None, main_resets: list[float], until: float
 ) -> Reads:
@@ -121,7 +146,8 @@ def count_window(
             streak = 0
         elif pr.segment == len(boundaries):
             streak += 1
-    in_window = [h for p in prs if not p.lane_absent for h in p.heads]
+    judged = _inputs(prs)
+    in_window = [h for _p, h in judged]
     paired = [h for h in in_window if _paired(h)]
     unjudged = [
         {"change_id": p.change_id, "head_sha": h.head_sha, "cause": h.skip_reason}
@@ -129,13 +155,15 @@ def count_window(
         for h in p.heads
         if h.detail.get("in_session_revise") and not _paired(h)
     ]
-    revise_pairs = [(p, h) for p in prs for h in p.heads if _paired(h) and h.detail.get("in_session_revise")]
+    revise_pairs = [(p, h) for p, h in judged if _paired(h) and h.detail.get("in_session_revise")]
     seed_n = sum(1 for p, _h in revise_pairs if p.seed)
     ceilings = {
         "unpaired_share": _share(sum(h.skip_reason in UNPAIRED for h in in_window), len(in_window)),
         "no_verdict_share": _share(sum(h.skip_reason in NO_VERDICT for h in in_window), len(in_window)),
         "divergent_high_share": _share(sum(h.outcome == "divergent_high" for h in paired), len(paired)),
     }
+    if row.tracked_severities:
+        ceilings["missed_tracked_share"] = _share(sum(bool(h.detail.get("missed_tracked")) for h in paired), len(paired))
     breached = [k for k, v in ceilings.items() if v is not None and v > row.ceilings.get(k, 1.0)]
     revise_n = len(revise_pairs)
     validity = {
@@ -173,21 +201,22 @@ FINDINGS_READ = "scripts/persona_contracts/findings_read.py"
 INFERENCE = "docs/contracts/inference-provider.yaml"
 WATCHED = [CONFIG, INFERENCE, IMAGE, PROJECTION, IMPLEMENT, JUDGE_DIR, FINDINGS_READ, registration.PATH]
 HEADING = "### Dual-run head review (T4.28 c5 trial)"
+DEFAULT_PROTOCOL = [registration.Section(path=IMPLEMENT, heading=HEADING)]
 _VERSION = re.compile(r"^PROJECTION_VERSION\s*=\s*(\d+)", re.M)
 
 
-def subsection_sha(text: str | None) -> str | None:
-    """sha256 of the trial subsection: its heading line up to the next markdown heading."""
-    if not text or HEADING not in text:
+def subsection_sha(text: str | None, heading: str = HEADING) -> str | None:
+    """sha256 of a subsection: its heading line up to the next markdown heading."""
+    if not text or heading not in text:
         return None
-    body = text.split(HEADING, 1)[1]
+    body = text.split(heading, 1)[1]
     end = re.search(r"^#", body, re.M)
-    section = HEADING + (body[: end.start()] if end else body)
+    section = heading + (body[: end.start()] if end else body)
     return hashlib.sha256(section.encode("utf-8")).hexdigest()
 
 
 def selection_at(git: registration.Git, rev: str, persona: str) -> str:
-    """thinking/effort the code_reviewer primary resolves to at a commit; a raise is the typed value selection_error."""
+    """thinking/effort the persona primary resolves to at a commit; a raise is the typed value selection_error."""
     try:
         chosen = tier_selection.resolve(
             persona,
@@ -200,24 +229,39 @@ def selection_at(git: registration.Git, rev: str, persona: str) -> str:
     return f"{chosen.thinking}/{chosen.effort}"
 
 
-def fingerprint(git: registration.Git, rev: str, persona: str) -> dict[str, Any]:
+def watched_for(row: Row | None) -> list[str]:
+    """The fixed sources plus the row's reference_protocol paths and watched_paths (order kept, no repeats)."""
+    extra = [] if row is None else [*(s.path for s in row.reference_protocol), *row.watched_paths]
+    return list(dict.fromkeys([*WATCHED, *extra]))
+
+
+def fingerprint(git: registration.Git, rev: str, persona: str, row: Row | None = None) -> dict[str, Any]:
     projection = _VERSION.search(show(git, rev, PROJECTION) or "")
-    return {
+    protocol = (row.reference_protocol if row is not None and row.reference_protocol else None) or DEFAULT_PROTOCOL
+    out: dict[str, Any] = {
         "selection": selection_at(git, rev, persona),
         "image_digest": yaml_dict(show(git, rev, IMAGE)).get("digest"),
         "projection_version": projection.group(1) if projection else None,
-        "trial_subsection": subsection_sha(show(git, rev, IMPLEMENT)),
+        "trial_subsection": [subsection_sha(show(git, rev, s.path), s.heading) for s in protocol],
         "judge_tree": tree_hash(git, rev, JUDGE_DIR),
         "findings_read": tree_hash(git, rev, FINDINGS_READ),
     }
+    if row is not None and row.watched_paths:
+        out["watched_paths"] = {p: tree_hash(git, rev, p) for p in row.watched_paths}
+    return out
 
 
-def main_resets(git: registration.Git, persona: str) -> list[float]:
+def row_extras(row: Row | None) -> bool:
+    """True when the row adds reset sources beyond the fixed sources and the default implement.md trial subsection."""
+    return row is not None and bool(row.watched_paths or row.reference_protocol != DEFAULT_PROTOCOL)
+
+
+def main_resets(git: registration.Git, persona: str, row: Row | None = None) -> list[float]:
     """Epochs of main commits after which a watched source's fingerprint differs from the previous commit's."""
     out: list[float] = []
     prev: dict[str, Any] | None = None
-    for sha, epoch in commits(git, WATCHED):
-        now = fingerprint(git, sha, persona)
+    for sha, epoch in commits(git, watched_for(row)):
+        now = fingerprint(git, sha, persona, row)
         if prev is not None and now != prev:
             out.append(float(epoch))
         prev = now

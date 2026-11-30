@@ -35,9 +35,13 @@ def no_in_session_lane(pr: PrFacts, ctx: Context) -> bool:
     return bool(pr.changed_paths) and all(p.startswith(AUDIT_PREFIX) for p in pr.changed_paths)
 
 
-def in_session_side(head: HeadFacts) -> tuple[Review | None, str | None]:
-    """(the head's clean usable in-session review, else a skip reason: no_pair, in_session_failure or unstable)."""
-    clean = [r for r in head.in_session if r.dirty is False]
+def in_session_side(head: HeadFacts, *, require_clean: bool = True) -> tuple[Review | None, str | None]:
+    """(the head's clean usable in-session review, else a skip reason: no_pair, in_session_failure or unstable).
+
+    A plan scout result projects subject_dirty None (the round judges a plan, not a worktree), so unit plan_pr passes
+    require_clean False.
+    """
+    clean = [r for r in head.in_session if r.dirty is False or not require_clean]
     if not clean:
         return None, "no_pair"
     usable = [r for r in clean if r.usable]
@@ -98,11 +102,18 @@ def _subject(finding: Finding) -> str:
 
 def pair_head(pr: PrFacts, head: HeadFacts, ctx: Context) -> HeadResult:
     created = head.actions_created_at if head.actions_created_at is not None else head.committed_at
-    base = HeadResult(head.sha, None, None, "skipped", created_at=created)
+    base = HeadResult(head.sha, None, None, "skipped", created_at=created, subject_key=head.subject_key)
     if head.update_branch:
         base.skip_reason = "update_branch"
         return base
-    ref, ref_reason = in_session_side(head)
+    if head.skip_reason is not None:
+        base.skip_reason = head.skip_reason
+        if head.carried_from:
+            base.detail["carried_from"] = head.carried_from
+        return base
+    plan_unit = ctx.row.unit == "plan_pr"
+    ref, ref_reason = in_session_side(head, require_clean=not plan_unit)
+    blocking = ctx.row.verdicts.blocking
     cand = actions_review(head)
     base.in_session_run_ref = ref.run_ref if ref else None
     base.actions_run_ref = cand.run_ref if cand else None
@@ -113,7 +124,7 @@ def pair_head(pr: PrFacts, head: HeadFacts, ctx: Context) -> HeadResult:
     if ref is not None:
         base.detail.update(in_session_definition_sha256=ref.definition_sha256, in_session_served_model=ref.served_model)
     if cand is None:
-        base.detail["in_session_revise"] = ref is not None and ref.verdict == "REVISE"
+        base.detail["in_session_revise"] = ref is not None and ref.verdict in blocking
         base.skip_reason = "advisory_disabled" if ctx.advisory_at(created) != "enabled" else actions_loss(pr, head)
         return base
     if ref is None:
@@ -128,16 +139,20 @@ def pair_head(pr: PrFacts, head: HeadFacts, ctx: Context) -> HeadResult:
         subjects.append((result.outcome, "verdict"))
     subjects += [("under_graded", _subject(f)) for f in result.under_graded]
     subjects += [("actions_only_high", _subject(f)) for f in result.unmatched_actions]
+    subjects += [("missed_tracked", _subject(f)) for f in result.missed_tracked]
     base.detail["disagreements"] = subjects
     base.detail.update(
         {
             "unmatched_in_session": len(result.unmatched_in_session),
             "unmatched_actions": len(result.unmatched_actions),
             "under_graded": len(result.under_graded),
-            "actions_only_revise": cand.verdict == "REVISE" and ref.verdict == "PROCEED",
-            "in_session_revise": ref.verdict == "REVISE",
+            "actions_only_revise": cand.verdict in blocking and ref.verdict not in blocking,
+            "in_session_revise": ref.verdict in blocking,
         }
     )
+    if plan_unit:
+        base.detail["missed_tracked"] = len(result.missed_tracked)
+        base.detail["cite_difference"] = sorted(set(ref.cites) ^ set(cand.cites))
     return base
 
 
@@ -147,7 +162,21 @@ def pair_pr(pr: PrFacts, ctx: Context) -> list[HeadResult]:
             HeadResult(h.sha, None, None, "skipped", "no_in_session_lane", h.actions_created_at or h.committed_at)
             for h in pr.heads
         ]
-    return [pair_head(pr, h, ctx) for h in sorted(pr.heads, key=lambda h: h.committed_at)]
+    heads = sorted(pr.heads, key=lambda h: h.committed_at)
+    if ctx.row.subject_key != "head":
+        _inherit_in_session(heads)
+    return [pair_head(pr, h, ctx) for h in heads]
+
+
+def _inherit_in_session(heads: list[HeadFacts]) -> None:
+    """Heads of one PR that share a subject key are one judged input: a head without a round reads its sibling's."""
+    rounds: dict[str, list[Review]] = {}
+    for h in heads:
+        if h.subject_key and h.in_session:
+            rounds.setdefault(h.subject_key, h.in_session)
+    for h in heads:
+        if h.subject_key and not h.in_session and h.subject_key in rounds:
+            h.in_session = rounds[h.subject_key]
 
 
 CONFIG = "docs/contracts/project-configuration.yaml"

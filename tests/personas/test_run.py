@@ -38,6 +38,7 @@ ALLOWED = {
     "egress_fail_closed": set(),
     "egress_fail_closed_verdict": set(),
     "key_refusal": set(),
+    "placement_rerun": set(),
     "oidc_assume": set(),
     "inference_smoke": INFERENCE_SMOKE_ALLOWED,
 }
@@ -143,6 +144,7 @@ def test_run_itself_is_stdlib_only_at_import() -> None:
         ("egress-fail-closed-verdict", "egress_fail_closed_verdict"),
         ("inference-smoke", "inference_smoke"),
         ("key-refusal", "key_refusal"),
+        ("placement-rerun", "placement_rerun"),
     ],
 )
 def test_egress_verbs_dispatch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, verb: str, module: str) -> None:

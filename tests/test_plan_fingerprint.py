@@ -365,3 +365,24 @@ def test_malformed_decisions_row_raises(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(pf, "parse_decisions_md", lambda paths: [{"decision_id": 1}])
     with pytest.raises(pf.FingerprintError, match="usable decision_id"):
         pf.load_tree(tmp_path / "r")
+
+
+def test_load_tree_at_equals_load_tree_over_the_same_files() -> None:
+    root = pf._REPO_ROOT
+
+    def show(rel: str) -> str | None:
+        path = root / rel
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    plan = yaml.safe_load((root / "docs/plans/PLAN-decision-scout-dual-run.yaml").read_text(encoding="utf-8"))
+    on_disk, at = pf.load_tree(root), pf.load_tree_at(show)
+    assert at == on_disk
+    assert pf.fingerprint(pf.projection(plan, at)) == pf.fingerprint(pf.projection(plan, on_disk))
+    with pytest.raises(pf.PlanEdgesError):
+        pf.load_tree_at(lambda rel: None if rel == "docs/ROADMAP-PLATFORM-ARCHIVE.yaml" else show(rel))
+
+
+def test_tree_files_equal_the_merge_gate_literal() -> None:
+    from scripts.session import merge_scout_inputs
+
+    assert pf.TREE_FILES == merge_scout_inputs.TREE_FILES

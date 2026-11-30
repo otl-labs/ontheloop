@@ -4,8 +4,8 @@ Pure over two loaded mappings: docs/contracts/inference-provider.yaml and
 docs/contracts/project-configuration.yaml. No AWS, no environment reads, no network, no model call.
 Refusals follow Decision 173 clause 2(a), 2(b), 2(d) and clause 4, and Decision 206 clause 3.
 
-An end_user resolution reads this repository's own tier rows only until ontheloop/platform.yaml
-exists (T4.24 c16, SA-13 in docs/contracts/ports.yaml).
+An end_user resolution reads this repository's own tier rows only until the project settings file
+(project-configuration.yaml files.project_file) exists (T4.24 c16, SA-13 in docs/contracts/ports.yaml).
 
 CLI: python -m scripts.llm.tier_selection --check [--root PATH]
 """
@@ -236,7 +236,8 @@ def resolve(
             persona,
             role,
             "end_user_primary_only",
-            "until ontheloop/platform.yaml exists an end_user resolution reads this repository's own rows, "
+            "until the project settings file (project-configuration.yaml files.project_file) exists "
+            "an end_user resolution reads this repository's own rows, "
             "so only the primary role resolves (T4.24 c16, SA-13)",
         )
 
