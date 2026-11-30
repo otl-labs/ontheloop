@@ -100,8 +100,15 @@ def _registry_personas(failed: list[str], target_dir: Path) -> list[str]:
     return names
 
 
-def _platform_file_findings(failed: list[str], target_dir: Path) -> None:
-    path = target_dir.parent.parent / "ontheloop" / "platform.yaml"
+def _project_file_findings(failed: list[str], target_dir: Path, project_configuration: dict) -> None:
+    files = project_configuration.get("files")
+    rel = files.get("project_file") if isinstance(files, dict) else None
+    if not isinstance(rel, str) or not rel:
+        failed.append(
+            "Inference-provider registry: capability_class leg: project-configuration.yaml has no files.project_file"
+        )
+        return
+    path = target_dir.parent.parent / rel
     if not path.is_file():
         return
     try:
@@ -134,13 +141,13 @@ def _check_capability_class(failed: list[str], target_dir: Path, data: dict) -> 
             if not _string_list(block.get(key)):
                 failed.append(f"{prefix} capability_class.{key} is absent, not a list of unique strings")
     personas = _registry_personas(failed, target_dir)
-    _platform_file_findings(failed, target_dir)
     config_path = target_dir / "project-configuration.yaml"
     try:
         project_configuration = tier_selection._load_one(config_path)
     except tier_selection.TierSelectionError as exc:
         failed.append(f"{prefix} {config_path.name} unusable: {exc}")
         return
+    _project_file_findings(failed, target_dir, project_configuration)
     for finding in tier_selection.capability_class_findings(data, project_configuration, personas):
         failed.append(f"{prefix} {finding}")
 

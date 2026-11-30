@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import importlib
 from fnmatch import fnmatch
+from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts import _manifest
@@ -234,9 +236,17 @@ class TestTelemetryFieldRealizationRegistered:
 
 
 class TestProjectConfigurationRuleLInputs:
-    """Rule (l) reads executor-personas.yaml and ontheloop/platform.yaml: a diff touching only either reruns the check."""
+    """Rules (l) and (n) read executor-personas.yaml and the files paths: a diff touching only one reruns the check."""
 
-    @pytest.mark.parametrize("path", ["docs/contracts/executor-personas.yaml", "ontheloop/platform.yaml"])
+    @pytest.mark.parametrize("path", ["docs/contracts/executor-personas.yaml", "ontheloop/settings.yaml"])
     def test_rule_l_input_matches_a_pre_glob(self, path: str) -> None:
         globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
         assert any(fnmatch(path, glob) for glob in globs)
+
+    def test_contract_files_paths_match_a_pre_glob(self) -> None:
+        files = yaml.safe_load(
+            (Path(__file__).resolve().parents[3] / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8")
+        )["files"]
+        globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
+        for path in [files["project_file"], *files["retired"]]:
+            assert any(fnmatch(path, glob) for glob in globs), path

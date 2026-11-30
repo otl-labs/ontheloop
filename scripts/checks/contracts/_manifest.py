@@ -331,7 +331,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "docs/contracts/project-configuration.yaml",
             "docs/contracts/executor-personas.yaml",
-            "ontheloop/platform.yaml",
+            "ontheloop/*.yaml",
             "docs/contracts/ports.yaml",
             "scripts/CLAUDE.md",
             "docs/ROADMAP-PLATFORM.yaml",
