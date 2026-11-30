@@ -47,7 +47,7 @@ def test_wrapper_words_skip_to_the_command_word() -> None:
     assert words("env X=1 scripts/ci/neon_api_key.sh", EP)[0][0] == "scripts/ci/neon_api_key.sh"
     assert words("sudo tee /x")[0][0] == "tee"
     assert words("nice python3 -c x")[0][0] == "python3"
-    assert words("env echo hi") == []
+    assert words("env echo hi") == [["env", "echo", "hi"]]
     assert sh.walk("env A=1 terraform apply").commands[0].env == {"A": "1"}
     assert sh.walk("env --chdir=d terraform apply").commands[0].cwd == "d"
     assert sh.walk("env -Cd terraform apply").commands[0].cwd == "d"
@@ -117,3 +117,112 @@ def test_interpreter_kind_and_entry_matching() -> None:
     walk = sh.Walk()
     assert walk.commands == [] and walk.inline == [] and not walk.heredoc
     assert sh.Simple([], {}, None).command == ""
+
+
+def test_any_later_command_word_starts_a_command() -> None:
+    assert ["terraform", "apply"] in words("setsid terraform apply")
+    assert ["setsid", "terraform", "apply"] in words("setsid terraform apply")
+    assert ["terraform", "apply"] in words("taskset -c 0 terraform apply")
+    assert ["aws", "s3"] in words("flock l aws s3")
+    assert ["terraform", "apply"] in words("nohup nice setsid terraform apply")
+    assert ["rm", "x"] in words("setsid rm x")
+    assert ["setsid", "bash", "scripts/ci/neon_api_key.sh"] in words("setsid bash scripts/ci/neon_api_key.sh", EP)
+    assert len(words("cat scripts/ci/neon_api_key.sh", EP)) == 1
+    assert len(words("setsid bash scripts/ci/neon_api_key.sh", EP)) == 1
+    assert words("aws-vault exec p -- terraform apply")[0] == ["aws-vault", "exec", "p", "--", "terraform", "apply"]
+    found = [c for c in sh.walk("aws-vault exec p -- terraform apply").commands if c.command == "terraform"]
+    assert found and found[0].found_after == "aws-vault"
+    found = [c for c in sh.walk("aws-vault exec p terraform apply").commands if c.command == "terraform"]
+    assert found[0].found_after == "aws-vault"
+    assert sh.walk("setsid terraform apply").commands[0].found_after == ""
+    assert sh.walk("setsid terraform apply").commands[1].found_after == "setsid"
+
+
+def test_reserved_words_are_skipped() -> None:
+    for head in ("then", "{", "!", "if", "coproc", "do", "while", "else"):
+        assert ["terraform", "apply"] in words(f"{head} terraform apply"), head
+    assert words("then") == []
+
+
+def test_command_string_flag_is_walked() -> None:
+    def found(text: str) -> dict[str, str]:
+        return {c.command: c.found_after for c in sh.walk(text).commands if c.found_after}
+
+    for text in (
+        "su -c 'terraform apply'",
+        "script -qc 'terraform apply'",
+        "su --command 'terraform apply'",
+        "su --command='terraform apply'",
+        "su --session-command='terraform apply'",
+        "su --comm='terraform apply'",
+        "script --comm 'terraform apply'",
+        "env -S 'terraform apply'",
+        "env -S'terraform apply'",
+        "env -vS 'terraform apply'",
+        "env --split-string='terraform apply'",
+        "env --split-string 'terraform apply'",
+        "env --split='terraform apply'",
+        "env -u NAME -S 'terraform apply'",
+        "env --unset X -S 'terraform apply'",
+        "env -C d -S 'terraform apply'",
+        "env --chdir d -S 'terraform apply'",
+        "env A=1 -S 'terraform apply'",
+    ):
+        assert ["terraform", "apply"] in words(text), text
+    assert found("su -c 'terraform apply'") == {"terraform": "su -c"}
+    assert found("nohup su -c 'terraform apply'")["terraform"] == "nohup su -c"
+    assert found("env su -c 'terraform apply'")["terraform"] == "env su -c"
+    assert found("env -i su -c 'terraform apply'")["terraform"] == "env -i su -c"
+    assert found("env A=1 flock l -c 'terraform apply'")["terraform"] == "env A=1 flock l -c"
+    assert found("setsid flock l -c 'terraform apply'")["terraform"] == "setsid flock l -c"
+    assert found("env -u NAME -S 'terraform apply'")["terraform"] == "env -u NAME -S"
+    assert found("su -qc 'terraform apply'")["terraform"] == "su -qc"
+    for text in (
+        "grep -S 'terraform apply' f",
+        "grep --split-string 'terraform apply' f",
+        "su --com 'terraform apply'",
+        "su -c",
+        "su --command",
+        "ls -x -",
+    ):
+        assert ["terraform", "apply"] not in words(text), text
+    code = '"print(\\"it\'s\\")"'
+    for prefix in ("python3 -c", "setsid python3 -c", "taskset 1 bin/venv-python -c"):
+        walked = sh.walk(f"{prefix} {code}")
+        assert walked.inline == ['print("it\'s")'], prefix
+    sh.walk(f"python3 -W ignore -c {code}")
+    assert ["terraform", "apply"] not in words("python3 -W ignore -c 'terraform apply'")
+    with pytest.raises(ValueError):
+        sh.walk("su -c 'terraform apply \"x'")
+
+
+def test_shell_c_string_is_walked_once() -> None:
+    assert words("bash -c 'terraform apply'").count(["terraform", "apply"]) == 1
+    assert words("bash -euo pipefail -c 'terraform apply'").count(["terraform", "apply"]) == 1
+    assert words("setsid bash -c 'terraform apply'").count(["terraform", "apply"]) == 1
+    assert words("setsid su -c 'terraform apply'").count(["terraform", "apply"]) == 1
+    assert words("nohup setsid su -c 'terraform apply'").count(["terraform", "apply"]) == 1
+
+
+def test_here_string_to_a_shell_is_walked() -> None:
+    assert ["terraform", "apply"] in words("bash <<< 'terraform apply'")
+    assert ["terraform", "apply"] in words("bash<<<'terraform apply'")
+    assert ["terraform", "apply"] in words("sh <<< 'terraform apply'")
+    assert ["terraform", "apply"] not in words("cat <<< 'terraform apply'")
+    with pytest.raises(ValueError):
+        sh.walk("bash <<< 'unterminated")
+
+
+def test_neutralise_returns_here_string_programs() -> None:
+    copy, code, programs, saw = sh._neutralise("bash <<< 'terraform apply'")
+    assert programs == ["terraform apply"] and code == [] and saw
+    assert sh._neutralise("python3 <<< 'x'")[2] == []
+    assert sh._neutralise("python3 <<< 'x'")[1] == ["x"]
+    assert not [n for n, v in vars(sh).items() if isinstance(v, list) and "program" in n]
+    assert sh.walk("bash <<< 'a b'").commands == sh.walk("bash <<< 'a b'").commands
+    assert len(sh.walk("bash <<< 'ls'; bash <<< 'ls'").commands) == 4
+
+
+def test_inline_code_is_not_duplicated() -> None:
+    assert sh.walk("python3 -c 'x'; python3 -c 'x'").inline == ["x"]
+    assert sh.walk("setsid python3 -c 'a'").inline == ["a"]

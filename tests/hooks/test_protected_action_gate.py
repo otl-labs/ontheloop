@@ -428,3 +428,15 @@ def test_source_never_emits_a_permission_decision() -> None:
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print":
                 assert any(k.arg == "file" for k in node.keywords), (path, node.lineno)
+
+
+def test_setsid_wrapper_does_not_hide_terraform(repo: Path) -> None:
+    t = transcript_of(repo)
+    tf = run(repo, f"setsid {APPLY}", transcript=t)
+    assert tf.returncode == 2
+    assert "tf-state-change" in tf.stderr and "target github" in tf.stderr
+    assert "found after: setsid" in tf.stderr and "Self-serve fix: if these words are only text" in tf.stderr
+    secret = run(repo, f"setsid {SECRET}", transcript=t)
+    assert secret.returncode == 2 and "secret-read" in secret.stderr
+    plain = run(repo, APPLY, transcript=t)
+    assert plain.returncode == 2 and "Self-serve fix: if these words are only text" not in plain.stderr

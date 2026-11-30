@@ -243,3 +243,17 @@ def test_secret_read_target_case_is_exact() -> None:
     admin = [user(wake("approve admin-credential agent_platform_admin"), "p")]
     assert not ap.evaluate([hit("admin-credential", "Agent_Platform_Admin")], admin, **kwargs())
     assert not ap.evaluate([shot()], [user(wake("Approve TF-State-Change GITHUB ABCDEF0"), "p")], **kwargs())
+
+
+def test_found_after_hits_name_the_self_serve_fix() -> None:
+    fix = (
+        "Self-serve fix: if these words are only text, not a command to run, quote them together as one word "
+        "(a file name right after them as ./name; a -c operand through the program's long option) and re-run."
+    )
+    behind = [ap.Denial(hit("tf-state-change", "github", found_after="setsid"), "approve tf-state-change github abc")]
+    text = ap.deny_message(behind)
+    assert "  found after: setsid" in text and fix in text
+    plain = [ap.Denial(hit("tf-state-change", "github"), "approve tf-state-change github abc")]
+    assert "found after" not in ap.deny_message(plain) and fix not in ap.deny_message(plain)
+    mixed = ap.deny_message(behind + plain)
+    assert "  found after: setsid" in mixed and fix not in mixed

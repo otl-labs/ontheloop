@@ -436,3 +436,51 @@ def test_option_value_reads_both_flag_forms() -> None:
     assert match._option_value(["aws", "--profile", "p"], ("--profile",)) == "p"
     assert match._option_value(["aws", "--profile=p"], ("--profile",)) == "p"
     assert match._option_value(["aws", "--profile"], ("--profile",)) is None
+
+
+ENTRY = "scripts/ci/neon_api_key.sh"
+
+
+def test_entry_point_found_after_shell_option_argument() -> None:
+    secret = ("secret-read", "/secret/neon-api-key")
+    for command in (
+        f"bash -o pipefail {ENTRY} check",
+        f"bash -euo pipefail {ENTRY} check",
+        f"bash -O extglob {ENTRY}",
+        f"bash -eO extglob {ENTRY}",
+        f"bash +o history {ENTRY}",
+        f"bash --rcfile x {ENTRY}",
+        f"bash --init-file x {ENTRY}",
+        f"bash -e {ENTRY}",
+        f"source {ENTRY}",
+    ):
+        assert secret in hits(command), command
+    assert secret not in hits("bash -o pipefail")
+    assert secret not in hits("bash -eu")
+
+
+def test_found_after_marks_hits_behind_another_word() -> None:
+    def found(command: str) -> set[str]:
+        return {h.found_after for h in match.classify(command, CONTRACT, "agent_platform", "/work/repo")}
+
+    apply = "terraform -chdir=terraform/github apply"
+    assert found(f"echo {apply}") == {"echo"}
+    assert found(f"setsid {apply}") == {"setsid"}
+    assert found(f"su -c '{apply}'") == {"su -c"}
+    assert found(f"nohup su -c '{apply}'") == {"nohup su -c"}
+    assert found(apply) == {""}
+    assert found(f"bash -c '{apply}'") == {""}
+    assert found(f"setsid {apply}; {apply}") == {""}
+    assert hits("su -c 'ls'") == set()
+    assert match.classify(f"su -c 'ls; {apply}'", CONTRACT, "agent_platform", "/w")[0].found_after == "su -c"
+
+
+def test_implausible_candidate_is_not_classified() -> None:
+    assert hits("grep -n terraform main.tf") == set()
+    assert hits("grep aws ./s3") == set()
+    assert hits("grep aws -r ./s3", ADMIN) == set()
+    assert ("tf-state-change", "github") in hits("terraform -chdir=terraform/github apply")
+    assert hits("taskset 1 aws --profile agent_platform ssm get-parameter --name /secret/x --with-decryption") == {
+        ("secret-read", "/secret/x")
+    }
+    assert ("secret-read", "/secret/x") in hits("aws ssm get-parameter --name /secret/x --with-decryption")

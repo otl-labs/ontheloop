@@ -255,9 +255,16 @@ def deny_message(denials: Sequence[Denial], on_deny_hint: str = "agent_platform"
         parts.append(f"- class {h.cls}, target {h.target}; binding control: {' '.join(h.binding_control.split())}")
         parts.append(f"  approve line: {d.line}" if d.line else "  approve line: none until the command is rewritten")
         parts.extend(f"  note: {n}" for n in d.notes)
+        if h.found_after:
+            parts.append(f"  found after: {h.found_after}")
     parts.append("The operator writes the approve line in this thread, beside the exact command; run it only after that.")
     if all(d.hit.ambient_only for d in denials):
         parts.append(f"Self-serve fix: re-run with AWS_PROFILE={on_deny_hint}.")
+    if all(d.hit.found_after for d in denials):
+        parts.append(
+            "Self-serve fix: if these words are only text, not a command to run, quote them together as one word "
+            "(a file name right after them as ./name; a -c operand through the program's long option) and re-run."
+        )
     if all(d.hit.default_only for d in denials):
         parts.append(f"Self-serve fix: re-run with -var aws_profile={on_deny_hint}.")
     parts.append(
