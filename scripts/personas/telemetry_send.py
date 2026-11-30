@@ -52,6 +52,8 @@ BODY_CAP = 5 * 1024 * 1024
 BUDGET_S = 600.0
 STOP_TAKING_S = 120.0
 BASELINE_AGE = timedelta(hours=24)
+RETENTION = timedelta(days=1)
+MARGIN = timedelta(hours=1)
 PRUNE_AGE = timedelta(hours=96)
 TABLES = (
     ("telemetry_observations", frozenset(OBSERVATION_COLUMNS)),
@@ -62,8 +64,8 @@ DOC_KEYS = frozenset({"batches", "diagnostics", "parser_version", "producer", "p
 ROUTE = re.compile(r"telemetry-([A-Za-z0-9_-]+)\.json")
 STATUS = re.compile(r"telemetry-[A-Za-z0-9_-]+\.status")
 COUNTERS = (
-    "handled foreign unreadable baselined no_upload expired_unseen deferred sent rows empty no_rows invalid producer_failed "
-    "unsent"
+    "handled foreign unreadable baselined no_upload no_artifact expired_unseen deferred sent rows empty no_rows invalid "
+    "producer_failed unsent"
 ).split()
 
 
@@ -249,13 +251,17 @@ class Sweep:
             if isinstance(a, dict) and a.get("name") in ARTIFACTS and a.get("expired") is not True
         ]
         if not kept:
-            return self.lost(rid, old)
+            listed_expired = any(
+                isinstance(a, dict) and a.get("name") in ARTIFACTS and a.get("expired") is True
+                for a in listing.get("artifacts", [])
+            )
+            return self.lost(rid, attempt, run, old, listed_expired)
         done = True
         for artifact in kept:
             done &= self.artifact(rid, attempt, artifact)
         return done
 
-    def lost(self, rid: str, old: bool) -> bool:
+    def lost(self, rid: str, attempt: int, run: dict[str, Any], old: bool, listed_expired: bool) -> bool:
         jobs = self.get(f"/repos/{self.repo}/actions/runs/{rid}/jobs?per_page=100").get("jobs", [])
         wanted = dict(ARTIFACTS.values())
         uploaded = any(
@@ -272,7 +278,11 @@ class Sweep:
         elif old:
             self.counts["baselined"] += 1
         else:
-            self.counts["expired_unseen"] += 1
+            created = _parse(run.get("created_at"))
+            young = created is not None and self.now - created < RETENTION - MARGIN
+            token = "no_artifact" if young and not listed_expired else "expired_unseen"
+            self.counts[token] += 1
+            self.lines.append(f"{token} run={rid} attempt={attempt}")
         return True
 
     def artifact(self, rid: str, attempt: int, artifact: dict[str, Any]) -> bool:
