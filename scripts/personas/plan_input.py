@@ -1,20 +1,22 @@
 """The plan_critic input provider (docs/contracts/personas/plan_critic.yaml; PLAN-plan-critic-add).
 
 Pure: no network and no token. Head files are read only as bytes through snapshot.read_bytes and parsed as YAML data,
-never imported or run; every rule document is read at base_root, the trusted main checkout. Lives in the shell package
-outside the persona image's build.copy, so persona code stays GitHub-agnostic (Decision 205 cl.2).
+never imported or run; every rule document and every scope file is read at base_root, the trusted main checkout, so a
+plan branch behind main is judged against current files. Lives in the shell package outside the persona image's
+build.copy, so persona code stays GitHub-agnostic (Decision 205 cl.2).
 """
 
 from __future__ import annotations
 
 import json
 import re
+import stat
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
-from scripts.personas import materialise, route, snapshot
+from scripts.personas import egress_trees, materialise, route, snapshot
 from scripts.personas.materialise import Unusable
 from scripts.personas.rescout import SLUG_RE
 from scripts.roadmap import approved_words, plan_obligations, review_page, scope_projection
@@ -86,25 +88,33 @@ def _clean_path(token: str) -> str | None:
     return str(path)
 
 
-def _scope_files(root: Path, plan: dict[str, Any]) -> str:
+def _in_tree_main(rel: str) -> bool:
+    skipped = egress_trees._skipped  # noqa: SLF001 - the one skip rule tree main applies; no public name
+    return not any(skipped(part, stat.S_IFREG) for part in PurePosixPath(rel).parts)
+
+
+def _scope_files(base: Path, plan: dict[str, Any]) -> str:
     parts: list[str] = []
     for token in _scope_paths(plan):
         rel = _clean_path(token)
         if rel is None:
             continue
         header = f"=== {rel} ==="
+        if not _in_tree_main(rel):
+            parts.append(f"{header}\n(not in tree main)")
+            continue
         try:
-            data = snapshot.read_bytes(root, rel)
+            data = snapshot.read_bytes(base, rel)
         except snapshot.SnapshotRefused:
-            parts.append(f"{header}\n(not a regular file at head)")
+            parts.append(f"{header}\n(not a regular file at main)")
             continue
         if data is None:
-            parts.append(f"{header}\n(absent at head)")
+            parts.append(f"{header}\n(absent at main)")
             continue
         try:
             parts.append(f"{header}\n{data.decode('utf-8')}")
         except UnicodeDecodeError:
-            parts.append(f"{header}\n(not UTF-8 at head)")
+            parts.append(f"{header}\n(not UTF-8 at main)")
     return "\n".join(parts)
 
 
@@ -203,7 +213,7 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
     return {
         "approved_text": sidecar or "",
         "approved_text_record": _record(sidecar),
-        "scope_files": _scope_files(root, plan),
+        "scope_files": _scope_files(base, plan),
         "project_context": _base_read(base, PROJECT_CONTEXT),
         "north_star": _base_read(base, NORTH_STAR),
         "decisions": _base_read(base, DECISIONS),

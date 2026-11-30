@@ -1,4 +1,4 @@
-"""The plan_critic provider: contract-valid input, head content as data, rule documents from base_root."""
+"""The plan_critic provider: contract-valid input, head content as data, rule documents and scope files from base_root."""
 
 from __future__ import annotations
 
@@ -64,13 +64,27 @@ def _build(snap: Path, base: Path = ROOT, plan_paths: list[str] | None = None) -
     return materialise.build_input(snap, PERSONA, RESOLUTION, paths, base_root=base)
 
 
+def _base(tmp_path: Path, files: dict[str, str | bytes] | None = None) -> Path:
+    base = tmp_path / "base"
+    for rel in (*RULE_DOCS, plan_input.ROADMAP, "docs/ROADMAP-PLATFORM-ARCHIVE.yaml"):
+        (base / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, base / rel)
+    for rel, content in (files or {}).items():
+        (base / rel).parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            (base / rel).write_bytes(content)
+        else:
+            (base / rel).write_text(content, encoding="utf-8")
+    return base
+
+
 def _sidecar() -> str:
     blocks = [{"id": "b", "file": "docs/DECISIONS.md", "before": "", "after": DRAFT}]
     return yaml.safe_dump({"schema_version": 1, "slug": "sample", "blocks": blocks})
 
 
 def test_plan_critic_input_has_every_contract_field(tmp_path: Path) -> None:
-    body = _build(_snap(tmp_path, extra={SIDECAR_REL: _sidecar()}))
+    body = _build(_snap(tmp_path, extra={SIDECAR_REL: _sidecar()}), _base(tmp_path, {"scripts/sample_module.py": SCOPE_FILE}))
     contract = yaml.safe_load((ROOT / execute.CONTRACTS / f"{PERSONA}.yaml").read_text(encoding="utf-8"))
     jsonschema.validate(body, contract["input_schema"])
     assert set(body) == set(contract["input_schema"]["required"])
@@ -123,12 +137,28 @@ def test_plan_obligations_reads_the_head_sidecar(tmp_path: Path) -> None:
 
 
 def test_scope_files_mark_absent_paths(tmp_path: Path) -> None:
-    text = _build(_snap(tmp_path))["scope_files"]
+    base = _base(tmp_path / "a", {"scripts/sample_module.py": SCOPE_FILE})
+    text = _build(_snap(tmp_path / "a"), base)["scope_files"]
     assert "=== scripts/sample_module.py ===\nVALUE = 1" in text
-    assert "=== scripts/personas/gone_module.py ===\n(absent at head)" in text
-    binary = _snap(tmp_path / "bin")
-    (binary / "scripts" / "sample_module.py").write_bytes(b"\xff\xfe")
-    assert "(not UTF-8 at head)" in _build(binary)["scope_files"]
+    assert "=== scripts/personas/gone_module.py ===\n(absent at main)" in text
+    binary = _base(tmp_path / "bin", {"scripts/sample_module.py": b"\xff\xfe"})
+    assert "(not UTF-8 at main)" in _build(_snap(tmp_path / "bin"), binary)["scope_files"]
+
+
+def test_scope_files_are_read_at_main_not_head(tmp_path: Path) -> None:
+    snap = _snap(tmp_path, extra={"scripts/sample_module.py": "VALUE = 'stale head copy'\n"})
+    base = _base(tmp_path, {"scripts/sample_module.py": "VALUE = 'main copy'\n"})
+    text = _build(snap, base)["scope_files"]
+    assert "main copy" in text and "stale head copy" not in text
+
+
+def test_scope_files_show_no_more_of_main_than_tree_main(tmp_path: Path) -> None:
+    payload = "SECRET-CONTENT"
+    paths = [".git/config", "pkg/__pycache__/mod.py", "pkg/mod.pyc"]
+    plan = {**PLAN, "scope": [{"file": rel, "action": "Modify"} for rel in paths]}
+    base = _base(tmp_path, dict.fromkeys(paths, payload))
+    text = _build(_snap(tmp_path, plan), base)["scope_files"]
+    assert payload not in text and text.count("(not in tree main)") == len(paths)
 
 
 def test_missing_plan_is_input_incomplete(tmp_path: Path) -> None:
