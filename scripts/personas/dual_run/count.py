@@ -169,8 +169,9 @@ PROJECTION = "scripts/persona_contracts/findings.py"
 IMAGE = "config/persona_image.yaml"
 IMPLEMENT = ".claude/commands/implement.md"
 JUDGE_DIR = "scripts/personas/dual_run"
+FINDINGS_READ = "scripts/persona_contracts/findings_read.py"
 INFERENCE = "docs/contracts/inference-provider.yaml"
-WATCHED = [CONFIG, INFERENCE, IMAGE, PROJECTION, IMPLEMENT, JUDGE_DIR, registration.PATH]
+WATCHED = [CONFIG, INFERENCE, IMAGE, PROJECTION, IMPLEMENT, JUDGE_DIR, FINDINGS_READ, registration.PATH]
 HEADING = "### Dual-run head review (T4.28 c5 trial)"
 _VERSION = re.compile(r"^PROJECTION_VERSION\s*=\s*(\d+)", re.M)
 
@@ -207,6 +208,7 @@ def fingerprint(git: registration.Git, rev: str, persona: str) -> dict[str, Any]
         "projection_version": projection.group(1) if projection else None,
         "trial_subsection": subsection_sha(show(git, rev, IMPLEMENT)),
         "judge_tree": tree_hash(git, rev, JUDGE_DIR),
+        "findings_read": tree_hash(git, rev, FINDINGS_READ),
     }
 
 

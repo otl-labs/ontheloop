@@ -30,6 +30,7 @@ WORKFLOW = "persona-verdict.yml"
 TITLE = re.compile(r"^persona-verdict pull_request ([0-9a-f]{40})$")
 PER_PAGE = 100
 MAX_PAGES = 50
+RESULT_CAP = 1000
 MAX_FETCH = 4
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 CHECK_PREFIX = "persona-verdict/"
@@ -229,11 +230,36 @@ def _head_result(
     return rows, gaps
 
 
+def day_runs(get: Get, repo: str, day: str) -> list[dict[str, Any]]:
+    """Every persona-verdict.yml run created on one UTC day; a listing that cannot be read whole is listing_not_complete."""
+    path = f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?created={day}"
+    rows: list[dict[str, Any]] = []
+    for page in range(1, MAX_PAGES + 1):
+        status, raw = get(f"{path}&per_page={PER_PAGE}&page={page}")
+        if status != 200:
+            raise ReadError("rate_limited" if status in (403, 429) else f"http_{status}")
+        try:
+            doc = json.loads(raw)
+            chunk, total = doc.get("workflow_runs"), doc.get("total_count")
+        except (ValueError, AttributeError):
+            raise ReadError("bad_shape") from None
+        if not isinstance(chunk, list):
+            raise ReadError("bad_shape")
+        rows += [r for r in chunk if isinstance(r, dict)]
+        if len(rows) >= RESULT_CAP or (isinstance(total, int) and total > RESULT_CAP):
+            raise ReadError("listing_not_complete")
+        if len(chunk) < PER_PAGE:
+            if isinstance(total, int) and total > len(rows):
+                raise ReadError("listing_not_complete")
+            return rows
+    raise ReadError("listing_not_complete")
+
+
 def read_actions(
     get: Get, repo: str, app_id: int, day_from: str, day_to: str
 ) -> tuple[list[FindingRow], list[dict[str, str]]]:
     registry = _registry_keys()
-    runs = _paged(get, f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?created={day_from}..{day_to}", "workflow_runs")
+    runs = [run for day in _days(day_from, day_to) for run in day_runs(get, repo, day)]
     heads: dict[str, str] = {}
     for run in runs:
         match = TITLE.match(str(run.get("display_title")))

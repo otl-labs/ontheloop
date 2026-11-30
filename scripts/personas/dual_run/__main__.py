@@ -18,7 +18,7 @@ from typing import Any
 from scripts.ci.push_scope import confined_to_plans
 from scripts.persona_contracts import findings_read
 from scripts.persona_contracts.findings import FindingRow
-from scripts.persona_contracts.findings_read import WORKFLOW, Get, ReadError, _paged
+from scripts.persona_contracts.findings_read import Get, ReadError, _paged
 from scripts.personas import resolve_pr
 from scripts.personas.dual_run import count, pairing, records, registration
 from scripts.personas.dual_run.judge import Finding, HeadFacts, PrFacts, Review
@@ -90,34 +90,11 @@ def _runs(get: Get, repo: str, workflow: str, sha: str) -> list[dict[str, Any]]:
 Index = dict[str, list[dict[str, Any]]]
 
 
-def _day_runs(get: Get, repo: str, day: str) -> list[dict[str, Any]]:
-    """Every persona-verdict.yml run created on one UTC day; a listing that cannot be read whole is listing_not_complete."""
-    path = f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?created={day}"
-    rows: list[dict[str, Any]] = []
-    for page in range(1, findings_read.MAX_PAGES + 1):
-        status, raw = get(f"{path}&per_page={findings_read.PER_PAGE}&page={page}")
-        if status != 200:
-            raise ReadError("rate_limited" if status in (403, 429) else f"http_{status}")
-        try:
-            doc = json.loads(raw)
-            chunk, total = doc.get("workflow_runs"), doc.get("total_count")
-        except (ValueError, AttributeError):
-            raise ReadError("bad_shape") from None
-        if not isinstance(chunk, list):
-            raise ReadError("bad_shape")
-        rows += [r for r in chunk if isinstance(r, dict)]
-        if len(chunk) < findings_read.PER_PAGE:
-            if isinstance(total, int) and total > len(rows):
-                raise ReadError("listing_not_complete")
-            return rows
-    raise ReadError("listing_not_complete")
-
-
 def verdict_run_index(get: Get, repo: str, day_from: str, day_to: str) -> Index:
     """Main's persona-verdict runs over the range, keyed by the PR head sha in the run title (never the run's head_sha)."""
     index: Index = defaultdict(list)
     for day in findings_read._days(day_from, day_to):
-        for run in _day_runs(get, repo, day):
+        for run in findings_read.day_runs(get, repo, day):
             match = findings_read.TITLE.match(str(run.get("display_title")))
             if not match or run.get("event") != "workflow_run" or run.get("head_branch") != "main":
                 continue
@@ -329,6 +306,20 @@ def earliest_run(get: Get, repo: str, number: int, index: Index) -> float | None
     return min(created) if created else None
 
 
+def read_day() -> str:
+    return datetime.now(UTC).date().isoformat()
+
+
+def read_through_day(docs: list[dict[str, Any]], day_to: str) -> str:
+    """The latest window PR end day (merged_at or closed_at, the earlier; the read day while open), never before day_to."""
+    today = read_day()
+    ends = []
+    for doc in docs:
+        stamps = [t for t in (epoch(doc.get("merged_at")), epoch(doc.get("closed_at"))) if t is not None]
+        ends.append(day_of(min(stamps)) if doc.get("state") != "open" and stamps else today)
+    return max(day_to, min(today, max(ends))) if ends else day_to
+
+
 def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Path = ROOT) -> dict[str, object]:
     findings_read._days(day_from, day_to)
     git = make_git(root)
@@ -345,28 +336,33 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
         t for t in (earliest_run(_github_get, repo, n, index) for n in numbers) if t is not None
     ]
     earliest = min(firsts, default=None)
+    through = read_through_day(list(docs.values()), day_to)
+    if through > day_to:
+        after = (datetime.fromisoformat(day_to) + timedelta(days=1)).date().isoformat()
+        for sha, runs in verdict_run_index(_github_get, repo, after, through).items():
+            index.setdefault(sha, []).extend(runs)
     pr_day = day_of(earliest) if earliest is not None else day_from
     from scripts.telemetry_capture import read_route
 
     key = findings_read._registry_keys()[persona]
     actions_rows, _gaps = findings_read.read_actions(
-        _github_get, repo, findings_read.verdict_app_id(root), min(pr_day, day_from), day_to
+        _github_get, repo, findings_read.verdict_app_id(root), min(pr_day, day_from), through
     )
     lookback = lookback_day(earliest) if earliest is not None else day_from
     in_rows = findings_read.read_in_session(
-        read_route.make_routed_reader(profile).named, read_route.content_reader(profile), min(lookback, day_from), day_to
+        read_route.make_routed_reader(profile).named, read_route.content_reader(profile), min(lookback, day_from), through
     )
     actions = reviews_by_head(actions_rows, key, "actions")
     in_session = reviews_by_head(in_rows, key, "in_session")
     prs = [pr_facts(_github_get, repo, n, actions, in_session, index, docs[n]) for n in numbers]
     ctx = pairing.Context(reg.row, pairing.branch_prefixes(git), pairing.advisory_reader(git, "code_reviewer"))
     outcomes = pair_window(prs, ctx)
-    until = (datetime.fromisoformat(day_to).replace(tzinfo=UTC) + timedelta(days=1)).timestamp()
+    until = (datetime.fromisoformat(through).replace(tzinfo=UTC) + timedelta(days=1)).timestamp()
     return read_back(
         git,
         reg,
         outcomes,
-        window={"day_from": day_from, "day_to": day_to},
+        window={"day_from": day_from, "day_to": day_to, "read_through": through},
         until=until,
         main_resets=count.main_resets(git, persona),
         judge_tree=tree_hash(git, REF, count.JUDGE_DIR),
