@@ -1,0 +1,225 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: path-resolver-and-root-ratchet
+intent: >-
+  Add one path resolver, scripts/paths, that finds the release root, the project root and the per-clone runtime root
+  with today's layout as its defaults (project root by argument, then OTL_PROJECT_ROOT, then a walk up from the
+  working directory to the settings file named by project-configuration.yaml files.project_file, failing loudly and
+  never from a module's own location), give tests one override point (use_project and a fixture project), and add a
+  fast-tier ratchet that fails any changed core file whose count of module-location roots rises against its merge
+  base, so the coupling the release-boundary audit found (RB-01) stops growing before packages move onto the resolver
+  (Decision 292 cl.5).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-path-resolver-and-root-ratchet.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): the
+  rec-5824 (High), the first of two ordered units split from rec-5564 (High; release-boundary audit RB-01 slice NEW-3,
+  audits/release-boundary-79f93f087.yaml), serving deferred T4.24. Closes no roadmap criterion.
+cites: [dec:211, dec:224, dec:292]
+scope:
+  - file: scripts/paths/__init__.py
+    action: Create
+    purpose: >-
+      The resolver: frozen ProjectPaths(release_root, project_root, runtime_root, source); pure resolve(project_root=None,
+      *, env=None, cwd=None); current() (honours the active use_project override, else resolve()); use_project(root)
+      context manager over a ContextVar; ProjectRootNotFound. release_root is the source tree holding this package (the
+      one sanctioned module-location ascent); the marker and runtime paths are read from release_root's
+      docs/contracts/project-configuration.yaml files key; project root precedence argument, OTL_PROJECT_ROOT, walk-up
+      from cwd where each directory is tested for files.project_file first and then the legacy-layout marker
+      docs/contracts/project-configuration.yaml (named LEGACY_LAYOUT_MARKER, deleted by rec-5579); an explicit root
+      must hold one of the two markers; runtime_root = project_root / files.local_root. Stdlib plus PyYAML only; no
+      first-party import; nothing raises at import.
+  - file: tests/paths/__init__.py
+    action: Create
+    purpose: Test package for the mirror test.
+  - file: tests/paths/test_paths.py
+    action: Create
+    purpose: >-
+      Mirror tests: precedence (argument over env over walk-up), walk-up from a subdirectory and from an unrelated cwd
+      against a fixture project, settings-file marker beats the legacy marker in the same directory, nearest marker
+      wins, explicit root without a marker fails, no marker found fails loudly naming the start directory and the
+      markers tried, contract files key missing or malformed fails at call time, import never raises, runtime_root
+      follows files.local_root, use_project nests and restores, and the module imports nothing first-party.
+  - file: tests/fixtures/project_root.py
+    action: Create
+    purpose: >-
+      make_fixture_project(tmp_path) writes the settings file at the real contract's files.project_file and returns
+      its root; a pytest fixture fixture_project yields that root inside use_project, the single override point new
+      tests use instead of patching a root constant.
+  - file: scripts/checks/hygiene/validate_file_location_roots.py
+    action: Create
+    purpose: >-
+      Ratchet: for each changed .py file under scripts/, src/, .claude/hooks/ and packages/ontheloop-py/src/ (diff
+      against _common.status_diff_base, so push context uses the push base and a PR the merge base; skipped() when no
+      base resolves; renames followed; untracked files included), count module-location roots in HEAD and at the base and fail when
+      HEAD's count is higher; scripts/paths/__init__.py is exempt. A root is an expression derived from __file__ (Path(),
+      os.path.abspath/realpath/dirname, .resolve(), .absolute(), including through a name assigned from such an
+      expression in the same module) that ascends above the module's own directory (.parent twice or more, parents[n]
+      with n >= 1, nested dirname, or a '..' join). A --census flag prints counted roots and one-hop sibling reads per
+      package, measuring only.
+  - file: scripts/checks/hygiene/_manifest.py
+    action: Modify
+    purpose: >-
+      Entry validate_file_location_roots, pre=True, pre_globs scripts/**/*.py, src/**/*.py, .claude/hooks/**/*.py,
+      packages/ontheloop-py/src/**/*.py, scripts/checks/_common.py, scripts/checks/registry.py; full_segment
+      full_after_lint.
+  - file: tests/checks/hygiene/test_validate_file_location_roots.py
+    action: Create
+    purpose: >-
+      Mirror tests over synthetic two-commit repos: a planted Path(__file__) root in a new file fails; a rise in an
+      existing file fails; an unchanged or lower count passes; each counted shape (parent chain, parents[1], nested
+      dirname, '..' join, aliased name) counts; a one-hop sibling read and a test file do not count; the resolver module
+      is exempt; a rename keeps its base count; a push-context base is used when set; no base is skipped();
+      --census prints per-package totals.
+  - file: config/ci_rca_taxonomy.yaml
+    action: Modify
+    purpose: validate_file_location_roots row (code_regression).
+  - file: docs/contracts/project-configuration.yaml
+    action: Modify
+    purpose: >-
+      One settings row project.root (kind machine, variable OTL_PROJECT_ROOT, no file home, readers scripts/paths/__init__.py,
+      set_by user, default walk up from the working directory; its basis says the clone and project files sit under the
+      root being resolved, so its precedence is flag, override variable, built-in default) and one terse
+      amendment_log row (field_add).
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: A scripts/paths/ directory row classifying the resolver core_engine (it ships; Decision 292 cl.5).
+bundled_recommendations: [rec-5824]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - scripts.paths resolves a fixture project from an unrelated working directory by argument, by OTL_PROJECT_ROOT and by walk-up, and fails loudly when no marker is found.
+  - On this repository's tree, resolve() from the repository root and from a subdirectory returns the repository root with source legacy_layout, and runtime_root equals root / files.local_root.
+  - validate_file_location_roots fails a planted module-location root in a changed core file and passes the real tree.
+  - The new tests fail on origin/main and pass on HEAD; validate --pre and the full tier pass before hand-off.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the new mirror tests; each must fail on origin/main (modules absent) and pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest tests/paths/test_paths.py tests/checks/hygiene/test_validate_file_location_roots.py -q
+    expected: All pass.
+    fix_if: A failure - fix the resolver or the check, never the assertion.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: Both mirror files run in the fast tier's affected-set selection whenever their sources change.
+  - step: 2
+    phase: pre-deploy
+    action: Resolve this repository from its root and from a subdirectory, and run the ratchet on the real tree.
+    command: >-
+      bin/venv-python -c "import os; from pathlib import Path; from scripts.paths import resolve; from
+      scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v; top = Path.cwd();
+      a = resolve(); b = resolve(cwd=top / 'scripts' / 'checks'); assert a.project_root == b.project_root == top, (a, b);
+      assert a.source == 'legacy_layout', a.source; f = []; v(f); assert f == [], f; print('RESOLVER_OK')"
+    expected: The marker line.
+    expected_literals: [RESOLVER_OK]
+    fix_if: A wrong root or a finding on the real tree - fix the resolver or the check.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: Step 1's mirror tests pin the same behaviour on fixtures; this is a one-time real-tree proof.
+  - step: 3
+    phase: pre-deploy
+    action: Run the touched contract and manifest modules whole.
+    command: >-
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_project_configuration.py tests/checks/hygiene/test__manifest.py
+      tests/checks/contracts/test_validate_release_classification.py
+      tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The same modules run in the fast tier's affected-set selection whenever their sources change.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 5
+    phase: pre-deploy
+    action: Run the full tier before hand-off (backgrounded, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: Prove the merge closed rec-5824.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5824']); assert rows and rows[0]['status'] ==
+      'closed', rows; print('REC_5824_CLOSED')"
+    expected: The marker line.
+    fix_if: Still open - close it through ops_data_portal --update-rec with the merge sha once its acceptance node passes on main.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/paths/__init__.py
+    behavior: Project root precedence and the loud failure when no marker is found.
+    verification_step: 1
+    test_selector: tests/paths/test_paths.py::test_walk_up_finds_fixture_project_from_subdirectory
+    red_green_expectation: red before (no module), green after
+  - source: scripts/checks/hygiene/validate_file_location_roots.py
+    behavior: A planted module-location root in a changed core file fails.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_validate_file_location_roots.py::test_planted_file_location_root_fails
+    red_green_expectation: red before (no module), green after
+  - source: scripts/checks/hygiene/_manifest.py
+    behavior: The ratchet is registered for --pre with its globs and in the full tier.
+    verification_step: 3
+    test_selector: tests/checks/hygiene/test__manifest.py
+    waiver_reason: The manifest grammar check and the hygiene mirror test already enforce Entry shape and registration for every literal.
+  - source: docs/contracts/project-configuration.yaml
+    behavior: The project.root row passes the registry check.
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_project_configuration.py
+    waiver_reason: Data row only; validate_project_configuration runs in the fast tier and checks its shape and variable name.
+  - source: docs/contracts/release-classification.yaml
+    behavior: The resolver directory is classified core_engine.
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: Data row only; validate_release_classification runs on every PR and fails an unsorted, redundant or stale row.
+  - source: config/ci_rca_taxonomy.yaml
+    behavior: The new check has a taxonomy row.
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes
+    waiver_reason: Data row only; the taxonomy coverage check in the fast tier fails a registered check without a row.
+constraints:
+  - Behaviour-neutral for existing code; no existing module reads the resolver in this plan (scripts/checks/_common.py moves in the following unit, rec-5564).
+  - No Path(__file__) fallback for the project root; the only module-location ascent is scripts/paths/__init__.py's release root.
+  - Nothing raises at import (AGENTS.md Safety).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Split of rec-5564 (operator sign-off 'write the plan' 2026-11-30 19:16Z, on PRESENTATION.md in /mnt/project-files/decision-growth/release-boundary/resolver-plan/): rec-5824 is this plan's rec (deps rec-5794, rec-5563); rec-5564 depends on rec-5824 (both read back). Delivery mechanics and independent value: this unit (resolver, override point, ratchet) first; rec-5564 keeps the scripts/checks/_common.py switch (ROOT via PEP 562 __getattr__ onto scripts.paths.current()), its acceptance test and a never-rise rule for ROOT patch sites in tests. Any _common.py edit selects 419 tests (selection_budget: breach, 355-1355s test half); #2184 changed it and pr-validate passed in 20 min."
+  - "Operator ruling 2026-11-30 19:10Z (card): the resolver lives in the current tree and moves into ontheloop later by Decision 292 cl.5's move script, not packages/ontheloop-py now."
+  - "Advisor (fresh Fable, 2026-11-30): /mnt/project-files/decision-growth/release-boundary/resolver-plan/advisor-brief/ADVICE.md -- frozen dataclass plus pure resolve(); flag, env, walk-up; fail loudly; ordered markers with a named legacy tier; PEP 562 alias; ContextVar override; AST ratchet."
+  - "Marker source: files.project_file and files.local_root are read from the contract at the release root (rec-5794's files key; PR #2608), never a code literal, so rec-4673's flip needs no code edit. Depends on rec-5794 (build) and rec-5563 (classification table) merging first."
+  - "Legacy tier: ontheloop/ and the settings file do not exist in this repository until rec-5579; the walk-up also accepts a directory holding docs/contracts/project-configuration.yaml (this source tree's own layout, never an adopter's), reported as source legacy_layout. rec-5579 deletes the tier. Decided with notice (consistency with the rename's 'never the bare folder')."
+  - "Ratchet shape: per changed file, never rise against the merge base (precedent scripts/checks/decisions/decision_reads_through_fixture.py, rec-5638): no shared baseline file, so parallel migration units (rec-5574..5577) never collide. Census (prototype, main 6ad49d47): about 133 counted roots in 127 files; 17 one-hop sibling reads."
+  - "config/ci_rca_taxonomy.yaml is NEAR_CAP (495 of 500 effective lines on 6ad49d47) and several unbuilt plans add rows. Measure on the build head; if the row would cross 500, fold one multi-line workflows entry to one flow-style line with the same keys and words (PLAN-decision-reads-through-fixture precedent), then add the row."
+  - "Decision 170: the ratchet declares examined() per counted file and skipped() for an unparsable one (validate_check_accounting)."
+  - "Decision-scout round 1: FLAGS_FOUND. CITE: 292, 211, 224. CONTRADICT 224 NOTE (project.root skips cl.3's clone and project file layers, which are circular for the root itself) -- answered in the row's basis. SPIRIT 159 NOTE (diff-aware check silent post-merge) -- answered: base from _common.status_diff_base, skipped() when none, push-context mirror test. Decisions triaged: 241 of 241. Roadmap items intersected: 8; CONFLICT: 0; RELATED: 8. Serves: NS.7 3/5."
+  - "No ports.yaml SA row for the legacy tier (scout note on Decision 211): it is a named code constant, LEGACY_LAYOUT_MARKER, that rec-5579 deletes; ports.yaml has no byte headroom (rec-5274)."
+  - "Trust anchors: the merge gate's verdict_source rows read origin/main, not the resolver (rec-5133 stays open)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a8607b407a844d5f785d659b65b0938ab9b8be5a4ff25044a0e1ed7de05121ac"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Create scripts/paths/__init__.py per its scope row.
+  - Create tests/fixtures/project_root.py and tests/paths/ with the mirror tests.
+  - Create the ratchet, register it, add its taxonomy row and mirror tests.
+  - Add the project.root settings row and the scripts/paths/ classification row.
+  - Execute the Verification Plan; loop until pass (Decision 55).
+  - 'Report: what was implemented, verification results'
