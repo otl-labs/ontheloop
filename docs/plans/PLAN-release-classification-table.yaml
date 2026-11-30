@@ -3,7 +3,6 @@ handoff_policy:
   full_validation_required_before_commit: true
   timeout_disposition: blocked
 slug: release-classification-table
-implementation_declared: true
 intent: >-
   Record, for every tracked file, whether a release ships it, in one central path table: a new Class D contract
   docs/contracts/release-classification.yaml holding the release-boundary audit's buckets (core_engine,
@@ -50,15 +49,21 @@ scope:
     resolution is exact file row, else, unless the path is under an exact_only directory, the deepest directory row);
     exact_only ([.claude/commands/, .claude/skills/, docs/contracts/]); pins ({split_max: <count>, candidate_max:
     <count>}); directories (sorted, keys end in /); files (sorted). Rows are one flow-style line each, copied from the
-    build draft (context) and re-run against the build head; the seed rule is in constraints. Must stay within the
-    contracts class (500 effective lines, 49,152 bytes); the draft is about 240 lines.
+    build draft (context) and re-run against the build head; the seed rule is in constraints. This plan's own check and
+    lookup modules take repository_only files rows and the contract itself is repository_only: all three read this
+    repository's path list, which is data (Decision 197 cl.1), so none moves into the release (Decision 292 cl.5; the
+    validate_licence_consistency precedent, a repository_only row registered from a core domain manifest). Must stay
+    within the contracts class (500 effective lines, 49,152 bytes); the draft is about 225 lines.
 - file: scripts/checks/contracts/release_table.py
   action: Create
   purpose: >-
     Loader and bucket lookup, the sole read path for consumers (named a lookup, never a resolver: Decision 292 cl.5's path
     resolver is rec-5564's role-to-path seam, a different thing). Row dataclass (kind: bucket | split | candidate; bucket: str |
     None; parts: tuple[str, ...]; rec: str | None). load(path=None) -> Table (default path _common.ROOT /
-    docs/contracts/release-classification.yaml; raises ValueError naming the key on a malformed shape, never at import).
+    docs/contracts/release-classification.yaml; parses with a SafeLoader subclass that rejects a duplicate mapping key,
+    the scripts/checks/contracts/validate_tier_a_amendment_guard.py:55-69 pattern; raises ValueError naming the key on a
+    duplicate key or a malformed shape, never at import). A row mapping must hold exactly {split, rec} or exactly
+    {candidate, rec}; both, neither or any other key is a ValueError naming the row.
     Table.resolve(path) -> Row | None (exact file row; else None under an exact_only directory; else the longest
     directory row that prefixes the path; else None). Table.inherited(path) -> Row | None (the directory resolution
     alone, used by the redundancy leg). tracked_paths(root=None) -> list[str]: git ls-files -z plus git ls-files -z
@@ -75,16 +80,20 @@ scope:
     @registry.register("validate_release_classification") validate_release_classification(failed, contract_path=None,
     paths=None, base_text=None). Never raises: a load error appends one failure naming the contract and key. Legs, each
     appending one failure line that names every offending row or path and the fix: (1) shape, through release_table.load
-    plus the bucket set equalling the five names, directory keys ending in / and file keys not, exact_only entries being
-    directory keys, rec values matching ^rec-[0-9]+$, a split naming two or more distinct buckets, a candidate naming a
-    bucket other than repository_only; (2) sorted: directories and files keys each in ascending order; (3) completeness:
+    (a duplicate key or a malformed row mapping fails here) plus the bucket set equalling the five names, directory keys
+    ending in / and file keys not, exact_only entries shaped as directory keys (ending in /) and absent from directories,
+    every bucket value and every split part one of the five names, rec values matching ^rec-[0-9]+$, a split naming two
+    or more distinct buckets, a candidate naming a bucket other than repository_only, and each pin an int that is not a
+    bool and is zero or more; (2) sorted: directories and files keys each in ascending order; (3) completeness:
     every path from tracked_paths() (or the injected paths) resolves; the fix names the file row or directory default to
     add, and says a path under an exact_only directory needs its own files row; (4) stale: a files row naming no listed
     path, a directories row prefixing no listed path, and a directories row under an exact_only directory; (5) redundant:
     a files row outside exact_only whose row equals Table.inherited for its path, and a directories row equal to the
     nearest enclosing directory row; (6) pins: split_max equals the split row count and candidate_max the candidate row
     count; and, when a base is available (base_text injected, else `git show <_common.status_diff_base()>:docs/contracts/release-classification.yaml`;
-    none, or the file absent at base, skips this half with a printed note), neither pin exceeds its base value.
+    none, the file absent at base, or a base text that fails to load or holds no valid pins skips this half with a printed
+    note naming why, never a raise; a base that fails the shape leg cannot have merged), neither pin exceeds its base
+    value.
     examined(n, unit="paths") on a normal exit; failure_detail(offending paths) when any leg fails. Docstring: the
     import, path-read and wheel-contents legs are later recs (rec-5814, rec-5573, rec-5593). Stdlib +
     scripts.checks._common + registry + release_table; under 250 SLOC.
@@ -109,18 +118,24 @@ scope:
     test_directory_row_under_exact_only_fails, test_redundant_override_fails, test_redundant_directory_row_fails,
     test_split_row_needs_two_buckets_and_rec, test_candidate_row_needs_shipping_bucket_and_rec, test_unknown_bucket_fails,
     test_unsorted_rows_fail, test_pins_must_equal_counts, test_pin_raise_against_base_fails (base_text injected; a lower
-    base pin fails, an equal one passes, an absent base skips that half and passes), test_malformed_contract_fails_without_raising,
-    test_live_table_classifies_every_tracked_file (the real contract and real tracked_paths(): no failure and an examined
-    declaration), test_live_table_fails_on_new_unclassified_contract (real contract, real paths plus
+    base pin fails, an equal one passes, an absent base and an unparseable base each skip that half and pass),
+    test_malformed_contract_fails_without_raising (unparseable YAML, a duplicate files key, and a row with both split and
+    candidate each give one failure and no raise), test_live_table_classifies_every_tracked_file (the real contract and
+    the injected cached-only `git ls-files` list, so untracked files other tests write cannot flake it: no failure and an
+    examined declaration), test_live_table_fails_on_new_unclassified_contract (real contract, real paths plus
     docs/contracts/zz-probe.yaml: one failure naming it), test_manifest_entry_runs_on_every_pr (reads the Entry through
     scripts.checks.registry._ALL_ENTRIES: pre=True, pre_globs None, full_segment full_after_lint). Synthetic legs not named
-    above (a split with one bucket, a bad rec id, a file key ending in /) are asserts inside the nearest named node.
+    above are asserts inside the nearest named node: a split with one bucket or a part outside the five names and a bad
+    rec id in test_split_row_needs_two_buckets_and_rec; a row with an extra key in test_candidate_row_needs_shipping_bucket_and_rec;
+    a file key ending in / and an exact_only entry also present in directories in test_unknown_bucket_fails; a bool, a
+    negative and a string pin in test_pins_must_equal_counts.
 - file: tests/checks/contracts/test_release_table.py
   action: Create
   purpose: >-
     Mirror test for the lookup (Decision 131), exactly these nodes: test_resolve_exact_path_wins,
     test_resolve_deepest_directory_wins, test_resolve_none_under_exact_only, test_split_and_candidate_rows_resolve_with_parts,
-    test_load_rejects_malformed_shape, test_tracked_paths_include_untracked_new_file (a tmp git repo with one committed and
+    test_load_rejects_malformed_shape (a duplicate key, a row with both split and candidate, an extra row key),
+    test_tracked_paths_include_untracked_new_file (a tmp git repo with one committed and
     one untracked file; local user.name, user.email, commit.gpgsign=false), test_cli_path_and_list (subprocess with
     sys.executable against the real contract: --path scripts/checks/registry.py prints core_engine, --path
     docs/contracts/ports.yaml prints split, --list candidate prints scripts/build_lambda.py).
@@ -129,6 +144,8 @@ bundled_recommendations:
 followon_recs:
 - rec-5814
 - rec-5815
+- rec-5818
+- rec-5819
 infrastructure_dependencies: []
 acceptance_criteria:
 - rec-5563's acceptance node (bin/venv-python -m pytest tests/checks/contracts/test_validate_release_classification.py::test_unclassified_contract_fails -q) passes on the build head and fails before it (file absent).
@@ -139,9 +156,9 @@ verification_plan:
 - step: 1
   phase: pre-deploy
   action: The mirror nodes pass.
-  command: bin/venv-python -m pytest tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_table.py -q
+  command: bin/venv-python -m pytest tests/checks/contracts/test_validate_release_classification.py::test_unclassified_contract_fails tests/checks/contracts/test_validate_release_classification.py::test_directory_default_covers_new_file tests/checks/contracts/test_validate_release_classification.py::test_exact_path_overrides_directory_default tests/checks/contracts/test_validate_release_classification.py::test_deepest_directory_wins tests/checks/contracts/test_validate_release_classification.py::test_exact_only_directory_ignores_parent_default tests/checks/contracts/test_validate_release_classification.py::test_stale_file_row_fails tests/checks/contracts/test_validate_release_classification.py::test_stale_directory_row_fails tests/checks/contracts/test_validate_release_classification.py::test_directory_row_under_exact_only_fails tests/checks/contracts/test_validate_release_classification.py::test_redundant_override_fails tests/checks/contracts/test_validate_release_classification.py::test_redundant_directory_row_fails tests/checks/contracts/test_validate_release_classification.py::test_split_row_needs_two_buckets_and_rec tests/checks/contracts/test_validate_release_classification.py::test_candidate_row_needs_shipping_bucket_and_rec tests/checks/contracts/test_validate_release_classification.py::test_unknown_bucket_fails tests/checks/contracts/test_validate_release_classification.py::test_unsorted_rows_fail tests/checks/contracts/test_validate_release_classification.py::test_pins_must_equal_counts tests/checks/contracts/test_validate_release_classification.py::test_pin_raise_against_base_fails tests/checks/contracts/test_validate_release_classification.py::test_malformed_contract_fails_without_raising tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file tests/checks/contracts/test_validate_release_classification.py::test_live_table_fails_on_new_unclassified_contract tests/checks/contracts/test_validate_release_classification.py::test_manifest_entry_runs_on_every_pr tests/checks/contracts/test_release_table.py::test_resolve_exact_path_wins tests/checks/contracts/test_release_table.py::test_resolve_deepest_directory_wins tests/checks/contracts/test_release_table.py::test_resolve_none_under_exact_only tests/checks/contracts/test_release_table.py::test_split_and_candidate_rows_resolve_with_parts tests/checks/contracts/test_release_table.py::test_load_rejects_malformed_shape tests/checks/contracts/test_release_table.py::test_tracked_paths_include_untracked_new_file tests/checks/contracts/test_release_table.py::test_cli_path_and_list -q
   expected: exit 0 with 27 passed; before the change both files are absent
-  fix_if: a node fails; fix the check or lookup, never the synthetic case
+  fix_if: a synthetic node fails, fix the check or lookup, never the synthetic case; a live node names a row, fix the row by the seed rule
   hermetic: true
   graduation: graduate
   graduation_check_id: release-classification-table
@@ -250,6 +267,7 @@ test_obligations:
 constraints:
 - 'Seed rule (build draft context): every row traces to the audit''s release_classification K01-K29 text. A directory or file the audit names with a bucket gets that bucket; a part named only as a candidate (K08 scripts/ci_rca/, K11 build and manifest modules) is a candidate row naming rec-5815; a contract, skill, command or persona file with a shipping part is a split row naming the rec that splits it (rec-5589 contracts, rec-5591 skills and commands, rec-5585 personas), because each carries this repository''s instance content today; docs/DECISIONS.md is split naming rec-5578 (Tier B ships only as a snapshot generated from it, Decision 196 cl.4-5); scripts/validate.py is split naming rec-5584 (K02). Anything the audit does not name inherits its directory row, and a directory the audit does not name is repository_only.'
 - 'Rows for paths added on main after the draft follow the same seed rule; record each such row in the PR body. A new split or candidate row raises its pin only in this first-authoring PR (the base half of leg 6 skips when the contract is absent at base).'
+- 'After merge, the pins never rise, so a new contract, skill or command with a shipping part takes repository_only (it does not ship) until its split rec (rec-5589 contracts, rec-5591 skills and commands) reclassifies it; the row_grammar paragraph says so. rec-5819 makes plan_obligations name the row at /plan time.'
 - No field is added to contract headers, check Entries, skill or command frontmatter, persona rows or north-star entries; owner, product_coupled and binds stay as they are.
 - No existing contract, Decision, test or graduated record changes; nothing is loosened (Decision 235). The table classifies other workspaces' files without editing them.
 - Modules under 500 SLOC (Decision 128); stdlib plus PyYAML and scripts.checks only.
@@ -258,12 +276,13 @@ constraints:
 context:
 - 'rec-5563 (High, M; tags release-boundary, rb-04, ws-decision-growth, claimed 2026-11-30). Audit: audits/release-boundary-79f93f087.yaml RB-04 and release_classification K01-K29; build path /mnt/project-files/decision-growth/release-boundary/BUILD-PATH.md.'
 - 'Operator sign-off 2026-11-30 17:22Z: card "One central table" (not a field per artifact), card "Next, as a follow-on rec" (the import rule is rec-5814), then "write the plan". Follow-ons filed and read back: rec-5814 (High, import rule, depends on rec-5563 and rec-5571), rec-5815 (Medium, decide the K08 and K11 candidate rows).'
-- 'Advisor (fresh Fable, facts-only brief, 2026-11-30): /mnt/project-files/decision-growth/release-boundary/classification/advisor-brief/ADVICE.md. Adopted: one central table (pts 1-3), every tracked file (4), split exact-path rows owned by a rec and never shipped, held by a pin (5-6), fail closed (7), completeness first with a read path (8), import rule next (9), owner/product_coupled/binds untouched (10), no committed manifest (11). Adapted: split and candidate rows are allowed on directory rows too (scripts/ci_rca/ is undecided as a whole); a closed-rec leg is not built (it needs a warehouse read the fast tier cannot make). Deferred: distribution mapping beyond the ships line, namespace and schema versioning (12-14, rec-5565, rec-5593).'
-- 'Build draft: /mnt/project-files/decision-growth/release-boundary/classification/build-drafts/seed.py and seed-rows.txt (on 7e072191: 6,406 tracked files, 54 directory rows, 167 file rows, 65 split, 5 candidate; zero unclassified, stale or redundant). Re-run seed.py on the build head.'
+- 'Advisor (fresh Fable, facts-only brief, 2026-11-30): /mnt/project-files/decision-growth/release-boundary/classification/advisor-brief/ADVICE.md. Adopted: one central table (pts 1-3), every tracked file (4), split exact-path rows owned by a rec and never shipped, held by a pin (5-6), fail closed (7), completeness first with a read path (8), import rule next (9), owner/product_coupled untouched with their removal filed as rec-5818, binds kept as a different fact (whom a north star binds) (10), no committed manifest (11). Adapted: split and candidate rows are allowed on directory rows too (scripts/ci_rca/ is undecided as a whole); a closed-rec leg is not built (it needs a warehouse read the fast tier cannot make). Deferred: distribution mapping beyond the ships line, namespace and schema versioning (12-14, rec-5565, rec-5593).'
+- 'Build draft: /mnt/project-files/decision-growth/release-boundary/classification/build-drafts/seed.py and seed-rows.txt (on b6120fec: 6,407 tracked files, 40 directory rows, 169 file rows including this plan''s two modules, 65 split, 5 candidate; zero unclassified, stale or redundant, directory rows included since critique r1). Re-run seed.py on the build head.'
 - 'Decision-scout r1 FLAGS_FOUND (one SPIRIT NOTE on Decision 209 via audit Q10 e; resolved by candidate rows naming rec-5815 instead of settling non-shipping). r2 NO_FLAGS, CITE adds Decision 292 (cl.5 moves only code this table marks shipping). r3 FLAGS_FOUND, one SPIRIT NOTE on Decision 292 cl.5 (five lines still said resolver; aligned to lookup). Decisions triaged: 241 of 241. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 3/5.'
 - 'Notice-class files (approval-routing.yaml notice): docs/contracts/release-classification.yaml and config/ci_rca_taxonomy.yaml. No gated file, so no wording run.'
 - 'red_overlap 2026-11-30 17:3xZ on 7e072191: clear (no reds; rec-5785 deferred by the operator 14:02Z).'
 - 'Breadth: breadth_waived (selection_budget --paths over the 7 scope paths on d86b2f8: n_selected 215 of 1438, predicted CI test half 174.1-659.5 s against a 660 s allowance), driven by config/ci_rca_taxonomy.yaml''s wide reader set; one row, so declared here, not split. If the measured CI test half exceeds the allowance, the build reports to the planning thread; never --ignore-budget.'
+- 'Unbuilt plans that add a file the table will not classify by default, so each build adds a row (plan amendment): PLAN-vocabulary-block-check (docs/contracts/vocabulary-reservation.yaml), PLAN-work-graph-edge-model (docs/contracts/work-item-edges.yaml), PLAN-import-governance-baseline (requirements.lock). Named in the PR body; follow-on recs rec-5814 (import rule), rec-5815 (candidates), rec-5818 (owner metadata), rec-5819 (plan_obligations row), all read back.'
 - 'Dependents on merge: rec-5591 (ws-agents-in-github) waits on this rec; rec-5573, rec-5575, rec-5578 and rec-5589 (ours) too.'
 gate_rounds:
 - gate: decision-scout
@@ -278,6 +297,60 @@ gate_rounds:
   round: 3
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:6aea906f660d8e7416bdf3578c20f5884fcac552f3941cfe7a0e672a48b9ef6c
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 3
+  nits: 5
+  findings:
+  - id: PC-SELF-01
+    severity: blocking
+    origin: judgement
+    anchor: 'scope[1].purpose'
+    subject: 'the plan''s own check and lookup inherited core_engine; now repository_only rows with the reason'
+    disposition: fixed
+  - id: PC-5C-01
+    severity: blocking
+    origin: judgement
+    anchor: 'scope[1].purpose'
+    subject: 'duplicate mapping keys passed silently; load rejects them'
+    disposition: fixed
+  - id: PC-5C-02
+    severity: blocking
+    origin: judgement
+    anchor: 'scope[2].purpose'
+    subject: 'row with both split and candidate or extra keys, split parts outside the names, non-int pins and a malformed base had no outcome; each stated and asserted'
+    disposition: fixed
+  - id: PC-SEED-01
+    severity: nit
+    origin: mechanical
+    anchor: 'context build draft'
+    subject: '14 redundant directory rows dropped; seed.py checks directory redundancy'
+    disposition: fixed
+  - id: PC-LEG1-01
+    severity: nit
+    origin: judgement
+    anchor: 'scope[2].purpose'
+    subject: 'exact_only wording made single-reading'
+    disposition: fixed
+  - id: PC-RISK-01
+    severity: nit
+    origin: judgement
+    anchor: 'constraints'
+    subject: 'affected unbuilt plans named, post-merge rule stated, rec-5819 filed'
+    disposition: fixed
+  - id: PC-ADV-01
+    severity: nit
+    origin: judgement
+    anchor: 'context advisor'
+    subject: 'owner metadata removal filed as rec-5818'
+    disposition: fixed
+  - id: PC-RISK-02
+    severity: nit
+    origin: judgement
+    anchor: 'scope[5].purpose'
+    subject: 'live node uses the cached-only list'
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -285,7 +358,7 @@ pre_implementation_checklist:
 - All files in scope located and readable
 - Acceptance criteria understood and verifiable
 execution_steps:
-- Re-run the build draft seed.py on the build head; fix any unclassified, stale or redundant result by the seed rule.
+- Re-run the build draft seed.py on the build head (it reports directory-row redundancy too); fix any unclassified, stale or redundant result by the seed rule.
 - Create docs/contracts/release-classification.yaml from the scope purpose and the draft rows.
 - Create scripts/checks/contracts/release_table.py, then validate_release_classification.py, then the Entry and taxonomy row.
 - Create both mirror test files.
