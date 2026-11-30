@@ -1,0 +1,240 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dual-run-read-bounds
+intent: >-
+  Make the dual-run read-back read each window PR whole and never truncate silently: findings_read.read_actions lists
+  persona-verdict runs one UTC day at a time through one shared, guarded day lister (GitHub caps a filtered run listing
+  at 1,000 results), and the dual-run CLI reads every window PR through its merge or close day (the read day while one is
+  open), applying main resets and the records cut-off through that same day, so rec-5753's calibration windows judge
+  each PR on all its heads (rec-5782).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-dual-run-read-bounds.yaml
+phase: >-
+  T4.28 c5 (DUAL-RUN) forward fix: the read bounds PLAN-dual-run-title-head-keying (rec-5773, #2582) left as a known
+  bound, fixed before rec-5753's calibration reads the tool. c5 stays open.
+closes_criteria: []
+cites: [dec:229, dec:271]
+amends: []
+introduces: []
+scope:
+  - file: scripts/persona_contracts/findings_read.py
+    action: Modify
+    purpose: >-
+      A public day_runs(get, repo, day) lists persona-verdict.yml runs created on one UTC day (created=YYYY-MM-DD,
+      per_page 100) and returns every row the API served, before any title or trust filter; it raises the typed
+      ReadError listing_not_complete when the response total_count exceeds the rows read, when the rows read reach
+      RESULT_CAP (1,000, GitHub's filtered-listing result cap, in case total_count is itself capped) or when the listing
+      reaches MAX_PAGES. It is the dual-run CLI's _day_runs moved here unchanged in behaviour plus the RESULT_CAP check.
+      read_actions lists its range one day at a time through day_runs over _days(day_from, day_to) and never lists a
+      created=from..to range; its title filter, head dedupe and check-run reads are unchanged.
+  - file: scripts/personas/dual_run/__main__.py
+    action: Modify
+    purpose: >-
+      verdict_run_index lists each day through findings_read.day_runs (the local _day_runs is deleted; the
+      workflow_run/head_branch main trust filter stays here). run() computes read_through after it reads the window
+      PRs: read_through = max(day_to, min(read_day, latest_end)), where latest_end is the latest window PR end day (the
+      earlier of merged_at and closed_at; the read day, UTC, for an open PR), so read_through is never before day_to
+      (DRB1-04). When read_through is after day_to it extends the index forward
+      over the days after day_to through read_through (each day listed once per read-back, as the backward extension
+      does), and read_actions and read_in_session end at read_through instead of day_to. Window membership stays the
+      day_from..day_to listing. until (count_window's main-reset filter and load_records' cut-off) is the end of the
+      read_through day, so the whole read-back, every window PR's segments included, is as of read_through (DRB1-05). The read-back's window object carries day_from, day_to and read_through. The read day comes
+      from one module-level function so tests can stub it.
+  - file: docs/contracts/persona-dual-run.yaml
+    action: Modify
+    purpose: >-
+      personas.code_reviewer.pairing gains the read rule: each window PR is read whole, from its earliest head's run
+      (in-session from two days before) through read_through, the latest window PR's merge or close day or the read day
+      while one is open, printed in the read-back window; main resets and the records cut-off apply through the end of
+      that day, so the read-back is as of read_through. reset_sources gains
+      "scripts/persona_contracts/findings_read.py blob hash on origin/main" (DRB1-02). One amendment_log row (2026-11-30, semantic_break false: the row is calibrating with n unset, so nothing
+      has counted). The registration sha256 changes; no reset follows, since a row edit before n is set is not a reset.
+  - file: scripts/personas/dual_run/count.py
+    action: Modify
+    purpose: >-
+      The window lister and read_actions now live in scripts/persona_contracts/findings_read.py, outside the hashed
+      judge tree (JUDGE_DIR), so FINDINGS_READ = "scripts/persona_contracts/findings_read.py" joins WATCHED and
+      fingerprint() gains a findings_read key (tree_hash(git, rev, FINDINGS_READ), the blob sha): a findings_read change
+      on main resets the count like any other reset source (DRB1-02).
+  - file: tests/persona_contracts/test_findings_read.py
+    action: Modify
+    purpose: >-
+      read_actions now parses its days, so the existing read_actions calls that pass non-ISO day strings ("d", "d" and
+      "a", "b" at lines 82, 101, 113, 116 and 272 on main) change those two arguments only, to one ISO day such as
+      "2026-11-27", "2026-11-27"; every assertion is kept (DRB1-01; inputs-only, Decision 235). New node test_read_actions_lists_per_day_and_guards_total_count (rec-5782 acceptance): over a three-day range
+      read_actions requests each created=YYYY-MM-DD exactly once and no created=..-range path; a day whose total_count
+      exceeds its rows, and a day that serves RESULT_CAP rows, each raise listing_not_complete.
+  - file: tests/personas/dual_run_fakes.py
+    action: Modify
+    purpose: >-
+      FakeGet takes the PR's state, merged_at and closed_at (defaults unchanged: closed, merged 2026-11-28T12:00:00Z) so
+      a node can model an open PR or a later merge.
+  - file: tests/personas/test_dual_run_live_keys.py
+    action: Modify
+    purpose: >-
+      Two new nodes on the shared fake and _stub_run: test_a_pr_merged_after_day_to_is_read_through_its_merge_day (a
+      window of 2026-11-27 whose PR merged 2026-11-28: a head whose only run is on 2026-11-28 is a head, read_actions
+      and read_in_session end at 2026-11-28, read_back gets until at the end of 2026-11-28 and window read_through
+      2026-11-28, and each index day is listed once) and test_an_open_pr_is_read_through_the_read_day (the stubbed read
+      day bounds read_through; a window whose PRs all ended by day_to keeps read_through equal to day_to). A third node,
+      test_a_findings_read_change_on_main_resets_the_count: FINDINGS_READ is in count.WATCHED, and with every other
+      fingerprint source constant across a stub git's commits, a commit that changes only findings_read's blob hash is
+      listed by count.main_resets.
+bundled_recommendations: [rec-5782]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - tests/persona_contracts/test_findings_read.py::test_read_actions_lists_per_day_and_guards_total_count passes (rec-5782 acceptance).
+  - read_actions never requests a created= range; a day listing that could be truncated is listing_not_complete.
+  - A window PR merged or closed after day_to is read through its end day on both lanes, with main resets and the records cut-off through that day, and the read-back prints read_through.
+  - docs/contracts/persona-dual-run.yaml states the read rule, lists findings_read.py as a reset source, and carries a 2026-11-30 amendment_log row; a findings_read change on main resets the count.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/persona_contracts/test_findings_read.py::test_read_actions_lists_per_day_and_guards_total_count
+      tests/personas/test_dual_run_live_keys.py::test_a_pr_merged_after_day_to_is_read_through_its_merge_day
+      tests/personas/test_dual_run_live_keys.py::test_an_open_pr_is_read_through_the_read_day
+      tests/personas/test_dual_run_live_keys.py::test_a_findings_read_change_on_main_resets_the_count
+      -q
+    expected: exit 0, every node passes
+    fix_if: a node fails or is missing; fix the module or create the node, never the assertion
+    hermetic: true
+    expected_literals: ["passed"]
+    graduation: graduate
+    graduation_check_id: dual-run-read-bounds-units
+  - step: 2
+    phase: pre-deploy
+    action: The dual-run and findings_read suites pass.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_dual_run.py tests/personas/test_dual_run_live_keys.py
+      tests/persona_contracts/test_findings_read.py -q
+    expected: exit 0, no failures
+    fix_if: a node fails; fix the code, never the assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 3
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: post-deploy
+    action: >-
+      Live: the 2026-11-28 window, whose PR 2567 merged 2026-11-29T06:04Z and whose other PRs all ended by
+      2026-11-28 (measured 2026-11-30), reads through 2026-11-29 (run as a Bash
+      run_in_background task with timeout 7200000; the REST fan-out is slow, rec-5766).
+    command: >-
+      git fetch origin main && bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from 2026-11-28
+      --day-to 2026-11-28 --profile agent_platform | bin/venv-python -c "import json,sys; d=json.load(sys.stdin);
+      print(d['window']); raise SystemExit(0 if d['window'].get('read_through') == '2026-11-29' and any(p['change_id'] == '2567' for p in d['prs']) else 1)"
+    expected: exit 0; the window prints read_through 2026-11-29 and the read-back lists PR 2567
+    fix_if: exit 1; a missing or different read_through, or no PR 2567, is a run() defect to fix forward on a new branch (DRB1-03)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live post-merge observation of GitHub runs and production telemetry
+  - step: 5
+    phase: post-deploy
+    action: rec-5782 reads back closed after the squash merge's Resolves trailer.
+    command: >-
+      bin/venv-python -c "from src.common import ducklake_reader_client as c; rows = list(c.make_reader(profile='agent_platform').named('recs_by_ids', ids='rec-5782'));
+      raise SystemExit(0 if len(rows) == 1 and rows[0]['status'] == 'closed' else 1)"
+    expected: exit 0
+    fix_if: the rec stays open; read the trailer-closure job and close it through ops_data_portal once its acceptance passes on main
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live warehouse read-back
+test_obligations:
+  - source: scripts/persona_contracts/findings_read.py
+    behavior: read_actions lists one UTC day at a time and a possibly truncated day is listing_not_complete
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_findings_read.py::test_read_actions_lists_per_day_and_guards_total_count
+    red_green_expectation: red before (one created=from..to range call with no total_count guard), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: a window PR that ended after day_to is read through its end day, with until at the end of that day
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_live_keys.py::test_a_pr_merged_after_day_to_is_read_through_its_merge_day
+    red_green_expectation: red before (every read ends at day_to and the late head drops out), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: an open window PR bounds read_through at the read day; ended-by-day_to windows keep day_to
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_live_keys.py::test_an_open_pr_is_read_through_the_read_day
+    red_green_expectation: red before (no read_through), green after
+  - source: scripts/personas/dual_run/count.py
+    behavior: a findings_read change on main resets the count
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_live_keys.py::test_a_findings_read_change_on_main_resets_the_count
+    red_green_expectation: red before (findings_read is not watched), green after
+  - source: docs/contracts/persona-dual-run.yaml
+    behavior: the registration still parses with the read rule added
+    verification_step: 2
+    test_selector: tests/personas/test_dual_run.py::test_committed_registration_and_records_parse
+    waiver_reason: prose rule in a parsed contract; the parse node guards its shape and the behaviour nodes guard the rule
+constraints:
+  - Read-only, as the tool already is (Decision 84 I-3, Decision 284); GitHub REST GET only; no new reader verb.
+  - The Actions lane still counts only verdict-App check runs (Decision 271); read_actions keeps its filters.
+  - Existing test assertions are kept (Decision 235, nothing loosened).
+  - The merge edits JUDGE_DIR scripts/personas/dual_run (count.WATCHED) and the registration, harmless while the row is calibrating with n unset.
+  - Every touched file stays under 500 SLOC; no budget is raised.
+context:
+  - "Decision-scout r2 NO_FLAGS fp v1:01c6f663... (r1 NO_FLAGS v1:7d4fcb02...); CITE dec:229,271. Decisions triaged: 240 of 240. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
+  - "Evidence: rec-5782; PLAN-dual-run-title-head-keying.yaml context 'Known bounds' (THK2-03, THK2-04) and build notes THK3-03/THK3-04."
+  - "Blind Fable consult 2026-11-30: /mnt/project-files/read-actions-range-guard/advisor-brief/ADVICE.md (per-day shared lister settled; read whole through the PR end settled; until moves with it; contract records the read rule)."
+  - "Deferred to rec-5766 (fan-out): run() lists each day twice (index and read_actions), read_actions reads check runs for every listed head, and an open PR, a plans-only one included (pair_window drops it only after the reads, DRB1-06), widens both lane reads to the read day."
+  - "Owning planner: thread 'Plan read_actions range guard rec-5782'. Operator said write the plan 2026-11-30 12:55 UTC."
+  - "Graduated shards kept: code-reviewer-dual-run-units, dual-run-title-head-keying-units and persona-findings-actions-lane-units name test files this plan edits; their listed nodes keep their names and assertions, so their registry entries are not touched. persona-findings-actions-lane-units' nodes change only their read_actions day inputs to ISO days (DRB1-01); record a validate_weakening_candidates disposition (refactor) if it flags them."
+  - "Overlap: docs/plans/PLAN-persona-telemetry-send.yaml (unbuilt) also scopes tests/persona_contracts/test_findings_read.py; whichever builds second rebases (here one new node plus day-argument changes in existing calls)."
+  - "Red deferral (Decision 226, red_overlap 2026-11-30): blocked by rec-5785 (telemetry_send expired_unseen, slo_breached, shared paths none). This plan does not repair it; the plan merges, and the build starts only once red_overlap --plan clears (rec-5785 repaired or closed)."
+  - "Build notes from critique r2 (PROCEED): DRB2-01 the RESULT_CAP leg serves exactly RESULT_CAP rows (10 full pages, then an empty page 11, total_count RESULT_CAP or absent) so only the cap check raises, never the MAX_PAGES guard. DRB2-02 a window with no PRs reads read_through = day_to (no max over an empty sequence; test_dual_run.py's stubbed run() node has no PRs). DRB2-03 the amendment_log row carries change_class (field_add, as the existing row; the terse-row validator requires date, semantic_break and change_class)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:7d4fcb02d275bed5d278fd9f049b713faa5bb7c875873f6bbe078d3340c7261c"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:01c6f663831ecadb9722089e57ed885a83f26844e18a6652846e7b02e0c4520c"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: DRB1-01, severity: blocking, origin: judgement, anchor: "scope[tests/persona_contracts/test_findings_read.py].purpose", subject: "per-day read_actions parses its days, so existing nodes passing non-ISO day strings fail; the plan allowed only additive nodes", disposition: fixed}
+      - {id: DRB1-02, severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py]", subject: "moving the lister out of the judge tree leaves window listing outside the reset sources", disposition: fixed}
+      - {id: DRB1-03, severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "VP4 asserted read_through >= day_to, true by construction", disposition: fixed}
+      - {id: DRB1-04, severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "the read-day clamp could cut read_through below day_to", disposition: fixed}
+      - {id: DRB1-05, severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "until at read_through makes the whole read-back as of read_through; the contract should say so", disposition: fixed}
+      - {id: DRB1-06, severity: nit, origin: judgement, anchor: "context[Deferred to rec-5766]", subject: "an open plans-only PR still widens both lane reads", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    category_consistency: []
+    findings:
+      - {id: DRB2-01, severity: nit, origin: judgement, anchor: "scope[tests/persona_contracts/test_findings_read.py].purpose", subject: "the RESULT_CAP leg must not be caught by the MAX_PAGES guard instead", disposition: build-note}
+      - {id: DRB2-02, severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "read_through has no latest_end when the window has no PRs", disposition: build-note}
+      - {id: DRB2-03, severity: nit, origin: mechanical, anchor: "scope[docs/contracts/persona-dual-run.yaml].purpose", subject: "the amendment_log row needs a change_class", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Tests first, red: the findings_read node (and the existing calls' ISO day inputs), the FakeGet PR-state parameters, the three dual-run nodes."
+  - "scripts/persona_contracts/findings_read.py: day_runs with the RESULT_CAP check; read_actions per day."
+  - "scripts/personas/dual_run/__main__.py: verdict_run_index on day_runs; read_through, the forward index extension, both lane reads, until and the window key."
+  - "scripts/personas/dual_run/count.py: FINDINGS_READ in WATCHED and in fingerprint()."
+  - "docs/contracts/persona-dual-run.yaml: the pairing read rule, the findings_read reset source and the amendment_log row."
+  - Execute the Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - "Squash-merge body carries Resolves: rec-5782."
+  - "Report: what was implemented, verification results, and the live read_through."
+rollback: >-
+  Revert the squash commit; the tool is read-only and nothing gates on it, so a revert changes no merge path.
