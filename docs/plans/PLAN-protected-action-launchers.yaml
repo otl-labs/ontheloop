@@ -30,26 +30,29 @@ scope:
       node pins cat <entry point> as no secret-read, so a non-wrapper launcher before an entry point, or before a shell
       running a script, stays a named known limit. (3) _resolve never returns None: a wrapper with no stop word keeps
       its command as written, redirects attached (env echo hi -> [env, echo, hi]). (4) Command-string flags: for any
-      program but bash, sh, zsh and dash (whose -c strings the existing regex recovers, so no operand is walked twice),
-      the word after -c (also a combined single-dash flag word containing c, such as -qc) or --command (also
-      --command=), and for env the word after -S or --split-string (also --split-string=), is walked as a command; a
-      lexer ValueError there propagates like any other (Decision 203 fail-closed, the contract's fail_closed rule).
-      (5) A here-string whose line has a shell word (bash, sh, zsh, dash) is walked as that shell's program;
+      program but a shell (bash, sh, zsh, dash, whose -c strings the existing regex recovers, so no operand is walked
+      twice) or an interpreter (interpreter_kind, whose code flags inline_code already collects, so python -c code is
+      never lexed as shell), the word after -c (also a combined single-dash flag word containing c, such as -qc),
+      --command or --session-command (also the =value forms), and for env the -S operand (also attached, -S'...', or
+      inside a combined flag word, -vS) or the --split-string operand (also =value), is walked as a command; a lexer
+      ValueError there propagates like any other (Decision 203 fail-closed, the contract's fail_closed rule).
+      (5) A here-string whose line has a shell word (bash, sh, zsh, dash, followed by a space, <, or the line end, so
+      bash<<<'...' counts) is walked as that shell's program;
       _neutralise returns these programs beside the inline code it already returns, with no module-level state, so
       walk() stays re-entrant; a ValueError propagates. Simple gains found_after (default empty): a candidate carries
-      the first word of the command it was found in, a command found in a command-string operand carries that program
-      and flag (su -c); wrapper-resolved, tail-marker and bash/sh -c regex commands keep it empty. Walk.inline is
+      the first word of the command it was found in, a command found in a command-string operand carries the words up to
+      and including its flag (su -c, nohup su -c, flock l -c), so the refusal names the program that carries the flag; wrapper-resolved, tail-marker and bash/sh -c regex commands keep it empty. Walk.inline is
       de-duplicated in first-seen order. WRAPPERS, SHELL_NAMES, WRITE_COMMANDS and every existing public name keep
-      their values. Scratch proof: /mnt/project-files/protected-action-launchers/evidence/prototype.diff (v2, about 90
-      added lines across the three modules; it still keeps here-string programs in a module list, which the build
-      replaces as stated); every existing gate, approvals, match, shell and tripwire node passes except the one
+      their values. Scratch proof: /mnt/project-files/protected-action-launchers/evidence/prototype.diff (v3, about 105
+      added lines across the three modules); every existing gate, approvals, match, shell and tripwire node passes except the one
       assertion scope row 7 replaces.
     new_imports: []
   - file: scripts/session/protected_action_match.py
     action: Modify
     purpose: >-
       _entry_spec: for bash, sh, source and ., the script operand is the first word after the options, where -o, +o,
-      -O, +O, --rcfile and --init-file also consume the next word (rec-5131). Hit gains found_after (default empty),
+      -O, +O, any combined single-dash or plus option word ending in o or O (-euo, -eO) and --rcfile and --init-file
+      also consume the next word (rec-5131; bash -euo pipefail <entry> is the repo's common form). Hit gains found_after (default empty),
       copied from the Simple it came from; _merge keeps it only when both merged hits carry one, so a hit also found as
       a first word is a plain hit. classify() skips a Simple with found_after that is no plausible call: a terraform
       whose subcommand (from _terraform_parts) is not a terraform subcommand (init, validate, plan, apply, destroy,
@@ -101,11 +104,12 @@ scope:
       test_any_later_command_word_starts_a_command (setsid, taskset -c 0, flock l, a chained nohup nice setsid, the
       original command still present, cat <entry> and setsid bash <entry> starting no candidate),
       test_reserved_words_are_skipped (then, {, !, if, coproc), test_command_string_flag_is_walked (su -c, -qc,
-      --command, --command=, env -S, env --split-string=; grep -S and --split-string on a non-env program walk
-      nothing; a nested lexer error raises ValueError), test_shell_c_string_is_walked_once (bash -c 'terraform apply'
-      yields exactly the commands it yields on main), test_here_string_to_a_shell_is_walked,
-      test_walk_is_reentrant (walk("bash <<< 'terraform apply'") then walk("echo hi") yields only echo) and
-      test_inline_code_is_not_duplicated. Keeps the module's 100% line floor.
+      --command, --command=, su --session-command=, env -S, env -S'...', env -vS, env --split-string=; grep -S and
+      --split-string on a non-env program walk nothing; python3 -c and bin/venv-python -c code holding an apostrophe
+      walks no command and raises nothing; a nested lexer error raises ValueError), test_shell_c_string_is_walked_once (bash -c 'terraform apply'
+      yields exactly the commands it yields on main), test_here_string_to_a_shell_is_walked (bash <<< '...' and bash<<<'...'),
+      test_neutralise_returns_here_string_programs (_neutralise("bash <<< 'terraform apply'") returns the program in
+      its result, and the module has no module-level program list) and test_inline_code_is_not_duplicated. Keeps the module's 100% line floor.
     new_imports: []
   - file: tests/test_session_protected_action_launchers.py
     action: Create
@@ -144,9 +148,10 @@ scope:
     action: Modify
     purpose: >-
       Add test_entry_point_found_after_shell_option_argument (rec-5131's acceptance node): bash -o pipefail
-      scripts/ci/neon_api_key.sh check, bash -O extglob <entry> and bash --rcfile x <entry> each yield the entry
-      point's secret-read hit. Add test_found_after_marks_hits_behind_another_word: echo and setsid forms carry the
-      first word, su -c carries su -c, a plain or bash -c form carries none. Add
+      scripts/ci/neon_api_key.sh check, bash -euo pipefail scripts/ci/neon_api_key.sh check, bash -O extglob <entry>,
+      bash -eO extglob <entry>, bash +o history <entry> and bash --rcfile x <entry> each yield the entry point's
+      secret-read hit. Add test_found_after_marks_hits_behind_another_word: echo and setsid forms carry the
+      first word, su -c carries su -c, nohup su -c carries nohup su -c, a plain or bash -c form carries none. Add
       test_implausible_candidate_is_not_classified: a found_after terraform with a non-subcommand word or an aws with a
       no lowercase word after it (grep aws ./s3) yields no hit, while the same words as a first word classify as today,
       and taskset 1 aws --profile agent_platform ssm get-parameter --name /secret/x --with-decryption yields
@@ -202,7 +207,7 @@ verification_plan:
       tests/test_session_protected_action_shell.py::test_command_string_flag_is_walked
       tests/test_session_protected_action_shell.py::test_shell_c_string_is_walked_once
       tests/test_session_protected_action_shell.py::test_here_string_to_a_shell_is_walked
-      tests/test_session_protected_action_shell.py::test_walk_is_reentrant
+      tests/test_session_protected_action_shell.py::test_neutralise_returns_here_string_programs
       tests/test_session_protected_action_shell.py::test_inline_code_is_not_duplicated
       tests/test_session_protected_action_approvals.py::test_found_after_hits_name_the_self_serve_fix
       tests/test_session_rec_writer_match.py::test_launcher_does_not_hide_a_writer_invoke -q
@@ -286,7 +291,7 @@ test_obligations:
     behavior: a shell's script operand is found after option arguments (rec-5131), and a candidate that is no plausible terraform or aws call is not classified
     verification_step: 2
     test_selector: tests/test_session_protected_action_match.py::test_entry_point_found_after_shell_option_argument
-    red_green_expectation: red before (bash -o pipefail scripts/ci/neon_api_key.sh check yields no hit on main), green after
+    red_green_expectation: red before (bash -o pipefail and bash -euo pipefail scripts/ci/neon_api_key.sh check yield no hit on main), green after
   - source: scripts/session/protected_action_approvals.py
     behavior: a refusal for hits found after another word names that word and the self-serve fix
     verification_step: 2
@@ -308,15 +313,16 @@ context:
   - "Probe: /mnt/project-files/protected-action-launchers/evidence/probe-main-1ff78c51.txt (about 40 launcher, shell-word, command-string and stdin forms classify as nothing on main; the tamper rule misses writes behind nohup, env and setsid)."
   - "Design settled on a blind Fable consult (advisor-brief/ADVICE.md beside the probe): generic scan, not a launcher list; flag-scoped command-string walk, not a whole-word re-walk; pipe and process-substitution stdin stay a known limit, rec-5788 (filed 2026-11-30, depends on rec-5786); change walk()'s default. Adapted: entry paths start no candidate, because the scratch prototype reddened test_secret_read_covers_every_value_verb (cat <entry> would hit); rec-5131 is closed in _entry_spec instead."
   - "Operator 2026-11-30 (this thread): forks 2 and 3 accepted as known limits; fork 1 accepted with a self-serve refusal message for a hit found after another word, then said write the plan."
-  - "Accepted false positives (fail-closed, measured on the v2 prototype): an unquoted multi-word mention after another word (echo <tf cmd>, grep -rn aws secretsmanager get-secret-value .) and a -c operand that reads as a command (grep -c '<tf cmd>' f) now hit with found_after, and the refusal names the self-serve fix (quote together, ./name, long option), each of which the launchers test proves clears it. A command-string operand that does not lex (grep -c with an apostrophe) is refused when the command names a coarse keyword, and the tamper rule refuses a transcript read carrying a write word (grep -n rm T); both are named in the contract. Single plain mentions (grep -n terraform main.tf) and quoted mentions do not hit."
+  - "Accepted false positives (fail-closed, measured on the v2 prototype): an unquoted multi-word mention after another word (echo <tf cmd>, grep -rn aws secretsmanager get-secret-value .) and a -c operand that reads as a command (grep -c '<tf cmd>' f) now hit with found_after, and the refusal names the self-serve fix (quote together, ./name, long option), each of which the launchers test proves clears it. A command-string operand that does not lex (grep -c with an apostrophe) is refused when the command names a coarse keyword, and the tamper rule refuses a transcript read carrying a write word (grep -n rm T); both are named in the contract. Single plain mentions (grep -n terraform main.tf) and quoted mentions do not hit, with two exceptions: under an admin ambient AWS_PROFILE (break-glass only) a plain aws mention followed by a lowercase word (grep aws src) raises the ambient-only admin-credential hit, whose existing self-serve line applies; and a here-string on a line naming a shell word (grep -n bash f <<< '<aws cmd>') is walked as a shell program with no found_after. A later unquoted mention of an approved one-shot command also uses up its credit (re-ask only). Critique r2 measured all of these on the prototype."
   - "rec-5008 (High, unowned) is not bundled: its acceptance also needs fail-closed on a variable command word and --profile $P (a different mechanism). This plan incidentally covers its if/brace forms; the build re-probes them and notes the result on rec-5008."
   - "Shared walker: rec_writer_match gains launcher coverage (pinned by a new node) and has one residual: its tripwire fails open on any exception, so aws lambda invoke --function-name agent-platform-ducklake-writer out.json; grep -c \"it's\" x gives a Hit on main and a ValueError (tripwire allows) after this change; the tripwire is an early warning and the form is rare (critique r1 PAL1-04). The unbuilt rec-5695 classifier imports walk() read-only and gains duplicate matches. Whichever builds second rebases; the coordinator was told on 2026-11-30."
   - "Graduated shard protected-action-gate-hook (tests/hooks/test_protected_action_gate.py::test_protected_action_denied_without_authorisation) is kept unchanged: this plan adds nodes to that file and changes none."
   - "PLAN-telemetry-content-edit-hook (approved, unbuilt) also binds protected-actions.yaml (amendment_log head and the tamper note): no shared words with this sidecar's blocks; whichever lands second rebases. If its PROTECTED edit hook is live when this build starts, the build writes this plan's path to .claude/protected_edit_plan as that hook's message says."
   - "Decision-scout verdict NO_FLAGS (round 4, after critique round 1 narrowed the scan and added the tamper block; round 1 FLAGS_FOUND SPIRIT 203 NOTE adopted, rounds 2 and 3 NO_FLAGS). CITE: 203, 235, 239, 246, 279. CONTRADICT: none. SPIRIT: none. RELATED: 143, 181, 117, 233, 256, 283, 282, 275, 168, 138, 55, 132, 189, 244, 201, 245, 262, 264, 288, 86, 127, 128, 290. Decisions triaged: 240 of 240. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.9 4/5. Its side note (an aws global option value hid the service word in _plausible_call) is fixed in the match row and pinned."
   - "red_overlap at plan write (2026-11-30, re-run on base bb34e34e): blocked by rec-5785 (persona telemetry red, slo_breached, no shared files). Deferral: this plan edits no file its fix touches and cannot affect that red; the build re-runs red_overlap and proceeds under the same deferral or waits for the operator."
-  - "Wording approval: approved-text-approval run https://github.com/otl-labs/ontheloop/actions/runs/46449142011 dispatched 2026-11-30 for the revised sidecar at commit 93a26815 (fingerprint cherry-comet-crest-hollow); the operator approves it after critique PROCEED. Earlier runs for the first sidecar are superseded."
+  - "Wording approval: approved-text-approval run RUNURL dispatched 2026-11-30 for the sidecar at commit SIDECARSHA (fingerprint dune-chime-hill-bay); the operator approves it after critique PROCEED. Earlier runs for older sidecar versions are superseded and cancelled."
   - "Critique r1 dispositions: PAL1-01 test_obligations rows for match, approvals and the contract; PAL1-02 candidate scan narrowed (no shell or interpreter candidates, -c not re-walked for shells, -S only for env, _plausible_call) and the self-serve line gains ./name, with residual forms pinned; PAL1-03 tamper sentence in the sidecar and pinned refusals; PAL1-04 residual stated; PAL1-05 --cov-fail-under=100; PAL1-06 row reference fixed; PAL1-07 programs returned from _neutralise (build note, pinned by test_walk_is_reentrant); PAL1-08 shells skipped in the command-string walk (pinned by test_shell_c_string_is_walked_once)."
+  - "Critique r2 dispositions: PAL2-01 combined -euo/-eO option words consume their argument in _entry_spec, pinned in rec-5131's node; PAL2-02 the shell-word lookahead accepts <, the line-wide receiver detection is an accepted false positive (context); PAL2-03 env -S attached or combined and su --session-command are walked, pinned; PAL2-04 the pin is now on _neutralise's return; PAL2-05 interpreters are excluded from the command-string walk like shells (sidecar reworded, new approval run); PAL2-06 found_after names the words up to the flag."
   - "Plan owner: this planning session (thread Close setsid gap in protected-action guard); send scope gaps or amendments here."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:335768e1b8cc0d8d707ea4140f738db650139d3f0c410db81fec5ad447cbce26"}  # pragma: allowlist secret
@@ -324,8 +330,10 @@ gate_rounds:
   - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:3826f6562ead4b203ca015da4776878e7a3f3426a216361f6f3d0eec93760f30"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ce191d643ab22f22a519e653df706ffcadcd3a01eedc43d032369024cb724367"}  # pragma: allowlist secret
   - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 3, nits: 5, findings: [{id: PAL1-01, severity: blocking, origin: mechanical, anchor: "test_obligations", subject: "match, approvals and contract rows lacked an obligation or waiver", disposition: fixed}, {id: PAL1-02, severity: blocking, origin: judgement, anchor: "scope[0].purpose; scope[2].purpose; sidecar on-deny-self-serve", subject: "single-word mentions after another word hit and quoting could not clear them", disposition: fixed}, {id: PAL1-03, severity: blocking, origin: judgement, anchor: "contract tamper[1]; scope[7]", subject: "tamper text kept 'Reading it stays allowed' while grep -n rm T is now refused, unpinned", disposition: fixed}, {id: PAL1-04, severity: nit, origin: judgement, anchor: "constraints[2]", subject: "rec-writer tripwire fails open on the new nested ValueError sources", disposition: applied-wording}, {id: PAL1-05, severity: nit, origin: mechanical, anchor: "verification_plan step 3", subject: "coverage step had no --cov-fail-under=100", disposition: fixed}, {id: PAL1-06, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "replaced assertion is in scope row 7, not row 5", disposition: fixed}, {id: PAL1-07, severity: nit, origin: judgement, anchor: "scope[0].purpose (4)", subject: "here-string programs kept in a module-global list", disposition: build-note}, {id: PAL1-08, severity: nit, origin: judgement, anchor: "scope[0].purpose (3)", subject: "bash -c operand walked twice per nesting level", disposition: fixed}]}
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 1, nits: 5, findings: [{id: PAL2-01, severity: blocking, origin: judgement, anchor: "scope[1].purpose; scope[9].purpose; acceptance_criteria[4]", subject: "_entry_spec missed the combined -euo pipefail form rec-5131 is mostly about", disposition: fixed}, {id: PAL2-02, severity: nit, origin: judgement, anchor: "scope[0].purpose (5)", subject: "bash<<< without a space missed; here-string shell detection is line-wide", disposition: fixed}, {id: PAL2-03, severity: nit, origin: judgement, anchor: "scope[0].purpose (4)", subject: "env -S attached or combined and su --session-command not walked", disposition: fixed}, {id: PAL2-04, severity: nit, origin: judgement, anchor: "scope[6].purpose test_walk_is_reentrant", subject: "re-entrancy pin did not discriminate module state", disposition: fixed}, {id: PAL2-05, severity: nit, origin: judgement, anchor: "scope[0].purpose (4); context Accepted false positives", subject: "interpreter -c code also lexed as shell, refusing apostrophes", disposition: fixed}, {id: PAL2-06, severity: nit, origin: judgement, anchor: "scope[0].purpose found_after", subject: "found_after named the wrapper, not the program carrying the flag", disposition: fixed}]}
   - {gate: wording-check, round: 1, verdict: PASS, digest: 9ff26a0bdb36d980774cb84234d811ce8bfcc180cc4ccaf66e2d9d8a164f69f2, base: bb34e34ebe5bf86ba7276dca69f432fe1e6d6825, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 2, verdict: PASS, digest: f4cf52b0d37b9c586c13c99b416acd869d65f49ad9e472d7fef2fc03512faff5, base: e1e11a399cb94a0a1d80432904757638d9739c56, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 3, verdict: PASS, digest: c22d6c57491af3f4edbde75409b2e78ee8907c40d8961f383e7051ae24451466, base: bc937b0ea3b10bf4c0347e88fe6b724862e5c47c, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
