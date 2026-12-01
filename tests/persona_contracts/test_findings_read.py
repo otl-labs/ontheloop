@@ -51,7 +51,14 @@ class Github:
         if "/actions/workflows/" in path:
             return 200, json.dumps({"workflow_runs": self.runs}).encode()
         head = path.split("/commits/")[1].split("/")[0]
-        return 200, json.dumps({"check_runs": self.checks.get(head, [])}).encode()
+        listed = self.checks.get(head, [])
+        if "filter=all" not in path:
+            latest: dict[str, dict[str, Any]] = {}
+            for c in listed:
+                if c["name"] not in latest or c["id"] > latest[c["name"]]["id"]:
+                    latest[c["name"]] = c
+            listed = list(latest.values())
+        return 200, json.dumps({"check_runs": listed}).encode()
 
 
 def _run(sha: str, conclusion: str = "success") -> dict[str, Any]:
@@ -343,3 +350,23 @@ def test_read_actions_lists_per_day_and_guards_total_count() -> None:
         with pytest.raises(findings_read.ReadError, match="listing_not_complete"):
             findings_read.day_runs(served(cap, total), "o/r", "2026-11-27")
     assert len(findings_read.day_runs(served(150, 150), "o/r", "2026-11-27")) == 150
+
+
+def test_head_check_listing_reads_every_attempt() -> None:
+    first, second = "litellm:gha:9/1/run/1/run", "litellm:gha:9/2/run/1/run"
+    checks = {
+        HEAD: [
+            _check(1, "plan_critic", text=_line("plan_critic", first)),
+            _check(2, "plan_critic", text=_line("plan_critic", second)),
+        ],
+        OTHER: [
+            _check(8, "plan_critic", text="nothing", title=findings_read.RESCOUT_TITLE),
+            _check(3, "plan_critic", text="nothing"),
+        ],
+    }
+    for order in (checks[OTHER], list(reversed(checks[OTHER]))):
+        github = Github({**checks, OTHER: order}, [_run(HEAD), _run(OTHER)])
+        rows, gaps = findings_read.read_actions(github, "o/r", APP, "2026-12-01", "2026-12-01")
+        assert {r.run_ref for r in rows} == {first, second}
+        assert gaps == [{"head_sha": OTHER, "route": "plan_critic", "reason": "rescout_required"}]
+        assert all("filter=all" in p for p in github.paths if "/check-runs" in p)
