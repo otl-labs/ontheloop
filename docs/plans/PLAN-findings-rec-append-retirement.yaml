@@ -50,17 +50,23 @@ scope:
     Remove the tests of deleted code: TestNextAgentRecId, TestHandlerStep2AgentComparison,
     TestHandlerPriorityQueueRouting::test_priority_queue_entries_excluded_from_comparison_step and
     TestHandlerComparisonStep::test_comparison_runs_when_pat_available. Keep every step 1 and queue-routing test,
-    dropping their patch.object(proc_mod, "_get_github_pat") and PAT setup (test_mixed_findings_correctly_split keeps
-    its unified_count 1 and queue_entries_written 1 asserts; test_comparison_skipped_when_pat_unavailable and
-    test_skips_comparison_when_no_pat keep their skipped_comparison and new_rec_count asserts). Add module-level
-    nodes: test_rec_append_step_is_retired (rec-5867's acceptance node: GITHUB_PAT set to a dummy, S3_LOG_BUCKET unset,
-    one normal finding, sys.modules["scripts.executor"] set to None via monkeypatch.setitem so any executor import
-    raises, scripts.llm.github_models_client.chat_completion and scripts.s3_log_store.append_jsonl patched as mocks;
-    asserts neither mock was called and the result equals the five-key dict with unified_count 1; red before, because
-    the old handler calls the comparison when a PAT is set), test_result_matches_deployed_smoke_shape (S3_LOG_BUCKET
-    set, boto3.client patched, one queue entry plus one normal finding: put_object body holds only the normal
-    finding, overwrite_jsonl gets the queue key and entry, result equals the five-key dict with 1 and 1; pins the
-    unchanged behaviour), test_unified_write_failure_is_logged_not_raised (put_object raising: an ERROR record is
+    dropping every patch of a deleted name (patch.object(proc_mod, "_get_github_pat"), patch.object(proc_mod,
+    "_load_compare_prompt")) and the now-dead GITHUB_PAT, read_jsonl and chat_completion setup in them:
+    test_mixed_findings_correctly_split keeps its unified_count 1 and queue_entries_written 1 asserts;
+    test_comparison_skipped_when_pat_unavailable keeps mock_chat.assert_not_called() and its skipped_comparison
+    assert (scripts.llm.github_models_client still exists, so the patch target stays valid);
+    test_skips_comparison_when_no_pat keeps its skipped_comparison and new_rec_count asserts. Every node that runs the
+    handler without S3_LOG_BUCKET patches scripts.s3_log_store._LOGS_DIR to tmp_path (logs/findings/ is not
+    gitignored). Add module-level nodes: test_rec_append_step_is_retired (rec-5867's acceptance node: GITHUB_PAT set to
+    a dummy, S3_LOG_BUCKET unset, _LOGS_DIR patched to tmp_path, one normal finding, and
+    scripts.llm.github_models_client.chat_completion, scripts.s3_log_store.read_jsonl and
+    scripts.s3_log_store.append_jsonl patched as mocks; asserts neither chat_completion nor append_jsonl was called
+    and the result equals the five-key dict with unified_count 1; red before, because the old handler calls the
+    comparison when a PAT is set; the no-executor-import guarantee is carried by the ast walk below, not by this
+    node), test_result_matches_deployed_smoke_shape (S3_LOG_BUCKET set, GITHUB_PAT unset, boto3.client patched, one
+    queue entry plus one normal finding: put_object body holds only the normal finding, overwrite_jsonl gets the queue
+    key and entry, every boto3.client call names "s3" so no secretsmanager client is built, and the result equals the
+    five-key dict with 1 and 1; pins the unchanged behaviour, so it also passes before), test_unified_write_failure_is_logged_not_raised (put_object raising: an ERROR record is
     logged via caplog and the five-key dict still returns), test_handler_has_no_comparison_surface (the module has none
     of _get_github_pat, _load_compare_prompt, _next_agent_rec_id, _AGENT_RECS_KEY, and an ast walk of the module
     source finds no import of scripts.executor or scripts.llm), and test_handler_first_party_imports_are_bundled
@@ -80,7 +86,8 @@ scope:
   purpose: >-
     Docstring line 2 becomes "findings_processor_handler - unions agent findings and routes priority-queue entries
     (rec append retired, rec-5867)". Nothing else changes.
-bundled_recommendations: []
+bundled_recommendations:
+- rec-5867
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
@@ -114,8 +121,8 @@ verification_plan:
 - step: 3
   phase: pre-deploy
   action: The bundle-closure and no-comparison-surface nodes are red on the old handler.
-  command: git show origin/main:src/data/handlers/findings_processor_handler.py > src/data/handlers/findings_processor_handler.py; bin/venv-python -m pytest tests/test_findings_processor_handler.py::test_handler_first_party_imports_are_bundled tests/test_findings_processor_handler.py::test_handler_has_no_comparison_surface tests/test_findings_processor_handler.py::test_rec_append_step_is_retired -q; git checkout -q HEAD -- src/data/handlers/findings_processor_handler.py
-  expected: 3 failed on the old handler (run on a committed tree; the trailing checkout restores the build head)
+  command: git show origin/main:src/data/handlers/findings_processor_handler.py > src/data/handlers/findings_processor_handler.py; OUT=$(bin/venv-python -m pytest tests/test_findings_processor_handler.py::test_handler_first_party_imports_are_bundled tests/test_findings_processor_handler.py::test_handler_has_no_comparison_surface tests/test_findings_processor_handler.py::test_rec_append_step_is_retired -q 2>&1 | tail -1); git checkout -q HEAD -- src/data/handlers/findings_processor_handler.py; echo "$OUT"; echo "$OUT" | grep -q '^3 failed' && echo RED_BEFORE_OK
+  expected: RED_BEFORE_OK after a summary line starting 3 failed (run on a committed tree; the checkout restores the build head before the assertion)
   fix_if: a node passes on the old handler -- it does not discriminate; strengthen it
   hermetic: false
   graduation: waive
@@ -134,9 +141,9 @@ verification_plan:
 - step: 5
   phase: pre-deploy
   action: Stale-reference sweep -- no live code, test, config or workflow names the removed helpers, the retired output key or the compare prompt.
-  command: test -z "$(git grep -n -e '_next_agent_rec_id' -e '_load_compare_prompt' -e 'agent-recommendations.jsonl' -e 'findings-compare.prompt' -- src scripts tests config .github/workflows)" && echo SWEEP_OK
+  command: test -z "$(git grep -n -e '_next_agent_rec_id' -e '_load_compare_prompt' -e 'agent-recommendations.jsonl' -e 'findings-compare.prompt' -- src scripts tests config .github/workflows ':!tests/test_findings_processor_handler.py')" && echo SWEEP_OK
   expected: SWEEP_OK
-  fix_if: a live hit -- remove or reword it if inside scope, else stop and report (plan amendment)
+  fix_if: a live hit -- remove the stale reference if inside scope, else stop and report (plan amendment); never obfuscate a name to dodge the grep (the handler test names the removed helpers on purpose and is excluded)
   hermetic: false
   graduation: waive
   graduation_waiver_reason: A one-off sweep for this retirement; test_handler_has_no_comparison_surface guards the handler itself.
@@ -175,9 +182,11 @@ verification_plan:
     runs=json.loads(g('repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?per_page=50'))['workflow_runs'];
     hits=[]; [hits.append((r['id'],j['id'])) for r in runs if r['conclusion']=='success' for j in json.loads(g(f'repos/otl-labs/ontheloop/actions/runs/{r[\"id\"]}/jobs'))['jobs'] if j['name']=='smoke' and j['conclusion']=='success'];
     out=[]; [out.append((rid, m.group(1), d)) for rid,jid in hits for log in [g(f'repos/otl-labs/ontheloop/actions/jobs/{jid}/logs')] for m in [re.search(r'--expected-sha \"([0-9a-f]{40})\"', log)] for d in [re.search(r'(\{\"unified_count\".*?\})OK findings-processor smoke', log)] if m and d and s.run(['git','merge-base','--is-ancestor',M,m.group(1)]).returncode==0];
-    rid,sha,d=out[-1] if out else (None,None,None); keys=sorted(json.loads(d.group(1))) if d else None; print('DEPLOY_SMOKE_OK', rid, sha[:12]) if keys==['duplicate_count','new_rec_count','queue_entries_written','skipped_comparison','unified_count'] and json.loads(d.group(1))['skipped_comparison'] is True else print('NO_GREEN_DEPLOY', out[:1])" "$M"
+    rid,sha,d=out[0] if out else (None,None,None); keys=sorted(json.loads(d.group(1))) if d else None; print('DEPLOY_SMOKE_OK', rid, sha[:12]) if keys==['duplicate_count','new_rec_count','queue_entries_written','skipped_comparison','unified_count'] and json.loads(d.group(1))['skipped_comparison'] is True else print('NO_GREEN_DEPLOY', out[:1])" "$M"
   expected: >-
-    DEPLOY_SMOKE_OK with a run id and a deployed sha that descends from the merge commit (git fetch origin main first).
+    DEPLOY_SMOKE_OK with the newest qualifying run id (runs list newest first) and a deployed sha that descends from
+    the merge commit (git fetch origin main first). gh api REST is used because this project's threads have no GitHub
+    MCP server (shell-executable fallback to AGENTS.md's mcp__github__ preference).
     The deploy waits for a main commit whose main-validate full tier passed (deploy-gate.yml, Decision 249), so it can
     trail the merge; probed 2026-12-01 on run 44073671932 (the last prod deploy, 2026-11-17): job logs are readable
     through gh api and the smoke line is {"unified_count": 0, "new_rec_count": 0, "duplicate_count": 0,
@@ -230,7 +239,7 @@ test_obligations:
   behavior: Docstring only.
   verification_step: 5
   command: git grep -n -e '_next_agent_rec_id'
-  waiver_reason: A docstring line with no behaviour; the stale-reference sweep in step 5 covers the wording.
+  waiver_reason: A docstring line with no behaviour; nothing executes it, so the diff review checks its wording.
 constraints:
 - 'Never edit rec-5866''s files (child B, building in parallel): tests/checks/deps/test_no_retired_executor_imports.py, .importlinter, scripts/executor/**, src/schemas/**, scripts/ops_portal/**. Its guard exempts this handler; child D (rec-5868) removes that exemption.'
 - Never edit .github/workflows/deploy-prod-lambdas.yml, src/lambdas/data-pipeline/manifest.yaml or terraform/** -- the unchanged result keeps the smoke assertion true, and scripts/llm/github_models_client.py stays bundled for scheduled_agent_handler.
@@ -246,6 +255,9 @@ context:
 - 'Deploy timing: deploy-prod-lambdas ships only the newest main commit whose full tier passed (Decisions 249, 254 cl.2), through the deploy-code intent of Decision 283; steps 9-11 may trail the merge.'
 - 'Decision-scout r1 FLAGS_FOUND: 189 WARN (step 1 graduated the whole test file, which passes on the plan tree; fixed by naming only the five new nodes). CITE dec:61, dec:79, dec:125, dec:235, dec:247, dec:249, dec:283. Decisions triaged: 243 of 243. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 1. Serves: NS.1 2/5.'
 - 'red_overlap 2026-12-01 on 7c2a54aa: clear (no reds). Plan owner for amendments: the Decision Growth planning thread "Fix the findings Lambda''s executor import".'
+- 'Graduation (build note): step 1 runs five node ids, so its graduated shard uses primitive_slot command_exit_zero with step 1''s command (the actions-capacity-budgets-and-episodes precedent), not test_selector.'
+- 'rec-5870 (filed 2026-12-01 from critique r1, untagged): extend validate_lambda_bundle_completeness to resolve lazy imports for every active handler; this plan keeps its single-handler node.'
+- 'Left stale for T4.12 cF (which repoints this handler and deletes the prompts folder): tests/fixtures/write_time_registry_less.py:8 reason text, the terraform/personal/prod_lambdas.tf:119 role comment naming agent-recommendations.jsonl, .github/prompts/scheduled/rec-curator.prompt.md:149, and cF''s own text listing this handler as a prompt consumer.'
 - 'Breadth: breadth_waived (selection_budget --paths over the 4 scope paths on 7c2a54aa: predicted CI test half 83.2-315.8 s against a 316 s allowance). If the measured CI test half exceeds it, the build reports to the planning thread; never --ignore-budget.'
 - 'The compare prompt .github/prompts/scheduled/findings-compare.prompt.md becomes unread but stays: T4.12 cF owns deleting that whole folder and editing its file-router.yaml row (500 of 500 effective lines on 7c2a54aa, so a row edit here would need relief). No gated or notice-class file is edited, so no wording run.'
 gate_rounds:
@@ -253,6 +265,24 @@ gate_rounds:
   round: 1
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:5646efdde9fabe5bcc9a79ddfdb869d9e04a70504d0a8e917a2f827d6359c5fd
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 2
+  nits: 10
+  findings:
+  - {id: '12k-1:bundled_recommendations', severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: 'rec-5867 bundled so merge_step readback and the trailer agree', disposition: fixed}
+  - {id: '12k-2:verification_plan.step5', severity: blocking, origin: mechanical, anchor: 'verification_plan[step=5].command', subject: 'sweep excludes the handler test file that names the removed helpers on purpose', disposition: fixed}
+  - {id: 'N1:scope.tests_findings_processor_handler', severity: nit, origin: judgement, anchor: 'scope[1].purpose', subject: 'kept-test edit list complete (deleted-name patches dropped, assert_not_called kept)', disposition: fixed}
+  - {id: 'N2:scope.test_rec_append_step_is_retired.logs_dir', severity: nit, origin: judgement, anchor: 'scope[1].purpose', subject: '_LOGS_DIR patched to tmp_path in every local-mode node', disposition: fixed}
+  - {id: 'N3:scope.sys_modules_shadow', severity: nit, origin: judgement, anchor: 'scope[1].purpose', subject: 'sys.modules shadow dropped; ast walk carries the import guarantee', disposition: fixed}
+  - {id: 'N4:verification_plan.step3', severity: nit, origin: mechanical, anchor: 'verification_plan[step=3]', subject: 'step 3 asserts the 3 failed summary itself', disposition: fixed}
+  - {id: 'N5:test_obligations.init_waiver', severity: nit, origin: judgement, anchor: 'test_obligations[2]', subject: 'docstring waiver reworded', disposition: fixed}
+  - {id: 'N6:scope.pat_guarantee', severity: nit, origin: judgement, anchor: 'scope[1].purpose', subject: 'smoke-shape node asserts boto3.client only for s3', disposition: fixed}
+  - {id: 'N7:verification_plan.step9', severity: nit, origin: judgement, anchor: 'verification_plan[step=9].command', subject: 'gh api fallback stated; newest qualifying run picked', disposition: fixed}
+  - {id: 'N8:followon_recs.bundle_check', severity: nit, origin: judgement, anchor: followon_recs, subject: 'rec-5870 filed for the shared lazy-import check, named in context', disposition: fixed}
+  - {id: 'N9:verification_plan.step1.slot', severity: nit, origin: mechanical, anchor: 'verification_plan[step=1].graduation', subject: 'command_exit_zero slot named in context', disposition: fixed}
+  - {id: 'N10:context.stale_reasons', severity: nit, origin: judgement, anchor: context, subject: 'out-of-scope stale texts named for T4.12 cF', disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
