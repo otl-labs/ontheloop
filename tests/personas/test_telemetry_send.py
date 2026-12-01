@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import io
+import http.client
 import json
+import urllib.error
 import urllib.request
-import warnings
 import zipfile
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,126 +15,22 @@ from typing import Any
 import pytest
 
 from scripts.personas import telemetry_send as ts
-from scripts.personas.execute import registry_key
 from scripts.telemetry_capture.runner import _Stop
-from scripts.telemetry_capture.transport import Budget, CaptureUnavailable
+from scripts.telemetry_capture.transport import CaptureUnavailable
+from tests.personas.telemetry_send_fakes import (
+    NOW,
+    ROOT,
+    FakeGitHub,
+    FakeWriter,
+    document,
+    make_zip,
+    telemetry_zip,
+)
 
-ROOT = Path(__file__).resolve().parents[2]
-NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
-AGENT = registry_key(ROOT, "code_reviewer")
 HOST = "abc123def.lambda-url.eu-west-2.on.aws"
 URL = f"https://{HOST}/"
 BASELINE = "2026-11-25T00:00:00Z"
 REAL_FETCH_BODY = ts._fetch_body
-
-
-def make_zip(members: dict[str, bytes], duplicate: str | None = None) -> bytes:
-    buffer = io.BytesIO()
-    with warnings.catch_warnings(), zipfile.ZipFile(buffer, "w") as archive:
-        warnings.simplefilter("ignore")
-        for name, data in members.items():
-            archive.writestr(name, data)
-        if duplicate:
-            archive.writestr(duplicate, b"{}")
-    return buffer.getvalue()
-
-
-def document(rid: int, job: str = "run", **changes: Any) -> dict[str, Any]:
-    agent = {
-        "event_kind": "open",
-        "host_run_ref": f"gha:{rid}/1/{job}/1",
-        "workflow_run_id": str(rid),
-        "agent_type": AGENT,
-    }
-    doc = {
-        "producer": "litellm",
-        "parser_version": 2,
-        "producer_version": "litellm-2",
-        "diagnostics": {},
-        "batches": [{"table": "telemetry_agents", "rows": [agent]}],
-    }
-    return doc | changes
-
-
-def telemetry_zip(rid: int, job: str = "run", **changes: Any) -> bytes:
-    return make_zip(
-        {"code_reviewer.json": b"{}", "telemetry-code_reviewer.json": json.dumps(document(rid, job, **changes)).encode()}
-    )
-
-
-class FakeGitHub:
-    def __init__(self) -> None:
-        self.repo_id = 7
-        self.runs: list[dict[str, Any]] = []
-        self.artifacts: dict[int, list[dict[str, Any]]] = {}
-        self.jobs: dict[int, list[dict[str, Any]]] = {}
-        self.zips: dict[int, bytes] = {}
-        self.fail: dict[str, int] = {}
-        self.raise_on: str | None = None
-        self.paths: list[str] = []
-        self.redirects: list[tuple[str, str]] = []
-        self.bodies: list[str] = []
-        self.body_override: bytes | None = None
-
-    def add_run(self, rid: int, hours_ago: float = 2, attempt: int = 1, **record: Any) -> None:
-        run = {
-            "id": rid,
-            "run_attempt": attempt,
-            "created_at": (NOW - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "head_branch": "main",
-            "path": ts.WORKFLOW_PATH,
-            "event": "workflow_run",
-            "repository": {"id": self.repo_id},
-            "head_repository": {"id": self.repo_id},
-        }
-        self.runs.append(run | record)
-
-    def add_artifact(self, rid: int, data: bytes, name: str = "persona-verdict-results", **fields: Any) -> int:
-        aid = rid * 10 + len(self.artifacts.get(rid, []))
-        row = {"id": aid, "name": name, "size_in_bytes": len(data), "expired": False} | fields
-        self.artifacts.setdefault(rid, []).append(row)
-        self.zips[aid] = data
-        return aid
-
-    def request(self, method: str, url: str, token: str | None, body: Any = None, accept: str = "") -> tuple[int, bytes]:
-        path = url.split("api.github.com")[-1]
-        self.paths.append(path)
-        if self.raise_on and self.raise_on in path:
-            raise OSError("boom")
-        for needle, status in self.fail.items():
-            if needle in path:
-                return status, b"{}"
-        if "/workflows/" in path:
-            return 200, json.dumps({"workflow_runs": self.runs if "page=1" in path else []}).encode()
-        if path.endswith("/artifacts?per_page=100"):
-            rid = int(path.split("/runs/")[1].split("/")[0])
-            return 200, json.dumps({"artifacts": self.artifacts.get(rid, [])}).encode()
-        if "/jobs?" in path:
-            rid = int(path.split("/runs/")[1].split("/")[0])
-            return 200, json.dumps({"jobs": self.jobs.get(rid, [])}).encode()
-        return 200, json.dumps({"id": self.repo_id}).encode()
-
-    def fetch_redirect(self, url: str, token: str) -> tuple[int, str | None]:
-        self.redirects.append((url, token))
-        return 302, f"https://storage.example/{url.split('/artifacts/')[1].split('/')[0]}"
-
-    def fetch_body(self, url: str, cap: int) -> tuple[int, bytes]:
-        self.bodies.append(url)
-        if self.body_override is not None:
-            return 200, self.body_override[: cap + 1]
-        return 200, self.zips[int(url.rsplit("/", 1)[1])][: cap + 1]
-
-
-class FakeWriter:
-    def __init__(self, statuses: list[int] | None = None) -> None:
-        self.statuses = statuses or []
-        self.payloads: list[dict[str, Any]] = []
-        self.budget = Budget.start(600)
-
-    def invoke(self, payload: dict[str, Any]) -> tuple[int, Any]:
-        self.payloads.append(payload)
-        status = self.statuses.pop(0) if self.statuses else 200
-        return status, {"ok": True, "tables": {}} if status == 200 else {"error_type": "boom"}
 
 
 @pytest.fixture
@@ -380,8 +276,20 @@ def test_upload_step_names_match_the_keyed_check():
     }
 
 
+EXPECTED_LINES = {
+    "artifacts_500": ("unreadable run=801 attempt=1 stage=artifacts class=http_5xx tries=2", 2),
+    "artifacts_403": ("unreadable run=801 attempt=1 stage=artifacts class=http_4xx tries=1", 1),
+    "jobs_500": ("unreadable run=801 attempt=1 stage=jobs class=http_5xx tries=2", 1),
+    "urlerror": ("unreadable run=801 attempt=1 stage=artifacts class=network tries=2", 2),
+    "repo_404": ("unreadable run=none attempt=none stage=repo class=http_4xx tries=1", 0),
+    "missing_field": ("unreadable run=801 attempt=1 stage=admit class=row tries=0", 0),
+    "missing_id": ("unreadable run=unknown attempt=unknown stage=listing_row class=row tries=0", 0),
+}
+
+
 @pytest.mark.parametrize(
-    "failure", ["artifacts_403", "artifacts_500", "jobs_500", "urlerror", "repo_404", "missing_field", "listing", "pages"]
+    "failure",
+    ["artifacts_403", "artifacts_500", "jobs_500", "urlerror", "repo_404", "missing_field", "missing_id", "listing", "pages"],
 )
 def test_unreadable_provenance_and_listing_red_and_retry(api, writer, tmp_path, capsys, monkeypatch, failure):
     api.add_run(801)
@@ -398,6 +306,8 @@ def test_unreadable_provenance_and_listing_red_and_retry(api, writer, tmp_path, 
         api.fail.pop("/workflows/", None)
     elif failure == "missing_field":
         api.runs[0].pop("head_branch")
+    elif failure == "missing_id":
+        api.runs[0].pop("id")
     elif failure == "listing":
         api.fail["/workflows/"] = 500
     elif failure == "pages":
@@ -422,6 +332,10 @@ def test_unreadable_provenance_and_listing_red_and_retry(api, writer, tmp_path, 
     else:
         assert "101" not in out
         assert "801" not in json.loads((tmp_path / "cursor.json").read_text())["runs"]
+        line, requests = EXPECTED_LINES[failure]
+        assert line in out.splitlines()
+        assert "://" not in out
+        assert sum("/runs/801/artifacts?" in x for x in api.paths) == requests
 
 
 def test_unreadable_unexpected_exception_and_capture_unavailable(api, writer, tmp_path, capsys, monkeypatch):
@@ -582,3 +496,68 @@ def test_retention_matches_the_upload_steps():
     assert {step["name"] for step in steps} == {ts.UPLOAD_NAME, ts.UPLOAD_NAME_FALLBACK}
     assert all(step["with"]["retention-days"] == ts.RETENTION.days for step in steps)
     assert ts.MARGIN >= timedelta(seconds=ts.BUDGET_S)
+
+
+TRANSIENT_ONCE = {
+    "artifacts_500": ("/runs/801/artifacts?", False, 500),
+    "jobs_500": ("/runs/801/jobs?", False, 500),
+    "urlerror": ("/runs/801/artifacts?", False, urllib.error.URLError("x")),
+    "listing_503": ("/workflows/", False, 503),
+    "repo_502": ("/repos/otl-labs/ontheloop", True, 502),
+}
+
+
+@pytest.mark.parametrize("case", sorted(TRANSIENT_ONCE))
+def test_unreadable_run_prints_its_id_and_retries_once(api, writer, tmp_path, capsys, case):
+    needle, exact, answer = TRANSIENT_ONCE[case]
+    api.add_run(801)
+    api.fail_first.append([needle, exact, answer, 1])
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and count(out, "unreadable") == 0 and "unreadable run=" not in out
+    assert sum((x == needle) if exact else (needle in x) for x in api.paths) == 2
+    assert "801" in json.loads((tmp_path / "cursor.json").read_text())["runs"]
+    assert "listing=complete" in out
+
+
+def test_unreadable_persistent_read_reds_and_prints_its_run(api, writer, tmp_path, capsys):
+    api.add_run(801)
+    api.fail_first.append(["/runs/801/artifacts?", False, 500, 2])
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 1 and "unreadable run=801 attempt=1 stage=artifacts class=http_5xx tries=2" in out.splitlines()
+    assert "801" not in json.loads((tmp_path / "cursor.json").read_text())["runs"]
+
+
+def test_unreadable_retry_bounds(api, writer, tmp_path, capsys, monkeypatch):
+    for rid in range(701, 708):
+        api.add_run(rid)
+    api.fail["/artifacts?"] = 500
+    code, out, _ = sweep(tmp_path, capsys)
+    lines = [x for x in out.splitlines() if x.startswith("unreadable run=")]
+    assert code == 1 and count(out, "unreadable") == 7 and len(lines) == 7
+    assert sum("/artifacts?" in x for x in api.paths) == 7 + ts.RETRY_CAP
+    assert sum(x.endswith("tries=2") for x in lines) == ts.RETRY_CAP and sum(x.endswith("tries=1") for x in lines) == 2
+
+
+def test_unreadable_listing_not_retried_on_low_budget(api, writer, tmp_path, capsys, monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr(ts.time, "sleep", sleeps.append)
+    monkeypatch.setattr(ts, "BUDGET_S", ts.STOP_TAKING_S - 20)
+    api.fail_first.append(["/workflows/", False, 503, 1])
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 1 and "listing=incomplete" in out and not sleeps
+    assert sum("/workflows/" in x for x in api.paths) == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "cls"), [(http.client.IncompleteRead(b""), "network"), ((200, b"[]"), "body")], ids=["cut", "list"]
+)
+def test_unreadable_cut_or_list_body_counts_and_sweep_continues(api, writer, tmp_path, capsys, monkeypatch, answer, cls):
+    monkeypatch.setenv("DUCKLAKE_TELEMETRY_WRITER_URL", URL)
+    api.add_run(811, hours_ago=3)
+    api.add_run(812)
+    api.add_artifact(812, telemetry_zip(812))
+    api.fail_first.append(["/runs/811/artifacts?", False, answer, 2])
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 1 and count(out, "unreadable") == 1 and count(out, "sent") == 1
+    assert f"unreadable run=811 attempt=1 stage=artifacts class={cls} tries=2" in out.splitlines()
+    assert "error=" not in out and "://" not in out

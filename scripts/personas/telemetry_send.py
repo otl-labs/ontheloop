@@ -9,6 +9,7 @@ runs makes a sweep idempotent. Prints counts and fixed tokens only: never a URL,
 from __future__ import annotations
 
 import argparse
+import http.client
 import io
 import json
 import os
@@ -51,6 +52,9 @@ GET_CAP = 200
 BODY_CAP = 5 * 1024 * 1024
 BUDGET_S = 600.0
 STOP_TAKING_S = 120.0
+RETRY_DELAY_S = 2.0
+RETRY_CAP = 5
+TRANSIENT = frozenset({500, 502, 503, 504})
 BASELINE_AGE = timedelta(hours=24)
 RETENTION = timedelta(days=1)
 MARGIN = timedelta(hours=1)
@@ -70,7 +74,9 @@ COUNTERS = (
 
 
 class _Unreadable(Exception):
-    pass
+    def __init__(self, stage: str = "", cls: str = "row", tries: int = 0) -> None:
+        super().__init__()
+        self.stage, self.cls, self.tries = stage, cls, tries
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -155,17 +161,32 @@ class Sweep:
     state: CaptureState | None = None
     project_ref: str | None = None
     sent_diag: Counter[str] = field(default_factory=Counter)
+    retries: int = 0
+    last_tries: int = 0
 
-    def get(self, path: str, *, counted: bool = True) -> Any:
-        if counted:
-            self.gets += 1
-        try:
-            status, raw = request("GET", path, self.token)
-            if status != 200:
-                raise _Unreadable
-            return json.loads(raw)
-        except (OSError, TimeoutError, ValueError):
-            raise _Unreadable from None
+    def get(self, path: str, *, stage: str, counted: bool = True) -> dict[str, Any]:
+        """One GET, retried once for a transient failure (5xx, network, non-object body); never for a 4xx."""
+        tries = 0
+        while True:
+            tries += 1
+            self.gets += counted
+            try:
+                status, raw = request("GET", path, self.token)
+                cls = "http_5xx" if status in TRANSIENT else "http_4xx"
+                if status == 200:
+                    data = json.loads(raw)
+                    cls = "" if isinstance(data, dict) else "body"
+            except (OSError, TimeoutError, http.client.HTTPException):
+                cls = "network"
+            except ValueError:
+                cls = "body"
+            if not cls:
+                self.last_tries = tries
+                return data
+            if cls == "http_4xx" or tries > 1 or self.retries >= RETRY_CAP or self.budget.remaining() < STOP_TAKING_S:
+                raise _Unreadable(stage, cls, tries)
+            self.retries += 1
+            time.sleep(RETRY_DELAY_S)
 
     def list_runs(self) -> tuple[list[dict[str, Any]], bool]:
         since = _stamp(self.now - timedelta(hours=LISTING_HOURS))
@@ -175,9 +196,9 @@ class Sweep:
                 {"created": f">={since}", "status": "completed", "per_page": PAGE_SIZE, "page": page}, safe=">="
             )
             try:
-                batch = self.get(f"/repos/{self.repo}/actions/workflows/{WORKFLOW}/runs?{query}", counted=False)[
-                    "workflow_runs"
-                ]
+                batch = self.get(
+                    f"/repos/{self.repo}/actions/workflows/{WORKFLOW}/runs?{query}", stage="listing", counted=False
+                )["workflow_runs"]
             except (_Unreadable, KeyError, TypeError):
                 return runs, False
             runs += [r for r in batch if isinstance(r, dict)]
@@ -203,21 +224,21 @@ class Sweep:
                 run["event"],
             )
         except (KeyError, TypeError):
-            raise _Unreadable from None
+            raise _Unreadable("admit") from None
         if None in fields:
-            raise _Unreadable
+            raise _Unreadable("admit")
         ok = fields == (self.repo_id, self.repo_id, "main", WORKFLOW_PATH, "workflow_run")
         return None if ok else "foreign"
 
     def one(self, run: dict[str, Any], baseline_at: datetime) -> None:
         try:
             rid, attempt = str(int(run["id"])), int(run["run_attempt"])
-            created = _parse(run["created_at"])
         except (KeyError, TypeError, ValueError):
-            self.counts["unreadable"] += 1
+            self.bad("unknown", "unknown", _Unreadable("listing_row"))
             return
+        created = _parse(run.get("created_at"))
         if created is None:
-            self.counts["unreadable"] += 1
+            self.bad(rid, attempt, _Unreadable("listing_row"))
             return
         if self.handled(rid, attempt):
             self.counts["handled"] += 1
@@ -236,15 +257,19 @@ class Sweep:
                 self.record(rid, attempt)
                 return
             outcome = self.artifacts(rid, attempt, run, old)
-        except _Unreadable:
-            self.counts["unreadable"] += 1
+        except _Unreadable as exc:
+            self.bad(rid, attempt, exc)
             return
         if outcome:
             self.record(rid, attempt)
 
+    def bad(self, rid: str, attempt: Any, exc: _Unreadable) -> None:
+        self.counts["unreadable"] += 1
+        self.lines.append(f"unreadable run={rid} attempt={attempt} stage={exc.stage} class={exc.cls} tries={exc.tries}")
+
     def artifacts(self, rid: str, attempt: int, run: dict[str, Any], old: bool) -> bool:
         """True when the run is finished with (recorded)."""
-        listing = self.get(f"/repos/{self.repo}/actions/runs/{rid}/artifacts?per_page=100")
+        listing = self.get(f"/repos/{self.repo}/actions/runs/{rid}/artifacts?per_page=100", stage="artifacts")
         kept = [
             a
             for a in listing.get("artifacts", [])
@@ -262,7 +287,7 @@ class Sweep:
         return done
 
     def lost(self, rid: str, attempt: int, run: dict[str, Any], old: bool, listed_expired: bool) -> bool:
-        jobs = self.get(f"/repos/{self.repo}/actions/runs/{rid}/jobs?per_page=100").get("jobs", [])
+        jobs = self.get(f"/repos/{self.repo}/actions/runs/{rid}/jobs?per_page=100", stage="jobs").get("jobs", [])
         wanted = dict(ARTIFACTS.values())
         uploaded = any(
             isinstance(j, dict)
@@ -442,9 +467,9 @@ def run_sweep(args: argparse.Namespace) -> int:
     sweep = Sweep(args.repo, token, Path.cwd(), cursor, now, args.dry_run, Budget.start(BUDGET_S))
     runs, listing_ok = sweep.list_runs()
     try:
-        sweep.repo_id = int(sweep.get(f"/repos/{args.repo}", counted=False)["id"])
-    except (_Unreadable, KeyError, TypeError, ValueError):
-        sweep.counts["unreadable"] += 1
+        sweep.repo_id = int(sweep.get(f"/repos/{args.repo}", stage="repo", counted=False)["id"])
+    except (_Unreadable, KeyError, TypeError, ValueError) as exc:
+        sweep.bad("none", "none", exc if isinstance(exc, _Unreadable) else _Unreadable("repo", "body", sweep.last_tries))
         runs = []
     try:
         for run in sorted(runs, key=lambda r: str(r.get("created_at")), reverse=True):
