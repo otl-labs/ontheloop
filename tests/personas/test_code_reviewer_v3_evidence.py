@@ -73,11 +73,21 @@ def test_both_lanes_read_one_v3_rule() -> None:
 
 
 def test_review_guidance_carries_the_trusted_plan_comment() -> None:
-    guidance = yaml.safe_load(yaml.safe_dump({"merge_applied": review_input.MERGE_APPLIED}))["merge_applied"]
+    lines = review_input._guidance(ROOT).splitlines()
+    start = lines.index("merge_applied:")
+    block = [lines[start]]
+    for line in lines[start + 1 :]:
+        if line and not line.startswith(" "):
+            break
+        block.append(line)
+    guidance = yaml.safe_load("\n".join(block))["merge_applied"]
     comment = guidance["trusted_plan_comment"]
     assert comment["first_line"] == terraform_personal_plan_report.HEADER
     assert comment["author_login"] == "github-actions[bot]"
-    assert len(comment["artifact_states"]) == 4
+    states = [line.removeprefix("State: ") for line in comment["artifact_states"]]
+    assert states[:2] == ["CHANGES", "NO_CHANGES"]
+    assert set(states[2:]) <= set(terraform_personal_plan_report.REFUSAL_CATEGORIES)
+    assert {"OVERLAY_REFUSED", "SCREEN_REFUSED"} <= set(states)
     workflow = yaml.safe_load(TRUSTED_WORKFLOW.read_text(encoding="utf-8"))
     triggers = workflow.get("on") or workflow[True]
     paths = triggers["pull_request_target"]["paths"]
