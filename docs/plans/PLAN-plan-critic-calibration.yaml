@@ -180,8 +180,10 @@ verification_plan:
   - step: 9
     phase: pre-deploy
     action: The build PR body carries the calibration read-back (AC2); <n> is the build PR number.
-    command: gh api repos/otl-labs/ontheloop/pulls/<n> --jq .body | grep -cE 'r = [0-9]+/[0-9]+|registration_sha256|head_ref_force_pushed|round_one|window'
-    expected: A count of at least 5, one line per named figure, and every number in the row's text fields appears in the body.
+    command: B="$(gh api repos/otl-labs/ontheloop/pulls/<n> --jq .body)"; for v in "r = <a>/<b>" "<N>" "<tool tree hash>" "<D0>" "<D1>" "<Actions heads changed>" "<in-session heads changed>" registration_sha256 head_ref_force_pushed round_one; do printf '%s %s\n' "$(grep -cF -- "$v" <<<"$B")" "$v"; done
+    expected: >-
+      Every printed count is at least 1; the angle-bracket values are the literal figures written in the row's n_rule
+      and variance_note, so each number in the row's text fields is found in the body.
     fix_if: A figure is missing; add the read-back to the PR body.
     hermetic: false
     graduation: not-applicable
@@ -197,7 +199,7 @@ verification_plan:
     phase: post-deploy
     action: >-
       After merge: the read-back over the merge day reads status counting with n set and counting_starts after the
-      merge commit (pending after merge: runs only once merged; rec-5855 adds the schema marker for such steps).
+      merge commit.
     command: bin/venv-python -m scripts.personas.dual_run --persona plan_critic --day-from "$(git log -1 --format=%cs <merge sha>)" --day-to "$(git log -1 --format=%cs <merge sha>)" --profile agent_platform
     expected: >-
       status counting, n equal to the merged row's n, registration_sha256 equal to the sha256 of origin/main's
@@ -206,6 +208,8 @@ verification_plan:
     hermetic: false
     graduation: waive
     graduation_waiver_reason: a one-time post-merge read; later read-backs are the flip plan's evidence
+    after_merge: true
+    after_merge_reason: reads the merged row's counting_starts, which exists only once the lock commit is on main
   - step: 12
     phase: post-deploy
     action: rec-5805 closed by the merge's Resolves trailer (pending after merge).
@@ -215,12 +219,21 @@ verification_plan:
     hermetic: false
     graduation: waive
     graduation_waiver_reason: a one-time post-merge read of warehouse state
+    after_merge: true
+    after_merge_reason: the Resolves trailer closes rec-5805 only on the squash merge
 test_obligations:
   - source: docs/contracts/persona-dual-run.yaml
     behavior: the plan_critic row counts with an N the rule gives, and still uncounts everything while calibrating
     verification_step: 1
     test_selector: tests/personas/test_dual_run_plan_critic.py::test_plan_critic_row_is_counting_with_n_at_least_20
     red_green_expectation: red before (the node is absent and the row is calibrating with n null), green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/personas/test_dual_run_plan_critic.py::test_nothing_counts_while_the_plan_critic_row_is_calibrating"
+    disposition: planned-change
+    cite: "test_obligations[0]"
+  - candidate: "[assertion-changed] tests/personas/test_dual_run_plan_critic.py::test_plan_critic_count_breaks_only_on_a_missed_blocking_finding"
+    disposition: planned-change
+    cite: "test_obligations[0]"
 constraints:
   - >-
     N rule (operator 2026-12-01): r = closed window plan PRs with at least one paired head whose in-session verdict is
@@ -301,8 +314,8 @@ context:
     the re-runs; persona spend is the operator's (2026-11-27 ruling).
   - "rec-4028 is superseded (2026-11-18) by rec-5395, rec-5396 and rec-5388, all closed; step 7 repeats the c2 read on a calibration pair (amendment #2625)."
   - >-
-    rec-5851 (post-merge evidence) is in flight: steps 11 and 12 run only after merge; until rec-5855 lands its schema
-    marker they are post-deploy steps the build reports as pending after merge, not as missing pre-merge evidence.
+    rec-5851 (post-merge evidence): steps 11 and 12 carry after_merge (rec-5855's flag, built 7e0ec654), so the build
+    reports them as pending after merge, not as missing pre-merge evidence.
   - "rec-5878 (filed 12-01 by the rec-5859 planner): pairing.actions_loss times cancelled_by_push from the next head's commit, which the push hold makes earlier than its push; added as a prerequisite because it moves no_verdict_share (trip 6)."
   - "Siblings not in scope: rec-5753 (code_reviewer calibration), rec-5809 (decision_scout calibration)."
 gate_rounds:
@@ -372,6 +385,16 @@ gate_rounds:
       - {id: PCC4-N3, severity: nit, origin: judgement, anchor: "verification_plan.step7.command", subject: "step 7 prints counts only", disposition: fixed}
       - {id: PCC4-N4, severity: nit, origin: judgement, anchor: "context[Cost]", subject: "rec-5860 and rec-5861 land before the lock or the early reset is named", disposition: fixed}
       - {id: PCC4-N5, severity: nit, origin: mechanical, anchor: "verification_plan.step4.expected", subject: "re-run expected is exit 0", disposition: fixed}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 2
+    category_consistency: []
+    findings:
+      - {id: PCC5-01, severity: blocking, origin: mechanical, anchor: "verification_plan.step11", subject: "steps 11 and 12 lacked after_merge now that rec-5855's flag is built", disposition: fixed}
+      - {id: PCC5-N1, severity: nit, origin: mechanical, anchor: "constraints[Decision 235]", subject: "planned weakening_dispositions recorded for both reversals", disposition: fixed}
+      - {id: PCC5-N2, severity: nit, origin: judgement, anchor: "verification_plan.step9", subject: "step 9 checks each figure in the body", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
