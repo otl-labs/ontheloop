@@ -285,3 +285,106 @@ def test_a_dirty_plan_critic_round_reads_no_pair() -> None:
     scout = registration.parse_row(REG_TEXT, "decision_scout")
     again = plan_pr(2, [head("h2", 200.0, [rev("a2", "PROCEED")], [dirty], subject_key="k")])
     assert pairing.pair_pr(again, ctx(scout))[0].outcome == "agree"
+
+
+def test_a_rescout_required_check_reads_not_routed() -> None:
+    import json
+
+    from scripts.persona_contracts import findings_read
+    from scripts.personas import post_verdict
+
+    assert findings_read.RESCOUT_TITLE == post_verdict.RESCOUT_TITLE
+    sha = "a" * 40
+    check = {
+        "id": 5,
+        "name": "persona-verdict/plan_critic",
+        "app": {"id": 55},
+        "output": {"text": "", "title": findings_read.RESCOUT_TITLE},
+    }
+
+    def get(path: str) -> tuple[int, bytes]:
+        if "/actions/workflows/" in path:
+            return 200, json.dumps(
+                {"workflow_runs": [{"display_title": f"persona-verdict pull_request {sha}", "conclusion": "failure"}]}
+            ).encode()
+        return 200, json.dumps({"check_runs": [check]}).encode()
+
+    _rows, gaps = findings_read.read_actions(get, "o/r", 55, "2026-12-01", "2026-12-01")
+    assert gaps == [{"head_sha": sha, "route": "plan_critic", "reason": "rescout_required"}]
+    assert plan_pairing.rescout_heads(gaps, PERSONA) == frozenset({sha})
+    assert plan_pairing.rescout_heads(gaps, "decision_scout") == frozenset()
+
+    def build(attempt: list[Review]) -> PrFacts:
+        facts = plan_pr(1, [head(sha, 200.0, attempt, runs=[{"conclusion": "failure"}], ci_runs=[{"conclusion": "failure"}])])
+        plan_pairing.enrich(facts, ROW, PERSONA, lambda s_, p_: "slug: x\n", lambda base: None, {}, {}, frozenset({sha}))
+        return facts
+
+    got = window([build([])])
+    assert got.prs[0].heads[0].skip_reason == "not_routed"
+    assert got.ceilings["no_verdict_share"] is None and got.unjudged_revise_heads == []
+    paired = window([plan_pr(2, [head(sha, 200.0, [rev("a1", "PROCEED")], [rev("is1", "PROCEED")])])])
+    again = build([rev("a1", "PROCEED")])
+    again.heads[0].in_session = [rev("is1", "PROCEED")]
+    assert pairing.pair_pr(again, ctx())[0].outcome == "agree" and paired.prs[0].mark == "counted"
+
+
+def test_run_passes_rescout_heads_to_enrich(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.persona_contracts import findings_read
+    from scripts.telemetry_capture import read_route
+
+    seen: dict[str, Any] = {}
+
+    def spy_enrich(*args: Any) -> None:
+        seen["rescout"] = args[7] if len(args) > 7 else None
+
+    reg = registration.Registration(PERSONA, ROW, "0" * 64, ())
+    pr_doc = {"created_at": "2026-11-28T08:00:00Z", "merged_at": "2026-11-28T12:00:00Z", "closed_at": "2026-11-28T12:00:00Z"}
+    monkeypatch.setattr(tool, "make_git", lambda root: None)
+    monkeypatch.setattr(tool.registration, "load_registration", lambda git, persona: reg)
+    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([7], {7: 1.0}, {}))
+    monkeypatch.setattr(tool, "_single", lambda get, path: pr_doc)
+    monkeypatch.setattr(tool, "earliest_run", lambda *a: None)
+    monkeypatch.setattr(tool, "read_day", lambda: "2026-11-30")
+    monkeypatch.setattr(tool, "pr_facts", lambda *a: plan_pr(7, [head("h1", 200.0, [rev("litellm:gha:1/1/r", "PROCEED")])]))
+    monkeypatch.setattr(tool, "_show_at", lambda git, repo: lambda rev, path: None)
+    monkeypatch.setattr(tool.plan_pairing, "enrich", spy_enrich)
+    monkeypatch.setattr(tool.pairing, "branch_prefixes", lambda git: ("claude/",))
+    monkeypatch.setattr(tool.pairing, "advisory_reader", lambda git, persona: lambda _t: "enabled")
+    monkeypatch.setattr(tool.count, "main_resets", lambda git, persona, *r: [])
+    monkeypatch.setattr(tool, "tree_hash", lambda *a: None)
+    monkeypatch.setattr(tool, "read_back", lambda *a, **k: {"ok": True})
+    monkeypatch.setattr(findings_read, "verdict_app_id", lambda root: 1)
+    gap = {"head_sha": "h1", "route": PERSONA, "reason": "rescout_required"}
+    monkeypatch.setattr(findings_read, "read_actions", lambda *a: ([], [gap]))
+    monkeypatch.setattr(findings_read, "read_in_session_subjects", lambda *a: ([], {}))
+    monkeypatch.setattr(read_route, "make_routed_reader", lambda profile: type("R", (), {"named": None})())
+    monkeypatch.setattr(read_route, "content_reader", lambda profile: None)
+    assert tool.run(PERSONA, "2026-11-28", "2026-11-28", None) == {"ok": True}
+    assert seen["rescout"] == frozenset({"h1"})
+
+
+def test_plan_md_holds_the_next_push_until_the_previous_heads_run_completes() -> None:
+    body = PLAN_MD.split(TRIAL, 1)[1].split("\n#", 1)[0]
+    assert "without waiting for the advisory run" not in body
+    for needle in (
+        "Push hold",
+        "persona-verdict.yml/runs",
+        "--paginate",
+        "| .status'",
+        "@{u}",
+        "completed",
+        "20 minutes",
+        "self-wake",
+        "never sleep or poll",
+        "push once",
+        "rec-5877",
+    ):
+        assert needle in body, needle
+    blindness = PLAN_MD.split("### Dual-run blindness (T4.29 c4, T4.30 c4)", 1)[1].split("\n#", 1)[0]
+    assert "push hold" in blindness and "status-only" in blindness
+    step9 = PLAN_MD.split("## Step 9", 1)[1].split("## Step 10", 1)[0]
+    step10 = PLAN_MD.split("## Step 10", 1)[1].split("## Step 11", 1)[0]
+    step11 = PLAN_MD.split("## Step 11", 1)[1].split("## Step 12", 1)[0]
+    for step in (step9, step10):
+        assert "Commit each revision immediately" in step and "push hold" in step
+    assert "push hold" in step11

@@ -13,7 +13,7 @@ edit to them into an examined()/skipped() adoption -- a separate change.
 
 from __future__ import annotations
 
-from scripts.checks._schema import Entry
+from scripts.checks._schema import COMMON_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -25,7 +25,7 @@ ENTRIES: tuple[Entry, ...] = (
             "src/lambdas/**",
             "scripts/lambda_manifest.py",
             "scripts/checks/lambda_pkg/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -39,7 +39,7 @@ ENTRIES: tuple[Entry, ...] = (
             "src/lambdas/**",
             "scripts/lambda_manifest.py",
             "scripts/checks/lambda_pkg/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",

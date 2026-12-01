@@ -5,6 +5,12 @@ Extracted check modules reference these via the module object (``_common.run``,
 target (``scripts.checks._common.run`` / ``.ROOT`` / ...) intercepts every moved
 body. No scripts/checks module may recompute ROOT locally.
 
+ROOT is a PEP 562 module attribute over scripts.paths.current().project_root (rec-5564), resolved at each read and
+never at import, so importing this module reads nothing and cannot raise. This module's own reads go through
+_root(), which reads the module attribute, so a patch of ``scripts.checks._common.ROOT`` still steers them.
+use_project is a ContextVar a new thread does not inherit (rec-5824 PC2-CTX-01): threaded callers pass root
+explicitly or set OTL_PROJECT_ROOT.
+
 Has no dependency on scripts.validate (avoids an import cycle: validate.py
 imports from scripts.checks.*, so scripts.checks.* must not import validate.py
 at module scope).
@@ -20,7 +26,6 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).parent.parent.parent
 PYTHON = sys.executable  # Use same interpreter that's running this script
 
 PLAN_PATH_RE = re.compile(r"^docs/plans/PLAN-([^/]+)\.yaml$")
@@ -29,13 +34,25 @@ FULL_TIER_PREV_ENV = "FULL_TIER_PREV"
 FULL_TIER_LAST_GREEN_ENV = "FULL_TIER_LAST_GREEN"
 
 
+def __getattr__(name: str) -> Path:
+    if name == "ROOT":
+        from scripts.paths import current
+
+        return current().project_root
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _root() -> Path:
+    return sys.modules[__name__].ROOT
+
+
 def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, **kwargs)
 
 
 def invoke_step(name: str, cmd: list[str], failed: list[str], cwd: Path | None = None) -> None:
     print(f"\n=== {name} ===")
-    result = run(cmd, cwd=cwd or ROOT)
+    result = run(cmd, cwd=cwd or _root())
     if result.returncode != 0:
         failed.append(name)
 
@@ -75,7 +92,7 @@ def push_context_base(root: Path | None = None) -> str | None:
     are byte-identical); the GITHUB_EVENT_NAME / GITHUB_EVENT_BEFORE env signal stays
     job-global regardless of `root` (Decision 159 cl.1 amendment).
     """
-    cwd = root if root is not None else ROOT
+    cwd = root if root is not None else _root()
     is_push_event = os.environ.get("GITHUB_EVENT_NAME") == "push"
     on_main = False
     if not is_push_event:
@@ -135,7 +152,7 @@ def status_diff_base(root: Path | None = None) -> str | None:
 
     `root` scopes every git probe (cwd defaults to `ROOT` when None).
     """
-    cwd = root if root is not None else ROOT
+    cwd = root if root is not None else _root()
     push_base = push_context_base(root)
     if push_base is not None:
         return push_base
@@ -153,7 +170,7 @@ def get_changed_files(root: Path | None = None) -> list[str]:
     `root` scopes every git subprocess and the existence filter (cwd/base defaults to
     `ROOT` when None, so existing callers are byte-identical).
     """
-    cwd = root if root is not None else ROOT
+    cwd = root if root is not None else _root()
     push_base = push_context_base(root)
     base = push_base if push_base is not None else "origin/main"
     result = run(["git", "diff", "--name-only", base], capture_output=True, text=True, encoding="utf-8", cwd=cwd)
@@ -193,7 +210,7 @@ def get_status_aware_diff(root: Path | None = None) -> list[tuple[str, str]]:
     `root` scopes every git subprocess and the two existence filters (cwd/merge-base
     defaults to `ROOT` when None, so existing callers are byte-identical).
     """
-    cwd = root if root is not None else ROOT
+    cwd = root if root is not None else _root()
     entries: list[tuple[str, str]] = []
 
     base_ref = status_diff_base(root)

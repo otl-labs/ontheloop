@@ -15,7 +15,7 @@ red before any gate is consulted.
 
 from __future__ import annotations
 
-from scripts.checks._schema import Entry
+from scripts.checks._schema import COMMON_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -54,7 +54,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/decisions_md.py",
             "scripts/north_star_models.py",
             "scripts/checks/decisions/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -76,7 +76,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/platform_roadmap_state.py",
             "scripts/roadmap/roadmap_archive.py",
             "scripts/checks/decisions/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
     ),
@@ -93,7 +93,7 @@ ENTRIES: tuple[Entry, ...] = (
             "config/decision_supersession_waivers.yaml",
             "scripts/decisions_md.py",
             "scripts/checks/decisions/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -111,7 +111,7 @@ ENTRIES: tuple[Entry, ...] = (
             ".claude/skills/decision-scout/SKILL.md",
             "scripts/decisions_md.py",
             "scripts/checks/decisions/validate_decision_currency.py",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -125,7 +125,7 @@ ENTRIES: tuple[Entry, ...] = (
             "tests/*.py",
             "tests/**/*.py",
             "scripts/checks/decisions/decision_reads_through_fixture.py",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
