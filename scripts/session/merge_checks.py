@@ -26,7 +26,6 @@ REFUSE = "REFUSE"
 UNAVAILABLE = "UNAVAILABLE"
 APP = "github-actions"
 PERSONA_CLASSES = {"code_reviewer": "code", "decision_scout": "plan", "plan_critic": "plan"}
-READY_HEAD_PERSONAS = frozenset({"plan_critic"})
 FINGERPRINT_PERSONAS = frozenset({"decision_scout"})
 TRIGGER_KEYED_PERSONAS = frozenset({"decision_scout", "plan_critic"})
 SOURCES = ("in_session", "actions")

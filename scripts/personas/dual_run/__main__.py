@@ -394,6 +394,8 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
         in_rows, printed = findings_read.read_in_session_subjects(named, content, min(lookback, day_from), through)
         in_session: dict[str, list[Review]] = {}
         rounds = plan_pairing.reviews(in_rows, key, "in_session", lambda r: printed.get(str(r.agent_run_id)), valid)
+        if reg.row.subject_key == "plan_blob":
+            in_session = plan_pairing.reviews(in_rows, key, "in_session", lambda r: r.subject_sha, valid)
     else:
         in_rows = findings_read.read_in_session(named, content, min(lookback, day_from), through)
         in_session = reviews_by_head(in_rows, key, "in_session", valid)

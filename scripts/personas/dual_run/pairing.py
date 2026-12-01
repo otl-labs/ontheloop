@@ -35,6 +35,11 @@ def no_in_session_lane(pr: PrFacts, ctx: Context) -> bool:
     return bool(pr.changed_paths) and all(p.startswith(AUDIT_PREFIX) for p in pr.changed_paths)
 
 
+def require_clean(row: Row) -> bool:
+    """A plan scout round projects subject_dirty None, so only the scout_fingerprint plan row skips the clean test."""
+    return row.unit != "plan_pr" or row.subject_key == "plan_blob"
+
+
 def in_session_side(head: HeadFacts, *, require_clean: bool = True) -> tuple[Review | None, str | None]:
     """(the head's clean usable in-session review, else a skip reason: no_pair, in_session_failure or unstable).
 
@@ -100,6 +105,18 @@ def _subject(finding: Finding) -> str:
     return finding.finding_id or f"{finding.file}:{finding.line}"
 
 
+def _after_series_proceed(pr: PrFacts, head: HeadFacts, ctx: Context) -> bool:
+    """True when an earlier head of the PR has a clean usable in-session review whose verdict is clear (the series' end)."""
+    clear = ctx.row.verdicts.clear
+    for other in pr.heads:
+        if other.committed_at >= head.committed_at:
+            continue
+        review, _ = in_session_side(other, require_clean=require_clean(ctx.row))
+        if review is not None and review.verdict in clear:
+            return True
+    return False
+
+
 def pair_head(pr: PrFacts, head: HeadFacts, ctx: Context) -> HeadResult:
     created = head.actions_created_at if head.actions_created_at is not None else head.committed_at
     base = HeadResult(head.sha, None, None, "skipped", created_at=created, subject_key=head.subject_key)
@@ -112,7 +129,7 @@ def pair_head(pr: PrFacts, head: HeadFacts, ctx: Context) -> HeadResult:
             base.detail["carried_from"] = head.carried_from
         return base
     plan_unit = ctx.row.unit == "plan_pr"
-    ref, ref_reason = in_session_side(head, require_clean=not plan_unit)
+    ref, ref_reason = in_session_side(head, require_clean=require_clean(ctx.row))
     blocking = ctx.row.verdicts.blocking
     cand = actions_review(head)
     base.in_session_run_ref = ref.run_ref if ref else None
@@ -128,6 +145,9 @@ def pair_head(pr: PrFacts, head: HeadFacts, ctx: Context) -> HeadResult:
         base.skip_reason = "advisory_disabled" if ctx.advisory_at(created) != "enabled" else actions_loss(pr, head)
         return base
     if ref is None:
+        if ref_reason == "no_pair" and ctx.row.post_series_heads == "skip" and _after_series_proceed(pr, head, ctx):
+            base.skip_reason = "post_series"
+            return base
         base.skip_reason = ref_reason
         if ref_reason == "unstable":
             base.detail["disagreements"] = [("unstable", "verdict")]

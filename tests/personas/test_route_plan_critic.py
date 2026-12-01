@@ -1,4 +1,4 @@
-"""plan_critic routing once implemented: ready plan PRs, never drafts, the keyed pair, and rescout_blocked."""
+"""plan_critic routing once implemented: draft and ready plan PRs, the keyed pair, and rescout_blocked."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ def test_plan_critic_routes_on_ready_plan_pr_once_implemented() -> None:
     assert _route(False) == [SCOUT, CRITIC]
 
 
-def test_plan_critic_never_routes_on_a_draft() -> None:
-    assert CRITIC not in _route(True)
+def test_plan_critic_routes_on_a_draft_plan_pr() -> None:
+    assert _route(True) == [SCOUT, CRITIC]
 
 
 def test_is_keyed_accepts_the_scout_then_critic_pair_only() -> None:

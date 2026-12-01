@@ -149,11 +149,12 @@ def enrich(
             plan = yaml.safe_load(text) if text else None
         except yaml.YAMLError:
             plan = None
+        if row.subject_key == "plan_blob":
+            if text:
+                head.subject_key = plan_blob(text)
+            continue
         key = gate_row_fingerprint(plan, gate)
         if key is None:
-            continue
-        if row.subject_key == "plan_blob":
-            head.subject_key = plan_blob(text or "")
             continue
         tree = trees(head.base_sha) if head.base_sha else None
         if tree is None or recomputed_fingerprint(plan, show_at(head.sha, sidecar_path(paths[0])), tree) != key:
