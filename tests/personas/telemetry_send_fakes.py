@@ -1,0 +1,136 @@
+"""Fakes for the telemetry sweep tests: a fake GitHub API, a fake writer client and rows-zip builders."""
+
+from __future__ import annotations
+
+import io
+import json
+import warnings
+import zipfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from scripts.personas import telemetry_send as ts
+from scripts.personas.execute import registry_key
+from scripts.telemetry_capture.transport import Budget
+
+ROOT = Path(__file__).resolve().parents[2]
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+AGENT = registry_key(ROOT, "code_reviewer")
+
+
+def make_zip(members: dict[str, bytes], duplicate: str | None = None) -> bytes:
+    buffer = io.BytesIO()
+    with warnings.catch_warnings(), zipfile.ZipFile(buffer, "w") as archive:
+        warnings.simplefilter("ignore")
+        for name, data in members.items():
+            archive.writestr(name, data)
+        if duplicate:
+            archive.writestr(duplicate, b"{}")
+    return buffer.getvalue()
+
+
+def document(rid: int, job: str = "run", **changes: Any) -> dict[str, Any]:
+    agent = {
+        "event_kind": "open",
+        "host_run_ref": f"gha:{rid}/1/{job}/1",
+        "workflow_run_id": str(rid),
+        "agent_type": AGENT,
+    }
+    doc = {
+        "producer": "litellm",
+        "parser_version": 2,
+        "producer_version": "litellm-2",
+        "diagnostics": {},
+        "batches": [{"table": "telemetry_agents", "rows": [agent]}],
+    }
+    return doc | changes
+
+
+def telemetry_zip(rid: int, job: str = "run", **changes: Any) -> bytes:
+    return make_zip(
+        {"code_reviewer.json": b"{}", "telemetry-code_reviewer.json": json.dumps(document(rid, job, **changes)).encode()}
+    )
+
+
+class FakeGitHub:
+    def __init__(self) -> None:
+        self.repo_id = 7
+        self.runs: list[dict[str, Any]] = []
+        self.artifacts: dict[int, list[dict[str, Any]]] = {}
+        self.jobs: dict[int, list[dict[str, Any]]] = {}
+        self.zips: dict[int, bytes] = {}
+        self.fail: dict[str, int] = {}
+        self.raise_on: str | None = None
+        self.paths: list[str] = []
+        self.redirects: list[tuple[str, str]] = []
+        self.bodies: list[str] = []
+        self.body_override: bytes | None = None
+        self.fail_first: list[list[Any]] = []
+
+    def add_run(self, rid: int, hours_ago: float = 2, attempt: int = 1, **record: Any) -> None:
+        run = {
+            "id": rid,
+            "run_attempt": attempt,
+            "created_at": (NOW - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "head_branch": "main",
+            "path": ts.WORKFLOW_PATH,
+            "event": "workflow_run",
+            "repository": {"id": self.repo_id},
+            "head_repository": {"id": self.repo_id},
+        }
+        self.runs.append(run | record)
+
+    def add_artifact(self, rid: int, data: bytes, name: str = "persona-verdict-results", **fields: Any) -> int:
+        aid = rid * 10 + len(self.artifacts.get(rid, []))
+        row = {"id": aid, "name": name, "size_in_bytes": len(data), "expired": False} | fields
+        self.artifacts.setdefault(rid, []).append(row)
+        self.zips[aid] = data
+        return aid
+
+    def request(self, method: str, url: str, token: str | None, body: Any = None, accept: str = "") -> tuple[int, bytes]:
+        path = url.split("api.github.com")[-1]
+        self.paths.append(path)
+        for entry in self.fail_first:
+            needle, exact, answer, left = entry
+            if left > 0 and (path == needle if exact else needle in path):
+                entry[3] = left - 1
+                if isinstance(answer, BaseException):
+                    raise answer
+                return answer if isinstance(answer, tuple) else (answer, b"{}")
+        if self.raise_on and self.raise_on in path:
+            raise OSError("boom")
+        for needle, status in self.fail.items():
+            if needle in path:
+                return status, b"{}"
+        if "/workflows/" in path:
+            return 200, json.dumps({"workflow_runs": self.runs if "page=1" in path else []}).encode()
+        if path.endswith("/artifacts?per_page=100"):
+            rid = int(path.split("/runs/")[1].split("/")[0])
+            return 200, json.dumps({"artifacts": self.artifacts.get(rid, [])}).encode()
+        if "/jobs?" in path:
+            rid = int(path.split("/runs/")[1].split("/")[0])
+            return 200, json.dumps({"jobs": self.jobs.get(rid, [])}).encode()
+        return 200, json.dumps({"id": self.repo_id}).encode()
+
+    def fetch_redirect(self, url: str, token: str) -> tuple[int, str | None]:
+        self.redirects.append((url, token))
+        return 302, f"https://storage.example/{url.split('/artifacts/')[1].split('/')[0]}"
+
+    def fetch_body(self, url: str, cap: int) -> tuple[int, bytes]:
+        self.bodies.append(url)
+        if self.body_override is not None:
+            return 200, self.body_override[: cap + 1]
+        return 200, self.zips[int(url.rsplit("/", 1)[1])][: cap + 1]
+
+
+class FakeWriter:
+    def __init__(self, statuses: list[int] | None = None) -> None:
+        self.statuses = statuses or []
+        self.payloads: list[dict[str, Any]] = []
+        self.budget = Budget.start(600)
+
+    def invoke(self, payload: dict[str, Any]) -> tuple[int, Any]:
+        self.payloads.append(payload)
+        status = self.statuses.pop(0) if self.statuses else 200
+        return status, {"ok": True, "tables": {}} if status == 200 else {"error_type": "boom"}
