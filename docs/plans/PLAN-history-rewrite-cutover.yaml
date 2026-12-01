@@ -45,19 +45,26 @@ scope:
   - file: scripts/checks/hygiene/validate_commit_map.py
     action: Create
     purpose: >-
-      Pre-merge check: when config/history_scrub/commit-map.txt exists at HEAD, parse it through
-      scripts.history_scrub.commit_map's own loader at ref HEAD, so a malformed map or a row naming a live commit
-      fails in pull-request CI instead of failing every consumer closed after the merge (rec-5844 context, rec-5843
-      critique round 5). Declares examined/skipped (Decision 170 accounting).
+      Pre-merge check, write-once: when config/history_scrub/commit-map.txt is a blob at the diff base the fast tier
+      uses (_common.status_diff_base), HEAD's must be byte-identical (deleted, moved, not a blob or edited all fail,
+      so no PR can drop the map or redirect a row such as GRANDFATHER_REF's); when only HEAD has it, parse it through
+      scripts.history_scrub.commit_map's own loader at ref HEAD, so a malformed map or a row naming a live commit fails
+      in pull-request CI instead of failing every consumer closed after the merge (rec-5843 critique round 5); neither
+      has it: skipped. Declares examined/skipped (Decision 170 accounting).
   - file: scripts/checks/hygiene/_manifest.py
     action: Modify
     purpose: >-
-      One Entry for validate_commit_map: pre=True, pre_globs config/history_scrub/**,
-      scripts/history_scrub/commit_map.py and the check module, full_segment full_after_lint.
+      One Entry for validate_commit_map: pre=True, pre_globs *COMMON_GLOBS, scripts/checks/registry.py,
+      config/history_scrub/**, scripts/history_scrub/commit_map.py and the check module (validate_pre_glob_closure,
+      as the sibling Entries), full_segment full_after_lint.
     new_imports: []
   - file: config/ci_rca_taxonomy.yaml
     action: Modify
-    purpose: One function_to_category row, validate_commit_map -> schema_drift (validate_ci_rca_taxonomy).
+    purpose: >-
+      One function_to_category row, validate_commit_map -> schema_drift (validate_ci_rca_taxonomy). Relief, since the
+      file is at 500 of 500 effective lines with every one of its 203 function rows live (measured 2026-12-01): the
+      seven block-style log_pattern_to_category rows are rewritten in flow style, one line each, as the five above them
+      are; the parsed YAML is otherwise unchanged (14 lines freed; never a raise).
   - file: tests/checks/hygiene/test_validate_commit_map.py
     action: Create
     purpose: Mirror test of the check, plus the assertion that .github/CODEOWNERS code-owns the map, its reader and the check.
@@ -76,8 +83,9 @@ followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - >-
-    The driver's and the check's tests pass and fail by assertion against origin/main's code (the red-before);
-    tests/test_sts_call_sites.py passes unchanged (no new STS call site).
+    The driver's, the blocks' and the check's tests pass, and fail against origin/main's code (the red-before: the
+    modules are absent there, an import error at collection); tests/test_sts_call_sites.py passes unchanged (no repo
+    code calls STS: the operator's own CloudShell account line writes the file the blocks read).
   - >-
     Before any operator step, a CloudShell probe run by the operator reproduces the build session's rewrite of the
     same input exactly (equal input and output digests): the rewrite is deterministic across the two environments.
@@ -108,6 +116,9 @@ verification_plan:
       tests/history_scrub/test_cutover.py::test_push_refuses_when_the_remote_moved
       tests/history_scrub/test_cutover.py::test_push_verifies_the_remote_equals_the_expected_refs
       tests/history_scrub/test_cutover.py::test_rollback_restores_the_input_refs
+      tests/history_scrub/test_cutover.py::test_rollback_refuses_a_moved_ref_unless_told_to_leave_it
+      tests/history_scrub/test_cutover.py::test_rollback_runs_from_the_home_folder_alone
+      tests/history_scrub/test_cutover.py::test_dry_run_rehearses_push_and_rollback_on_a_file_remote
       tests/history_scrub/test_cutover.py::test_backup_bundle_round_trips_every_ref_including_pull_refs
       tests/history_scrub/test_cutover.py::test_token_never_reaches_argv_or_output
       tests/history_scrub/test_cutover.py::test_compare_accepts_only_the_prepared_digests
@@ -115,13 +126,16 @@ verification_plan:
       tests/history_scrub/test_cutover_blocks.py::test_public_rules_hold_no_literal_and_render_back_exactly
       tests/history_scrub/test_cutover_blocks.py::test_render_refuses_a_malformed_literal_or_a_path_in_the_repository
       tests/history_scrub/test_cutover_blocks.py::test_blocks_embed_digests_and_no_literal
+      tests/history_scrub/test_cutover_blocks.py::test_blocks_keep_rollback_inputs_and_tool_under_home
       tests/checks/hygiene/test_validate_commit_map.py::test_absent_map_is_skipped
       tests/checks/hygiene/test_validate_commit_map.py::test_valid_map_passes
       tests/checks/hygiene/test_validate_commit_map.py::test_malformed_row_fails_naming_the_line
       tests/checks/hygiene/test_validate_commit_map.py::test_row_naming_a_live_commit_fails
+      tests/checks/hygiene/test_validate_commit_map.py::test_deleted_or_moved_map_fails
+      tests/checks/hygiene/test_validate_commit_map.py::test_edited_map_fails
       tests/checks/hygiene/test_validate_commit_map.py::test_map_reader_and_check_are_code_owned
       tests/test_sts_call_sites.py -q
-    expected: Exit 0; the new selectors fail on origin/main (modules absent) and pass after.
+    expected: Exit 0; the new selectors fail on origin/main (modules absent, an import error) and pass after.
     fix_if: A failure names the invariant; fix the code, never loosen a test.
     hermetic: true
     graduation: waive
@@ -136,6 +150,7 @@ verification_plan:
     command: >-
       git fetch -q origin main && git cat-file -e origin/main:scripts/history_scrub/commit_map.py &&
       git cat-file -e origin/main:scripts/history_scrub/scan.py && git cat-file -e origin/main:scripts/history_scrub/verify.py &&
+      git show origin/main:tests/history_scrub/test_verify.py | grep -q 'def test_a_branch_tip_holding_a_hit_passes_when_only_the_rules_changed_it' &&
       git show origin/main:src/sensitive_values/classes.py | grep -q FREEMAIL_ADDRESS &&
       git show origin/main:src/sensitive_values/classes.py | grep -q NEON_ORG_ID &&
       AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader;
@@ -182,13 +197,16 @@ verification_plan:
       printf 'git-filter-repo==2.47.0 --hash=sha256:2cd04929b9024e83e65db571cbe36aec65ead0cb5f9ec5abe42158654af5ad83\n' > "$S/fr-req.txt" &&
       "$S/fr/bin/pip" -q install --require-hashes -r "$S/fr-req.txt" &&
       bin/venv-python -m scripts.history_scrub.cutover prepare --remote https://github.com/otl-labs/ontheloop.git --work "$S"
-      --aws-profile agent_platform --filter-repo-bin "$S/fr/bin" --tool-sha "$(git rev-parse HEAD)" | tail -1 &&
-      bin/venv-python -m scripts.history_scrub.rules check --rules "$S/rules.txt" "$S"/block-*.sh "$S/rules.public" "$S/verify.out" "$S/prepare.out"
+      --aws-profile agent_platform --filter-repo-bin "$S/fr/bin" --tool-sha "$(git rev-parse HEAD)" > "$S/prepare.log" 2>&1 &&
+      tail -1 "$S/prepare.log" &&
+      bin/venv-python -m scripts.history_scrub.rules check --rules "$S/rules.txt" "$S"/block-*.sh "$S/rules.public" "$S/verify.out" "$S/prepare.out" "$S/prepare.log"
     expected: >-
       PREPARED line (input_digest, output_digest, refs, rewritten_commits, map_rows, deploy_inputs_changed) and NO_MATCH
       for every file; export CUTOVER_DIR by hand. Then, after the operator's paste,
       bin/venv-python -m scripts.history_scrub.cutover compare --work "$CUTOVER_DIR" --report "$CUTOVER_DIR/probe.out"
-      prints MATCH: CloudShell reproduced the rewrite and the seal exactly.
+      prints MATCH: CloudShell reproduced the rewrite and the seal exactly (both sides' git and filter-repo versions go
+      in EVIDENCE.md; equal digests are the gate, whatever the versions). Then rm -rf "$CUTOVER_DIR" (its 0600 rules
+      file is not reused).
     fix_if: >-
       INPUT_MOVED: a ref moved between the two clones; re-run this step. OUTPUT_DIFFERS on equal input: the
       environments rewrite differently (the probe prints git and filter-repo versions on both sides): stop and route to
@@ -233,6 +251,7 @@ verification_plan:
       unrewritten control worktree of the same topology to attribute it. Run as a background task.
     command: >-
       C="$CUTOVER_DIR" && b=$(git branch --show-current) &&
+      test "$(git -C "$C/orig.git" rev-parse 'main^{tree}')" = "$(git -C "$C/rew.git" rev-parse 'main^^{tree}')" &&
       git -C "$C/rew.git" remote add origin "$C/rew.git" && git -C "$C/rew.git" worktree add -q "$C/wt" "$b" &&
       git -C "$C/wt" update-ref refs/remotes/origin/main "$(git -C "$C/rew.git" rev-parse refs/heads/main)" &&
       git -C "$C/orig.git" remote set-url origin "$C/orig.git" && git -C "$C/orig.git" worktree add -q "$C/ctl" "$b" &&
@@ -244,10 +263,14 @@ verification_plan:
       (cd "$C/wt" && .venv/bin/python -m scripts.checks.validation_result --verify-head &&
       .venv/bin/python -m scripts.history_scrub.verify --skip-diff "$HOME/history-cutover-step3-junit.xml" logs/debug/pytest-junit.xml --control "$C/ctl")
     expected: >-
-      The full tier exits 0, --verify-head attests the rewritten worktree, and SKIP_DIFF shows rewrite=0
+      Main's rewritten tip tree equals the original's (the seal's parent; rec-5844's note: verify reports main's tip
+      unchanged), the full tier exits 0, --verify-head attests the rewritten worktree, and SKIP_DIFF shows rewrite=0
       control_failed=0. The PREPARED line's digests are the ones every later block carries.
     fix_if: >-
-      A failure, or a cause=rewrite skip, is an unrouted SHA consumer: stop, unfreeze, and route it to the coordinator
+      Main's tip tree changed (a rule matched at main's tip, which the 2026-12-01 probe found clean): stop and route to
+      the coordinator, since rec-5844's note then needs a dispatched full tier on the rewritten main tip before the
+      deploy channels resume, which this plan does not schedule. A failure, or a cause=rewrite skip, is an unrouted SHA
+      consumer: stop, unfreeze, and route it to the coordinator
       (a readiness or plan amendment); never route it unplanned. cause=control_failed: stop and report it with the
       control evidence. A timeout is a block: re-run from the start.
     hermetic: false
@@ -257,15 +280,19 @@ verification_plan:
     action: >-
       Operator dry run in CloudShell (no token): the dry-run block clones the mirror (every ref, refs/pull included),
       writes the backup bundle to $HOME/history-scrub-backup, verifies it and restores it into a scratch mirror with
-      every ref equal, then repeats the rewrite and seal from a fresh clone and compares both digests. The operator
-      pastes the last three lines; the build session saves them to "$CUTOVER_DIR/dry-run.out".
+      every ref equal, and keeps there everything a rollback needs (the bundle, input-refs.txt, expected-refs.txt and
+      a checkout of the tool at --tool-sha, which the push removes from every branch); then it repeats the rewrite and
+      seal from a fresh clone, compares both digests, and rehearses the push and rollback code against a file:// copy
+      of the original (pushed, read back, rolled back, read back equal to the input refs). The operator pastes the last
+      four lines; the build session saves them to "$CUTOVER_DIR/dry-run.out".
     command: bin/venv-python -m scripts.history_scrub.cutover compare --work "$CUTOVER_DIR" --report "$CUTOVER_DIR/dry-run.out" --require-backup
     expected: >-
       MATCH, with BACKUP_OK naming the bundle's ref count (heads, tags and pull refs equal to the mirror's) and its
-      sha256, and DRY_RUN_MATCH naming the prepared digests.
+      sha256, DRY_RUN_MATCH naming the prepared digests, and REHEARSAL_OK (push and rollback round-tripped on the
+      file:// copy).
     fix_if: >-
-      INPUT_MOVED means the freeze leaked: find the moved ref, then restart at step 6. OUTPUT_DIFFERS or a missing
-      BACKUP_OK: stop; nothing is pushed.
+      INPUT_MOVED means the freeze leaked: find the moved ref, then restart at step 6. OUTPUT_DIFFERS, or a missing
+      BACKUP_OK or REHEARSAL_OK: stop; nothing is pushed.
     hermetic: false
     graduation: not-applicable
   - step: 8
@@ -274,9 +301,11 @@ verification_plan:
       On the operator's word for each, in order: the operator creates a fine-grained token (this repository only;
       Contents and Workflows read and write; one day), then unticks Actions in the repository's Actions settings
       (break-glass on terraform/github's enabled attribute, Decisions 283 cl.3 and 248 cl.1), then pastes the push block into
-      the same CloudShell session: it reads the token silently into the environment, checks the remote still equals
-      the input refs, pushes every ref in one atomic push with a per-ref lease on its input SHA, and reads the remote
-      back. Actions stay off until step 9 passes, so a rollback needs no second untick.
+      the same CloudShell session: it reads the token silently (read -rs) into GH_TOKEN in that shell only, never to a
+      file, checks the remote still equals the input refs, pushes every ref in one atomic push with a per-ref lease on
+      its input SHA, and reads the remote back; it leaves the token set for a rollback (the rollback block asks for it
+      again if the session ended), and step 10's block revokes and checks it. Actions stay off until step 9 passes, so
+      a rollback needs no second untick.
     command: bin/venv-python -m scripts.history_scrub.cutover compare --work "$CUTOVER_DIR" --report "$CUTOVER_DIR/push.out" --require-push
     expected: >-
       MATCH with PUSH_VERIFIED (refs=<n>, every ref updated, the remote's heads and tags equal to the expected refs).
@@ -294,7 +323,7 @@ verification_plan:
       Post-push proof, read-only, from a fresh bare clone, while Actions are still off: the rollback decision point.
     command: >-
       d=$(mktemp -d) && git clone -q --bare https://github.com/otl-labs/ontheloop.git "$d/r.git" &&
-      git -C "$d/r.git" for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags | sort | diff - "$CUTOVER_DIR/expected-refs.txt" &&
+      git -C "$d/r.git" for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags | LC_ALL=C sort | diff - "$CUTOVER_DIR/expected-refs.txt" &&
       seal=$(git -C "$d/r.git" rev-parse main) &&
       test "$(gh api "repos/otl-labs/ontheloop/actions/runs?head_sha=$seal" --jq .total_count)" = 0 &&
       anchor=$(bin/venv-python -c 'from scripts.checks.decisions.append_only_census import ANCHOR; print(ANCHOR)') &&
@@ -308,9 +337,13 @@ verification_plan:
       (Actions were off), the census ANCHOR is gone and maps to an ancestor of main, and all three categories have
       zero hits on every branch.
     fix_if: >-
-      Any failure: the operator, on the word, runs the rollback block (same token, Actions still off; it pushes the
-      bundle's heads and tags back with leases on the expected SHAs and prints ROLLBACK_VERIFIED); then step 10's
-      re-tick and revocation; the workstream halts until root-caused (never a silent retry).
+      Any failure: the operator, on the word, runs the rollback block from $HOME/history-scrub-backup (Actions still
+      off; it pushes the bundle's heads and tags back atomically with leases on the expected SHAs and prints
+      ROLLBACK_VERIFIED). If a ref moved after the push (a Dependabot head, the only expected mover), the atomic
+      rollback refuses and prints MOVED with the ref names only; then, on a second word, the operator re-runs it with
+      --leave-moved, which restores every other ref atomically and leaves the moved dependabot/* heads to be deleted by
+      the operator and recreated by Dependabot; a moved ref outside dependabot/*: stop for the coordinator. Then step
+      10's re-tick and revocation; the workstream halts until root-caused (never a silent retry).
     hermetic: false
     graduation: not-applicable
   - step: 10
@@ -323,11 +356,14 @@ verification_plan:
     command: >-
       t0=$(date -u +%Y-%m-%dT%H:%M:%SZ) &&
       gh api -X POST repos/otl-labs/ontheloop/actions/workflows/terraform-github-apply.yml/dispatches -f ref=main &&
-      run=$(gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-github-apply.yml/runs?event=workflow_dispatch&created=>=$t0" --jq '.workflow_runs[0].id') &&
+      run=$(gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-github-apply.yml/runs?event=workflow_dispatch&created=>=$t0" --jq '.workflow_runs[0].id // empty') &&
+      test -n "$run" &&
       gh api "repos/otl-labs/ontheloop/actions/runs/$run/jobs" --jq '.jobs[] | "\(.name) \(.status) \(.conclusion)"'
     expected: >-
-      Once the run completes (re-read the jobs; never sleep-poll in a loop): "preview completed success" and "apply
-      completed skipped"; the run id and the operator's 401 line recorded in EVIDENCE.md.
+      Once the run completes (re-read the jobs; never sleep-poll in a loop; an empty run id means the run is not
+      listed yet: re-run the last two lines once it shows): "preview completed success" and "apply completed skipped";
+      the run id and the operator's 401 line (the revocation block's check, then unset GH_TOKEN) recorded in
+      EVIDENCE.md.
     fix_if: >-
       A failed preview naming only github_actions_repository_permissions.this as TF_GITHUB_APPLY_GATE_CHANGE_UNNAMED
       means the re-enable reset allowed_actions or sha_pinning_required (the GHAS probe reads both, Decision 83): the
@@ -344,12 +380,15 @@ verification_plan:
     action: >-
       Unfreeze and the closing change. The build session's clone is decontaminated (every local ref replaced by the
       rewritten remote's, reflogs expired, unreachable objects pruned, scratch folders deleted) and proven clean; the
-      coordinator unfreezes (new threads only, from rewritten branches). The build session then commits the two sidecar
+      coordinator unfreezes (new threads only, from rewritten branches; until the closing merge the map is on main
+      without its check or code owner, so the coordinator holds any other PR touching config/history_scrub/ or
+      scripts/history_scrub/ until then). The build session then commits the two sidecar
       blocks ({{DATE}} = the push date) and implementation_declared true on top of its rewritten branch, runs the full
       tier, pushes fast-forward, and gets pr-validate green on the rewritten base (the first pull-request CI on the new
       history) and code review PROCEED; the PR merges only on the operator's typed word on the final diff.
     command: >-
       rm -rf "$CUTOVER_DIR" "$HOME/history-cutover-step3-junit.xml" &&
+      git worktree list --porcelain | awk '/^worktree /{print $2}' | grep -vx "$PWD" | xargs -r -n1 git worktree remove --force &&
       git fetch -q --prune --force origin '+refs/heads/*:refs/remotes/origin/*' &&
       b=$(git branch --show-current) && git checkout -q -B "$b" "origin/$b" &&
       git for-each-ref --format='%(refname)' | grep -v '^refs/remotes/origin/' | grep -vx "refs/heads/$b" | xargs -r -n1 git update-ref -d &&
@@ -420,12 +459,13 @@ verification_plan:
     action: >-
       Fourteen days after step 9's proof, on the operator's word: the operator deletes $HOME/history-scrub-backup in
       CloudShell and pastes the listing (operator ruling F3 A); the build session records it.
-    command: grep -qx 'BACKUP_DELETED' "$HOME/history-scrub-backup-deleted.out" 2>/dev/null || echo AWAITING_OPERATOR
+    command: grep -q '^BACKUP_DELETED ' /mnt/project-files/history-scrub/cutover/EVIDENCE.md
     expected: >-
-      The operator's pasted line "ls: cannot access '/home/cloudshell-user/history-scrub-backup': No such file or
-      directory" saved as BACKUP_DELETED; recorded in EVIDENCE.md with its date.
+      Exit 0: the operator's pasted line "ls: cannot access '/home/cloudshell-user/history-scrub-backup': No such
+      file or directory" is recorded in the project's shared EVIDENCE.md as a line starting "BACKUP_DELETED <date>"
+      (the build container may be gone by then; the shared file outlives it).
     fix_if: >-
-      Not yet 14 days: wait (the build thread holds a reminder). The folder still listed: ask again.
+      Exit 1 before day 14 is expected: wait (the build thread holds a reminder). The folder still listed: ask again.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -480,7 +520,7 @@ constraints:
   - >-
     Every live step is the operator's, on the operator's typed word in the build thread, one word per step (token,
     Actions off, push, Actions on, token revocation, rollback if needed, backup deletion); the session never pushes
-    rewritten history (Decision 203) and never calls GitHub's settings endpoints.
+    rewritten history (Decision 203) and never writes GitHub settings (reads such as the rulesets list are allowed).
   - >-
     The push happens only when CloudShell's input and output digests equal the prepared ones, only as one atomic
     push with a per-ref lease, and only with Actions off; never --force without leases, never a retry after a refusal
@@ -495,7 +535,8 @@ constraints:
     rehearsal flags); no module or test imports it (Decision 293).
   - >-
     No old session pushes after the push: the build clone is decontaminated and proven clean first (step 11), every
-    other thread restarts fresh from rewritten branches; SHA citations in Decisions, plans, the warehouse and memory
+    other thread restarts fresh from rewritten branches, and the operator deletes or re-clones any clone of their own
+    (a Remote Control device included) before pushing from it; SHA citations in Decisions, plans, the warehouse and memory
     stay historic (the map translates them).
   - No rescue agents or workaround loops (Decision 55); never skip, disable or quarantine a test to get green.
 context:
@@ -523,20 +564,54 @@ context:
     Probes 2026-12-01 (counts only): 55 heads, 0 tags, 2,665 pull refs, mirror 64 MB; only main-protection (admin
     bypass); push protection on; main's tip clean (#2604); 48 tips cut before 2026-11-30 hold the address in
     SECURITY.md only, so verify compares tips with the rules applied (readiness build confirmed 2026-12-01); no tip holds the AWS
-    id; Neon id unmeasured. UNPROVEN until step 4: CloudShell Python 3.12, cross-environment determinism, the atomic
-    push and admin bypass for a fine-grained token.
+    id; Neon id unmeasured. Account ids in ARN literals across main's history: 2 distinct, the caller's and the public
+    AWSSDKPandas layer account .pre-commit-config.yaml allowlists, so one literal (step 4's scan covers every branch).
+    UNPROVEN until step 4: CloudShell Python 3.12 and cross-environment determinism; until step 8: GitHub's atomic
+    push and the admin bypass for a fine-grained token.
   - >-
     Over 1,000 pushed commits ignore path filters, so Actions stay off from before the push to step 9; AWS clock
-    dispatches fail and may raise its Lambda-error alarm meanwhile (Decision 267, inferred; expected).
+    dispatches fail and may raise its Lambda-error alarm meanwhile (Decision 267, inferred; expected). Dependabot's
+    weekly runs default to Mondays: steps 7-9 run on another UTC day; its heads are the only expected movers.
   - >-
-    breadth_waived: selection_budget --paths 2026-12-01 predicts a 290-1,108 s test half (325 of 1,460 tests): the
-    hygiene manifest and ci_rca_taxonomy.yaml reach most check suites; no split relieves it.
+    breadth_waived: selection_budget --paths 2026-12-01 predicts a 290-1,108 s test half (326 of 1,460 tests; every
+    domain manifest selects about 217): the manifest and DECISIONS.md reach most check suites; no split relieves it.
+    red_overlap 20:45Z: blocked by critical ci_rca rec-5879 (deploy_gate retry) through shared test selection only;
+    this PR is plan text, and the build's step 2 re-runs red_overlap and waits for the repair.
   - >-
     Accepted: Verified badges are lost; Dependabot may stop rebasing open PRs; old SHAs stay fetchable through pull refs.
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:73d5de98ab9a75d2b0d5fa2af7bd27e7ac28240a40dd795c065379458defddda"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1e97d2f007a1914d6cc0e681466a4b691a007f6cb4659e14e70c03a6781e101c"}
   - {gate: wording-check, round: 1, verdict: PASS, digest: a661ab5e401cf707c09878a419c538e59b270363a35c9e2cfc5ff2b4c552daf2, base: cb433261d48c4e3fbe5890b66359bba1580219d6, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 19
+    findings:
+      - {id: "12c-1:sts-call-site-census", severity: blocking, origin: mechanical, anchor: "acceptance_criteria[0]", subject: "blocks would hold an aws sts line outside the census allow-list", disposition: fixed}
+      - {id: "12n:ci-rca-taxonomy-at-cap", severity: blocking, origin: mechanical, anchor: "scope[config/ci_rca_taxonomy.yaml]", subject: "taxonomy at 500 of 500 with no relief named", disposition: fixed}
+      - {id: "5c:map-deletion-skipped", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_commit_map.py]", subject: "a PR deleting or moving the map passed the check", disposition: fixed}
+      - {id: "10:rollback-not-robust", severity: blocking, origin: judgement, anchor: "verification_plan[9].fix_if", subject: "rollback inputs in /tmp, moved refs, unrehearsed block, token lifetime", disposition: fixed}
+      - {id: "12c:pre-globs-closure", severity: nit, origin: mechanical, anchor: "scope[scripts/checks/hygiene/_manifest.py]", subject: "pre_globs omit COMMON_GLOBS and registry.py", disposition: applied-wording}
+      - {id: "10:map-edit-integrity", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_commit_map.py]", subject: "a well-formed row redirect passed", disposition: applied-wording}
+      - {id: "12c:prepare-exit-masked", severity: nit, origin: mechanical, anchor: "verification_plan[4]", subject: "pipe to tail masked prepare's exit", disposition: applied-wording}
+      - {id: "12c:step4-dir-orphaned", severity: nit, origin: mechanical, anchor: "verification_plan[6]", subject: "step 4's work folder with its 0600 rules file was left", disposition: applied-wording}
+      - {id: "12c:expected-refs-order", severity: nit, origin: judgement, anchor: "verification_plan[9]", subject: "expected refs not re-sorted after the seal", disposition: applied-wording}
+      - {id: "12c:extra-worktree-root", severity: nit, origin: judgement, anchor: "verification_plan[11]", subject: "an extra worktree would keep old objects", disposition: applied-wording}
+      - {id: "12c:vp15-cannot-fail", severity: nit, origin: mechanical, anchor: "verification_plan[15]", subject: "step 15 always exited 0 and read a container file", disposition: applied-wording}
+      - {id: "12c:dispatch-run-race", severity: nit, origin: mechanical, anchor: "verification_plan[10]", subject: "empty run id right after dispatch", disposition: applied-wording}
+      - {id: "12k:recs-not-bundled", severity: nit, origin: judgement, anchor: "bundled_recommendations", subject: "closure rides the fail-open non-trailer route", disposition: build-note}
+      - {id: "10:settings-read-vs-constraint", severity: nit, origin: judgement, anchor: "constraints[1]", subject: "constraint said never calls settings endpoints", disposition: applied-wording}
+      - {id: "10:push-unproven-until-step-8", severity: nit, origin: judgement, anchor: "context[5]", subject: "atomic push and bypass first exercised at step 8", disposition: applied-wording}
+      - {id: "9:verify-tip-semantics", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "step 2 now asserts the readiness tip test on main", disposition: applied-wording}
+      - {id: "10:git-signature-handling", severity: nit, origin: judgement, anchor: "constraints[4]", subject: "versions recorded; equal digests are the gate", disposition: applied-wording}
+      - {id: "10:uv-fallback-unpinned", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "unpinned uv fallback dropped", disposition: applied-wording}
+      - {id: "10:other-account-literals", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "account-literal census recorded in context", disposition: applied-wording}
+      - {id: "12n:driver-size-relief", severity: nit, origin: judgement, anchor: "scope[scripts/history_scrub/cutover.py]", subject: "relief named: a third module by scope amendment", disposition: applied-wording}
+      - {id: "10:unfreeze-before-close", severity: nit, origin: judgement, anchor: "verification_plan[11]", subject: "window recorded; coordinator holds map-touching PRs", disposition: applied-wording}
+      - {id: "10:freeze-omits-dependabot", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "Dependabot Monday window and moved-ref rollback policy", disposition: applied-wording}
+      - {id: "11:red-before-wording", severity: nit, origin: mechanical, anchor: "acceptance_criteria[0]", subject: "red-before is an import error, not an assertion", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -562,20 +637,30 @@ execution_steps:
     git and filter-repo versions, then PROBE_MATCH or DRY_RUN_MATCH; never pushes). push --work --remote (token
     from GH_TOKEN only, through a credential helper that reads the environment; ls-remote equal to input-refs.txt;
     one git push --atomic with --force-with-lease=<ref>:<input sha> per ref; ls-remote equal to expected-refs.txt;
-    PUSH_VERIFIED refs=). rollback --work --remote --bundle (the bundle's heads and tags pushed back atomically with
-    leases on the expected SHAs; ls-remote equal to input-refs.txt; ROLLBACK_VERIFIED). compare --work --report
+    PUSH_VERIFIED refs=). rollback --work --remote --bundle [--leave-moved] (reads only the $HOME folder; the
+    bundle's heads and tags pushed back atomically with leases on the expected SHAs; a moved ref refuses the whole
+    push and prints MOVED with names only, unless --leave-moved drops refs/heads/dependabot/* movers from the push and
+    refuses any other mover; ls-remote equal to input-refs.txt on every restored ref; ROLLBACK_VERIFIED). The seal
+    rewrites main's expected-refs.txt row and re-sorts the file with LC_ALL=C. compare --work --report
     [--require-backup|--require-push] (MATCH only when the pasted lines name the prepared digests). The blocks: set
-    -euo pipefail, umask 077, a /tmp work folder, Python 3.12 (dnf, else a uv-managed interpreter), filter-repo by
-    hash, a --depth 1 fetch of --tool-sha, the account from aws sts get-caller-identity into a 0600 file, the
-    public rules as a quoted heredoc; the push and rollback blocks read the token with read -rs; the last block
-    lines run the 401 check and unset it.
+    -euo pipefail, umask 077, a /tmp work folder for the rewrite only, $HOME/history-scrub-backup for everything a
+    rollback needs, Python 3.12 from dnf (none: the probe fails and stops; no unpinned fallback), filter-repo by
+    hash, a --depth 1 fetch of --tool-sha, the account read from $HOME/history-scrub-backup/account (refused unless
+    the file is mode 0600 and holds exactly 12 digits; the operator writes it first with the one account line the build
+    handoff gives, aws sts get-caller-identity --query Account --output text, so no repository code calls STS and the
+    census in tests/test_sts_call_sites.py stays unchanged), the
+    public rules as a quoted heredoc; the push and rollback blocks read the token with read -rs only when GH_TOKEN is
+    unset and never unset it; a fifth block, the revocation block (step 10), runs the 401 check and unsets it.
   - >-
     2. tests/history_scrub/test_cutover.py and test_cutover_blocks.py: local repositories (several branches, a planted token built at runtime, a
     fake refs/pull ref on the remote), a file:// bare remote, and a stub git-filter-repo on PATH that rewrites with
     plain git and writes filter-repo's commit-map; a wrapper git on PATH records argv for the token test.
   - >-
-    3. scripts/checks/hygiene/validate_commit_map.py, its Entry, its ci_rca_taxonomy row and its mirror test (absent,
-    valid, malformed, live-row cases on small repositories; the CODEOWNERS assertion).
+    3. scripts/checks/hygiene/validate_commit_map.py, its Entry, its ci_rca_taxonomy row (with the flow-style relief:
+    before committing, yaml.safe_load of origin/main's file plus the one new row equals HEAD's) and its mirror test
+    (absent, valid, malformed, live-row, deleted or moved, edited cases on small repositories; the CODEOWNERS
+    assertion). Driver over 500 SLOC at build time: its git
+    helpers move to a third module through a scope amendment the coordinator routes, never a raise.
   - 4. Steps 1-3 of the Verification Plan, then the draft PR, code review, and steps 4-10 with the operator.
   - >-
     5. Step 11: decontaminate and prove the clone, then apply the sidecar's two blocks verbatim ({{DATE}} only), set
