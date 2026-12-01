@@ -124,8 +124,14 @@ def fetch(repo: str, resolution: dict[str, Any], token: str | None) -> dict[str,
         "merge_base_texts": texts,
         "check_runs": checks,
         "body_author_association": str(pull.get("author_association") or ""),
+        "body_author_login": str((pull.get("user") or {}).get("login") or ""),
         "comments": [
-            {"body": str(c.get("body") or ""), "author_association": str(c.get("author_association") or "")} for c in comments
+            {
+                "body": str(c.get("body") or ""),
+                "author_association": str(c.get("author_association") or ""),
+                "author_login": str((c.get("user") or {}).get("login") or ""),
+            }
+            for c in comments
         ],
         "head_ref": str((pull.get("head") or {}).get("ref") or ""),
     }
