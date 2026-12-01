@@ -72,6 +72,13 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_first_party_packages",
+        module="scripts.checks.hygiene.validate_first_party_packages",
+        attr="validate_first_party_packages",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_placement",
         module="scripts.checks.hygiene.validate_placement",
         attr="validate_placement",
