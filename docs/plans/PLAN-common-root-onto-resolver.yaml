@@ -6,7 +6,7 @@ slug: common-root-onto-resolver
 intent: >-
   Move scripts/checks/_common.py's ROOT off its own module location onto the scripts.paths resolver (rec-5824), so
   every check that reads _common.ROOT finds the project by argument, OTL_PROJECT_ROOT or walk-up from the working
-  directory: ROOT becomes a PEP 562 module attribute over scripts.paths.current().project_root, the eleven reads that
+  directory: ROOT becomes a PEP 562 module attribute over scripts.paths.current().project_root, the reads that
   evaluate ROOT at import become call-time reads so nothing raises at import, the pre-glob gate learns that
   _common reaches scripts/paths, and the file-location ratchet stops ROOT patch sites in tests from growing, so new
   tests use the fixture_project override instead (Decision 292 cl.5: code moves onto the resolver before each package
@@ -18,7 +18,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped):
   rec-5564 (High; release-boundary audit RB-01 slice NEW-3, audits/release-boundary-79f93f087.yaml), the second of
   two ordered units (rec-5824 first), serving deferred T4.24. Closes no roadmap criterion.
-cites: [dec:128, dec:170, dec:211, dec:292]
+cites: [dec:128, dec:170, dec:205, dec:211, dec:292]
 scope:
   - file: scripts/checks/_common.py
     action: Modify
@@ -85,15 +85,34 @@ scope:
     new_imports: []
   - file: scripts/checks/validation_result.py
     action: Modify
-    purpose: RESULT_PATH becomes a lazy module attribute (PEP 562) computed from _common.ROOT; internal reads go through the module attribute.
+    purpose: >-
+      RESULT_PATH becomes a lazy module attribute (PEP 562) computed from _common.ROOT; internal reads go through the
+      module attribute, and write_completed's def-time default `path: Path = RESULT_PATH` becomes None, resolved in
+      the body.
     new_imports: []
-  - file: scripts/session/preflight.py
-    action: Modify
-    purpose: PREFLIGHT_REPORT becomes a lazy module attribute; internal reads go through the module attribute.
   - file: scripts/roadmap/plan_obligations.py
     action: Modify
-    purpose: The module alias ROOT = _common.ROOT becomes a lazy module attribute; internal reads go through the module attribute.
+    purpose: >-
+      The module alias ROOT = _common.ROOT and _CONTRACT_PATH (line 45, ROOT-derived) become lazy module attributes;
+      internal reads go through the module attribute, so the five existing patch.object(_CONTRACT_PATH) sites still
+      steer them.
     new_imports: []
+  - file: scripts/personas/run.py
+    action: Modify
+    purpose: >-
+      main() sets os.environ["OTL_PROJECT_ROOT"] to its own ROOT (the main checkout) unconditionally, after the
+      sys.path pin and the snapshot check and before the verb import, so every persona verb that reaches
+      _common.ROOT (plan_input -> plan_obligations, materialise, keyed_run, dual_run, the input builders) resolves
+      main and never the job's working directory ($RUNNER_TEMP/work) or an inherited value (main-only, rec-5133).
+      The name is a string literal (run.py stays stdlib-only at import, so it cannot import scripts.paths); a test
+      pins it equal to scripts.paths.ENV_VAR. The docstring's root invariant names the pin.
+    new_imports: []
+  - file: tests/personas/test_run.py
+    action: Modify
+    purpose: >-
+      test_main_pins_project_root_to_main_checkout (an inherited OTL_PROJECT_ROOT pointing elsewhere is replaced by
+      run.ROOT before the verb module imports) and test_pinned_env_name_matches_resolver (equals
+      scripts.paths.ENV_VAR).
   - file: scripts/checks/hygiene/validate_placement.py
     action: Modify
     purpose: >-
@@ -124,24 +143,43 @@ scope:
   - file: scripts/checks/hygiene/validate_file_location_roots.py
     action: Modify
     purpose: >-
-      A second never-rise counter: for each changed test file under tests/, the number of ROOT patch sites
-      (patch("<dotted>.ROOT"), patch.object(<mod>, "ROOT"), monkeypatch.setattr(<mod>, "ROOT") or
-      monkeypatch.setattr("<dotted>.ROOT")) must not rise against the base; the fix text names the fixture_project
-      fixture and scripts.paths.use_project. Same base handling and examined() unit as the root counter.
+      A second never-rise counter over the diff's test files under tests/ (changed, added, deleted and renamed, so a
+      split or a move nets out): the total of resolver ROOT patch sites at head must not exceed the same total at
+      base (the merge-base, as the root counter uses; an unparseable file counts 0, as `_count` does). A deliberately
+      coarse, shallow-AST count (consult advice: a never-rise ratchet steers honest authors, it does not stop
+      adversaries). A site is (a) any call with an argument whose text names a resolver ROOT: a str constant, a Name
+      bound once at module level to a str constant, or an f-string's literal parts, ending `_common.ROOT`,
+      `scripts.validate.ROOT` or `plan_obligations.ROOT`; (b) any call whose first argument's dotted text ends
+      `_common`, `plan_obligations` or `validate` and whose second argument is the string "ROOT" (patch.object,
+      monkeypatch.setattr, setattr, mocker.patch.object alike); or (c) an assignment to `<that receiver>.ROOT`. Text
+      naming `preflight.` or `ops_portal.` never counts (those `_common` modules are not on the resolver), nor does
+      any other module's ROOT, so the fix text (use the fixture_project fixture or scripts.paths.use_project)
+      always applies. Accepted residue: a helper or fixture wrapping one patch is one site however many callers it
+      gains, and a revert that restores deleted tests reads as a rise (the root counter's known blind spot). Same
+      examined() unit as the root counter.
   - file: tests/checks/hygiene/test_validate_file_location_roots.py
     action: Modify
     purpose: >-
-      Mirror nodes: a new ROOT patch site in a changed test file fails; an unchanged or lower count passes; each of
-      the four patch shapes counts; a fixture_project use does not count; the Entry's pre_globs match a tests/ path.
+      Mirror nodes: a new resolver ROOT patch site in a changed test file fails; an unchanged or lower total passes;
+      each counted shape counts (string target, a Name-constant target, an f-string with a `._common.ROOT` tail,
+      patch.object and monkeypatch.setattr on a `_common` receiver, a string-form monkeypatch.setattr, a direct
+      `X._common.ROOT = ...` assignment, an alias target); a preflight or other non-resolver ROOT patch does not
+      count; moving sites between files in one diff nets out; a fixture_project use does not count; the Entry's
+      pre_globs match a tests/ path.
   - file: tests/checks/_common/test_project_resolver.py
     action: Create
     purpose: >-
       test_migrated_check_runs_against_fixture_project_from_other_cwd (a subprocess whose cwd is a fixture project's
       subdirectory imports a migrated check and prints _common.ROOT, which equals the fixture root);
       _common.ROOT follows use_project and restores; mock.patch, patch.object and monkeypatch of _common.ROOT still
-      steer _root(); importing _common and the converted modules with cwd outside any project does not raise;
-      an AST guard over scripts/ and src/ fails any _common.ROOT read evaluated at import (module scope, class body,
-      default argument or decorator) and any module-scope `from scripts.checks._common import ROOT`.
+      steer _root(); importing _common and the converted modules with cwd outside any project does not raise
+      (a preservation node: green on origin/main, red on the half-migrated state with the switch applied and the
+      conversions not); test_plan_obligations_report_from_outside_project runs plan_obligations.build_report in a
+      subprocess whose cwd is outside any project, with OTL_PROJECT_ROOT pinned as run.py pins it, and gets a report;
+      an AST guard over scripts/ and src/ fails any import-time read (module scope, class body, default argument or
+      decorator) of ROOT through a receiver bound to scripts.checks._common or a lazy alias module (resolved by the
+      file's imports, so scripts.preflight._common and scripts.ops_portal._common are not flagged), and any
+      module-scope `from scripts.checks._common import ROOT`.
   - file: tests/checks/test__schema.py
     action: Modify
     purpose: Each shared glob tuple carries scripts/paths/** and its original core glob.
@@ -155,14 +193,17 @@ followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - scripts/checks/_common.py has no ROOT = Path(__file__) line, and _common.ROOT resolves a fixture project from a subdirectory in a subprocess.
-  - Importing _common and every converted module from a directory outside any project does not raise.
+  - Importing _common and every converted module from a directory outside any project does not raise, and persona-verdict's main-checkout code resolves the main checkout from any working directory.
   - validate_pre_glob_closure passes with every glob-gated check reaching scripts/paths through _common.
-  - A new ROOT patch site in a changed test file fails validate_file_location_roots.
-  - The new tests fail on origin/main and pass on HEAD; validate --pre and the full tier pass before hand-off.
+  - A new resolver ROOT patch site in a diff's test files fails validate_file_location_roots; a non-resolver target or a move between files does not.
+  - Each node whose obligation says red before fails on origin/main (the preservation nodes are green there and red on the half-migrated state); all pass on HEAD; validate --pre and the full tier pass before hand-off.
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: Run the new and changed mirror nodes; each must fail on origin/main and pass on HEAD.
+    action: >-
+      Run the new and changed mirror nodes. Each node whose obligation says red before fails on origin/main's code;
+      the preservation nodes are green there and are checked red on the half-migrated state (switch applied,
+      conversions not). All pass on HEAD.
     command: >-
       bin/venv-python -m pytest
       tests/checks/_common/test_project_resolver.py::test_migrated_check_runs_against_fixture_project_from_other_cwd
@@ -174,12 +215,19 @@ verification_plan:
       tests/checks/hygiene/test_validate_file_location_roots.py::test_patch_site_shapes
       tests/checks/hygiene/test_validate_file_location_roots.py::test_entry_globs_match_tests_path
       tests/checks/test__schema.py::test_shared_globs_carry_resolver
-      tests/checks/hygiene/validate_placement/test_validate_placement.py::test_declares_examined_routes -q
+      tests/checks/hygiene/validate_placement/test_validate_placement.py::test_declares_examined_routes
+      tests/checks/_common/test_project_resolver.py::test_plan_obligations_report_from_outside_project
+      tests/checks/hygiene/test_validate_file_location_roots.py::test_non_resolver_target_not_counted
+      tests/checks/hygiene/test_validate_file_location_roots.py::test_fstring_target_counted
+      tests/checks/hygiene/test_validate_file_location_roots.py::test_moved_sites_net_out
+      tests/checks/hygiene/test_validate_file_location_roots.py::test_assignment_and_name_target_counted
+      tests/personas/test_run.py::test_main_pins_project_root_to_main_checkout
+      tests/personas/test_run.py::test_pinned_env_name_matches_resolver -q
     expected: All pass.
     fix_if: A failure - fix the switch, the conversions or the counter, never the assertion.
     hermetic: true
     graduation: waive
-    graduation_waiver_reason: All three mirror files run in the fast tier's affected-set selection whenever their sources change.
+    graduation_waiver_reason: All six test files run in the fast tier's affected-set selection whenever their sources change.
   - step: 2
     phase: pre-deploy
     action: Prove the pre-glob gate covers scripts/paths, the tier gate reads the splats as unchanged coverage, and the manifests stay under their size limits.
@@ -250,7 +298,7 @@ test_obligations:
     behavior: No module reads _common.ROOT at import.
     verification_step: 1
     test_selector: tests/checks/_common/test_project_resolver.py::test_no_import_time_root_reads
-    red_green_expectation: red before (eleven import-time reads), green after
+    red_green_expectation: red before (the import-time reads), green after
   - source: scripts/checks/validation_result.py
     behavior: Importing the converted modules outside any project does not raise.
     verification_step: 1
@@ -281,41 +329,46 @@ test_obligations:
     verification_step: 1
     test_selector: tests/checks/hygiene/test_validate_file_location_roots.py::test_entry_globs_match_tests_path
     red_green_expectation: red before (no tests/*.py glob), green after
+  - source: scripts/personas/run.py
+    behavior: main() pins OTL_PROJECT_ROOT to the main checkout before the verb imports, replacing an inherited value.
+    verification_step: 1
+    test_selector: tests/personas/test_run.py::test_main_pins_project_root_to_main_checkout
+    red_green_expectation: red before (no pin), green after
+  - source: scripts/checks/hygiene/validate_file_location_roots.py
+    behavior: A patch of a module not on the resolver does not count, and an evaluable f-string target does.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_validate_file_location_roots.py::test_non_resolver_target_not_counted
+    red_green_expectation: red before (no patch-site counter), green after
   - source: scripts/validate.py
     behavior: Its former import-time ROOT read is a call-time read, so importing it outside any project does not raise.
     verification_step: 1
     test_selector: tests/checks/_common/test_project_resolver.py::test_import_outside_project_does_not_raise
-    red_green_expectation: red before (the import evaluates ROOT and raises outside a project), green after
-  - source: scripts/session/preflight.py
-    behavior: Its former import-time ROOT read is a call-time read, so importing it outside any project does not raise.
-    verification_step: 1
-    test_selector: tests/checks/_common/test_project_resolver.py::test_import_outside_project_does_not_raise
-    red_green_expectation: red before (the import evaluates ROOT and raises outside a project), green after
+    red_green_expectation: preservation (green on origin/main; red on the half-migrated state, where the import evaluates the lazy ROOT outside a project), green after
   - source: scripts/roadmap/plan_obligations.py
     behavior: Its former import-time ROOT read is a call-time read, so importing it outside any project does not raise.
     verification_step: 1
     test_selector: tests/checks/_common/test_project_resolver.py::test_import_outside_project_does_not_raise
-    red_green_expectation: red before (the import evaluates ROOT and raises outside a project), green after
+    red_green_expectation: preservation (green on origin/main; red on the half-migrated state, where the import evaluates the lazy ROOT outside a project), green after
   - source: scripts/checks/hygiene/validate_prose_allowlist.py
     behavior: Its former import-time ROOT read is a call-time read, so importing it outside any project does not raise.
     verification_step: 1
     test_selector: tests/checks/_common/test_project_resolver.py::test_import_outside_project_does_not_raise
-    red_green_expectation: red before (the import evaluates ROOT and raises outside a project), green after
+    red_green_expectation: preservation (green on origin/main; red on the half-migrated state, where the import evaluates the lazy ROOT outside a project), green after
   - source: scripts/checks/contracts/validate_maintenance_policy_matrix.py
     behavior: Its former import-time ROOT read is a call-time read, so importing it outside any project does not raise.
     verification_step: 1
     test_selector: tests/checks/_common/test_project_resolver.py::test_import_outside_project_does_not_raise
-    red_green_expectation: red before (the import evaluates ROOT and raises outside a project), green after
+    red_green_expectation: preservation (green on origin/main; red on the half-migrated state, where the import evaluates the lazy ROOT outside a project), green after
   - source: scripts/checks/deps/affected_tests.py
     behavior: Its former import-time ROOT read is a call-time read, so importing it outside any project does not raise.
     verification_step: 1
     test_selector: tests/checks/_common/test_project_resolver.py::test_import_outside_project_does_not_raise
-    red_green_expectation: red before (the import evaluates ROOT and raises outside a project), green after
+    red_green_expectation: preservation (green on origin/main; red on the half-migrated state, where the import evaluates the lazy ROOT outside a project), green after
   - source: scripts/checks/_pytest_diff.py
     behavior: Its former import-time ROOT read is a call-time read, so importing it outside any project does not raise.
     verification_step: 1
     test_selector: tests/checks/_common/test_project_resolver.py::test_import_outside_project_does_not_raise
-    red_green_expectation: red before (the import evaluates ROOT and raises outside a project), green after
+    red_green_expectation: preservation (green on origin/main; red on the half-migrated state, where the import evaluates the lazy ROOT outside a project), green after
   - source: scripts/checks/ci_guards/_manifest.py
     behavior: Each gated Entry reaching _common splats a shared _schema tuple, so its pre_globs cover scripts/paths at unchanged coverage.
     verification_step: 3
@@ -373,7 +426,7 @@ test_obligations:
     waiver_reason: Data rows only; VP step 3 runs rec-5836's parity node over the live manifests and VP step 2 runs validate_pre_glob_closure (coverage) and validate_tier_demotion_markers (no narrowing).
 constraints:
   - Builds after rec-5824 (merged, PR #2623) and rec-5836 (the tier gate and the roster direction bound resolve _schema splats; the manifest evaluator enforces literal-or-proven-splat tier fields).
-  - Behaviour-neutral inside this repository; ROOT changes only for a caller whose working directory is outside it.
+  - Behaviour-neutral for every caller whose working directory is inside its own code's checkout. The one family that runs code from another checkout (persona-verdict and persona-placement-rerun, through scripts/personas/run.py with cwd $RUNNER_TEMP/work) is pinned to the main checkout by run.py; a census of every workflow-invoked script path found no other that reaches scripts.checks._common (dependency_graph descendants, 1 Dec).
   - Nothing raises at import (AGENTS.md Safety); no Path(__file__) fallback for ROOT.
   - Existing ROOT patch sites stay; only growth is gated.
   - No rescue agents or workaround loops (Decision 55).
@@ -390,13 +443,37 @@ context:
   - "Decision-scout round 3: FLAGS_FOUND. CITE: 292, 211, 170, 128. No CONTRADICT. SPIRIT 187 NOTE (tests/*.py is a recursive gain the literal-only direction bound misses) -- answered: the gain is stated and justified in the hygiene manifest row; the bound's literal comparison is filed as rec-5837. Decisions triaged: 241 of 241. Roadmap items intersected: 22; CONFLICT: 0; RELATED: 22. Serves: NS.7 3/5."
   - "Decision-scout round 1: FLAGS_FOUND. CITE: 292, 211, 170, 128. CONTRADICT 187 WARN (splats read as narrowings) -- answered by rec-5836 (split out). CONTRADICT 208 NOTE (declared breach still fails at the cap) -- answered in the Breadth line. SPIRIT 169 NOTE -- answered by rec-5836 (the AST reader resolves the named tuples). Decisions triaged: 241 of 241. Roadmap items intersected: 22; CONFLICT: 0; RELATED: 22. Serves: NS.7 3/5."
   - "Decision-scout round 2: FLAGS_FOUND. CITE: 292, 211, 170, 128. CONTRADICT 235 WARN (the PR would edit its own floor judge) and SPIRIT 247 NOTE -- answered by the operator's split (rec-5836 first). CONTRADICT 187 NOTE (resolve base splats against the base _schema blob) -- adopted in rec-5836. Decisions triaged: 241 of 241. Roadmap items intersected: 22; CONFLICT: 0; RELATED: 22. Serves: NS.7 3/5."
-  - "Decision-scout round 4 (roster row moved to rec-5836): NO_FLAGS. CITE: 292, 211, 170, 128. Decisions triaged: 241 of 241. Roadmap items intersected: 22; CONFLICT: 0; RELATED: 22. Serves: NS.7 3/5."
+  - "Decision-scout round 4 (roster row moved to rec-5836; its fingerprint equals round 1's because the scope paths and cites match round 1's again, and the round 1 flags were answered by rec-5836's merged plan): NO_FLAGS. CITE: 292, 211, 170, 128. Decisions triaged: 241 of 241. Roadmap items intersected: 22; CONFLICT: 0; RELATED: 22. Serves: NS.7 3/5."
+  - "Graduated shards kept, not edited (their nodes in tests/personas/test_run.py are unchanged; two nodes are added): persona-placement-rerun-integrity-read, persona-verdict-fixture-run-units."
+  - "Consult (fable, advisory, second blocking finding on the validate_file_location_roots row): adopted the coarse shallow-AST count over target resolution, closing the Name-constant (4 live sites), direct-assignment (8), string-form setattr (4) and Attribute-receiver forms; the f-string tail no longer matches preflight's _common. Not adopted: a runtime conftest hook (spelling-proof, but needs a per-test baseline and a full run, so not diff-local)."
+  - "Decision-scout round 5 (after critique r1): FLAGS_FOUND. CITE: 292, 211, 170, 128, 205 (cl.2: the verdict job runs main's code; the run.py pin keeps it unconditional). CONTRADICT 224 NOTE (the project.root row says this repository does not use the setting) -- answered: run.py sets the value in-process for its own run, which Decision 224 cl.1 excludes from configuration (values CI or a runtime sets on its own), so the row stays unchanged. Decisions triaged: 241 of 241. Roadmap items intersected: 22; CONFLICT: 0; RELATED: 22. Serves: NS.7 3/5."
+  - "Persona entry point (critique r1 Q4): scripts/personas/run.py and tests/personas/test_run.py sit in the Agents in GitHub workspace's persona area; the change is a one-line environment pin that keeps run.py's own root invariant. Tell that workspace when the build opens its PR."
+  - "NEAR_CAP fallbacks (critique r1 12n): _pytest_diff.py (headroom 5), ci_guards/_manifest.py (3) and validate.py (19) are measured on the build head; if ruff wrapping pushes one over, move one helper of that file into a sibling module (Decision 128), never a budget raise."
+  - "Build note (critique r1 9): the rehearsal figures (6 switch failures, 87 of 96 gated Entries, the breadth breach) predate rec-5836's build; measure them again on the build head before editing."
   - "rec-5836 plan merged (#2629, fd1f481a): its build adds scripts/checks/_manifest_globs.py and makes validate_check_manifests and the gate's head pass require flat all-string _schema tuples splatted as (*NAME, ...) under an unaliased `from scripts.checks._schema import NAME`, every Entry field by keyword. The roster direction bound (TestPaydownDirection) resolves splats there, so this plan does not edit it."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d87597f09e671ac3a2e1cba63dd4ce503fd6d81c9e4f0baf15b869199e5abfb1"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6fe52026e2c3c76f742b64ecfd3f85524f8b96e4740da329343864b5ef294ab5"}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ca9e06d9a0e7d49ad868715396020949d2dde70ed814265d49f0181967d86368"}
   - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:d87597f09e671ac3a2e1cba63dd4ce503fd6d81c9e4f0baf15b869199e5abfb1"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 8
+    findings:
+      - {id: Q4-constraints-1, severity: blocking, origin: judgement, anchor: "constraints[1]", subject: "persona-verdict runs main's code from $RUNNER_TEMP/work, so plan_obligations.ROOT would not resolve; run.py pins OTL_PROJECT_ROOT to main, workflow census recorded, outside-cwd node added", disposition: fixed}
+      - {id: 5c-fstring, severity: blocking, origin: mechanical, anchor: "scope[scripts/checks/hygiene/validate_file_location_roots.py]", subject: "f-string patch targets uncounted (75 sites); coarse count matches the literal ._common.ROOT tail, plus Name-constant, assignment and string-setattr forms (consult)", disposition: fixed}
+      - {id: 5c-targets, severity: blocking, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_file_location_roots.py]", subject: "counter counted non-resolver ROOT targets the fix text cannot steer; now only _common, validate and plan_obligations ROOT text, never preflight or ops_portal", disposition: fixed}
+      - {id: 12c-1-vp1, severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "two nodes are preservation guards; relabelled, red on the half-migrated state", disposition: fixed}
+      - {id: 8-preflight, severity: nit, origin: mechanical, anchor: "scope[scripts/session/preflight.py]", subject: "preflight's _common is scripts.preflight._common; row and obligation dropped", disposition: fixed}
+      - {id: 8-second-order, severity: nit, origin: mechanical, anchor: "scope[scripts/roadmap/plan_obligations.py]", subject: "_CONTRACT_PATH and validation_result's def-time default named; AST guard resolves receivers by import", disposition: fixed}
+      - {id: 9-exec-0, severity: nit, origin: mechanical, anchor: "execution_steps[0]", subject: "rehearsal figures re-measured on the build head", disposition: fixed}
+      - {id: 12n-nearcap, severity: nit, origin: mechanical, anchor: "scope[scripts/checks/_pytest_diff.py]", subject: "NEAR_CAP fallback named: move a helper to a sibling module", disposition: fixed}
+      - {id: 5c-split, severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_file_location_roots.py]", subject: "split or moved test file read as a rise; counter now totals over the diff's test files", disposition: fixed}
+      - {id: 12o-counts, severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "waiver reasons recounted", disposition: fixed}
+      - {id: gate-rounds-3, severity: nit, origin: judgement, anchor: "gate_rounds[3]", subject: "round 4 fingerprint equal to round 1 explained in context", disposition: fixed}
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e5226c2e142bbf8f15a5b8b1b0020cd91b47dd845697729d13be0394c2dad9ca"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -406,7 +483,7 @@ pre_implementation_checklist:
 execution_steps:
   - Confirm rec-5836's build is on main (validate_tier_demotion_markers resolves _schema splats); stop and report if not.
   - Add the _schema tuples and splat them in the twelve manifests; confirm step 2.
-  - Convert the eleven import-time reads; then switch _common.ROOT and add _root().
+  - Measure the rehearsal figures again on the build head; convert the import-time reads (including plan_obligations._CONTRACT_PATH and validation_result's def-time default); pin OTL_PROJECT_ROOT in scripts/personas/run.py; then switch _common.ROOT and add _root().
   - Add the patch-site counter, its tests/*.py glob and mirror nodes; add test_project_resolver.py and the graduation fixture paths.
   - Execute the Verification Plan; loop until pass (Decision 55).
   - 'Report: what was implemented, verification results'
