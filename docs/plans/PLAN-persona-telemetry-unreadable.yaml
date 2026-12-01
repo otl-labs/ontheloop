@@ -1,0 +1,370 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-telemetry-unreadable
+intent: Stop the hourly persona telemetry sweep from going red on a single transient GitHub API read failure, while it still
+  reds on a read that keeps failing, and make every unreadable run print its id and stage, so the loss alarm on verdict persona
+  telemetry (T4.32) stays trustworthy and rec-5842's red on main clears.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-telemetry-unreadable.yaml
+phase: T4.32 (ci_rca repair of rec-5551's sweep, PLAN-persona-telemetry-send). Closes no criterion; soft-warn category ci_rca.
+cites:
+- dec:55
+- dec:226
+- dec:250
+- dec:290
+amends: []
+introduces: []
+scope:
+- file: scripts/personas/telemetry_send.py
+  action: Modify
+  purpose: 'Sweep.get retries a failed GET once, after time.sleep(RETRY_DELAY_S) (new constant, 2 s), only for a transient
+    class: HTTP 500/502/503/504, OSError/TimeoutError/http.client.HTTPException (network), or a 200 whose body is not a JSON
+    object (body). 401/403/404/422/429 and any other status (http_4xx) are never retried. No retry once RETRY_CAP (new constant,
+    5) retries were spent this sweep or when budget.remaining() < STOP_TAKING_S. A counted GET counts each attempt against
+    GET_CAP; the cap is still checked only before a run starts. A read that still fails raises _Unreadable carrying fixed
+    stage, class and tries tokens; http.client.HTTPException and a non-object 200 body now count unreadable instead of aborting
+    the sweep (today IncompleteRead ends it as error=IncompleteRead and a list body raises AttributeError). Every counted
+    unreadable appends one line to self.lines: "unreadable run=<id> attempt=<n> stage=<listing_row|admit|artifacts|jobs> class=<http_5xx|http_4xx|network|body|row>
+    tries=<0|1|2>" (run=unknown attempt=unknown when the row''s id or attempt is unusable; class=row tries=0 for a row or
+    provenance field defect, no GET); run_sweep''s repo-id failure appends "unreadable run=none attempt=none stage=repo class=<...>
+    tries=<1|2>", with class=body when a 200 answer lacks a usable id (KeyError, TypeError or ValueError). Stage tokens: listing_row
+    is a defect in the row fields one() parses (id, run_attempt, created_at); admit is a missing provenance field in admit()
+    (repository, head_repository, head_branch, path, event). The listing pages and the repo read get the same retry through
+    Sweep.get. run_sweep''s red rule is unchanged: any unreadable after the retry reds (Decision 250 cl.2).'
+  new_imports: []
+- file: tests/personas/telemetry_send_fakes.py
+  action: Create
+  purpose: 'SLOC relief (test file 487 of 500 at planning): move make_zip, document, telemetry_zip, FakeGitHub and FakeWriter,
+    with the ROOT, NOW and AGENT constants they use, out of test_telemetry_send.py unchanged (precedent tests/personas/dual_run_fakes.py;
+    Decision 131 allows a non-test_ helper import). Give FakeGitHub a fail_first list of (needle, exact, answer, n) entries:
+    exact=True matches the whole path (the repo read /repos/otl-labs/ontheloop is a prefix of every path, so it must match
+    exactly), else substring; answer is a status with body b''{}'', a (200, raw body bytes) pair, or an exception instance
+    to raise; the entry fails its first n matching calls, then the fake serves normally.'
+  new_imports: []
+- file: tests/personas/test_telemetry_send.py
+  action: Modify
+  purpose: 'Import the fakes from telemetry_send_fakes. Add test_unreadable_run_prints_its_id_and_retries_once (rec-5842''s
+    acceptance node), parametrized: (a) transient cases failing once - artifacts 500, jobs 500 (no-upload run), URLError on
+    artifacts, listing page 503, repo read 502 (exact needle): exit 0, unreadable=0, no unreadable line, the failing path
+    requested exactly twice, the run recorded (listing=complete for the listing case); (b) a persistent case - artifacts 500
+    on both attempts: exit 1, the line "unreadable run=801 attempt=1 stage=artifacts class=http_5xx tries=2", the run not
+    in the cursor. Add test_unreadable_retry_bounds: seven runs whose artifacts always answer 500 make at most RETRY_CAP retries
+    and all count unreadable; a listing page failing once with 503 while budget.remaining() is below STOP_TAKING_S is not
+    retried (one request, no sleep call, listing=incomplete, exit 1); an IncompleteRead and a 200 list body on artifacts each
+    count unreadable (class=network, class=body) while a later run is still sent and no error= line prints. Extend test_unreadable_provenance_and_listing_red_and_retry
+    so each persistent failure still exits 1, keeps the run out of the cursor and prints its exact line: artifacts_500 ->
+    stage=artifacts class=http_5xx tries=2 and two requests; artifacts_403 -> stage=artifacts class=http_4xx tries=1 and one
+    request; missing_field (head_branch, read in admit()) -> stage=admit class=row tries=0; a new missing_id case (row without
+    id) -> "unreadable run=unknown attempt=unknown stage=listing_row class=row tries=0"; repo_404 -> stage=repo; the no-token
+    and no-exception-text assertions cover the new lines. Never weaken an existing assertion.'
+  new_imports:
+  - tests.personas.telemetry_send_fakes
+bundled_recommendations:
+- rec-5842
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- rec-5842's node tests/personas/test_telemetry_send.py::test_unreadable_run_prints_its_id_and_retries_once passes (a transient
+  read is retried and the sweep stays green; a persistent one reds and prints its run line), and fails on origin/main's telemetry_send.py.
+- A read that fails on both attempts, or once with a 4xx, still counts unreadable, prints its run id, stage, class and tries,
+  and exits 1.
+- .github/workflows/persona-telemetry-send.yml, .github/workflows/persona-verdict.yml and scripts/personas/resolve_pr.py are
+  unchanged against origin/main.
+- After merge, persona-telemetry-send runs on main print a run-id line for every unreadable they count.
+- rec-5842 reads back closed.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The new and extended sweep nodes pass.
+  command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_unreadable_run_prints_its_id_and_retries_once
+    tests/personas/test_telemetry_send.py::test_unreadable_retry_bounds tests/personas/test_telemetry_send.py::test_unreadable_provenance_and_listing_red_and_retry
+    -q
+  expected: exit 0, no failures or errors
+  fix_if: a node fails; fix the code, never the assertion
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: waive
+  graduation_waiver_reason: these are the test_obligations selectors pr-validate already runs on every PR; a registry row
+    would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: Red-before - the acceptance node fails against origin/main's sweep.
+  command: D=$(mktemp -d) && git fetch origin main --quiet && git show origin/main:scripts/personas/telemetry_send.py > "$D/ts.py"
+    && cp scripts/personas/telemetry_send.py "$D/new.py" && cp "$D/ts.py" scripts/personas/telemetry_send.py && (bin/venv-python
+    -m pytest tests/personas/test_telemetry_send.py::test_unreadable_run_prints_its_id_and_retries_once -q; echo "rc=$?");
+    cp "$D/new.py" scripts/personas/telemetry_send.py
+  expected: the pytest run fails and prints a nonzero rc, then the branch file is restored (git diff shows only the planned
+    change)
+  fix_if: the node passes on main's code; it does not discriminate, so tighten it to assert exit 0 and two requests of the
+    failing path
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 3
+  phase: pre-deploy
+  action: The whole sweep suite and the keyed-shape guards it pins pass; both test files stay under 500 SLOC.
+  command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py tests/checks/ci_guards/test_validate_persona_verdict_chain.py
+    -q && for f in scripts/personas/telemetry_send.py tests/personas/test_telemetry_send.py tests/personas/telemetry_send_fakes.py;
+    do echo "$f $(grep -v -E '^\s*(#|$)' $f | wc -l)"; done
+  expected: exit 0 and every printed count below 500
+  fix_if: a node fails (fix the code, never the assertion) or a count reaches 500 (decompose further, never raise)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: whole-file suites already in the fast and full tiers
+- step: 4
+  phase: pre-deploy
+  action: The workflows and the shared request helper are untouched.
+  command: git fetch origin main --quiet && git diff --quiet origin/main -- .github/workflows/persona-verdict.yml .github/workflows/persona-telemetry-send.yml
+    scripts/personas/resolve_pr.py && echo unchanged
+  expected: prints unchanged, exit 0
+  fix_if: a diff exists; revert it (this plan edits none of them)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 5
+  phase: pre-deploy
+  action: Read-only live dry run against main's real persona-verdict runs with a baseline 3 days back (no send, no cursor
+    save).
+  command: 'D=$(mktemp -d) && printf ''{"baseline_at": "%s", "runs": {}}'' "$(date -u -d ''-3 days'' +%Y-%m-%dT%H:%M:%SZ)"
+    > "$D/cursor.json" && GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.telemetry_send --repo otl-labs/ontheloop
+    --cursor "$D/cursor.json" --dry-run'
+  expected: a PERSONA_TELEMETRY_SEND line with listing=complete; every unreadable the line counts has a matching unreadable
+    run= line naming stage, class and tries; run it with a Bash timeout of at least 700000 ms or as a background task (the
+    sweep may use its whole 600 s budget)
+  fix_if: unreadable is nonzero with fewer run-id lines than the count; fix the line emission; if gh holds no token the step
+    is BLOCKED and recorded in the PR body
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a live probe of runs and artifacts that expire within a day
+- step: 6
+  phase: post-deploy
+  action: Real-run proof - a persona-telemetry-send run dispatched on main after the merge.
+  command: gh api -X POST repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/dispatches -f ref=main &&
+    sleep 20 && R=$(gh api 'repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&per_page=1'
+    --jq '.workflow_runs[0].id') && gh api repos/otl-labs/ontheloop/actions/runs/$R --jq '[.id,.head_sha,.status,.conclusion]
+    | @tsv' && J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs --jq '.jobs[0].id') && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
+    | grep -E 'unreadable run=|PERSONA_TELEMETRY_SEND '
+  expected: the printed head_sha equals the merge sha or a later main sha and status is completed (re-run the read-back half,
+    from R= on, until it is); the summary's unreadable count equals the number of unreadable run= lines; with unreadable=0
+    and no other red counter the conclusion is success
+  fix_if: a count without lines is a defect, fix forward on a new branch; a transient read failure that was retried cannot
+    be forced live, so the retry stays proven by VP 1 only (recorded as such)
+  hermetic: false
+- step: 7
+  phase: post-deploy
+  action: rec-5842 reads back closed after the merge's Resolves trailer and its acceptance node passes on main.
+  command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_unreadable_run_prints_its_id_and_retries_once
+    -q && bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids; rows,_=fetch_recs_by_ids(make_reader('agent_platform'),['rec-5842']);
+    print(sorted((r['id'],r['status']) for r in rows))"
+  expected: the node passes and the print shows rec-5842 with status closed
+  fix_if: still open; close it through ops_data_portal with the merge sha after its node passes on main
+  hermetic: false
+- step: 8
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a timeout of at least 30 minutes (a timeout is a block,
+    never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/personas/telemetry_send.py
+  behavior: a GET that fails once and then succeeds is retried in-sweep, the run is handled normally and the sweep does not
+    red
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send.py::test_unreadable_run_prints_its_id_and_retries_once
+  red_green_expectation: red before (no retry, unreadable=1, exit 1), green after
+- source: scripts/personas/telemetry_send.py
+  behavior: retries are bounded by RETRY_CAP and the budget, and a cut body or non-object body counts unreadable instead of
+    aborting the sweep
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send.py::test_unreadable_retry_bounds
+  red_green_expectation: red before (no retry cap constant, IncompleteRead aborts with error=), green after
+- source: scripts/personas/telemetry_send.py
+  behavior: a read that fails both attempts, or once with a 4xx, still reds and prints its run id, stage, class and tries
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send.py::test_unreadable_provenance_and_listing_red_and_retry
+  red_green_expectation: red before (no unreadable run line, one request per path), green after
+- source: tests/personas/telemetry_send_fakes.py
+  behavior: the fakes moved out unchanged plus fail_first
+  verification_step: 3
+  test_selector: tests/personas/test_telemetry_send.py
+  waiver_reason: a test helper module exercised by every sweep node; no behavior of its own beyond the fakes it carries
+- source: tests/personas/test_telemetry_send.py
+  behavior: the existing sweep cases keep passing after the fakes move
+  verification_step: 3
+  test_selector: tests/personas/test_telemetry_send.py
+  waiver_reason: a test file guarding the source rows above; its moved fakes are green before and after by design
+constraints:
+- persona-verdict.yml, persona-telemetry-send.yml and scripts/personas/resolve_pr.py are never edited.
+- The sweep stays keyless and prints only fixed tokens, counts and run ids (Decision 290 cl.2); no URL, host, body, status
+  code text or exception message.
+- At most one retry per failed GET, only for http_5xx, network and body classes; at most RETRY_CAP (5) retries per sweep;
+  none when budget.remaining() < STOP_TAKING_S; each attempt counts against GET_CAP.
+- telemetry_send.py stays under 500 SLOC (431 at planning); test_telemetry_send.py (487 at planning) drops by the moved fakes;
+  re-measure at build; a crossing decomposes, never raises.
+- Never skip, disable or loosen a test or check to get green (Decision 235); every existing red assertion keeps holding for
+  a persistent failure.
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Decision-scout r1 NO_FLAGS; CITE dec:55,226,250,290. Decisions triaged: 243 of 243. Roadmap items intersected: 2; CONFLICT:
+  0; RELATED: 2. Serves: NS.6 3/5.'
+- 'Scout notes: dec:55 licenses deterministic retry (its ''CLI timeout retry'' clause); dec:250 cl.2 keeps unreadable red
+  (a run clears only after a read succeeds); the false-reds reversal condition is what this repairs. Decision 235 dispositions:
+  moved fakes = refactor, extended assertions = planned-change (acceptance_criteria[1]).'
+- 'Root cause: /mnt/project-files/persona-telemetry-unreadable/RCA.md. Sweep 46595457028 red with unreadable=1 only; all 383
+  listed runs had their fields, so one artifacts or jobs GET failed; run and status unobserved (no line). Inferred transient.
+  Red-on-any-unreadable shipped in #2569 (f4ffe14a); rec-5785''s fix bb34e34e did not touch it.'
+- 'Blind Fable consult: /mnt/project-files/persona-telemetry-unreadable/advisor-brief/ADVICE.md - adopted option A (in-sweep
+  retry, red when still failing) with its additions: retry only 5xx/network/body, never 4xx (request returns no headers, so
+  a rate limit cannot be told from a permission error), class and tries on the line, per-sweep RETRY_CAP, no retry on low
+  budget, IncompleteRead and non-object body counted not aborting. Rejected B (cursor streak: red arrives after the 1-day
+  retention, cache eviction resets it) and C (fraction threshold: a never-readable run stays under it, loosening).'
+- 'Out of scope (named, not fixed): download() has the same transient exposure (unsent, no retry); newest-first order plus
+  the 200-GET cap can age deferred runs past retention (expired_unseen). The durable fix for the backlog is starting this
+  sweep from the EventBridge dispatcher (rec-5113, CI Reform scope); the sweep is still on GitHub cron alone, about 6 runs
+  in 2.5 days.'
+- 'Unchanged and out of scope: a 200 object answer lacking artifacts or jobs still passes as no_upload or no_artifact and
+  is recorded (telemetry_send.py artifacts()/lost()); a 4xx rate limit still reds at once (class=http_4xx names it).'
+- 'Owner: this planning thread (Fix persona telemetry send CI failure).'
+- 'Same-file rec-5796 (Low, ours, not bundled): whichever builds second rebases; the fakes move gives it test headroom. plan_obligations''
+  unbuilt PLAN-persona-telemetry-send is a false positive (built in #2569).'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: NO_FLAGS
+  scout_input_fingerprint: v1:3de1dade54923f606caa506d9f3cbdcab223f4bb55bdb53a5993ee3aa5d85045
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 9
+  findings:
+  - id: missing_field_stage
+    severity: blocking
+    origin: judgement
+    anchor: scope[2].purpose
+    subject: missing_field (head_branch, read in admit) was specced as stage=listing_row; now stage=admit, listing_row has
+      its own missing_id case
+    disposition: fixed
+  - id: listing_row_untested
+    severity: nit
+    origin: judgement
+    anchor: scope[2].purpose
+    subject: run=unknown listing_row branch had no test; missing_id case added
+    disposition: fixed
+  - id: fail_first_substring
+    severity: nit
+    origin: judgement
+    anchor: scope[1].purpose
+    subject: repo read path is a prefix of every path; fail_first entries carry an exact flag
+    disposition: fixed
+  - id: body_variant
+    severity: nit
+    origin: judgement
+    anchor: scope[1].purpose
+    subject: fail_first answer can be a (200, raw body) pair for the list-body case
+    disposition: fixed
+  - id: low_budget_path
+    severity: nit
+    origin: judgement
+    anchor: scope[2].purpose
+    subject: 'low-budget no-retry case named: a listing page failing once while budget is below STOP_TAKING_S'
+    disposition: fixed
+  - id: node_scope
+    severity: nit
+    origin: judgement
+    anchor: acceptance_criteria[0]
+    subject: acceptance node gains a persistent artifacts-500 case asserting exit 1 and the run line
+    disposition: fixed
+  - id: vp5_timeout
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[4]
+    subject: VP 5 runs with a timeout of at least 700000 ms or in the background
+    disposition: fixed
+  - id: vp6_head_sha
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[5]
+    subject: 'VP 6 dispatches a run on main and prints head_sha, status and conclusion (gh: the GitHub MCP is absent in threads,
+      11-30 ruling)'
+    disposition: fixed
+  - id: phase_in_progress
+    severity: nit
+    origin: mechanical
+    anchor: phase
+    subject: 'phase kept: same wording as merged PLAN-persona-telemetry-no-artifact (closes-no-criterion precedent); schema
+      PASS'
+    disposition: disputed
+  - id: repo_read_keyerror_class
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: repo read 200 without a usable id prints class=body; object-shaped-200 pass-through named out of scope
+    disposition: fixed
+- gate: plan-critique
+  round: 2
+  verdict: PROCEED
+  blocking: 0
+  nits: 5
+  findings:
+  - id: N1
+    severity: nit
+    origin: judgement
+    anchor: scope[2].purpose
+    subject: 'Build: retry-bounds test asserts exactly 7 + RETRY_CAP artifacts requests, RETRY_CAP lines at tries=2 and the
+      rest at tries=1'
+    disposition: build-note
+  - id: N2
+    severity: nit
+    origin: judgement
+    anchor: constraints[3]
+    subject: 'Build: measure telemetry_send.py SLOC right after the Sweep.get change (69 headroom); a crossing needs a plan
+      amendment naming a sibling module'
+    disposition: build-note
+  - id: N3
+    severity: nit
+    origin: mechanical
+    anchor: test_obligations[3].behavior
+    subject: fail_once renamed fail_first in test_obligations and execution_steps to match scope[1]
+    disposition: applied-wording
+  - id: N4
+    severity: nit
+    origin: mechanical
+    anchor: phase
+    subject: 'Build: none; ci_rca repair closing no T4.32 criterion (merged closes-no-criterion precedent, schema PASS)'
+    disposition: build-note
+  - id: N5
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: 'Build: new unreadable-line tests assert no :// and no host string, since class=http_* makes an ''http'' not-in
+      check meaningless'
+    disposition: build-note
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+- Re-run bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-persona-telemetry-unreadable.yaml before starting
+execution_steps:
+- 'Pre: re-measure SLOC of the three scope files against main. Post: numbers in the PR body.'
+- 'tests/personas/telemetry_send_fakes.py: move the fakes unchanged, add fail_first; switch the test file''s imports; run
+  the suite green before any source change.'
+- 'scripts/personas/telemetry_send.py per scope: classified retry in Sweep.get with RETRY_DELAY_S and RETRY_CAP, stage/class/tries
+  on _Unreadable, unreadable lines, HTTPException and non-object body counted.'
+- 'tests/personas/test_telemetry_send.py per scope: the acceptance node and the extended persistent-failure assertions.'
+- Execute the Verification Plan; VP 5 under the session's gh token (BLOCKED and recorded if none); on an unrecoverable failure
+  stop and RCA (Decision 55).
+- 'Merge with ''Resolves: rec-5842'' in the squash body; then VP 6 and 7.'
+- 'Report: what was implemented, verification results'
+rollback: 'Revert the build PR: the sweep goes back to reding on any single failed read with no run line (loud, never silent).
+  No state, infrastructure or workflow to undo; the cursor format is unchanged.'
