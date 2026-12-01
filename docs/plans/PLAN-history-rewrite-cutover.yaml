@@ -16,7 +16,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category) -- resolves rec-5844 (High, split child of rec-5834, the operator's
   2026-11-19 ask) and then the umbrella rec-5834; third of the three history-scrub plans, after the commit guards
   (rec-5833) and the rewrite readiness tooling (rec-5843). No tier_item criterion claimed.
-cites: [dec:126, dec:177, dec:178, dec:181, dec:201, dec:203, dec:224, dec:235, dec:246, dec:247, dec:248, dec:249, dec:254, dec:256, dec:267, dec:279, dec:283, dec:290, dec:293]
+cites: [dec:177, dec:178, dec:181, dec:201, dec:203, dec:224, dec:235, dec:246, dec:247, dec:248, dec:249, dec:254, dec:256, dec:267, dec:279, dec:283, dec:290, dec:293]
 amends: []
 introduces: []
 scope:
@@ -26,12 +26,22 @@ scope:
       The cutover driver, standard library only, run by the build session (prepare, compare) and by the operator in
       AWS CloudShell (run, push, rollback). It never calls STS or any AWS API, never prints a matched value, never
       puts the GitHub token in argv, and runs git-filter-repo only as an external command (Decision 293).
+  - file: scripts/history_scrub/cutover_blocks.py
+    action: Create
+    purpose: >-
+      Split from the driver up front (Decision 128): the public rules template and its render, and the four CloudShell
+      shell blocks (probe, dry run, push, rollback) the driver writes; standard library only.
   - file: tests/history_scrub/test_cutover.py
     action: Create
     purpose: >-
       Driver tests on local repositories with a file:// bare remote: determinism, the digest gates, the atomic leased
-      push, rollback, the backup round trip, token handling and the public rules; git-filter-repo is stood in by a
-      plain-git rewriter on PATH (no test imports it).
+      push, rollback, the backup round trip and token handling; git-filter-repo is stood in by a plain-git rewriter on
+      PATH (no test imports it).
+  - file: tests/history_scrub/test_cutover_blocks.py
+    action: Create
+    purpose: >-
+      Block and rules tests: the public rules carry no literal and render back exactly, the render refuses a malformed
+      literal or a path inside a repository, and every block embeds the prepared digests and no literal.
   - file: scripts/checks/hygiene/validate_commit_map.py
     action: Create
     purpose: >-
@@ -100,11 +110,11 @@ verification_plan:
       tests/history_scrub/test_cutover.py::test_rollback_restores_the_input_refs
       tests/history_scrub/test_cutover.py::test_backup_bundle_round_trips_every_ref_including_pull_refs
       tests/history_scrub/test_cutover.py::test_token_never_reaches_argv_or_output
-      tests/history_scrub/test_cutover.py::test_public_rules_hold_no_literal_and_render_back_exactly
-      tests/history_scrub/test_cutover.py::test_render_refuses_a_malformed_literal_or_a_path_in_the_repository
-      tests/history_scrub/test_cutover.py::test_blocks_embed_digests_and_no_literal
       tests/history_scrub/test_cutover.py::test_compare_accepts_only_the_prepared_digests
-      tests/history_scrub/test_cutover.py::test_module_imports_only_stdlib
+      tests/history_scrub/test_cutover.py::test_modules_import_only_stdlib
+      tests/history_scrub/test_cutover_blocks.py::test_public_rules_hold_no_literal_and_render_back_exactly
+      tests/history_scrub/test_cutover_blocks.py::test_render_refuses_a_malformed_literal_or_a_path_in_the_repository
+      tests/history_scrub/test_cutover_blocks.py::test_blocks_embed_digests_and_no_literal
       tests/checks/hygiene/test_validate_commit_map.py::test_absent_map_is_skipped
       tests/checks/hygiene/test_validate_commit_map.py::test_valid_map_passes
       tests/checks/hygiene/test_validate_commit_map.py::test_malformed_row_fails_naming_the_line
@@ -263,7 +273,7 @@ verification_plan:
     action: >-
       On the operator's word for each, in order: the operator creates a fine-grained token (this repository only;
       Contents and Workflows read and write; one day), then unticks Actions in the repository's Actions settings
-      (break-glass on terraform/github's enabled attribute, Decision 126 and 248 cl.1), then pastes the push block into
+      (break-glass on terraform/github's enabled attribute, Decisions 283 cl.3 and 248 cl.1), then pastes the push block into
       the same CloudShell session: it reads the token silently into the environment, checks the remote still equals
       the input refs, pushes every ref in one atomic push with a per-ref lease on its input SHA, and reads the remote
       back. Actions stay off until step 9 passes, so a rollback needs no second untick.
@@ -319,8 +329,12 @@ verification_plan:
       Once the run completes (re-read the jobs; never sleep-poll in a loop): "preview completed success" and "apply
       completed skipped"; the run id and the operator's 401 line recorded in EVIDENCE.md.
     fix_if: >-
-      The apply job waiting for approval means the preview found a change: do not approve it; read the preview's
-      listed change and stop for the operator (the untick did not round-trip). A dispatch the proxy refuses: the
+      A failed preview naming only github_actions_repository_permissions.this as TF_GITHUB_APPLY_GATE_CHANGE_UNNAMED
+      means the re-enable reset allowed_actions or sha_pinning_required (the GHAS probe reads both, Decision 83): the
+      build session re-dispatches with -f gate_change=github_actions_repository_permissions.this, the operator reads
+      the preview table and approves the apply job on the word (the governed restore, Decision 248 cl.2-3), then a plain
+      dispatch reads back preview success and apply skipped. An apply job waiting on a plain dispatch, or any other
+      change named: do not approve; stop for the operator. A dispatch the proxy refuses: the
       operator dispatches it from the Actions tab and pastes the run link. A non-401 line: the token is still live;
       ask the operator to revoke it again.
     hermetic: false
@@ -421,9 +435,16 @@ test_obligations:
     behavior: >-
       Deterministic rewrite and seal; refuses on an input or output digest mismatch before pushing; one atomic leased
       push verified by read-back; rollback restores the input refs; the backup bundle round-trips every ref; the token
-      never reaches argv or output; public rules carry no literal and render back exactly; stdlib only.
+      never reaches argv or output; stdlib only.
     verification_step: 1
     test_selector: tests/history_scrub/test_cutover.py::test_push_is_one_atomic_leased_update
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/history_scrub/cutover_blocks.py
+    behavior: >-
+      Public rules carry no literal and render back exactly; the render refuses a malformed literal or a path inside a
+      repository; every block embeds the prepared digests and no literal.
+    verification_step: 1
+    test_selector: tests/history_scrub/test_cutover_blocks.py::test_public_rules_hold_no_literal_and_render_back_exactly
     red_green_expectation: red before (module absent), green after
   - source: scripts/checks/hygiene/validate_commit_map.py
     behavior: >-
@@ -439,6 +460,13 @@ test_obligations:
     waiver_reason: >-
       Registration is proved by the domain's existing manifest mirror test and validate_check_manifests; the linked
       test runs the check through its registered entry.
+  - source: config/ci_rca_taxonomy.yaml
+    behavior: A failure of validate_commit_map on main is attributed to schema_drift.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_validate_commit_map.py::test_valid_map_passes
+    waiver_reason: >-
+      The row is proved by validate_ci_rca_taxonomy, which fails the fast tier when a registered check has no
+      function_to_category row; a dedicated test would restate that check.
   - source: .github/CODEOWNERS
     behavior: The map directory, its reader and the map check are code-owned.
     verification_step: 1
@@ -472,42 +500,43 @@ constraints:
   - No rescue agents or workaround loops (Decision 55); never skip, disable or quarantine a test to get green.
 context:
   - >-
-    Decision-scout: pending round 1.
+    Decision-scout r2 FLAGS_FOUND; CITE 177, 178, 181, 201, 203, 224, 235, 246, 247, 248, 249, 254, 256, 267, 279, 283,
+    290, 293; CONTRADICT 248 WARN (answered: step 10's restore re-dispatches naming gate_change). r1's 290 WARN (pull
+    refs: a clause 2 residual owned by rec-5876, in an Update changing no clause) and 128 NOTE (cutover_blocks.py split)
+    held answered. RELATED 83, 100, 126, 204, 226, 233, 237, 239, 277. Decisions triaged: 244 of 244. Roadmap items
+    intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.9 2/5.
   - >-
-    Operator rulings 2026-12-01 (cmsg_017f94mmYqSe3q2p9o6tPW3UJWRCF6uwBihgbeAtsFNfzN): rewrite regardless of GitHub
-    Support, proportionate; one pass, three categories; backup bundle in CloudShell home deleted 14 days after proof
-    (F3 A); one-day fine-grained token, Contents and Workflows write (F4 A). Evidence:
+    Operator rulings 2026-12-01 (cmsg_017f94mmYqSe3q2p9o6tPW3UJWRCF6uwBihgbeAtsFNfzN): no GitHub Support purge; one pass,
+    three categories; CloudShell backup deleted 14 days after proof (F3 A); one-day fine-grained token (F4 A). Evidence:
     /mnt/project-files/history-scrub/ (step6b-presentation.md, ADVICE-A-rewrite.md).
   - >-
-    rec-5843 notes honoured (PLAN-history-rewrite-readiness, #2656): the map is committed onto rewritten main in the
-    same push (consumers read it at origin/main); map and reader code-owned; a pre-merge map check; push only while
-    no convergence record is red; scan's identity, path, ref and tag hits stop step 4 (rules cover blobs and messages).
+    rec-5843 notes honoured (#2656): map sealed onto rewritten main in the same push; map and reader code-owned; a
+    pre-merge map check; push only with no red convergence record; scan's identity, path, ref and tag hits stop step 4.
   - >-
-    One pull request (rec-5411 open: one plan, one PR): opened as a draft before the probe for CI and code review,
-    kept open across the rewrite (its head follows the rewritten branch), and merged after it with the record. The
-    operator runs the driver from the reviewed branch tip (--tool-sha), not from main.
+    One PR (rec-5411 open): a draft before the probe, kept open across the rewrite (its head follows the rewritten
+    branch), merged after it; the operator runs the driver from the reviewed branch tip (--tool-sha).
   - >-
-    rec-5844 and rec-5834 are not bundled: their acceptance clones GitHub and needs the agent profile, which the
-    trailer sandbox cannot hold (PLAN-cloudflare-company-assignment's rec-4541 precedent); step 14 closes them by
-    update_rec after the command holds. Their acceptance was strengthened (fresh bare clone, explicit profile) on
-    2026-12-01, never weakened (Decision 235).
+    rec-5844 and rec-5834 are not bundled (their acceptance clones GitHub with the agent profile, which the trailer
+    sandbox cannot run; rec-4541 precedent): step 14 closes them by update_rec with no verdict record (git-ops.yaml
+    trailer_acceptance_gate residual (i), rec-3999). Acceptance strengthened 2026-12-01, never weakened (Decision 235).
   - >-
-    Live probes 2026-12-01: 55 heads, 0 tags, 2,665 pull refs, mirror 64 MB (CloudShell home is 1 GB); only the
-    main-protection ruleset (admin bypass always, non_fast_forward, linear history); secret scanning push protection
-    enabled (alerts are not readable from the session: operator read at step 5); reconcile_target actionable=false;
-    session git 2.43.0. UNPROVEN until step 4: CloudShell's Python 3.12, git version and filter-repo determinism
-    across environments; GitHub's atomic push and the admin bypass for a fine-grained token (a refusal is atomic).
+    Probes 2026-12-01 (counts only): 55 heads, 0 tags, 2,665 pull refs, mirror 64 MB; only main-protection (admin
+    bypass); push protection on; main's tip clean (#2604); 48 tips cut before 2026-11-30 hold the address in
+    SECURITY.md only, so verify compares tips with the rules applied (readiness build confirmed 2026-12-01); no tip holds the AWS
+    id; Neon id unmeasured. UNPROVEN until step 4: CloudShell Python 3.12, cross-environment determinism, the atomic
+    push and admin bypass for a fine-grained token.
   - >-
-    A push of more than 1,000 commits ignores workflow path filters, so the three terraform apply workflows would run
-    on main: Actions stay off from before the push until step 9's proof. AWS clock dispatches fail meanwhile
-    (Decision 267) and scheduled runs are skipped, not queued; the window is minutes.
+    Over 1,000 pushed commits ignore path filters, so Actions stay off from before the push to step 9; AWS clock
+    dispatches fail and may raise its Lambda-error alarm meanwhile (Decision 267, inferred; expected).
   - >-
-    breadth_waived: selection_budget --paths 2026-12-01 predicts a 290-1,108 s test half (325 of 1,460 tests), because
-    the hygiene manifest and ci_rca_taxonomy.yaml are read by most check suites; no split relieves it (both must change).
+    breadth_waived: selection_budget --paths 2026-12-01 predicts a 290-1,108 s test half (325 of 1,460 tests): the
+    hygiene manifest and ci_rca_taxonomy.yaml reach most check suites; no split relieves it.
   - >-
-    Consequences accepted with the rewrite: Verified badges on rewritten commits are lost (signatures are dropped);
-    Dependabot may stop rebasing its open PRs (recreate them by comment); old SHAs stay fetchable through pull refs.
-gate_rounds: []
+    Accepted: Verified badges are lost; Dependabot may stop rebasing open PRs; old SHAs stay fetchable through pull refs.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:73d5de98ab9a75d2b0d5fa2af7bd27e7ac28240a40dd795c065379458defddda"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1e97d2f007a1914d6cc0e681466a4b691a007f6cb4659e14e70c03a6781e101c"}
+  - {gate: wording-check, round: 1, verdict: PASS, digest: a661ab5e401cf707c09878a419c538e59b270363a35c9e2cfc5ff2b4c552daf2, base: cb433261d48c4e3fbe5890b66359bba1580219d6, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -516,7 +545,8 @@ pre_implementation_checklist:
   - All files in scope located and readable; the sidecar docs/plans/approved/history-rewrite-cutover.yaml read
 execution_steps:
   - >-
-    1. scripts/history_scrub/cutover.py (stdlib only; root from the caller). Shared helpers: refs listing
+    1. scripts/history_scrub/cutover.py and cutover_blocks.py (stdlib only; root from the caller; the blocks module
+    holds the rules template and render and the four block generators, the driver everything else). Shared helpers: refs listing
     (refs/heads and refs/tags, '<sha> <refname>' sorted) and its sha256 digest; git through one runner with
     GIT_TERMINAL_PROMPT=0. Subcommands: prepare --remote --work --aws-profile --filter-repo-bin --tool-sha (bare clone
     to work/orig.git, input-refs.txt; scan --emit-rules for all three categories with the profile, rules.txt 0600;
@@ -540,7 +570,7 @@ execution_steps:
     public rules as a quoted heredoc; the push and rollback blocks read the token with read -rs; the last block
     lines run the 401 check and unset it.
   - >-
-    2. tests/history_scrub/test_cutover.py: local repositories (several branches, a planted token built at runtime, a
+    2. tests/history_scrub/test_cutover.py and test_cutover_blocks.py: local repositories (several branches, a planted token built at runtime, a
     fake refs/pull ref on the remote), a file:// bare remote, and a stub git-filter-repo on PATH that rewrites with
     plain git and writes filter-repo's commit-map; a wrapper git on PATH records argv for the token test.
   - >-
