@@ -28,12 +28,14 @@ scope:
       extract_tier_states parses the manifest once, takes its _schema bindings from the helper, and stores the
       helper's pre_globs view in TierState.pre_globs (a symbolic view: string literals, Splat references, or an
       Unresolvable value). _str_tuple_or_none_literal is removed (the helper owns the reading). The batched base read
-      also fetches scripts/checks/_schema.py; the head _schema is read from the target root. _make_weakened gains
+      also fetches scripts/checks/_schema.py, kept out of the per-domain path list (so it is never scanned as a
+      domain or counted in the PASS line); the head _schema is read from the target root. _make_weakened gains
       base_tuples and head_tuples (each defaulting to an empty mapping, so existing callers keep their shape) and
       resolves each side through the helper before the existing identical-globs short circuit and coverage
       measurement. A separate head pass, outside check_state_diff and with no marker escape (the Decision 187
-      deletion pattern), fails every head Entry whose view is unresolvable, brand-new Entries included, so
-      tier-membership coverage stays inside this floor check (Decision 181 cl.2) as well as in
+      deletion pattern), runs the helper's tier_field_violations on every head Entry call, brand-new Entries
+      included, so every tier-field form (non-literal name, pre, product_coupled or full_segment, positional or
+      `**` arguments, unresolvable pre_globs) has coverage inside this floor check (Decision 181 cl.2) as well as in
       validate_check_manifests. weakened therefore returns False when the head view is unresolvable (the head pass
       reports it once) and True when only the base view is (fail-closed). Main always satisfies both checks, so a
       base view is unresolvable only if main was already red. The module docstring names the splat rule and points at the helper.
@@ -49,11 +51,16 @@ scope:
       gives an empty mapping. schema_bindings(tree) proves a manifest's splat sources: a bare name is proven only
       when its only binding is the unaliased `from scripts.checks._schema import NAME`; an attribute base is proven
       only when it is a name whose only binding is the unaliased `from scripts.checks import _schema` and no
-      attribute of it is ever stored or deleted; any star import in the manifest proves nothing. pre_globs_view(value, bindings) returns None for an absent or None value, a tuple of string
+      attribute of it is ever stored or deleted; any star import in the manifest proves nothing. A splat is an
+      ast.Starred element only; an unstarred name or attribute element nests a tuple at runtime and is
+      Unresolvable. pre_globs_view(value, bindings) returns None for an absent or None value, a tuple of string
       literals and Splat(name) for a tuple literal whose every element is a string literal or a proven splat, and
       Unresolvable(reason) for anything else (another element, an unproven splat, or a whole value that is not None
       or a tuple literal). resolve(view, tuples) expands Splat references against a schema_glob_tuples mapping and
-      returns Unresolvable for a name the mapping lacks.
+      returns Unresolvable for a name the mapping lacks. tier_field_violations(call, bindings, tuples) returns one
+      message per breach of the tier-field rule: a positional argument or `**` keyword; name or full_segment not a
+      string literal (full_segment may be None); pre or product_coupled not a bool literal; a pre_globs view that is
+      or resolves to Unresolvable. Both consumers call it, so the rule has one definition.
     new_imports: []
   - file: tests/checks/test__manifest_globs.py
     action: Create
@@ -63,7 +70,8 @@ scope:
       proven _schema attribute splat resolve; a local shadow, another module's import, an aliased import, an
       attribute on another module and a name rebound in the manifest are each unresolvable; a whole value that is a
       name, an attribute, a call, a list or a concatenation is unresolvable; resolve of an unknown name is
-      unresolvable; a star import or a binding nested under for, with, except, if or a def unproves a name. A
+      unresolvable; an unstarred name element is unresolvable; a star import or a binding nested under for, with,
+      except, if or a def unproves a name; tier_field_violations names each breached field. A
       runtime parity node imports the head manifests through scripts.checks.registry and asserts, for every
       runtime Entry, that pre, full_segment and pre_globs equal the AST view resolved against the head _schema, and
       that the AST and runtime name sets are equal (executing head text is allowed; base text never runs, since it
@@ -87,21 +95,22 @@ scope:
   - file: scripts/checks/deps/validate_check_manifests.py
     action: Modify
     purpose: >-
-      Adds the head-state invariant, checked on every Entry call (brand-new or not, with or without a marker): no
-      positional argument and no `**` keyword (every field by keyword; the gate and this evaluator both ignore
-      unnamed keywords, so `**{"pre_globs": ...}` would hide a narrowing from both); pre and product_coupled are
-      absent or a bool literal; full_segment is absent or a None or string literal;
-      pre_globs's helper view, resolved against the head scripts/checks/_schema.py, is not Unresolvable. Each
-      failure names the domain, the Entry and the field. The live manifests already comply (measured on main
-      7c477393).
+      Adds the head-state invariant through the helper's tier_field_violations, checked on every Entry call
+      (brand-new or not, with or without a marker): no positional argument and no `**` keyword (both readers
+      ignore unnamed keywords, so `**{"pre_globs": ...}` would hide a narrowing); name a string literal; pre and
+      product_coupled absent or a bool literal; full_segment absent, None or a string literal; pre_globs's view,
+      resolved against the head scripts/checks/_schema.py, not Unresolvable. A missing or unreadable head _schema
+      gives an empty mapping (any splat then fails closed), never an evaluator failure, so the existing tmp-tree
+      fixtures without a _schema.py stay green. Each failure names the domain, the Entry and the field. The live
+      manifests already comply (201 Entry calls, measured at 992ad0dd).
     new_imports: [scripts.checks._manifest_globs]
   - file: tests/checks/deps/test_validate_check_manifests.py
     action: Modify
     purpose: >-
       A TestTierFieldGrammar class over the existing tmp-tree fixture (writing a synthetic _schema.py): a brand-new
       Entry with an unknown splat fails; an Entry whose unresolvable pre_globs carries a tier-demotion marker still
-      fails; a non-literal pre, a non-literal full_segment, a positional argument and a `**` keyword each fail; a
-      proven splat of a known tuple passes.
+      fails; a non-literal name, pre, product_coupled and full_segment, a positional argument and a `**` keyword
+      each fail; a proven splat of a known tuple passes.
   - file: tests/checks/deps/validate_pre_glob_closure/test_pruned_edges_roster.py
     action: Modify
     purpose: >-
@@ -131,8 +140,9 @@ verification_plan:
     phase: pre-deploy
     action: >-
       Run the discriminating nodes. Red before: copy origin/main's two check modules over the working tree (git show
-      origin/main:<path>), run the gate and evaluator nodes, expect each to fail, then restore HEAD's modules. The
-      helper nodes are red by absence (new module), accepted.
+      origin/main:<path>), run the gate and evaluator nodes, and check that each node whose obligation says red
+      before fails there (the declared green-before pin and TestTierFieldGrammar's passing control stay green), then
+      restore HEAD's modules. The helper nodes are red by absence (new module), accepted.
     command: >-
       bin/venv-python -m pytest
       tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_splat_of_equal_tuple_is_clean
@@ -144,7 +154,14 @@ verification_plan:
       tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_splat_plus_dropped_literal_still_fails
       tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_unresolvable_head_fails_without_marker_escape
       tests/checks/deps/test_validate_check_manifests.py::TestTierFieldGrammar
-      tests/checks/test__manifest_globs.py -q
+      tests/checks/test__manifest_globs.py::test_schema_glob_tuples_keeps_single_binding_string_tuples
+      tests/checks/test__manifest_globs.py::test_proven_splats_resolve
+      tests/checks/test__manifest_globs.py::test_unproven_splats_are_unresolvable
+      tests/checks/test__manifest_globs.py::test_unstarred_name_element_is_unresolvable
+      tests/checks/test__manifest_globs.py::test_non_literal_whole_value_is_unresolvable
+      tests/checks/test__manifest_globs.py::test_resolve_unknown_name_is_unresolvable
+      tests/checks/test__manifest_globs.py::test_tier_field_violations_names_each_field
+      tests/checks/test__manifest_globs.py::test_runtime_entries_match_ast_view -q
     expected: All pass on HEAD.
     fix_if: A failure - fix the resolution, never the assertion.
     hermetic: true
@@ -229,10 +246,10 @@ test_obligations:
   - source: scripts/checks/_manifest_globs.py
     behavior: Only proven bindings and single-binding all-string tuples resolve, and the AST view equals the runtime Entries.
     verification_step: 1
-    test_selector: tests/checks/test__manifest_globs.py
+    test_selector: tests/checks/test__manifest_globs.py::test_unproven_splats_are_unresolvable
     red_green_expectation: red by absence (new module), green after
   - source: scripts/checks/deps/validate_check_manifests.py
-    behavior: A non-literal tier field, a positional argument or a `**` keyword fails on any Entry, brand-new or marked, with no escape.
+    behavior: A non-literal tier field or name, a positional argument or a `**` keyword fails on any Entry, brand-new or marked, with no escape.
     verification_step: 1
     test_selector: tests/checks/deps/test_validate_check_manifests.py::TestTierFieldGrammar
     red_green_expectation: red against origin/main's evaluator (tier fields are not read), green after
@@ -250,6 +267,7 @@ context:
   - "Why (rec-5564 rehearsal, /mnt/project-files/decision-growth/release-boundary/resolver-plan/unit2/REHEARSAL.md): rec-5564 splats three _schema tuples (each an existing core glob plus scripts/paths/**) into 101 manifest sites so 87 gated checks cover scripts/paths at net 0 lines (ci_guards/_manifest.py is 497 of 500 SLOC). The gate today drops the splats, so all 87 read as unmarked narrowings."
   - "Prototype on main 6f57b575 (unit2/tier-gate-proto.diff, name-only resolution, superseded by the binding proof here): with rec-5564's splats the gate passes 201 entries in 17 domains; narrowing COMMON_GLOBS fails 63; 45 of 46 existing nodes pass and the 46th only needs _make_weakened's new arguments to default."
   - "Per-side resolution answers rec-5564 scout r2's Decision 187 NOTE: the base entry is measured against the base _schema blob (cl.1), so a narrowed tuple narrows each Entry that splats it, under the existing marker rule; no separate tuple leg."
+  - "rec-5564 authoring constraint (critique r2 PCL2-RK-01): each shared _schema tuple is a flat tuple of string literals, never composed from another tuple, and manifests use the starred-in-tuple form `(*NAME, ...)`, never `pre_globs=NAME`. The unit2 rehearsal diff already does both."
   - "Accepted friction (critique r1 PCL-RK-01): a deliberate narrowing of a shared tuple needs one fresh marker per splatting Entry (up to about 100 after rec-5564) and a Decision naming every check (Decision 187 cl.4), and trips Decision 187 reversal c1. Narrowing a shared tuple should be rare and deliberate; that cost is the point."
   - "Decision 187 Rationale split (critique r1 frame Q2): the literal-or-proven-splat rule is a state invariant, so it lives in the Class D evaluator with no marker escape; the gate keeps only the base-vs-head transition. This is rec-3734's own option (b)."
   - "Decision 235 cl.5 floor: this gate is tier-demotion-approved's used_by check, so a change to it is a floor change. It tightens only and the operator chose it on the card; the non-weakening proof is VP step 2 (the existing nodes) plus test_splat_plus_dropped_literal_still_fails."
@@ -266,6 +284,7 @@ context:
   - "Build note: the gate module's tests carry a 100%-coverage closure class (TestInternalHelperEdgeCases); cover any new defensive branch in the splats module, not the 497-SLOC file."
   - "Build note (critique r1 PCL-AC-01): the splats module and TestTierFieldGrammar drive only each check's registered function over synthetic trees, so VP step 1's red-before against origin/main's modules is behavioural, not an import error."
   - "Decision-scout round 3: FLAGS_FOUND. CITE: 187, 235, 169, 168. CONTRADICT 181 NOTE (coverage of an unresolvable head lived only in the evaluator, outside the floor check) -- adopted: the gate's head pass fails it with no marker escape. Decisions triaged: 241 of 241. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 4/5."
+  - "Build note (critique r2 PCL2-SC-01): check_state_diff reads head manifests from _common.ROOT (_marker_guard.py:443) while the gate reads head _schema from target_root; new fixtures patch both, as the existing gate tests do."
   - "red_overlap (2026-12-01): clear."
   - "Decision-scout round 1: FLAGS_FOUND. CITE: 187, 235, 169. No CONTRADICT. SPIRIT 168 NOTE (the contract's evaluator does not read the new rule) -- answered in revision 2: the rule moves into validate_check_manifests. Decisions triaged: 241 of 241. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 4/5."
   - "Decision-scout round 2 (revision 2): NO_FLAGS. CITE: 187, 235, 169. No CONTRADICT, no SPIRIT. Decisions triaged: 241 of 241. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 4/5."
@@ -292,6 +311,21 @@ gate_rounds:
       - {id: PCL-TO-01, severity: nit, origin: mechanical, anchor: "test_obligations[2]", subject: "behaviour linked to the wrong selector; one obligation per node, evaluator obligation added", disposition: fixed}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ce2fe9d03c984cc8eb80adb0f1d2ffade126f328f4516362a5a3146ccde0c2f1"}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c5dfb4e1d5dd715cfebf5191bae503011b34a2a31db31edf51771afba7346657"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    findings:
+      - {id: PCL2-VP-01, severity: blocking, origin: mechanical, anchor: "verification_plan[0].command", subject: "hermetic step ran the whole new helper test file (rule v); node selectors now", disposition: fixed}
+      - {id: PCL2-5c-01, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "floor coverage only for unresolvable pre_globs; head pass now runs the whole tier-field rule", disposition: fixed}
+      - {id: PCL2-5c-02, severity: nit, origin: judgement, anchor: "scope[5].purpose", subject: "non-literal name escaped the rule; name added", disposition: fixed}
+      - {id: PCL2-5c-03, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "splat is ast.Starred only; unstarred-element and product_coupled nodes added", disposition: fixed}
+      - {id: PCL2-SC-01, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "_schema fetched outside the domain path list; ROOT double-binding build note", disposition: fixed}
+      - {id: PCL2-SC-02, severity: nit, origin: judgement, anchor: "scope[5].purpose", subject: "missing head _schema gives an empty mapping, never an evaluator failure", disposition: fixed}
+      - {id: PCL2-VP-02, severity: nit, origin: judgement, anchor: "verification_plan[0].action", subject: "red-before reworded to nodes whose obligation says red before", disposition: fixed}
+      - {id: PCL2-GR-01, severity: nit, origin: judgement, anchor: "verification_plan[0].graduation", subject: "graduate step 1; kept waive: affected-set selection reruns these nodes on any gate, evaluator, helper, _schema or manifest change, and the recs' acceptance names the node ids", disposition: disputed}
+      - {id: PCL2-RK-01, severity: nit, origin: judgement, anchor: "context[1]", subject: "rec-5564 authoring constraint recorded in context", disposition: fixed}
 execution_steps:
   - Create scripts/checks/_manifest_globs.py and its mirror test.
   - Move the gate onto the helper; add _schema.py to the batched base read; replace the pinning node.
