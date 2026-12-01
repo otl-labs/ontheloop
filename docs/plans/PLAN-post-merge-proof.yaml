@@ -4,61 +4,90 @@ handoff_policy:
   timeout_disposition: blocked
 slug: post-merge-proof
 intent: >-
-  A plan with after-merge verification steps is done only when its proof file records a PASS for every such step: the
-  build PR keeps implementation_declared and every build gate as today but carries no Resolves trailer;
-  docs/plans/proof/<slug>.yaml (pointers and verdicts only) records each step's result, a FAIL or UNPROVEN row naming
-  the open rec that owns getting the proof; the PR that first makes every row PASS carries the trailer, so the rec
-  closes on proof, not on merge; a deterministic check refuses a malformed proof file or a misplaced trailer, and
-  /orient lists merged plans still awaiting proof with their due dates (Decision 103; NS.6).
+  A proof-gated plan (one whose after-merge verification steps carry rec-5862's after_merge_due_days) is done only
+  when its proof file records a PASS for every such step: the build PR keeps implementation_declared and every build
+  gate as today but carries no Resolves trailer; docs/plans/proof/<slug>.yaml (pointers and verdicts only) names the
+  implementation merge and records each step's result, a FAIL or UNPROVEN row naming the open rec that owns getting
+  the proof; the PR that first makes every row PASS carries the trailer, so the rec closes on proof, not on merge; a
+  deterministic check refuses a malformed proof file or a misplaced trailer, and the rec closer closes a gated plan's
+  recs only on that merge (Decision 103; NS.6).
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-post-merge-proof.yaml
 phase: >-
   ad_hoc_rec (soft-warn category ad_hoc_rec; rec-5854, High, ws-agents-in-github). Names no tier_item, so the Tier
-  Item Freshness Gate is skipped. Depends on rec-5851 (the after_merge step flag), whose build lands first.
+  Item Freshness Gate is skipped. Builds after rec-5851's children (rec-5855, rec-5856) and rec-5862 (the due-days
+  field); rec-5863 (the /orient awaiting-proof list) builds after it.
 closes_criteria: []
-cites: [dec:59, dec:103, dec:142, dec:148, dec:168, dec:170, dec:181, dec:186, dec:201, dec:215, dec:234, dec:235, dec:247, dec:254, dec:275, dec:282]
+cites: [dec:59, dec:103, dec:142, dec:148, dec:159, dec:168, dec:170, dec:181, dec:186, dec:201, dec:215, dec:234, dec:235, dec:247, dec:254, dec:275, dec:282]
 amends: []
 introduces: []
 scope:
-  - file: scripts/roadmap/plan_document.py
-    action: Modify
-    purpose: >-
-      VerificationStep gains after_merge_due_days (int, 1 to 90): required when rec-5851's after_merge is true and
-      refused otherwise; the proof is due that many days after the implementation merge. If the file then exceeds its
-      SLOC budget, decompose it into a facade package (Decision 128; never a raise).
-    new_imports: []
   - file: docs/contracts/post-merge-proof.yaml
     action: Create
     purpose: >-
-      Class D contract (Decision 168), subject post-merge-proof, evaluator validate_post_merge_proof. Holds the proof
-      file shape, the allowed evidence_url shapes as data (GitHub Actions run or job, check run, PR comment of this
-      repository; adapter rows, Decision 234), row transitions, which diff carries the trailer, the premerge rec-status
-      leg and the declared residuals (Decision 181 cl.2): a PASS row's run conclusion is not read back (owner
-      rec-5857); a merge made outside premerge skips the rec-status leg (the existing late-closure posture, owner
-      rec-4755).
+      Class D contract (Decision 168), subject post-merge-proof, evaluator validate_post_merge_proof. Holds: proof-gated
+      means a plan with a verification step carrying after_merge_due_days (rec-5862), so plans without it keep today's
+      trailer rule (no backfill); the proof path grammar; the closed file shape (top-level plan, implementation_merge,
+      rows; row keys step, result, sha, evidence_url, at, rec; nothing else); the allowed evidence_url shapes as data
+      (GitHub Actions run or job, check run, PR comment of this repository; adapter rows, Decision 234); the
+      implementation_merge rule; row transitions; which diff carries the trailer; that the trailer and the roadmap
+      criterion flips (tier-item-lifecycle bookkeeping_walk) ride the first all-PASS proof diff; the push-context
+      disposition; the premerge rec-status leg; the closer's refusal; and the declared residuals (Decision 181 cl.2): a
+      PASS row's run conclusion is not read back (owner rec-5857); a merge made outside premerge skips the rec-status
+      leg (owner rec-4755); pick_rec and the ci-rca inactivity sweep do not yet know a rec awaits proof (owner rec-5864).
+  - file: scripts/checks/verification/proof_file.py
+    action: Create
+    purpose: >-
+      Dependency-light module (yaml, subprocess, re and trailer_closure_gate only; never plan_document or vp_evidence)
+      shared by the rec closer, the check and merge_step: proof_rel(slug); slug_of(path) by
+      trailer_closure_gate.PROOF_PATH_RE; load_at(root, ref, slug) -> (mapping or None, error or None), both None when the file is absent;
+      gated_steps(plan) (the step ids carrying after_merge_due_days) and is_proof_gated(plan); all_pass(proof, steps);
+      first_all_pass(root, base, head, slug); fix_sha(commit_sha, changed, root) (the proof file's implementation_merge
+      at commit_sha when the merge changes a proof file, else commit_sha); closing_refusal(rec_ids, commit_sha, changed,
+      root) (the trailer recs to leave open: a rec bundled by a proof-gated plan unless commit_sha is that plan's first
+      all-PASS proof merge, and any rec a proof merge names outside its plan's bundled set).
+    new_imports: [scripts.ops_portal.trailer_closure_gate]
   - file: scripts/checks/verification/post_merge_proof.py
     action: Create
     purpose: >-
-      Pure library shared by the check, merge_step and the preflight bucket: proof_rel(slug), the after-merge step ids
-      from rec-5855's scripts/roadmap/vp_evidence.after_merge_steps (reused, never redefined),
-      implementation_flip(plan_rel, root, ref) (the first-parent commit where implementation_declared first reads true
-      and its parent reads false), load_proof_at(ref, slug, root), validate_rows(plan, proof, base_proof, root, base),
-      all_pass(proof) and expected_trailer(plan, proof_at_base, proof_at_head): the bundled recs on the diff that first
-      makes every row PASS, empty on every other diff of a plan with after-merge steps, and the bundled recs as today
-      for a plan without them.
+      Rules library for the check and merge_step (imports proof_file, scripts.checks._common, scripts.rec_trailer and
+      yaml only): shape_errors(proof) (non-mapping, unknown or missing key, wrong type); implementation_flip(plan_rel,
+      root, ref) (the first-parent commit where implementation_declared first reads true and its parent reads false);
+      implementation_merge_errors(plan, proof, root, ref): when the flip changes a scope file other than the plan, the
+      proof's implementation_merge must equal the flip; when the flip is closure-only (late closure), it must be a
+      first-parent ancestor of the flip that descends from the plan's add commit, changes a non-plan scope file, is not
+      plan-only by merge_leg_refuses, carries no Resolves trailer naming a bundled rec, and reads the plan undeclared;
+      row_errors(plan, proof, base_proof, root, head) (one row per gated step; result PASS | FAIL | UNPROVEN; PASS and
+      FAIL carry sha and evidence_url, FAIL and UNPROVEN a well-formed rec id, PASS none; sha resolves, descends from
+      implementation_merge and is an ancestor of head; evidence_url matches a contract shape; at is ISO-8601 with Z; a
+      base PASS row and a base implementation_merge never change); expected_trailer(plan, proof_at_base,
+      proof_at_head): the bundled recs on the diff that first makes every row PASS, empty on every other diff of a
+      proof-gated plan (its build PR included), and the bundled recs as today for any other plan.
+    new_imports: [scripts.checks.verification.proof_file]
   - file: scripts/checks/verification/validate_post_merge_proof.py
     action: Create
     purpose: >-
-      Registered check, both tiers, examined() per proof file (Decision 170). For every proof file the diff adds or
-      changes: the plan is declared at the base and has after-merge steps; exactly one row per after-merge step;
-      result PASS | FAIL | UNPROVEN; PASS and FAIL carry sha and evidence_url, FAIL and UNPROVEN carry a rec id, PASS
-      carries none; sha is the implementation merge or its descendant and an ancestor of HEAD; evidence_url matches a
-      contract shape; at is ISO-8601 with Z. A base PASS row is never changed or deleted. The diff touches only that
-      one proof file plus docs/ROADMAP-PLATFORM.yaml. The branch-commit trailer union equals expected_trailer.
+      Registered check, both tiers, examined() per proof file (Decision 170). Every path under
+      docs/plans/proof/ the diff deletes or renames, or that is off PROOF_PATH_RE, fails; a proof file whose
+      docs/plans/PLAN-<slug>.yaml is missing, unparseable, not proof-gated, or not declared (at the base in a pull
+      request, at HEAD in push context) fails; then shape_errors, implementation_merge_errors and row_errors. A plan
+      the diff adds with a step whose after_merge is true and no after_merge_due_days fails (plans added before this
+      build are never re-read). Pull-request legs: the diff touches only that one proof file plus
+      docs/ROADMAP-PLATFORM.yaml, and there only status and met_by of the plan's closes_criteria; the branch-commit
+      trailer union equals expected_trailer. Push context (Decisions 254, 159: FULL_TIER_PREV..HEAD may hold several
+      merges) skips the two pull-request legs as validate_merge_step skips arm T; every per-file leg still runs. That
+      every after_merge step of a non-exempt plan carries after_merge_due_days is rec-5862's repo-wide leg
+      (vp_evidence.due_days_findings in validate_plan_documents), not this check's.
+    new_imports: [scripts.checks.verification.post_merge_proof, scripts.checks.verification.proof_file]
   - file: scripts/checks/verification/_manifest.py
     action: Modify
-    purpose: One Entry for validate_post_merge_proof (pre=True, pre_globs docs/plans/**, full segment as its siblings).
+    purpose: >-
+      One Entry for validate_post_merge_proof (pre=True, pre_globs docs/plans/** plus its two library modules, full
+      segment as its siblings). The pre_globs of every Entry that now reaches post_merge_proof.py or proof_file.py
+      through validate_merge_step or merge_step (critique measured validate_merge_step, validate_hermeticity_flags,
+      validate_verification_registry, validate_differential_gate_baseline, validate_graduated_rerun_plan_readers) gain
+      the paths validate_pre_glob_closure names, re-measured at build time.
   - file: config/ci_rca_taxonomy.yaml
     action: Modify
     purpose: >-
@@ -67,195 +96,200 @@ scope:
   - file: scripts/checks/verification/validate_merge_step.py
     action: Modify
     purpose: >-
-      Arm T compares the trailer union with post_merge_proof.expected_trailer, so the build PR that declares a plan
-      with after-merge steps must carry no Resolves trailer (closure relocated to the proof PR; Decision 235 named in
-      acceptance criteria). Plans without after-merge steps are unchanged.
+      Arm T compares the trailer union with post_merge_proof.expected_trailer, so the PR that declares a proof-gated
+      plan carries no Resolves trailer (closure relocated to the proof PR; Decision 235, named in the acceptance
+      criteria). Other plans are unchanged.
     new_imports: [scripts.checks.verification.post_merge_proof]
   - file: scripts/session/merge_step.py
     action: Modify
     purpose: >-
       expected_set uses expected_trailer (premerge at HEAD against the merge base; readback at the sha against sha^).
       premerge reads every FAIL and UNPROVEN row's rec in one recs_by_ids call (Decision 215 cl.2, cl.5) and refuses
-      unless each is open; an unreachable reader refuses. The late-closure route for a plan with after-merge steps
-      requires its bundled recs still open instead of closed by the implementation merge.
+      unless each is open; an unreachable reader refuses. On any diff that declares a proof-gated plan (build or
+      closure-only flip) premerge requires its bundled recs open. recover also accepts the plan's first all-PASS
+      proof merge (declared on both sides; expected set from expected_trailer at sha^..sha); everything else it
+      refuses as today.
     new_imports: [scripts.checks.verification.post_merge_proof]
   - file: scripts/ops_portal/trailer_closure_gate.py
     action: Modify
     purpose: >-
-      merge_leg_refuses stops treating a changed set that includes a file under docs/plans/proof/ as plan-only, so a
-      proof merge's trailer reaches the Decision 201 acceptance gate; every other docs/plans/-only merge is still
-      refused. _PLAN_PREFIX is unchanged, so push_scope.py's pinned prefix and its plans-only fast tier hold (Decision
-      254; the junit verdict binds in the covering run as today).
+      Gains PROOF_PATH_RE (^docs/plans/proof/[a-z0-9][a-z0-9-]*[.]yaml$). merge_leg_refuses stops treating a
+      docs/plans/-only changed set as plan-only when it contains a path matching PROOF_PATH_RE, so a proof merge's
+      trailer reaches the Decision 201 acceptance gate; an off-grammar path under docs/plans/proof/ is still plan-only
+      and refused. _PLAN_PREFIX is unchanged, so push_scope.py's pinned prefix and its plans-only fast tier hold
+      (Decision 254; the junit verdict binds in the covering run as today).
     new_imports: []
   - file: scripts/ops_portal/ci_rca_lifecycle.py
     action: Modify
     purpose: >-
-      close_recs_from_trailer computes fix = post_merge_proof.fix_sha(commit_sha, changed, root) once (the plan's
-      implementation merge when the merge is a proof-file merge, else commit_sha as today) and uses it for both the
-      closure_fix_sha stamp and the post-close stamp_fixed_by_sha call for source=ci_rca recs, so Decision 186's
-      closure-artifact obligation (cl.4, cl.8) and Decision 142's ancestry check (cl.3) both read the commit that
-      carries the fix.
-    new_imports: [scripts.checks.verification.post_merge_proof]
+      close_recs_from_trailer leaves open, with one log line each, the ids proof_file.closing_refusal returns, and
+      computes fix = proof_file.fix_sha(commit_sha, changed, root) once for the closure_fix_sha stamp and the
+      post-close stamp_fixed_by_sha call for source=ci_rca recs, so Decision 186's closure-artifact obligation (cl.4,
+      cl.8) and Decision 142's ancestry check (cl.3) read the commit that carries the fix. Decision 201's closing sha
+      stays the merge. recover reaches the same path, so it inherits both.
+    new_imports: [scripts.checks.verification.proof_file]
   - file: scripts/checks/deps/_manifest.py
     action: Modify
     purpose: >-
-      validate_presubmit_tool_pin_escalation's pre_globs gain scripts/checks/verification/post_merge_proof.py, which
-      ci_rca_lifecycle.py now imports (plan_obligations pre_globs closure).
+      validate_presubmit_tool_pin_escalation's pre_globs gain scripts/checks/verification/proof_file.py, which
+      ci_rca_lifecycle.py now imports (validate_pre_glob_closure; re-measured at build time).
   - file: scripts/checks/ops_governance/_manifest.py
     action: Modify
-    purpose: >-
-      validate_recommendations_schema's pre_globs gain scripts/checks/verification/post_merge_proof.py, for the same
-      reason.
-  - file: tests/ops_data_portal/test_proof_merge_fix_sha.py
-    action: Create
-    purpose: >-
-      A proof-file merge stamps the implementation merge as closure_fix_sha and as a ci_rca rec's final fixed_by_sha;
-      any other merge stamps itself.
+    purpose: validate_recommendations_schema's pre_globs gain scripts/checks/verification/proof_file.py, for the same reason.
   - file: docs/contracts/ci-rca-lifecycle.yaml
     action: Modify
     purpose: >-
-      auto_close.fix_linked names the fix commit (the implementation merge for a proof-file merge, else the merge
-      commit) in trigger and effect; one terse amendment_log entry (Decision 282).
-  - file: scripts/preflight/awaiting_proof.py
-    action: Create
-    purpose: >-
-      Preflight bucket, git-local, never raises (an error key instead): plans declared true with at least one
-      after-merge step (text scan for after_merge before parsing) whose proof file is absent or not all PASS, oldest
-      merge first; per step its due date (flip commit date plus after_merge_due_days), overdue flag, and the row's
-      result and rec when present. A flip commit git cannot resolve (shallow clone) gives merged_at null and overdue
-      null, never a guessed date.
-  - file: scripts/session/preflight.py
-    action: Modify
-    purpose: Wire the bucket into the report as awaiting_proof, with one summary print line.
-  - file: tests/test_session_preflight_decomposition.py
-    action: Modify
-    purpose: FROZEN_REPORT_KEYS gains awaiting_proof (count 56 to 57).
-  - file: .claude/skills/orient/SKILL.md
+      auto_close.fix_linked names the fix commit (the proof file's implementation_merge for a proof merge, else the
+      merge commit) in trigger and effect, and says Decision 142 cl.4's "closing commit" reads as that fix commit; one
+      terse amendment_log entry (Decision 282).
+  - file: docs/contracts/full-tier-range.yaml
     action: Modify
     purpose: >-
-      Inputs row for awaiting_proof and a Status Digest addendum: one line per plan, overdue first, each step with due
-      date and result or "no proof". Compact nearby text so the file stays inside its prose ratchet.
-  - file: .claude/skills/implement/SKILL.md
-    action: Modify
-    purpose: >-
-      V3 Merge Gate and Commit Flows: for a plan with after-merge steps the build commit and PR body carry no Resolves
-      trailer and the build makes no roadmap criterion flips; after merge the build runs each step that is due and
-      opens the proof PR (the proof file, the trailer when every row is PASS, the criterion flips, premerge with
-      --slug); a step not yet runnable gets an UNPROVEN row naming its owning open rec, or is left to /orient's list
-      until due. Compact nearby text so the file stays inside its prose ratchet.
-  - file: .claude/skills/planning/SKILL.md
-    action: Modify
-    purpose: >-
-      The template's verification_plan comment names after_merge_due_days beside rec-5851's after_merge (ungated
-      template section only), with compaction to stay inside the prose ratchet.
+      trailer_census.binding: Decision 186's fixed_by_sha names the merge, or for a proof merge its plan's
+      implementation merge (post-merge-proof.yaml); Decision 201's sha key stays the merge. One amendment_log entry.
   - file: docs/contracts/git-ops.yaml
     action: Modify
     purpose: >-
-      resolves_trailer gains a one-line pointer to docs/contracts/post-merge-proof.yaml and merge_step_coverage names
-      its legs in one clause; one new terse amendment_log entry, older rows compacted losslessly to stay inside the
-      line and byte budgets (Decision 275 cl.3-4, Decision 282). No approved_text_binding change.
-  - file: docs/contracts/implement-scope-boundary.yaml
+      resolves_trailer, amended so no sentence turns false: CARRIER (a proof-gated plan's trailer rides its first
+      all-PASS proof merge, not the implementation merge), TRANSPORT (validate_merge_step expects the trailer
+      expected_trailer names), the merge-leg sentence (a proof-file merge is not plan-only) and the recover route
+      (also the first all-PASS proof merge), each pointing at docs/contracts/post-merge-proof.yaml; merge_step_coverage
+      names the rec-status leg in one clause; one terse amendment_log entry. Older amendment_log rows compacted
+      losslessly to stay inside the line and byte budgets (Decision 275 cl.3-4, Decision 282). approved_text_binding
+      (gated) untouched.
+  - file: docs/contracts/tier-item-lifecycle.yaml
     action: Modify
     purpose: >-
-      sanction_rows.implementing_plan_bookkeeping.prohibited_field_edits gains "verification_plan[].after_merge_due_days"
-      beside rec-5855's after_merge rows, so a build never lengthens its own proof deadline, and amendment_procedure's
-      rec-5855 sentence (setting after_merge on an already-critiqued step is a loosened assertion needing the human's own
-      approval, Decision 235 cl.1) also names raising after_merge_due_days; one terse amendment_log entry (Decision 282).
-      All edits sit in sanction_rows, outside the gated invariants and deviation_trigger keys; a tightening.
+      bookkeeping_walk: for a proof-gated plan the walk's criterion flips land in the first all-PASS proof PR
+      (post-merge-proof.yaml), still /implement's walk on a verified pass; one terse amendment_log entry.
+  - file: .claude/skills/implement/SKILL.md
+    action: Modify
+    purpose: >-
+      V3 Merge Gate and Commit Flows point at post-merge-proof.yaml, not restating it: a proof-gated plan's build
+      commit and PR body carry no Resolves trailer and make no criterion flips; after merge the build runs each step
+      that is due and opens the proof PR (premerge with --slug); a step not yet runnable gets an UNPROVEN row naming
+      its owning open rec, or waits for its due date. Compact nearby text so the file stays inside its prose ratchet.
   - file: tests/checks/verification/test_post_merge_proof.py
     action: Create
-    purpose: Fixture-repo tests of the library, the check and arm T.
+    purpose: Fixture-repo tests of the rules library, the check (pull-request and push context) and arm T.
+  - file: tests/checks/verification/test_proof_file.py
+    action: Create
+    purpose: Tests of the dependency-light module (grammar, gated steps, first all-PASS, fix_sha, closing_refusal).
   - file: tests/checks/verification/test_validate_post_merge_proof.py
     action: Create
     purpose: Mirror test for the new check module (registered Entry, contract evaluator binding, examined accounting).
-  - file: tests/roadmap/plan_document/test_after_merge_due.py
-    action: Create
-    purpose: Schema tests for after_merge_due_days.
   - file: tests/test_session_merge_step_post_merge_proof.py
     action: Create
-    purpose: premerge and readback tests for plans with after-merge steps (fake reader).
+    purpose: premerge, readback and recover tests for proof-gated plans (fake reader).
   - file: tests/ops_data_portal/test_trailer_closure_gate.py
     action: Modify
-    purpose: A proof-file merge is not plan-only; a plan-only merge still refuses.
-  - file: tests/session/preflight/test_awaiting_proof.py
+    purpose: A proof-file merge is not plan-only; an off-grammar proof path and a plan-only merge still refuse.
+  - file: tests/ops_data_portal/test_proof_merge_fix_sha.py
     action: Create
-    purpose: Bucket tests (missing proof, overdue, UNPROVEN row, all PASS dropped, unresolvable flip).
+    purpose: >-
+      A proof merge stamps its implementation_merge as closure_fix_sha and as a ci_rca rec's final fixed_by_sha; any
+      other merge stamps itself; a gated plan's rec named off its first all-PASS proof merge stays open.
 bundled_recommendations: [rec-5854]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - >-
-    A proof file that lacks a row for any after-merge step of its plan, or has a row for any other step, fails
+    A proof file that lacks a row for any gated step of its plan, or has a row for any other step, fails
     validate_post_merge_proof (rec-5854 acceptance node).
   - >-
-    Row shape refusals: a result outside PASS, FAIL, UNPROVEN; a PASS row with a rec; a FAIL or UNPROVEN row without a
-    well-formed rec id; a PASS or FAIL row without sha or evidence_url; a sha that is not the implementation merge or
-    its descendant; an evidence_url outside the contract shapes; an at without Z.
-  - A base PASS row changed or deleted fails; an UNPROVEN or FAIL row becoming PASS passes.
-  - A diff touching a proof file and any path other than that file and docs/ROADMAP-PLATFORM.yaml fails, as does a proof file for a plan undeclared at the base or without after-merge steps.
+    Shape and row refusals: malformed YAML, a non-mapping, an unknown or missing key, a wrong field type; a result
+    outside PASS, FAIL, UNPROVEN; a PASS row with a rec; a FAIL or UNPROVEN row without a well-formed rec id; a PASS or
+    FAIL row without sha or evidence_url; an unresolvable sha, or one not descending from implementation_merge; an
+    evidence_url outside the contract shapes; an at without Z.
+  - A base PASS row or base implementation_merge changed or deleted fails; an UNPROVEN or FAIL row becoming PASS passes.
+  - A deleted or renamed proof file, or a path under docs/plans/proof/ off the grammar, fails the check.
   - >-
-    Trailer placement: the diff that first makes every row PASS must carry exactly the plan's bundled recs; a proof
-    diff that leaves a FAIL or UNPROVEN row, or changes an already all-PASS file, must carry none; the build PR that
-    declares a plan with after-merge steps must carry none (validate_merge_step arm T); a plan without after-merge
-    steps keeps today's arm T.
+    A proof diff touching any path other than its one proof file and docs/ROADMAP-PLATFORM.yaml, or changing the
+    roadmap beyond status and met_by of the plan's closes_criteria, fails in a pull request; so does a proof file for a
+    plan that is missing, not proof-gated or not declared.
   - >-
-    merge_step premerge refuses a proof PR whose FAIL or UNPROVEN row names a rec that is not open, and refuses when
-    the reader is unreachable; premerge and readback expect the trailer only on the first all-PASS proof merge.
+    implementation_merge equals a flip that carries code; after a closure-only flip it names a first-parent commit
+    that carries code, carries no bundled-rec trailer and reads the plan undeclared; anything else fails.
   - >-
-    A rec closed from a proof merge carries closure_fix_sha, and a ci_rca rec its final fixed_by_sha, equal to the
-    plan's implementation merge, so the closure-artifact check (Decision 186) and the regression ancestry check
-    (Decision 142 cl.3) read the fix commit; every other closure stamps the merge sha as today.
-  - merge_leg_refuses admits a merge whose changed set includes a docs/plans/proof/ file and still refuses every other docs/plans/-only merge.
-  - after_merge_due_days is required (1 to 90) on an after_merge step and refused on any other step.
+    Trailer placement: the diff that first makes every row PASS must carry exactly the plan's bundled recs; any other
+    proof diff, and the build PR that declares a proof-gated plan (validate_merge_step arm T), must carry none; a plan
+    without after_merge_due_days keeps today's arm T.
   - >-
-    The preflight report's awaiting_proof lists a declared plan with after-merge steps and no all-PASS proof, with
-    each step's due date and overdue flag, drops it once every row is PASS, and gives null dates when the flip commit
-    cannot be resolved; /orient's Status Digest renders it.
+    In push context over a range holding a proof-gated plan's build merge and its proof merge, the check passes when
+    each file is valid (the pull-request legs are skipped).
+  - >-
+    merge_step premerge refuses a proof PR whose FAIL or UNPROVEN row names a rec that is not open, refuses when the
+    reader is unreachable, and refuses a declaring diff of a proof-gated plan whose bundled recs are not open;
+    premerge and readback expect the trailer only on the first all-PASS proof merge; recover accepts that merge.
+  - >-
+    The rec closer leaves open a gated plan's bundled rec named on any merge but that plan's first all-PASS proof
+    merge; a rec closed from a proof merge carries closure_fix_sha, and a ci_rca rec its final fixed_by_sha, equal to
+    the proof file's implementation_merge; every other closure stamps the merge sha as today.
+  - merge_leg_refuses admits a merge whose changed set includes a path matching PROOF_PATH_RE and still refuses every other docs/plans/-only merge.
   - >-
     Decision 235 relocations, approved by the operator's sign-off of this plan: (1) arm T no longer expects the trailer
-    on an after-merge plan's build PR; (2) merge_leg_refuses no longer refuses a proof-file merge. Both move rec
-    closure later, onto recorded proof; neither drops a check.
-  - Plans without after-merge steps, and every merged plan, behave exactly as today (no backfill).
+    on a proof-gated plan's build PR; (2) merge_leg_refuses no longer refuses a proof-file merge. Both move rec closure
+    later, onto recorded proof; neither drops a check.
+  - Every plan without after_merge_due_days, merged or not, gets today's expected trailer (no backfill).
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: The proof check, its library and arm T behave as the acceptance criteria say.
+    action: The proof check's file, shape, row and trailer legs behave as the acceptance criteria say.
     command: >-
       bin/venv-python -m pytest
       tests/checks/verification/test_post_merge_proof.py::test_declaration_refused_without_proof_for_every_after_merge_step
       tests/checks/verification/test_post_merge_proof.py::test_row_shape_refusals
-      tests/checks/verification/test_post_merge_proof.py::test_pass_rows_are_immutable_and_open_rows_may_become_pass
-      tests/checks/verification/test_post_merge_proof.py::test_proof_diff_touches_only_its_proof_file_and_the_roadmap
-      tests/checks/verification/test_post_merge_proof.py::test_proof_for_undeclared_or_unmarked_plan_refused
+      tests/checks/verification/test_post_merge_proof.py::test_unknown_keys_wrong_types_and_malformed_yaml_refused
+      tests/checks/verification/test_post_merge_proof.py::test_pass_rows_and_implementation_merge_are_immutable
+      tests/checks/verification/test_post_merge_proof.py::test_proof_file_deletion_and_off_grammar_paths_refused
+      tests/checks/verification/test_post_merge_proof.py::test_proof_diff_touches_only_its_proof_file_and_its_plans_criteria
+      tests/checks/verification/test_post_merge_proof.py::test_proof_for_missing_ungated_or_undeclared_plan_refused
       tests/checks/verification/test_post_merge_proof.py::test_trailer_rides_only_the_first_all_pass_diff
-      tests/checks/verification/test_post_merge_proof.py::test_build_pr_of_after_merge_plan_carries_no_trailer
-      tests/checks/verification/test_post_merge_proof.py::test_plan_without_after_merge_steps_keeps_todays_trailer
+      tests/checks/verification/test_post_merge_proof.py::test_build_pr_of_gated_plan_carries_no_trailer
+      tests/checks/verification/test_post_merge_proof.py::test_plan_without_due_days_keeps_todays_trailer
       tests/checks/verification/test_validate_post_merge_proof.py::test_registered_with_contract_evaluator_and_examined
-      tests/checks/verification/test_post_merge_proof.py::test_build_may_not_edit_after_merge_due_days
       -q
-    expected: Ten passed, none skipped.
+    expected: Eleven passed, none skipped.
     fix_if: A node fails, is skipped or is missing.
     hermetic: true
-    expected_literals: [10 passed]
+    expected_literals: [11 passed]
     graduation: graduate
     graduation_check_id: post-merge-proof-check-units
   - step: 2
     phase: pre-deploy
-    action: The merge step, the rec closer and the schema follow the new placement.
+    action: The implementation merge, push context and the light module behave as the acceptance criteria say.
     command: >-
       bin/venv-python -m pytest
-      tests/test_session_merge_step_post_merge_proof.py::test_expected_set_is_empty_on_an_after_merge_build_merge
+      tests/checks/verification/test_post_merge_proof.py::test_implementation_merge_equals_a_code_carrying_flip
+      tests/checks/verification/test_post_merge_proof.py::test_closure_only_flip_names_a_verifiable_code_merge
+      tests/checks/verification/test_post_merge_proof.py::test_push_context_range_with_build_and_proof_merges_passes
+      tests/checks/verification/test_proof_file.py::test_proof_path_grammar_and_gated_steps
+      tests/checks/verification/test_proof_file.py::test_first_all_pass_and_fix_sha
+      tests/checks/verification/test_proof_file.py::test_closing_refusal_admits_only_the_first_all_pass_proof_merge
+      -q
+    expected: Six passed, none skipped.
+    fix_if: A node fails, is skipped or is missing.
+    hermetic: true
+    expected_literals: [6 passed]
+    graduation: graduate
+    graduation_check_id: post-merge-proof-merge-units
+  - step: 3
+    phase: pre-deploy
+    action: The merge step and the rec closer follow the new placement.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_session_merge_step_post_merge_proof.py::test_expected_set_is_empty_on_a_gated_build_merge
       tests/test_session_merge_step_post_merge_proof.py::test_expected_set_is_bundled_on_the_first_all_pass_proof_merge
       tests/test_session_merge_step_post_merge_proof.py::test_premerge_refuses_an_open_row_whose_rec_is_not_open
       tests/test_session_merge_step_post_merge_proof.py::test_premerge_refuses_when_the_reader_is_unreachable
-      tests/test_session_merge_step_post_merge_proof.py::test_late_closure_of_an_after_merge_plan_expects_open_recs
+      tests/test_session_merge_step_post_merge_proof.py::test_premerge_of_a_gated_declaring_diff_requires_open_bundled_recs
+      tests/test_session_merge_step_post_merge_proof.py::test_recover_accepts_the_first_all_pass_proof_merge
       tests/ops_data_portal/test_trailer_closure_gate.py::test_a_proof_file_merge_is_not_plan_only
+      tests/ops_data_portal/test_trailer_closure_gate.py::test_an_off_grammar_proof_path_is_still_plan_only
       tests/ops_data_portal/test_proof_merge_fix_sha.py::test_proof_merge_stamps_the_implementation_merge
       tests/ops_data_portal/test_proof_merge_fix_sha.py::test_other_merges_stamp_their_own_sha
       tests/ops_data_portal/test_proof_merge_fix_sha.py::test_ci_rca_rec_final_fixed_by_sha_is_the_implementation_merge
-      tests/roadmap/plan_document/test_after_merge_due.py::test_after_merge_step_requires_due_days
-      tests/roadmap/plan_document/test_after_merge_due.py::test_due_days_refused_without_after_merge
-      tests/roadmap/plan_document/test_after_merge_due.py::test_due_days_bounds
+      tests/ops_data_portal/test_proof_merge_fix_sha.py::test_misplaced_trailer_on_a_gated_rec_leaves_it_open
       -q
     expected: Twelve passed, none skipped.
     fix_if: A node fails, is skipped or is missing.
@@ -263,31 +297,13 @@ verification_plan:
     expected_literals: [12 passed]
     graduation: graduate
     graduation_check_id: post-merge-proof-closure-units
-  - step: 3
-    phase: pre-deploy
-    action: The awaiting-proof bucket reports what /orient renders.
-    command: >-
-      bin/venv-python -m pytest
-      tests/session/preflight/test_awaiting_proof.py::test_declared_plan_without_proof_is_listed_with_due_dates
-      tests/session/preflight/test_awaiting_proof.py::test_overdue_step_is_marked
-      tests/session/preflight/test_awaiting_proof.py::test_unproven_row_is_listed_with_its_rec
-      tests/session/preflight/test_awaiting_proof.py::test_all_pass_plan_is_dropped
-      tests/session/preflight/test_awaiting_proof.py::test_unresolvable_flip_gives_null_dates
-      tests/test_session_preflight_decomposition.py::TestReportSchemaFreeze::test_report_key_set_matches_frozen_keys -q
-    expected: Six passed, none skipped (the frozen report key node includes awaiting_proof).
-    fix_if: A node fails, is skipped or is missing, or the frozen key count is not 57.
-    hermetic: true
-    expected_literals: [6 passed]
-    graduation: graduate
-    graduation_check_id: post-merge-proof-preflight-units
   - step: 4
     phase: pre-deploy
-    action: Existing suites for the touched modules stay green (no regression for plans without after-merge steps).
+    action: Existing suites for the touched modules stay green (no regression for plans that are not proof-gated).
     command: >-
       bin/venv-python -m pytest tests/checks/verification/test_validate_merge_step.py tests/test_session_merge_step.py
       tests/test_session_merge_step_landed.py tests/ops_data_portal/test_trailer_closure_gate.py
-      tests/checks/ci_guards/test_validate_rec_autoclose_trailer_gate.py tests/checks/verification/test__manifest.py
-      tests/roadmap/plan_document -q
+      tests/checks/ci_guards/test_validate_rec_autoclose_trailer_gate.py tests/checks/verification/test__manifest.py -q
     expected: All pass.
     fix_if: Any failure.
     hermetic: false
@@ -295,15 +311,16 @@ verification_plan:
     graduation_waiver_reason: a regression sweep over existing suites that CI's own selection already runs
   - step: 5
     phase: pre-deploy
-    action: Every plan on main still validates and no merged plan reads as awaiting proof (no backfill).
+    action: >-
+      Every plan in the tree that carries no after_merge_due_days (rec-5855 and rec-5856 era plans with after_merge
+      included) still expects exactly its bundled recs on the build PR (no backfill).
     command: >-
-      bin/venv-python -m scripts.roadmap.plan_document docs/plans/PLAN-*.yaml > /dev/null &&
-      bin/venv-python -c "from scripts.preflight import awaiting_proof as a; b = a.preflight_bucket(); assert 'error' not in b, b; assert all(p['steps'] for p in b['plans']), b; print('AWAITING', len(b['plans']))"
-    expected: Exit 0; every listed plan carries at least one after-merge step, so no plan merged before the flag is listed.
-    fix_if: A plan fails to validate, or a plan without after_merge steps is listed.
+      bin/venv-python -c "import glob, yaml; from scripts.checks.verification import post_merge_proof as m, proof_file as f; ps = [yaml.safe_load(open(x)) for x in sorted(glob.glob('docs/plans/PLAN-*.yaml'))]; old = [p for p in ps if isinstance(p, dict) and not f.is_proof_gated(p)]; bad = [p['slug'] for p in old if sorted(m.expected_trailer(p, None, None)) != sorted(p.get('bundled_recommendations') or [])]; assert not bad, bad; print('UNGATED', len(old))"
+    expected: Exit 0 with an UNGATED count equal to the number of plans in the tree that carry no after_merge_due_days.
+    fix_if: Any plan without the field gets a different expected trailer.
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: a one-time read of the current main corpus; step 3's graduated nodes guard the behaviour
+    graduation_waiver_reason: a one-time read of the current corpus; step 1's graduated nodes guard the rule
   - step: 6
     phase: pre-deploy
     action: Full tier on the committed tree.
@@ -314,7 +331,7 @@ verification_plan:
     graduation: not-applicable
   - step: 7
     phase: post-deploy
-    action: rec-5854 closed by the merge's trailer (this plan has no after-merge steps, so today's closure applies).
+    action: rec-5854 closed by the merge's trailer (this plan is not proof-gated, so today's closure applies).
     command: >-
       bin/venv-python -c "from src.common.ducklake_reader_client import make_reader; r = make_reader(profile='agent_platform'); print(r.named('recs_by_ids', ids='rec-5854')[0]['status'])"
     expected: closed (after the covering run binds the junit verdict).
@@ -323,23 +340,23 @@ verification_plan:
     graduation: waive
     graduation_waiver_reason: a one-time post-merge read of warehouse state
 test_obligations:
-  - source: scripts/roadmap/plan_document.py
-    behavior: after_merge_due_days required on after_merge steps, refused elsewhere, bounded 1 to 90
-    verification_step: 2
-    test_selector: tests/roadmap/plan_document/test_after_merge_due.py::test_after_merge_step_requires_due_days
-    red_green_expectation: red before (no field), green after
   - source: docs/contracts/post-merge-proof.yaml
     behavior: the check reads its evidence shapes and is the contract's evaluator
     verification_step: 1
     test_selector: tests/checks/verification/test_validate_post_merge_proof.py::test_registered_with_contract_evaluator_and_examined
     red_green_expectation: red before (no contract), green after
+  - source: scripts/checks/verification/proof_file.py
+    behavior: closing_refusal leaves a gated plan's rec open off its first all-PASS proof merge
+    verification_step: 2
+    test_selector: tests/checks/verification/test_proof_file.py::test_closing_refusal_admits_only_the_first_all_pass_proof_merge
+    red_green_expectation: red before (no module), green after
   - source: scripts/checks/verification/post_merge_proof.py
     behavior: expected_trailer places the trailer on the first all-PASS diff only
     verification_step: 1
     test_selector: tests/checks/verification/test_post_merge_proof.py::test_trailer_rides_only_the_first_all_pass_diff
     red_green_expectation: red before (no module), green after
   - source: scripts/checks/verification/validate_post_merge_proof.py
-    behavior: a proof file missing an after-merge step's row is refused
+    behavior: a proof file missing a gated step's row is refused
     verification_step: 1
     test_selector: tests/checks/verification/test_post_merge_proof.py::test_declaration_refused_without_proof_for_every_after_merge_step
     red_green_expectation: red before (no check), green after
@@ -348,124 +365,105 @@ test_obligations:
     verification_step: 1
     test_selector: tests/checks/verification/test_validate_post_merge_proof.py::test_registered_with_contract_evaluator_and_examined
     red_green_expectation: red before (no Entry), green after
-  - source: docs/contracts/implement-scope-boundary.yaml
-    behavior: a build may not edit after_merge_due_days
-    verification_step: 1
-    test_selector: tests/checks/verification/test_post_merge_proof.py::test_build_may_not_edit_after_merge_due_days
-    red_green_expectation: red before (field not prohibited), green after
-  - source: scripts/checks/deps/_manifest.py
-    behavior: the Entry's pre_globs cover post_merge_proof.py, which ci_rca_lifecycle.py imports
-    verification_step: 6
-    command: bin/venv-python -m scripts.validate
-    waiver_reason: validate_check_manifests and the pre_globs closure lint fail the full tier when an imported module falls outside an Entry's pre_globs
-  - source: scripts/checks/ops_governance/_manifest.py
-    behavior: the Entry's pre_globs cover post_merge_proof.py, which ci_rca_lifecycle.py imports
-    verification_step: 6
-    command: bin/venv-python -m scripts.validate
-    waiver_reason: validate_check_manifests and the pre_globs closure lint fail the full tier when an imported module falls outside an Entry's pre_globs
-  - source: docs/contracts/ci-rca-lifecycle.yaml
-    behavior: auto_close.fix_linked names the fix commit the code stamps
-    verification_step: 2
-    test_selector: tests/ops_data_portal/test_proof_merge_fix_sha.py::test_ci_rca_rec_final_fixed_by_sha_is_the_implementation_merge
-    red_green_expectation: red before (the proof merge sha is stamped), green after
   - source: config/ci_rca_taxonomy.yaml
     behavior: the new check has a ci-rca category
     verification_step: 6
     command: bin/venv-python -m scripts.validate
     waiver_reason: the existing taxonomy completeness check fails the full tier when a registered check lacks its row
   - source: scripts/checks/verification/validate_merge_step.py
-    behavior: arm T refuses a trailer on an after-merge plan's build PR and is unchanged otherwise
+    behavior: arm T refuses a trailer on a proof-gated plan's build PR and is unchanged otherwise
     verification_step: 1
-    test_selector: tests/checks/verification/test_post_merge_proof.py::test_build_pr_of_after_merge_plan_carries_no_trailer
+    test_selector: tests/checks/verification/test_post_merge_proof.py::test_build_pr_of_gated_plan_carries_no_trailer
     red_green_expectation: red before (arm T demands the trailer), green after
   - source: scripts/session/merge_step.py
-    behavior: premerge refuses a non-PASS row whose rec is not open
-    verification_step: 2
-    test_selector: tests/test_session_merge_step_post_merge_proof.py::test_premerge_refuses_an_open_row_whose_rec_is_not_open
-    red_green_expectation: red before (no rec-status leg), green after
+    behavior: recover accepts the first all-PASS proof merge
+    verification_step: 3
+    test_selector: tests/test_session_merge_step_post_merge_proof.py::test_recover_accepts_the_first_all_pass_proof_merge
+    red_green_expectation: red before (refused as not the flip), green after
   - source: scripts/ops_portal/trailer_closure_gate.py
     behavior: a proof-file merge is not refused as plan-only
-    verification_step: 2
+    verification_step: 3
     test_selector: tests/ops_data_portal/test_trailer_closure_gate.py::test_a_proof_file_merge_is_not_plan_only
     red_green_expectation: red before (refused), green after
   - source: scripts/ops_portal/ci_rca_lifecycle.py
-    behavior: a proof merge stamps the implementation merge as closure_fix_sha (Decision 186)
-    verification_step: 2
+    behavior: a proof merge stamps its implementation_merge as closure_fix_sha (Decision 186)
+    verification_step: 3
     test_selector: tests/ops_data_portal/test_proof_merge_fix_sha.py::test_proof_merge_stamps_the_implementation_merge
     red_green_expectation: red before (stamps the proof merge), green after
-  - source: scripts/preflight/awaiting_proof.py
-    behavior: lists declared after-merge plans without all-PASS proof with due dates
+  - source: scripts/checks/deps/_manifest.py
+    behavior: the Entry's pre_globs cover proof_file.py, which ci_rca_lifecycle.py imports
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: validate_check_manifests and the pre_globs closure lint fail the full tier when an imported module falls outside an Entry's pre_globs
+  - source: scripts/checks/ops_governance/_manifest.py
+    behavior: the Entry's pre_globs cover proof_file.py, which ci_rca_lifecycle.py imports
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: validate_check_manifests and the pre_globs closure lint fail the full tier when an imported module falls outside an Entry's pre_globs
+  - source: docs/contracts/ci-rca-lifecycle.yaml
+    behavior: auto_close.fix_linked names the fix commit the code stamps
     verification_step: 3
-    test_selector: tests/session/preflight/test_awaiting_proof.py::test_declared_plan_without_proof_is_listed_with_due_dates
-    red_green_expectation: red before (no bucket), green after
-  - source: scripts/session/preflight.py
-    behavior: the report carries awaiting_proof
-    verification_step: 3
-    test_selector: tests/test_session_preflight_decomposition.py::TestReportSchemaFreeze::test_report_key_set_matches_frozen_keys
-    red_green_expectation: red before (key absent from the report), green after
+    test_selector: tests/ops_data_portal/test_proof_merge_fix_sha.py::test_ci_rca_rec_final_fixed_by_sha_is_the_implementation_merge
+    red_green_expectation: red before (the proof merge sha is stamped), green after
+  - source: docs/contracts/full-tier-range.yaml
+    behavior: trailer_census.binding names the proof merge's fix commit
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: contract prose; the stamp it describes is guarded by step 3's fix_sha nodes
+  - source: docs/contracts/git-ops.yaml
+    behavior: resolves_trailer describes the relocated carrier, transport, merge leg and recover route
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: contract prose; the behaviour it describes is guarded by steps 1 and 3
+  - source: docs/contracts/tier-item-lifecycle.yaml
+    behavior: bookkeeping_walk flips a proof-gated plan's criteria in its proof PR
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: contract prose read by /implement; the trailer placement beside it is guarded by step 1
   - source: .claude/skills/implement/SKILL.md
-    behavior: the build and proof PR flow for after-merge plans
+    behavior: the build and proof PR flow for proof-gated plans
     verification_step: 6
     command: bin/venv-python -m scripts.validate
     waiver_reason: prose instructions; the trailer placement they describe is enforced by validate_merge_step and validate_post_merge_proof
-  - source: .claude/skills/orient/SKILL.md
-    behavior: renders awaiting_proof
-    verification_step: 6
-    command: bin/venv-python -m scripts.validate
-    waiver_reason: prose rendering instructions over a bucket whose content step 3's nodes guard
-  - source: .claude/skills/planning/SKILL.md
-    behavior: the template names after_merge_due_days
-    verification_step: 6
-    command: bin/venv-python -m scripts.validate
-    waiver_reason: a template comment; the schema field itself is guarded by step 2's nodes
-  - source: docs/contracts/git-ops.yaml
-    behavior: resolves_trailer points at the proof contract
-    verification_step: 6
-    command: bin/venv-python -m scripts.validate
-    waiver_reason: a pointer line; the contract's own evaluator binding is guarded by step 1
 constraints:
-  - Build after rec-5851's children merge (rec-5855 after_merge, after_merge_reason and vp_evidence; rec-5856 reviewer and implement rules); a missing or differently named field or helper is a plan defect routed to this planner.
+  - Build after rec-5855, rec-5856 and rec-5862 merge (after_merge, after_merge_reason, vp_evidence, after_merge_due_days); a missing or differently named field is a plan defect routed to this planner.
   - implementation_declared stays the build PR's flip and every build gate keyed on it is untouched (rec-5411 condition).
   - No new workflow, job, table, secret, IAM or spend; no backfill of merged plans.
   - Proof rows hold pointers and verdicts only, never live output, account ids or hostnames (Decision 290); the never-commit hook scans them.
   - One plan per proof PR.
-  - No gated wording (approval-routing.yaml); only git-ops.yaml resolves_trailer and merge_step_coverage change, and only the planning skill's template section.
+  - No gated wording (approval-routing.yaml); git-ops.yaml approved_text_binding is untouched.
   - Size relief by compaction or decomposition, never a budget raise (Decisions 128, 275).
   - No rescue agents or workaround loops (Decision 55); never loosen a test to get green (Decision 235).
 context:
   - >-
-    Decision-scout verdict + CITE list: r6 NO_FLAGS fp v1:31f639a5... (r5 NO_FLAGS too); CITE dec:59, dec:103, dec:142, dec:148,
-    dec:168, dec:170, dec:181, dec:186, dec:201, dec:215, dec:234, dec:235, dec:247, dec:254, dec:275, dec:282.
-    Decisions triaged: 243 of 243. Roadmap items intersected: 10; CONFLICT: 0; RELATED: 10. Serves: NS.6 4/5. Build
-    notes from r5: Decision 201's closing sha stays the proof merge; only closure_fix_sha and stamp_fixed_by_sha take
-    the implementation merge.
+    Decision-scout verdict + CITE list: r7 NO_FLAGS fp v1:481efe00...; Decisions triaged: 243 of 243; Roadmap items
+    intersected: 7; CONFLICT: 0; RELATED: 7. CITE dec:59, dec:103, dec:142, dec:148,
+    dec:159, dec:168, dec:170, dec:181, dec:186, dec:201, dec:215, dec:234, dec:235, dec:247, dec:254, dec:275,
+    dec:282. Serves: NS.6 4/5. r1-r4 FLAGS_FOUND folded: WARN 275 (rules in the new contract), WARN NS.6 (only an
+    all-PASS proof carries the trailer), WARN 186 and 142 (a proof merge stamps the implementation merge as the fix
+    sha; Decision 201's closing sha stays the merge), NOTE 235, 128, 234, 115.
   - >-
-    Scout r1-r4 FLAGS_FOUND (rows in gate_rounds), all folded: WARN 275 (rules in the new contract), WARN NS.6 (only an
-    all-PASS proof carries the trailer), WARN 186 and WARN 142 (a proof merge stamps the implementation merge as the
-    fix sha), NOTE 235 (relocations named; amendment_procedure), NOTE 128, 234, 115; PASS read-back residual owned by
-    rec-5857.
+    Operator rulings (2026-12-01 13:55-14:00 UTC): a plan is not done until every verification step has proof,
+    checked deterministically; UNPROVEN needs no operator approval, only a linked open rec that owns the proof, and
+    never counts as done; a long wait is a late due date in one plan and one rec. "write the plan" 14:41 UTC.
   - >-
-    Operator rulings (2026-12-01 13:55-14:00 UTC, thread Fix post-merge evidence flaw in review flow): a plan is not
-    done until every verification step has proof, checked deterministically; UNPROVEN needs no operator approval,
-    only a linked open rec that owns the proof, and never counts as done; a long wait is a late due date in one plan
-    and one rec.
+    Blind Fable consults: /mnt/project-files/post-merge-evidence/advisor-brief-2/ADVICE.md and
+    /mnt/project-files/proof-gated-done/advisor-brief/ADVICE.md (option C: the complete proof file is the done record;
+    the plan file is not edited after the build; one slug per proof PR; due as days after the merge).
   - >-
-    Blind Fable consults: /mnt/project-files/post-merge-evidence/advisor-brief-2/ADVICE.md (proof sidecar, trailer at
-    proof) and /mnt/project-files/proof-gated-done/advisor-brief/ADVICE.md (option C: the complete proof file is the
-    done record; the plan file is not edited after the build; one slug per proof PR; due as days after the merge).
-  - >-
-    Why a sidecar and not the plan YAML (Decision 115 NOTE): the plan is an approved input no session edits after its
-    build, and the late-closure route admits a post-build plan diff only by implementation_declared
-    (git-ops.yaml resolves_trailer LATE CLOSURE); the proof file is a durable store, not a handoff.
+    Split of rec-5854 (2026-12-01, a first split, critique PMP1-14): the single plan breached selection_budget (457
+    selected, 561-2165s). rec-5862 (schema field, scope-boundary prohibition, planning template; 245 selected,
+    breadth_waived) builds first; rec-5863 (preflight bucket and /orient list) after this plan; this scope measured
+    303 selected, 254-966s, breadth_waived. rec-5864 owns the pick_rec and sweep residual.
   - Every build gate keys on the implementation_declared flip (scripts/checks/_common.py resolve_declared_plans); moving the flip would ungate the build PR until rec-5411 lands.
-  - A plans-only push runs the fast tier and the junit verdict binds in the covering run (docs/contracts/full-tier-range.yaml trailer_census); a proof merge's rec closes there.
-  - rec-4841 (unbuilt) arm A passes on a proof PR because the plan reads implementation_declared true at HEAD.
-  - T4.23 c8 (deferred) names a version-bound evidence proof shape; the row field names (step, result, sha, evidence_url, at, rec) are chosen to map onto it.
-  - "Unbuilt plans sharing scope files (verification _manifest.py, planning skill, ci_rca_taxonomy.yaml): PLAN-bootstrap-trusted-pr-plan, PLAN-common-root-onto-resolver, PLAN-bootstrap-ci-gated-apply, PLAN-environment-gates-fail-closed, PLAN-merge-annotate-producer, PLAN-persona-telemetry-send; whichever builds second rebases."
+  - A plans-only push runs the fast tier and the junit verdict binds in the covering run (full-tier-range.yaml trailer_census); a proof merge's rec closes there, and a rec already closed is skipped.
+  - Proof-gated keys on after_merge_due_days, not after_merge, so plans built between rec-5855 and this build keep today's trailer; a plan carrying the field but built before this build has its recs closed already and still owes its proof file. rec-5862 requires the field on every after_merge step outside its pinned DUE_DAYS_EXEMPT set (validate_plan_documents, both tiers), so gated steps equal non-exempt after_merge steps.
+  - post_merge_proof and proof_file read gated steps from the plan mapping (after_merge_due_days) and never import plan_document or vp_evidence, so the rec closer's import closure gains one small module (critique PMP1-02).
+  - rec-4841 (unbuilt) arm A passes on a proof PR because the plan reads implementation_declared true at HEAD. T4.23 c8 (deferred) names a version-bound evidence shape; the row field names are chosen to map onto it.
+  - "Unbuilt plans sharing scope files (verification _manifest.py, ci_rca_taxonomy.yaml): PLAN-bootstrap-trusted-pr-plan, PLAN-common-root-onto-resolver, PLAN-bootstrap-ci-gated-apply, PLAN-environment-gates-fail-closed, PLAN-merge-annotate-producer, PLAN-persona-telemetry-send; whichever builds second rebases."
   - "Graduated shards kept unchanged (they name test files this plan adds nodes to, not nodes it renames): session-cli-retired-tombstone, trailer-gate-merge-leg-predicate."
   - "Related-work check: red_overlap verdict clear (no reds, SLO 4h) at origin/main 4448477f."
-  - "rec-5851 split into rec-5855 (schema, PLAN-after-merge-flag, #2642) and rec-5856 (rules); both edit plan_document.py, the planning skill and (rec-5856) the implement skill V3 Merge Gate first; this build measures and rebases after them."
-  - "Size at main dc1169f9 (plan_obligations): plan_document.py 481/500 SLOC; the three skills at their prose ratchet; git-ops.yaml 489/500 lines, 54535/54542 B; preflight.py 408/500; ci_rca_taxonomy.yaml 500/500 lines."
+  - "Size at main dc1169f9 (plan_obligations): git-ops.yaml 489/500 lines, 54535/54542 B; ci_rca_taxonomy.yaml 500/500 lines; implement skill at its prose ratchet."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a5218f66ed8ce770f7673a890983fecf2674c9f84b0f94ba8c4903b073790cbb"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:868f85f26dc2fa5a5278a5c1928ef762cb8ca1e39d2a256c7bc11239380c03cc"}
@@ -473,22 +471,46 @@ gate_rounds:
   - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c7bc9d67a575d8eb4de606447ce8806c9c31d06db3bdba01dc2a5890b0f3645b"}
   - {gate: decision-scout, round: 5, verdict: NO_FLAGS, scout_input_fingerprint: "v1:1d055c5eafb7819fa69a23eafa814fd0a4aa5b4f647b32821872b9d6e93981ed"}
   - {gate: decision-scout, round: 6, verdict: NO_FLAGS, scout_input_fingerprint: "v1:31f639a580b9b67eb6255737ccab5b8e453d9f215ae40923a7800f269663cc1c"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 7
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: PMP1-01, severity: blocking, origin: judgement, anchor: "scope[scripts/checks/verification/validate_post_merge_proof.py].purpose", subject: no push-context disposition over a batched FULL_TIER_PREV range, disposition: fixed}
+      - {id: PMP1-02, severity: blocking, origin: mechanical, anchor: "scope[scripts/checks/deps/_manifest.py]", subject: pre_globs closure misses the vp_evidence and plan_document chain, disposition: fixed}
+      - {id: PMP1-03, severity: blocking, origin: judgement, anchor: "scope[scripts/checks/verification/post_merge_proof.py].purpose", subject: implementation merge wrong under late closure, disposition: fixed}
+      - {id: PMP1-04, severity: blocking, origin: judgement, anchor: "scope[scripts/roadmap/plan_document.py].purpose", subject: required due days retroactively break after_merge plans merged before the build, disposition: fixed}
+      - {id: PMP1-05, severity: blocking, origin: judgement, anchor: "scope[scripts/ops_portal/trailer_closure_gate.py].purpose", subject: "deletion, off-grammar path, unknown keys and misplaced trailer unexamined", disposition: fixed}
+      - {id: PMP1-06, severity: blocking, origin: judgement, anchor: "scope[scripts/session/merge_step.py].purpose", subject: recover refuses every proof merge, disposition: fixed}
+      - {id: PMP1-07, severity: blocking, origin: judgement, anchor: "scope[docs/contracts/git-ops.yaml].purpose", subject: CARRIER and merge-leg sentences and trailer_census.binding turn false, disposition: fixed}
+      - {id: PMP1-08, severity: nit, origin: mechanical, anchor: "scope[scripts/checks/verification/post_merge_proof.py].purpose", subject: fix_sha missing from the library list, disposition: applied-wording}
+      - {id: PMP1-09, severity: nit, origin: judgement, anchor: cites, subject: "Decision 142 cl.4 annotation; DECISIONS.md is gated, so ci-rca-lifecycle.yaml fix_linked carries the reading", disposition: applied-wording}
+      - {id: PMP1-10, severity: nit, origin: judgement, anchor: "verification_plan[1].command", subject: due-days guard node moved with the field to rec-5862, disposition: fixed}
+      - {id: PMP1-11, severity: nit, origin: judgement, anchor: "scope[.claude/skills/implement/SKILL.md].purpose", subject: "skill points at the contract; tier-item-lifecycle bookkeeping_walk row added", disposition: applied-wording}
+      - {id: PMP1-12, severity: nit, origin: judgement, anchor: constraints, subject: pick_rec and sweep residual declared (owner rec-5864), disposition: applied-wording}
+      - {id: PMP1-13, severity: nit, origin: judgement, anchor: rollback, subject: rollback names interim proof-gated plans, disposition: applied-wording}
+      - {id: PMP1-14, severity: nit, origin: judgement, anchor: scope, subject: "selection_budget breach; split into rec-5862 and rec-5863", disposition: fixed}
+      - {id: PMP1-15, severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/validate_post_merge_proof.py].purpose", subject: roadmap edits limited to the plan's closes_criteria, disposition: applied-wording}
+  - {gate: decision-scout, round: 7, verdict: NO_FLAGS, scout_input_fingerprint: "v1:481efe00e6bc3cddd575711e4695a1cbec4cce2e63c4c5e87670a100c6065f14"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
-  - rec-5855 and rec-5856 builds merged; after_merge field names and vp_evidence.after_merge_steps read from main
+  - rec-5855, rec-5856 and rec-5862 builds merged; after_merge and after_merge_due_days read from main
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Measure plan_document.py after rec-5851; add after_merge_due_days; decompose into a facade package if it crosses its budget.
-  - Write docs/contracts/post-merge-proof.yaml, then post_merge_proof.py and validate_post_merge_proof.py, the manifest Entry and the taxonomy row.
-  - Stamp the implementation merge as closure_fix_sha for proof merges in ci_rca_lifecycle.py.
-  - Switch validate_merge_step arm T and merge_step expected_set to expected_trailer; add the premerge rec-status leg and the late-closure open-recs rule.
-  - Narrow merge_leg_refuses for docs/plans/proof/ files.
-  - Add the awaiting_proof bucket, wire it into preflight.py and the frozen key test, and render it in the orient skill.
-  - Edit the implement and planning skills and git-ops.yaml, compacting to stay inside each file's budget.
+  - Write docs/contracts/post-merge-proof.yaml, then proof_file.py, post_merge_proof.py and validate_post_merge_proof.py, the manifest Entry and the taxonomy row.
+  - Add PROOF_PATH_RE and the proof admission to merge_leg_refuses; closing_refusal and fix_sha in ci_rca_lifecycle.py.
+  - Switch validate_merge_step arm T and merge_step expected_set to expected_trailer; add the premerge rec-status and open-bundled-recs legs and the recover admission.
+  - Re-measure validate_pre_glob_closure and widen exactly the Entries it names.
+  - Edit git-ops.yaml, full-tier-range.yaml, ci-rca-lifecycle.yaml, tier-item-lifecycle.yaml and the implement skill, compacting to stay inside each file's budget.
   - Record weakening_dispositions for every candidate validate_weakening_candidates lists (expected planned-change, citing the acceptance criteria).
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
-rollback: Revert the build commit; no data or state to unwind (proof files exist only for plans built after it).
+rollback: >-
+  Revert the build commit. A proof-gated plan built in the interim then has no trailer and its proof merge reads as
+  plan-only again, so revert only when rec-5863's list (or a grep for after_merge_due_days among declared plans) shows
+  none, or first close their recs through their proof PRs.
