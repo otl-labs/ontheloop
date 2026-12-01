@@ -17,8 +17,9 @@ from typing import Optional, cast
 
 from pydantic import ValidationError
 
-from scripts.executor.jsonl_store import RECS_JSONL, Recommendation
+from scripts.ops_portal._common import RECS_JSONL
 from scripts.ops_portal.writer_transport import _ducklake_write
+from src.schemas.rec import RecRecord
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,7 @@ def selftest_roundtrip(profile: Optional[str] = None) -> dict:
         "created_timestamp": now_iso,
         "last_updated_timestamp": now_iso,
     }
-    Recommendation.model_validate(record)
+    RecRecord.model_validate(record)
 
     # ops_recommendations always routes to DuckLake (Decision 81 cl.7 / T2.19).
     _ducklake_write("ops_recommendations", record, action="write_ops", profile=profile)
@@ -99,7 +100,7 @@ def enqueue_findings(path: Path, profile: Optional[str] = None) -> dict:
     errors are counted as skipped. Missing or empty input file returns zeros without raising.
 
     Args:
-        path: Path to a JSONL file; each line is a dict of Recommendation fields.
+        path: Path to a JSONL file; each line is a dict of RecRecord fields.
         profile: Optional AWS profile override (passed through to file_rec).
 
     Returns:
@@ -129,7 +130,7 @@ def enqueue_findings(path: Path, profile: Optional[str] = None) -> dict:
             probe = dict(entry)
             probe.setdefault("id", "test-0")  # satisfies rec-/agent-/test- prefix rule
             probe.setdefault("date", date.today().isoformat())
-            Recommendation.model_validate(probe)
+            RecRecord.model_validate(probe)
         except ValidationError:
             invalid += 1
             continue

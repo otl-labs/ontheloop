@@ -34,6 +34,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/contract_rules.py",
             "logs/.recommendations-log.jsonl",
             "scripts/executor/**",
+            "src/schemas/**",
             "scripts/s3_log_store.py",
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,

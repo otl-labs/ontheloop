@@ -1,114 +1,23 @@
-"""Acceptance command validation and feasibility checks.
+"""Acceptance feasibility and run-on-main helpers for the retired executor (rec-5868 deletes them).
 
-Extracted from scripts/execute_recommendation.py (Strangler Fig, Decision 43).
-All functions remain importable from the original module via re-exports.
+lint_acceptance_command moved to scripts/ops_portal/acceptance_lint.py (rec-5866) and is re-exported
+here for the retired executor only; live code imports the new home.
 """
 
 import logging
 import os
 import re
-import shlex
-import shutil
 import subprocess
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+
+from scripts.ops_portal.acceptance_lint import (  # noqa: F401 -- retired-executor re-export
+    _normalize_acceptance,
+    lint_acceptance_command,
+)
 
 logger = logging.getLogger(__name__)
-
-_GREP_NEGATION_FLAGS = frozenset({"-v", "--invert-match", "-L", "--files-without-match"})
-_COMPARISON_FLAGS = frozenset({"-eq", "-ne", "-gt", "-lt", "-ge", "-le"})
-_PYTEST_BARE_PATH_RE = re.compile(r"\bpytest\s+(?:-\S+\s+)*[\"']?(tests/[^\s\"']+?\.py)(::[^\s\"']+)?[\"']?")
-
-# Shell control operators a command chain splits on -- shared by _classify_non_discriminating and
-# require_decidable so neither ever inherits a splitter's quote-cutting hole independently.
-_CONTROL_OPERATORS = frozenset({"&&", "||", "|", ";"})
-_DECIDABLE_HEADS = frozenset({"grep", "rg", "test", "[", "wc"})
-_ASSERT_FLAG_RE = re.compile(r"^--assert-[\w-]+$")
-
-
-def _control_segments(cmd: str) -> list[list[str]]:
-    """Quote-aware split of `cmd` into argv-token segments on shell control operators (&&, ||,
-    |, ;), via shlex(posix=True, punctuation_chars=True) -- quoted content (a grep pattern
-    containing a literal '|', for instance) is never mistaken for a control operator, unlike a
-    naive str.split("|"). Returns [] on an unparseable (e.g. unbalanced-quote) command, never
-    raises."""
-    try:
-        lexer = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        tokens = list(lexer)
-    except ValueError:
-        return []
-    segments: list[list[str]] = []
-    current: list[str] = []
-    for token in tokens:
-        if token in _CONTROL_OPERATORS:
-            if current:
-                segments.append(current)
-            current = []
-        else:
-            current.append(token)
-    if current:
-        segments.append(current)
-    return segments
-
-
-def _classify_non_discriminating(cmd: str) -> tuple[bool, str]:
-    """Classification of a presumptively non-discriminating acceptance probe.
-
-    Never executes `cmd` (Decision 103: no new acceptance machinery). Returns (True, reason)
-    for either of two shapes that pass identically whether or not the underlying defect was
-    fixed:
-
-    (a) A LONE grep/rg invocation for a plain literal, carrying no negation flag
-        (-v/--invert-match/-L/--files-without-match), no comparison-style count assertion
-        (-eq/-ne/-gt/-lt/-ge/-le/==/!=), and no chained second assertion (&& or |). Segmented via
-        _control_segments (Decision 201 quote-aware fix) rather than a naive str.split("|"),
-        which used to cut INSIDE a quoted grep pattern and let a lone grep carrying quoted
-        alternation (grep -q 'a\\|b' f) evade this check entirely.
-    (b) A bare `pytest <path>.py` invocation with no ::node_id, where <path> already exists on
-        disk -- a probe that re-runs an existing, already-passing file gains no new assertion.
-        A path that does NOT yet exist is legitimately discriminating (collection error before,
-        pass after) and is never flagged here. The path may optionally be wrapped in matching
-        single or double quotes; quoting alone does not confer discrimination.
-
-    A `-k <keyword>` selector is deliberately NOT treated as a discrimination signal equivalent
-    to ::node_id: tests/CLAUDE.md already bans -k selectors in acceptance commands outright
-    ("LLM-generated test names are unpredictable and rename between runs"; use grep to confirm
-    the test exists, then ::node_id), and unlike ::node_id a -k keyword can silently substring-
-    match an unrelated already-passing test, making it exactly as vacuous as a bare path. A
-    command carrying -k with no ::node_id and an existing bare path is correctly refused here,
-    steering toward the CLAUDE.md-endorsed ::node_id form rather than being special-cased through.
-    """
-    segments = _control_segments(cmd)
-    if len(segments) == 1:
-        tokens = segments[0]
-        if tokens and tokens[0] in ("grep", "rg"):
-            token_set = set(tokens)
-            if (
-                not (_GREP_NEGATION_FLAGS & token_set)
-                and not (_COMPARISON_FLAGS & token_set)
-                and not any("==" in t or "!=" in t for t in tokens)
-            ):
-                return True, (
-                    "a lone grep/rg for a plain literal, with no negation, count assertion or "
-                    "chained second assertion, passes identically whether or not the underlying "
-                    "defect is fixed"
-                )
-
-    pytest_match = _PYTEST_BARE_PATH_RE.search(cmd)
-    if pytest_match and pytest_match.group(2) is None:
-        test_path = pytest_match.group(1)
-        repo_root = Path(__file__).parent.parent.parent
-        if (repo_root / test_path).exists():
-            return True, (
-                f"a bare pytest path with no ::node_id against the already-existing {test_path} "
-                "passes identically whether or not a new assertion for this rec was ever added "
-                "to that file"
-            )
-
-    return False, ""
 
 
 class AcceptanceFeasibility(Enum):
@@ -117,24 +26,6 @@ class AcceptanceFeasibility(Enum):
     FEASIBLE = "feasible"
     INFEASIBLE = "infeasible"
     UNPARSEABLE = "unparseable"
-
-
-def _normalize_acceptance(acceptance: object) -> str:
-    """Normalize acceptance scalar-or-list to str (T0.12.5 CD.29 shim).
-
-    list[str]: joined with ' && '. Empty list -> ''.
-    list[dict] TypedCheck: command field extracted then joined with ' && '.
-    str: returned unchanged.
-    """
-    if isinstance(acceptance, str):
-        return acceptance
-    if not isinstance(acceptance, list) or not acceptance:
-        return ""
-    if isinstance(acceptance[0], dict):
-        parts = [c.get("command", "") for c in acceptance if isinstance(c, dict)]
-    else:
-        parts = [str(p) for p in acceptance]
-    return " && ".join(p for p in parts if p and p.strip())
 
 
 def validate_acceptance_feasibility(acceptance: object, action: str = "") -> tuple[AcceptanceFeasibility, str]:
@@ -206,125 +97,6 @@ def validate_acceptance_feasibility(acceptance: object, action: str = "") -> tup
                     pass
 
     return AcceptanceFeasibility.FEASIBLE, ""
-
-
-def _segment_is_decidable(tokens: list[str]) -> bool:
-    """A segment carries a decidable assertion when its argv head is in _DECIDABLE_HEADS, it is
-    a pytest invocation carrying a ::node_id (the word "pytest" appears anywhere in the segment
-    -- e.g. after `-m` -- with a "::"-bearing token elsewhere in it), or it carries a declared
-    `--assert-<name>` exit-contract flag (the already-ratified idiom at
-    scripts/ci_rca/probe_health.py:239 and scripts/preflight/ci_rca_gauges.py:438)."""
-    if not tokens:
-        return False
-    if tokens[0] in _DECIDABLE_HEADS:
-        return True
-    if "pytest" in tokens and any("::" in t for t in tokens):
-        return True
-    return any(_ASSERT_FLAG_RE.match(t) for t in tokens)
-
-
-def lint_acceptance_command(
-    acceptance: object, *, require_discrimination: bool = False, require_decidable: bool = False
-) -> tuple[bool, Optional[str]]:
-    """Validate acceptance command for banned patterns and bash syntax.
-
-    Accepts str | list[str] | list[dict] (CD.29 TypedCheck) per T0.12.5 shim.
-
-    Args:
-        acceptance: the acceptance command (or list) to validate.
-        require_discrimination: keyword-only, default False. When True, additionally rejects
-            presumptively non-discriminating probe shapes (see _classify_non_discriminating) --
-            a probe that would pass identically whether or not the rec's fix ever landed.
-            Default False keeps every existing caller's behaviour byte-for-byte unchanged.
-        require_decidable: keyword-only, default False (Decision 201). When True, refuses a
-            command carrying NO segment with a decidable assertion (see _segment_is_decidable) --
-            grammar shape only, never node existence, since the test may not exist yet when the
-            rec is filed. Default False keeps every existing caller's behaviour byte-for-byte
-            unchanged.
-
-    Returns:
-        (True, None) if valid, (False, error_msg) if invalid.
-    """
-    acceptance = _normalize_acceptance(acceptance)
-    if not acceptance or not acceptance.strip():
-        return True, None
-
-    cmd = acceptance.strip()
-
-    # Check for banned pattern: python -c one-liners
-    if re.search(r'\bpython\s+(?:-c|-m\s+)\s*["\']', cmd):
-        error_msg = (
-            "ERROR: python -c one-liners are banned (nested quotes break on Windows).\n"
-            f"  Command: {cmd}\n"
-            "  FIX: Use 'python -m pytest tests/test_file.py::TestClass -q' or "
-            "'python scripts/validate.py --pre' instead.\n"
-        )
-        return False, error_msg
-
-    if require_decidable:
-        decidable_cmd = cmd[1:-1].strip() if cmd.startswith("`") and cmd.endswith("`") else cmd
-        segments = _control_segments(decidable_cmd)
-        if not segments or not any(_segment_is_decidable(seg) for seg in segments):
-            error_msg = (
-                "ERROR: acceptance probe carries no decidable assertion in any segment.\n"
-                f"  Command: {cmd}\n"
-                "  FIX: use grep/rg/test/[/wc, a pytest ::node_id, or a declared --assert-<name> "
-                "exit contract.\n"
-            )
-            return False, error_msg
-
-    if require_discrimination:
-        non_discriminating, reason = _classify_non_discriminating(cmd)
-        if non_discriminating:
-            error_msg = (
-                "ERROR: acceptance probe does not discriminate the fixed tree from the unfixed one.\n"
-                f"  Command: {cmd}\n"
-                f"  Reason: {reason}\n"
-                "  FIX: add a ::node_id to a pytest path, assert a negation or count, or chain a "
-                "second assertion (e.g. 'grep -q old_string file && grep -q new_string file').\n"
-            )
-            return False, error_msg
-
-    # Check for multi-word grep patterns with regex operators
-    if "grep" in cmd:
-        if re.search(r"grep\s+[^\s'\"]*[qEi]*[^\s'\"]*\s+['\"].*[\*\|].*['\"]", cmd):
-            error_msg = (
-                "WARNING: Multi-word grep pattern detected (may have intended "
-                "semantics issue).\n"
-                f"  Command: {cmd}\n"
-                "  SUGGESTION: Split into chained grep -q calls:\n"
-                "    Old: grep -E 'word1.*word2' file\n"
-                "    New: grep -q 'word1' file && grep -q 'word2' file\n"
-            )
-            # Use logger.warning and also print for backward compatibility with some tests
-            logger.warning(error_msg)
-            print(error_msg)
-
-    # Validate bash syntax (find bash or sh)
-    bash_exe = shutil.which("bash") or shutil.which("sh")
-    if bash_exe:
-        try:
-            result = subprocess.run(
-                [bash_exe, "-n"],
-                input=cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=5,
-            )
-            if result.returncode != 0:
-                error_msg = (
-                    f"ERROR: Bash syntax validation failed for acceptance command.\n"
-                    f"  Command: {cmd}\n"
-                    f"  Bash error:\n{result.stderr}\n"
-                )
-                return False, error_msg
-        except Exception as e:
-            error_msg = f"ERROR: Could not validate bash syntax: {e}\n  Command: {cmd}\n"
-            return False, error_msg
-
-    return True, None
 
 
 def _checkout_main_safely(restore_branch: str = "") -> None:

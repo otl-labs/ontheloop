@@ -143,7 +143,7 @@ class TestCiRcaEvidenceDispute:
 
     def test_write_guidance_returns_all_five_dispute_fields(self) -> None:
         """get_rec_write_guidance(source='ci_rca_evidence_dispute') returns all five dispute fields as top-level keys."""
-        from scripts.executor.rec_write_guidance import get_rec_write_guidance
+        from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
 
         guidance = get_rec_write_guidance(source="ci_rca_evidence_dispute")
         for field in ("parent_rec_id", "disputed_field", "agent_value", "bundle_value", "evidence_for_dispute"):
@@ -153,7 +153,7 @@ class TestCiRcaEvidenceDispute:
 
     def test_dispute_source_registered(self) -> None:
         """validate_source('ci_rca_evidence_dispute') does not raise -- the source is registered."""
-        from scripts.executor.rec_write_guidance import validate_source
+        from scripts.ops_portal.rec_write_guidance import validate_source
 
         validate_source("ci_rca_evidence_dispute")  # should not raise
 
