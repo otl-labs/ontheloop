@@ -43,6 +43,12 @@ scope:
   - file: tests/sensitive_values/test_copies_no_stronger.py
     action: Modify
     purpose: HOOK_BRANCH_DIGESTS gains the two new branch digests.
+  - file: tests/sensitive_values/test_classes.py
+    action: Modify
+    purpose: The pinned class count grows from 13 to 15.
+  - file: tests/sensitive_values/test_profiles.py
+    action: Modify
+    purpose: The ADDED tuple gains both classes and the read_masked fingerprint pin is re-pinned (planned change).
   - file: scripts/session/commit_identity.py
     action: Create
     purpose: >-
@@ -56,10 +62,12 @@ scope:
     new_imports: [scripts.session.commit_identity]
   - file: scripts/checks/hygiene/_manifest.py
     action: Modify
-    purpose: One Entry for validate_commit_identity, pre=True only (the validate_decision_append_only precedent).
+    purpose: >-
+      One Entry for validate_commit_identity, pre=True with no pre_globs (it must run on every pull request) and no
+      full_segment (the validate_decision_append_only precedent).
   - file: tests/checks/hygiene/test__manifest.py
     action: Modify
-    purpose: Mirror test lists the new entry.
+    purpose: TestValidateCommitIdentityDispatched asserts the entry is in the pre sequence only, with no pre_globs.
   - file: config/ci_rca_taxonomy.yaml
     action: Modify
     purpose: function_to_category row for validate_commit_identity.
@@ -104,8 +112,28 @@ verification_plan:
     phase: pre-deploy
     action: Acceptance, hook, class, manifest and range-check tests.
     command: >-
-      bin/venv-python -m pytest tests/hooks/test_never_commit_personal_details.py tests/hooks/test_never_commit_neon_ids.py
-      tests/checks/hygiene/test_validate_commit_identity.py tests/checks/hygiene/test__manifest.py tests/sensitive_values -q
+      bin/venv-python -m pytest
+      tests/hooks/test_never_commit_personal_details.py::test_blocks_free_mail_address_shape
+      tests/hooks/test_never_commit_personal_details.py::test_refuses_free_mail_commit_identity
+      tests/hooks/test_never_commit_personal_details.py::test_refuses_free_mail_committer_and_trailer
+      tests/hooks/test_never_commit_personal_details.py::test_allowlisted_identities_pass
+      tests/hooks/test_never_commit_neon_ids.py::test_blocks_neon_organisation_id_shape
+      tests/hooks/test_never_commit_neon_ids.py::test_neon_like_file_name_passes
+      tests/checks/hygiene/test_validate_commit_identity.py::test_added_then_removed_address_fails
+      tests/checks/hygiene/test_validate_commit_identity.py::test_free_mail_author_fails
+      tests/checks/hygiene/test_validate_commit_identity.py::test_push_context_is_a_no_op
+      tests/checks/hygiene/test_validate_commit_identity.py::test_merge_commits_and_excluded_paths_are_skipped
+      tests/checks/hygiene/test_validate_commit_identity.py::test_failures_never_print_the_value
+      tests/checks/hygiene/test__manifest.py::TestValidateCommitIdentityDispatched
+      tests/sensitive_values/test_copies_no_stronger.py::test_hook_branches_args_and_pygrep_set_pinned
+      tests/sensitive_values/test_copies_no_stronger.py::test_every_row_hits_a_masked_positive
+      tests/sensitive_values/test_copies_no_stronger.py::test_divergences_are_exact
+      tests/sensitive_values/test_classes.py::test_rows_are_well_formed
+      tests/sensitive_values/test_profiles.py::test_read_masked_is_write_time_then_added
+      tests/sensitive_values/test_profiles.py::test_profile_fingerprints_pinned
+      tests/sensitive_values/test_engine.py::test_read_masked_masks_every_positive
+      tests/sensitive_values/test_engine.py::test_negatives_untouched_and_known_false_positive
+      tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes -q
     expected: Exit 0; the three acceptance selectors fail on origin/main and pass after.
     fix_if: A failure names the shape, identity or commit that disagrees; fix the code, never loosen a test.
     hermetic: true
@@ -243,12 +271,12 @@ test_obligations:
   - source: src/sensitive_values/classes.py
     behavior: FREEMAIL_ADDRESS and NEON_ORG_ID match every corpus positive and no negative, and mask under read_masked.
     verification_step: 1
-    test_selector: tests/sensitive_values
+    test_selector: tests/sensitive_values/test_engine.py::test_read_masked_masks_every_positive
     red_green_expectation: red before (no rows; the new corpus positives go unmasked), green after
   - source: src/sensitive_values/profiles.py
     behavior: read_masked includes both new classes; write_time is unchanged.
     verification_step: 1
-    test_selector: tests/sensitive_values
+    test_selector: tests/sensitive_values/test_profiles.py::test_read_masked_is_write_time_then_added
     red_green_expectation: red before (positives unmasked under read_masked), green after
   - source: .pre-commit-config.yaml
     behavior: The hook blocks a free-mail address and a Neon organisation id; the commit-msg stage runs commit-identity.
@@ -263,28 +291,55 @@ test_obligations:
   - source: scripts/checks/hygiene/validate_commit_identity.py
     behavior: An address added in one pull request commit and removed in a later one fails; push context is a no-op.
     verification_step: 1
-    test_selector: tests/checks/hygiene/test_validate_commit_identity.py
+    test_selector: tests/checks/hygiene/test_validate_commit_identity.py::test_added_then_removed_address_fails
     red_green_expectation: red before (module absent), green after
   - source: scripts/checks/misc/sensitive_value_corpus.py
     behavior: The corpus carries the new positives and negatives, runtime-built.
     verification_step: 1
-    test_selector: tests/sensitive_values
+    test_selector: tests/sensitive_values/test_copies_no_stronger.py::test_every_row_hits_a_masked_positive
     red_green_expectation: red before (the new rows have no positive), green after
   - source: scripts/checks/hygiene/_manifest.py
-    behavior: validate_commit_identity is registered pre-only.
+    behavior: validate_commit_identity is registered pre-only, with no pre_globs.
     verification_step: 1
-    test_selector: tests/checks/hygiene/test__manifest.py
+    test_selector: tests/checks/hygiene/test__manifest.py::TestValidateCommitIdentityDispatched
     red_green_expectation: red before (entry absent from the mirror), green after
+  - source: config/ci_rca_taxonomy.yaml
+    behavior: validate_commit_identity has a function_to_category row (registry totality).
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes
+    red_green_expectation: red once the check is registered without its row, green after
+  - source: docs/contracts/public-identity.yaml
+    behavior: The confidential classes and enforcers name the new shapes and the identity guard.
+    verification_step: 6
+    command: >-
+      bin/venv-python -c "import io,re,sys; from scripts.checks.roadmap.validate_approval_routing import validate_approval_routing as v;
+      b=io.StringIO(); o=sys.stdout; sys.stdout=b; f=[]; v(f, base='origin/main', event='pull_request'); sys.stdout=o;
+      got=sorted(set(re.findall(r'FAIL: (\S+): gated text changed', b.getvalue()))); print('ROUTING', got); assert got==[], b.getvalue()"
+    waiver_reason: >-
+      Wording only: no code reads confidential.classes or enforcers; the words are bound by the approved-text sidecar,
+      which validate_merge_step and validate_approval_routing (VP 6) check on the pull request.
 constraints:
   - Never write a found value anywhere; every test value is built at runtime (the sensitive_value_corpus idiom).
   - The hook and security-code diff needs the operator's final-diff word before merge (Decision 246 cl.4).
   - The content deploy is operator-approved (Decision 272); the build never dispatches it.
 context:
-  - "Decision-scout verdict + CITE list (verbatim decision ids): see gate_rounds; round 2 pending at write time."
   - >-
-    Decision 100 deferral: GitHub ruleset commit-metadata rules (commit_author_email_pattern and kin) are GitHub
-    Enterprise only and otl-labs is on GitHub Free (github-org-transfer.yaml:88, BILL-08); the local hook plus PR check
-    stand in; revisit if the organisation moves to Enterprise.
+    Decision-scout verdict + CITE list (verbatim decision ids): round 2 FLAGS_FOUND. Decisions triaged: 243 of 243.
+    Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.2 2/5. CITE 290, 239, 246, 272, 279, 79, 100.
+    Flags and dispositions: Decision 100 WARN (deferral note below covers both halves); Decision 224 NOTE (policy
+    constant, below); Decision 290 SPIRIT NOTE (the sidecar names Neon organisation and project ids in
+    confidential.classes, so the sole list matches the new hook branch and class).
+  - >-
+    Decision 100 deferral (Decision 264 cl.3 stand-in precedent): GitHub ruleset commit-metadata rules
+    (commit_author_email_pattern and kin) are GitHub Enterprise only, and secret-scanning custom patterns (the native
+    counterpart of the added-line scan) need GitHub Secret Protection, which only Team or Enterprise plans can buy
+    (docs.github.com about-github-advanced-security, checked 2026-12-01: "No" for a public repository without it);
+    custom patterns also never read commit metadata. otl-labs is on GitHub Free (github-org-transfer.yaml plan_tier,
+    BILL-08), so the hook plus PR check stand in for both halves; revisit on any plan upgrade.
+  - >-
+    The identity allowlist is a repository policy constant in scripts/session/commit_identity.py, not a user-set
+    setting (Decision 224): it changes only through a reviewed PR with a test; if the module ever ships in a release
+    (Decision 292) it becomes a project-configuration.yaml row.
   - >-
     Residual: a GitHub web-UI squash merge takes the merging user's chosen commit e-mail and runs no hook; the
     operator's account setting is the control (the company address since 2026-11-19).
@@ -307,6 +362,8 @@ gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9fd923495e89ee57745d86be7b9e5df7a3a2079fc8d2de97b7996faf06a98103"}  # pragma: allowlist secret
   - {gate: wording-check, round: 1, verdict: FAIL, digest: d41cab74680d9da3a359b4b43f525ed52daa617f4ee615c9484ff6d2e946f2e1, base: 564ffdbe52ee6a1bed33eb461f3df2de72cbcc2f, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 2, verdict: PASS, digest: d664538c848219aae5ef8bd497897eccf02531ca4ae8a73a8d95c44aa743adf6, base: 564ffdbe52ee6a1bed33eb461f3df2de72cbcc2f, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f054e1b26a3e94affca352f56931919ac1cfb24f95a5182c00c3eba00683f547"}  # pragma: allowlist secret
+  - {gate: wording-check, round: 3, verdict: PASS, digest: f70d71403a1c875a53f0841a7bcca7988221430771276236c2487c61520aba83, base: 564ffdbe52ee6a1bed33eb461f3df2de72cbcc2f, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -349,8 +406,8 @@ execution_steps:
     entry and exclude regexes (read from .pre-commit-config.yaml at run time, so the copy cannot drift) over the "+"
     lines of git diff-tree -p -U0 --no-color --no-ext-diff --no-renames <sha>^ <sha>. A failure reads "commit <short>:
     <field> address <reason>" or "commit <short>: <path>: never-commit shape in an added line", never the value.
-    Declares examined(<commit count>, unit="commits") (Decision 170). Register it in _manifest.py with pre=True and
-    no full_segment (a full-tier run on main would keep a bad squash commit in range forever); update the mirror
+    Declares examined(<commit count>, unit="commits") (Decision 170). Register it in _manifest.py with pre=True, no
+    pre_globs and no full_segment (a full-tier run on main would keep a bad squash commit in range forever); update the mirror
     test and add the ci_rca taxonomy row. Run VP 1, 4 and 5.
   - >-
     Apply every block of docs/plans/approved/personal-detail-commit-guards.yaml verbatim; fill {{DATE}} with the build
