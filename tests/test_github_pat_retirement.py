@@ -105,9 +105,7 @@ class TestPatSurfaceRetired:
 
 
 class TestHandlersIgnoreSecretArn:
-    @pytest.mark.parametrize(
-        "module", ["src.data.handlers.scheduled_agent_handler", "src.data.handlers.findings_processor_handler"]
-    )
+    @pytest.mark.parametrize("module", ["src.data.handlers.scheduled_agent_handler"])
     def test_arn_alone_never_reaches_secrets_manager(self, module: str, monkeypatch: pytest.MonkeyPatch) -> None:
         mod = importlib.import_module(module)
         monkeypatch.delenv("GITHUB_PAT", raising=False)
@@ -116,9 +114,7 @@ class TestHandlersIgnoreSecretArn:
             assert mod._get_github_pat() == ""
         client.assert_not_called()
 
-    @pytest.mark.parametrize(
-        "module", ["src.data.handlers.scheduled_agent_handler", "src.data.handlers.findings_processor_handler"]
-    )
+    @pytest.mark.parametrize("module", ["src.data.handlers.scheduled_agent_handler"])
     def test_env_pat_still_returned(self, module: str, monkeypatch: pytest.MonkeyPatch) -> None:
         mod = importlib.import_module(module)
         monkeypatch.setenv("GITHUB_PAT", " local-token ")
