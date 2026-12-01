@@ -89,7 +89,6 @@ Any finding that claims a command or validation gate fails must include the exac
   asserting test, or a deterministic-limit waiver.
 - **Weakening candidates** -- Disposition each `bin/venv-python -m scripts.checks.verification.validate_weakening_candidates`
   item per `implement-scope-boundary.yaml` `review_dispositions`; High if `weakening` or missing.
-- **Mock Exhaustion (postflight.py)** - If `scripts/executor/postflight.py` is modified, apply the mock-exhaustion rule in `tests/CLAUDE.md`.
 
 ### 4. Maintainability and Scalability
 
