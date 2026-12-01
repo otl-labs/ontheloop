@@ -139,7 +139,7 @@ def matches(a: Finding, b: Finding, row: Row) -> bool:
     if row.match_rule.get("same_file", True) and a.file != b.file:
         return False
     if a.line is None or b.line is None:
-        return False
+        return row.match_rule.get("file_level") == "same_file" and bool(a.file) and a.file == b.file
     return abs(a.line - b.line) <= int(row.match_rule.get("line_tolerance", 5))
 
 

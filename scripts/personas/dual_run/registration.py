@@ -111,6 +111,7 @@ class Row(BaseModel):
     divergent_high: str
     skip_reasons: list[str]
     skip_reason_meaning: dict[str, str]
+    uncounted_reasons: list[str]
     mark_precedence: list[str]
     retry: str
     ceilings: dict[str, float]
@@ -138,6 +139,11 @@ class Row(BaseModel):
             raise ValueError("status_unknown")
         if self.match_rule.get("kind") == "anchor" and self.match_rule.get("normaliser") not in NORMALISERS:
             raise ValueError("normaliser_unknown")
+        if (
+            self.match_rule.get("kind", "file_line") == "file_line"
+            and self.match_rule.get("file_level", "same_file") != "same_file"
+        ):
+            raise ValueError("match_rule_unknown")
         if self.status == "counting":
             ok_n = isinstance(self.n, int) and not isinstance(self.n, bool) and self.n >= N_MIN
             if not ok_n or not self._seed_ok():
