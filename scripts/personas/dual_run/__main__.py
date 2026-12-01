@@ -417,8 +417,9 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
         }
         show_at = _show_at(git, repo)
         trees = plan_pairing.tree_loader(show_at)
+        rescout = plan_pairing.rescout_heads(gaps, persona)
         for facts in prs:
-            plan_pairing.enrich(facts, reg.row, persona, show_at, trees, rounds, carried)
+            plan_pairing.enrich(facts, reg.row, persona, show_at, trees, rounds, carried, rescout)
     ctx = pairing.Context(reg.row, pairing.branch_prefixes(git), pairing.advisory_reader(git, persona))
     outcomes = pair_window(prs, ctx)
     until = (datetime.fromisoformat(through).replace(tzinfo=UTC) + timedelta(days=1)).timestamp()

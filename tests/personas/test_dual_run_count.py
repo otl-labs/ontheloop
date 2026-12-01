@@ -142,3 +142,48 @@ def test_emitted_uncounted_reasons_are_registered() -> None:
     del doc["personas"]["code_reviewer"]["uncounted_reasons"]
     with pytest.raises(registration.RegistrationError):
         registration.parse_row(yaml.safe_dump(doc), "code_reviewer")
+
+
+def _neutral_outcome(change: str, reason: str | None, head_sha: str) -> count.PrOutcome:
+    from scripts.personas.dual_run.judge import HeadResult
+
+    outcome = "agree" if reason is None else "skipped"
+    head = HeadResult(head_sha, None, None, outcome, skip_reason=reason, created_at=200.0, subject_key=head_sha)
+    return count.PrOutcome(change, "closed", 300.0, [head])
+
+
+def test_neutral_heads_sit_in_no_share_denominator() -> None:
+    reasons = [None, "cancelled_by_push", "update_branch", "post_series", "unstable", "advisory_disabled", "not_routed"]
+    prs = [_neutral_outcome(f"pr{i}", r, f"h{i}") for i, r in enumerate(reasons)]
+    got = count.count_window(prs, COUNTING, START, [], 10_000.0)
+    assert got.ceilings["no_verdict_share"] == 0.5 and got.ceilings["unpaired_share"] == 0.0
+
+
+def test_an_unstable_in_session_head_counts_as_a_changed_variance_head() -> None:
+    def unstable(sha: str, ref: int, pr: int) -> PrFacts:
+        ins = [_rev(f"is{ref}a", "PROCEED"), _rev(f"is{ref}b", "REVISE", (Finding("a.py", 10, "High"),))]
+        act = [_rev(f"litellm:gha:{ref}/1/run/1/run", "PROCEED")]
+        return _pr(
+            pr, [HeadFacts(sha=sha, committed_at=200.0 + pr, in_session=ins, actions=act, actions_created_at=201.0 + pr)]
+        )
+
+    one = _window([unstable("u1", 1, 1)], [])
+    assert one.prs[0].heads[0].skip_reason == "unstable"
+    assert (one.variance["heads_with_repeats"], one.variance["heads_changed"]) == (1, 1)
+    two = _window([unstable("u1", 1, 1), unstable("u2", 2, 2)], [])
+    assert two.variance["heads_changed"] == 2 and two.variance["untrusted"] is True
+    shared = _pr(
+        3,
+        [
+            HeadFacts(
+                sha=sha,
+                committed_at=at,
+                in_session=unstable(sha, 5, 5).heads[0].in_session,
+                actions=[_rev("x", "PROCEED")],
+                actions_created_at=at + 1,
+                subject_key="same",
+            )
+            for sha, at in (("s1", 200.0), ("s2", 300.0))
+        ],
+    )
+    assert _window([shared], []).variance["heads_changed"] == 1
