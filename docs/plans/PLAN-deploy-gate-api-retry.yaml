@@ -37,6 +37,8 @@ scope:
     with 2. Add test_api_get_retry_classes, parametrized: (a) 503, 500 and a URLError(TimeoutError) failing once then 200
     -> success, two calls; (b) 404, 403, 422 and 429 -> GateError after one call and no sleep; (c) a 200 body b"not json"
     -> GateError after one call; (d) 502 on every call -> GateError naming "after 3 attempts", three calls, sleeps [2, 4].
+    Cases (a) and (d) also assert the stderr warning line names the path and attempt and that a token set on the client
+    never appears in stderr.
     No real network or real sleep in any case. Existing tests unchanged.'
   new_imports: []
 bundled_recommendations:
@@ -82,7 +84,8 @@ verification_plan:
   phase: pre-deploy
   action: The whole deploy gate suite and the suites of every GithubApi caller pass; both scope files stay under 500 SLOC.
   command: bin/venv-python -m pytest tests/ci/test_deploy_gate.py tests/ci/test_last_green.py tests/ci/test_trailer_range.py
-    tests/ci/test_range_aware_consumers.py tests/convergence_health/code_drift -q && for f in scripts/ci/deploy_gate.py
+    tests/ci/test_range_aware_consumers.py tests/convergence_health/code_drift tests/test_ci_rca_range_context.py tests/test_rec_trailer_acceptance.py
+    -q && for f in scripts/ci/deploy_gate.py
     tests/ci/test_deploy_gate.py; do echo "$f $(grep -v -E '^\s*(#|$)' $f | wc -l)"; done
   expected: exit 0 and every printed count below 500
   fix_if: a node fails (fix the code, never the assertion) or a count reaches 500 (move the freshness and record-reader
@@ -94,7 +97,7 @@ verification_plan:
   phase: pre-deploy
   action: The workflows and the other GithubApi callers are untouched.
   command: git fetch origin main --quiet && git diff --quiet origin/main -- .github/workflows scripts/ci/last_green.py scripts/ci/trailer_range.py
-    scripts/ci_rca/range_context.py, scripts/convergence_health/code_drift.py && echo unchanged
+    scripts/ci_rca/range_context.py scripts/convergence_health/code_drift.py scripts/rec_trailer_acceptance.py && echo unchanged
   expected: prints unchanged, exit 0
   fix_if: a diff exists; revert it (this plan edits none of them)
   hermetic: false
@@ -138,7 +141,8 @@ test_obligations:
   test_selector: tests/ci/test_deploy_gate.py::test_api_get_retries_a_transient_5xx_then_succeeds
   red_green_expectation: red before (one urlopen call, GateError), green after
 - source: scripts/ci/deploy_gate.py
-  behavior: only 5xx and network failures are retried, at most 3 attempts; 4xx and undecodable bodies fail closed at once
+  behavior: only 5xx and network failures are retried, at most 3 attempts, each retry printing a warning line without the
+    token; 4xx and undecodable bodies fail closed at once
   verification_step: 1
   test_selector: tests/ci/test_deploy_gate.py::test_api_get_retry_classes
   red_green_expectation: red before (the 503, 500 and timeout cases raise on the first call), green after
@@ -152,6 +156,8 @@ constraints:
   exits 2 and never falls back to main HEAD.'
 - No shared retry helper (rec-5879's idea left out on the operator's small-plan preference); the retry lives in GithubApi.get
   only.
+- 'Latency bound: the per-attempt urlopen timeout stays 30 s, so one read takes at most about 96 s (3 x 30 s plus 6 s backoff);
+  under sustained GitHub degradation the 10-minute gate job may be cancelled instead of exiting 2, which still deploys nothing.'
 - deploy_gate.py stays stdlib-only at import (test_module_imports_only_stdlib); time is stdlib.
 - The warning line names the API path and exception text only, never the token or headers (Decision 290 cl.2).
 - deploy_gate.py (308 SLOC at planning) and test_deploy_gate.py (444 SLOC at planning) stay under 500; re-measure at build;
