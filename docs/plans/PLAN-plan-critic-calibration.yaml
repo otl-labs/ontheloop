@@ -10,7 +10,6 @@ intent: >-
   cl.4) together with status counting in one PR, so the T4.29 flip reads a count whose N and validity were fixed
   before the first counted plan PR.
 plan_type: IMPLEMENTATION
-implementation_declared: true
 verification_tier: V3
 plan_path: docs/plans/PLAN-plan-critic-calibration.yaml
 phase: >-
@@ -27,26 +26,31 @@ scope:
     action: Modify
     purpose: >-
       plan_critic row only: status counting and n = N from the N rule (constraints); n_rule records the rule, the
-      calibration window (first and last day), the dual-run tool tree hash it was read with, r, the computed N and the
-      operator's flip discretion (context); variance_note records how attempts were obtained (job-level re-runs of the
-      persona-verdict run job on merged plan PR heads) and the Actions and in-session changed-head counts, and says
-      no variance re-run happens after counting_starts (rec-5861 owns the mechanical guard); ceilings_rule records that
-      rec-5805 re-read the ceilings and kept them. ceilings, variance and validity_min_in_session_revise values are
+      calibration window (first and last day), the dual-run tool tree hash it was read with, r in the fixed form
+      "r = <a>/<b>" (a and b integers, constraints), the computed N, the expected in-session REVISE PR count N * r, and
+      that a flip on fewer than N consecutive counted PRs is an operator override recorded by the flip plan as a dated
+      T4.29 c4 amendment, never a count rule (context); variance_note records how attempts were obtained (job-level
+      re-runs of the persona-verdict run job on merged plan PR heads, which also add decision_scout attempts rec-5809's
+      calibration will read) and the Actions and in-session changed-head counts, and says no variance re-run happens
+      after counting_starts (rec-5861 owns the mechanical guard); ceilings_rule records that rec-5805 re-read the
+      ceilings and kept them. ceilings, variance and validity_min_in_session_revise values are
       unchanged. One amendment_log entry, an anchored terse row (summary of 160 characters or fewer naming
       PLAN-plan-critic-calibration and rec-5805), since the log already holds its five full rows (Decision 282). No
       other row changes.
   - file: tests/personas/test_dual_run_plan_critic.py
     action: Modify
     purpose: >-
-      New node test_plan_critic_row_is_counting_with_n_at_least_20: the committed row parses with status counting, an
-      integer n with 20 <= n <= 40 and n % 5 == 0, and n_rule names the rule (the literal "max(20, ceil(20 / r))").
+      New node test_plan_critic_row_is_counting_with_n_at_least_20: the committed row parses with status counting and
+      an integer n; n_rule names the rule (the literal "max(20, ceil(20 / r))") and carries exactly one "r = <a>/<b>"
+      the node parses by regex, asserting b >= 20, 0 < a <= b and n == min(40, 5 * ceil(max(20, ceil(20 * b / a)) / 5))
+      in integer arithmetic (so 20 <= n <= 40 and n % 5 == 0 follow).
       Two live-row assertions are reversed by design and move into the new node (operator-approved Decision 235
       reversals, constraints): test_nothing_counts_while_the_plan_critic_row_is_calibrating keeps its name and its
       uncounted-calibrating assertion on a row edited to status calibrating (the module's _edit helper), dropping
       ROW.status == "calibrating"; test_plan_critic_count_breaks_only_on_a_missed_blocking_finding keeps its name and
       its unit and subject_key assertion (ROW.unit, ROW.subject_key) == ("plan_pr", "plan_blob"), dropping the
       ("calibrating", None) status and n half. No other assertion changes.
-bundled_recommendations: []
+bundled_recommendations: [rec-5805]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
@@ -58,11 +62,11 @@ verification_plan:
   - step: 1
     phase: pre-deploy
     action: The lock nodes pass on the committed row.
-    command: bin/venv-python -m pytest tests/personas/test_dual_run_plan_critic.py::test_plan_critic_row_is_counting_with_n_at_least_20 tests/personas/test_dual_run_plan_critic.py::test_nothing_counts_while_the_plan_critic_row_is_calibrating tests/personas/test_dual_run_plan_critic.py::test_the_plan_critic_row_keeps_the_n_floor_and_a_seed_waiver -q
-    expected: Three passed, none skipped.
+    command: bin/venv-python -m pytest tests/personas/test_dual_run_plan_critic.py::test_plan_critic_row_is_counting_with_n_at_least_20 tests/personas/test_dual_run_plan_critic.py::test_nothing_counts_while_the_plan_critic_row_is_calibrating tests/personas/test_dual_run_plan_critic.py::test_the_plan_critic_row_keeps_the_n_floor_and_a_seed_waiver tests/personas/test_dual_run_plan_critic.py::test_plan_critic_count_breaks_only_on_a_missed_blocking_finding -q
+    expected: Four passed, none skipped.
     fix_if: A node fails or is missing; the row edit or the node is wrong, never the floor.
     hermetic: true
-    expected_literals: ['3 passed']
+    expected_literals: ['4 passed']
     graduation: waive
     graduation_waiver_reason: >-
       the counting node reads a live row status the flip plan later moves to closed; the graduated
@@ -71,40 +75,53 @@ verification_plan:
     phase: pre-deploy
     action: The prerequisites are on the branch's base (rec-5858 and rec-5859 acceptance nodes).
     command: git fetch origin main --quiet && git merge-base --is-ancestor origin/main HEAD && bin/venv-python -m pytest tests/persona_contracts/test_findings_read.py::test_head_check_listing_reads_every_attempt tests/personas/test_dual_run_count.py::test_neutral_heads_sit_in_no_share_denominator tests/personas/test_dual_run_count.py::test_an_unstable_in_session_head_counts_as_a_changed_variance_head tests/personas/test_dual_run_plan_critic.py::test_a_rescout_required_check_reads_not_routed tests/personas/test_dual_run_plan_critic.py::test_plan_md_holds_the_next_push_until_the_previous_heads_run_completes -q
-    expected: The branch contains origin/main and five passed (node names as the rec-5858 and rec-5859 builds landed them).
+    expected: >-
+      The branch contains origin/main and five passed (node names as the rec-5858 and rec-5859 builds landed them, read
+      from those recs' acceptance fields after their builds merge).
     fix_if: A node is missing; a prerequisite has not merged, so the calibration has not started; wait for it.
     hermetic: false
     graduation: not-applicable
   - step: 3
     phase: pre-deploy
     action: >-
-      In-session repeats, done before any read-back of the window (blindness): for each of the first 10 merged plan
-      PRs of the window by merge time whose round-1 head carries a clean in-session critique, one fresh-context
-      repeat critique of that head in a clean detached worktree, then the read-back shows two in-session reviews on it.
-    command: git worktree add --detach "$SCRATCH/repeat-<n>" <round-1 head sha> && git -C "$SCRATCH/repeat-<n>" status --porcelain | wc -l
+      In-session repeats, done before any read-back of the window (blindness), each promptly after its PR merges: for
+      each of the first 10 merged plan PRs of the window by merge time whose round-1 head carries a clean in-session
+      critique, one fresh-context repeat critique of that head in a clean detached worktree. $SCRATCH is the build
+      session's scratchpad directory, <n> the PR number. The dispatch is the planning skill's standard critique text
+      with exactly one substitution: the worktree is the repository root, every command the critic runs runs there,
+      and the plan path is the worktree's copy. The worktree's .venv is a symlink to the main checkout's (.venv/ is
+      gitignored, so the worktree stays clean).
+    command: git worktree add --detach "$SCRATCH/repeat-<n>" <round-1 head sha> && ln -s "$PWD/.venv" "$SCRATCH/repeat-<n>/.venv" && git -C "$SCRATCH/repeat-<n>" status --porcelain | wc -l
     expected: >-
-      0 (a clean worktree) for each of the 10 heads, and, after the repeat critique returns, step 4's read-back lists
-      two in-session run refs on that head; a repeat whose definition_sha256 or served model differs from the original
-      round's is excluded and replaced by the next merged PR.
+      0 (a clean worktree) for each of the 10 heads; each repeat's PERSONA_RESULT has subject_sha equal to the round-1
+      head and subject_dirty false; step 4's read-back lists two in-session run refs on that head. A repeat whose
+      definition_sha256 or served model differs from the original round's is excluded and replaced by the next merged
+      PR; an unstable head's report names input drift (main moved since the round) as a possible cause.
     fix_if: The first repeat does not read back; stop and route a tool or capture defect to this planner before more.
     hermetic: false
     graduation: not-applicable
   - step: 4
     phase: pre-deploy
     action: >-
-      Actions repeats then the window read-back. For 20 paired round heads of merged plan PRs of the window (merge-time
-      order, original run under 24 hours old, no open PR on the branch), two job-level re-runs of the persona-verdict
-      run job, one at a time; then the read-back over the window from the branch.
+      Actions repeats then the window read-back. For 20 paired round heads of merged plan PRs of the window, disjoint
+      from step 3's heads (merge-time order, original run under 24 hours old because the prepare and keyprep artifacts
+      the re-run reuses keep retention-days 1 in persona-verdict.yml, no open PR on the branch), two job-level re-runs
+      of the persona-verdict run job, one at a time; then the read-back over the window from the branch. <run job id>
+      is the run job of the head's persona-verdict run (actions/runs/<id>/jobs); <D0> and <D1> are the window days
+      (constraints). gh REST is the route because thread sessions have no GitHub MCP server (2026-11-30 ruling) and the
+      job re-run endpoint is REST.
     command: gh api -X POST repos/otl-labs/ontheloop/actions/jobs/<run job id>/rerun && bin/venv-python -m scripts.personas.dual_run --persona plan_critic --day-from <D0> --day-to <D1> --profile agent_platform
     expected: >-
-      One JSON object with status calibrating, variance.heads_with_repeats at least 20, and the figures the stop trips
-      and the N rule read; registration_sha256 equals origin/main's persona-dual-run.yaml sha256.
+      One JSON object with status calibrating, each of the 20 step-4 heads holding three Actions run refs (attempts 1-3),
+      and the figures the stop trips and the N rule read; registration_sha256 equals origin/main's persona-dual-run.yaml
+      sha256. Round-1 agreement is reported apart: the round_one figure if rec-5858's tool prints it, else derived from
+      each window PR's first paired head.
     fix_if: A re-run gives no fresh verdict check (attempt N run_ref) on the head; stop (trip 5).
     hermetic: false
     graduation: not-applicable
   - step: 5
     phase: pre-deploy
-    action: Force-push listing over every window plan PR.
+    action: Force-push listing over every window plan PR (<n> each PR number, <p> each page until a short page).
     command: gh api "repos/otl-labs/ontheloop/issues/<n>/timeline?per_page=100&page=<p>" --jq '[.[] | select(.event == "head_ref_force_pushed")] | length'
     expected: 0 for every window plan PR, every page.
     fix_if: Any nonzero; stop (trip 4).
@@ -113,11 +130,12 @@ verification_plan:
   - step: 6
     phase: pre-deploy
     action: T4.29 c2 capture read on one calibration pair's Actions run (rec-5805 work item 1).
-    command: bin/venv-python -m scripts.telemetry_usage models --from <run day> --to <run day> --by-root
+    command: bin/venv-python -c "import json; from scripts.telemetry_capture.read_route import make_routed_reader as m; r=m('agent_platform'); roots=[x for x in r.named('telemetry_root_sessions', day_from='<run day>', day_to='<run day>') if str(x.get('host_run_ref','')).startswith('gha:<run id>/')]; rows=[(x['table_name'], json.loads(x['row_json'])) for s in roots for x in r.named('session_tree_rows', session_id=s['session_id'], offset=0, max_rows=500)]; print({(j.get('producer'), j.get('agent_type'), j.get('definition_sha256')) for t, j in rows if t == 'telemetry_agents' and j.get('agent_type')}); print({(j.get('provider'), j.get('model'), j.get('persona_backend'), j.get('billing_shape')) for t, j in rows if t == 'telemetry_observations' and j.get('observation_type') == 'model_call'})"
     expected: >-
-      A deepseek-flash root whose host_run_ref starts gha:<run id>/ with a telemetry_agents row (producer litellm,
-      agent_type plan-critique, the pair's Actions definition_sha256) and a model_call row with non-null provider,
-      model, persona_backend and billing_shape.
+      <run id> and <run day> are one calibration pair's Actions run and its UTC day. The first set holds (litellm,
+      plan-critique, the pair's Actions definition_sha256); the second holds a tuple with no None (provider, model,
+      persona_backend, billing_shape). Probe 2026-12-01 on run 46628165887: (litellm, plan-critique, e718dcbc...) and
+      (DeepSeek-direct, deepseek-flash, litellm, metered_marginal).
     fix_if: No such root or a null field; file a rec against the capture (rec-5396's owner) and continue; c2 is not a lock trip.
     hermetic: false
     graduation: not-applicable
@@ -160,7 +178,9 @@ test_obligations:
 constraints:
   - >-
     N rule (operator 2026-12-01): r = closed window plan PRs with at least one paired head whose in-session verdict is
-    REVISE, over closed window plan PRs with at least one paired head; N = min(40, 5 * ceil(max(20, ceil(20 / r)) / 5)).
+    REVISE, over closed window plan PRs with at least one paired head, written "r = <a>/<b>" in n_rule; N = min(40, 5 *
+    ceil(max(20, ceil(20 / r)) / 5)). For r below 0.5 the cap holds N at 40 with fewer than 20 expected REVISE PRs;
+    n_rule states the expected count N * r.
     The break count, divergent_high count and any Actions-lane verdict share are never inputs (Decision 221 cl.4).
   - >-
     Window: D0 is the UTC day of the later of the rec-5858 and rec-5859 build merges; a plan PR is in the window when a
@@ -170,8 +190,8 @@ constraints:
   - >-
     Stop trips (any one: no lock PR, the row stays calibrating, file a rec named for the trip, report to the
     coordinator and this planner; rec-5805 stays open): (1) the window closes at D0 + 7 days without the minimums;
-    (2) a ceiling breached or validity false; (3) Actions variance.heads_changed above 1 over at least 20 repeated
-    heads, or more than 1 of the 10 step-3 heads unstable; (4) any window plan PR with a head_ref_force_pushed event
+    (2) a ceiling breached or validity false; (3) more than 1 of the 20 step-4 heads whose three Actions attempts
+    disagree on the verdict (read per head from its attempt list), or more than 1 of the 10 step-3 heads unstable; (4) any window plan PR with a head_ref_force_pushed event
     (rec-5860 owns the mechanical rule); (5) job re-runs give no fresh verdict; (6) wait trip: no_verdict_share above
     0.10, or uncounted unjudged_revise PRs above 20% of closed window plan PRs. A breach is never cured by changing a
     ceiling, a variance value or the window.
@@ -202,10 +222,11 @@ context:
     rec-5858.
   - >-
     Operator 2026-12-01: approach and "write the plan" 15:10 UTC; N rule card option A; wait card option A (rec-5859).
-    Flip discretion (15:09 UTC): if the two lanes agree and a reset is a technicality, the operator may flip on clean
-    plan PRs counted across it (for example 15 before and 10 after); n_rule says so and the flip plan records the call.
-    Decision 235 reversal of the line-167 live-row assertion approved on a card at 15:17 UTC; the line-74 reversal
-    is asked on a second card (pending).
+    Flip discretion (15:09 UTC): if the two lanes agree and a reset looks like a technicality, the operator may flip on
+    clean plan PRs counted across it (for example 15 before and 10 after). That is an override at the flip, recorded by
+    the flip plan as a dated T4.29 c4 amendment; the registration's count and reset rules stay as c4 says (PCC1-06).
+    Decision 235 reversals approved on cards: line 167 (ROW.status == "calibrating") at 15:17 UTC, line 74 (the
+    ("calibrating", None) status and n half) at 15:20 UTC.
   - >-
     Day-one read-back (2026-12-01, 11 plan PRs, tool at cdaac081, pre-prerequisite): no_verdict_share 0.75
     (cancelled_by_push dominant; PR 2642 all 4 round heads), 0 in-session REVISE pairs. Probe: job re-run of run
@@ -217,8 +238,8 @@ context:
     (force-push, trip 4 and rec-5860), PCD7-02 (the PR body lists each unreviewed_head head with its cause), PCD7-03
     (neutral set, rec-5858).
   - >-
-    Cost: about 40 extra Actions run jobs (each about 11 minutes when the scout shares the run; scout attempts are a
-    by-product, not read here) and 10 extra in-session Opus critiques; job slots are the main CI currency, so spread
+    Cost: about 40 extra Actions run jobs (each about 11 minutes when the scout shares the run; the scout attempts come
+    along and rec-5809 reads them, not this plan) and 10 extra in-session Opus critiques; job slots are the main CI currency, so spread
     the re-runs; persona spend is the operator's (2026-11-27 ruling).
   - "rec-4028 is superseded (2026-11-18) by rec-5395, rec-5396 and rec-5388, all closed; step 6 repeats the c2 read on a calibration pair (amendment #2625)."
   - >-
@@ -228,12 +249,33 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8c34e7843f9af7af08834c01c794e28d0a50b5cf4b4ef6167195e927589f5195"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6e74541d16b2b4534e03531146997130ddfe5a373ed4746f757e32b00d5115cb"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 6
+    nits: 9
+    category_consistency: []
+    findings:
+      - {id: PCC1-01, severity: blocking, origin: judgement, anchor: "context[Operator 2026-12-01]", subject: "the line-74 reversal was recorded as pending while scope called it approved", disposition: fixed}
+      - {id: PCC1-02, severity: blocking, origin: mechanical, anchor: "bundled_recommendations", subject: "rec-5805 missing from bundled_recommendations", disposition: fixed}
+      - {id: PCC1-03, severity: blocking, origin: judgement, anchor: "test_obligations[0]", subject: "no node recomputes N from the recorded r", disposition: fixed}
+      - {id: PCC1-04, severity: blocking, origin: judgement, anchor: "verification_plan.step3", subject: "the standard dispatch reads the main checkout, not the repeat worktree, and the worktree has no interpreter", disposition: fixed}
+      - {id: PCC1-05, severity: blocking, origin: judgement, anchor: "verification_plan.step6", subject: "telemetry_usage models prints none of the c2 fields", disposition: fixed}
+      - {id: PCC1-06, severity: blocking, origin: judgement, anchor: "scope[docs/contracts/persona-dual-run.yaml].purpose", subject: "an undefined technicality discretion inside the registration contradicts c4's restart rule", disposition: fixed}
+      - {id: PCC1-N1, severity: nit, origin: judgement, anchor: "verification_plan.step1", subject: "the modified break-count node is not in step 1", disposition: fixed}
+      - {id: PCC1-N2, severity: nit, origin: judgement, anchor: "constraints[Stop trips]", subject: "heads_with_repeats mixes lanes; trip 3 counted per step-4 head", disposition: fixed}
+      - {id: PCC1-N3, severity: nit, origin: judgement, anchor: "verification_plan.step2", subject: "node names and round_one depend on rec-5858 and rec-5859 builds", disposition: fixed}
+      - {id: PCC1-N4, severity: nit, origin: mechanical, anchor: "verification_plan.step4", subject: "gh REST route stated", disposition: fixed}
+      - {id: PCC1-N5, severity: nit, origin: judgement, anchor: "context[Cost]", subject: "re-runs add decision_scout attempts rec-5809 will read", disposition: fixed}
+      - {id: PCC1-N6, severity: nit, origin: judgement, anchor: "verification_plan.step4", subject: "the 24-hour bound cites artifact retention", disposition: fixed}
+      - {id: PCC1-N7, severity: nit, origin: judgement, anchor: "constraints[N rule]", subject: "the 40 cap below r 0.5 is stated in n_rule", disposition: fixed}
+      - {id: PCC1-N8, severity: nit, origin: judgement, anchor: "verification_plan.step3", subject: "repeats run promptly; drift named as a cause", disposition: fixed}
+      - {id: PCC1-N9, severity: nit, origin: mechanical, anchor: "verification_plan", subject: "placeholders defined", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
   - rec-5858 and rec-5859 builds merged on main (step 2)
-  - The operator's approval of both Decision 235 reversals is recorded in context
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
