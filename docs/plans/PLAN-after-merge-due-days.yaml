@@ -17,7 +17,7 @@ phase: >-
   tier_item, so the Tier Item Freshness Gate is skipped. Depends on rec-5855 (PLAN-after-merge-flag), whose build lands
   first; rec-5854 (proof file and trailer move) and rec-5863 (/orient list) build on this.
 closes_criteria: []
-cites: [dec:128, dec:181, dec:201, dec:235, dec:254, dec:282]
+cites: [dec:128, dec:181, dec:201, dec:235, dec:254, dec:282, dec:292]
 amends: []
 introduces: []
 scope:
@@ -56,7 +56,9 @@ scope:
       its plan loaded and the step is gone, no longer after_merge, or now carries the field ("... remove it from
       due_days_exempt.yaml"); a pinned plan that is present but failed to load gets no stale finding (its load error
       already fails the check, and a wrong removal could not be undone). exemption_additions(root, base) -> list[str]:
-      HEAD's file is read from disk and parsed by parse_exempt; a missing or unparseable HEAD file is a finding. The
+      HEAD's file is read from disk and parsed by parse_exempt; an unparseable HEAD file is a finding, and a missing HEAD
+      file means no pins (absence can only add findings, never remove one, so a deletion is the strict state and an
+      adopter project without the list needs no file). The
       path's presence at base is decided by object presence (git cat-file -e base:EXEMPT_REL), never by stderr text.
       Present: the base copy comes from git show with the same parser, and an unparseable base copy or a git show
       failure is a finding. Absent: it is the introducing change, and returns none, only when the base tree has no
@@ -68,15 +70,15 @@ scope:
       delete, a move or an EXEMPT_REL edit cannot reset the base. repo_due_days(root, base, docs, present_names, *,
       real) -> tuple[list[str], list[str]] (errors, advisories) is the check's one entry point: when real is false (the
       plans_dir seam) it returns due_days_findings(docs, (), present_names) and no advisory, so fixture directories
-      never see the real pins; when real is true it parses root/EXEMPT_REL (a missing file or a ValueError is an
-      error line, never an exception), returns due_days_findings with those pins, adds exemption_additions(root,
+      never see the real pins; when real is true it parses root/EXEMPT_REL (a missing file is no pins; a ValueError is
+      an error line, never an exception), returns due_days_findings with those pins, adds exemption_additions(root,
       base) when base is not None, and otherwise adds the advisory "no merge base resolves, so due_days_exempt.yaml
       growth is unchecked (rec-5869)".
     new_imports: []
   - file: scripts/checks/roadmap/validate_plan_documents.py
     action: Modify
     purpose: >-
-      One unconditional call after the per-plan loop: errs, advs = vp_evidence.repo_due_days(ROOT, wording_base,
+      One unconditional call after the per-plan loop: errs, advs = vp_evidence.repo_due_days(_common.ROOT, wording_base,
       docs, {p.name for p in plan_paths}, real=plans_dir is None); errors += errs; advisories += advs. No branch is
       added here, so every new line runs under the plans_dir seam and the mapped test file's 100% coverage holds
       (validate_test_coverage); all real-repo arms live in vp_evidence.py, covered by tests/test_vp_evidence.py.
@@ -92,6 +94,14 @@ scope:
       after_merge_due_days as a loosened assertion needing the human's own approval (Decision 235 cl.1); lowering it
       is a tightening. One terse amendment_log entry (Decision 282). All edits sit in sanction_rows and
       amendment_procedure, outside the gated invariants and deviation_trigger keys; a tightening.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      files gains the sorted row "scripts/roadmap/due_days_exempt.yaml: repository_only": the list is this
+      repository's instance data under a core_engine directory (scripts/roadmap/), so it never ships (Decision 292
+      cl.5; precedent rows for scripts/roadmap/platform_roadmap.py and the rec-5824 and rec-5790 rows). One terse
+      amendment_log entry naming this plan (Decision 282). validate_release_classification already checks shape,
+      sort order and resolution.
   - file: .claude/skills/planning/SKILL.md
     action: Modify
     purpose: >-
@@ -112,15 +122,17 @@ scope:
       base and head differ only in the list, and one whose head moves the list while the base carries the token),
       plus repo_due_days' real arm (missing list error, no-base advisory) and seam arm; map_source_to_test resolves
       vp_evidence.py here and validate_test_coverage measures it only through this file, so extra nodes for every
-      fail-closed arm (git show failure, git grep other exit, unparseable base or HEAD, missing HEAD) must sit here
-      beyond the ones step 1 names.
+      fail-closed arm (git show failure, git grep other exit, unparseable base or HEAD) and the missing-HEAD no-pins
+      arm must sit here beyond the ones step 1 names. test_exempt_list_is_repository_only resolves the path through
+      scripts.checks.contracts.release_table.load() and asserts repository_only.
   - file: tests/checks/roadmap/test_validate_plan_documents_due_days.py
     action: Create
     purpose: >-
       Two nodes through the plans_dir seam: the check fails on an after_merge step without the field (asserting the
       due-days finding text, not only a non-empty failed list), and a fixture
       directory passes while the exempt loader is monkeypatched to return a non-empty pin naming a plan the fixture
-      lacks (planted, never the real file, which may be empty and only shrinks; Decision 244 cl.3-4) (a new file:
+      lacks (planted, never the real file, which may be empty and only shrinks; Decision 244 cl.3-4), patching by
+      object, never a str-form ROOT target (validate_file_location_roots counts those) (a new file:
       tests/checks/roadmap/test_validate_plan_documents.py is at 498 of 500 SLOC).
   - file: tests/checks/verification/validate_scope_boundary/test_after_merge_due_guard.py
     action: Create
@@ -135,7 +147,8 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - tests/roadmap/plan_document/test_after_merge_due.py::test_due_days_refused_without_after_merge passes (rec-5862 acceptance), and the merge's Resolves trailer closes rec-5862.
   - The schema refuses a non-null after_merge_due_days on a step without after_merge true (an explicit null passes), refuses 0, 91, True and "7", and accepts 1 and 90 on an after_merge step.
-  - validate_plan_documents fails on any plan whose after_merge step lacks the field unless its (slug, step) is in due_days_exempt.yaml, fails on a stale pin, on a pin added against the merge base, and on a missing or malformed list, and a plans_dir fixture never sees the real pins.
+  - validate_plan_documents fails on any plan whose after_merge step lacks the field unless its (slug, step) is in due_days_exempt.yaml, fails on a stale pin, on a pin added against the merge base, on a malformed list and on a relocated list, treats a missing list as no pins, and a plans_dir fixture never sees the real pins.
+  - release-classification.yaml resolves scripts/roadmap/due_days_exempt.yaml to repository_only.
   - due_days_exempt.yaml equals the set measured on origin/main just before merge, and every docs/plans/PLAN-*.yaml on disk passes the check.
   - A build diff that sets, changes or removes after_merge_due_days on a base step of its own plan fails validate_scope_boundary.
   - implement-scope-boundary.yaml's amendment_procedure names raising after_merge_due_days a loosened assertion needing the human's own approval.
@@ -152,18 +165,19 @@ verification_plan:
       tests/test_vp_evidence.py::test_after_merge_step_without_due_days_is_a_finding_unless_exempt
       tests/test_vp_evidence.py::test_stale_exemption_is_a_finding
       tests/test_vp_evidence.py::test_an_added_exemption_is_refused
-      tests/test_vp_evidence.py::test_missing_or_malformed_exempt_file_fails_closed
+      tests/test_vp_evidence.py::test_malformed_exempt_file_fails_closed_and_missing_means_no_pins
       tests/test_vp_evidence.py::test_moved_exempt_list_fails_closed
       tests/test_vp_evidence.py::test_repo_due_days_real_and_seam_arms
+      tests/test_vp_evidence.py::test_exempt_list_is_repository_only
       tests/checks/roadmap/test_validate_plan_documents_due_days.py::test_after_merge_step_without_due_days_fails_the_check
       tests/checks/roadmap/test_validate_plan_documents_due_days.py::test_fixture_dir_ignores_the_real_exempt_list
       tests/checks/verification/validate_scope_boundary/test_after_merge_due_guard.py::test_a_build_cannot_change_its_due_days
       -q
-    expected: Twelve passed, none skipped.
+    expected: Thirteen passed, none skipped.
     fix_if: A node fails, is skipped or is missing.
     hermetic: true
     expected_literals:
-      - 12 passed
+      - 13 passed
     graduation: graduate
     graduation_check_id: after-merge-due-days-units
   - step: 2
@@ -204,9 +218,9 @@ test_obligations:
     test_selector: tests/test_vp_evidence.py::test_after_merge_step_without_due_days_is_a_finding_unless_exempt
     red_green_expectation: red before (due_days_findings absent), green after
   - source: scripts/roadmap/due_days_exempt.yaml
-    behavior: the pinned list parses only in its declared shape, and a missing or malformed list fails closed
+    behavior: the pinned list parses only in its declared shape, a malformed list fails closed, and a missing list exempts nothing
     verification_step: 1
-    test_selector: tests/test_vp_evidence.py::test_missing_or_malformed_exempt_file_fails_closed
+    test_selector: tests/test_vp_evidence.py::test_malformed_exempt_file_fails_closed_and_missing_means_no_pins
     red_green_expectation: red before (no list or parser exists), green after
   - source: scripts/checks/roadmap/validate_plan_documents.py
     behavior: the plan-documents check fails on an after_merge step without due days
@@ -218,6 +232,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/checks/verification/validate_scope_boundary/test_after_merge_due_guard.py::test_a_build_cannot_change_its_due_days
     red_green_expectation: red before (no prohibited-field message names after_merge_due_days), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the pin list resolves to repository_only, never a shipping bucket
+    verification_step: 1
+    test_selector: tests/test_vp_evidence.py::test_exempt_list_is_repository_only
+    red_green_expectation: red before (the path resolves to core_engine by its directory row), green after
   - source: .claude/skills/planning/SKILL.md
     behavior: the template names after_merge_due_days
     verification_step: 1
@@ -230,7 +249,7 @@ constraints:
   - No workflow, job, permission, secret, IAM, image, model or spend change.
   - No rescue agents or workaround loops (Decision 55); never loosen a test to get green (Decision 235).
 context:
-  - 'Decision-scout verdict + CITE list: r3 NO_FLAGS fp v1:5c70b3a1...; CITE dec:128, dec:181, dec:201, dec:235, dec:254, dec:282. Decisions triaged: 244 of 244. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 4/5. r2 NOTE 244 cl.3-4 folded (the seam node plants its pin); r2 NOTE 181 cl.2 folded (residuals owned by rec-5869); r2 named execution_steps[0] stale (aligned). r1 WARN 181 cl.2 folded: an addition to the exemption list is a weakening surface, so exemption_additions refuses it against the base (Decision 244 cl.2 precedent). All edits sit outside approval-routing''s gated keys (Decision 279): notice class.'
+  - 'Decision-scout verdict + CITE list: r4 NO_FLAGS fp v1:d9032afc...; CITE dec:128, dec:181, dec:201, dec:235, dec:254, dec:282, dec:292 (cl.5, the release-table row). Decisions triaged: 244 of 244. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 4/5. r2 NOTE 244 cl.3-4 folded (the seam node plants its pin); r2 NOTE 181 cl.2 folded (residuals owned by rec-5869); r2 named execution_steps[0] stale (aligned). r1 WARN 181 cl.2 folded: an addition to the exemption list is a weakening surface, so exemption_additions refuses it against the base (Decision 244 cl.2 precedent). All edits sit outside approval-routing''s gated keys (Decision 279): notice class.'
   - 'Split of rec-5854 (2026-12-01, first split, project ruling 2026-11-18): the single PLAN-post-merge-proof breached selection_budget; this half measured alone reads breadth_waived. Parent sign-off: operator "write the plan" 2026-12-01 14:41 UTC (presentation /mnt/project-files/proof-gated-done/PRESENTATION.md, item 5: each after-merge step declares its due days).'
   - 'Blind Fable consult /mnt/project-files/after-merge-due-days/advisor-brief/ADVICE.md: required, with a pinned shrink-only (slug, step) exemption list enforced by a whole-repo check outside the schema module; a schema_version bump would fail every open plan PR and exempt v7 plans forever; a diff-scoped rule cannot be re-checked on main. Folded: pairs not slugs, stale entries fail; critique r1 moved the list to a fixed-path YAML file as known_red.yaml (AMD1-03).'
   - 'rec-5862 text says optional; this plan keeps the schema optional and moves the requirement to the whole-repo check, so "proof-gated iff a step carries the field" still holds for every non-exempt step.'
@@ -299,6 +318,17 @@ gate_rounds:
     findings:
       - {id: AMD4-01, severity: blocking, origin: mechanical, anchor: "scope[scripts/checks/roadmap/validate_plan_documents.py].purpose", subject: "real-repo arms unreachable from the mapped test file fail validate_test_coverage; move them into vp_evidence.repo_due_days", disposition: fixed}
       - {id: AMD4-02, severity: nit, origin: mechanical, anchor: "scope[tests/test_vp_evidence.py].purpose", subject: "every fail-closed arm needs a node in the mapped test file", disposition: fixed}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 2
+    category_consistency: []
+    findings:
+      - {id: AMD5-01, severity: blocking, origin: judgement, anchor: "scope[scripts/roadmap/due_days_exempt.yaml]", subject: "instance data under a core_engine directory; add a repository_only file row, and a missing list means no pins for adopters", disposition: fixed}
+      - {id: AMD5-02, severity: nit, origin: mechanical, anchor: "scope[scripts/checks/roadmap/validate_plan_documents.py].purpose", subject: "pass _common.ROOT, read as an attribute", disposition: fixed}
+      - {id: AMD5-03, severity: nit, origin: judgement, anchor: "scope[tests/checks/roadmap/test_validate_plan_documents_due_days.py].purpose", subject: "no str-form ROOT patch; confirm the scout-fingerprint empty-diff node still isolates its message", disposition: build-note}
+  - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:d9032afcbd4a38ca1b4d77de7750d99a78fe6c4af947b9cd7440a07ac7b1eb03"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -312,7 +342,8 @@ execution_steps:
   - Call them from validate_plan_documents after the per-plan loop (real list only when plans_dir is None).
   - Add the prohibited_field_edits row, extend the amendment_procedure sentence and add a terse amendment_log entry in implement-scope-boundary.yaml.
   - Add the template line to .claude/skills/planning/SKILL.md, compacting elsewhere so its prose bytes do not grow.
-  - Write the twelve step-1 test nodes plus a node in tests/test_vp_evidence.py for every fail-closed arm, so vp_evidence.py reaches 100% from its mapped test file alone.
+  - Add the scripts/roadmap/due_days_exempt.yaml repository_only file row and its terse amendment_log entry to docs/contracts/release-classification.yaml.
+  - Write the thirteen step-1 test nodes plus a node in tests/test_vp_evidence.py for every fail-closed arm, so vp_evidence.py reaches 100% from its mapped test file alone.
   - 'Just before merge, re-measure the pins against current origin/main and add any racing step to the seed list (allowed: the list is absent at base); after merge, a racing plan is fixed forward by its own plan PR adding the field, never by growing the list.'
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results; tell the coordinator the merge sha and the final due_days_exempt.yaml rows.'
