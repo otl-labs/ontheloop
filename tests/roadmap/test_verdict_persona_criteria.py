@@ -367,3 +367,14 @@ def test_t4_28_c5_names_the_dual_run_registration(items):
     )
     assert not _missing(found[0], phrases), _missing(found[0], phrases)
     assert not MODEL_ID.search(found[0]), "no model id in the roadmap (Decision 173)"
+
+
+def test_t4_30_c4_names_the_dual_run_registration(items):
+    crit = _criterion(items, "T4.30", "c4")
+    found = re.findall(r"\[Amendment 2026-11-30, PLAN-decision-scout-dual-run[^\]]*\]", crit)
+    assert len(found) == 1, found
+    phrases = ("decision_scout row of docs/contracts/persona-dual-run.yaml", "sha256", "plan PR head", "misses no BLOCK")
+    phrases += ("not verdict agreement", "WARN or roadmap CONFLICT is tracked and capped", "uncounted calibration")
+    phrases += ("read_tree opt-in", "in-session BLOCK pairs, seeds included", "first counted pair")
+    assert not _missing(found[0], phrases), _missing(found[0], phrases)
+    assert not MODEL_ID.search(found[0]), "no model id in the roadmap (Decision 173)"

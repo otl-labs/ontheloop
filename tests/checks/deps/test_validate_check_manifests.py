@@ -247,3 +247,52 @@ class TestScanSummaryLine:
         failed = _run(tmp_path)
         assert len(failed) == 1
         assert "FAIL: 1 violation(s)." in capsys.readouterr().out
+
+
+_SCHEMA_TUPLES = 'CORE = ("a/**", "b/**")\n'
+
+
+def _entry_src(fields: str, imports: str = "from scripts.checks._schema import Entry, CORE\n") -> str:
+    return f"{imports}\nENTRIES = (Entry({fields}),)\n"
+
+
+_BASE_FIELDS = 'name="validate_x", module="scripts.checks.fake_domain.validate_x", attr="validate_x"'
+
+
+class TestTierFieldGrammar:
+    def _failed(self, tmp_path: Path, body: str, marker: str = "") -> list[str]:
+        _write_tree(tmp_path, body + marker)
+        schema = tmp_path / "scripts" / "checks" / "_schema.py"
+        schema.write_text(_SCHEMA_TUPLES, encoding="utf-8")
+        return _run(tmp_path)
+
+    def test_proven_splat_of_known_tuple_passes(self, tmp_path: Path) -> None:
+        assert self._failed(tmp_path, _entry_src(_BASE_FIELDS + ", pre=True, pre_globs=(*CORE, 'c/**')")) == []
+
+    def test_unknown_splat_on_brand_new_entry_fails(self, tmp_path: Path) -> None:
+        failed = self._failed(tmp_path, _entry_src(_BASE_FIELDS + ", pre_globs=(*MISSING,)"))
+        assert any("pre_globs" in f and "validate_x" in f for f in failed), failed
+
+    def test_unresolvable_pre_globs_with_tier_demotion_marker_still_fails(self, tmp_path: Path) -> None:
+        body = _entry_src(_BASE_FIELDS + ", pre_globs=(*MISSING,)")
+        failed = self._failed(tmp_path, body, "# tier-demotion-approved: dec-501 narrowed on purpose\n")
+        assert any("pre_globs" in f for f in failed), failed
+
+    def test_non_literal_name_pre_product_coupled_and_full_segment_each_fail(self, tmp_path: Path) -> None:
+        for field in ("name", "pre", "product_coupled", "full_segment"):
+            tail = _BASE_FIELDS.replace('name="validate_x"', "name=N") if field == "name" else _BASE_FIELDS
+            extra = "" if field == "name" else f", {field}=V"
+            sub = tmp_path / field
+            sub.mkdir()
+            failed = self._failed(sub, _entry_src(tail + extra))
+            assert any(f"`{field}=`" in f for f in failed), (field, failed)
+
+    def test_positional_argument_and_double_star_keyword_fail(self, tmp_path: Path) -> None:
+        positional = tmp_path / "pos"
+        positional.mkdir()
+        failed = self._failed(positional, _entry_src('"validate_x", ' + _BASE_FIELDS.split(", ", 1)[1]))
+        assert any("positional" in f for f in failed), failed
+        star = tmp_path / "star"
+        star.mkdir()
+        failed = self._failed(star, _entry_src(_BASE_FIELDS + ', **{"pre_globs": ()}'))
+        assert any("`**`" in f for f in failed), failed

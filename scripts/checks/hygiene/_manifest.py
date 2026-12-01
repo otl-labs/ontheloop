@@ -72,6 +72,13 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_first_party_packages",
+        module="scripts.checks.hygiene.validate_first_party_packages",
+        attr="validate_first_party_packages",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_placement",
         module="scripts.checks.hygiene.validate_placement",
         attr="validate_placement",
@@ -148,6 +155,19 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "scripts/**",
             "src/common/**",
+        ),
+        full_segment="full_after_lint",
+    ),
+    Entry(
+        name="validate_file_location_roots",
+        module="scripts.checks.hygiene.validate_file_location_roots",
+        attr="validate_file_location_roots",
+        pre=True,
+        pre_globs=(
+            "scripts/*.py",
+            "src/*.py",
+            ".claude/hooks/*.py",
+            "packages/ontheloop-py/src/*.py",
         ),
         full_segment="full_after_lint",
     ),

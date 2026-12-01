@@ -92,3 +92,13 @@ def test_transport_names_still_exist() -> None:
 @pytest.mark.parametrize("words", [["do"], ["timeout", "5", "ls"], ["ls", "curl"]])
 def test_client_word_absent(words: list[str]) -> None:
     assert match._client_word(words) is None
+
+
+def test_launcher_does_not_hide_a_writer_invoke() -> None:
+    hit = match.classify("taskset 1 aws lambda invoke --function-name agent-platform-ducklake-writer out.json")
+    assert hit is not None and hit.shape == "lambda_invoke"
+
+
+def test_interpreter_behind_launcher_still_hits() -> None:
+    hit = match.classify('setsid python3 -c "_ducklake_write(x)  # it\'s"')
+    assert hit is not None and hit.shape == "inline_code"

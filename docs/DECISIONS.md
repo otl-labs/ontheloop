@@ -2,6 +2,174 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 294: A decision id names its issuer -- otl-NNN for On The Loop's decisions and dec-NNN for a project's own, never reused and never renamed when a decision starts or stops shipping, with a #cN clause suffix (amends Decision 196 clause 6) (Decided)
+
+```yaml
+number: 294
+status: Decided
+decided_date: "2026-12-01"
+kind:
+  value: direction
+  justification: >-
+    Clauses 4 and 5 set what adopters write into their supersedes edges and what their checks do at upgrade; undoing
+    either after the first release breaks every adopter's overrides.
+amends: [196]
+significance:
+  value: numbered_decision
+  justification: >-
+    It settles Decision 196 cl.6, a clause older than Decision 276 that changes only by Decision (cl.7); a key in
+    decision-entry.yaml (considered) holds the grammar below but cannot amend that clause or bind adopters.
+delegates:
+  - key: docs/contracts/decision-entry.yaml#id_grammar
+    change_rule: contract_amendment
+    bounds: {text: "Spells clause 2's form for exactly the issuers clause 1 names; a new token or form is a new Decision."}
+```
+
+**Status:** Decided
+**Date:** 2026-12-01
+**Warehouse ID:** dec-294 (per Decision 84 backfill)
+
+**Problem:** Decision 196 cl.6 asks for distinct Tier B and Tier C id prefixes before the first release tag, and none
+exists (audit RB-05, #2407). The typed enforces edge (rec-5578) will write a prefixed id into every shipped mechanism,
+so the form must be fixed before that edge is populated. Tier B membership changes from release to release, and about
+2,300 `dec-NNN` and 46,800 prose "Decision N" references already name this repository's decisions.
+
+**Intent:** Every decision has one id that never changes, and an adopter's own decisions never collide with the
+decisions a release ships (rec-5566).
+
+**Decision:** Amends Decision 196 cl.6.
+1. **Issuer, not tier.** An id's prefix names who issued the decision, never the tier it sits in: `otl` for On The
+   Loop's decisions (this repository's, shipped or not) and `dec` for a project's own. Tier B is the set of `otl` ids a
+   release lists, so a decision keeps its id when it starts or stops shipping. This is cl.6's distinct prefixes: a
+   release's Tier B ids carry `otl` and an adopter's Tier C ids carry `dec`.
+2. **Form.** An id is `<issuer>-<number>`, lowercase, the number zero-padded to at least three digits (`otl-196`,
+   `dec-001`); a clause is `<id>#c<clause>` (`otl-196#c6`). An id is never reused, renumbered or given a release
+   version, and a superseded id still resolves; the release a reference was written against is recorded beside it,
+   never inside it. The grammar lives in decision-entry.yaml `id_grammar`.
+3. **Minting.** Only this repository mints `otl` ids: `otl-N` is Decision N, numbered as Decision 217 cl.5 says. A
+   project numbers its `dec` ids from 1. The tokens are fixed, never chosen per project; another issuer needs a new
+   token added by Decision. Once the per-file split lands, the generated index resolves each id to its entry's file
+   (Decision 217 cl.5 and cl.7).
+4. **This repository.** Here `dec-N` and `otl-N` name one record, so existing `dec-NNN` ids and markers, `dec:N` plan
+   cites, prose "Decision N" and the `dec-NNN` key of ops_decisions (Decision 84 I-2) stay as they are. Whatever a release ships (enforces edges, contracts, skills, hooks,
+   snapshot text) cites On The Loop's decisions only by `otl` id, because in an adopter `dec` means the adopter's own.
+   Once this repository runs a pinned release (Decision 185 cl.3), the release's text of an `otl` id binds the engine
+   and main is where its next version is written.
+5. **Upgrades.** An override records the release it was written against, and an upgrade never changes what it does
+   silently. If its `otl` target is unchanged or changed only editorially, nothing fails. If a clause it overrides was
+   materially changed (clause 6), the override still applies and the adopter's checks fail until it is re-confirmed
+   against the new release or revised. If the target was superseded, the override never moves to the successor and fails until it is
+   retargeted or deleted. If the target is no longer shipped, that is reported and the adopter's decision stands alone.
+   Each release lists every `otl` id it has ever shipped as live, amended in it, superseded, or no longer shipped: a
+   status, never the amendment history Decision 196 cl.4 keeps out.
+6. **Deliberate loudness.** Adopter failures are rare by design, because each one takes a human's attention: upstream
+   batches changes to shipped decisions and keeps a ruling unchanged where it can. A change to a shipped clause is
+   editorial (wording, citations, layout, every ruling kept) unless the approved change that makes it declares it
+   material, with the reason adopters must re-decide; only a material change trips clause 5, and only for an override
+   of that clause or of its whole decision. A release lists its material changes first.
+7. **One parser.** Id parsing joins the shared decision parser (decision-entry.yaml `shared_parser`), built on
+   `id_grammar`; shipped code reads ids only through it, and it refuses an `otl` id authored in an adopter's repository.
+
+**Options considered:** prefixes that name the tier (rejected: membership changes per release, so a decision would be
+renamed when it starts or stops shipping); ids assigned per release (rejected: every reference would need a release
+qualifier, as OWASP ASVS asks of its citers); `dec` for On The Loop and a new token for adopters (rejected: shipped
+markers would carry `dec` ids that mean the adopter's own records); a token chosen per project (rejected: every
+parser needs a lookup, for no gain with two issuers); rewriting this repository's references (rejected: about 49,000
+edits that no reader needs; only shipped text must say `otl`).
+
+**Coverage (Decision 181 cl.2):** cl.1-3 -- tests/checks/decisions/test_tier_id_prefixes.py pins this entry and the
+grammar; cl.4's shipped-citation rule -- rec-5578's enforces edge and rec-5823's shipped-file check; cl.5-6 -- rec-5580's
+snapshot and rec-5583's override check; cl.7 -- residual owned by rec-5823.
+
+```yaml reversal-conditions
+decision: 294
+review_by: 2027-06-30
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: reconfirm-noise
+    kind: manual
+    description: "Adopters re-confirm most overrides that clause 5 fails without changing them: the material bar is too low; re-decide clause 6."
+  - id: silent-drift
+    kind: manual
+    description: "An override is found applying against a ruling that an editorial change altered: the material bar is too high; re-decide clause 6."
+```
+
+**Related:** Decisions 84, 134, 177, 181, 185, 196, 197, 211, 217, 243, 276, 279, 292; rec-5563, rec-5578, rec-5580, rec-5583, rec-4142.
+
+---
+
+## Decision 293: Vendor SDKs are imported only by adapters -- one import-linter contract per vendor family whose exceptions never grow, and every third-party import name classified before use (Decided)
+
+```yaml
+number: 293
+status: Decided
+decided_date: "2026-11-30"
+kind:
+  value: direction
+  justification: >-
+    The neutral_imports and family_adapters delegates add human gates: a third-party name becomes importable outside
+    an adapter, or an adapter gains a family, only with the operator's approval. Clauses 1-4 are the means that hold
+    Decision 184 cl.2 and Decision 292 cl.4.
+significance:
+  value: numbered_decision
+  justification: >-
+    It binds how every future adapter's SDK enters the code and closes, for imports, the residual Decision 212 records
+    (cl.6 completeness unenforced). A dated note on Decision 212 (considered) cannot delegate (Decision 276 cl.7), and
+    the contract holds only the delegated lists, never the rule.
+delegates:
+  - key: docs/contracts/import-boundary.yaml#neutral_imports
+    change_rule: operator_approval
+    bounds: {text: "A name is neutral only if it implements no port's adapter; a name joins the list only with the operator's approval."}
+  - key: docs/contracts/import-boundary.yaml#vendor_families
+    change_rule: contract_amendment
+    bounds: {text: "A family or a name may be added; a family or name leaves the list only by a new Decision."}
+  - key: docs/contracts/import-boundary.yaml#family_adapters
+    change_rule: operator_approval
+    bounds: {text: "An adapter joins a family only if it is an implemented ports.yaml adapter that family's package implements."}
+```
+
+**Status:** Decided
+**Date:** 2026-11-30
+**Warehouse ID:** dec-293 (per Decision 84 backfill)
+
+**Problem:** Core code reaches vendor services directly. 44 modules import the AWS SDK and 41 of them sit outside a
+registered adapter, a count that rose during the release-boundary audit (#2407, Q10 (i)). Decision 184 cl.2 and
+Decision 292 cl.4 need every such SDK behind an adapter so the core installs without it, yet nothing stops a new
+import, and import-linter skips any directory without `__init__.py`.
+
+**Intent:** Stop vendor SDK coupling growing now, and make every SDK added later start behind an adapter, without
+moving existing callers (rec-5571; operator rulings 2026-11-30).
+
+**Decision:**
+1. **Family contracts.** A vendor family is a package that implements a port's adapter: a cloud SDK, a database engine
+   or driver, a model gateway. Each family in docs/contracts/import-boundary.yaml lists its import names
+   (`vendor_families`) and the docs/contracts/ports.yaml adapters it implements (`family_adapters`), and has one
+   import-linter forbidden contract, `vendor-sdk-freeze-<family>`, over the root packages, forbidding exactly its names
+   when imported directly; reaching one through an adapter is allowed.
+2. **Frozen exceptions.** A contract's exceptions are per edge (importer and package) and never gain one, except an
+   importer git detects as moved (renamed, or copied as under Decision 292 cl.5) from one whose exception the same
+   change removes. An importer at the location of an implemented adapter its family lists, both read at the base,
+   is exempt. A family added later starts with none, and no family contract or root package is removed.
+3. **Default deny.** Every third-party top-level name the root packages import is in `neutral_imports` or in a
+   family; an unclassified name fails. Every directory under a root package that holds Python has `__init__.py`, so
+   the contracts see every module.
+4. **Enforcement.** import-linter (Decision 80) runs the contracts; one registered check (Decision 169) runs clauses 2
+   and 3 and holds each contract to its family, in both tiers.
+
+**Options considered:** ruff banned-api with per-file ignores (rejected: no alert on a dead ignore, and an inline noqa
+widens it); one combined contract, or exempting any adapter (rejected: an adapter of one port could couple to another's
+SDK, Decision 212 cl.3); classifying requirements.in (rejected: it misses transitive imports, and distribution and
+import names differ); a frozen count in a test (rejected: the same change can raise it); a dated note on Decision 212
+(rejected: it cannot delegate, Decision 276 cl.7).
+
+**Coverage (Decision 181 cl.2):** cl.1-4 -- validate_vendor_sdk_boundary with validate_import_contracts. Residuals: a
+vendor reached through a subprocess CLI (gh, aws, docker) or raw HTTP is unseen (rec-5816); adapter locations that miss
+their SDK's importers, or that adapters of several families share, so the file exempts each of them (rec-5817).
+
+**Related:** Decisions 80, 169, 181, 184, 212, 276, 292; rec-5571, rec-5274.
+
+---
+
 ## Decision 292: A release is one ontheloop Python distribution built from packages/ontheloop-py/ -- one import package and the otl command, aws and github extras, and shipping code moved in one package at a time behind the path resolver (Decided)
 
 ```yaml
@@ -2170,6 +2338,8 @@ conditions:
 ```
 
 **Related:** Decisions 143, 166, 205, 237, 239, 248, 250, 252; rec-4233, rec-5113, rec-5126, rec-5029, rec-4696.
+
+> **Update (2026-11-30, PLAN-persona-placement-rerun, rec-5812):** Clause 5's accepted residual also covers another holder of repository-wide Actions write: the GITHUB_TOKEN of the one keyless job in .github/workflows/persona-placement-rerun.yml (terraform-apply-sandbox.yml's apply-sandbox and gated-apply jobs already hold it, outside this clause, to dispatch ci-rca.yml). It re-runs a failed persona-verdict.yml run's failed jobs only when every one stopped at its first egress self-check on an AWS placement (rec-5455) before its credential step, the pull request's head is unchanged and the run is below attempt 3. It holds no secret, Environment or id-token and runs only main's code. The same ticks hold it: off_register_run also counts as a breach, naming github-actions[bot], a re-run that bot started of any workflow but persona-verdict.yml, its re-run of persona-verdict.yml past attempt 3, and a dispatch by it of any workflow but ci-rca.yml (terraform-apply-sandbox.yml's existing fallback); its re-run of persona-verdict.yml below that cap but outside the signature, its dispatch of ci-rca.yml from any job and its re-run of a run created before the tick's three-hour window are not seen. Reversal: harden-runner filtering the default-route interface (step-security/harden-runner#721) ends the need and the job is removed. Any job holding Actions write acts as github-actions[bot], so a breach naming that bot does not show which job acted: the operator answers it by disabling persona-placement-rerun.yml and, at the operator's call, any other workflow whose job holds Actions write (today terraform-apply-sandbox.yml), not by deleting the App key, which the integrity-breach reversal condition keeps for a breach naming the dispatcher App; the disabled_workflow findings that follow are that answer, not new breaches; and the breach re-decides this paragraph with clause 5, as any other condition above does.
 
 ---
 
@@ -7120,6 +7290,8 @@ conditions:
 > **Update (2026-11-02):** Promoted: this entry's intent is carried as NS.9 in docs/contracts/north-star.yaml. Clause 3 is amended by Decision 243, its north-star-shape-diverges condition having fired; the other clauses are unchanged.
 
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
+
+> **Amended by Decision 294 (2026-12-01):** Clause 6's prefixes name the issuer, not the tier: `otl-NNN` for On The Loop's decisions, which a release's Tier B lists, and `dec-NNN` for a project's own, its Tier C. Ids are never reused or renamed when a decision starts or stops shipping (Decision 294 cl.1-3).
 
 ---
 
