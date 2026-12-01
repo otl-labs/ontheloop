@@ -23,9 +23,10 @@ scope:
   - file: scripts/roadmap/plan_document.py
     action: Modify
     purpose: >-
-      VerificationStep gains after_merge (bool, default False) and after_merge_reason (str or None). A model validator
-      refuses after_merge true unless phase is post-deploy and after_merge_reason is non-empty after strip, and refuses
-      a non-empty after_merge_reason when after_merge is false. No schema_version bump: both fields are optional, so
+      VerificationStep gains after_merge (StrictBool, default False, so "yes" or 1 is refused, never coerced) and
+      after_merge_reason (str or None). A model validator refuses after_merge true unless phase is post-deploy and
+      after_merge_reason is non-empty after strip, and refuses any after_merge_reason other than None when after_merge
+      is false (a whitespace-only reason with the flag false is refused too). No schema_version bump: both fields are optional, so
       every plan on disk still validates. Unregistered at 481 SLOC under the 500 default: measure at build time; if
       the addition crosses 500, compact plan_document.py itself, never a budget raise and no new import into it.
     new_imports: []
@@ -33,20 +34,42 @@ scope:
     action: Create
     purpose: >-
       after_merge_steps(doc) -> list[int] (the step ids marked after_merge, in plan order);
-      pre_merge_evidence_steps(doc) -> list[int] (the post-deploy step ids not marked after_merge when
-      verification_tier is V3, else []); pending_block(doc) -> str (the heading line "## Post-merge verification" then
+      pre_merge_post_deploy_steps(doc) -> list[int] (only the post-deploy subset of pre-merge evidence: the
+      post-deploy step ids not marked after_merge when verification_tier is V3, else []; pre-deploy steps are never in
+      it and keep their own rules); pending_block(doc) -> str (the heading line "## Post-merge verification" then
       one line "step <N> | after_merge | pending" per after_merge step, newline-joined, or "" when there is none).
       CLI: bin/venv-python -m scripts.roadmap.vp_evidence --plan <path> loads the plan with plan_document.load, prints
-      pending_block and exits 0; prints the validation error to stderr and exits 2 on a plan that fails PlanDocument.
+      pending_block and exits 0; prints the error to stderr and exits 2 on any load failure (missing file,
+      filename/slug mismatch or a PlanDocument validation error).
     new_imports: [scripts.roadmap.plan_document]
   - file: docs/contracts/implement-scope-boundary.yaml
     action: Modify
     purpose: >-
       sanction_rows.implementing_plan_bookkeeping.prohibited_field_edits gains "verification_plan[].after_merge" and
       "verification_plan[].after_merge_reason", so only a reviewed plan or plan amendment sets the exemption, never
-      the build that benefits from it; one new amendment_log entry, terse (four keys, summary of 160 characters or
-      fewer naming this plan, Decision 282 cl.4). A tightening outside the gated invariants and
-      deviation_trigger keys.
+      the build that benefits from it. amendment_procedure gains one sentence: a plan amendment that sets after_merge
+      or after_merge_reason on a step the critiqued plan already carried is a loosened assertion and needs the
+      human's own approval (Decision 235 cl.1), never the human's standing direction alone; marking a step in the
+      original plan is reviewed at sign-off and critique. One new amendment_log entry, terse (four keys, summary of 160
+      characters or fewer naming this plan, Decision 282 cl.4). All edits sit in sanction_rows, outside the gated
+      invariants and deviation_trigger keys; a tightening.
+  - file: scripts/checks/verification/validate_scope_boundary.py
+    action: Modify
+    purpose: >-
+      _check_prohibited_field_edits also fails a working-tree verification_plan step absent at base that carries
+      after_merge true (a build adding its own after-merge step), with message "prohibited plan-field edit --
+      verification_plan step <N> added with after_merge"; the existing base-step loop is unchanged. 316 SLOC, headroom
+      ample.
+    new_imports: []
+  - file: tests/checks/verification/validate_scope_boundary/test_after_merge_guard.py
+    action: Create
+    purpose: >-
+      The two scope-boundary nodes, using the package conftest's git-repo fixtures: setting after_merge on a base step
+      fails with the "prohibited plan-field edit" message naming after_merge; adding a new step carrying after_merge
+      true fails with the "added with after_merge" message.
+  - file: tests/test_vp_evidence.py
+    action: Create
+    purpose: The vp_evidence helper and CLI nodes (map_source_to_test resolves scripts/roadmap/vp_evidence.py here).
   - file: .claude/skills/planning/SKILL.md
     action: Modify
     purpose: >-
@@ -54,20 +77,23 @@ scope:
       "after_merge: false # true only for a post-deploy step that cannot run before merge (needs after_merge_reason)"
       and "after_merge_reason: null # why the step cannot run before merge". The file sits at its prose ratchet
       (42683 of 42683 B): the net change is zero or fewer bytes, compacting wording elsewhere outside the gated sections
-      (Plan Lint and Wording Check; Alignment Sign-off); no raise marker.
+      (Plan Lint and Wording Check; Alignment Sign-off); no raise marker. If the net change is negative, lower
+      config/prose_budgets.yaml's .claude/skills/planning/SKILL.md entry to the measured bytes in the same diff (the
+      derived prose_budgets_ratchet_down sanction, so no scope row).
   - file: tests/roadmap/plan_document/test_after_merge.py
     action: Create
-    purpose: The schema, helper, CLI and scope-boundary nodes run by verification_plan step 1.
-bundled_recommendations: []
+    purpose: The schema and planning-template nodes run by verification_plan step 1.
+bundled_recommendations: [rec-5855]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - tests/roadmap/plan_document/test_after_merge.py::test_after_merge_needs_post_deploy_and_a_reason passes (rec-5855 acceptance).
+  - tests/roadmap/plan_document/test_after_merge.py::test_after_merge_needs_post_deploy_and_a_reason passes (rec-5855 acceptance), and the merge's Resolves trailer closes rec-5855.
   - The schema refuses after_merge on a pre-deploy step, after_merge without a reason, and a reason without the flag, and accepts a post-deploy step with both.
   - Every docs/plans/PLAN-*.yaml on disk still validates with the fields absent.
-  - For a V3 plan whose post-deploy steps are all after_merge, pre_merge_evidence_steps is empty and pending_block names each of them under the heading; an unmarked post-deploy step stays a pre-merge evidence step; a V2 plan yields none.
-  - The CLI prints the block and exits 0 on a valid plan, and exits 2 on an invalid one.
-  - A build diff that sets after_merge or after_merge_reason on its own plan fails validate_scope_boundary's prohibited-field arm.
+  - For a V3 plan whose post-deploy steps are all after_merge, pre_merge_post_deploy_steps is empty and pending_block names each of them under the heading; an unmarked post-deploy step stays a pre-merge evidence step; a V2 plan yields none.
+  - The CLI prints the block and exits 0 on a valid plan, and exits 2 on any load failure.
+  - A build diff that sets after_merge or after_merge_reason on a base step of its own plan, or adds a step carrying after_merge true, fails validate_scope_boundary.
+  - implement-scope-boundary.yaml's amendment_procedure names a mid-build after_merge amendment a loosened assertion needing the human's own approval.
   - The planning template names both fields and the planning skill's prose bytes do not grow.
 verification_plan:
   - step: 1
@@ -77,17 +103,18 @@ verification_plan:
       bin/venv-python -m pytest
       tests/roadmap/plan_document/test_after_merge.py::test_after_merge_needs_post_deploy_and_a_reason
       tests/roadmap/plan_document/test_after_merge.py::test_every_plan_on_disk_still_validates
-      tests/roadmap/plan_document/test_after_merge.py::test_all_after_merge_plan_needs_no_pre_merge_evidence
-      tests/roadmap/plan_document/test_after_merge.py::test_unmarked_post_deploy_step_still_needs_pre_merge_evidence
-      tests/roadmap/plan_document/test_after_merge.py::test_cli_prints_the_pending_block_and_refuses_an_invalid_plan
-      tests/roadmap/plan_document/test_after_merge.py::test_a_build_cannot_mark_its_own_steps_after_merge
       tests/roadmap/plan_document/test_after_merge.py::test_planning_template_names_both_fields
+      tests/test_vp_evidence.py::test_all_after_merge_plan_needs_no_pre_merge_evidence
+      tests/test_vp_evidence.py::test_unmarked_post_deploy_step_still_needs_pre_merge_evidence
+      tests/test_vp_evidence.py::test_cli_prints_the_pending_block_and_refuses_an_invalid_plan
+      tests/checks/verification/validate_scope_boundary/test_after_merge_guard.py::test_a_build_cannot_mark_a_base_step_after_merge
+      tests/checks/verification/validate_scope_boundary/test_after_merge_guard.py::test_a_build_cannot_add_a_step_marked_after_merge
       -q
-    expected: Seven passed, none skipped.
+    expected: Eight passed, none skipped.
     fix_if: A node fails, is skipped or is missing.
     hermetic: true
     expected_literals:
-      - 7 passed
+      - 8 passed
     graduation: graduate
     graduation_check_id: after-merge-flag-units
   - step: 2
@@ -99,7 +126,8 @@ verification_plan:
     expected: All pass, none failed.
     fix_if: An existing node fails; fix the change, never the assertion.
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: These existing suites already run in the full tier and pr-validate; a second registry record would duplicate them.
   - step: 3
     phase: pre-deploy
     action: Full tier on the committed, clean tree (Decision 163).
@@ -107,6 +135,14 @@ verification_plan:
     expected: Exit 0 with Validation Summary (scope all) PASS, then validation_result --verify-head exit 0.
     fix_if: Any check fails; fix on the branch, never skip or loosen.
     graduation: not-applicable
+  - step: 4
+    phase: post-deploy
+    action: After merge, ci.yml's trailer-closure job closed rec-5855 from the squash commit's Resolves trailer.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader;
+      rows, missing = fetch_recs_by_ids(make_reader(), ['rec-5855']); print(rows[0]['status'] if rows else 'missing')"
+    expected: Prints closed once the trailer-closure job at the merge sha has concluded.
+    fix_if: Prints open; follow the implement skill's post-merge closeout fallback on the job's log line, never a direct close past a refusal marker.
 test_obligations:
   - source: scripts/roadmap/plan_document.py
     behavior: after_merge is accepted only on a post-deploy step with a reason, and absent everywhere it is today
@@ -116,13 +152,18 @@ test_obligations:
   - source: scripts/roadmap/vp_evidence.py
     behavior: post-merge-only steps need no pre-merge evidence and each gets a pending line
     verification_step: 1
-    test_selector: tests/roadmap/plan_document/test_after_merge.py::test_all_after_merge_plan_needs_no_pre_merge_evidence
+    test_selector: tests/test_vp_evidence.py::test_all_after_merge_plan_needs_no_pre_merge_evidence
     red_green_expectation: red before (module absent), green after
   - source: docs/contracts/implement-scope-boundary.yaml
-    behavior: a build cannot set the exemption on its own plan
+    behavior: a build cannot set the exemption on a base step of its own plan
     verification_step: 1
-    test_selector: tests/roadmap/plan_document/test_after_merge.py::test_a_build_cannot_mark_its_own_steps_after_merge
-    red_green_expectation: red before (the edit passes the prohibited-field arm), green after
+    test_selector: tests/checks/verification/validate_scope_boundary/test_after_merge_guard.py::test_a_build_cannot_mark_a_base_step_after_merge
+    red_green_expectation: red before (no prohibited-field message names after_merge; the node asserts that message, not a load failure), green after
+  - source: scripts/checks/verification/validate_scope_boundary.py
+    behavior: a build cannot add a step carrying after_merge true
+    verification_step: 1
+    test_selector: tests/checks/verification/validate_scope_boundary/test_after_merge_guard.py::test_a_build_cannot_add_a_step_marked_after_merge
+    red_green_expectation: red before (an added step is never compared), green after
   - source: .claude/skills/planning/SKILL.md
     behavior: the template names after_merge and after_merge_reason
     verification_step: 1
@@ -141,12 +182,28 @@ context:
   - 'Operator 2026-12-01 (thread): the flaw is the process flow, not the reviewer (#2639 Actions REVISE, check run 142641313807, bypassed once); per-step flag with a reason (13:49 UTC); write the plan (14:02 UTC).'
   - 'Blind Fable consults: /mnt/project-files/post-merge-evidence/advisor-brief/ADVICE.md (flag over a new phase value, which seven phase consumers branch on, or a flipped default, which silently relaxes every existing plan; required reason guards the exemption at plan time) and advisor-brief-2/ADVICE.md (proof-gated done, rec-5854).'
   - 'Pending-line grammar has no command or expected column: commands often contain "|", and the step id matches the plan at head literally.'
-  - 'validate_scope_boundary enforces only prohibited_field_edits on the build''s own plan (scripts/checks/verification/validate_scope_boundary.py:215); after_merge is in neither list today, so without the new rows a build could set it unseen.'
+  - 'validate_scope_boundary enforces only prohibited_field_edits on the build''s own plan (scripts/checks/verification/validate_scope_boundary.py:215) and compares only steps present at base (:245); after_merge is in neither list today, so without the new rows and the added-step arm a build could set it unseen. A mid-build amendment route is closed by the amendment_procedure sentence (AMF1-03).'
   - 'breadth_waived: selection_budget --plan 2026-12-01 predicts a 284.6-1089.7s test half, breadth_waived, because plan_document.py is reached by most plan and check suites; no split relieves it (the file must change).'
   - 'Tier V2: Python and contract text, no live system. Overlap: unbuilt docs/plans/PLAN-bootstrap-trusted-pr-plan.yaml also scopes .claude/skills/planning/SKILL.md; whichever builds second rebases.'
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:eaaf3de354fc13319be9ecd614043080a8c32d4ec2294e20c1bb539b8690cac6"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8edf75f0c69d0b216a3c2d14a7442f8cf70d6eddd1d72cff3ea92bf36643375b"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: AMF1-01, severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: rec-5855 not bundled and no step reads it back closed, disposition: fixed}
+      - {id: AMF1-02, severity: blocking, origin: mechanical, anchor: "scope[scripts/roadmap/vp_evidence.py]", subject: map_source_to_test resolves the helper to tests/test_vp_evidence.py, disposition: fixed}
+      - {id: AMF1-03, severity: blocking, origin: judgement, anchor: "scope[docs/contracts/implement-scope-boundary.yaml]", subject: a mid-build plan amendment could set after_merge under standing direction, disposition: fixed}
+      - {id: AMF1-04, severity: blocking, origin: judgement, anchor: "scope[docs/contracts/implement-scope-boundary.yaml]", subject: a build-added step carrying after_merge is never compared, disposition: fixed}
+      - {id: AMF1-05, severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/vp_evidence.py].purpose", subject: rename to pre_merge_post_deploy_steps, disposition: fixed}
+      - {id: AMF1-06, severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_document.py].purpose", subject: "StrictBool, strip rule and CLI exit on any load failure", disposition: fixed}
+      - {id: AMF1-07, severity: nit, origin: judgement, anchor: "test_obligations[docs/contracts/implement-scope-boundary.yaml].red_green_expectation", subject: assert the prohibited message and use the package conftest, disposition: fixed}
+      - {id: AMF1-08, severity: nit, origin: mechanical, anchor: "scope[.claude/skills/planning/SKILL.md].purpose", subject: name the prose_budgets ratchet-down, disposition: fixed}
+      - {id: AMF1-09, severity: nit, origin: judgement, anchor: "verification_plan[2].graduation", subject: waive with a reason, disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -156,9 +213,10 @@ pre_implementation_checklist:
 execution_steps:
   - Add after_merge and after_merge_reason with their validator to scripts/roadmap/plan_document.py (measure SLOC; relief per its scope row).
   - Create scripts/roadmap/vp_evidence.py with the three helpers and the CLI.
-  - Add the two prohibited_field_edits rows and an amendment_log entry to docs/contracts/implement-scope-boundary.yaml.
+  - Add the two prohibited_field_edits rows, the amendment_procedure sentence and a terse amendment_log entry to docs/contracts/implement-scope-boundary.yaml.
+  - Add the added-step arm to scripts/checks/verification/validate_scope_boundary.py.
   - Add the two template lines to .claude/skills/planning/SKILL.md, compacting elsewhere so its prose bytes do not grow.
-  - Create tests/roadmap/plan_document/test_after_merge.py with the seven nodes.
+  - Create tests/roadmap/plan_document/test_after_merge.py (3 nodes), tests/test_vp_evidence.py (3 nodes) and tests/checks/verification/validate_scope_boundary/test_after_merge_guard.py (2 nodes).
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results; tell the coordinator the merge sha so rec-5856 can be planned.'
 rollback: Revert the squash commit; no plan on main carries after_merge until rec-5856's plan, so a revert strands nothing.
