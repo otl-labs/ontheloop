@@ -311,7 +311,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.skip_diff:
             if args.control is None:
                 raise VerifyError("--skip-diff needs --control")
-            return skip_diff(*args.skip_diff, args.control)
+            before, after = args.skip_diff
+            return skip_diff(before, after, args.control)
         missing = [name for name in needed if getattr(args, name) is None]
         if missing:
             raise VerifyError(f"missing --{missing[0].replace('_', '-')}")

@@ -191,10 +191,13 @@ def pair(
     steps: tuple[Step, ...] = DEFAULT_STEPS,
     rewritten_steps: tuple[Step, ...] | None = None,
     env: dict[str, str] | None = None,
+    held: int | None = None,
 ) -> Pair:
     """An original repository and a separate rewritten one: `rewritten_steps` (default `steps`, committed with `env`)
     replayed with the token replaced, refs/heads/main at the replay's tip, and a filter-repo map pairing the two
-    histories commit by commit. Nothing is pruned; a test varies the steps or env to plant any other difference."""
+    histories commit by commit. Nothing is pruned; a test varies the steps or env to plant any other difference.
+    `held` keeps a side branch 'held' at that commit in both repositories: with DEFAULT_STEPS, held=1 is a branch tip
+    whose tree still holds the token while main's later commits removed it (plan amendment 1)."""
     original, rewritten = tmp / "original", tmp / "rewritten"
     init(original)
     old = commit_steps(original, steps)
@@ -203,6 +206,9 @@ def pair(
     full = rewrite(rewritten, source)
     new = [full[sha] for sha in source]
     git(rewritten, "update-ref", "refs/heads/main", new[-1])
+    if held is not None:
+        git(original, "branch", "held", old[held])
+        git(rewritten, "branch", "held", new[held])
     return Pair(original, rewritten, tuple(old), tuple(new), filter_repo_map(tmp / "commit-map", dict(zip(old, new))))
 
 

@@ -47,10 +47,8 @@ def test_passes_on_a_rules_only_rewrite(tmp_path: Path, capsys: pytest.CaptureFi
 
 
 def test_a_branch_tip_holding_a_hit_passes_when_only_the_rules_changed_it(tmp_path: Path, capsys) -> None:
-    pair = rr.pair(tmp_path)
-    assert rr.TOKEN in rr.git(pair.original, "show", f"{pair.old[1]}:settings.txt")
-    rr.git(pair.original, "branch", "held", pair.old[1])
-    rr.git(pair.rewritten, "branch", "held", pair.new[1])
+    pair = rr.pair(tmp_path, held=1)
+    assert rr.TOKEN in rr.git(pair.original, "show", "held:settings.txt")
     assert vf.main(_args(tmp_path, pair)) == 0, capsys.readouterr()
     assert capsys.readouterr().out.splitlines()[-1].startswith("VERIFY OK refs=2 rewritten_commits=4")
     rr.git(pair.original, "branch", "-f", "held", pair.old[2])
