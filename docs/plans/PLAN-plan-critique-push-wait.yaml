@@ -25,18 +25,20 @@ scope:
       (1) "### Dual-run critique pairing (T4.29 c4 trial)": delete "push the next round without waiting for the advisory
       run, and" and add the push hold as its own sentences, in substance: "Push hold: while either plan persona row
       (decision_scout, plan_critic) is calibrating or counting, before any act that starts a new persona-verdict run on
-      the open plan PR (pushing a new head: a REVISE fix, applied PROCEED nits, Step 11's final push; Step 11's
-      update-branch; Step 11's mark-ready), commit locally and read only the statuses of the previous pushed head's runs:
+      the open plan PR (pushing a new head: a REVISE fix, applied PROCEED nits, each push in Step 10 and Step 11;
+      Step 11's update-branch; Step 11's mark-ready), commit locally and read only the statuses of the previous pushed
+      head's runs, the previous head being `git rev-parse @{u}` read before any local commit of the hold:
       `gh api -X GET repos/{owner}/{repo}/actions/workflows/persona-verdict.yml/runs --paginate -f event=workflow_run -f
-      per_page=100 -f "created=>=$(git show -s --format=%cI <previous head>)" --jq '[.workflow_runs[] |
-      select(.display_title == "persona-verdict pull_request <previous head>") | .status]'` (REST with a status-only
-      filter, because a run listing through the GitHub MCP server returns conclusions). Go ahead once the list is
-      non-empty and every entry is completed; any other status, or an empty list, is live. Check once when the hold
+      per_page=100 -f "created=>=$(git show -s --format=%cI <previous head>)" --jq '.workflow_runs[] |
+      select(.display_title == "persona-verdict pull_request <previous head>") | .status'` (REST with a status-only
+      filter, one status per line across pages, because a run listing through the GitHub MCP server returns
+      conclusions). Go ahead once at least one line is printed and every line is completed; any other status, or no
+      line, is live. Check once when the hold
       starts; while live, write the wait and its deadline (coordinator.yaml liveness.worker_deadline), arm the harness's
       verified self-wake and end the turn, re-checking at 5, 10 and 20 minutes after the hold began, and go ahead at 20
       minutes whatever the status; never sleep or poll in a turn, and never wake on PR activity or the wake comment,
       which carry the verdict (a bounded exception to Decision 76 cl.4's event-driven CI wait, rec-5877). With no
-      verified self-wake, go ahead after the first check. During a hold dispatch no critique and push once: the fix, any
+      verified self-wake, or when arming it asks for permission or fails, go ahead after the first check. During a hold dispatch no critique and push once: the fix, any
       re-scout row and bookkeeping go up as one head. A head lost at the 20-minute cap stays cancelled_by_push; never
       re-push to repair it. Known residual: the CI-upstream run carries the same title, so in a rare ordering the hold
       ends before the trigger-upstream run starts." Keep every other clause of the subsection. (2) "### Dual-run
@@ -50,10 +52,10 @@ scope:
     purpose: >-
       Add test_plan_md_holds_the_next_push_until_the_previous_heads_run_completes, reading PLAN_MD: in the pairing
       subsection body (TRIAL to the next heading) "without waiting for the advisory run" is absent and "Push hold",
-      "persona-verdict.yml/runs", "--paginate", "| .status]", "completed", "20 minutes", "self-wake", "never sleep or
-      poll" and "push once" are present; the blindness subsection names the status-only run listing; Steps 9 and 10 name the
+      "persona-verdict.yml/runs", "--paginate", "| .status'", "@{u}", "completed", "20 minutes", "self-wake", "never
+      sleep or poll" and "push once" are present; the blindness subsection names the status-only run listing; Steps 9 and 10 name the
       push hold beside "Commit each revision immediately"; Step 11 names the push hold. Existing nodes unchanged.
-bundled_recommendations: []
+bundled_recommendations: [rec-5859]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
@@ -61,7 +63,8 @@ acceptance_criteria:
     bin/venv-python -m pytest
     tests/personas/test_dual_run_plan_critic.py::test_plan_md_holds_the_next_push_until_the_previous_heads_run_completes
     -q passes, and fails against main's .claude/commands/plan.md.
-  - The existing test_dual_run_plan_critic.py nodes still pass, including the trial-subsection hash and draft-PR nodes.
+  - The existing test_dual_run_plan_critic.py nodes and test_dual_run_plan.py's blindness-subsection node still pass.
+  - rec-5859 reads back closed after the squash merge's Resolves trailer.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -80,8 +83,10 @@ verification_plan:
       kept shard plan-critic-dual-run-units guards the pairing code, not this text
   - step: 2
     phase: pre-deploy
-    action: The plan_critic suite passes unchanged.
-    command: bin/venv-python -m pytest tests/personas/test_dual_run_plan_critic.py -q
+    action: The plan_critic suite and the blindness-subsection pin pass unchanged.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_dual_run_plan_critic.py
+      tests/personas/test_dual_run_plan.py::test_plan_command_carries_the_dual_run_blindness_subsection -q
     expected: exit 0, no failures
     fix_if: an existing node fails; fix plan.md, never the assertion (Decision 235)
     hermetic: false
@@ -89,17 +94,37 @@ verification_plan:
     graduation_waiver_reason: a regression sweep over an existing suite, already run by CI's own selection
   - step: 3
     phase: pre-deploy
-    action: The status-only read the hold prescribes runs and prints statuses only, for the newest persona-verdict run's head.
+    action: >-
+      The status-only read the hold prescribes, with plan.md's exact filter form, runs for this branch's own head (this
+      plan PR's head commit, which carries pull_request persona-verdict runs) and prints statuses only.
     command: >-
-      SHA=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?event=workflow_run&per_page=1"
-      --jq '.workflow_runs[0].display_title' | awk '{print $3}'); gh api -X GET
+      git fetch origin claude/project-thread-cpskcq -q; PREV=$(git rev-parse FETCH_HEAD); gh api -X GET
       repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs --paginate -f event=workflow_run -f per_page=100
-      -f "created=>=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)" --jq "[.workflow_runs[] | select(.display_title ==
-      \"persona-verdict pull_request $SHA\") | .status]"
-    expected: a non-empty JSON list per page whose entries are run statuses only (queued, waiting, in_progress or completed), never a conclusion
-    fix_if: the call errors or the list is empty; correct the command in plan.md (the created filter or the title match)
+      -f "created=>=$(git show -s --format=%cI $PREV)" --jq ".workflow_runs[] | select(.display_title ==
+      \"persona-verdict pull_request $PREV\") | .status"
+    expected: one or more lines, each a run status (queued, waiting, in_progress or completed), never a conclusion
+    fix_if: the call errors or prints no line once the head's trigger run has finished; correct the command in plan.md (the created filter or the title match)
     hermetic: false
     graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: rec-5859 reads back closed after the squash merge's Resolves trailer.
+    command: >-
+      bin/venv-python -c "from src.common import ducklake_reader_client as c; rows = list(c.make_reader(profile='agent_platform').named('recs_by_ids', ids='rec-5859'));
+      raise SystemExit(0 if len(rows) == 1 and rows[0]['status'] == 'closed' else 1)"
+    expected: exit 0
+    fix_if: the rec stays open; read the trailer-closure job and close it through ops_data_portal once its acceptance passes on main
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live warehouse read-back
 test_obligations:
   - source: .claude/commands/plan.md
     behavior: the pairing subsection holds every run-starting act until the previous head's runs complete, status only, with a 20-minute cap and a self-wake
@@ -110,12 +135,12 @@ constraints:
   - Two files only; no workflow, contract, hook or code change (operator rejected queueing in persona-verdict.yml, 2026-12-01).
   - Step 6 of plan.md (gated, approval-routing.yaml md_sections) is not touched; every edit is notice class (Decision 279).
   - "Blindness holds -- the hold reads run status only, never a conclusion, check run, wake comment or PR activity."
-  - The pairing subsection is a plan_critic reference_protocol entry (a reset source once counting); merge before rec-5805 sets status counting.
+  - The pairing subsection is a plan_critic reference_protocol entry and the blindness subsection a plan_critic and decision_scout one (reset sources once counting); merge before rec-5805 or rec-5809 sets either row to counting.
   - Existing test assertions are kept (Decision 235); the test file stays under 500 SLOC.
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "rec-5859; operator chose wait option A 2026-12-01 15:07 UTC (rec-5805 thread) and signed off this approach 18:19 UTC: every run-starting act waits; Decision 76 WARN accepted with the bounded-exception note."
-  - "Decision-scout r1 and r2 FLAGS_FOUND (WARN Decision 76 cl.4, and alike Decision 229 cl.1's awaited event-driven step: timed self-wake for a CI wait; accepted with note, rec-5877 names the exception in git-ops.yaml wake_signals and AGENTS.md). CITE: dec:229, dec:221. Decisions triaged: 244 of 244. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 1. Serves: NS.8 4/5."
+  - "Decision-scout r1 and r2 FLAGS_FOUND (WARN Decision 76 cl.4, and alike Decision 229 cl.1's awaited event-driven step: timed self-wake for a CI wait; accepted with note, rec-5877 names the exception in git-ops.yaml wake_signals, AGENTS.md and coordinator.yaml liveness.scope). CITE: dec:229, dec:221. Decisions triaged: 244 of 244. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 1. Serves: NS.8 4/5."
   - "Why: persona-verdict.yml concurrency is per upstream path and PR head branch with cancel-in-progress (.github/workflows/persona-verdict.yml:21-23); ready_for_review is a trigger type (persona-verdict-trigger.yml:8); read-back 2026-12-01 no_verdict_share 0.75, PR 2642 all 4 round heads cancelled_by_push."
   - "Runs are matched by display_title, since a workflow_run run's head_sha is main's (scripts/personas/override.py:169, scripts/persona_contracts/findings_read.py:30). Probe 2026-12-01 ~15:20 UTC: 44 runs in 90 minutes; the status-only filter printed [\"waiting\",\"in_progress\"]."
   - "Self-wake: the harness profile's self_wake (Claude projects: send_later; ScheduleWakeup never fires there). The persona-verdict Environment has no reviewers, so waiting is transient (blind consult, inferred)."
@@ -125,6 +150,21 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4cd0aa52f9209a51a53754908beef37349acb1f6be46b3c74ab307159930df13"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b64e109193f4eeed345d9447c951be923751853a2be02e1b54ca2961982de6a1"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    category_consistency: []
+    findings:
+      - {id: PCQ-12K-01, severity: blocking, origin: judgement, anchor: bundled_recommendations, subject: "rec-5859 unbundled and no closure read-back; bundled and VP step 4 added", disposition: fixed}
+      - {id: PCQ-VP3-01, severity: nit, origin: judgement, anchor: "verification_plan[step=3].command", subject: "seed now this PR's own head with plan.md's exact %cI filter form", disposition: fixed}
+      - {id: PCQ-SC-01, severity: nit, origin: judgement, anchor: "scope[file=.claude/commands/plan.md].purpose", subject: "per-page jq arrays; now one status per line", disposition: fixed}
+      - {id: PCQ-SC-02, severity: nit, origin: judgement, anchor: "scope[file=.claude/commands/plan.md].purpose", subject: "every Step 10 and Step 11 push held; previous head named as @{u}", disposition: fixed}
+      - {id: PCQ-CON-01, severity: nit, origin: judgement, anchor: "constraints[3]", subject: "blindness subsection is a reference_protocol entry of both rows; constraint names rec-5809 too", disposition: fixed}
+      - {id: PCQ-VP2-01, severity: nit, origin: mechanical, anchor: "verification_plan[step=2].command", subject: "test_dual_run_plan.py blindness node added to the sweep and acceptance", disposition: fixed}
+      - {id: PCQ-DEC-01, severity: nit, origin: judgement, anchor: "context[1]", subject: "rec-5877 widened to coordinator.yaml liveness.scope and Decision 229 cl.1", disposition: fixed}
+      - {id: PCQ-SW-01, severity: nit, origin: judgement, anchor: "scope[file=.claude/commands/plan.md].purpose", subject: "a prompted or failed self-wake counts as none: go ahead after the first check", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
