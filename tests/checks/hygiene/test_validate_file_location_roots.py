@@ -388,6 +388,32 @@ def test_receiver_forms_not_counted() -> None:
     assert patch_sites(f"monkeypatch.setattr({_VALIDATE_ROOT!r}, 1)\n") == [1]
 
 
+def test_binding_forms_and_target_keyword() -> None:
+    text = (
+        "from m import patch\n"
+        'T: str = "scripts.checks._common.ROOT"\n'
+        "try:\n    pass\nexcept ValueError as err:\n    pass\n"
+        "def test_x():\n    patch(target=T)\n"
+    )
+    assert patch_sites(text) == [8]
+    assert patch_sites("def test_x():\n    patch()\n") == []
+
+
+def test_untracked_tests_listing_failure_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {SRC: ONE_ROOT}, {SRC: ONE_ROOT + "# t\n"})
+    real = mod._git
+
+    def fake(r: Path, *args: str) -> subprocess.CompletedProcess:
+        if args[0] == "ls-files" and mod.TEST_GLOB in args:
+            return subprocess.CompletedProcess(args, 1, b"", b"boom")
+        return real(r, *args)
+
+    monkeypatch.setattr(mod, "_git", fake)
+    failed = _run(root)
+    decl = mod.registry.pop_declaration()
+    assert len(failed) == 1 and "untracked tests/ listing" in failed[0] and decl is not None and decl.count == 0
+
+
 def test_unparseable_file_counts_zero(tmp_path: Path) -> None:
     assert patch_sites("def (:\n") is None
     root = _repo(tmp_path, {TEST_A: _patch_text(_VALIDATE_ROOT)}, {TEST_A: "def (:\n"})

@@ -281,3 +281,10 @@ def test_declares_examined_routes(tmp_path: Path) -> None:
     declaration = registry.pop_declaration()
     assert declaration is not None
     assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 2, "routes")
+
+
+def test_unreadable_scripts_root_allowlist_is_reported(tmp_path: Path) -> None:
+    from scripts.checks.hygiene.validate_placement import _load_scripts_root_allowlist
+
+    allowed, globs, error = _load_scripts_root_allowlist(tmp_path / "missing.yaml")
+    assert allowed is None and globs == [] and error is not None and "could not read/parse" in error

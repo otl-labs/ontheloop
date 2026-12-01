@@ -127,3 +127,31 @@ def test_marketing_prose_is_not_sanctioned() -> None:
     globs = yaml.safe_load(router.read_text(encoding="utf-8"))["prose_allowlist"]["allowed_globs"]
     assert not path_allowed("marketing/blog/launch.md", globs)
     assert not path_allowed("marketing/index.md", globs)
+
+
+def test_question_mark_glob_matches_one_non_slash_character() -> None:
+    from scripts.checks.hygiene.validate_prose_allowlist import _glob_to_regex
+
+    regex = _glob_to_regex("docs/a?.md")
+    assert regex.match("docs/ab.md") and not regex.match("docs/a/.md")
+
+
+def test_malformed_prose_allowlist_shapes_are_reported(tmp_path: Path) -> None:
+    from scripts.checks.hygiene.validate_prose_allowlist import _load_prose_allowlist
+
+    def load(text: str) -> tuple[list[str], list[str], bool, str | None]:
+        router = tmp_path / "router.yaml"
+        router.write_text(text, encoding="utf-8")
+        return _load_prose_allowlist(router)
+
+    assert load("prose_allowlist: 3\n")[3] == "prose_allowlist is not a mapping"
+    assert "grandfathered_globs must be a list" in (load("prose_allowlist:\n  grandfathered_globs: [1]\n")[3] or "")
+
+
+def test_tracked_md_files_is_empty_when_git_fails() -> None:
+    from unittest.mock import MagicMock, patch
+
+    from scripts.checks.hygiene import validate_prose_allowlist as mod
+
+    with patch.object(mod._common, "run", return_value=MagicMock(returncode=1, stdout="")):
+        assert mod._tracked_md_files() == []
