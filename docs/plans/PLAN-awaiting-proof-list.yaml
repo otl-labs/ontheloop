@@ -1,0 +1,223 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: awaiting-proof-list
+intent: >-
+  /orient lists every merged plan still waiting for post-merge proof, oldest first, with each awaiting step's due date
+  and overdue steps marked, so a proof that never got recorded is seen instead of forgotten (rec-5854's proof-gated
+  done state made visible; NS.6). Read-only: a git-local preflight bucket, no new workflow, job or table.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-awaiting-proof-list.yaml
+phase: >-
+  ad_hoc_rec (soft-warn category ad_hoc_rec; rec-5863, High, ws-agents-in-github, split-of-rec-5854). Names no
+  tier_item, so the Tier Item Freshness Gate is skipped. Builds after rec-5854 (proof file and loader) and rec-5862
+  (after_merge_due_days) merge.
+closes_criteria: []
+cites: [dec:55, dec:59, dec:86, dec:88, dec:90, dec:127, dec:128, dec:166, dec:247]
+amends: []
+introduces: []
+scope:
+  - file: scripts/preflight/awaiting_proof.py
+    action: Create
+    purpose: >-
+      preflight_bucket(root=None, today=None) -> dict, git-local and never raising (any exception becomes
+      {"error": "<Type>: <msg>"}). Walks docs/plans/PLAN-*.yaml in the working tree; a text pre-scan skips every file
+      that lacks either "after_merge_due_days" or "implementation_declared: true" before any YAML parse; the rest are
+      parsed with contract_rules.parse_yaml (libyaml) and kept when implementation_declared is true and
+      proof_file.is_proof_gated(plan). For each, proof_file.load_at(root, "HEAD", slug) reads the proof; a plan whose
+      proof is all_pass over proof_file.gated_steps(plan) is dropped. Due-date base: the proof's implementation_merge
+      commit when the proof exists, else post_merge_proof.implementation_flip(plan_rel, root, "HEAD"); its committer
+      date (UTC) is merged_at. Each gated step without a PASS row is listed as {step, due (merged_at date plus that
+      step's after_merge_due_days), overdue (today after due), result (FAIL, UNPROVEN or null when no row), rec}. A base
+      commit git cannot resolve gives merged_at, due and overdue null, never a guess. A plan or proof that cannot be
+      read is listed with an error string and no steps, never dropped. Output {"plans": [...], "overdue": N}, plans
+      sorted oldest merged_at first (unresolved last, then slug). Imports no plan_document and no reader.
+    new_imports: [scripts.checks.verification.proof_file, scripts.checks.verification.post_merge_proof, scripts.contract_rules]
+  - file: scripts/session/preflight.py
+    action: Modify
+    purpose: report["awaiting_proof"] = awaiting_proof.preflight_bucket(), beside emergent_north_star. No print line.
+    new_imports: [scripts.preflight.awaiting_proof]
+  - file: tests/test_session_preflight_decomposition.py
+    action: Modify
+    purpose: >-
+      FROZEN_REPORT_KEYS gains awaiting_proof (the guard literal 56 becomes 57), and the fail-open seam table gains
+      (awaiting_proof, "preflight_bucket", {}).
+  - file: tests/session/preflight/conftest.py
+    action: Modify
+    purpose: >-
+      Stub awaiting_proof.preflight_bucket for every main()-integration module except test_awaiting_proof and
+      test_yaml_parse_budget (the emergent_north_star shape), so the corpus walk runs only where it is owned or
+      measured.
+  - file: tests/session/preflight/test_awaiting_proof.py
+    action: Create
+    purpose: >-
+      Fixture git repos (committer dates pinned with GIT_COMMITTER_DATE): listing, due dates, overdue, FAIL and
+      UNPROVEN rows, all-PASS drop, undeclared and ungated plans skipped, unresolvable base, unreadable proof, never
+      raises; plus orient-skill text pins (the Inputs row and the render rule).
+  - file: .claude/skills/orient/SKILL.md
+    action: Modify
+    purpose: >-
+      Inputs row for awaiting_proof (preflight cache) and a Status Digest addendum: "Awaiting post-merge proof", one
+      line per plan, plans with an overdue step first (bucket order otherwise), each awaiting step with its due date,
+      OVERDUE when marked, and its result and rec or "no proof"; an error key renders "Awaiting-proof list degraded:
+      <error>"; an empty list prints nothing. The file is at its prose ratchet (23160 B): compact nearby wording so the
+      net change is zero or fewer bytes, never a raise.
+  - file: config/prose_budgets.yaml
+    action: Modify
+    purpose: >-
+      Only when the orient skill's net change is negative: lower its entry to the measured size (a decrease, always
+      allowed). Untouched when the net change is zero.
+bundled_recommendations: [rec-5863]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    A declared plan carrying after_merge_due_days with no proof file is listed with each gated step's due date (base
+    commit date plus that step's days) and result null (rec-5863 acceptance node).
+  - A step whose due date is before today is marked overdue; the bucket's overdue count equals the marked steps.
+  - FAIL and UNPROVEN rows are listed with their result and rec; PASS rows are not listed; an all-PASS proof drops the plan.
+  - An undeclared plan, and a declared plan with no after_merge_due_days, are never listed (no backfill).
+  - When the proof file exists its implementation_merge commit is the due-date base; else the implementation flip commit.
+  - An unresolvable base commit gives merged_at, due and overdue null; an unreadable proof lists the plan with an error; the bucket never raises.
+  - preflight's report carries awaiting_proof; /orient's skill names it in Inputs and renders it, overdue first.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The bucket and its wiring behave as the acceptance criteria say.
+    command: >-
+      bin/venv-python -m pytest
+      tests/session/preflight/test_awaiting_proof.py::test_declared_plan_without_proof_is_listed_with_due_dates
+      tests/session/preflight/test_awaiting_proof.py::test_overdue_step_is_marked_and_counted
+      tests/session/preflight/test_awaiting_proof.py::test_fail_and_unproven_rows_are_listed_with_their_rec
+      tests/session/preflight/test_awaiting_proof.py::test_all_pass_plan_is_dropped
+      tests/session/preflight/test_awaiting_proof.py::test_undeclared_or_ungated_plan_is_not_listed
+      tests/session/preflight/test_awaiting_proof.py::test_proof_implementation_merge_is_the_due_base
+      tests/session/preflight/test_awaiting_proof.py::test_unresolvable_base_gives_null_dates
+      tests/session/preflight/test_awaiting_proof.py::test_unreadable_proof_is_listed_with_an_error
+      tests/session/preflight/test_awaiting_proof.py::test_orient_skill_names_and_renders_the_bucket
+      tests/test_session_preflight_decomposition.py::TestReportSchemaFreeze::test_report_key_set_matches_frozen_keys -q
+    expected: Ten passed, none skipped.
+    fix_if: A node fails, is skipped or is missing.
+    hermetic: true
+    expected_literals: [10 passed]
+    graduation: graduate
+    graduation_check_id: awaiting-proof-bucket-units
+  - step: 2
+    phase: pre-deploy
+    action: Existing preflight suites stay green, including the YAML parse budget over the real tree.
+    command: bin/venv-python -m pytest tests/session/preflight tests/test_session_preflight_decomposition.py -q
+    expected: All pass.
+    fix_if: Any failure, or the YAML parse budget node fails.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites that CI's own selection already runs
+  - step: 3
+    phase: pre-deploy
+    action: The live corpus reads cleanly and lists only proof-gated plans (no backfill).
+    command: >-
+      bin/venv-python -c "from scripts.preflight import awaiting_proof as a; b = a.preflight_bucket(); assert 'error' not in b, b; assert all(p.get('steps') or p.get('error') for p in b['plans']), b; print('AWAITING', len(b['plans']), 'OVERDUE', b['overdue'])"
+    expected: Exit 0 and one AWAITING line; every listed plan carries after_merge_due_days.
+    fix_if: An error key, a raise, or a listed plan without gated steps.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a one-time read of the current main corpus; step 1's graduated nodes guard the behaviour
+  - step: 4
+    phase: pre-deploy
+    action: Full tier on the committed tree.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: Exit 0, final Validation Summary (scope all) PASS, verify-head exit 0.
+    fix_if: Any check fails or the attestation does not match HEAD.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: rec-5863 closed by the merge's trailer (this plan has no after-merge steps, so today's closure applies).
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import make_reader; r = make_reader(profile='agent_platform'); print(r.named('recs_by_ids', ids='rec-5863')[0]['status'])"
+    expected: closed (after the covering run binds the junit verdict).
+    fix_if: Still open after the covering run; follow git-ops.yaml resolves_trailer (recover), never a manual close.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a one-time post-merge read of warehouse state
+test_obligations:
+  - source: scripts/preflight/awaiting_proof.py
+    behavior: lists declared proof-gated plans without an all-PASS proof, with due dates and overdue marked
+    verification_step: 1
+    test_selector: tests/session/preflight/test_awaiting_proof.py::test_declared_plan_without_proof_is_listed_with_due_dates
+    red_green_expectation: red before (no module), green after
+  - source: scripts/session/preflight.py
+    behavior: the report carries awaiting_proof
+    verification_step: 1
+    test_selector: tests/test_session_preflight_decomposition.py::TestReportSchemaFreeze::test_report_key_set_matches_frozen_keys
+    red_green_expectation: red before (key absent from the report), green after
+  - source: .claude/skills/orient/SKILL.md
+    behavior: orient names the bucket in Inputs and renders it overdue first
+    verification_step: 1
+    test_selector: tests/session/preflight/test_awaiting_proof.py::test_orient_skill_names_and_renders_the_bucket
+    red_green_expectation: red before (no Inputs row), green after
+  - source: config/prose_budgets.yaml
+    behavior: the orient skill's entry is lowered only to its measured size when the skill shrinks
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: the prose ratchet check fails the full tier when an entry differs from the measured size of its file
+constraints:
+  - Build after rec-5854 and rec-5862 merge; read proof_file and post_merge_proof names from main. A missing or differently named helper is a plan defect routed to this planner.
+  - Read-only and git-local; no reader, portal, gh call, workflow, job, table, secret, IAM or spend; never raises.
+  - Reuse proof_file's loader and gated_steps; never a second proof or gating parser.
+  - Size relief by compaction, never a budget raise (Decision 127 prose ratchet; Decision 128 SLOC).
+  - No rescue agents or workaround loops (Decision 55); never loosen a test to get green (Decision 235).
+context:
+  - >-
+    Decision-scout verdict + CITE list: r1 NO_FLAGS fp v1:8209970d...; CITE dec:247, dec:127, dec:90. Decisions triaged:
+    243 of 243. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 4/5. dec:166 stays cited for the
+    printed cites line only: the orient skill's budget is Decision 127's prose ratchet, not 166 (which excludes Markdown).
+  - >-
+    selection_budget over the scope: breadth_waived, 85 tests selected, predicted test half 237.5-926.6s against the
+    927s allowance (the high end equals the allowance: a rounding artefact until rec-5397). Declared here.
+  - "Graduated shard kept unchanged (it names a test file this plan adds a key to, not a node it renames): session-cli-retired-tombstone."
+  - >-
+    Parent: rec-5854 (PLAN-post-merge-proof, PR #2644), operator sign-off 2026-12-01 ("write the plan"); this is its
+    /orient list half, split for the selection budget. API from the rec-5854 planner (post critique r1):
+    proof_file.proof_rel, load_at(root, ref, slug) -> (mapping|None, error|None), gated_steps(plan), is_proof_gated(plan),
+    all_pass(proof, steps); post_merge_proof.implementation_flip(plan_rel, root, ref); proof top level plan,
+    implementation_merge, rows (step, result, sha, evidence_url, at, rec).
+  - "Related-work check: red_overlap verdict clear (no reds, SLO 4h) at origin/main 7c2a54aa."
+  - The bucket reads the working tree; preflight's main_freshness already tells a stale branch apart.
+  - test_yaml_parse_budget runs the real bucket inside main(); the text pre-scan matches only a few plans (this one today) and parse_yaml is libyaml, which that budget does not charge.
+  - rec-5864 (pick_rec and the ci-rca sweep do not know a rec awaits proof) and rec-5857 (PASS read-back) stay separate.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:8209970dd3bf9132e2aba5fde94bbe83890507f6cd456a930fb03e1fd8eb3088"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 10
+    category_consistency: []
+    findings:
+      - {id: PC-N1, severity: nit, origin: judgement, anchor: "context[3]", subject: "at build start confirm merged rec-5854 plan dropped the awaiting_proof rows and names proof_file load_at, gated_steps, is_proof_gated, all_pass", disposition: build-note}
+      - {id: PC-N2, severity: nit, origin: judgement, anchor: "scope[scripts/preflight/awaiting_proof.py].purpose", subject: "confirm proof_file.is_proof_gated and gated_steps take the raw plan mapping; if not, route a plan defect, never import plan_document", disposition: build-note}
+      - {id: PC-N3, severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "today defaults to datetime.now(timezone.utc).date(), as emergent_north_star does", disposition: build-note}
+      - {id: PC-N4, severity: nit, origin: judgement, anchor: "scope[scripts/preflight/awaiting_proof.py].purpose", subject: "run implementation_flip against origin/main (fall back to HEAD when absent) so a branch merge of main is never read as the flip", disposition: build-note}
+      - {id: PC-N5, severity: nit, origin: judgement, anchor: "scope[.claude/skills/orient/SKILL.md]", subject: "orient command Step 2 key list stays untouched (decision_conditions precedent: the skill Inputs row alone)", disposition: build-note}
+      - {id: PC-N6, severity: nit, origin: mechanical, anchor: "scope[tests/test_session_preflight_decomposition.py].purpose", subject: "every 56 literal in the file moves to 57 (the constant guard, the docstring and the len(report.keys()) assert)", disposition: build-note}
+      - {id: PC-N7, severity: nit, origin: mechanical, anchor: "context[6]", subject: the pre-scan is not zero-parse today; libyaml parses are uncharged, disposition: applied-wording}
+      - {id: PC-N8, severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "re-check against rec-5856's merged rules that step 5 needs no after_merge flag; if it does, route a plan defect to this planner", disposition: build-note}
+      - {id: PC-N9, severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "step 3 likely prints AWAITING 0; report it as a clean read, never as live positive evidence", disposition: build-note}
+      - {id: PC-N10, severity: nit, origin: judgement, anchor: test_obligations, subject: "add a conftest-stub liveness assert inside an existing step 1 node file (emergent_north_star shape); step 1 node count unchanged", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - rec-5854 and rec-5862 builds merged; proof_file and post_merge_proof names read from main
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write scripts/preflight/awaiting_proof.py over proof_file and post_merge_proof.
+  - Wire it into scripts/session/preflight.py; update the frozen key set, the fail-open seam table and the conftest stub.
+  - Write tests/session/preflight/test_awaiting_proof.py.
+  - Add the orient skill Inputs row and Status Digest addendum, compacting nearby text to stay inside the prose ratchet.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; nothing is written anywhere but the preflight report.

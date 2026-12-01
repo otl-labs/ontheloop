@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+
 from scripts.checks import _common, registry
 
 
@@ -8,12 +10,17 @@ from scripts.checks import _common, registry
 def _load_boundary_patterns() -> tuple[str, ...]:
     import yaml  # noqa: PLC0415
 
-    capabilities_path = _common.ROOT / "config" / "agent" / "executor" / "capabilities.yaml"
+    from scripts.paths import current  # noqa: PLC0415
+
+    capabilities_path = current().project_root / "config" / "agent" / "executor" / "capabilities.yaml"
     data = yaml.safe_load(capabilities_path.read_text(encoding="utf-8"))
     return tuple(data["boundary_patterns"])
 
 
-_EXECUTOR_BOUNDARY_PATTERNS = _load_boundary_patterns()
+def __getattr__(name: str) -> tuple[str, ...]:
+    if name == "_EXECUTOR_BOUNDARY_PATTERNS":
+        return _load_boundary_patterns()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @registry.register("validate_executor_boundary", owner="platform")
@@ -56,11 +63,12 @@ def validate_executor_boundary(failed: list[str]) -> None:
             rec_id = entry.get("id")
             if rec_id:
                 by_id[rec_id] = entry
+        patterns = sys.modules[__name__]._EXECUTOR_BOUNDARY_PATTERNS
         for entry in by_id.values():
             if entry.get("status") != "open" or entry.get("automatable") is not True:
                 continue
             file_field = entry.get("file", "")
-            for pat in _EXECUTOR_BOUNDARY_PATTERNS:
+            for pat in patterns:
                 if pat in file_field:
                     violations.append((entry.get("id", "?"), file_field, pat))
                     break

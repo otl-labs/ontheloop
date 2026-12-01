@@ -16,8 +16,6 @@ import yaml
 
 from scripts.checks import _common, registry
 
-_DEFAULT_ROUTER_PATH = _common.ROOT / "docs" / "contracts" / "file-router.yaml"
-
 
 def _load_router(path: Path) -> list | str:
     """Load the router and validate its top-level shape.
@@ -203,7 +201,7 @@ def validate_placement(failed: list[str], router_path: Path | None = None) -> No
     router_path: override for test isolation (defaults to ROOT/docs/contracts/file-router.yaml).
     """
     print("\n=== File router placement check (RS-04) ===")
-    path = router_path if router_path is not None else _DEFAULT_ROUTER_PATH
+    path = router_path if router_path is not None else _common.ROOT / "docs" / "contracts" / "file-router.yaml"
 
     loaded = _load_router(path)
     if isinstance(loaded, str):
@@ -211,6 +209,7 @@ def validate_placement(failed: list[str], router_path: Path | None = None) -> No
         return
 
     valid_routes, malformed, duplicate_topics = _validate_routes_shape(loaded)
+    registry.examined(len(valid_routes), unit="routes")
 
     tracked = _snapshot_tracked_paths()
     dead_targets: list[str] = []

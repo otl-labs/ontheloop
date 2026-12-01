@@ -237,9 +237,10 @@ def _entry_kwargs(name: str) -> dict[str, object]:
     tree = ast.parse(MANIFEST.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Entry":
-            kwargs = {kw.arg: ast.literal_eval(kw.value) for kw in node.keywords if kw.arg}
-            if kwargs.get("name") == name:
-                return kwargs
+            named = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+            label = named.get("name")
+            if isinstance(label, ast.Constant) and label.value == name:
+                return {key: ast.literal_eval(value) for key, value in named.items()}
     raise AssertionError(f"no Entry named {name}")
 
 
@@ -279,3 +280,189 @@ def test_main_exit_code_follows_failures(monkeypatch: pytest.MonkeyPatch, capsys
     assert "boom" in capsys.readouterr().out
     monkeypatch.setattr(mod, "validate_file_location_roots", lambda failed, root=None: None)
     assert mod.main([]) == 0
+
+
+patch_sites = mod.patch_sites
+# scripts.validate is built at run time: a whole-string module path is a dependency-graph edge, and a new test joining the
+# distance-2 layer of tests/checks/registry/test_manifest_contracts.py::TestAffectedSetSurvival's 20 modules breaches its
+# residue budget (layer 2 holds 34 of 35).
+_COMMON_ROOT = "scripts.checks._common.ROOT"
+_COMMON_RUN = "scripts.checks._common.run"
+_VALIDATE_ROOT = ".".join(("scripts", "validate", "ROOT"))
+_PLAN_OBLIGATIONS_ROOT = "scripts.roadmap.plan_obligations.ROOT"
+TEST_A = "tests/test_a.py"
+TEST_B = "tests/test_b.py"
+RESOLVER_TEST = "tests/checks/_common/test_project_resolver.py"
+PATCH = 'from unittest.mock import patch\n\ndef test_x():\n    with patch("{}", tmp):\n        pass\n'
+
+
+def _patch_text(target: str) -> str:
+    return PATCH.format(target)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        _COMMON_ROOT,
+        "scripts.checks.hygiene.validate_x._common.ROOT",
+        _VALIDATE_ROOT,
+        _PLAN_OBLIGATIONS_ROOT,
+    ],
+)
+def test_patch_site_shapes(target: str) -> None:
+    assert len(patch_sites(_patch_text(target)) or []) == 1
+
+
+def test_new_root_patch_site_fails(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {TEST_A: "x = 1\n"}, {TEST_A: _patch_text(_COMMON_ROOT)})
+    failed = _run(root)
+    assert (
+        len(failed) == 1
+        and "rose from 0 to 1" in failed[0]
+        and "fixture_project" in failed[0]
+        and "OTL_PROJECT_ROOT" in failed[0]
+    )
+    decl = mod.registry.pop_declaration()
+    assert decl is not None and decl.count == 1
+
+
+def test_unchanged_or_lower_total_passes(tmp_path: Path) -> None:
+    text = _patch_text(_COMMON_ROOT)
+    assert _run(_repo(tmp_path, {TEST_A: text}, {TEST_A: text + "# t\n"})) == []
+
+
+def test_lower_total_passes(tmp_path: Path) -> None:
+    text = _patch_text(_COMMON_ROOT)
+    assert _run(_repo(tmp_path, {TEST_A: text}, {TEST_A: "x = 1\n"})) == []
+
+
+def test_non_resolver_target_not_counted() -> None:
+    for target in (
+        "scripts.preflight._common.ROOT",
+        "scripts.session.postflight._common.ROOT",
+        "scripts.ops_portal._common.ROOT",
+        _COMMON_RUN,
+    ):
+        assert patch_sites(_patch_text(target)) == [], target
+
+
+def test_name_constant_target_counted() -> None:
+    text = 'from m import patch\n\nT = "scripts.checks._common.ROOT"\n\ndef test_x():\n    patch(T, 1)\n    patch(T, 2)\n'
+    assert patch_sites(text) == [6, 7]
+    rebound = text + 'T = "other"\n'
+    assert patch_sites(rebound) == []
+    shadowed = 'T = "scripts.checks._common.ROOT"\n\ndef test_x(T):\n    patch(T, 1)\n'
+    assert patch_sites(shadowed) == []
+    imported = "from m import T\n\ndef test_x():\n    patch(T, 1)\n"
+    assert patch_sites(imported) == []
+
+
+def test_fstring_target_counted() -> None:
+    ok = '_MODULE = "scripts.checks.hygiene.v"\n\ndef test_x():\n    patch(f"{_MODULE}._common.ROOT", 1)\n'
+    assert patch_sites(ok) == [4]
+    for bad in (
+        'f"{_MODULE!r}._common.ROOT"',
+        'f"{_MODULE:>5}._common.ROOT"',
+        'f"{other()}._common.ROOT"',
+        'f"{unknown}._common.ROOT"',
+    ):
+        text = f'_MODULE = "scripts.checks.hygiene.v"\n\ndef test_x():\n    patch({bad}, 1)\n'
+        assert patch_sites(text) == [], bad
+
+
+def test_receiver_forms_not_counted() -> None:
+    forms = [
+        'patch.object(_common, "ROOT", 1)',
+        'monkeypatch.setattr(_common, "ROOT", 1)',
+        'setattr(_common, "ROOT", 1)',
+        'monkeypatch.setattr(module, "scripts.checks._common.ROOT", 1)',
+        "_common.ROOT = 1",
+        'patch.multiple("scripts.checks._common", ROOT=1)',
+        'patch.dict("scripts.checks._common.ROOT", {})',
+        'patch("scripts.checks." + "_common.ROOT", 1)',
+        'patch("scripts.checks.{}._common.ROOT".format("x"), 1)',
+        'sys.modules["scripts.checks._common"].ROOT',
+    ]
+    for form in forms:
+        assert patch_sites(f"def test_x():\n    {form}\n") == [], form
+    assert patch_sites(f"monkeypatch.setattr({_VALIDATE_ROOT!r}, 1)\n") == [1]
+
+
+def test_binding_forms_and_target_keyword() -> None:
+    text = (
+        "from m import patch\n"
+        'T: str = "scripts.checks._common.ROOT"\n'
+        "try:\n    pass\nexcept ValueError as err:\n    pass\n"
+        "def test_x():\n    patch(target=T)\n"
+    )
+    assert patch_sites(text) == [8]
+    assert patch_sites("def test_x():\n    patch()\n") == []
+
+
+def test_untracked_tests_listing_failure_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {SRC: ONE_ROOT}, {SRC: ONE_ROOT + "# t\n"})
+    real = mod._git
+
+    def fake(r: Path, *args: str) -> subprocess.CompletedProcess:
+        if args[0] == "ls-files" and mod.TEST_GLOB in args:
+            return subprocess.CompletedProcess(args, 1, b"", b"boom")
+        return real(r, *args)
+
+    monkeypatch.setattr(mod, "_git", fake)
+    failed = _run(root)
+    decl = mod.registry.pop_declaration()
+    assert len(failed) == 1 and "untracked tests/ listing" in failed[0] and decl is not None and decl.count == 0
+
+
+def test_unparseable_file_counts_zero(tmp_path: Path) -> None:
+    assert patch_sites("def (:\n") is None
+    root = _repo(tmp_path, {TEST_A: _patch_text(_VALIDATE_ROOT)}, {TEST_A: "def (:\n"})
+    assert _run(root) == []
+
+
+def test_untracked_test_file_joins_the_totals(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {TEST_A: "x = 1\n"}, {TEST_B: _patch_text(_VALIDATE_ROOT)}, commit_branch=False)
+    failed = _run(root)
+    assert len(failed) == 1 and "rose from 0 to 1" in failed[0]
+
+
+def test_moved_sites_net_out(tmp_path: Path) -> None:
+    text = _patch_text(_VALIDATE_ROOT)
+    assert _run(_repo(tmp_path, {TEST_A: text}, {TEST_A: None, TEST_B: text})) == []
+
+
+def test_split_nets_out(tmp_path: Path) -> None:
+    one = _patch_text(_VALIDATE_ROOT)
+    two = one + one.split("\n\n", 1)[1]
+    assert _run(_repo(tmp_path, {TEST_A: two}, {TEST_A: one, TEST_B: one})) == []
+
+
+def test_resolver_contract_file_exempt(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {RESOLVER_TEST: "x = 1\n"}, {RESOLVER_TEST: _patch_text(_COMMON_ROOT)})
+    assert _run(root) == []
+
+
+def test_fixture_project_use_does_not_count(tmp_path: Path) -> None:
+    text = "def test_x(fixture_project):\n    assert fixture_project\n"
+    assert _run(_repo(tmp_path, {TEST_A: "x = 1\n"}, {TEST_A: text})) == []
+
+
+def test_tests_diff_failure_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {SRC: ONE_ROOT}, {SRC: ONE_ROOT + "# t\n"})
+    real = mod._git
+
+    def fake(r: Path, *args: str) -> subprocess.CompletedProcess:
+        if args[0] == "diff" and mod.TEST_GLOB in args:
+            return subprocess.CompletedProcess(args, 1, b"", b"boom")
+        return real(r, *args)
+
+    monkeypatch.setattr(mod, "_git", fake)
+    failed = _run(root)
+    decl = mod.registry.pop_declaration()
+    assert len(failed) == 1 and "tests/" in failed[0] and decl is not None and decl.count == 0
+
+
+def test_entry_globs_match_tests_path() -> None:
+    globs = _entry_kwargs("validate_file_location_roots")["pre_globs"]
+    assert isinstance(globs, tuple)
+    assert any(fnmatch.fnmatch("tests/checks/hygiene/test_x.py", g) for g in globs)

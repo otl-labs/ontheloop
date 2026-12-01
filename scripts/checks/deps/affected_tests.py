@@ -59,6 +59,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -115,7 +116,13 @@ CHANNEL_NAMES = _PROTECTED_CHANNELS + ("import_closure_transitive",)
 # that drives _validate.main() --pre would clobber the tracked logs/debug/selection-manifest.json
 # with fixture data. Production behaviour is unchanged: this resolves to the identical path the
 # inline expression previously computed.
-DEBUG_MANIFEST_PATH: Path = _common.ROOT / "logs" / "debug" / "selection-manifest.json"
+
+
+def __getattr__(name: str) -> Path:
+    if name == "DEBUG_MANIFEST_PATH":
+        return _common.ROOT / "logs" / "debug" / "selection-manifest.json"
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 _ADDED_OR_MODIFIED = ("A", "M", "??")
 
@@ -459,7 +466,11 @@ def write_manifest(manifest: dict[str, Any], *, repo_root: Path | None = None) -
     time and let the test suite write into the repo's tracked logs/debug/. An explicit repo_root
     is honoured verbatim, unaffected by the constant.
     """
-    manifest_path = DEBUG_MANIFEST_PATH if repo_root is None else repo_root / "logs" / "debug" / "selection-manifest.json"
+    manifest_path = (
+        sys.modules[__name__].DEBUG_MANIFEST_PATH
+        if repo_root is None
+        else repo_root / "logs" / "debug" / "selection-manifest.json"
+    )
     try:
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")

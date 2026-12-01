@@ -41,11 +41,12 @@ from scripts.checks import _common, registry, validation_result  # noqa: E402
 # and it stays pyyaml/pydantic-free, so --terraform-only is unaffected.
 from scripts.checks._budget_recs import build_budget_record  # noqa: E402
 
-# Facade re-exports: shared primitives (back-compat for `from scripts.validate import ROOT` etc.
+# Facade re-exports: shared primitives (back-compat for `from scripts.validate import ROOT` etc. -- ROOT is a lazy
+# attribute below)
 # and for `patch("validate.ROOT"/"validate.run"/"validate.PYTHON"/"validate.invoke_step"/
 # "validate.get_changed_files")`). Scaffolding below uses the qualified _common.* form so that
 # scripts.checks._common is the single interception point for every caller, extracted or not.
-from scripts.checks._common import PYTHON, ROOT, get_changed_files, get_status_aware_diff, invoke_step, run  # noqa: F401,E402
+from scripts.checks._common import PYTHON, get_changed_files, get_status_aware_diff, invoke_step, run  # noqa: F401,E402
 from scripts.checks._scaffolding import (  # noqa: F401,E402
     _DQ_FRESHNESS_SECONDS,
     _TERRAFORM_ROOTS,
@@ -80,6 +81,12 @@ from scripts.checks.deps import module_cost_table, selection_budget  # noqa: E40
 # forced-run ceiling. Both names are kept for their existing readers.
 _FAST_TIER_BUDGET_SECONDS = selection_budget.FLOOR_TOTAL_SECONDS
 _FORCED_FULL_SUITE_CEILING_SECONDS = selection_budget.CEILING_SECONDS
+
+
+def __getattr__(name: str) -> _Path:
+    if name == "ROOT":
+        return _common.ROOT
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _dispatch_check(name: str, failed: list[str]) -> None:

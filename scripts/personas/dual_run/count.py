@@ -104,7 +104,16 @@ def _share(num: int, den: int) -> float | None:
     return round(num / den, 4) if den else None
 
 
-NEUTRAL = ("carried", "stale_scout", "multi_plan")
+NEUTRAL = (
+    "carried",
+    "stale_scout",
+    "multi_plan",
+    "update_branch",
+    "post_series",
+    "unstable",
+    "advisory_disabled",
+    "not_routed",
+)
 
 
 def _inputs(prs: list[PrOutcome]) -> list[tuple[PrOutcome, HeadResult]]:
@@ -127,6 +136,17 @@ def _inputs(prs: list[PrOutcome]) -> list[tuple[PrOutcome, HeadResult]]:
         chosen = next((h for h in heads if _paired(h)), heads[0])
         out.append((owners[change_id], chosen))
     return out
+
+
+def _variance_inputs(prs: list[PrOutcome]) -> list[list[HeadResult]]:
+    """One input per lane-present PR and subject key (else head sha), over every head of the group."""
+    groups: dict[tuple[str, str], list[HeadResult]] = {}
+    for p in prs:
+        if p.lane_absent:
+            continue
+        for h in p.heads:
+            groups.setdefault((p.change_id, h.subject_key or h.head_sha), []).append(h)
+    return list(groups.values())
 
 
 def count_window(
@@ -174,9 +194,10 @@ def count_window(
         "in_session_revise_pairs": {"total": revise_n, "seed": seed_n, "non_seed": revise_n - seed_n},
         "min_in_session_revise": row.validity_min_in_session_revise,
     }
-    changed = sum(1 for h in paired if h.detail.get("variance_changed"))
+    var_inputs = _variance_inputs(prs)
+    changed = sum(1 for g in var_inputs if any(h.detail.get("variance_changed") for h in g))
     variance = {
-        "heads_with_repeats": sum(1 for h in in_window if h.detail.get("repeats")),
+        "heads_with_repeats": sum(1 for g in var_inputs if any(h.detail.get("repeats") for h in g)),
         "heads_changed": changed,
         "max_changed_heads": row.variance.get("max_changed_heads", 1),
         "untrusted": changed > row.variance.get("max_changed_heads", 1),

@@ -34,6 +34,7 @@ RESULT_CAP = 1000
 MAX_FETCH = 4
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 CHECK_PREFIX = "persona-verdict/"
+RESCOUT_TITLE = "re-scout required"
 Named = Callable[..., list[dict[str, Any]]]
 Get = Callable[[str], tuple[int, bytes]]
 
@@ -222,8 +223,10 @@ def _best_records(checks: list[dict[str, Any]], head: str) -> dict[str, tuple[in
         if record is not None and (record.get("route") != route or record.get("head_sha") != head):
             record = None
         if record is None or not isinstance(record.get("run_ref"), str):
-            reason = "carried" if "carried from" in str(output.get("title") or "") else "no_record"
-            best.setdefault(f"gap:{route}", (check["id"], None, reason))
+            title = str(output.get("title") or "")
+            reason = "carried" if "carried from" in title else "rescout_required" if title == RESCOUT_TITLE else "no_record"
+            if f"gap:{route}" not in best or check["id"] > best[f"gap:{route}"][0]:
+                best[f"gap:{route}"] = (check["id"], None, reason)
             continue
         ref = str(record["run_ref"])
         if ref not in best or check["id"] > best[ref][0]:
@@ -291,7 +294,7 @@ def read_actions(
     for head, conclusion in sorted(heads.items()):
         checks = [
             c
-            for c in _paged(get, f"/repos/{repo}/commits/{head}/check-runs", "check_runs")
+            for c in _paged(get, f"/repos/{repo}/commits/{head}/check-runs?filter=all", "check_runs")
             if (c.get("app") or {}).get("id") == app_id
             and str(c.get("name")).startswith(CHECK_PREFIX)
             and type(c.get("id")) is int

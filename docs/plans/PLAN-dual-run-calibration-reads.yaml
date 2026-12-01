@@ -1,0 +1,278 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dual-run-calibration-reads
+implementation_declared: true
+intent: >-
+  Make the dual-run read tool count calibration inputs as docs/contracts/persona-dual-run.yaml already registers them
+  (rec-5858): it lists every attempt of a head's verdict checks, reads a plan_critic "re-scout required" check as
+  not_routed, keeps the five neutral skip reasons out of both share denominators, and counts in-session verdict flips as
+  run-to-run variance, so the plan_critic calibration (rec-5805) reads valid numbers before N is locked (NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-dual-run-calibration-reads.yaml
+phase: >-
+  T4.29 c4 (DUAL-RUN) prerequisite: rec-5858 lands before rec-5805 runs the uncounted plan_critic calibration and sets n
+  with status counting. The same tool reads the code_reviewer (rec-5753) and decision_scout (rec-5809) rows, both
+  calibrating, so their calibrations read the fixed tool too. c4 stays open.
+closes_criteria: []
+cites: [dec:221, dec:229]
+amends: []
+introduces: []
+scope:
+  - file: scripts/persona_contracts/findings_read.py
+    action: Modify
+    purpose: >-
+      read_actions lists each head's check runs with filter=all (path /repos/{repo}/commits/{head}/check-runs?filter=all,
+      paged as now), so every attempt of a verdict check is read, not only GitHub's latest per check name; _best_records
+      still keeps one record per run_ref. A record-less verdict-App check whose output title equals the new module
+      constant RESCOUT_TITLE ("re-scout required", the title scripts/personas/post_verdict.py posts) yields gap reason
+      rescout_required beside the existing carried and no_record; as today a gap is dropped when another check of the
+      same route on the head carries a record (covered). Among a route's record-less checks on one head the highest
+      check id now sets the gap reason (it replaces the first-listed setdefault, mirroring the run_ref rule), so the
+      reason never depends on the listing order filter=all returns (DCR1-02). No other read changes.
+  - file: docs/contracts/persona-dual-run.yaml
+    action: Modify
+    purpose: >-
+      Three row edits so each row registers what count.py applies to every row (scout r1 SPIRIT 221; critique DCR1-05,
+      DCR1-06). (1) personas.decision_scout.ceilings_rule's second clause becomes "carried, stale_scout and multi_plan
+      heads sit in none, and update_branch, unstable, advisory_disabled and not_routed heads count toward neither",
+      matching that row's own skip_reason_meaning and the code_reviewer and plan_critic rows. (2) personas.plan_critic
+      gains skip_reasons carried and multi_plan, with skip_reason_meaning entries copied from the decision_scout row's
+      (carried: judged once at its origin, counts toward neither share; multi_plan: the PR changes more than one plan,
+      counts toward neither share), and its ceilings_rule names carried and multi_plan among the heads that count toward
+      neither (enrich already emits both for plan_critic heads, plan_pairing.py enrich). (3) Each of the three rows'
+      variance_note gains one closing sentence: "heads_with_repeats and heads_changed count judged inputs (a PR and a
+      subject key), paired or not, on either lane; an input is changed when any of its heads' repeats disagree on the
+      verdict." One terse amendment_log row (Decision 282: the base log holds 4 full rows and 1 terse row against keep_full 5; the new row carries only the
+      terse keys and a summary of at most 160 characters, and no old row is compacted): date 2026-12-01, semantic_break
+      false, change_class correction, summary "PLAN-dual-run-calibration-reads (rec-5858): rows state the neutral reasons and variance grain count.py applies; plan_critic lists carried, multi_plan.". Every row is calibrating with n unset, so no edit is a reset. No
+      other row text changes.
+  - file: scripts/personas/dual_run/plan_pairing.py
+    action: Modify
+    purpose: >-
+      New rescout_heads(gaps, persona) -> frozenset[str]: the head shas of gaps with reason rescout_required and route
+      equal to persona. enrich gains a rescout argument (default empty): a plan PR head with no Actions review that is in
+      rescout reads skip_reason not_routed, checked where the carried skip is (after multi_plan), so a later attempt's
+      real verdict on the same head still pairs.
+  - file: scripts/personas/dual_run/__main__.py
+    action: Modify
+    purpose: >-
+      run() passes plan_pairing.rescout_heads(gaps, persona) to enrich for unit plan_pr rows. No other change.
+  - file: scripts/personas/dual_run/count.py
+    action: Modify
+    purpose: >-
+      NEUTRAL gains update_branch, post_series, unstable, advisory_disabled and not_routed (the code_reviewer and
+      plan_critic ceilings_rule, and decision_scout's as amended above: they count toward neither share), so _inputs leaves them out of both share denominators. Variance is read over
+      variance inputs: one per lane-present PR and subject key (subject_key, else head sha), over every head of the
+      group whatever its skip reason; an input has repeats when any of its heads reads repeats and is changed when any
+      reads variance_changed. heads_with_repeats and heads_changed count those inputs, so an unstable head (in-session
+      reviews that disagree, never paired) reaches heads_changed and untrusted, and a head that shares a plan blob with
+      another counts once. Validity, ceilings numerators, marks and streak are unchanged.
+  - file: tests/persona_contracts/test_findings_read.py
+    action: Modify
+    purpose: >-
+      New node test_head_check_listing_reads_every_attempt: a fake GitHub that, like the API, serves only the highest-id
+      check per name unless the path carries filter=all, holding two plan_critic verdict checks on one head with run_refs
+      of attempt 1 and attempt 2 of one run; read_actions returns rows for both run_refs and every check-runs path it
+      requests carries filter=all; a head whose plan_critic checks are a no_record check (lower id) and a re-scout
+      check (higher id), served in either order, reads gap reason rescout_required. Red before: one run_ref only.
+  - file: tests/personas/test_dual_run_count.py
+    action: Modify
+    purpose: >-
+      New node test_neutral_heads_sit_in_no_share_denominator: count_window over PrOutcome rows whose heads read agree,
+      cancelled_by_push and one head each of update_branch, post_series, unstable, advisory_disabled and not_routed (each
+      on its own subject key) reads no_verdict_share 0.5 and unpaired_share 0.0. Red before: the five neutral inputs
+      dilute both (no_verdict_share 1/7). New node test_an_unstable_in_session_head_counts_as_a_changed_variance_head:
+      pair_window then count_window over a head with two clean usable in-session reviews of different verdicts and one
+      Actions review reads skip unstable, heads_with_repeats 1 and heads_changed 1; two such heads read untrusted true
+      with max_changed_heads 1; two heads of one PR sharing a subject key count once. Red before: heads_changed 0.
+  - file: tests/personas/test_dual_run_plan_critic.py
+    action: Modify
+    purpose: >-
+      New node test_a_rescout_required_check_reads_not_routed: findings_read.RESCOUT_TITLE equals
+      post_verdict.RESCOUT_TITLE; read_actions over a head whose only plan_critic check is a verdict-App failure titled
+      re-scout required returns gap reason rescout_required; plan_pairing.rescout_heads picks that head for plan_critic
+      and not for decision_scout; enrich with it, pair_window and count_window read the head not_routed with its PR's CI
+      run concluded failure (which read actions_failure before), in no share denominator; a head that also carries a
+      later attempt's verdict check pairs normally. Red before: actions_failure. New node
+      test_run_passes_rescout_heads_to_enrich: on the hermetic tool.run stub of
+      test_plan_blob_heads_read_their_in_session_rows_by_head, findings_read.read_actions returns one gap
+      {head_sha h1, route plan_critic, reason rescout_required}, and a spy on plan_pairing.enrich records the rescout set
+      it receives, which is {h1} (DCR1-01). Red before: enrich receives no rescout argument. The sibling rec-5859 plan adds a node to
+      this file too; the second build to land merges it (append only).
+bundled_recommendations: [rec-5858]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The four rec-5858 acceptance nodes and test_run_passes_rescout_heads_to_enrich pass, each red without its fix.
+  - read_actions lists check runs with filter=all and reads every attempt's run_ref.
+  - A plan_critic re-scout-required head reads not_routed; a later real verdict on it still pairs.
+  - update_branch, post_series, unstable, advisory_disabled and not_routed heads sit in no share denominator.
+  - The decision_scout and plan_critic rows name the neutral reasons count.py applies, every row states the variance grain, and a terse 2026-12-01 amendment_log row records it.
+  - An in-session flip on a head counts toward heads_changed and can make variance untrusted.
+  - A live read over 2026-12-01 from the branch lists two plan-critique run_refs on head 957bca74aa and reads PR 2635 head 306e9741c9 not_routed.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec-5858 acceptance nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/persona_contracts/test_findings_read.py::test_head_check_listing_reads_every_attempt
+      tests/personas/test_dual_run_count.py::test_neutral_heads_sit_in_no_share_denominator
+      tests/personas/test_dual_run_count.py::test_an_unstable_in_session_head_counts_as_a_changed_variance_head
+      tests/personas/test_dual_run_plan_critic.py::test_a_rescout_required_check_reads_not_routed
+      tests/personas/test_dual_run_plan_critic.py::test_run_passes_rescout_heads_to_enrich -q
+    expected: exit 0, five nodes pass
+    fix_if: a node fails or is missing; fix the module or create the node, never the assertion
+    hermetic: true
+    expected_literals: ["5 passed"]
+    graduation: graduate
+    graduation_check_id: dual-run-calibration-reads-units
+  - step: 2
+    phase: pre-deploy
+    action: The dual-run, findings_read and plan_critic suites pass unchanged.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_dual_run.py tests/personas/test_dual_run_live_keys.py
+      tests/personas/test_dual_run_plan.py tests/personas/test_dual_run_count.py tests/personas/test_dual_run_plan_critic.py
+      tests/persona_contracts/test_findings_read.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Live reads from the branch over 2026-12-01 (Bash run_in_background, timeout 7200000; the REST fan-out is slow).
+      (a) The actions lane lists two plan-critique run_refs on head 957bca74aa (PR 2634: run 46628165887 attempts 1
+      and 2, both verdicts per the rec-5805 probe, 2026-12-01); (b) the dual-run read reads PR 2635 head 306e9741c9
+      not_routed and prints variance and ceilings.
+    command: >-
+      bin/venv-python -m scripts.persona_contracts.findings_read --day-from 2026-12-01 --day-to 2026-12-01 --lane actions
+      > /tmp/fr-actions.jsonl && bin/venv-python -m scripts.personas.dual_run --persona plan_critic --day-from 2026-12-01
+      --day-to 2026-12-01 --profile agent_platform > /tmp/dual-run-pc.json && bin/venv-python -c "import json;
+      rows=[json.loads(l) for l in open('/tmp/fr-actions.jsonl') if l.strip()];
+      refs={r['run_ref'] for r in rows if (r.get('subject_sha') or '').startswith('957bca74aa') and r.get('agent_type') == 'plan-critique'};
+      d=json.load(open('/tmp/dual-run-pc.json')); hs={h['head_sha'][:10]: h['outcome'] for p in d['prs'] for h in p['heads']};
+      print(sorted(refs), hs.get('306e9741c9'), d['variance'], d['ceilings']);
+      raise SystemExit(0 if len(refs) >= 2 and hs.get('306e9741c9') == 'not_routed' else 1)"
+    expected: exit 0; at least two plan-critique run_refs on head 957bca74aa and head 306e9741c9 reads not_routed
+    fix_if: >-
+      exit 1; fewer than two run_refs is a reader defect (filter=all or _best_records) unless the printed refs show an
+      attempt that is not a verdict, which is recorded in the PR body; a head 306e9741c9 outcome other than not_routed
+      is a tag or pairing defect; fix forward on the branch
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live read of GitHub check runs and production telemetry
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: rec-5858 reads back closed after the squash merge's Resolves trailer.
+    command: >-
+      bin/venv-python -c "from src.common import ducklake_reader_client as c; rows = list(c.make_reader(profile='agent_platform').named('recs_by_ids', ids='rec-5858'));
+      raise SystemExit(0 if len(rows) == 1 and rows[0]['status'] == 'closed' else 1)"
+    expected: exit 0
+    fix_if: the rec stays open; read the trailer-closure job and close it through ops_data_portal once its acceptance passes on main
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live warehouse read-back
+test_obligations:
+  - source: scripts/persona_contracts/findings_read.py
+    behavior: every attempt of a head's verdict check is read (filter=all)
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_findings_read.py::test_head_check_listing_reads_every_attempt
+    red_green_expectation: red before (only the latest check per name), green after
+  - source: docs/contracts/persona-dual-run.yaml
+    behavior: the registration still parses with the decision_scout ceilings_rule amended
+    verification_step: 2
+    test_selector: tests/personas/test_dual_run.py::test_committed_registration_and_records_parse
+    waiver_reason: prose rule in a parsed contract; the parse node guards its shape and the count node guards the rule
+  - source: scripts/personas/dual_run/plan_pairing.py
+    behavior: a re-scout-required plan_critic head reads not_routed unless a real verdict exists
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_plan_critic.py::test_a_rescout_required_check_reads_not_routed
+    red_green_expectation: red before (actions_failure), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: run() passes the re-scout heads to enrich
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_plan_critic.py::test_run_passes_rescout_heads_to_enrich
+    red_green_expectation: red before (enrich gets no rescout argument), green after
+  - source: scripts/personas/dual_run/count.py
+    behavior: neutral heads sit in no share denominator
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_count.py::test_neutral_heads_sit_in_no_share_denominator
+    red_green_expectation: red before (no_verdict_share diluted by neutral inputs), green after
+  - source: scripts/personas/dual_run/count.py
+    behavior: an in-session flip counts toward heads_changed
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_count.py::test_an_unstable_in_session_head_counts_as_a_changed_variance_head
+    red_green_expectation: red before (heads_changed 0), green after
+constraints:
+  - Read-only, as the tool already is; GitHub REST GET only; no new reader verb.
+  - The Actions lane still counts only verdict-App check runs (Decision 271); read_actions keeps its filters.
+  - No workflow, persona or plan.md change; the only contract edits are the three row edits and the terse amendment_log row named in scope.
+  - Existing test assertions are kept (Decision 235, nothing loosened).
+  - The merge changes findings_read.py's blob, the scripts/personas/dual_run tree and the registration (reset sources), harmless while every row is calibrating with n unset; it must merge before rec-5805, rec-5753 or rec-5809 sets status counting.
+  - Every touched file stays under 500 SLOC; no budget is raised.
+context:
+  - "Decision-scout r2 FLAGS_FOUND fp v1:9b39d170... CONTRADICT 282 WARN (a sixth full amendment_log row): resolved by a terse row (scope). r1 FLAGS_FOUND fp v1:e0157edd... SPIRIT 221 WARN (count.NEUTRAL is shared but the decision_scout ceilings_rule names only carried, stale_scout, multi_plan): resolved by option (b), amending that row's ceilings_rule in this plan; dec:247 dropped (RELATED, not CITE). CITE dec:221,229. Decisions triaged: 243 of 243. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3 (r2). Serves: NS.6 4/5."
+  - "red_overlap 2026-12-01: verdict clear, no reds."
+  - "Evidence: rec-5858 context (live read 2026-12-01 by the rec-5805 planner: 957bca74 lists 1 plan_critic check without filter=all, 2 with; PR 2635 head 306e9741 re-scout check read actions_failure)."
+  - "Design: blind Fable consult for rec-5805, /mnt/project-files/plan-critic-calibration/advisor-brief/ADVICE.md point 5 and 'Findings the brief did not have' (in-session flips never reach variance)."
+  - "Settled with notice: variance counts over every lane-present input (one per PR and subject key), paired or not, on either lane; the re-scout tag lives in findings_read beside carried, the not_routed mapping in plan_pairing (plan_critic only)."
+  - "Out of scope, filed: rec-5861 (a re-run replaces a counted head's verdict), rec-5860 (force-push uncount), rec-5747 (per-head degrade), rec-5752 (NULL ids on Actions rows)."
+  - "Overlap: rec-5859 (/plan wait, planned in parallel) adds a node to tests/personas/test_dual_run_plan_critic.py; second build merges (append only)."
+  - "Graduated shards kept: code-reviewer-dual-run-units, decision-scout-dual-run-units, dual-run-count-fixes-units, dual-run-read-bounds-units, persona-findings-actions-lane-units and plan-critic-dual-run-units name test files this plan edits; their listed nodes keep their names and assertions; the existing share assertions (test_dual_run.py:181, 218; test_dual_run_plan.py:122, 137, 237, 265; test_dual_run_plan_critic.py:129) mix no newly neutral reason with counted inputs, so each keeps its value (critique r1 trace, DCR1-04), so their registry entries are not touched."
+  - "Overlap: docs/plans/PLAN-persona-telemetry-send.yaml (unbuilt) also scopes tests/persona_contracts/test_findings_read.py; whichever builds second rebases (here one new node)."
+  - "Build notes from critique r2 (PROCEED): DCR2-01 a rescout head takes enrich's early skip like carried and stale_scout, so pair_head never sets in_session_revise on it and it sits outside unjudged_revise_heads and unjudged_revise_share; test_a_rescout_required_check_reads_not_routed asserts it is absent from unjudged_revise_heads, and the build PR body names this for rec-5805 (a choice beside mark_precedence's unjudged_revise line, not a change to pairing.py)."
+  - "RESCOUT_TITLE is duplicated, not imported: findings_read importing post_verdict would pull app_token and execute into the reader; the test pins equality."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e0157eddbe2ea8d13ac9baf147934f26382750e0a39cef80b65928e8c79cdc72"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9b39d170cce6eeb0bbe4d4a8779b6098a5c7c1d33bbc213b36e5edf620c5560b"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: DCR1-01, severity: blocking, origin: judgement, anchor: "test_obligations[source=scripts/personas/dual_run/__main__.py]", subject: "the __main__ waiver's premise was false: the hermetic tool.run stub exists, so the call site gets a red-before node", disposition: fixed}
+      - {id: DCR1-02, severity: nit, origin: judgement, anchor: "scope[file=scripts/persona_contracts/findings_read.py].purpose", subject: "with filter=all a route's gap reason depended on listing order; highest check id now wins, asserted", disposition: fixed}
+      - {id: DCR1-03, severity: nit, origin: judgement, anchor: "verification_plan[step=3].command", subject: "the live step asserted a window-wide count, not head 957bca74aa; now asserts its two run_refs", disposition: fixed}
+      - {id: DCR1-04, severity: nit, origin: judgement, anchor: "verification_plan[step=2].command", subject: "context grep claim corrected and test_dual_run_plan.py added to the sweep", disposition: fixed}
+      - {id: DCR1-05, severity: nit, origin: judgement, anchor: "scope[file=scripts/personas/dual_run/count.py].purpose", subject: "the variance grain is stated in each row's variance_note", disposition: fixed}
+      - {id: DCR1-06, severity: nit, origin: judgement, anchor: "scope[file=docs/contracts/persona-dual-run.yaml].purpose", subject: "the plan_critic row lists carried and multi_plan and names them neutral", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 2
+    category_consistency: []
+    findings:
+      - {id: DCR2-01, severity: nit, origin: judgement, anchor: "scope[file=scripts/personas/dual_run/plan_pairing.py].purpose", subject: "a rescout head's early skip drops it from unjudged_revise; state the choice and pin it", disposition: build-note}
+      - {id: DCR2-02, severity: nit, origin: mechanical, anchor: "scope[file=docs/contracts/persona-dual-run.yaml].purpose", subject: "the base log holds 4 full rows and 1 terse row, not keep_full 5 full rows", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - findings_read.py -- filter=all on the head check-run listing; RESCOUT_TITLE constant and gap reason rescout_required.
+  - findings_read.py gap precedence -- the highest check id sets a route's gap reason.
+  - plan_pairing.py -- rescout_heads(); enrich rescout argument reading not_routed on heads with no Actions review.
+  - __main__.py -- pass rescout_heads(gaps, persona) to enrich.
+  - count.py -- NEUTRAL gains the five reasons; variance over variance inputs.
+  - Tests -- the four acceptance nodes and test_run_passes_rescout_heads_to_enrich, each run red on main first, then green.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results, the step 3 read-back (variance and ceilings) in the PR body'
+rollback: Revert the squash commit; no state is written.
