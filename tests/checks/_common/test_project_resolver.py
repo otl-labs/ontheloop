@@ -1,0 +1,203 @@
+"""scripts.checks._common.ROOT rides the scripts.paths resolver (rec-5564): switch, lazy reads, precedence, import safety."""
+
+from __future__ import annotations
+
+import ast
+import os
+import subprocess
+import sys
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from scripts.checks import _common
+from scripts.paths import ENV_VAR, use_project
+from tests.fixtures.project_root import make_fixture_project
+
+_COMMON_NAME = "scripts.checks._common"
+_PKG = "scripts.checks"
+
+REPO = Path(__file__).resolve().parents[3]
+TREES = ("scripts", "src", ".claude/hooks", "packages/ontheloop-py/src")
+
+
+def _env(**extra: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k != ENV_VAR}
+    env["PYTHONPATH"] = str(REPO)
+    env.update(extra)
+    return env
+
+
+def _python(code: str, cwd: Path, **extra: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=cwd,
+        env=_env(**extra),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
+def _importers() -> list[str]:
+    found: list[str] = []
+    for tree in ("scripts", "src"):
+        for path in (REPO / tree).rglob("*.py"):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if _COMMON_NAME not in text and f"from {_PKG} import" not in text:
+                continue
+            try:
+                module = ast.parse(text)
+            except SyntaxError:
+                continue
+            if any(_imports_common(node) for node in ast.walk(module)):
+                parts = list(path.relative_to(REPO).with_suffix("").parts)
+                if parts[-1] == "__init__":
+                    parts.pop()
+                found.append(".".join(parts))
+    return sorted(found)
+
+
+def _imports_common(node: ast.AST) -> bool:
+    if isinstance(node, ast.ImportFrom):
+        if node.module == _PKG:
+            return any(alias.name == "_common" for alias in node.names)
+        return node.module == _COMMON_NAME
+    if isinstance(node, ast.Import):
+        return any(alias.name == _COMMON_NAME for alias in node.names)
+    return False
+
+
+def test_migrated_check_runs_against_fixture_project_from_other_cwd(tmp_path: Path) -> None:
+    project = make_fixture_project(tmp_path)
+    sub = project / "deep" / "er"
+    sub.mkdir(parents=True)
+    done = _python(
+        "import scripts.checks.hygiene.validate_placement; from scripts.checks import _common; print(_common.ROOT)", sub
+    )
+    assert done.returncode == 0, done.stderr
+    assert Path(done.stdout.strip()).resolve() == project.resolve()
+
+
+def test_root_follows_use_project(tmp_path: Path) -> None:
+    project = make_fixture_project(tmp_path)
+    before = _common.ROOT
+    with use_project(project):
+        assert _common.ROOT == project
+    assert _common.ROOT == before
+
+
+def test_root_patch_still_steers_internal_reads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with mock.patch(f"{_COMMON_NAME}.ROOT", tmp_path):
+        assert _common._root() == tmp_path
+    with mock.patch.object(_common, "ROOT", tmp_path):
+        assert _common._root() == tmp_path
+    monkeypatch.setattr(_common, "ROOT", tmp_path)
+    assert _common._root() == tmp_path
+    monkeypatch.undo()
+    assert _common._root() != tmp_path
+
+
+def test_root_patch_wins_over_use_project(tmp_path: Path) -> None:
+    project = make_fixture_project(tmp_path / "p")
+    patched = tmp_path / "patched"
+    with use_project(project), mock.patch(f"{_COMMON_NAME}.ROOT", patched):
+        assert _common.ROOT == patched
+        assert _common._root() == patched
+
+
+def test_import_outside_project_does_not_raise(tmp_path: Path) -> None:
+    modules = _importers()
+    assert any(m.endswith("plan_obligations") for m in modules) and any(m.endswith(".validate") for m in modules)
+    code = (
+        "import importlib\nbad = []\nfor name in %r:\n    try:\n        importlib.import_module(name)\n"
+        "    except BaseException as exc:\n        bad.append((name, type(exc).__name__, str(exc)[:120]))\n"
+        "print(bad)\nraise SystemExit(1 if any(b[1] == 'ProjectRootNotFound' for b in bad) else 0)\n" % (modules,)
+    )
+    done = _python(code, tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_plan_obligations_report_from_outside_project(tmp_path: Path) -> None:
+    plan = REPO / "docs" / "plans" / "PLAN-common-root-onto-resolver.yaml"
+    code = (
+        "from pathlib import Path\nfrom scripts.roadmap import plan_obligations as p\n"
+        f"print(p.build_report(Path({str(plan)!r})))\n"
+    )
+    done = _python(code, tmp_path, **{ENV_VAR: str(REPO)})
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip()
+
+
+class _ReadFinder(ast.NodeVisitor):
+    """Collects import-time reads of ROOT through a receiver bound to scripts.checks._common."""
+
+    def __init__(self, receivers: set[str]) -> None:
+        self.receivers = receivers
+        self.hits: list[int] = []
+
+    def _is_read(self, node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Attribute)
+            and node.attr == "ROOT"
+            and isinstance(node.value, ast.Name)
+            and node.value.id in self.receivers
+        )
+
+    def generic_visit(self, node: ast.AST) -> None:
+        if self._is_read(node):
+            self.hits.append(getattr(node, "lineno", 0))
+        super().generic_visit(node)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        for expr in (*node.decorator_list, *node.args.defaults, *(d for d in node.args.kw_defaults if d)):
+            self.visit(expr)
+
+    visit_AsyncFunctionDef = visit_FunctionDef  # type: ignore[assignment]
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        return None
+
+
+def _import_time_reads(text: str) -> list[int]:
+    tree = ast.parse(text)
+    receivers: set[str] = set()
+    hits: list[int] = []
+    for node in tree.body:
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.ImportFrom) and sub.module == _PKG:
+                receivers.update(a.asname or a.name for a in sub.names if a.name == "_common")
+            elif isinstance(sub, ast.Import):
+                receivers.update(a.asname for a in sub.names if a.name == _COMMON_NAME and a.asname)
+            elif isinstance(sub, ast.ImportFrom) and sub.module == _COMMON_NAME:
+                if any(a.name == "ROOT" for a in sub.names) and node in tree.body:
+                    hits.append(sub.lineno)
+    finder = _ReadFinder(receivers)
+    for node in tree.body:
+        finder.visit(node)
+    return sorted(hits + finder.hits)
+
+
+def test_no_import_time_root_reads() -> None:
+    offenders: dict[str, list[int]] = {}
+    for tree in TREES:
+        for path in (REPO / tree).rglob("*.py"):
+            try:
+                lines = _import_time_reads(path.read_text(encoding="utf-8"))
+            except (SyntaxError, ValueError):
+                continue
+            if lines:
+                offenders[path.relative_to(REPO).as_posix()] = lines
+    assert offenders == {}
+
+
+def test_import_time_read_finder_flags_each_form() -> None:
+    head = "from scripts.checks import _common\n"
+    assert _import_time_reads(head + "X = _common.ROOT / 'a'\n") == [2]
+    assert _import_time_reads(head + "def f(a=_common.ROOT):\n    pass\n") == [2]
+    assert _import_time_reads(head + "class C:\n    r = _common.ROOT\n") == [3]
+    assert _import_time_reads("from scripts.checks._common import ROOT\n") == [1]
+    assert _import_time_reads(head + "def f():\n    return _common.ROOT\n") == []
+    assert _import_time_reads("from scripts.preflight import _common\nX = _common.ROOT\n") == []

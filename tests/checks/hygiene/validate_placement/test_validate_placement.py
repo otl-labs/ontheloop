@@ -261,3 +261,30 @@ class TestValidatePlacement:
             failed: list[str] = []
             self.validate_placement(failed, router_path=router)
         assert failed == []
+
+
+def test_declares_examined_routes(tmp_path: Path) -> None:
+    from scripts.checks import registry
+
+    router = tmp_path / "file-router.yaml"
+    router.write_text(
+        "schema_version: 1\nroutes:\n  - topic: a\n    targets: [docs/ARCHITECTURE.md]\n"
+        "  - topic: b\n    targets: [src/lambdas/]\n",
+        encoding="utf-8",
+    )
+    registry.pop_declaration()
+    with patch(
+        "scripts.checks._common.run",
+        side_effect=TestValidatePlacement._mock_ls_files(["docs/ARCHITECTURE.md", "src/lambdas/handler.py"]),
+    ):
+        validate_placement([], router_path=router)
+    declaration = registry.pop_declaration()
+    assert declaration is not None
+    assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 2, "routes")
+
+
+def test_unreadable_scripts_root_allowlist_is_reported(tmp_path: Path) -> None:
+    from scripts.checks.hygiene.validate_placement import _load_scripts_root_allowlist
+
+    allowed, globs, error = _load_scripts_root_allowlist(tmp_path / "missing.yaml")
+    assert allowed is None and globs == [] and error is not None and "could not read/parse" in error

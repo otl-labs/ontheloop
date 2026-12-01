@@ -17,6 +17,7 @@ exists to close.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,11 @@ from scripts.checks import _common, registry
 from src.common.ducklake_maintenance_scope import VERB_UNIVERSE
 from src.common.ducklake_maintenance_scope import class_universe as _scope_class_universe
 
-_SIDECAR_PATH = _common.ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
+
+def __getattr__(name: str) -> Path:
+    if name == "_SIDECAR_PATH":
+        return _common.ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _declared_class_universe() -> set[str]:
@@ -56,7 +61,7 @@ def validate_maintenance_policy_matrix(
     """Fail unless the sidecar's maintenance_policy matrix is exhaustive over the DECLARED class x
     verb universe, with a reason on every apply=false cell, and no cell for an undeclared class."""
     print("\n=== Maintenance policy matrix exhaustiveness (compaction-scope-policy-matrix) ===")
-    path = sidecar_path if sidecar_path is not None else _SIDECAR_PATH
+    path = sidecar_path if sidecar_path is not None else sys.modules[__name__]._SIDECAR_PATH
     classes = class_universe if class_universe is not None else _declared_class_universe()
     verbs = verb_universe if verb_universe is not None else VERB_UNIVERSE
 

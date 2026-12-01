@@ -19,7 +19,7 @@ consulted.
 
 from __future__ import annotations
 
-from scripts.checks._schema import Entry
+from scripts.checks._schema import COMMON_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -36,7 +36,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/executor/**",
             "scripts/s3_log_store.py",
             "scripts/checks/ops_governance/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
             "scripts/decisions_md.py",
             "scripts/aws_profile.py",
@@ -101,7 +101,7 @@ ENTRIES: tuple[Entry, ...] = (
             "config/agent/data_quality/ops.yaml",
             "src/schemas/**",
             "scripts/checks/ops_governance/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -114,7 +114,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "config/agent/data_quality/**",
             "scripts/checks/ops_governance/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -128,7 +128,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/contracts/recommendation-relevance.yaml",
             "scripts/rec_relevance.py",
             "scripts/checks/ops_governance/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -159,7 +159,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/contracts_schema.py",
             "src/common/ducklake_partition_spec.py",
             "scripts/checks/ops_governance/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",

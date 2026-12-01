@@ -43,3 +43,8 @@ class Entry:
     pre: bool = False
     pre_globs: tuple[str, ...] | None = None
     full_segment: str | None = None
+
+
+COMMON_GLOBS: tuple[str, ...] = ("scripts/checks/_common.py", "scripts/paths/**")
+CHECKS_TOP_GLOBS: tuple[str, ...] = ("scripts/checks/*.py", "scripts/paths/**")
+CHECKS_TREE_GLOBS: tuple[str, ...] = ("scripts/checks/**", "scripts/paths/**")

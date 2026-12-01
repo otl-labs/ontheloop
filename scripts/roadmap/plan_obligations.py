@@ -41,8 +41,24 @@ import yaml
 from scripts.checks import _common
 from scripts.roadmap import plan_decision_drafts, plan_lint
 
-ROOT = _common.ROOT
-_CONTRACT_PATH = ROOT / "docs" / "contracts" / "plan-obligations.yaml"
+
+def __getattr__(name: str) -> Path:
+    if name == "ROOT":
+        return _common.ROOT
+    if name == "_CONTRACT_PATH":
+        from scripts.paths import current  # noqa: PLC0415
+
+        return current().project_root / "docs" / "contracts" / "plan-obligations.yaml"
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _root() -> Path:
+    return sys.modules[__name__].ROOT
+
+
+def _contract_path() -> Path:
+    return sys.modules[__name__]._CONTRACT_PATH
+
 
 # The schema_version floor a plan must meet before this check evaluates it at all -- mirrors
 # validate_plan_documents' own _MIN_NEW_PLAN_SCHEMA_VERSION grandfathering precedent. 65 of 329
@@ -56,7 +72,7 @@ _KIND_TEST_KEYS = ("test", "direction_when", "mechanism_when", "tie_break")
 def load_obligation_map(contract_path: Path | None = None) -> tuple[list[dict[str, Any]], str | None]:
     """Read the contract's `registration_surfaces` mapping. Returns (rules, error) -- never
     raises; a missing file, unparseable YAML, or malformed shape yields ([], "<reason>")."""
-    path = contract_path if contract_path is not None else _CONTRACT_PATH
+    path = contract_path if contract_path is not None else _contract_path()
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -282,7 +298,7 @@ def validate_obligation_grammar(contract_path: Path | None = None) -> list[str]:
     """
     from scripts.checks import registry  # noqa: PLC0415
 
-    path = contract_path if contract_path is not None else _CONTRACT_PATH
+    path = contract_path if contract_path is not None else _contract_path()
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -356,9 +372,9 @@ def _derive_enforced_elsewhere_pointers(scope: list[dict[str, str]], rules: dict
 
 def _derive_lint(data: dict[str, Any], data_root: Path | None, *, report: bool) -> plan_lint.LintResult:
     data_only: dict[str, Any] = (
-        {} if data_root is None else {"contract_path": ROOT / "docs/contracts/plan-obligations.yaml", "data_only": True}
+        {} if data_root is None else {"contract_path": _root() / "docs/contracts/plan-obligations.yaml", "data_only": True}
     )
-    return plan_lint.derive(data, data_root or ROOT, report=report, **data_only)
+    return plan_lint.derive(data, data_root or _root(), report=report, **data_only)
 
 
 def evaluate_plan(path: Path, rules: list[dict[str, Any]] | None = None, *, data_root: Path | None = None) -> list[str]:
@@ -391,7 +407,7 @@ def net_new_v4_implementation_plan_paths() -> list[Path]:
     for status, rel_path in _common.get_status_aware_diff():
         if status != "A" or not _common.PLAN_PATH_RE.match(rel_path):
             continue
-        candidate = ROOT / rel_path
+        candidate = _root() / rel_path
         data, error = _read_plan_dict(candidate)
         if error or data is None or _is_grandfathered(data):
             continue
@@ -422,7 +438,7 @@ def build_report(path: Path, *, data_root: Path | None = None) -> str:
 
     data, error = _read_plan_dict(path)
     if not error and data is not None and not _is_grandfathered(data):
-        rules_path = _CONTRACT_PATH
+        rules_path = _contract_path()
         try:
             contract_text = rules_path.read_text(encoding="utf-8")
             contract_data = yaml.safe_load(contract_text)
@@ -448,11 +464,11 @@ def build_report(path: Path, *, data_root: Path | None = None) -> str:
 def _blind_drafts(plan: str) -> str:
     """The kind test, then each drafted Decision without its kind mapping, separated by '---' (nothing else)."""
     try:
-        contract = yaml.safe_load((ROOT / "docs/contracts/decision-kind.yaml").read_text(encoding="utf-8")) or {}
+        contract = yaml.safe_load((_root() / "docs/contracts/decision-kind.yaml").read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
         contract = {}
     head = [f"{key}: {' '.join(str(contract.get(key, '')).split())}" for key in _KIND_TEST_KEYS]
-    drafts = [plan_decision_drafts.blind_text(e["block"]).strip() for e in plan_decision_drafts.drafted_entries(plan, ROOT)]
+    drafts = [plan_decision_drafts.blind_text(e["block"]).strip() for e in plan_decision_drafts.drafted_entries(plan, _root())]
     return "\n---\n".join(["\n".join(head), *drafts])
 
 
