@@ -26,6 +26,12 @@ Deletion has no marker escape by construction: a removed entry has no head line 
 check_state_diff's deletion branch never consults any marker text. Retirement is mark-then-drop
 across two PRs (demote-with-marker, merge, then delete the now-unsequenced entry for free).
 
+A `pre_globs` value is read through scripts/checks/_manifest_globs.py: string literals plus starred names of
+single-binding all-string tuples in scripts/checks/_schema.py (splats), resolved against each side's own
+_schema blob so a narrowed shared tuple narrows every Entry that splats it. An unresolvable head view or any
+other tier-field form the helper rejects fails in a head pass with no marker escape; an unresolvable base view
+reads as narrowed (fail-closed).
+
 Runs UNGATED in --pre (pre_globs=None) by design: the fixed-point raise in
 scripts/checks/registry.py refuses a glob-gated Entry for this check specifically, because a gated
 gate is one narrow-the-globs edit away from not running on the diff that demotes it.
@@ -40,7 +46,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Callable
 
-from scripts.checks import _common, _marker_guard, registry
+from scripts.checks import _common, _manifest_globs, _marker_guard, registry
 
 # The marker token this gate binds to (docs/contracts/marker-grammar.yaml). A plain module-level
 # string constant, never a check-name roster -- and the ONE thing scanned for at derivation time
@@ -49,6 +55,7 @@ from scripts.checks import _common, _marker_guard, registry
 # is proven by derivation rather than compared to a literal.
 TOKEN = "tier-demotion-approved"
 
+_SCHEMA_REL = "scripts/checks/_schema.py"
 _MANIFEST_GLOB = "*/_manifest.py"
 _MANIFEST_PATH_RE = re.compile(r"^scripts/checks/[^/]+/_manifest\.py$")
 _MARKER_RE = re.compile(rf"#\s*{re.escape(TOKEN)}:\s*dec-(\d+)\s*(.*)$")
@@ -62,7 +69,7 @@ class TierState:
 
     pre: bool
     full_segment: str | None
-    pre_globs: tuple[str, ...] | None
+    pre_globs: _manifest_globs.View
 
 
 def _bool_literal(node: ast.expr | None, *, default: bool) -> bool:
@@ -74,16 +81,6 @@ def _bool_literal(node: ast.expr | None, *, default: bool) -> bool:
 def _str_or_none_literal(node: ast.expr | None) -> str | None:
     if isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, str)):
         return node.value
-    return None
-
-
-def _str_tuple_or_none_literal(node: ast.expr | None) -> tuple[str, ...] | None:
-    if node is None:
-        return None
-    if isinstance(node, ast.Constant) and node.value is None:
-        return None
-    if isinstance(node, ast.Tuple):
-        return tuple(elt.value for elt in node.elts if isinstance(elt, ast.Constant) and isinstance(elt.value, str))
     return None
 
 
@@ -127,6 +124,7 @@ def extract_tier_states(text: str) -> dict[str, _marker_guard.StateEntry]:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return {}
+    bindings = _manifest_globs.schema_bindings(tree)
     lines = text.splitlines()
     entries: dict[str, _marker_guard.StateEntry] = {}
     for node in ast.walk(tree):
@@ -140,7 +138,7 @@ def extract_tier_states(text: str) -> dict[str, _marker_guard.StateEntry]:
         state = TierState(
             pre=_bool_literal(kwargs.get("pre"), default=False),
             full_segment=_str_or_none_literal(kwargs.get("full_segment")),
-            pre_globs=_str_tuple_or_none_literal(kwargs.get("pre_globs")),
+            pre_globs=_manifest_globs.pre_globs_view(kwargs.get("pre_globs"), bindings),
         )
         end = getattr(node, "end_lineno", node.lineno) or node.lineno
         marker, reason = _marker_on_span(lines, node.lineno, end)
@@ -182,7 +180,11 @@ def _globs_narrowed(base_globs: tuple[str, ...] | None, head_globs: tuple[str, .
     return not (base_matched <= head_matched)
 
 
-def _make_weakened(head_files: list[str]) -> Callable[[object, object], bool]:
+def _make_weakened(
+    head_files: list[str],
+    base_tuples: dict[str, tuple[str, ...]] | None = None,
+    head_tuples: dict[str, tuple[str, ...]] | None = None,
+) -> Callable[[object, object], bool]:
     def weakened(base: object, head: object) -> bool:
         if not (isinstance(base, TierState) and isinstance(head, TierState)):
             raise TypeError(f"weakened() expects TierState, got {type(base)!r}/{type(head)!r}")
@@ -190,9 +192,31 @@ def _make_weakened(head_files: list[str]) -> Callable[[object, object], bool]:
             return True
         if base.full_segment is not None and head.full_segment is None:
             return True
-        return _globs_narrowed(base.pre_globs, head.pre_globs, head_files)
+        base_globs = _manifest_globs.resolve(base.pre_globs, base_tuples or {})
+        head_globs = _manifest_globs.resolve(head.pre_globs, head_tuples or {})
+        if isinstance(head_globs, _manifest_globs.Unresolvable):
+            return False
+        if isinstance(base_globs, _manifest_globs.Unresolvable):
+            return True
+        return _globs_narrowed(base_globs, head_globs, head_files)
 
     return weakened
+
+
+def _head_tier_field_violations(rel_path: str, text: str, tuples: dict[str, tuple[str, ...]]) -> list[str]:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return []
+    bindings = _manifest_globs.schema_bindings(tree)
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and _is_entry_call(node.func)):
+            continue
+        name = next((kw.value.value for kw in node.keywords if kw.arg == "name" and isinstance(kw.value, ast.Constant)), None)
+        for message in _manifest_globs.tier_field_violations(node, bindings, tuples):
+            found.append(f"{rel_path}: Entry {name!r}: {message} -- no marker escape (state invariant).")
+    return found
 
 
 def gates_deletion(base: object) -> bool:
@@ -278,7 +302,7 @@ def validate_tier_demotion_markers(failed: list[str], root: Path | None = None) 
         return
 
     all_paths = sorted(set(_head_manifest_paths(target_root)) | set(_base_manifest_paths(target_root)))
-    base_reader = _batched_base_reader(target_root, all_paths)
+    base_reader = _batched_base_reader(target_root, [*all_paths, _SCHEMA_REL])
     if base_reader is None:
         print("  SKIP: `git cat-file --batch` failed -- no base blob was read (advisory locally, authoritative in CI).")
         registry.skipped("git cat-file --batch failed")
@@ -291,7 +315,13 @@ def validate_tier_demotion_markers(failed: list[str], root: Path | None = None) 
         print("  SKIP: `git ls-files` failed -- the pre_globs coverage-superset leg is unmeasurable.")
         registry.skipped("git ls-files failed")
         return
-    weakened = _make_weakened(ls_files.stdout.splitlines())
+    head_schema = target_root / _SCHEMA_REL
+    head_tuples = _manifest_globs.schema_glob_tuples(
+        head_schema.read_text(encoding="utf-8", errors="replace") if head_schema.exists() else ""
+    )
+    weakened = _make_weakened(
+        ls_files.stdout.splitlines(), _manifest_globs.schema_glob_tuples(base_reader(_SCHEMA_REL)), head_tuples
+    )
 
     violations: list[str] = []
     union_of_keys: set[str] = set()
@@ -301,6 +331,7 @@ def validate_tier_demotion_markers(failed: list[str], root: Path | None = None) 
         current_text = current_path.read_text(encoding="utf-8", errors="replace") if current_path.exists() else ""
         base_text = base_reader(rel_path)
         union_of_keys |= set(extract_tier_states(current_text)) | set(extract_tier_states(base_text))
+        violations.extend(_head_tier_field_violations(rel_path, current_text, head_tuples))
 
         spec = _marker_guard.RegistrySpec(
             rel_path=rel_path,

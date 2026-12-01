@@ -250,7 +250,7 @@ class TestKnownBadFixtures:
         assert _run(repo) != []
 
     def test_positional_name_entry_demoted_unmarked_fails(self, tmp_path: Path) -> None:
-        """`name` is Entry's FIRST field: a positional call is as grammar-legal as the keyword one."""
+        """Fails through the head pass's positional-argument rule (stronger than the demotion alone)."""
         call = '    Entry("synthetic_check_a", "m", "a", pre={0}),'
         repo = _repo(tmp_path, _alt_form_manifest_src(call.format(True)), _alt_form_manifest_src(call.format(False)))
         assert _run(repo) != []
@@ -498,9 +498,9 @@ class TestInternalHelperEdgeCases:
     (never triggerable through check_state_diff itself, since spec.state_extractor always
     returns TierState -- these are direct unit tests of the two hooks' own defensive contract)."""
 
-    def test_str_tuple_or_none_literal_non_literal_value_returns_none(self) -> None:
-        call_node = ast.parse("f()", mode="eval").body
-        assert gate._str_tuple_or_none_literal(call_node) is None
+    def test_non_literal_pre_globs_value_is_unresolvable(self) -> None:
+        text = 'Entry(name="n", module="m", attr="a", pre_globs=f())'
+        assert isinstance(gate.extract_tier_states(text)["n"].state.pre_globs, gate._manifest_globs.Unresolvable)
 
     def test_marker_on_span_out_of_range_lineno_is_skipped(self) -> None:
         assert gate._marker_on_span(["a", "b"], 5, 7) == (None, None)
