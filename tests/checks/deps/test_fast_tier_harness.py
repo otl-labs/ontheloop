@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
+import hashlib
 import json
 import os
 import subprocess
@@ -15,6 +17,7 @@ import pytest
 import yaml
 
 from scripts.checks.deps import fast_tier_harness as harness
+from tests.fixtures import rewritten_repo as rw
 
 ROOT = Path(__file__).resolve().parents[3]
 CORPUS_PATH = ROOT / "scripts" / "checks" / "deps" / "fast_tier_corpus.yaml"
@@ -454,6 +457,35 @@ class TestWorkerAndOrchestration:
         ):
             harness.run_comparison(ROOT, corpus, "base", "head", Path("logs/result.json"), {"pr-1128"})
         assert (tmp_path / "logs/result.json").is_file()
+
+    def test_corpus_shas_resolve_through_the_commit_map(self, tmp_path: Path) -> None:
+        built = rw.build(tmp_path / "rewritten")
+        text = rw.git(built.root, "diff", "--name-status", "--no-renames", built.new[1], built.new[2]) + "\n"
+        case = harness.CorpusCase(
+            "c1", 1, built.old[1], built.old[2], hashlib.sha256(text.encode()).hexdigest(), ("src/app.py",)
+        )
+        rewritten = dataclasses.replace(case, merge_parent_sha=built.new[1], merge_commit_sha=built.new[2])
+
+        def diff(corpus_case: harness.CorpusCase) -> list[tuple[str, str]] | str:
+            try:
+                return harness.historical_diff(built.root, corpus_case)
+            except harness.HarnessError as exc:
+                return str(exc)
+
+        assert diff(case) == diff(rewritten) != []
+        corpus = harness.Corpus(built.new[-1], (case,), ())
+        captured: list[harness.CorpusCase] = []
+
+        def capture(*args: Any) -> dict[str, Any]:
+            captured.append(args[1])
+            return {"nodes": {}, "deferred_modules": {}, "gate_failures": []}
+
+        with (
+            patch.object(harness, "historical_diff", return_value=[]),
+            patch.object(harness, "capture_case", side_effect=capture),
+        ):
+            harness.run_comparison(built.root, corpus, "base", "head", tmp_path / "result.json")
+        assert captured == [rewritten, rewritten]
 
     def test_main_validate_and_compare_dispatch(self, capsys, tmp_path: Path) -> None:
         assert harness.main(["validate-corpus", "--corpus", str(CORPUS_PATH)]) == 0

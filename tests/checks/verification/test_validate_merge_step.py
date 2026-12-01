@@ -16,6 +16,7 @@ from scripts.roadmap import approved_text as at
 from scripts.roadmap import approved_text_github, approved_text_provenance
 from tests.fixtures import late_closure_repos as lc
 from tests.fixtures import merge_step_repos as fx
+from tests.fixtures import rewritten_repo as rr
 
 SLUG = "demo"
 PLAN = fx.plan_rel(SLUG)
@@ -346,7 +347,9 @@ class TestRealSeam:
         monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
         if ref_is_base:
             monkeypatch.setattr(approved_text_provenance, "GRANDFATHER_REF", fx.git(repo, "rev-parse", "main"))
-        monkeypatch.setattr(approved_text_github, "lookup", lambda slug, approved, root, deadline, repo=None: lookups.pop(0))
+        monkeypatch.setattr(
+            approved_text_github, "lookup", lambda slug, approved, root, deadline, repo=None, translate=None: lookups.pop(0)
+        )
         return repo
 
     def test_a_push_skips_without_a_lookup(self, tmp_path, monkeypatch):
@@ -368,6 +371,23 @@ class TestRealSeam:
         out = capsys.readouterr().out
         assert failed == [] and "lookup (informational): MISSING auth=anonymous" in out
         assert "PASS: 1 declared plan(s) examined" in out
+
+    def test_sidecar_provenance_passes_the_commit_map_translation(self, tmp_path, monkeypatch):
+        sidecar_text = fx.sidecar_text(SLUG, [BLOCK])
+        steps = (
+            rr.Step("init", {"README.md": "hello\n", "settings.txt": "account={token}\n"}),
+            rr.Step("sidecar", {at.sidecar_rel(SLUG): sidecar_text}),
+        )
+        built = rr.build(tmp_path / "rewritten", steps)
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv("GITHUB_REPOSITORY", "fixture-owner/fixture-repo")
+        monkeypatch.setattr(approved_text_provenance, "GRANDFATHER_REF", built.old[1])
+        sidecar = at.parse_sidecar(sidecar_text)
+        title = approved_text_github.run_title(SLUG, at.approved_digest(sidecar))
+        monkeypatch.setattr(approved_text_github, "http_get", rr.approval_http(built.old[1], title))
+        verdict, mode, info = _REAL_SEAM(SLUG, sidecar, built.root, False, approved_text_provenance.Deadline(30))
+        assert (verdict.kind, mode) == (approved_text_provenance.GRANDFATHERED, "enforce")
+        assert info == "lookup (informational): APPROVED auth=anonymous"
 
     def test_the_head_sha_falls_back_to_the_literal_head_outside_a_repository(self, tmp_path, monkeypatch):
         monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)

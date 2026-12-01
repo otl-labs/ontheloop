@@ -7,6 +7,7 @@ of live AWS/git dependencies: the S3 client and git runner are injected.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 # botocore is imported lazily inside two tests (from botocore.exceptions import ClientError).
@@ -26,6 +27,7 @@ from scripts.convergence_health import (
     red_age_hours,
 )
 from scripts.convergence_health.record import derive_red_cause, read_pending_codification_marker
+from tests.fixtures import rewritten_repo as rw
 
 
 class TestDeriveRedSince:
@@ -117,6 +119,13 @@ class TestCountUnappliedTfCommits:
             raise RuntimeError("git not available")
 
         assert count_unapplied_tf_commits("abc123", git_runner=_fail) == 0
+
+    def test_unapplied_count_resolves_the_record_sha_through_the_commit_map(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built = rw.build(tmp_path / "rewritten")
+        monkeypatch.chdir(built.root)
+        assert count_unapplied_tf_commits(built.old[-2]) == count_unapplied_tf_commits(built.new[-2]) == 1
 
 
 class TestReadConvergenceRecord:

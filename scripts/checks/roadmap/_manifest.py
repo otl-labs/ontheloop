@@ -91,6 +91,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_plan_documents",
         pre=True,
         pre_globs=(
+            "scripts/history_scrub/commit_map.py",
             "scripts/checks/_decision_chain.py",
             "docs/plans/**",
             "docs/ROADMAP-*",

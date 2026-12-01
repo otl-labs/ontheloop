@@ -3,6 +3,7 @@ the two real seams (critique r5 B1)."""
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from typing import Any
 
@@ -159,6 +160,28 @@ class TestGrandfather:
         sidecar = _sidecar([{**BLOCK, "after": "BETA GAMMA!"}])
         verdict = prov.provenance(SLUG, sidecar, repo, lambda s, d: seen.append((s, d)) or prov.Verdict(prov.MISSING), ref)
         assert verdict.kind == prov.MISSING and seen == [(SLUG, approved_words.approved_digest(sidecar))]
+
+    def test_grandfather_ref_resolves_through_an_injected_translate(self, tmp_path, monkeypatch) -> None:
+        repo, ref = _pinned_repo(tmp_path, monkeypatch)
+        old = "ab" * 20
+        monkeypatch.setattr(prov, "GRANDFATHER_REF", old)
+
+        def missing(slug: str, digest: str) -> prov.Verdict:
+            return prov.Verdict(prov.MISSING)
+
+        assert prov.provenance(SLUG, _sidecar([BLOCK]), repo, missing).kind == prov.UNVERIFIED
+        assert "translate" in inspect.signature(prov.provenance).parameters, "provenance takes no injected translate"
+        verdict = prov.provenance(SLUG, _sidecar([BLOCK]), repo, missing, translate=lambda sha: ref if sha == old else sha)
+        assert verdict == prov.Verdict(prov.GRANDFATHERED, f"at {ref[:12]}")
+
+    def test_a_translate_error_is_unverified_naming_the_commit_map(self, tmp_path, monkeypatch) -> None:
+        repo, ref = _pinned_repo(tmp_path, monkeypatch)
+
+        def broken(sha: str) -> str:
+            raise ValueError("line 2: malformed")
+
+        verdict = prov.grandfather(SLUG, _sidecar([BLOCK]), repo, ref, translate=broken)
+        assert verdict == prov.Verdict(prov.UNVERIFIED, "commit map: line 2: malformed")
 
     @pytest.mark.parametrize(
         "in_push,on_pr,expected",

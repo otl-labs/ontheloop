@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from scripts.history_scrub import commit_map
 from scripts.roadmap import approved_text_github, approved_words, review_page
 from scripts.roadmap import approved_text_provenance as prov
 
@@ -20,10 +21,12 @@ _READ_ERRORS = (approved_words.ApprovedTextError, UnicodeDecodeError, OSError)
 
 
 def sidecar_provenance(slug: str, root: Path, in_push: bool, deadline: prov.Deadline) -> tuple[Any, str, str | None]:
-    """The core over the working-tree sidecar (the HEAD copy the PR proposes) with the GitHub lookup."""
+    """The core over the working-tree sidecar (the HEAD copy the PR proposes) with the GitHub lookup; SHAs the core
+    places read through the commit map at origin/main (injected, so the code-owned core imports nothing new)."""
     text = (root / approved_words.sidecar_rel(slug)).read_text(encoding="utf-8")
     sidecar = approved_words.parse_sidecar(text)
-    return approved_text_github.resolve(slug, sidecar, root, in_push, deadline, informational=False)
+    translate = commit_map.translator(root)
+    return approved_text_github.resolve(slug, sidecar, root, in_push, deadline, informational=False, translate=translate)
 
 
 def _head_sha(root: Path) -> str:

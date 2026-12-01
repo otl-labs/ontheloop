@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from scripts.ci import deploy_gate as dg
+from tests.fixtures import rewritten_repo as rr
 
 PATHSPECS = ("src/w",)
 
@@ -632,3 +633,56 @@ def test_registry_record_imports_nothing_from_deploy_gate() -> None:
     names = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
     names += [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
     assert not [n for n in names if "deploy_gate" in n]
+
+
+@pytest.fixture
+def rewritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> rr.Rewritten:
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out.txt"))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    return rr.build(tmp_path / "rw")
+
+
+def _gate(built: rr.Rewritten, tmp_path: Path, record_sha: str) -> tuple[int, str, list[str]]:
+    (tmp_path / "out.txt").write_text("", encoding="utf-8")
+    api = rr.CiRuns()
+    api.green(built.new[-1], built.tree(built.new[-1]))
+    manifest = tmp_path / "rw.json"
+    rc = dg.resolve(
+        "ducklake",
+        False,
+        str(manifest),
+        api,
+        dg.Git(str(built.root)),
+        lambda c, f: record_sha,
+        (["fn"], ("src",)),
+        lambda c, f: {},
+    )
+    reason = json.loads(manifest.read_text(encoding="utf-8"))["reason"] if rc == 0 else ""
+    return rc, reason, (tmp_path / "out.txt").read_text(encoding="utf-8").splitlines()
+
+
+def test_newest_green_finds_a_run_recorded_against_the_old_sha(tmp_path: Path) -> None:
+    built = rr.build(tmp_path / "rw")
+    api, other = rr.CiRuns(), rr.CiRuns()
+    api.green(built.old[-1], built.tree(built.new[-1]))
+    other.green(built.old[-1], built.tree(built.old[0]))
+    assert dg.newest_green_sha(api, dg.Git(str(built.root))) == built.new[-1]
+    assert dg.newest_green_sha(other, dg.Git(str(built.root))) is None
+
+
+def test_records_naming_old_shas_decide_as_their_rewritten_commits(rewritten: rr.Rewritten, tmp_path: Path) -> None:
+    assert _gate(rewritten, tmp_path, rewritten.old[-1])[:2] == _gate(rewritten, tmp_path, rewritten.new[-1])[:2]
+    assert _gate(rewritten, tmp_path, rewritten.old[-1])[:2] == (0, "already_deployed")
+    assert _gate(rewritten, tmp_path, rewritten.old[1])[:2] == (0, "source_changed")
+
+
+def test_record_sha_output_is_the_translated_commit(rewritten: rr.Rewritten, tmp_path: Path) -> None:
+    assert f"record_sha={rewritten.new[-1]}" in _gate(rewritten, tmp_path, rewritten.old[-1])[2]
+
+
+def test_a_commit_map_error_fails_the_gate_closed(rewritten: rr.Rewritten, tmp_path: Path, capsys: Any) -> None:
+    rr.publish(rewritten, {rewritten.new[1]: rewritten.head})
+    assert _gate(rewritten, tmp_path, rewritten.old[-1])[0] == 2
+    assert "commit map unusable" in capsys.readouterr().err
+    with pytest.raises(dg.GateError, match="commit map unusable"):
+        dg._translated(dg.Git(str(rewritten.root)), {"fn": rewritten.old[1]})

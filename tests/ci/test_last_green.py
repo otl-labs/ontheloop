@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import yaml
 
 from scripts.ci import deploy_gate as dg
 from scripts.ci import last_green as lg
+from tests.fixtures import rewritten_repo as rr
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -176,10 +178,35 @@ def test_module_imports_only_stdlib_and_deploy_gate() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             mods.add(node.module if node.module.startswith("scripts") else node.module.split(".")[0])
     stdlib = {"__future__", "urllib", "typing"}
-    assert mods <= stdlib | {"scripts.ci.deploy_gate"}, mods
+    assert mods <= stdlib | {"scripts.ci.deploy_gate", "scripts.history_scrub.commit_map"}, mods
+    reader = ast.parse((REPO_ROOT / "scripts/history_scrub/commit_map.py").read_text(encoding="utf-8"))
+    names = {a.name.split(".")[0] for n in ast.walk(reader) if isinstance(n, ast.Import) for a in n.names}
+    names |= {n.module.split(".")[0] for n in ast.walk(reader) if isinstance(n, ast.ImportFrom) and n.module}
+    assert names <= set(sys.stdlib_module_names) | {"__future__"}, names
 
 
 def test_step_names_match_ci_yml() -> None:
     wf = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     steps = {s.get("name") for s in wf["jobs"][lg.FULL_TIER_JOB]["steps"]}
     assert lg.FULL_TIER_STEP in steps and lg.FAST_TIER_STEP in steps
+
+
+def test_runs_recorded_against_the_old_sha_count_for_the_rewritten_commit(tmp_path: Path) -> None:
+    built = rr.build(tmp_path / "rw")
+    api = rr.CiRuns()
+    api.green(built.old[-1], built.tree(built.new[-1]))
+    git = dg.Git(str(built.root))
+    assert lg.last_green_sha(api, git) == built.new[-1]
+    assert lg.covered(api, git, built.new[1])
+    assert [r["head_sha"] for r in lg._runs(api, built.new[-1], "push", git)] == [built.old[-1]]
+
+
+def test_an_old_sha_run_on_a_different_tree_does_not_count(tmp_path: Path) -> None:
+    built = rr.build(tmp_path / "rw")
+    api = rr.CiRuns()
+    api.green(built.old[1], built.tree(built.old[0]))
+    api.green(built.old[-1], None)
+    git = dg.Git(str(built.root))
+    assert built.tree(built.new[1]) != built.tree(built.old[0])
+    assert lg._runs(api, built.new[1], "push", git) == [] and lg._runs(api, built.new[-1], "push", git) == []
+    assert lg.last_green_sha(api, git) is None

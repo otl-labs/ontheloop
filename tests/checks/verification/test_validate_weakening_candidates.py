@@ -17,6 +17,14 @@ from scripts.checks.verification.validate_weakening_candidates import (
     main,
     validate_weakening_candidates,
 )
+from scripts.history_scrub import commit_map
+
+_REPO = Path(__file__).resolve().parents[3]
+
+
+def _pinned(short: str) -> str:
+    """A pinned commit read through the commit map at origin/main, so a history rewrite never strands it."""
+    return commit_map.load(_REPO).new_for(short)
 
 
 def _find(changed, sources: dict[str, tuple[str | None, str | None]]) -> list[Candidate]:
@@ -172,11 +180,13 @@ class TestReportOnly:
         assert decl.kind == "skipped"
 
     def test_main_exits_zero_even_with_candidates(self, capsys) -> None:
-        code = main(["--base", "72fb926e^", "--head", "72fb926e"])
+        sha = _pinned("72fb926e")
+        code = main(["--base", f"{sha}^", "--head", sha])
         assert code == 0
 
     def test_main_prints_disposition_stub(self, capsys) -> None:
-        main(["--base", "8107c227^", "--head", "8107c227"])
+        sha = _pinned("8107c227")
+        main(["--base", f"{sha}^", "--head", sha])
         out = capsys.readouterr().out
         assert "disposition: <label>" in out
 
