@@ -114,9 +114,11 @@ scope:
     purpose: >-
       test_main_pins_project_root_to_main_checkout (with the cwd in a decoy tree that carries the project marker and
       an inherited OTL_PROJECT_ROOT pointing elsewhere, the verb module sees scripts.paths.current().project_root ==
-      run.ROOT) and test_pinned_env_name_matches_resolver (equals scripts.paths.ENV_VAR). Every existing node that
-      calls main() manages OTL_PROJECT_ROOT through monkeypatch (setenv or delenv), so the pin never leaks into
-      later tests on the same worker.
+      run.ROOT) and test_pinned_env_name_matches_resolver (equals scripts.paths.ENV_VAR). An autouse fixture in
+      test_run.py calls monkeypatch.setenv("OTL_PROJECT_ROOT", ...) then monkeypatch.delenv("OTL_PROJECT_ROOT"), so
+      every node starts with the name absent and teardown removes run.main()'s pin: a bare delenv of an absent key
+      records nothing (MonkeyPatch.delitem), so it would not undo the pin, which would leak into later tests on the
+      same worker (verification_graduation's verifier subprocess inherits the environment).
   - file: scripts/checks/hygiene/validate_placement.py
     action: Modify
     purpose: >-
@@ -151,14 +153,20 @@ scope:
       untracked ones as the root counter includes them, so a split or a move nets out): the total of resolver ROOT
       patch targets at head must not exceed the same total at base (the merge-base, as the root counter uses). A
       deliberately narrow, text-level count (operator card 2026-12-01 10:00Z, "Narrow the counter", from the blind
-      consult): a target is a str constant, a Name bound once at module level to a str constant, or an f-string whose
-      every placeholder is such a Name, that evaluates to `scripts.checks.<module path>._common.ROOT`,
+      consult): a target is the first positional or target= argument of a call whose callee's last name is patch or
+      setattr (mock.patch, patch, monkeypatch.setattr), when that argument is a str constant, a Name bound once at
+      module level to a str constant, or an f-string whose every placeholder is such a Name with no conversion or
+      format spec, and it evaluates to `scripts.checks.<module path>._common.ROOT`,
       `scripts.checks._common.ROOT`, `scripts.validate.ROOT` or `scripts.roadmap.plan_obligations.ROOT`. Nothing
       else counts: receiver forms (patch.object, monkeypatch.setattr or setattr on a `_common` object, a direct
-      `X.ROOT = ...` assignment), unevaluable f-strings, sys.modules lookups, patch.multiple and patch.dict are the
-      documented blind spot, because resolving receivers cannot tell scripts.checks._common from the preflight,
+      `X.ROOT = ...` assignment, string-attribute setattr on a receiver), a rebound or imported Name, concatenation or
+      .format, unevaluable f-strings, sys.modules lookups, patch.multiple and patch.dict are the documented blind spot, because resolving receivers cannot tell scripts.checks._common from the preflight,
       postflight and ops_portal `_common` modules without false blocks. Every counted target names a resolver ROOT,
-      so the fix text (use the fixture_project fixture or scripts.paths.use_project) always applies; the other
+      so the fix text applies: use the fixture_project fixture (tests.fixtures.project_root) or
+      scripts.paths.use_project, or for code that runs in threads (use_project is a ContextVar) pass root explicitly
+      or monkeypatch.setenv OTL_PROJECT_ROOT. tests/checks/_common/test_project_resolver.py is exempt (a static
+      exemption beside EXEMPT): its nodes are the resolver's own contract that ROOT patching still steers, as
+      scripts/paths/roots.py is exempt from the root counter; the other
       modules' ROOT constants are separate migrations. A test file that does not parse counts 0 on that side (a
       syntax error is ruff's to report, not this ratchet's). Accepted residue: a helper or fixture wrapping one patch
       is one target however many callers it gains, and a revert that restores deleted tests reads as a rise (the
@@ -168,10 +176,14 @@ scope:
     action: Modify
     purpose: >-
       Mirror nodes: a new resolver ROOT patch target in a changed test file fails; an unchanged or lower total
-      passes; a string target, a Name-constant target, an evaluable `{_MODULE}._common.ROOT` f-string and an alias
-      target each count; a preflight, postflight or ops_portal `_common.ROOT` string, a patch.object or
-      monkeypatch.setattr receiver form and an unevaluable f-string do not count; moving targets between files in
-      one diff nets out; a fixture_project use does not count; the Entry's pre_globs match a tests/ path.
+      passes; each counted shape counts as its own case (scripts.checks._common.ROOT,
+      scripts.checks.<path>._common.ROOT, scripts.validate.ROOT, scripts.roadmap.plan_obligations.ROOT, a
+      Name-constant target and an evaluable `{_MODULE}._common.ROOT` f-string); a Name constant counts once per patch
+      call, not at its definition; each blind-spot form does not count (a preflight, postflight or ops_portal
+      `_common.ROOT` string, patch.object, monkeypatch.setattr and string-attribute setattr on a receiver, direct
+      `X.ROOT =` assignment, a rebound or imported Name, patch.multiple, patch.dict, sys.modules and an unevaluable
+      f-string); a change to tests/checks/_common/test_project_resolver.py does not count; moving targets between
+      files in one diff nets out; a fixture_project use does not count; the Entry's pre_globs match a tests/ path.
   - file: tests/checks/_common/test_project_resolver.py
     action: Create
     purpose: >-
@@ -185,7 +197,7 @@ scope:
       test_root_patch_wins_over_use_project pins the precedence (a ROOT patch beats an active use_project); every
       subprocess node passes an explicit env, with OTL_PROJECT_ROOT removed unless the node sets it, so an ambient
       or leaked value cannot mask a red;
-      an AST guard over scripts/ and src/ fails any import-time read (module scope, class body, default argument or
+      an AST guard over the root counter's TREES (scripts, src, .claude/hooks, packages/ontheloop-py/src) fails any import-time read (module scope, class body, default argument or
       decorator) of ROOT through a receiver bound to scripts.checks._common or a lazy alias module (resolved by the
       file's imports, so scripts.preflight._common and scripts.ops_portal._common are not flagged), and any
       module-scope `from scripts.checks._common import ROOT`.
@@ -232,13 +244,14 @@ verification_plan:
       tests/checks/hygiene/test_validate_file_location_roots.py::test_moved_sites_net_out
       tests/checks/hygiene/test_validate_file_location_roots.py::test_name_constant_target_counted
       tests/checks/hygiene/test_validate_file_location_roots.py::test_receiver_forms_not_counted
+      tests/checks/hygiene/test_validate_file_location_roots.py::test_resolver_contract_file_exempt
       tests/personas/test_run.py::test_main_pins_project_root_to_main_checkout
       tests/personas/test_run.py::test_pinned_env_name_matches_resolver -q
     expected: All pass.
     fix_if: A failure - fix the switch, the conversions or the counter, never the assertion.
     hermetic: true
     graduation: waive
-    graduation_waiver_reason: All six test files run in the fast tier's affected-set selection whenever their sources change.
+    graduation_waiver_reason: All five test files run in the fast tier's affected-set selection whenever their sources change.
   - step: 2
     phase: pre-deploy
     action: Prove the pre-glob gate covers scripts/paths, the tier gate reads the splats as unchanged coverage, and the manifests stay under their size limits.
@@ -349,6 +362,11 @@ test_obligations:
     behavior: A non-resolver ROOT string or a receiver form does not count, and an evaluable f-string target does.
     verification_step: 1
     test_selector: tests/checks/hygiene/test_validate_file_location_roots.py::test_non_resolver_target_not_counted
+    red_green_expectation: red before (no patch-site counter), green after
+  - source: scripts/checks/hygiene/validate_file_location_roots.py
+    behavior: A counted target added to tests/checks/_common/test_project_resolver.py does not count (the resolver's own contract nodes).
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_validate_file_location_roots.py::test_resolver_contract_file_exempt
     red_green_expectation: red before (no patch-site counter), green after
   - source: scripts/validate.py
     behavior: Its former import-time ROOT read is a call-time read, so importing it outside any project does not raise.
@@ -461,7 +479,8 @@ context:
   - "Graduated shards kept, not edited (their nodes in tests/personas/test_run.py are unchanged; two nodes are added): persona-placement-rerun-integrity-read, persona-verdict-fixture-run-units."
   - "Consult (fable, advisory, second blocking finding on the counter row, critique r1): its coarse shallow-AST count was adopted in r1; critique r2 then found bare `_common` receivers bound to the preflight and postflight modules (31 live sites) counted with fix text that cannot steer them, the row's third blocking finding (escalated)."
   - "Blind consult (fable, 1 Dec, at the operator's request against frame lock) and operator card 2026-12-01 10:00Z, 'Narrow the counter': count only string and evaluable f-string targets naming a resolver ROOT; receiver forms are a documented blind spot, since the runtime fixture_project path is the real steer. A runtime conftest hook stays rejected (needs a per-test baseline and a full run, so not diff-local). Its pinning-trap claim (monkeypatch cannot undo a PEP 562 attribute) was tested and is false."
-  - "Build notes (critique r2): measure the full tier's wall time against main in the build report (every ROOT read now re-resolves; cache per (cwd, env, override) in _common only if it regresses); execution_steps[0] stops the build until rec-5836's build is on main (scripts/checks/_manifest_globs.py absent at c47b986e)."
+  - "Series (planning SKILL.md Escalate): the operator's re-scope answer at critique r2 starts a new series from r3, so r3's 5c:self-block (a defect the narrowed rule introduced, at a new tag) is the counter row's first blocking finding in it."
+  - "Build notes (critique r2): measure the full tier's wall time against main in the build report (every ROOT read now re-resolves; cache per (cwd, env, override) in _common only if it regresses); rec-5836's build is on main (4400b95e, #2632), so execution_steps[0] passes on a build branch cut from current origin/main; confirm at build that no row gains a module-scope import (plan_obligations' new_imports advisory)."
   - "Decision-scout round 5 (after critique r1): FLAGS_FOUND. CITE: 292, 211, 170, 128, 205 (cl.2: the verdict job runs main's code; the run.py pin keeps it unconditional). CONTRADICT 224 NOTE (the project.root row says this repository does not use the setting) -- answered: run.py sets the value in-process for its own run, which Decision 224 cl.1 excludes from configuration (values CI or a runtime sets on its own), so the row stays unchanged. Decisions triaged: 241 of 241. Roadmap items intersected: 22; CONFLICT: 0; RELATED: 22. Serves: NS.7 3/5."
   - "Persona entry point (critique r1 Q4): scripts/personas/run.py and tests/personas/test_run.py sit in the Agents in GitHub workspace's persona area; the change is a one-line environment pin that keeps run.py's own root invariant. Tell that workspace when the build opens its PR."
   - "NEAR_CAP fallbacks (critique r1 12n): _pytest_diff.py (headroom 5), ci_guards/_manifest.py (3) and validate.py (19) are measured on the build head; if ruff wrapping pushes one over, move one helper of that file into a sibling module (Decision 128), never a budget raise."
@@ -510,6 +529,21 @@ gate_rounds:
       - {id: 5b-new-imports, severity: nit, origin: mechanical, anchor: "scope[scripts/checks/hygiene/validate_file_location_roots.py]", subject: "new_imports: [] declared", disposition: fixed}
       - {id: 10-perf, severity: nit, origin: judgement, anchor: "scope[scripts/checks/_common.py]", subject: "full-tier wall time compared with main in the build report", disposition: build-note}
       - {id: 9-rec5836-build, severity: nit, origin: mechanical, anchor: "execution_steps[0]", subject: "rec-5836 build not yet on main; step 0 stops the build until it is", disposition: build-note}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 2
+    nits: 7
+    findings:
+      - {id: "5c:self-block", severity: blocking, origin: mechanical, anchor: "scope[scripts/checks/hygiene/validate_file_location_roots.py]", subject: "the new resolver test file's ROOT patch nodes would fail the PR's own counter; static exemption beside EXEMPT, mirror-pinned", disposition: fixed}
+      - {id: "12c-1:envleak-delenv", severity: blocking, origin: judgement, anchor: "scope[tests/personas/test_run.py]", subject: "delenv of an absent key records nothing, so the pin leaked; autouse setenv-then-delenv fixture", disposition: fixed}
+      - {id: "5c:position", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_file_location_roots.py]", subject: "counted only as a patch or setattr call's target; f-string conversion or format spec is unevaluable", disposition: applied-wording}
+      - {id: "5c:mirror-pins", severity: nit, origin: judgement, anchor: "scope[tests/checks/hygiene/test_validate_file_location_roots.py]", subject: "each counted shape and each blind-spot form pinned as its own case", disposition: applied-wording}
+      - {id: "5c:thread-fixtext", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_file_location_roots.py]", subject: "fix text covers threaded code and names tests.fixtures.project_root", disposition: applied-wording}
+      - {id: "12o:waiver-count", severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "five test files, not six", disposition: applied-wording}
+      - {id: "5c:ast-guard-trees", severity: nit, origin: judgement, anchor: "scope[tests/checks/_common/test_project_resolver.py]", subject: "AST guard walks the root counter's TREES", disposition: applied-wording}
+      - {id: "5b:new-imports-advisory", severity: nit, origin: mechanical, anchor: "scope", subject: "confirm at build that no row gains a module-scope import", disposition: build-note}
+      - {id: "9:rec5836-landed", severity: nit, origin: mechanical, anchor: "execution_steps[0]", subject: "rec-5836 build on main (4400b95e); stale context line updated", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
