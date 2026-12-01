@@ -1,0 +1,270 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: findings-rec-append-retirement
+intent: >-
+  Retire the findings-processor Lambda's dead second step (the GitHub Models comparison and the rec append it feeds),
+  which is the only importer of the unbundled, retired scripts.executor package outside that package's own tests, so the
+  handler is honest about what production does: union agent findings, route priority-queue entries, and return the
+  same result the deploy smoke already asserts (rec-5867, child C of rec-5572). Production behaviour does not change:
+  the Lambda has no PAT, so step 2 never runs there today. The successor for turning findings into recs is T4.12 cB
+  (findings file recs via the log-rec verb).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-findings-rec-append-retirement.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-5867
+  (Medium, S), child C of rec-5572 (release-boundary audit Q10 k). Closes no roadmap criterion; T4.12 cB stays open
+  as the successor and cF still owns deleting .github/prompts/scheduled/.
+closes_criteria: []
+cites:
+- dec:125
+- dec:235
+- dec:247
+- dec:249
+- dec:283
+- dec:61
+- dec:79
+amends: []
+introduces: []
+scope:
+- file: src/data/handlers/findings_processor_handler.py
+  action: Modify
+  purpose: >-
+    Keep step 1 byte-for-byte in behaviour: read_all_agent_findings, split out type priority-queue-entry findings and
+    overwrite_jsonl them to priority-queue/.priority-queue.jsonl when any exist, then write findings/unified.jsonl (S3
+    put_object when S3_LOG_BUCKET is set, with the existing log-and-continue on failure; else the local logs path).
+    Delete step 2 whole: _get_github_pat, _load_compare_prompt, _COMPARE_PROMPT_PATH, _next_agent_rec_id,
+    _AGENT_RECS_KEY, the scripts.llm.github_models_client import, the comparison call and parse, and the rec append
+    with its scripts.executor.jsonl_store import. After step 1 log one INFO line containing the literal
+    "findings_processor: rec-append step retired" and naming T4.12 cB as successor, then return exactly
+    {"unified_count": n, "new_rec_count": 0, "duplicate_count": 0, "queue_entries_written": q,
+    "skipped_comparison": True}, the dict production returns today and the deploy-prod-lambdas smoke asserts
+    (skipped_comparison), so the smoke workflow needs no edit. Module docstring rewritten to step 1 only, naming
+    rec-5867, Decision 61 and T4.12 cB, and saying the constant keys are kept for the smoke contract. Imports only
+    stdlib, boto3 (lazy, as now) and scripts.s3_log_store.
+- file: tests/test_findings_processor_handler.py
+  action: Modify
+  purpose: >-
+    Remove the tests of deleted code: TestNextAgentRecId, TestHandlerStep2AgentComparison,
+    TestHandlerPriorityQueueRouting::test_priority_queue_entries_excluded_from_comparison_step and
+    TestHandlerComparisonStep::test_comparison_runs_when_pat_available. Keep every step 1 and queue-routing test,
+    dropping their patch.object(proc_mod, "_get_github_pat") and PAT setup (test_mixed_findings_correctly_split keeps
+    its unified_count 1 and queue_entries_written 1 asserts; test_comparison_skipped_when_pat_unavailable and
+    test_skips_comparison_when_no_pat keep their skipped_comparison and new_rec_count asserts). Add module-level
+    nodes: test_rec_append_step_is_retired (rec-5867's acceptance node: GITHUB_PAT set to a dummy, S3_LOG_BUCKET unset,
+    one normal finding, sys.modules["scripts.executor"] set to None via monkeypatch.setitem so any executor import
+    raises, scripts.llm.github_models_client.chat_completion and scripts.s3_log_store.append_jsonl patched as mocks;
+    asserts neither mock was called and the result equals the five-key dict with unified_count 1; red before, because
+    the old handler calls the comparison when a PAT is set), test_result_matches_deployed_smoke_shape (S3_LOG_BUCKET
+    set, boto3.client patched, one queue entry plus one normal finding: put_object body holds only the normal
+    finding, overwrite_jsonl gets the queue key and entry, result equals the five-key dict with 1 and 1; pins the
+    unchanged behaviour), test_unified_write_failure_is_logged_not_raised (put_object raising: an ERROR record is
+    logged via caplog and the five-key dict still returns), test_handler_has_no_comparison_surface (the module has none
+    of _get_github_pat, _load_compare_prompt, _next_agent_rec_id, _AGENT_RECS_KEY, and an ast walk of the module
+    source finds no import of scripts.executor or scripts.llm), and test_handler_first_party_imports_are_bundled
+    (stages the data-pipeline bundle with scripts.lambda_manifest load and stage_bundle(skip_pip=True) into tmp_path;
+    every scripts.* or src.* module the handler imports, module level or lazy, found by an ast walk, resolves to a .py
+    file or package __init__.py inside the staged tree; red before, because scripts.executor.jsonl_store is not
+    bundled). Unused imports removed (ruff check --fix).
+- file: tests/test_github_pat_retirement.py
+  action: Modify
+  purpose: >-
+    TestHandlersIgnoreSecretArn's two parametrize lists keep only src.data.handlers.scheduled_agent_handler, since
+    the findings handler no longer has _get_github_pat; its PAT-free guarantee moves to
+    tests/test_findings_processor_handler.py::test_handler_has_no_comparison_surface (no PAT getter, no scripts.llm
+    import), a stronger check. Nothing else in the file changes.
+- file: src/data/handlers/__init__.py
+  action: Modify
+  purpose: >-
+    Docstring line 2 becomes "findings_processor_handler - unions agent findings and routes priority-queue entries
+    (rec append retired, rec-5867)". Nothing else changes.
+bundled_recommendations: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- rec-5867's acceptance holds on the build head (no scripts.executor text in the handler and its test_rec_append_step_is_retired node passes) and the node fails before the change.
+- Every scripts.* and src.* module the handler imports is in the staged data-pipeline bundle (test_handler_first_party_imports_are_bundled), and the handler returns the same five-key dict production returns today.
+- After the governed deploy of a main commit that contains the merge, the deploy-prod-lambdas smoke job is green and prints the same five keys with skipped_comparison true, and the findings-processor log group has no ERROR or Traceback line since that deploy.
+- No step 1 or priority-queue assertion is removed or loosened; every removed test node tests deleted code and is recorded as a retirement disposition (Decision 235).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The five new module-level nodes pass (absent on the plan tree, so the plan PR replays this step red).
+  command: bin/venv-python -m pytest tests/test_findings_processor_handler.py::test_rec_append_step_is_retired tests/test_findings_processor_handler.py::test_result_matches_deployed_smoke_shape tests/test_findings_processor_handler.py::test_unified_write_failure_is_logged_not_raised tests/test_findings_processor_handler.py::test_handler_has_no_comparison_surface tests/test_findings_processor_handler.py::test_handler_first_party_imports_are_bundled -q
+  expected: exit 0 with 5 passed
+  fix_if: a node fails -- fix the handler, never the case
+  hermetic: true
+  graduation: graduate
+  graduation_check_id: findings-rec-append-retired
+  expected_literals:
+  - 5 passed
+- step: 2
+  phase: pre-deploy
+  action: rec-5867's acceptance command, verbatim.
+  command: "! grep -q 'scripts.executor' src/data/handlers/findings_processor_handler.py && bin/venv-python -m pytest tests/test_findings_processor_handler.py::test_rec_append_step_is_retired -q"
+  expected: exit 0 with 1 passed; on origin/main the grep finds the import, so the command fails before the change
+  fix_if: the grep matches (a comment or docstring naming the package counts too; reword it) or the node fails
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: Step 1's graduated record runs the same node; the grep half is the rec's closure probe, run by the Resolves closure job.
+  expected_literals:
+  - 1 passed
+- step: 3
+  phase: pre-deploy
+  action: The bundle-closure and no-comparison-surface nodes are red on the old handler.
+  command: git show origin/main:src/data/handlers/findings_processor_handler.py > src/data/handlers/findings_processor_handler.py; bin/venv-python -m pytest tests/test_findings_processor_handler.py::test_handler_first_party_imports_are_bundled tests/test_findings_processor_handler.py::test_handler_has_no_comparison_surface tests/test_findings_processor_handler.py::test_rec_append_step_is_retired -q; git checkout -q HEAD -- src/data/handlers/findings_processor_handler.py
+  expected: 3 failed on the old handler (run on a committed tree; the trailing checkout restores the build head)
+  fix_if: a node passes on the old handler -- it does not discriminate; strengthen it
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: A one-off red-before demonstration against origin/main's handler; step 1's graduated record keeps the green half.
+- step: 4
+  phase: pre-deploy
+  action: The PAT-retirement guard still passes with the narrowed parametrize.
+  command: bin/venv-python -m pytest tests/test_github_pat_retirement.py -q
+  expected: exit 0, every node passed
+  fix_if: a node fails -- fix the parametrize, never loosen another assertion
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: Already graduated as github-pat-secret-retired (its node_id is the whole file).
+  expected_literals:
+  - passed
+- step: 5
+  phase: pre-deploy
+  action: Stale-reference sweep -- no live code, test, config or workflow names the removed helpers, the retired output key or the compare prompt.
+  command: test -z "$(git grep -n -e '_next_agent_rec_id' -e '_load_compare_prompt' -e 'agent-recommendations.jsonl' -e 'findings-compare.prompt' -- src scripts tests config .github/workflows)" && echo SWEEP_OK
+  expected: SWEEP_OK
+  fix_if: a live hit -- remove or reword it if inside scope, else stop and report (plan amendment)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: A one-off sweep for this retirement; test_handler_has_no_comparison_surface guards the handler itself.
+- step: 6
+  phase: pre-deploy
+  action: The kept handler tests still pass, and the weakening candidates each carry a retirement disposition.
+  command: bin/venv-python -m pytest tests/test_findings_processor_handler.py -q && bin/venv-python -m scripts.validate --pre
+  expected: both exit 0 (every kept step 1 and queue-routing node passes; validate_weakening_dispositions included)
+  fix_if: a candidate lacks a disposition -- add a retirement entry citing the deleted symbol to this plan's weakening_dispositions; a candidate that is not a deleted-code test is restored, never dispositioned
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: The fast tier itself; graduating it would re-run validate inside validate.
+- step: 7
+  phase: pre-deploy
+  action: 'Touched set: only the scope files, the plan and the graduation shard change.'
+  command: test -z "$(git diff --name-only origin/main...HEAD | grep -vxF -e src/data/handlers/findings_processor_handler.py -e tests/test_findings_processor_handler.py -e tests/test_github_pat_retirement.py -e src/data/handlers/__init__.py -e docs/plans/PLAN-findings-rec-append-retirement.yaml -e config/agent/verification_registry/entries/findings-rec-append-retired.yaml)" && echo TOUCHED_OK
+  expected: TOUCHED_OK
+  fix_if: 'another path changed: revert it, or stop and report if the build needs it (plan amendment)'
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: A claim about this PR diff; validate_scope_boundary enforces the same boundary on every PR.
+- step: 8
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: Run on the committed clean tree as a tracked background task with a 2 h limit from the top-level session (a timeout is a block, never a pass). Exit 0, then --verify-head attests the HEAD tree.
+  fix_if: Fix the named finding in the changed files only; a failure outside scope is reported in the handoff with its output and whether it also fails on origin/main.
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: scripts.validate is the aggregate presubmit entrypoint; graduating it would recurse the harness into its own registry.
+- step: 9
+  phase: post-deploy
+  action: The governed deploy of a main commit containing the merge is green and its smoke prints the unchanged result.
+  command: >-
+    M=<merge sha>; bin/venv-python -c "import json,re,subprocess as s,sys; M=sys.argv[1]; g=lambda p: s.run(['gh','api',p],capture_output=True,text=True,check=True).stdout;
+    runs=json.loads(g('repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?per_page=50'))['workflow_runs'];
+    hits=[]; [hits.append((r['id'],j['id'])) for r in runs if r['conclusion']=='success' for j in json.loads(g(f'repos/otl-labs/ontheloop/actions/runs/{r[\"id\"]}/jobs'))['jobs'] if j['name']=='smoke' and j['conclusion']=='success'];
+    out=[]; [out.append((rid, m.group(1), d)) for rid,jid in hits for log in [g(f'repos/otl-labs/ontheloop/actions/jobs/{jid}/logs')] for m in [re.search(r'--expected-sha \"([0-9a-f]{40})\"', log)] for d in [re.search(r'(\{\"unified_count\".*?\})OK findings-processor smoke', log)] if m and d and s.run(['git','merge-base','--is-ancestor',M,m.group(1)]).returncode==0];
+    rid,sha,d=out[-1] if out else (None,None,None); keys=sorted(json.loads(d.group(1))) if d else None; print('DEPLOY_SMOKE_OK', rid, sha[:12]) if keys==['duplicate_count','new_rec_count','queue_entries_written','skipped_comparison','unified_count'] and json.loads(d.group(1))['skipped_comparison'] is True else print('NO_GREEN_DEPLOY', out[:1])" "$M"
+  expected: >-
+    DEPLOY_SMOKE_OK with a run id and a deployed sha that descends from the merge commit (git fetch origin main first).
+    The deploy waits for a main commit whose main-validate full tier passed (deploy-gate.yml, Decision 249), so it can
+    trail the merge; probed 2026-12-01 on run 44073671932 (the last prod deploy, 2026-11-17): job logs are readable
+    through gh api and the smoke line is {"unified_count": 0, "new_rec_count": 0, "duplicate_count": 0,
+    "queue_entries_written": 0, "skipped_comparison": true}.
+  fix_if: >-
+    a red deploy or smoke -- stop and RCA (Decision 55), never a local build_lambda --deploy (break-glass only,
+    Decision 125); no deploy within a day because main's full tier is red -- report to the coordinator with the red
+    run, never force-dispatch without the operator
+  hermetic: false
+  graduation: not-applicable
+- step: 10
+  phase: post-deploy
+  action: The deployed handler ran and logged no error since the deploy.
+  command: >-
+    T=<deploy run created_at, epoch ms>; bin/venv-python -c "import boto3,sys; t=int(sys.argv[1]); c=boto3.Session(profile_name='agent_platform',region_name='eu-west-2').client('logs');
+    f=lambda p: len(c.filter_log_events(logGroupName='/aws/lambda/agent-platform-findings-processor',startTime=t,filterPattern=p).get('events',[]));
+    bad=f('?ERROR ?Traceback ?ModuleNotFoundError'); new=f('\"rec-append step retired\"'); print('LOGS_OK' if bad==0 and new>=1 else ('LOGS_BAD', bad, new))" "$T"
+  expected: >-
+    LOGS_OK (the smoke invocation logged the new INFO line, and no ERROR, Traceback or ModuleNotFoundError line since
+    the deploy). Read grant probed 2026-12-01 with the agent_platform profile (describe-log-streams and
+    filter-log-events on this log group answered); filter_log_events pages, so a single page with nextToken and no
+    hit is re-read to the end before reporting LOGS_BAD.
+  fix_if: an error line -- stop and RCA (Decision 55); no new line -- the deploy did not ship this code, recheck step 9
+  hermetic: false
+  graduation: not-applicable
+- step: 11
+  phase: post-deploy
+  action: rec-5867 closed by the Resolves trailer; rec-758 claimed and closed as superseded (its import is removed, not moved).
+  command: bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; r,_=fetch_recs_by_ids(make_reader(profile='agent_platform'),['rec-5867','rec-758']); print(sorted((x['id'],x['status'],'ws-decision-growth' in (x.get('tags') or [])) for x in r))"
+  expected: >-
+    [('rec-5867', 'closed', True), ('rec-758', 'superseded', True)]. rec-758 is untagged and its acceptance requires a
+    module-level scripts.executor import, which this change removes, so it is closed by hand after merge:
+    scripts.ops_data_portal --update-rec rec-758 with tags [ws-decision-growth], status superseded and a resolution
+    naming rec-5867 and the merge sha, then this read-back.
+  fix_if: rec-5867 still open after the closure job -- read the closure job log and close it through the portal naming the merge sha
+  hermetic: false
+  graduation: not-applicable
+test_obligations:
+- source: src/data/handlers/findings_processor_handler.py
+  behavior: With a PAT present the handler neither compares nor appends, imports nothing from scripts.executor, and returns the five-key dict.
+  verification_step: 2
+  test_selector: tests/test_findings_processor_handler.py::test_rec_append_step_is_retired
+  red_green_expectation: red before (the old handler calls the comparison when a PAT is set), green after
+- source: tests/test_github_pat_retirement.py
+  behavior: The scheduled-agent handler still never reaches Secrets Manager from an ARN alone.
+  verification_step: 4
+  test_selector: tests/test_github_pat_retirement.py::TestHandlersIgnoreSecretArn
+  waiver_reason: A test-only edit narrowing a parametrize to the module that still has the getter; the guard for the other module moves to test_handler_has_no_comparison_surface.
+- source: src/data/handlers/__init__.py
+  behavior: Docstring only.
+  verification_step: 5
+  command: git grep -n -e '_next_agent_rec_id'
+  waiver_reason: A docstring line with no behaviour; the stale-reference sweep in step 5 covers the wording.
+constraints:
+- 'Never edit rec-5866''s files (child B, building in parallel): tests/checks/deps/test_no_retired_executor_imports.py, .importlinter, scripts/executor/**, src/schemas/**, scripts/ops_portal/**. Its guard exempts this handler; child D (rec-5868) removes that exemption.'
+- Never edit .github/workflows/deploy-prod-lambdas.yml, src/lambdas/data-pipeline/manifest.yaml or terraform/** -- the unchanged result keeps the smoke assertion true, and scripts/llm/github_models_client.py stays bundled for scheduled_agent_handler.
+- Step 1's log-and-continue on a failed unified write is kept as is; production behaviour does not change in this plan.
+- No rescue agents or workaround loops (Decision 55); nothing loosened to obtain green (Decision 235); deploys only through deploy-prod-lambdas.yml (Decision 125), never a local build_lambda --deploy.
+context:
+- 'Operator sign-off 2026-12-01 (rec-5572 four-way split): retire the append explicitly rather than revive it, name T4.12 cB as successor, deploy through the governed channel. Advisor and sign-off: shared store release-boundary/executor-retirement/.'
+- 'Fact probe 2026-12-01: terraform/personal/prod_lambdas.tf gives the function only S3_LOG_BUCKET (no GITHUB_PAT since rec-4539), so production returns at the no-PAT branch before the comparison; the executor import is unreachable there. The comparison and append are the local-only remainder this plan deletes; the comparison only fed the append, so it goes with it.'
+- 'rec-758 (Move Recommendation import out of the loop, untagged) is obsoleted, not bundled: its acceptance needs a module-level scripts.executor import. Closed by hand after merge (step 11).'
+- 'Residual left to Decision 61 / T4.12: the findings-processor role keeps its recommendations/* S3 grant, now unused; IAM edits route to tf-gated-apply, and the whole function retires with T4.12 cB/cF, so no rec is filed for it.'
+- 'test_handler_first_party_imports_are_bundled is not a duplicate of validate_lambda_bundle_completeness (Decision 79): that full-tier check only imports each handler module from the staged tree, so a lazy import inside handler() is never resolved; this node walks lazy imports too, which is how the executor import escaped.'
+- 'Decision 235 / 244 cl.5: the removed nodes (TestNextAgentRecId, TestHandlerStep2AgentComparison, test_priority_queue_entries_excluded_from_comparison_step, test_comparison_runs_when_pat_available) and the findings_processor_handler ids of the graduated github-pat-secret-retired file test deleted code; each is a retirement disposition and needs this plan''s human confirmation.'
+- 'Deploy timing: deploy-prod-lambdas ships only the newest main commit whose full tier passed (Decisions 249, 254 cl.2), through the deploy-code intent of Decision 283; steps 9-11 may trail the merge.'
+- 'Decision-scout r1 FLAGS_FOUND: 189 WARN (step 1 graduated the whole test file, which passes on the plan tree; fixed by naming only the five new nodes). CITE dec:61, dec:79, dec:125, dec:235, dec:247, dec:249, dec:283. Decisions triaged: 243 of 243. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 1. Serves: NS.1 2/5.'
+- 'red_overlap 2026-12-01 on 7c2a54aa: clear (no reds). Plan owner for amendments: the Decision Growth planning thread "Fix the findings Lambda''s executor import".'
+- 'Breadth: breadth_waived (selection_budget --paths over the 4 scope paths on 7c2a54aa: predicted CI test half 83.2-315.8 s against a 316 s allowance). If the measured CI test half exceeds it, the build reports to the planning thread; never --ignore-budget.'
+- 'The compare prompt .github/prompts/scheduled/findings-compare.prompt.md becomes unread but stays: T4.12 cF owns deleting that whole folder and editing its file-router.yaml row (500 of 500 effective lines on 7c2a54aa, so a row edit here would need relief). No gated or notice-class file is edited, so no wording run.'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:5646efdde9fabe5bcc9a79ddfdb869d9e04a70504d0a8e917a2f827d6359c5fd
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Edit src/data/handlers/findings_processor_handler.py per its scope row.
+- Edit tests/test_findings_processor_handler.py, tests/test_github_pat_retirement.py and src/data/handlers/__init__.py per their rows.
+- Run bin/venv-python -m scripts.checks.ops_governance.validate_weakening_candidates (or the fast tier) and add one retirement entry per removed test node to this plan's weakening_dispositions, citing the deleted symbol as src/data/handlers/findings_processor_handler.py::<name>.
+- Execute Verification Plan steps 1-8; loop until pass; on unrecoverable failure stop and RCA (Decision 55).
+- Squash-merge with a Resolves rec-5867 trailer, then run steps 9-11 after the governed deploy.
+- 'Report: what was implemented, verification results, deploy run id, rec read-backs.'
+rollback: >-
+  Revert the merge commit; the next green main commit redeploys the old handler through deploy-prod-lambdas.yml.
