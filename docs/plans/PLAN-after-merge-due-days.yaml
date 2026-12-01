@@ -65,18 +65,22 @@ scope:
       ("due_days_exempt.yaml is absent at the base path while the base already carries the exemption list; a
       relocation needs its own plan"). Otherwise one finding per HEAD pair absent at base ("due_days_exempt.yaml may
       only shrink: <slug> step <N> added; add after_merge_due_days to that plan instead"). Fail closed throughout: a
-      delete, a move or an EXEMPT_REL edit cannot reset the base.
+      delete, a move or an EXEMPT_REL edit cannot reset the base. repo_due_days(root, base, docs, present_names, *,
+      real) -> tuple[list[str], list[str]] (errors, advisories) is the check's one entry point: when real is false (the
+      plans_dir seam) it returns due_days_findings(docs, (), present_names) and no advisory, so fixture directories
+      never see the real pins; when real is true it parses root/EXEMPT_REL (a missing file or a ValueError is an
+      error line, never an exception), returns due_days_findings with those pins, adds exemption_additions(root,
+      base) when base is not None, and otherwise adds the advisory "no merge base resolves, so due_days_exempt.yaml
+      growth is unchecked (rec-5869)".
     new_imports: []
   - file: scripts/checks/roadmap/validate_plan_documents.py
     action: Modify
     purpose: >-
-      After the per-plan loop: when plans_dir is None, load the real list (vp_evidence.parse_exempt on
-      ROOT/EXEMPT_REL; a missing or unparseable file is an error) and pass it; under the plans_dir seam pass an empty
-      tuple, so fixture directories never see the real pins. errors gain vp_evidence.due_days_findings(docs, exempt,
-      {p.name for p in plan_paths}) over every plan found, so the rule holds in both tiers and on main, not only on the diff. When plans_dir is
-      None and a merge base resolves (wording_base), errors also gain vp_evidence.exemption_additions(ROOT,
-      wording_base); when none resolves, an advisory "no merge base resolves, so due_days_exempt.yaml growth is
-      unchecked (rec-5869)" is printed. Imported lazily beside plan_document (the existing ImportError arm covers it). 238 SLOC.
+      One unconditional call after the per-plan loop: errs, advs = vp_evidence.repo_due_days(ROOT, wording_base,
+      docs, {p.name for p in plan_paths}, real=plans_dir is None); errors += errs; advisories += advs. No branch is
+      added here, so every new line runs under the plans_dir seam and the mapped test file's 100% coverage holds
+      (validate_test_coverage); all real-repo arms live in vp_evidence.py, covered by tests/test_vp_evidence.py.
+      Imported lazily beside plan_document (the existing ImportError arm covers it). 238 SLOC.
     new_imports: [scripts.roadmap.vp_evidence]
   - file: docs/contracts/implement-scope-boundary.yaml
     action: Modify
@@ -105,10 +109,11 @@ scope:
     action: Modify
     purpose: >-
       The parse_exempt, due_days_findings and exemption_additions nodes (exemption_additions in a tmp git repo whose
-      base and head differ only in the list, and one whose head moves the list while the base carries the token);
-      map_source_to_test resolves vp_evidence.py here. Extra
-      nodes for each fail-closed arm (no base path, unparseable base or HEAD, missing HEAD) may sit in the same file
-      beyond the ones step 1 names, for new-code coverage.
+      base and head differ only in the list, and one whose head moves the list while the base carries the token),
+      plus repo_due_days' real arm (missing list error, no-base advisory) and seam arm; map_source_to_test resolves
+      vp_evidence.py here and validate_test_coverage measures it only through this file, so extra nodes for every
+      fail-closed arm (git show failure, git grep other exit, unparseable base or HEAD, missing HEAD) must sit here
+      beyond the ones step 1 names.
   - file: tests/checks/roadmap/test_validate_plan_documents_due_days.py
     action: Create
     purpose: >-
@@ -149,15 +154,16 @@ verification_plan:
       tests/test_vp_evidence.py::test_an_added_exemption_is_refused
       tests/test_vp_evidence.py::test_missing_or_malformed_exempt_file_fails_closed
       tests/test_vp_evidence.py::test_moved_exempt_list_fails_closed
+      tests/test_vp_evidence.py::test_repo_due_days_real_and_seam_arms
       tests/checks/roadmap/test_validate_plan_documents_due_days.py::test_after_merge_step_without_due_days_fails_the_check
       tests/checks/roadmap/test_validate_plan_documents_due_days.py::test_fixture_dir_ignores_the_real_exempt_list
       tests/checks/verification/validate_scope_boundary/test_after_merge_due_guard.py::test_a_build_cannot_change_its_due_days
       -q
-    expected: Eleven passed, none skipped.
+    expected: Twelve passed, none skipped.
     fix_if: A node fails, is skipped or is missing.
     hermetic: true
     expected_literals:
-      - 11 passed
+      - 12 passed
     graduation: graduate
     graduation_check_id: after-merge-due-days-units
   - step: 2
@@ -284,6 +290,15 @@ gate_rounds:
       - {id: AMD3-06, severity: nit, origin: judgement, anchor: "context[10]", subject: "refresh rec-5855 merge and 493 of 500 SLOC; seed includes after-merge-review-rules steps 5-8", disposition: fixed}
       - {id: AMD3-07, severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "VP step 4 left unmarked, reason recorded in context", disposition: fixed}
   - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:5c70b3a169e0e7024fa55df62568cde23dadced7fff7d9f32949d3cc49424e48"}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 1
+    category_consistency: []
+    findings:
+      - {id: AMD4-01, severity: blocking, origin: mechanical, anchor: "scope[scripts/checks/roadmap/validate_plan_documents.py].purpose", subject: "real-repo arms unreachable from the mapped test file fail validate_test_coverage; move them into vp_evidence.repo_due_days", disposition: fixed}
+      - {id: AMD4-02, severity: nit, origin: mechanical, anchor: "scope[tests/test_vp_evidence.py].purpose", subject: "every fail-closed arm needs a node in the mapped test file", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -297,7 +312,7 @@ execution_steps:
   - Call them from validate_plan_documents after the per-plan loop (real list only when plans_dir is None).
   - Add the prohibited_field_edits row, extend the amendment_procedure sentence and add a terse amendment_log entry in implement-scope-boundary.yaml.
   - Add the template line to .claude/skills/planning/SKILL.md, compacting elsewhere so its prose bytes do not grow.
-  - Write the eleven step-1 test nodes plus any fail-closed coverage nodes.
+  - Write the twelve step-1 test nodes plus a node in tests/test_vp_evidence.py for every fail-closed arm, so vp_evidence.py reaches 100% from its mapped test file alone.
   - 'Just before merge, re-measure the pins against current origin/main and add any racing step to the seed list (allowed: the list is absent at base); after merge, a racing plan is fixed forward by its own plan PR adding the field, never by growing the list.'
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results; tell the coordinator the merge sha and the final due_days_exempt.yaml rows.'
