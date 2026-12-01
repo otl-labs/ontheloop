@@ -294,21 +294,6 @@ class TestReachabilityOracle:
         )
         assert result == {"action": "none", "rec_id": None}
 
-    def test_record_sha_resolves_through_the_commit_map(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A deploy record written before a history rewrite names the old SHA; it is fresh exactly when its rewritten
-        commit is (the stub knows only the rewritten SHA, as git does once the old objects are gone)."""
-        built = rw.build(tmp_path / "rewritten")
-        monkeypatch.chdir(built.root)
-        latest = "d024e63f" * 5
-        stub = GitRunnerStub(head_latest=latest, reachable={built.new[-1]: latest})
-        result = detect_prod_code_drift(
-            git_runner=stub,
-            s3_client=_FakeDeployRecordsS3(default_sha=built.old[-1]),
-            portal_caller=lambda a, f: "rec-x",
-            open_recs=[],
-        )
-        assert result == {"action": "none", "rec_id": None}
-
     def test_null_source_git_sha_field_on_a_present_record_is_stale(self) -> None:
         """A break-glass local deploy sets source_git_sha: null (no GITHUB_SHA). This drives an
         explicit null FIELD through a real, present record (distinct from test_missing_record_
@@ -369,6 +354,22 @@ class TestReachabilityOracle:
             raise AssertionError("expected RuntimeError for a shallow clone")
         except RuntimeError as exc:
             assert "shallow" in str(exc)
+
+
+def test_record_sha_resolves_through_the_commit_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deploy record written before a history rewrite names the old SHA; it is fresh exactly when its rewritten
+    commit is (the stub knows only the rewritten SHA, as git does once the old objects are gone)."""
+    built = rw.build(tmp_path / "rewritten")
+    monkeypatch.chdir(built.root)
+    latest = "d024e63f" * 5
+    stub = GitRunnerStub(head_latest=latest, reachable={built.new[-1]: latest})
+    result = detect_prod_code_drift(
+        git_runner=stub,
+        s3_client=_FakeDeployRecordsS3(default_sha=built.old[-1]),
+        portal_caller=lambda a, f: "rec-x",
+        open_recs=[],
+    )
+    assert result == {"action": "none", "rec_id": None}
 
 
 class TestSettledGreenTarget:

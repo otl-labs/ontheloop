@@ -120,12 +120,13 @@ class TestCountUnappliedTfCommits:
 
         assert count_unapplied_tf_commits("abc123", git_runner=_fail) == 0
 
-    def test_unapplied_count_resolves_the_record_sha_through_the_commit_map(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        built = rw.build(tmp_path / "rewritten")
-        monkeypatch.chdir(built.root)
-        assert count_unapplied_tf_commits(built.old[-2]) == count_unapplied_tf_commits(built.new[-2]) == 1
+
+def test_unapplied_count_resolves_the_record_sha_through_the_commit_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = rw.build(tmp_path / "rewritten")
+    monkeypatch.chdir(built.root)
+    assert count_unapplied_tf_commits(built.old[-2]) == count_unapplied_tf_commits(built.new[-2]) == 1
 
 
 class TestReadConvergenceRecord:

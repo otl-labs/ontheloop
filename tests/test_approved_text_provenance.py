@@ -161,19 +161,6 @@ class TestGrandfather:
         verdict = prov.provenance(SLUG, sidecar, repo, lambda s, d: seen.append((s, d)) or prov.Verdict(prov.MISSING), ref)
         assert verdict.kind == prov.MISSING and seen == [(SLUG, approved_words.approved_digest(sidecar))]
 
-    def test_grandfather_ref_resolves_through_an_injected_translate(self, tmp_path, monkeypatch) -> None:
-        repo, ref = _pinned_repo(tmp_path, monkeypatch)
-        old = "ab" * 20
-        monkeypatch.setattr(prov, "GRANDFATHER_REF", old)
-
-        def missing(slug: str, digest: str) -> prov.Verdict:
-            return prov.Verdict(prov.MISSING)
-
-        assert prov.provenance(SLUG, _sidecar([BLOCK]), repo, missing).kind == prov.UNVERIFIED
-        assert "translate" in inspect.signature(prov.provenance).parameters, "provenance takes no injected translate"
-        verdict = prov.provenance(SLUG, _sidecar([BLOCK]), repo, missing, translate=lambda sha: ref if sha == old else sha)
-        assert verdict == prov.Verdict(prov.GRANDFATHERED, f"at {ref[:12]}")
-
     def test_a_translate_error_is_unverified_naming_the_commit_map(self, tmp_path, monkeypatch) -> None:
         repo, ref = _pinned_repo(tmp_path, monkeypatch)
 
@@ -198,6 +185,20 @@ class TestGrandfather:
     @pytest.mark.parametrize("kind", [prov.APPROVED, prov.GRANDFATHERED])
     def test_a_passing_answer_never_fails(self, kind) -> None:
         assert prov.is_failure(prov.Verdict(kind), "enforce") is False
+
+
+def test_grandfather_ref_resolves_through_an_injected_translate(tmp_path, monkeypatch) -> None:
+    repo, ref = _pinned_repo(tmp_path, monkeypatch)
+    old = "ab" * 20
+    monkeypatch.setattr(prov, "GRANDFATHER_REF", old)
+
+    def missing(slug: str, digest: str) -> prov.Verdict:
+        return prov.Verdict(prov.MISSING)
+
+    assert prov.provenance(SLUG, _sidecar([BLOCK]), repo, missing).kind == prov.UNVERIFIED
+    assert "translate" in inspect.signature(prov.provenance).parameters, "provenance takes no injected translate"
+    verdict = prov.provenance(SLUG, _sidecar([BLOCK]), repo, missing, translate=lambda sha: ref if sha == old else sha)
+    assert verdict == prov.Verdict(prov.GRANDFATHERED, f"at {ref[:12]}")
 
 
 class TestDeadline:
