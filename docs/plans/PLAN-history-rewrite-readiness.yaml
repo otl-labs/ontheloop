@@ -28,7 +28,9 @@ scope:
     purpose: >-
       The one reader of config/history_scrub/commit-map.txt, read at the base ref (git show origin/main:<path>, as
       _precommit_scope and _marker_guard read protected inputs), never from the working tree, so a pull request cannot
-      change its own map; identity when the ref or the file is absent; malformed = CommitMapError, as is any row whose
+      change its own map; identity when the file is absent at the ref, and when the ref does not resolve (as today in a
+      clone without origin/main) with one stderr line the first time a full SHA the clone cannot resolve is looked up,
+      so a consumer is never silently blind; malformed = CommitMapError, as is any row whose
       old SHA is reachable from the ref it was read at (a map is only valid once its old commits are gone, so a map
       merged before the cutover cannot steer a gate). API new_for, old_for, aliases, and translator(root) (a lazily
       loading new_for to inject into the approved-text core); CommitMapError subclasses ValueError. The build subcommand turns git-filter-repo's commit-map into the file; new-for serves shell consumers.
@@ -268,6 +270,7 @@ verification_plan:
       "tests/history_scrub/test_commit_map.py::test_every_sha_consumer_resolves_a_rewritten_sha_through_the_map[ci_rca_lifecycle]"
       "tests/history_scrub/test_commit_map.py::test_every_sha_consumer_resolves_a_rewritten_sha_through_the_map[golden_gates]"
       tests/history_scrub/test_commit_map.py::test_absent_map_is_identity
+      tests/history_scrub/test_commit_map.py::test_unresolvable_ref_is_identity_and_warns_once
       tests/history_scrub/test_commit_map.py::test_new_for_old_for_and_aliases_round_trip
       tests/history_scrub/test_commit_map.py::test_unique_prefix_resolves_and_ambiguous_prefix_fails
       tests/history_scrub/test_commit_map.py::test_malformed_map_fails_loudly
@@ -471,7 +474,8 @@ test_obligations:
       linked test imports the package, so a broken marker fails collection there.
   - source: scripts/history_scrub/commit_map.py
     behavior: >-
-      Identity without a map; reads the map at origin/main only; refuses rows whose old SHA is reachable from that ref;
+      Identity without a map; an unresolvable ref is the identity and warns once on an unresolvable SHA; reads the map
+      at origin/main only; refuses rows whose old SHA is reachable from that ref;
       translation both ways and by unique prefix; fail-loud on a malformed map; build keeps only reachable rewritten
       commits; stdlib only.
     verification_step: 1
@@ -622,13 +626,13 @@ constraints:
   - No rescue agents or workaround loops (Decision 55); never skip, disable or quarantine a test to get green.
 context:
   - >-
-    Decision-scout round 5: FLAGS_FOUND. CITE: 290, 224, 256, 254, 249, 272, 246, 279, 177, 142, 244, 235, 293, 247.
+    Decision-scout round 6: FLAGS_FOUND. CITE: 290, 224, 256, 254, 249, 272, 246, 279, 177, 142, 244, 235, 293, 247.
     Decisions triaged: 243 of 243. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 2/5. Answers: 163
-    -> step 3; 246 -> map read at origin/main; 244 -> code_drift above _is_fresh, step 6; 166 -> banner; 279 -> CODEOWNERS
-    to rec-5844; 290 -> scan widened; 254 -> run tree_id test; 283 (r3) -> reconcile not routed, rec-5844 holds the push;
-    256 (r4) -> account via scripts.aws_identity.caller_arn; 290 (r5 SPIRIT NOTE, the public map as a brute-force oracle
-    for a redacted literal) -> accepted residual with no marginal exposure (old SHAs stay public in Actions runs, records
-    and citations; refs/pull still serves old objects), within the operator's proportionate ruling; noted on rec-5844.
+    -> step 3; 246 -> map at origin/main; 244 -> code_drift above _is_fresh, step 6; 166 -> banner; 279 -> CODEOWNERS
+    untouched; 290 -> scan widened; 254 -> run tree_id test; 283 -> rec-5844 holds the push while a record is red; 256 ->
+    scripts.aws_identity.caller_arn; 290 (r5 SPIRIT NOTE, the public map as a brute-force oracle for a redacted literal)
+    -> accepted residual, no marginal exposure (old SHAs public in Actions runs, records, citations; refs/pull serves old
+    objects), within the operator's ruling, on rec-5844; 208 (r6 NOTE) -> an unresolvable ref warns, never silent.
   - >-
     Operator rulings 2026-12-01 (cmsg_017f94mmYqSe3q2p9o6tPW3UJWRCF6uwBihgbeAtsFNfzN, cmsg_017f94mmYqSe3q2p9o6tPW3UVjwfbhre5KnaKgPTaiZzoC):
     rewrite regardless of Support, proportionate; one pass, three classes. Evidence: /mnt/project-files/history-scrub/.
@@ -688,6 +692,8 @@ gate_rounds:
       - {id: 10-push-before, severity: nit, origin: judgement, anchor: "context[2]", subject: "push-moment github.event.before users listed as not routed, owned by rec-5844", disposition: fixed}
       - {id: 12c-1-param-ids, severity: nit, origin: mechanical, anchor: "test_obligations[scripts/ops_portal/ci_rca_lifecycle.py]", subject: "parametrize ids pinned and hosted in step 1", disposition: fixed}
       - {id: 11-red-before, severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "red-before restated as each focused test failing by assertion", disposition: fixed}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:88a6cf1385be53839f3c9472772851260e8154ad138f74a90d59db22bbfd3f40"}
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a8c45e772883e3b034767c47894a24356057075416339a8009b8dcdc5ef1cfde"}
   - gate: plan-critique
     round: 2
     verdict: REVISE
@@ -708,8 +714,7 @@ gate_rounds:
       - {id: 10-binary-blobs, severity: nit, origin: judgement, anchor: "execution_steps[3]", subject: "scan matches binary blobs and flags them", disposition: fixed}
       - {id: 12c-cli-root-flag, severity: nit, origin: mechanical, anchor: "execution_steps[0]", subject: "new-for gains --root", disposition: fixed}
       - {id: 12c-vp5-large-files, severity: nit, origin: mechanical, anchor: "verification_plan[5]", subject: "map size asserted directly against the 500 KB limit", disposition: fixed}
-  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:88a6cf1385be53839f3c9472772851260e8154ad138f74a90d59db22bbfd3f40"}
-  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a8c45e772883e3b034767c47894a24356057075416339a8009b8dcdc5ef1cfde"}
+  - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9e47a574501645db0cfbea1e36558604534cb758231824733c58f8e098967e94"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -719,8 +724,10 @@ pre_implementation_checklist:
 execution_steps:
   - >-
     1. scripts/history_scrub/commit_map.py and its tests: load(root, ref='origin/main') reads
-    config/history_scrub/commit-map.txt with git show <ref>:<path> in root (never the working tree); a missing ref or a
-    missing file at the ref is the identity. Format: line 1 '# GENERATED -- DO NOT EDIT (python -m
+    config/history_scrub/commit-map.txt with git show <ref>:<path> in root (never the working tree); a missing file at the ref is the
+    identity; an unresolvable ref is the identity too, but the first lookup of a 40-hex SHA the clone cannot resolve
+    prints 'COMMIT_MAP UNAVAILABLE ref=<ref> root=<root>' to stderr once per load (no value, no extra git call when
+    the ref resolves). Format: line 1 '# GENERATED -- DO NOT EDIT (python -m
     scripts.history_scrub.commit_map build)', other '# ' comment lines, then '<old40> <new40>' rows, lowercase, sorted
     by old. A row that is not two 40-hex SHAs, a duplicate old or new, an old==new row, or a row whose old SHA is
     reachable from the read ref (one git rev-list <ref> set, cached with the blob id) raises CommitMapError naming the
