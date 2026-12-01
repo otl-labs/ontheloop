@@ -74,18 +74,20 @@ def mark_pr(pr: PrOutcome, status: str, boundaries: list[float]) -> None:
         pr.mark = "pending"
         return
     if status != "counting" or not boundaries:
-        pr.mark, pr.uncounted_reason = "uncounted", "calibrating"
+        pr.mark = "uncounted"
+        pr.uncounted_reason = "calibrating"
         return
+    last = len(boundaries)
     paired = [h for h in pr.heads if _paired(h)]
     segs = [_segment(h, boundaries) for h in paired]
-    if any(s >= 1 and h.outcome == "break" for s, h in zip(segs, paired, strict=True)):
+    if any(s == last and h.outcome == "break" for s, h in zip(segs, paired, strict=True)):
         pr.mark = "break"
-        pr.segment = max(s for s, h in zip(segs, paired, strict=True) if h.outcome == "break")
+        pr.segment = last
         return
     pr.mark = "uncounted"
-    if paired and 0 in segs:
-        pr.uncounted_reason = "before_counting_starts" if all(s == 0 for s in segs) else "straddle"
-    elif len(set(segs)) > 1:
+    if paired and all(s == 0 for s in segs):
+        pr.uncounted_reason = "before_counting_starts"
+    elif any(s < last for s in segs):
         pr.uncounted_reason = "straddle"
     elif any(h.detail.get("in_session_revise") and not _paired(h) and h.skip_reason for h in pr.heads):
         pr.uncounted_reason = "unjudged_revise"
@@ -95,7 +97,7 @@ def mark_pr(pr: PrOutcome, status: str, boundaries: list[float]) -> None:
         pr.mark = "skipped"
         pr.skip_reason = next((h.skip_reason for h in pr.heads), None)
     else:
-        pr.mark, pr.segment = "counted", segs[0]
+        pr.mark, pr.segment = "counted", last
 
 
 def _share(num: int, den: int) -> float | None:
@@ -144,7 +146,7 @@ def count_window(
     for pr in scored:
         if pr.mark == "break":
             streak = 0
-        elif pr.segment == len(boundaries):
+        else:
             streak += 1
     judged = _inputs(prs)
     in_window = [h for _p, h in judged]

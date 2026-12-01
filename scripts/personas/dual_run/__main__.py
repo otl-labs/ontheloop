@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.parse
 from collections import defaultdict
@@ -42,10 +43,14 @@ def day_of(value: float) -> str:
     return datetime.fromtimestamp(value, UTC).date().isoformat()
 
 
+_ANCHOR_LINE = re.compile(r"(.+):(\d+)")
+_ANCHOR_ID = re.compile(r"(.+):(\d+):[^:]*")
+
+
 def finding_of(row: FindingRow) -> Finding:
-    parts = (row.anchor or "").rsplit(":", 2)
-    file = parts[0] if len(parts) == 3 else (row.anchor or "")
-    line = int(parts[1]) if len(parts) == 3 and parts[1].isdigit() else None
+    anchor = row.anchor or ""
+    found = _ANCHOR_LINE.fullmatch(anchor) or _ANCHOR_ID.fullmatch(anchor)
+    file, line = (found.group(1), int(found.group(2))) if found else (anchor, None)
     return Finding(file, line, row.severity, row.finding_id)
 
 

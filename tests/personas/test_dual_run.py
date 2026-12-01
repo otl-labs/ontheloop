@@ -546,7 +546,13 @@ def test_code_reviewer_outcomes_unchanged_under_the_generic_row() -> None:
         ["REVISE"],
         ["PROCEED"],
     )
-    assert BASE.match_rule == {"kind": "file_line", "same_file": True, "line_tolerance": 5} and BASE.tracked_severities == []
+    assert BASE.match_rule == {
+        "kind": "file_line",
+        "same_file": True,
+        "line_tolerance": 5,
+        "file_level": "same_file",
+    }
+    assert BASE.tracked_severities == []
     assert BASE.seed_requirement == {"key": "seed_key_sha256"} and BASE.watched_paths == []
     assert [(s.path, s.heading) for s in BASE.reference_protocol] == [(count.IMPLEMENT, count.HEADING)]
     high = (fnd(),)
