@@ -1,0 +1,368 @@
+schema_version: 7
+implementation_declared: false
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: personal-detail-commit-guards
+intent: >-
+  Hold Decision 290 cl.2's boundary for personal contact details at commit time, for the founder and any future
+  collaborator: the never-commit hook blocks personal free-mail address shapes and the Neon organisation id shape
+  (rec-4867), backed by two new src/sensitive_values identity classes so the content reader masks them too; a
+  commit-msg hook and a pull-request check refuse author, committer and trailer addresses outside a closed allowlist,
+  and the pull-request check also scans every commit's added lines, because a squash-merged pull request keeps each
+  pre-squash commit public. Lands before the history scrub (rec-5834) so nothing re-enters.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-personal-detail-commit-guards.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category) -- resolves rec-5833 (High) and bundles rec-4867 (Medium), the operator's
+  2026-11-19 ask; first of three plans (then the rewrite readiness and cutover children of rec-5834). No tier_item
+  criterion claimed.
+cites: [dec:290, dec:239, dec:246, dec:272, dec:279, dec:79, dec:100]
+amends: []
+introduces: []
+scope:
+  - file: src/sensitive_values/classes.py
+    action: Modify
+    purpose: >-
+      Two identity-family whole-match rows, shape only: FREEMAIL_ADDRESS and NEON_ORG_ID (exact shapes in
+      execution_steps[0]).
+  - file: src/sensitive_values/profiles.py
+    action: Modify
+    purpose: >-
+      Append both to read_masked only (identity classes mask at read, as ACCOUNT_ID does; write_time stays
+      credentials-only, Decision 239 cl.2).
+  - file: .pre-commit-config.yaml
+    action: Modify
+    purpose: >-
+      Two new branches on block-sensitive-identifiers byte-equal to the class patterns, its name naming them, and a
+      commit-identity hook at the commit-msg stage.
+  - file: scripts/checks/misc/sensitive_value_corpus.py
+    action: Modify
+    purpose: Runtime-built positives and negatives for the two classes; no literal shape committed.
+  - file: tests/sensitive_values/test_copies_no_stronger.py
+    action: Modify
+    purpose: HOOK_BRANCH_DIGESTS gains the two new branch digests.
+  - file: scripts/session/commit_identity.py
+    action: Create
+    purpose: >-
+      Pure identity rule (refusals, trailer_addresses) over a closed allowlist, plus the commit-msg CLI. Messages name
+      the field and the reason, never the address.
+  - file: scripts/checks/hygiene/validate_commit_identity.py
+    action: Create
+    purpose: >-
+      Pull-request range check: the identity rule on each non-merge commit's metadata and the hook's entry regex over
+      each commit's added lines; a no-op in push context (main).
+    new_imports: [scripts.session.commit_identity]
+  - file: scripts/checks/hygiene/_manifest.py
+    action: Modify
+    purpose: One Entry for validate_commit_identity, pre=True only (the validate_decision_append_only precedent).
+  - file: tests/checks/hygiene/test__manifest.py
+    action: Modify
+    purpose: Mirror test lists the new entry.
+  - file: config/ci_rca_taxonomy.yaml
+    action: Modify
+    purpose: function_to_category row for validate_commit_identity.
+  - file: tests/hooks/test_never_commit_personal_details.py
+    action: Create
+    purpose: >-
+      rec-5833 acceptance: test_blocks_free_mail_address_shape and test_refuses_free_mail_commit_identity, plus
+      committer, trailer and allowlist-pass cases.
+  - file: tests/hooks/test_never_commit_neon_ids.py
+    action: Create
+    purpose: rec-4867 acceptance test_blocks_neon_organisation_id_shape, and a file-name negative.
+  - file: tests/checks/hygiene/test_validate_commit_identity.py
+    action: Create
+    purpose: >-
+      Temp-repo tests of the range check: added-then-removed address fails, bad author fails, push context is a
+      no-op, merge commits and excluded paths are skipped, failures never print the value.
+  - file: docs/contracts/public-identity.yaml
+    action: Modify
+    purpose: Class wording, two enforcer lines and one amendment_log row (sidecar-bound).
+  - file: AGENTS.md
+    action: Modify
+    purpose: The never-commit bullet names the new shapes and the identity guard (sidecar-bound).
+  - file: CONTRIBUTING.md
+    action: Modify
+    purpose: Contributors commit with a GitHub no-reply address (sidecar-bound).
+bundled_recommendations: [rec-5833, rec-4867]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    The three rec acceptance selectors (tests/hooks/test_never_commit_personal_details.py::test_blocks_free_mail_address_shape,
+    ::test_refuses_free_mail_commit_identity, tests/hooks/test_never_commit_neon_ids.py::test_blocks_neon_organisation_id_shape)
+    pass, and each fails on origin/main.
+  - The extended hook passes over every tracked file, and the identity rule refuses no author, committer or trailer
+    address on any commit reachable from any branch or pull request today (no false positive on real metadata).
+  - A pull request whose earlier commit added a personal free-mail address fails --pre even when a later commit removed
+    it; the check never runs on main; no open pull request goes red because of it.
+  - The deployed content reader's masked envelope carries main's read_masked fingerprint.
+  - rec-5833 and rec-4867 close on merge.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Acceptance, hook, class, manifest and range-check tests.
+    command: >-
+      bin/venv-python -m pytest tests/hooks/test_never_commit_personal_details.py tests/hooks/test_never_commit_neon_ids.py
+      tests/checks/hygiene/test_validate_commit_identity.py tests/checks/hygiene/test__manifest.py tests/sensitive_values -q
+    expected: Exit 0; the three acceptance selectors fail on origin/main and pass after.
+    fix_if: A failure names the shape, identity or commit that disagrees; fix the code, never loosen a test.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      Duplicates the suites the full tier already runs (tests/hooks, tests/checks, tests/sensitive_values).
+  - step: 2
+    phase: pre-deploy
+    action: The extended hook passes over the whole tree (what --pre runs when the pre-commit config changes).
+    command: bin/venv-python -m pre_commit run block-sensitive-identifiers --all-files && echo HOOK_TREE_OK
+    expected: Exit 0 and HOOK_TREE_OK printed.
+    fix_if: >-
+      A hit is either a real committed value (stop; report its path and class only, never the value) or a false
+      positive (tighten the shape and add its corpus negative).
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      Duplicates --pre's escalation to --all-files whenever .pre-commit-config.yaml changes
+      (scripts/checks/_precommit_scope.py).
+  - step: 3
+    phase: pre-deploy
+    action: No false positive on real metadata -- the identity rule over every commit reachable from any local ref.
+    command: >-
+      bin/venv-python -c "import subprocess; from scripts.session.commit_identity import refusals, trailer_addresses;
+      out=subprocess.run(['git','log','--all','--format=%ae%x1f%ce%x1f%B%x1e'],capture_output=True,text=True,check=True).stdout;
+      recs=[r.strip().split(chr(31),2) for r in out.split(chr(30)) if r.strip()];
+      bad=sum(bool(refusals(a,c,trailer_addresses(b))) for a,c,b in recs);
+      print('IDENTITY_COMMITS', len(recs)>2000, 'IDENTITY_REFUSALS', bad); raise SystemExit(bad)"
+    expected: Exit 0 and "IDENTITY_COMMITS True IDENTITY_REFUSALS 0" printed.
+    fix_if: >-
+      A refusal on a vendor or bot address means the allowlist misses it: add it with a test. A refusal on a personal
+      address in history is a finding for the scrub plan (report the commit and field only), never a reason to widen.
+    hermetic: true
+    expected_literals: ["IDENTITY_REFUSALS 0"]
+    graduation: waive
+    graduation_waiver_reason: >-
+      One-time evidence over today's history (vp-red-before.yaml); the standing guard is validate_commit_identity on
+      every pull request.
+  - step: 4
+    phase: pre-deploy
+    action: The registered check passes on this build's own commits.
+    command: >-
+      bin/venv-python -c "from scripts.checks.hygiene.validate_commit_identity import validate_commit_identity as v;
+      f=[]; v(f); print('IDENTITY_FAILED', f); assert not f"
+    expected: Exit 0 and IDENTITY_FAILED [] printed.
+    fix_if: A failure names a build commit; fix that commit's content in a new commit, never amend a pushed commit.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Reads this branch's commit range, gone after the squash merge; the standing guard is the registered check.
+  - step: 5
+    phase: pre-deploy
+    action: No open pull request goes red -- the range check over every open pull request's own commits.
+    command: >-
+      bin/venv-python -c "import json,subprocess as s; from scripts.checks.hygiene.validate_commit_identity import validate_commit_identity as v;
+      prs=[p['number'] for p in json.loads(s.run(['gh','api','repos/otl-labs/ontheloop/pulls?state=open&per_page=100'],capture_output=True,text=True,check=True).stdout)];
+      [s.run(['git','fetch','-q','origin',f'+refs/pull/{n}/head:refs/remotes/pr/{n}'],check=True) for n in prs]; res={n:[] for n in prs};
+      [v(res[n], base=s.run(['git','merge-base','origin/main',f'pr/{n}'],capture_output=True,text=True,check=True).stdout.strip(), head=f'pr/{n}') for n in prs];
+      red=sorted(n for n,f in res.items() if f); print('OPEN_PRS', len(prs), 'RED', red); raise SystemExit(bool(red))"
+    expected: Exit 0 and "RED []" printed after the open pull request count.
+    fix_if: >-
+      A red pull request names its commit and class; a real value there is reported to the operator (path and class
+      only) before this build merges.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Reads the set of pull requests open at build time; one-time evidence.
+  - step: 6
+    phase: pre-deploy
+    action: Approval routing in pull-request mode -- every gated file this build changes is sidecar-bound.
+    command: >-
+      bin/venv-python -c "import io,re,sys; from scripts.checks.roadmap.validate_approval_routing import validate_approval_routing as v;
+      b=io.StringIO(); o=sys.stdout; sys.stdout=b; f=[]; v(f, base='origin/main', event='pull_request'); sys.stdout=o;
+      got=sorted(set(re.findall(r'FAIL: (\S+): gated text changed', b.getvalue()))); print('ROUTING', got); assert got==[], b.getvalue()"
+    expected: Exit 0 and "ROUTING []" printed.
+    fix_if: A file listed means its diff left the sidecar; apply the approved text verbatim.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Reads transient pull-request diff state; the standing guard is validate_approval_routing on every pull request.
+  - step: 7
+    phase: pre-deploy
+    action: Run the full tier before handoff (backgrounded, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure -- fix in scope and re-run; a failure outside scope is a plan defect.
+    hermetic: false
+    graduation: not-applicable
+  - step: 8
+    phase: post-deploy
+    action: >-
+      Decision 79 for ducklake_telemetry_content_reader (the only active artifact packaging src/sensitive_values;
+      data-pipeline's manifest excludes it): its next operator-approved deploy-telemetry-content run deploys a commit
+      containing the build (this build never dispatches one, Decision 272). Waits on the operator; reported pending.
+    command: >-
+      git fetch -q origin main && build=$(git log -1 --format=%H -E --grep='^Resolves: .*rec-5833([^0-9]|$)' origin/main) && test -n
+      "$build" && ok= && for id in $(gh api
+      'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq
+      '.workflow_runs[].id'); do job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] |
+      select(.name=="record" and .conclusion=="success") | .id'); [ -n "$job" ] || continue; deployed=$(gh api
+      "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' '
+      -f2); echo "run $id deployed $deployed"; if git merge-base --is-ancestor "$build" "$deployed"; then echo contains; ok=1;
+      fi; break; done; test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: No approved run since the merge (wait, never dispatch), or the run failed (the content channel's own recovery).
+    hermetic: false
+    graduation: not-applicable
+  - step: 9
+    phase: post-deploy
+    action: >-
+      The live reader runs the new profile: a masked transcript read's envelope detector equals main's
+      fingerprint('read_masked'). Prints a boolean and a row count only, never text. Waits on VP 8.
+    command: >-
+      OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python -c "import datetime as d; from scripts.telemetry_capture.read_route import
+      content_reader, make_routed_reader; from src.sensitive_values import fingerprint; c=content_reader('agent_platform');
+      t=d.datetime.now(d.UTC).date(); roots=make_routed_reader(profile='agent_platform').named('telemetry_root_sessions',
+      day_from=(t-d.timedelta(days=1)).isoformat(), day_to=t.isoformat()); assert roots, 'no root session in 2 days';
+      env=c.named('session_transcript_masked', session_id=roots[-1]['session_id'], offset=0, max_rows=1)[0];
+      ok=env['detector']==fingerprint('read_masked'); print('DETECTOR_MATCH', ok, len(env['rows'])); raise SystemExit(0 if ok else 1)"
+    expected: Exit 0 and DETECTOR_MATCH True printed.
+    fix_if: False means the deployed reader predates the build (VP 8).
+    hermetic: false
+    graduation: not-applicable
+  - step: 10
+    phase: post-deploy
+    action: rec-5833 and rec-4867 closed by the merge's Resolves trailer.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader;
+      rows,_=fetch_recs_by_ids(make_reader(), ['rec-5833','rec-4867']); s={r['id']:r['status'] for r in rows}; print(s);
+      assert s=={'rec-5833':'closed','rec-4867':'closed'}"
+    expected: Exit 0; both closed.
+    fix_if: An open rec means its acceptance failed at closure or the trailer was lost; read the closure job log.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: src/sensitive_values/classes.py
+    behavior: FREEMAIL_ADDRESS and NEON_ORG_ID match every corpus positive and no negative, and mask under read_masked.
+    verification_step: 1
+    test_selector: tests/sensitive_values
+    red_green_expectation: red before (no rows; the new corpus positives go unmasked), green after
+  - source: src/sensitive_values/profiles.py
+    behavior: read_masked includes both new classes; write_time is unchanged.
+    verification_step: 1
+    test_selector: tests/sensitive_values
+    red_green_expectation: red before (positives unmasked under read_masked), green after
+  - source: .pre-commit-config.yaml
+    behavior: The hook blocks a free-mail address and a Neon organisation id; the commit-msg stage runs commit-identity.
+    verification_step: 1
+    test_selector: tests/hooks/test_never_commit_personal_details.py::test_blocks_free_mail_address_shape
+    red_green_expectation: red before (no branch), green after
+  - source: scripts/session/commit_identity.py
+    behavior: A free-mail author, committer or trailer address is refused; no-reply, bot and company addresses pass.
+    verification_step: 1
+    test_selector: tests/hooks/test_never_commit_personal_details.py::test_refuses_free_mail_commit_identity
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/checks/hygiene/validate_commit_identity.py
+    behavior: An address added in one pull request commit and removed in a later one fails; push context is a no-op.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_validate_commit_identity.py
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/checks/misc/sensitive_value_corpus.py
+    behavior: The corpus carries the new positives and negatives, runtime-built.
+    verification_step: 1
+    test_selector: tests/sensitive_values
+    red_green_expectation: red before (the new rows have no positive), green after
+  - source: scripts/checks/hygiene/_manifest.py
+    behavior: validate_commit_identity is registered pre-only.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__manifest.py
+    red_green_expectation: red before (entry absent from the mirror), green after
+constraints:
+  - Never write a found value anywhere; every test value is built at runtime (the sensitive_value_corpus idiom).
+  - The hook and security-code diff needs the operator's final-diff word before merge (Decision 246 cl.4).
+  - The content deploy is operator-approved (Decision 272); the build never dispatches it.
+context:
+  - "Decision-scout verdict + CITE list (verbatim decision ids): see gate_rounds; round 2 pending at write time."
+  - >-
+    Decision 100 deferral: GitHub ruleset commit-metadata rules (commit_author_email_pattern and kin) are GitHub
+    Enterprise only and otl-labs is on GitHub Free (github-org-transfer.yaml:88, BILL-08); the local hook plus PR check
+    stand in; revisit if the organisation moves to Enterprise.
+  - >-
+    Residual: a GitHub web-UI squash merge takes the merging user's chosen commit e-mail and runs no hook; the
+    operator's account setting is the control (the company address since 2026-11-19).
+  - >-
+    Allowlist evidence 2026-11-30 (every ref incl. refs/pull): authors and committers use only the two GitHub addresses,
+    the GitHub no-reply domain, the Anthropic no-reply address and the company domain; trailers add Dependabot's
+    support sign-off address and one AI-tool co-author address (2 commits).
+  - Identity classes mask at read, not write (the ACCOUNT_ID precedent); the private warehouse may hold them (AGENTS.md).
+  - "Graduated shard check-accounting-registered-both-tiers kept unchanged (it reads the mirror test, which gains a pre-only entry)."
+  - Unbuilt plans also editing AGENTS.md (agent-proxy-signed-access, bootstrap-ci-gated-apply, hook-canary-evidence) or
+    the hygiene manifest (path-resolver-and-root-ratchet); whichever builds second rebases.
+  - >-
+    red_overlap 2026-12-01 at plan write: blocked by rec-5842 (Critical ci_rca, persona telemetry_send red on one
+    unreadable run, 3 h old) through the shared transitive test tests/personas/test_telemetry_send.py only; this plan
+    does not touch scripts/personas. Deferral: the build re-runs red_overlap --plan before dispatch and waits for
+    rec-5842's repair or the operator's deferral of it.
+  - No postal-address or phone shape guard (false positives); the founder's home address was scanned for literally
+    on 2026-12-01 and appears nowhere in history or pull request text.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9fd923495e89ee57745d86be7b9e5df7a3a2079fc8d2de97b7996faf06a98103"}  # pragma: allowlist secret
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Decisions 290 (cl.2), 239 (cl.2), 246 (cl.4), 272 (cl.1) and 100 read
+  - docs/plans/approved/personal-detail-commit-guards.yaml read; every bound edit applied verbatim
+  - All files in scope located and readable
+execution_steps:
+  - >-
+    classes.py -- append two identity-family rows after SSO_HUB_PROFILE, kind "whole", no flags argument:
+    FREEMAIL_ADDRESS with pattern
+    [A-Za-z0-9._%+-]+@(?i:(?:gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|rocketmail|icloud|me|mac|aol|gmx|proton|protonmail|pm|tutanota|tuta|fastmail|zoho|yandex|mail|hey|btinternet|sky|virginmedia|talktalk|ntlworld|blueyonder)\.(?:com|co\.uk|me|net|de|ch|io|fr))(?![A-Za-z0-9-]|\.[A-Za-z])
+    and NEON_ORG_ID with pattern (?<![A-Za-z0-9-])org-[a-z]+-[a-z]+-[0-9]{8}(?![0-9A-Za-z]); each with a one-line
+    comment naming its source (this plan). profiles.py -- append both, in that order, to read_masked only.
+  - >-
+    sensitive_value_corpus.py -- positives built by concatenation: free-mail at three providers, one country domain
+    (co.uk) and an upper-case provider; a Neon organisation id. Negatives: company, GitHub no-reply and example.com
+    addresses; a provider name inside a longer domain (not<provider>.com, <provider>.company.org); a Neon-like slug
+    preceded by a hyphen (a file name); 7- and 9-digit tails. Run tests/sensitive_values red, then green.
+  - >-
+    .pre-commit-config.yaml -- append the two patterns as new alternation branches of block-sensitive-identifiers'
+    entry, byte-equal to the class patterns (pygrep compiles with Python re; the scoped (?i:...) group is valid
+    mid-pattern; the hook keeps no args). Update its name to mention personal e-mail and Neon ids. Add HOOK_BRANCH_DIGESTS
+    entries for both. Add a local hook: id commit-identity, language system, entry bin/venv-python -m
+    scripts.session.commit_identity commit-msg, stages [commit-msg]. Run VP 2.
+  - >-
+    scripts/session/commit_identity.py -- ALLOWED_EXACT = noreply@github.com, support@github.com,
+    noreply@anthropic.com and the AI-tool co-author address seen in history (context); ALLOWED_DOMAINS =
+    users.noreply.github.com and otl-labs.com, matched exactly and case-insensitively on the part after the last @.
+    refusals(author, committer, trailers) returns one message per refused field, naming the field (author, committer
+    or the trailer key) and the reason (free-mail shape when FREEMAIL_ADDRESS matches, else outside the allowlist),
+    never the address. trailer_addresses(message) returns (key, address) for every Co-authored-by or Signed-off-by
+    line (case-insensitive key; comment lines ignored). CLI "commit-msg <path>": author and committer from git var
+    GIT_AUTHOR_IDENT and GIT_COMMITTER_IDENT, trailers from the message file; prints refusals to stderr and exits 1 on
+    any. Run VP 3.
+  - >-
+    scripts/checks/hygiene/validate_commit_identity.py -- validate_commit_identity(failed, base=None, head="HEAD").
+    In push context (_common.push_context_base() not None) it declares skipped and returns. base defaults to
+    _common.status_diff_base(); with no base it fails under GITHUB_EVENT_NAME=pull_request and skips otherwise. For
+    each git rev-list --no-merges base..head commit: refusals() on its metadata, then the block-sensitive-identifiers
+    entry and exclude regexes (read from .pre-commit-config.yaml at run time, so the copy cannot drift) over the "+"
+    lines of git diff-tree -p -U0 --no-color --no-ext-diff --no-renames <sha>^ <sha>. A failure reads "commit <short>:
+    <field> address <reason>" or "commit <short>: <path>: never-commit shape in an added line", never the value.
+    Declares examined(<commit count>, unit="commits") (Decision 170). Register it in _manifest.py with pre=True and
+    no full_segment (a full-tier run on main would keep a bad squash commit in range forever); update the mirror
+    test and add the ci_rca taxonomy row. Run VP 1, 4 and 5.
+  - >-
+    Apply every block of docs/plans/approved/personal-detail-commit-guards.yaml verbatim; fill {{DATE}} with the build
+    commit's UTC date. Run bin/venv-python -m scripts.roadmap.approved_text verify --slug personal-detail-commit-guards,
+    then VP 6.
+  - >-
+    Before committing, show the operator one final diff of every unbound file (the hook config, both new modules,
+    classes.py and profiles.py) and wait for their own word (Decision 246 cl.4); record its date and message id in
+    the handoff note only.
+  - >-
+    Weakening candidates (Decisions 181, 235): run the weakening-candidate lister on the diff and record each
+    candidate it names; expected none (every change adds a guard).
+  - >-
+    Run VP 7 (full tier), open the PR with "Resolves: rec-5833, rec-4867" in the squash body, merge on green CI, then
+    VP 8 and 9 once the operator approves the content deploy, and VP 10 after the closure job.
+rollback: >-
+  Revert the squash commit; the content reader redeploys on its next approved run. No data or live state changes.
