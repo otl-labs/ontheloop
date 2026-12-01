@@ -54,7 +54,7 @@ def _repo(tmp_path: Path, base: dict[str, str], head: dict[str, str]) -> Path:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
         _git(repo, "add", "-A")
-        _git(repo, "commit", "-q", "-m", stage)
+        _git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", stage)
         if stage == "base":
             _git(repo, "update-ref", "refs/remotes/origin/main", _git(repo, "rev-parse", "HEAD"))
     return repo
