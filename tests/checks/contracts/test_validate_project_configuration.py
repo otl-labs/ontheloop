@@ -7,6 +7,7 @@ a finding that names the defect, modelled on tests/checks/contracts/test_validat
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Callable
@@ -483,3 +484,28 @@ def test_files_block_that_does_not_load_fails(root: Path, capsys: pytest.Capture
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
     assert failed == ["Project configuration contract"]
+
+
+def test_retired_platform_file_is_a_finding(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    files = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["files"]
+    assert files == {
+        "project_file": "ontheloop/project.yaml",
+        "local_root": "ontheloop/.local/",
+        "retired": ["ontheloop/platform.yaml"],
+    }
+    _touch(root, "ontheloop/platform.yaml")
+    _expect_failure(
+        root, capsys, "ontheloop/platform.yaml is retired and must not exist; the settings file is ontheloop/project.yaml"
+    )
+
+
+def test_clone_file_lives_under_ontheloop_local() -> None:
+    files = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["files"]
+    assert files["local_root"] == "ontheloop/.local/"
+    grammar = yaml.safe_load((_REPO / "docs/contracts/visual-grammar.yaml").read_text(encoding="utf-8"))["rendered_output"]
+    assert grammar["default_folder"].startswith(files["local_root"])
+    assert re.search(grammar["never_commit_regex"], "ontheloop/.local/maps/x.svg")
+    hooks = yaml.safe_load((_REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"))["repos"]
+    hook = next(h for r in hooks for h in r.get("hooks", []) if h["id"] == "block-rendered-maps")
+    assert hook["files"] == grammar["never_commit_regex"]
+    assert "/ontheloop/.local/" in (_REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
