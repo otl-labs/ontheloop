@@ -54,7 +54,8 @@ scope:
       Equality proof of a rewrite: original and rewritten repositories differ only by the rule set (same refs, tip
       trees, counts, metadata, mapped parents; changed blobs and messages equal the rules applied to the originals),
       then a zero-hit scan; writes the commit map (via commit_map build) and the expected refs file; prints every changed
-      path and whether it is a deploy input (Lambda-packaged pattern or persona image file).
+      path and whether it is a deploy input (Lambda-packaged pattern or persona image file); --skip-diff compares two
+      full-tier junit reports and names any test skipped only in the second.
   - file: scripts/ci/last_green.py
     action: Modify
     new_imports: [scripts.history_scrub.commit_map]
@@ -134,9 +135,9 @@ scope:
     action: Modify
     new_imports: [scripts.history_scrub.commit_map]
     purpose: >-
-      Corpus commit SHAs translate through new_for once per case at each public entry that takes repo_root
-      (historical_diff, capture_case, run_comparison; load_corpus has no root), so _apply_historical_diff and
-      _prepared_worktree see new SHAs and the full-tier historical-diff test stays green; translation is idempotent.
+      Corpus commit SHAs translate through new_for once per case in historical_diff and run_comparison (which hands the
+      translated case to capture_case), not in capture_case (its tests patch subprocess.run with synthetic SHAs);
+      _apply_historical_diff and _prepared_worktree then see new SHAs; translation is idempotent.
   - file: scripts/checks/ci_guards/_manifest.py
     action: Modify
     purpose: >-
@@ -179,7 +180,9 @@ scope:
     action: Create
     purpose: >-
       Shared builder: a small real git repository, a rules-only rewrite of it with plain git, the map between them, and
-      the old objects pruned, so a test can hand any consumer an old SHA that no longer resolves.
+      the old objects pruned, so a test can hand any consumer an old SHA that no longer resolves; also holds the shared
+      run and record builders (a run with head_commit.tree_id), the size relief for the near-full deploy_gate and
+      approved_text_github test files.
   - file: tests/ci/test_last_green.py
     action: Modify
     purpose: >-
@@ -192,7 +195,7 @@ scope:
     purpose: >-
       newest_green_sha finds old-SHA runs on an equal tree_id; records naming old SHAs decide as their rewritten commits
       and the record_sha output is the translated commit (deploy-telemetry-content.yml runs git worktree add on it);
-      stdlib-only top preserved.
+      stdlib-only top preserved. 444/500 SLOC: measure at build time; builders live in tests/fixtures/rewritten_repo.py.
   - file: tests/ci/test_telemetry_content_deploy_script.py
     action: Modify
     purpose: >-
@@ -231,7 +234,16 @@ scope:
   - file: tests/checks/verification/test_validate_weakening_candidates.py
     action: Modify
     purpose: The two pinned short SHAs translate through the map before they reach git.
-bundled_recommendations: [rec-5843]
+  - file: tests/session/preflight/test_context_docs.py
+    action: Modify
+    purpose: >-
+      test_stamp_ref_names_commit_hashing_to_the_stamped_fingerprint translates the recorded stamp ref through the map
+      (after _drive_drift returns) before _assert_commit_present and git show; the hard assert stays (never a skip).
+  - file: tests/test_read_set_report.py
+    action: Modify
+    purpose: >-
+      test_stored_baselines_match_recompute translates each read_sets.yaml baseline ref through the map before cat-file
+      and file_sizes, so the rewrite never turns it into a permanent skip. [rec-5843]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
@@ -296,6 +308,7 @@ verification_plan:
       tests/history_scrub/test_verify.py::test_fails_naming_the_commit_on_any_other_difference
       tests/history_scrub/test_verify.py::test_writes_the_map_and_expected_refs
       tests/history_scrub/test_verify.py::test_reports_changed_paths_and_deploy_inputs
+      tests/history_scrub/test_verify.py::test_skip_diff_names_tests_skipped_only_after
       tests/ci/test_last_green.py::test_runs_recorded_against_the_old_sha_count_for_the_rewritten_commit
       tests/ci/test_last_green.py::test_an_old_sha_run_on_a_different_tree_does_not_count
       tests/ci/test_last_green.py::test_module_imports_only_stdlib_and_deploy_gate
@@ -339,11 +352,13 @@ verification_plan:
       workflow and step 1's identity test.
   - step: 3
     phase: pre-deploy
-    action: Full presubmit tier on the committed clean tree, per handoff_policy (Decision 163); also step 7's baseline.
-    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    action: Full presubmit tier on the committed clean tree, per handoff_policy (Decision 163); also step 6's skip baseline.
+    command: >-
+      bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head &&
+      cp logs/debug/pytest-junit.xml "$HOME/history-scrub-step3-junit.xml"
     expected: >-
       Run in the background with a timeout of at least 30 minutes (a timeout is a block, never a pass). Exit 0, then
-      --verify-head attests HEAD's tree. Keep the list of any failures for step 7.
+      --verify-head attests HEAD's tree; the junit report is kept outside the repo for step 6.
     fix_if: Fix the named check's finding in the changed files only; a failure outside scope becomes a rec (Decision 59).
     hermetic: false
     graduation: waive
@@ -391,7 +406,9 @@ verification_plan:
       pruned or reordered commit means a flag is missing; a ref-set difference means the copy fetched from an origin. A changed deploy input means deploy-record translation is
       unsound for that artifact: stop and report the path to the coordinator. If the ANCHOR still resolves, the rewrite
       did not reach it and the rehearsal proves nothing: stop and report. A caller-arn failure means the named profile
-      cannot read the account: stop and report (never another profile). On any stop in steps 4 to 7, rm -rf
+      cannot read the account: stop and report (never another profile). A residual the text and message rules cannot
+      remove (path, binary blob, identity, ref target): stop and report its category and location for the cutover
+      (rec-5844); never loosen rules.py. On any stop in steps 4 to 7, rm -rf
       "$REHEARSAL_DIR" first (it holds the 0600 rules file).
     hermetic: false
     graduation: not-applicable
@@ -424,13 +441,15 @@ verification_plan:
       background task.
     command: >-
       cd "$REHEARSAL_DIR/wt" && timeout 7200 .venv/bin/python -m scripts.validate > "$REHEARSAL_DIR/validate.out" 2>&1;
-      rc=$?; tail -5 "$REHEARSAL_DIR/validate.out"; test "$rc" = 0 && .venv/bin/python -m scripts.checks.validation_result --verify-head
+      rc=$?; tail -5 "$REHEARSAL_DIR/validate.out"; test "$rc" = 0 && .venv/bin/python -m scripts.checks.validation_result --verify-head &&
+      .venv/bin/python -m scripts.history_scrub.verify --skip-diff "$HOME/history-scrub-step3-junit.xml" logs/debug/pytest-junit.xml
     expected: >-
-      Exit 0 and --verify-head attests the worktree's HEAD. No failure is tolerated: step 3 passed on the same code, and
+      Exit 0, --verify-head attests the worktree's HEAD, and SKIP_DIFF new=0 (a test that skips only here went silently
+      blind on a rewritten SHA). No failure is tolerated: step 3 passed on the same code, and
       the copy's origin is itself, so a fetch works without reaching the original. A timeout (rc 124) or a killed run is
       a block, never a pass.
     fix_if: >-
-      A check, test or graduated record that fails only here resolves a rewritten SHA outside this plan's scope: stop and
+      A check, test or graduated record that fails or skips only here resolves a rewritten SHA outside this plan's scope: stop and
       report it (file and SHA source) to the coordinator for a plan amendment; never route it unplanned. A timeout:
       rerun from the start.
     hermetic: false
@@ -458,7 +477,7 @@ verification_plan:
     phase: post-deploy
     action: rec-5843 closed by the merge's Resolves trailer, and the rehearsal folder removed.
     command: >-
-      rm -rf "$REHEARSAL_DIR" && AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import
+      rm -rf "$REHEARSAL_DIR" "$HOME/history-scrub-step3-junit.xml" && AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import
       fetch_recs_by_ids, make_reader; r,_=fetch_recs_by_ids(make_reader(),['rec-5843']); print(r[0]['status']); assert
       r[0]['status']=='closed'"
     expected: closed printed; the rehearsal folder is gone.
@@ -500,7 +519,8 @@ test_obligations:
   - source: scripts/history_scrub/verify.py
     behavior: >-
       Passes a rules-only rewrite; fails naming the commit and field on any other difference; writes the map with tree
-      flags and the expected refs; reports changed paths and changed deploy inputs.
+      flags and the expected refs; reports changed paths and changed deploy inputs; --skip-diff names tests skipped
+      only after.
     verification_step: 1
     test_selector: tests/history_scrub/test_verify.py::test_fails_naming_the_commit_on_any_other_difference
     red_green_expectation: red before (module absent), green after
@@ -572,7 +592,7 @@ test_obligations:
     test_selector: tests/history_scrub/test_commit_map.py::test_every_sha_consumer_resolves_a_rewritten_sha_through_the_map[golden_gates]
     red_green_expectation: red before, green after
   - source: scripts/checks/deps/fast_tier_harness.py
-    behavior: Corpus commit SHAs resolve through the map at each public entry that takes the repo root.
+    behavior: Corpus commit SHAs resolve through the map in historical_diff and run_comparison.
     verification_step: 1
     test_selector: tests/checks/deps/test_fast_tier_harness.py::test_corpus_shas_resolve_through_the_commit_map
     red_green_expectation: red before, green after
@@ -617,12 +637,13 @@ constraints:
     callers inject the translation, so the rec-4769 code-owned approval closure is unchanged and .github/CODEOWNERS is
     not edited here (rec-5844 code-owns the map and reader).
   - No module or test imports git_filter_repo; the tool runs only as a CLI from a scratch venv in the rehearsal (Decision 293).
-  - Any weakening candidate the two test-side edits raise gets its recorded disposition (Decision 235 cl.1).
+  - Any weakening candidate the four test-side edits raise gets its recorded disposition (Decision 235 cl.1).
   - >-
     Graduated shards kept unchanged (tests are added, none renamed): approved-text-github-adapter,
     approved-text-provenance, decision-append-only-census, deploy-gate-decisions,
     last-green-resolver-cl2, persona-image-pin-verify, weakening-candidates-discriminate, weakening-candidates-report-only,
-    convergence-drift-reachability-tests, merge-step-check-tests.
+    convergence-drift-reachability-tests, merge-step-check-tests, endstate-drift-libyaml, read-set-report-by-band,
+    stamp-assertion-fails-never-skips.
   - No rescue agents or workaround loops (Decision 55); never skip, disable or quarantine a test to get green.
 context:
   - >-
@@ -638,7 +659,7 @@ context:
     rewrite regardless of Support, proportionate; one pass, three classes. Evidence: /mnt/project-files/history-scrub/.
   - >-
     Census 2026-12-01. Not routed: lambda_telemetry_causal_chain_prior.py (skips an unreadable head, heals in 8 days);
-    context_docs.py stamp (advisory); read_sets.yaml and wording-check bases (never resolved); restore_rehearsal S3 key
+    context_docs.py's preflight stamp (advisory drift note; its hard test is routed); wording-check bases (never resolved); restore_rehearsal S3 key
     (raw); PR heads; citations; approved_text_github's diagnostic check CLI; reconcile.yml's RED_SHA (rec-5844 holds the
     push while a convergence record is red, Decision 283 cl.2); push-moment github.event.before users
     (terraform-bootstrap-apply.yml, notice-digest.yml; rec-5844 pauses Actions around the push). Step 6 is the backstop.
@@ -660,7 +681,7 @@ context:
   - >-
     ci_rca_lifecycle and golden gates are proved by their acceptance cases (tests/test_ci_rca_lifecycle.py is NEAR_CAP,
     478/500; the golden-gates test file needs duckdb, which the fast tier lacks). Files shared with unbuilt plans: second
-    rebases. breadth_waived: selection_budget 2026-12-01, 44 paths, 337 of 1,454 selected, test half 273-1,038 s of 1,038 s.
+    rebases. breadth_waived: selection_budget 2026-12-01, 46 paths, 339 of 1,454 selected, test half 275-1,046 s of 1,046 s.
   - >-
     red_overlap 2026-12-01: blocked by critical ci_rca rec-5842 (via tests/personas/test_telemetry_send.py); the operator
     deferred it for this project, another project owns it (10:34Z, cmsg_017f94mmYqSe3q2p9o6tPW3UCq6X85RMhnz5emg17ShWhL).
@@ -715,6 +736,19 @@ gate_rounds:
       - {id: 12c-cli-root-flag, severity: nit, origin: mechanical, anchor: "execution_steps[0]", subject: "new-for gains --root", disposition: fixed}
       - {id: 12c-vp5-large-files, severity: nit, origin: mechanical, anchor: "verification_plan[5]", subject: "map size asserted directly against the 500 KB limit", disposition: fixed}
   - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9e47a574501645db0cfbea1e36558604534cb758231824733c58f8e098967e94"}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    findings:
+      - {id: R3-stamp-test, severity: blocking, origin: judgement, anchor: "context[2]", subject: "test_context_docs' stamp test hard-asserts a rewritten commit; test-side consumer routed, census corrected", disposition: fixed}
+      - {id: R3-skip-blind, severity: blocking, origin: judgement, anchor: "verification_plan[5]", subject: "read-set baselines would skip forever; routed, and step 6 fails on any skip that appears only in the rehearsal (verify --skip-diff over step 3's junit)", disposition: fixed}
+      - {id: R3-global-subprocess-patch, severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "reader binds its git runner at import, no git call on non-hex input; harness translates in historical_diff and run_comparison", disposition: fixed}
+      - {id: R3-test-headroom, severity: nit, origin: mechanical, anchor: "scope[tests/ci/test_deploy_gate.py]", subject: "relief named: builders in tests/fixtures/rewritten_repo.py", disposition: fixed}
+      - {id: R3-step3-xref, severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "step 3 now feeds step 6's skip baseline", disposition: fixed}
+      - {id: R3-verify-path-mask, severity: nit, origin: judgement, anchor: "execution_steps[4]", subject: "CHANGED_PATH names the object when the path matches a rule", disposition: fixed}
+      - {id: R3-vp4-residual-branch, severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "fix_if branch for a residual the rules cannot remove; never loosen rules.py", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -738,7 +772,9 @@ execution_steps:
     mapped test file (validate_test_coverage runs only that file for the per-file floor), not only the shared test.
     new_for(x): a 40-hex old SHA maps to its new SHA; a 7-39-hex prefix matching exactly one old SHA maps to that new
     SHA; a prefix matching two or more raises; anything else (unmapped, non-hex such as origin/main or HEAD) returns x
-    unchanged. old_for(new) is the reverse; aliases(new) returns (new,) or (new, old_for(new)); a run-evidence consumer
+    unchanged; non-hex input makes no git call (the map loads lazily on the first 7-40 hex lookup, once per load); the module binds its
+    git runner at import, so a test's global subprocess.run patch neither intercepts it nor sees extra calls, and the
+    existing tests that patch subprocess.run (fast-tier harness, record, code_drift) stay unchanged. old_for(new) is the reverse; aliases(new) returns (new,) or (new, old_for(new)); a run-evidence consumer
     keeps an old-SHA run only when run['head_commit']['tree_id'] equals git rev-parse <new>^{tree}. CLI: new-for <ref>
     [--ref R] [--root D] (prints new_for; D defaults to the cwd); build --filter-repo-map P --repo R --out F (drops identity rows, fails on a pruned
     all-zero row, keeps rows whose new SHA is reachable from R's refs/heads or refs/tags). Cache per (root, ref, blob
@@ -782,11 +818,14 @@ execution_steps:
     equal to the mapped originals, message equal to the message rules applied to the original, and every differing blob
     equal to the text rules applied to the original (signature headers ignored: a rewrite drops them); then scan of the
     rewritten repository returns zero hits. Prints 'CHANGED_PATH path=<p> deploy_input=<yes|no>' for every path whose
-    blob the rewrite changed in any commit (deploy input: matches a scripts.lambda_manifest --list-patterns pattern or
+    blob the rewrite changed in any commit (object=<blob sha> in place of path= when the path itself matches a rule, as
+    scan does; deploy input: matches a scripts.lambda_manifest --list-patterns pattern or
     a config/persona_image.yaml build file or copy path), then 'VERIFY OK refs=<n> rewritten_commits=<n> map_rows=<n>
     changed_paths=<n> deploy_inputs_changed=<n>' or one 'VERIFY FAIL commit=<sha> field=<f>' per failure (exit 1; exit
     2 when it cannot run). A changed deploy input is reported, not failed: the cutover redeploys that artifact. Writes
-    the map (commit_map build) and expected refs ('<sha> <refname>' per ref, sorted).
+    the map (commit_map build) and expected refs ('<sha> <refname>' per ref, sorted). A separate mode, --skip-diff
+    BEFORE AFTER, reads two junit XML reports and prints 'NEW_SKIP <classname>::<name>' for each test skipped in AFTER
+    but not in BEFORE, then 'SKIP_DIFF new=<n>' (exit 1 when n > 0).
   - >-
     6. Route each consumer in scope through commit_map (scope purposes give the seam); each gets the focused test its
     test_obligations row names, plus a case in the parametrized acceptance test (ids: last_green, deploy_gate_runs,
@@ -796,7 +835,8 @@ execution_steps:
     (stubbing only GitHub API and S3 reads), and asserts the outcome it gives for the new SHA. Translate where the
     recorded SHA enters the consumer, below no test stub that pins a real SHA (code_drift: in the records loop, not in
     _is_fresh). The approved-text cases enter through the check-side seams (validate_merge_step._sidecar_provenance,
-    _plan_sidecar_approval.sidecar_provenance). Then the two test-side consumers.
+    _plan_sidecar_approval.sidecar_provenance). Then the four test-side consumers (test_consolidation_decision_92,
+    test_validate_weakening_candidates, test_context_docs' stamp test, test_read_set_report's baselines).
   - 7. Execute the Verification Plan on the committed tree; steps 4-8 share the rehearsal folder; run steps 3 and 6 as background tasks.
   - 'Report: what was implemented, verification results, the rehearsal counts (commits rewritten, map rows), and the paths the cutover plan names.'
 work_areas: []
