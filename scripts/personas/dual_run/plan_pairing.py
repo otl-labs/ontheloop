@@ -130,6 +130,7 @@ def enrich(
     trees: Callable[[str], plan_fingerprint.Tree | None],
     rounds: dict[str, list[Review]],
     carried: dict[str, str] | None = None,
+    rescout: frozenset[str] = frozenset(),
 ) -> None:
     """Set each head's subject key, in-session rounds and typed skip (multi_plan, carried, stale_scout) for a plan PR."""
     paths = plan_paths(pr.changed_paths)
@@ -143,6 +144,9 @@ def enrich(
         if not head.actions and carried and head.sha in carried:
             head.skip_reason = "carried"
             head.carried_from = carried[head.sha] or None
+            continue
+        if not head.actions and head.sha in rescout:
+            head.skip_reason = "not_routed"
             continue
         text = show_at(head.sha, paths[0])
         try:
@@ -162,6 +166,11 @@ def enrich(
             continue
         head.subject_key = key
         head.in_session = rounds.get(key, [])
+
+
+def rescout_heads(gaps: list[dict[str, str]], persona: str) -> frozenset[str]:
+    """Head shas whose route's only verdict check was a re-scout-required failure."""
+    return frozenset(g["head_sha"] for g in gaps if g.get("reason") == "rescout_required" and g.get("route") == persona)
 
 
 def carried_origin(get: Callable[[str], tuple[int, bytes]], repo: str, app_id: int, head: str, route: str) -> str:
