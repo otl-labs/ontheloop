@@ -1,0 +1,199 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: deploy-gate-api-retry
+intent: Stop the governed deploy gate failing closed on a single transient GitHub API error, by retrying a 5xx or network
+  failure in GithubApi.get up to 3 attempts with short backoff, while a 4xx, an undecodable body or a failure that persists
+  still fails closed, so the deploy channels and rec-5879's red on main stay trustworthy.
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-deploy-gate-api-retry.yaml
+phase: ci_rca repair of rec-5879 (soft-warn category ci_rca); closes no tier_item criterion.
+cites:
+- dec:55
+- dec:226
+- dec:249
+- dec:254
+- dec:290
+amends: []
+introduces: []
+scope:
+- file: scripts/ci/deploy_gate.py
+  action: Modify
+  purpose: 'GithubApi.get retries a failed read: new module constants API_ATTEMPTS = 3 and API_BACKOFF_S = (2, 4). Retried:
+    urllib.error.HTTPError with code >= 500, and a non-HTTP urllib.error.URLError or OSError (connect failure, reset, timeout).
+    Never retried, raised at once as today: HTTPError with any other code (4xx, including 429 and 403), and ValueError (an
+    undecodable or non-JSON body). Before each retry it sleeps time.sleep(API_BACKOFF_S[n]) and prints "::warning::DEPLOY-GATE
+    retrying GitHub API read for <path> (attempt <n+1> of 3): <exc>" to stderr. When the last attempt fails it raises GateError
+    "GitHub API read failed for <path> after 3 attempts: <exc>"; a non-retried failure keeps the existing "GitHub API read
+    failed for <path>: <exc>" text. Adds import time (stdlib). Every other caller of GithubApi (last_green, trailer_range,
+    ci_rca range_context, convergence_health code_drift) inherits the retry unchanged.'
+  new_imports: []
+- file: tests/ci/test_deploy_gate.py
+  action: Modify
+  purpose: 'Add test_api_get_retries_a_transient_5xx_then_succeeds (rec-5879''s acceptance node): urlopen patched on dg.urllib.request
+    answers HTTPError 502 then a 200 JSON body; get returns the decoded dict, urlopen is called twice and dg.time.sleep once
+    with 2. Add test_api_get_retry_classes, parametrized: (a) 503, 500 and a URLError(TimeoutError) failing once then 200
+    -> success, two calls; (b) 404, 403, 422 and 429 -> GateError after one call and no sleep; (c) a 200 body b"not json"
+    -> GateError after one call; (d) 502 on every call -> GateError naming "after 3 attempts", three calls, sleeps [2, 4].
+    No real network or real sleep in any case. Existing tests unchanged.'
+  new_imports: []
+bundled_recommendations:
+- rec-5879
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- rec-5879's node tests/ci/test_deploy_gate.py::test_api_get_retries_a_transient_5xx_then_succeeds passes, and fails against
+  origin/main's deploy_gate.py.
+- A 4xx (429 included), an undecodable body, or a 5xx or network failure on all 3 attempts still raises GateError, so resolve
+  still exits 2 (fail closed).
+- .github/workflows/ and scripts/ci/last_green.py, trailer_range.py, scripts/ci_rca/range_context.py and scripts/convergence_health/code_drift.py
+  are unchanged against origin/main.
+- rec-5879 reads back closed after merge.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The acceptance node and the retry-class node pass.
+  command: bin/venv-python -m pytest tests/ci/test_deploy_gate.py::test_api_get_retries_a_transient_5xx_then_succeeds tests/ci/test_deploy_gate.py::test_api_get_retry_classes
+    -q
+  expected: exit 0, no failures or errors
+  fix_if: a node fails; fix the code, never the assertion
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: waive
+  graduation_waiver_reason: these are the test_obligations selectors pr-validate already runs on every PR; a registry row
+    would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: Red-before - the acceptance node fails against origin/main's deploy_gate.py.
+  command: D=$(mktemp -d) && git fetch origin main --quiet && cp scripts/ci/deploy_gate.py "$D/new.py" && git show origin/main:scripts/ci/deploy_gate.py
+    > scripts/ci/deploy_gate.py && (bin/venv-python -m pytest tests/ci/test_deploy_gate.py::test_api_get_retries_a_transient_5xx_then_succeeds
+    -q; echo "rc=$?"); cp "$D/new.py" scripts/ci/deploy_gate.py
+  expected: the pytest run fails and prints a nonzero rc, then the branch file is restored (git diff shows only the planned
+    change)
+  fix_if: the node passes on main's code; it does not discriminate, so tighten it to assert the returned dict and two urlopen
+    calls
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 3
+  phase: pre-deploy
+  action: The whole deploy gate suite and the suites of every GithubApi caller pass; both scope files stay under 500 SLOC.
+  command: bin/venv-python -m pytest tests/ci/test_deploy_gate.py tests/ci/test_last_green.py tests/ci/test_trailer_range.py
+    tests/ci/test_range_aware_consumers.py tests/convergence_health/code_drift -q && for f in scripts/ci/deploy_gate.py
+    tests/ci/test_deploy_gate.py; do echo "$f $(grep -v -E '^\s*(#|$)' $f | wc -l)"; done
+  expected: exit 0 and every printed count below 500
+  fix_if: a node fails (fix the code, never the assertion) or a count reaches 500 (move the freshness and record-reader
+    tests to a new tests/ci/test_deploy_gate_records.py through a plan amendment, never raise a budget)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: whole-file suites already in the fast and full tiers
+- step: 4
+  phase: pre-deploy
+  action: The workflows and the other GithubApi callers are untouched.
+  command: git fetch origin main --quiet && git diff --quiet origin/main -- .github/workflows scripts/ci/last_green.py scripts/ci/trailer_range.py
+    scripts/ci_rca/range_context.py scripts/convergence_health/code_drift.py && echo unchanged
+  expected: prints unchanged, exit 0
+  fix_if: a diff exists; revert it (this plan edits none of them)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 5
+  phase: pre-deploy
+  action: Read-only live resolve against the real GitHub API (no deploy, no record write) proves the retrying client still
+    reads main's runs.
+  command: 'GH_TOKEN=$(gh auth token) bin/venv-python -c "from scripts.ci import deploy_gate as dg; print(dg.newest_green_sha(dg.GithubApi(),
+    dg.Git(), limit=10))"'
+  expected: prints a 40-hex sha of a recent main commit (or None if no full-tier pass is in the last 10), and no traceback
+  fix_if: a GateError on a 4xx means the token lacks actions:read in this container; record the step BLOCKED in the PR body,
+    VP 1 still proves the retry
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a live probe of GitHub's run listing, which changes with every merge
+- step: 6
+  phase: post-deploy
+  action: rec-5879 reads back closed after the merge's Resolves trailer and its acceptance node passes on main.
+  command: bin/venv-python -m pytest tests/ci/test_deploy_gate.py::test_api_get_retries_a_transient_5xx_then_succeeds -q
+    && bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids; rows,_=fetch_recs_by_ids(make_reader('agent_platform'),['rec-5879']);
+    print(sorted((r['id'],r['status']) for r in rows))"
+  expected: the node passes and the print shows rec-5879 with status closed
+  fix_if: still open; close it through ops_data_portal with the merge sha after its node passes on main
+  hermetic: false
+- step: 7
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a timeout of at least 30 minutes (a timeout is a block,
+    never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/ci/deploy_gate.py
+  behavior: a GitHub API read that fails once with a 5xx is retried after a short backoff and returns the decoded body
+  verification_step: 1
+  test_selector: tests/ci/test_deploy_gate.py::test_api_get_retries_a_transient_5xx_then_succeeds
+  red_green_expectation: red before (one urlopen call, GateError), green after
+- source: scripts/ci/deploy_gate.py
+  behavior: only 5xx and network failures are retried, at most 3 attempts; 4xx and undecodable bodies fail closed at once
+  verification_step: 1
+  test_selector: tests/ci/test_deploy_gate.py::test_api_get_retry_classes
+  red_green_expectation: red before (the 503, 500 and timeout cases raise on the first call), green after
+- source: tests/ci/test_deploy_gate.py
+  behavior: the existing gate cases keep passing beside the new nodes
+  verification_step: 3
+  test_selector: tests/ci/test_deploy_gate.py
+  waiver_reason: a test file guarding the source rows above; its existing nodes are green before and after by design
+constraints:
+- 'Fail closed stays the rule (Decision 249): a 4xx, an undecodable body or 3 failed attempts raise GateError; resolve still
+  exits 2 and never falls back to main HEAD.'
+- No shared retry helper (rec-5879's idea left out on the operator's small-plan preference); the retry lives in GithubApi.get
+  only.
+- deploy_gate.py stays stdlib-only at import (test_module_imports_only_stdlib); time is stdlib.
+- The warning line names the API path and exception text only, never the token or headers (Decision 290 cl.2).
+- deploy_gate.py (308 SLOC at planning) and test_deploy_gate.py (444 SLOC at planning) stay under 500; re-measure at build;
+  a crossing decomposes, never raises.
+- Never skip, disable or loosen a test or check to get green (Decision 235); existing GateError assertions keep holding.
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Decision-scout r1 NO_FLAGS; CITE dec:55,226,249,254,290. Decisions triaged: 244 of 244. Roadmap items intersected: 1;
+  CONFLICT: 0; RELATED: 1. Serves: NS.9 2/5.'
+- 'Scout notes: dec:55 licenses deterministic retry (CLI timeout retry clause) and stop-cleanly via GateError; dec:249 gate-defect
+  reversal keeps every failure exiting 2; dec:254 cl.9 gives the gate rework to rec-5108; dec:290 cl.2 governs the warning
+  line.'
+- 'Root cause: persona-image-publish run 46727362977 job 142928927312 step 5 failed closed on one HTTP 502 from the _full_tier_passed
+  jobs GET (deploy_gate.py:93); later runs 46740927052 and 46742069982 on 9d22218b were green (coordinator investigation;
+  inferred transient).'
+- 'Precedent: rec-5842 / PR #2638 (c6ac4a2e), the same single-read pattern in telemetry_send, fixed with an in-sweep retry
+  of 5xx and network failures, never 4xx.'
+- 'Overlap: CI Reform''s rec-5108 (not started, waits on rec-5107) reworks this file onto the last-green resolver; whichever
+  builds second rebases; this change keeps GithubApi''s signature. rec-4982 (Low, bounded API calls) is related, not bundled.'
+- 'Fork: 429 is not retried (operator chose on the sign-off card, 2026-12-01 22:58 UTC; matches rec-5842).'
+- 'Owner: this planning thread (Plan deploy gate API retry rec-5879).'
+- 'Same-file unbuilt plans: PLAN-history-rewrite-readiness (rec-5843) and PLAN-telemetry-content-edit-hook scope both deploy_gate
+  files; whichever builds second rebases and re-measures. This plan adds about 15 SLOC to deploy_gate.py and at most 45 to
+  test_deploy_gate.py (444 of 500); rec-5843''s plan already carries its own test-file relief (tests/fixtures/rewritten_repo.py).'
+- 'Graduated shard deploy-gate-decisions (whole-file node tests/ci/test_deploy_gate.py) is kept unchanged: the file stays
+  its node and only gains tests.'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: NO_FLAGS
+  scout_input_fingerprint: v1:bca4c89e6339207a58cdd8c1b7258670c482b1fd954b5ba945f030f2c4494d87
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- scripts/ci/deploy_gate.py - add import time, API_ATTEMPTS and API_BACKOFF_S, and the retry loop in GithubApi.get per its
+  scope row
+- tests/ci/test_deploy_gate.py - add the two nodes per its scope row
+- Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'
+rollback: Revert the squash commit; the gate returns to one attempt per read and still fails closed.
