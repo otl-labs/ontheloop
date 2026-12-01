@@ -36,11 +36,12 @@ class Bindings:
     modules: frozenset[str] = field(default_factory=frozenset)
 
 
-def _parse(text: str) -> ast.Module | None:
+def parse_module(text: str) -> ast.Module:
+    """Parse `text`; an unparseable source reads as an empty module (nothing resolves, nothing is found)."""
     try:
         return ast.parse(text)
     except (SyntaxError, ValueError, RecursionError):
-        return None
+        return ast.Module(body=[], type_ignores=[])
 
 
 def _binding_counts(tree: ast.Module) -> tuple[dict[str, int], bool]:
@@ -87,9 +88,7 @@ def _is_string_tuple(node: ast.expr | None) -> bool:
 
 def schema_glob_tuples(text: str) -> dict[str, tuple[str, ...]]:
     """Names of `_schema` text whose only binding is one module-level assignment of a tuple of string literals."""
-    tree = _parse(text)
-    if tree is None:
-        return {}
+    tree = parse_module(text)
     counts, star = _binding_counts(tree)
     if star:
         return {}
@@ -102,8 +101,8 @@ def schema_glob_tuples(text: str) -> dict[str, tuple[str, ...]]:
         elif isinstance(node, ast.AnnAssign):
             target, value = node.target, node.value
         if isinstance(target, ast.Name) and counts.get(target.id) == 1 and _is_string_tuple(value):
-            assert isinstance(value, ast.Tuple)
-            tuples[target.id] = tuple(str(elt.value) for elt in value.elts if isinstance(elt, ast.Constant))
+            elts = value.elts if isinstance(value, ast.Tuple) else []
+            tuples[target.id] = tuple(str(elt.value) for elt in elts if isinstance(elt, ast.Constant))
     return tuples
 
 

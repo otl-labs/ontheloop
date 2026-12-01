@@ -65,6 +65,10 @@ def test_unproven_splats_are_unresolvable() -> None:
         "nested with": _entry("(*CORE,)", _IMPORT + "with x as CORE:\n    pass\n"),
         "nested except": _entry("(*CORE,)", _IMPORT + "try:\n    pass\nexcept E as CORE:\n    pass\n"),
         "nested if": _entry("(*CORE,)", _IMPORT + "if x:\n    CORE = 1\n"),
+        "function arg": _entry("(*CORE,)", _IMPORT + "def f(CORE):\n    pass\n"),
+        "match capture": _entry("(*CORE,)", _IMPORT + "match x:\n    case [1, *CORE]:\n        pass\n"),
+        "match as": _entry("(*CORE,)", _IMPORT + "match x:\n    case 1 as CORE:\n        pass\n"),
+        "match rest": _entry("(*CORE,)", _IMPORT + "match x:\n    case {1: 2, **CORE}:\n        pass\n"),
         "star import": _entry("(*CORE,)", _IMPORT + "from y import *\n"),
         "nested import": _entry(
             "(*CORE,)", "from scripts.checks._schema import Entry\nif x:\n    from scripts.checks._schema import CORE\n"

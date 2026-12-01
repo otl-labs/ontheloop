@@ -44,7 +44,7 @@ import re
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Callable
+from typing import Callable, cast
 
 from scripts.checks import _common, _manifest_globs, _marker_guard, registry
 
@@ -59,6 +59,9 @@ _SCHEMA_REL = "scripts/checks/_schema.py"
 _MANIFEST_GLOB = "*/_manifest.py"
 _MANIFEST_PATH_RE = re.compile(r"^scripts/checks/[^/]+/_manifest\.py$")
 _MARKER_RE = re.compile(rf"#\s*{re.escape(TOKEN)}:\s*dec-(\d+)\s*(.*)$")
+
+
+GlobSet = tuple[str, ...] | None
 
 
 @dataclass(frozen=True)
@@ -194,20 +197,15 @@ def _make_weakened(
             return True
         base_globs = _manifest_globs.resolve(base.pre_globs, base_tuples or {})
         head_globs = _manifest_globs.resolve(head.pre_globs, head_tuples or {})
-        if isinstance(head_globs, _manifest_globs.Unresolvable):
-            return False
-        if isinstance(base_globs, _manifest_globs.Unresolvable):
-            return True
-        return _globs_narrowed(base_globs, head_globs, head_files)
+        base_bad, head_bad = (isinstance(g, _manifest_globs.Unresolvable) for g in (base_globs, head_globs))
+        resolved = (cast(GlobSet, base_globs), cast(GlobSet, head_globs), head_files)
+        return (base_bad and not head_bad) if (base_bad or head_bad) else _globs_narrowed(*resolved)
 
     return weakened
 
 
 def _head_tier_field_violations(rel_path: str, text: str, tuples: dict[str, tuple[str, ...]]) -> list[str]:
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
-        return []
+    tree = _manifest_globs.parse_module(text)
     bindings = _manifest_globs.schema_bindings(tree)
     found: list[str] = []
     for node in ast.walk(tree):
