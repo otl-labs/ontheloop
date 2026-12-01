@@ -36,19 +36,22 @@ scope:
   - file: .pre-commit-config.yaml
     action: Modify
     purpose: >-
-      Two new branches on block-sensitive-identifiers byte-equal to the class patterns, its name naming them, and a
-      commit-identity hook at the commit-msg stage.
+      Two new branches on block-sensitive-identifiers byte-equal to the class patterns, its name naming them; a
+      block-sensitive-paths hook (language fail) whose files regex is byte-equal to that entry, so a staged path
+      carrying a shape is refused; and a commit-identity hook at the commit-msg stage.
   - file: scripts/checks/_scaffolding.py
     action: Modify
     purpose: >-
       The pre-commit step captures its output and prints it with every match of the block-sensitive-identifiers entry
-      replaced by a marker (withheld when the entry cannot be read), so a pygrep hit never prints a value into a public
-      CI log (Decision 290 cl.2). No new import edge.
+      (compiled with re.ASCII, as pygrep's bytes regex matches) replaced by a marker, withheld when no entry can be
+      read, so a pygrep hit or a refused path never prints a value into a public CI log (Decision 290 cl.2). No new
+      import edge.
   - file: tests/validate/test_scaffold_gates.py
     action: Modify
     purpose: >-
       TestRunPrecommitChecks::test_hook_output_is_masked and ::test_unreadable_entry_withholds_output (the mapped test
-      directory of _scaffolding.py).
+      directory of _scaffolding.py); test_explicit_files_scope_runs_and_appends_on_failure gains the base-entry read's
+      mock item (execution_steps[3]), its assertions unchanged.
   - file: scripts/checks/misc/sensitive_value_corpus.py
     action: Modify
     purpose: Runtime-built positives and negatives for the two classes; no literal shape committed.
@@ -56,7 +59,7 @@ scope:
     action: Modify
     purpose: >-
       HOOK_BRANCH_DIGESTS gains the two new branch digests; test_identity_branches_equal_class_patterns pins the new
-      branches byte-equal to the class patterns.
+      branches byte-equal to the class patterns; test_path_hook_files_equal_the_entry pins block-sensitive-paths.
   - file: tests/sensitive_values/test_classes.py
     action: Modify
     purpose: The pinned class count grows from 13 to 15.
@@ -71,15 +74,15 @@ scope:
   - file: scripts/session/commit_identity.py
     action: Create
     purpose: >-
-      Pure identity and message rule (hook_pattern, address_reason, trailer_addresses, refusals) over a closed
-      allowlist and the hook's shapes, plus the commit-msg CLI. Messages name the field and the reason, never the
-      address.
+      Pure identity and message rule (entry_pattern, hook_pattern, address_reason, trailer_addresses, refusals) over a
+      closed allowlist and the hook's shapes: author and committer names and addresses, trailer addresses and the
+      message, plus the commit-msg CLI. Messages name the field and the reason, never the value.
   - file: tests/test_session_commit_identity.py
     action: Create
     purpose: >-
-      The mapped unit tests for scripts/session/commit_identity.py (Decision 131 mapping): every trailer form, the
-      message body and its decoded forms, multi-@ addresses, the fail-closed hook entry and the commit-msg CLI, at
-      full per-file coverage.
+      The mapped unit tests for scripts/session/commit_identity.py (Decision 131 mapping): every trailer form, name
+      fields, the message body and its decoded forms, multi-@ addresses, the fail-closed hook entry and the commit-msg
+      CLI, at full per-file coverage.
   - file: config/sensitive_value_detectors.yaml
     action: Modify
     purpose: >-
@@ -89,8 +92,8 @@ scope:
     action: Create
     purpose: >-
       Pull-request range check over every commit from the base to the pull request head, merges included: the
-      identity and message rule on its metadata and the hook's shapes over its added lines (a merge's
-      conflict-resolution lines via --remerge-diff); a no-op in push context (main).
+      identity and message rule on its metadata, and the hook's shapes over its added lines (a merge's
+      conflict-resolution lines via --remerge-diff) and the paths it adds; a no-op in push context (main).
     new_imports: [scripts.session.commit_identity]
   - file: scripts/checks/hygiene/_manifest.py
     action: Modify
@@ -108,16 +111,17 @@ scope:
   - file: tests/hooks/test_never_commit_personal_details.py
     action: Create
     purpose: >-
-      rec-5833 acceptance: test_blocks_free_mail_address_shape and test_refuses_free_mail_commit_identity, plus
-      committer, trailer, message-body and allowlist-pass cases.
+      rec-5833 acceptance: test_blocks_free_mail_address_shape and test_refuses_free_mail_commit_identity (driving the
+      configured commit-msg row through pre-commit), plus committer, trailer, message-body, file-path, hook-declaration
+      and allowlist-pass cases.
   - file: tests/hooks/test_never_commit_neon_ids.py
     action: Create
     purpose: rec-4867 acceptance test_blocks_neon_organisation_id_shape, and a file-name negative.
   - file: tests/checks/hygiene/test_validate_commit_identity.py
     action: Create
     purpose: >-
-      Temp-repo tests of the range check: added-then-removed address, bad author and message body fail; merge
-      commits are checked; the head comes from the pull request event; the base copy of the hook entry applies; root,
+      Temp-repo tests of the range check: added-then-removed address, bad author, a shape in a name field or an added
+      path, and message body fail; merge commits are checked; the head comes from the pull request event; the base copy of the hook entry applies; root,
       binary and excluded paths; an octopus merge fails closed; a pull request's own exclude is ignored; push context is
       a no-op; failures never print the value.
   - file: docs/contracts/public-identity.yaml
@@ -144,7 +148,8 @@ acceptance_criteria:
     plan-time evidence over every ref, closed pull requests included, is in context.
   - >-
     A pull request fails --pre when an earlier commit added a personal free-mail address that a later commit removed,
-    when a merge commit's identity or conflict resolution carries one, and when a commit message does; the check never
+    when a merge commit's identity or conflict resolution carries one, and when a commit message, an author or
+    committer name or an added file path does; the check never
     runs on main; no open pull request goes red because of it.
   - A pygrep hit prints masked in the pre-commit step of both validate tiers.
   - The deployed content reader's masked envelope carries main's read_masked fingerprint.
@@ -160,11 +165,15 @@ verification_plan:
       tests/hooks/test_never_commit_personal_details.py::test_refuses_free_mail_committer_and_trailer
       tests/hooks/test_never_commit_personal_details.py::test_refuses_free_mail_in_message_body
       tests/hooks/test_never_commit_personal_details.py::test_allowlisted_identities_pass
+      tests/hooks/test_never_commit_personal_details.py::test_blocks_free_mail_path_name
+      tests/hooks/test_never_commit_personal_details.py::test_personal_detail_hooks_are_declared
       tests/hooks/test_never_commit_neon_ids.py::test_blocks_neon_organisation_id_shape
       tests/hooks/test_never_commit_neon_ids.py::test_neon_like_file_name_passes
       tests/checks/hygiene/test_validate_commit_identity.py::test_added_then_removed_address_fails
       tests/checks/hygiene/test_validate_commit_identity.py::test_free_mail_author_fails
       tests/checks/hygiene/test_validate_commit_identity.py::test_message_body_shape_fails
+      tests/checks/hygiene/test_validate_commit_identity.py::test_name_field_shape_fails
+      tests/checks/hygiene/test_validate_commit_identity.py::test_path_name_shape_fails
       tests/checks/hygiene/test_validate_commit_identity.py::test_merge_commit_identity_and_resolution_are_checked
       tests/checks/hygiene/test_validate_commit_identity.py::test_octopus_merge_fails_closed
       tests/checks/hygiene/test_validate_commit_identity.py::test_pull_request_head_comes_from_the_event
@@ -177,6 +186,7 @@ verification_plan:
       tests/sensitive_values/test_copies_no_stronger.py::test_every_row_hits_a_masked_positive
       tests/sensitive_values/test_copies_no_stronger.py::test_divergences_are_exact
       tests/sensitive_values/test_copies_no_stronger.py::test_identity_branches_equal_class_patterns
+      tests/sensitive_values/test_copies_no_stronger.py::test_path_hook_files_equal_the_entry
       tests/sensitive_values/test_classes.py::test_rows_are_well_formed
       tests/sensitive_values/test_profiles.py::test_read_masked_is_write_time_then_added
       tests/sensitive_values/test_profiles.py::test_profile_fingerprints_pinned
@@ -187,10 +197,12 @@ verification_plan:
       tests/test_session_commit_identity.py::test_trailer_addresses_parse_every_by_and_cc_trailer
       tests/test_session_commit_identity.py::test_message_body_and_encoded_forms_are_refused
       tests/test_session_commit_identity.py::test_multi_at_address_is_refused
+      tests/test_session_commit_identity.py::test_name_fields_are_scanned
       tests/test_session_commit_identity.py::test_missing_hook_entry_fails_closed
       tests/test_session_commit_identity.py::test_commit_msg_cli_exit_codes
       tests/validate/test_scaffold_gates.py::TestRunPrecommitChecks::test_hook_output_is_masked
       tests/validate/test_scaffold_gates.py::TestRunPrecommitChecks::test_unreadable_entry_withholds_output
+      tests/validate/test_scaffold_gates.py::TestRunPrecommitChecks::test_explicit_files_scope_runs_and_appends_on_failure
       tests/checks/misc/test_sensitive_value_detectors.py::test_ratchet_passes_on_committed_tree
       tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes -q
     expected: Exit 0; every selector passes.
@@ -203,9 +215,11 @@ verification_plan:
   - step: 2
     phase: pre-deploy
     action: >-
-      The extended hook passes over the whole tree (what --pre runs when the pre-commit config changes); output is
-      discarded because pygrep prints the matched line.
-    command: bin/venv-python -m pre_commit run block-sensitive-identifiers --all-files >/dev/null 2>&1 && echo HOOK_TREE_OK
+      The extended hook and the path hook pass over the whole tree (what --pre runs when the pre-commit config
+      changes); output is discarded because pygrep prints the matched line and the path hook the path.
+    command: >-
+      bin/venv-python -m pre_commit run block-sensitive-identifiers --all-files >/dev/null 2>&1 && bin/venv-python -m
+      pre_commit run block-sensitive-paths --all-files >/dev/null 2>&1 && echo HOOK_TREE_OK
     expected: Exit 0 and HOOK_TREE_OK printed.
     fix_if: >-
       Re-run without the redirect in the session only, never in CI, to find the path. A hit is either a real committed
@@ -219,14 +233,15 @@ verification_plan:
   - step: 3
     phase: pre-deploy
     action: >-
-      No false positive on real metadata -- the identity rule over every commit reachable from any local ref; message
+      No false positive on real metadata -- the identity rule (names and addresses) over every commit reachable from
+      any local ref; message
       shapes are counted, not asserted, because the scrub (rec-5834) still owns the known historical ones.
     command: >-
-      bin/venv-python -c "import subprocess; from pathlib import Path; from scripts.session.commit_identity import hook_pattern, refusals;
+      bin/venv-python -c "import subprocess; from pathlib import Path; from scripts.session.commit_identity import Ident, hook_pattern, refusals;
       p=hook_pattern(Path('.'));
-      out=subprocess.run(['git','log','--all','--format=%ae%x1f%ce%x1f%B%x1e'],capture_output=True,text=True,check=True).stdout;
-      recs=[r.strip().split(chr(31),2) for r in out.split(chr(30)) if r.strip()];
-      found=[f for a,c,b in recs for f in refusals(a,c,b,p)]; bad=sum(f.field!='message' for f in found);
+      out=subprocess.run(['git','log','--all','--format=%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e'],capture_output=True,text=True,check=True).stdout;
+      recs=[r.strip().split(chr(31),4) for r in out.split(chr(30)) if r.strip()];
+      found=[f for an,ae,cn,ce,b in recs for f in refusals(Ident(an,ae),Ident(cn,ce),b,p)]; bad=sum(f.field!='message' for f in found);
       print('IDENTITY_COMMITS', len(recs)>2000, 'IDENTITY_REFUSALS', bad, 'MESSAGE_SHAPES', len(found)-bad); raise SystemExit(bad)"
     expected: >-
       Exit 0 and "IDENTITY_COMMITS True IDENTITY_REFUSALS 0" printed; MESSAGE_SHAPES is the number of historical commit
@@ -353,10 +368,20 @@ test_obligations:
     test_selector: tests/sensitive_values/test_profiles.py::test_read_masked_is_write_time_then_added
     red_green_expectation: red before (positives unmasked under read_masked), green after
   - source: .pre-commit-config.yaml
-    behavior: The hook blocks a free-mail address and a Neon organisation id; the commit-msg stage runs commit-identity.
+    behavior: block-sensitive-identifiers blocks a free-mail address shape in file content.
     verification_step: 1
     test_selector: tests/hooks/test_never_commit_personal_details.py::test_blocks_free_mail_address_shape
     red_green_expectation: red before (no branch), green after
+  - source: .pre-commit-config.yaml
+    behavior: block-sensitive-paths refuses a staged file whose path carries a free-mail address.
+    verification_step: 1
+    test_selector: tests/hooks/test_never_commit_personal_details.py::test_blocks_free_mail_path_name
+    red_green_expectation: red before (no path hook), green after
+  - source: .pre-commit-config.yaml
+    behavior: commit-identity runs at the commit-msg stage and both new rows are declared as planned.
+    verification_step: 1
+    test_selector: tests/hooks/test_never_commit_personal_details.py::test_personal_detail_hooks_are_declared
+    red_green_expectation: red before (rows absent), green after
   - source: scripts/checks/_scaffolding.py
     behavior: The pre-commit step prints its output with never-commit matches replaced; a pygrep hit never prints its value.
     verification_step: 1
@@ -364,15 +389,16 @@ test_obligations:
     red_green_expectation: red before (the streamed line carries the value), green after
   - source: scripts/session/commit_identity.py
     behavior: >-
-      A free-mail or non-allowlisted author, committer or trailer address is refused, as is a never-commit shape in
-      the message; no-reply, bot, AI-assistant and company addresses pass.
+      A free-mail or non-allowlisted author, committer or trailer address is refused, as are a never-commit shape or
+      an @ in an author or committer name and a never-commit shape in the message; no-reply, bot, AI-assistant and
+      company addresses pass.
     verification_step: 1
     test_selector: tests/hooks/test_never_commit_personal_details.py::test_refuses_free_mail_commit_identity
     red_green_expectation: red before (module absent), green after
   - source: scripts/checks/hygiene/validate_commit_identity.py
     behavior: >-
-      An address added in one pull request commit and removed in a later one fails, as do a merge commit or a message
-      carrying one; push context is a no-op.
+      An address added in one pull request commit and removed in a later one fails, as do a merge commit, a message,
+      a name or an added path carrying one; push context is a no-op.
     verification_step: 1
     test_selector: tests/checks/hygiene/test_validate_commit_identity.py::test_added_then_removed_address_fails
     red_green_expectation: red before (module absent), green after
@@ -427,29 +453,29 @@ context:
     The identity allowlist is a policy constant in scripts/session/commit_identity.py, not a user setting (Decision 224):
     it changes only by a reviewed PR with a test, and becomes a project-configuration.yaml row if it ever ships (Decision 292).
   - >-
-    Residual, not checked: the squash commit made at merge (agent and web-UI merges alike). Its author is the merging
-    account's commit e-mail (the operator's company address since 2026-11-19); its message is the PR title and body or the
-    merge call's commit_message, already public on the PR page. Owner: rec-5848 (a Decision 245/264 merge-gate scan).
+    Residuals, not checked: the squash commit made at merge, agent and web-UI merges alike (its author is the merging
+    account's commit e-mail, the operator's company address since 2026-11-19; its message is the PR title and body or the
+    merge call's commit_message, already public on the PR page; owner rec-5848, a Decision 245/264 merge-gate scan);
+    branch pushes with no pull request, pull requests into a base other than main (pr-validate runs for main only) and
+    annotated tags (none today; owner rec-5886). AGENTS.md's pre-existing ExternalId claim: owner rec-5887.
   - >-
-    Plan-time evidence 2026-12-01, all 11,900 commits on every ref incl. closed pull requests (2026-11-30 mirror): with the
-    AI coding tool vendor's address allowlisted (5 commits, none on main) and HTML-escaped trailers unescaped, no identity
-    is refused; message shapes hit only the three commit messages the scrub lists (closed #73 and #77, one on main).
+    Plan-time evidence 2026-12-01, all 11,900 commits on every ref incl. closed pull requests (2026-11-30 mirror): with
+    the AI coding tool vendor's address allowlisted (5 commits, none on main) and HTML-escaped trailers unescaped, no
+    identity is refused, no name holds an @ and no path ever committed matches; message shapes hit only the three commit
+    messages the scrub lists (closed #73 and #77, one on main).
   - >-
-    Identity classes mask at read, not write (the ACCOUNT_ID precedent; the private warehouse may hold them). Validate's
-    pre-commit output prints with never-commit matches replaced, the account id branches too (Decision 290 cl.2).
+    Identity classes mask at read, not write (the ACCOUNT_ID precedent; the private warehouse may hold them).
   - >-
     Graduated shards kept: check-accounting-registered-both-tiers, dq-unavailable-records-skip,
-    precommit-escalates-on-derived-global-input. Unbuilt plans sharing AGENTS.md: agent-proxy-signed-access, bootstrap-ci-gated-apply,
-    hook-canary-evidence; sharing the taxonomy: bootstrap-ci-gated-apply, bootstrap-trusted-pr-plan,
-    environment-gates-fail-closed, merge-annotate-producer, persona-telemetry-send (relief measured at build time).
+    precommit-escalates-on-derived-global-input. Unbuilt plans sharing AGENTS.md (3) and the taxonomy (5) are listed by
+    plan_obligations; the taxonomy relief is measured at build time.
   - >-
     red_overlap: rec-5842 (Critical ci_rca, persona telemetry_send) overlaps only via tests/personas/test_telemetry_send.py;
     DEFERRED by the operator for this project 2026-12-01 10:34Z (cmsg_017f94mmYqSe3q2p9o6tPW3UCq6X85RMhnz5emg17ShWhL).
   - >-
-    Shape residuals: Neon project ids match ordinary slugs (no guard; the project leaves Neon for RDS); encoded forms in
-    files (%40, &#64;, "at"/"dot") and providers or TLDs outside the list pass the file hook (owner rec-5884; the message
-    scan already decodes); no postal or phone guard (false positives; the founder's home address appears nowhere, literal
-    scan 2026-12-01).
+    Shape residuals: Neon project ids match ordinary slugs (no guard; the project leaves Neon for RDS); encoded forms (%40,
+    &#64;, "at"/"dot") and unlisted providers or TLDs pass the file hooks (owner rec-5884; the message scan decodes); no
+    postal or phone guard (false positives; the founder's home address appears nowhere, literal scan 2026-12-01).
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9fd923495e89ee57745d86be7b9e5df7a3a2079fc8d2de97b7996faf06a98103"}  # pragma: allowlist secret
   - {gate: wording-check, round: 1, verdict: FAIL, digest: d41cab74680d9da3a359b4b43f525ed52daa617f4ee615c9484ff6d2e946f2e1, base: 564ffdbe52ee6a1bed33eb461f3df2de72cbcc2f, selection: complete}  # pragma: allowlist secret
@@ -500,6 +526,21 @@ gate_rounds:
       - {id: PCR-08, severity: nit, origin: judgement, anchor: "approved/personal-detail-commit-guards.yaml#agents-never-commit", subject: "AGENTS line named the hook id for the PR leg and omitted listed providers; reworded at 154 bytes before any approval run, wording re-checked", disposition: fixed}  # third blocking finding on the range-check row (r1 PCG-03 at its old anchor execution_steps[4]); consult handed back (5c); operator chose one more round 2026-12-01 22:43Z (card cmsg_017f94mmYqSe3q2p9o6tPW3UDWZCXpQ1r1CDi7jfJbQpMM)
   - {gate: wording-check, round: 6, verdict: PASS, digest: 2a6e2e92787de29e9560db5ab5f44761b6a03595eeb2f76cf9ea96b1f652bc45, base: 9d22218b6f4b24782d4266343e7d3e97908bf0d5, selection: complete}  # pragma: allowlist secret
   - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8cdf314a2c0ff9b87c590cb607fc2b51fab31f0a3f02ac12a90d7b62a8d09663"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    findings:
+      - {id: PC3-01, severity: blocking, origin: judgement, anchor: "execution_steps[7]", subject: "file path names unexamined; a block-sensitive-paths hook whose files equal the entry, and every path a commit adds tested in the range check, with a table row and tests", disposition: fixed}
+      - {id: PC3-02, severity: blocking, origin: judgement, anchor: "execution_steps[4]", subject: "author and committer names unexamined; refusals take Ident(name, address), a shape or an @ in a name is refused, the CLI splits each ident, with a table row and tests", disposition: fixed}
+      - {id: PC3-03, severity: nit, origin: judgement, anchor: "execution_steps[3]", subject: "str regex misses pygrep's bytes \\b hits next to non-ASCII letters (re-measured); re.ASCII in all three consumers, and the masking test adds such a line", disposition: fixed}
+      - {id: PC3-04, severity: nit, origin: mechanical, anchor: "scope[4]", subject: "scaffold mocks pin run sequences; tree entry read directly, base entry read only after a non-zero exit, one failing-run test gains a mock item", disposition: fixed}
+      - {id: PC3-05, severity: nit, origin: judgement, anchor: "context[3]", subject: "branch pushes, non-main bases and annotated tags undeclared; owned by rec-5886, and the enforcer wording now says pull requests into main", disposition: fixed}
+      - {id: PC3-06, severity: nit, origin: judgement, anchor: "execution_steps[6]", subject: "a Dependabot body quoting a third-party address has no rewrite path; close it and land the bump as an agent pull request", disposition: fixed}
+      - {id: PC3-07, severity: nit, origin: judgement, anchor: "approved/personal-detail-commit-guards.yaml#agents-never-commit", subject: "the AGENTS line keeps a pre-existing ExternalId claim no hook backs; owned by rec-5887, approved wording kept", disposition: fixed}
+      - {id: PC3-08, severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "commit-msg wiring claimed but unpinned; the acceptance test drives the configured row through pre-commit and a declaration test pins both rows", disposition: fixed}  # round 3 opens a new series after the operator's one more round (card cmsg_017f94mmYqSe3q2p9o6tPW3UDWZCXpQ1r1CDi7jfJbQpMM); no row holds a third blocking finding in it
+  - {gate: wording-check, round: 7, verdict: PASS, digest: efd33796ac8e5a9e7acf96676b36cb22840b71b9d781e801736305f4b4bddbb0, base: 553045c21630438be9fa88c8482c76e4f243e8e6, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -527,47 +568,71 @@ execution_steps:
   - >-
     .pre-commit-config.yaml -- append the two patterns as new alternation branches of block-sensitive-identifiers'
     entry, byte-equal to the class patterns (pygrep compiles with Python re; the scoped (?i:...) group is valid
-    mid-pattern; the hook keeps no args). Keep the entry a single-quoted one-line scalar: scripts/ci/claude_p_seam_contract.py
-    (_NEVER_COMMIT_HOOK) reads it with a regex that expects that form. Update its name to mention personal e-mail and
-    Neon ids. Add HOOK_BRANCH_DIGESTS entries for both, and test_identity_branches_equal_class_patterns in
-    tests/sensitive_values/test_copies_no_stronger.py: the hook's top-level branches include
-    CLASSES["FREEMAIL_ADDRESS"].pattern and CLASSES["NEON_ORG_ID"].pattern byte for byte. Add a local hook: id commit-identity, language system, entry bin/venv-python -m
-    scripts.session.commit_identity commit-msg, stages [commit-msg] (default_install_hook_types already installs
-    commit-msg). Run VP 2.
+    mid-pattern; the hook keeps no args). Keep the entry a single-quoted one-line scalar:
+    scripts/ci/claude_p_seam_contract.py (_NEVER_COMMIT_HOOK) reads it with a regex that expects that form. Update its
+    name to mention personal e-mail and Neon ids. Add HOOK_BRANCH_DIGESTS entries for both, and
+    test_identity_branches_equal_class_patterns in tests/sensitive_values/test_copies_no_stronger.py: the hook's
+    top-level branches include CLASSES["FREEMAIL_ADDRESS"].pattern and CLASSES["NEON_ORG_ID"].pattern byte for byte.
+    Directly after that hook, add a local hook: id block-sensitive-paths, language fail (the block-rendered-maps
+    precedent), an entry telling the committer to rename the file (Decision 290 cl.2), and files: a single-quoted
+    one-line copy of the block-sensitive-identifiers entry, byte for byte, so a staged path carrying any never-commit
+    shape is refused (0 of 6,497 tracked paths and 0 of 8,056 paths ever committed on any ref match, measured
+    2026-12-01); test_path_hook_files_equal_the_entry pins its language and files == that entry. Add a local hook: id
+    commit-identity, language system, entry bin/venv-python -m scripts.session.commit_identity commit-msg, stages
+    [commit-msg] (default_install_hook_types already installs commit-msg). In
+    tests/hooks/test_never_commit_personal_details.py, test_personal_detail_hooks_are_declared pins both new rows (id,
+    language, entry, files or stages) and commit-msg in default_install_hook_types,
+    test_refuses_free_mail_commit_identity drives the configured commit-identity row through pre-commit run --hook-stage
+    commit-msg in a temp repo (the test_session_session_trailer test_pre_commit_runs_the_hooks precedent), and
+    test_blocks_free_mail_path_name runs block-sensitive-paths on a runtime-built path there and expects exit 1. Run VP
+    2.
   - >-
     scripts/checks/_scaffolding.py -- _run_precommit_body runs pre-commit with capture_output=True, text=True,
     encoding="utf-8", errors="replace" and prints (stdout or "") + (stderr or "") with every match of the
-    block-sensitive-identifiers entry replaced by "[never-commit shape]", the entry being the union of the working
-    tree's (_common.ROOT / _PRECOMMIT_CONFIG_PATH, parsed with yaml, already in the module's closure) and the diff
-    base's (git show <base>:.pre-commit-config.yaml, the base the step already resolves), so a weakened tree entry
-    still masks; when neither can be read it prints one line saying the output was withheld. Return-code handling,
-    escalation and examined() are unchanged. The entry, not
+    block-sensitive-identifiers entry replaced by "[never-commit shape]", the entry compiled with re.ASCII (pygrep
+    compiles a bytes regex, whose \b is ASCII-only; measured 2026-12-01, a hub-shaped value after a non-ASCII letter
+    matches as bytes and with re.ASCII but not as a plain str regex). The entry is the working tree's (Path.read_text of
+    _common.ROOT / _PRECOMMIT_CONFIG_PATH, parsed with yaml, already in the module's closure; no _common.run call) and,
+    only after a non-zero exit (the only exit on which a hook prints a hit or a path), also the diff base's: one more
+    _common.run, git show <base>:.pre-commit-config.yaml, the base being the push base when the step resolved one, else
+    origin/main. The two are unioned so a weakened tree entry still masks; when neither can be read it prints one line
+    saying the output was withheld. Return-code handling, escalation and examined() are unchanged. The entry, not
     mask(..., "read_masked"), because importing src.sensitive_values here would widen the pre_globs of five Entries
-    (plan_obligations), and pygrep only echoes lines that entry matched, whose branches are byte-equal to the classes.
-    Add TestRunPrecommitChecks::test_hook_output_is_masked to tests/validate/test_scaffold_gates.py: a mocked run
-    returns exit 1 and a pygrep line carrying a runtime-built free-mail address; the printed output lacks the address
-    and carries the marker, and failed names the step. Add TestRunPrecommitChecks::test_unreadable_entry_withholds_output:
-    with no readable entry, no hook output and the withheld line are printed, and failed still names the step.
+    (plan_obligations), and pygrep and block-sensitive-paths print only text that entry matches. Mock ripple: the one
+    existing test with a failing run, test_explicit_files_scope_runs_and_appends_on_failure, gains a third side_effect
+    item (the base read) and reads the pre-commit command from call_args_list[1], its assertions unchanged; every
+    success-path test keeps its call sequence, test_already_all_files_never_computes_escalation's call_count == 1
+    included. Add TestRunPrecommitChecks::test_hook_output_is_masked: a mocked run returns exit 1 and pygrep lines
+    carrying a runtime-built free-mail address and a hub-shaped value after a non-ASCII letter; the printed output lacks
+    both and carries the marker, and failed names the step. Add
+    TestRunPrecommitChecks::test_unreadable_entry_withholds_output: with no readable entry, no hook output and the
+    withheld line are printed, and failed still names the step.
   - >-
     scripts/session/commit_identity.py -- ALLOWED_EXACT = noreply@github.com, support@github.com (Dependabot's
     sign-off), noreply@anthropic.com and the AI coding tool vendor's co-author address (the single distinct
-    Co-authored-by address in git log --all outside the other entries; read it from git in the session, never paste
-    it into chat); ALLOWED_DOMAINS = users.noreply.github.com and otl-labs.com. hook_pattern(root) compiles the
-    block-sensitive-identifiers entry from root/.pre-commit-config.yaml and raises HookConfigError when the hook, its
-    entry or the regex is missing or unparsable (fail closed). address_reason(address, pattern), after html.unescape
-    and strip: "never-commit shape" when the pattern matches (checked first), "malformed" unless exactly one @, None
-    when the lowercased address is in ALLOWED_EXACT or its part after the @ is in ALLOWED_DOMAINS, else "outside the
-    allowlist". trailer_addresses(message): (key, address) for every line whose key is <token>-by or Cc
-    (case-insensitive, leading whitespace allowed), its value html.unescape'd; addresses are the angle-bracketed parts
-    holding an @, else every bare token holding one. refusals(author, committer, message, pattern) returns
-    Refusal(field, reason) rows for the author, the committer, each trailer address, and one "message" row when the
-    pattern matches the message or html.unescape(urllib.parse.unquote(message)); every line counts, comment and
-    scissors lines included (the commit-msg hook sees the message before git's cleanup; a git commit -v whose diff
-    removes a shape is refused, so commit without -v). str(Refusal) names the field and reason, never the address.
-    CLI "commit-msg <path>": author and committer from git var GIT_AUTHOR_IDENT and GIT_COMMITTER_IDENT, root from
-    git rev-parse --show-toplevel; prints refusals to stderr and exits 1 on any refusal or HookConfigError. Its mapped
-    unit tests are the six tests/test_session_commit_identity.py nodes in VP 1 (full per-file coverage); the rec
-    acceptance tests in tests/hooks/ drive the hook and CLI end to end, a message-body case included. Run VP 3.
+    Co-authored-by address in git log --all outside the other entries; read it from git in the session, never paste it
+    into chat); ALLOWED_DOMAINS = users.noreply.github.com and otl-labs.com. entry_pattern(config_text) returns the
+    block-sensitive-identifiers entry of a .pre-commit-config.yaml text compiled with re.ASCII (pygrep's bytes
+    semantics), or None when the hook, its entry or the regex is missing or unparsable; hook_pattern(root) reads
+    root/.pre-commit-config.yaml through it and raises HookConfigError on None (fail closed). address_reason(address,
+    pattern), after html.unescape and strip: "never-commit shape" when the pattern matches (checked first), "malformed"
+    unless exactly one @, None when the lowercased address is in ALLOWED_EXACT or its part after the @ is in
+    ALLOWED_DOMAINS, else "outside the allowlist". trailer_addresses(message): (key, address) for every line whose key
+    is <token>-by or Cc (case-insensitive, leading whitespace allowed), its value html.unescape'd; addresses are the
+    angle-bracketed parts holding an @, else every bare token holding one. refusals(author, committer, message,
+    pattern), author and committer being Ident(name, email) named tuples, returns Refusal(field, reason) rows: for each
+    name (fields "author name", "committer name"), "never-commit shape" when the pattern matches it raw or
+    html.unescape(urllib.parse.unquote(name)), else "address in name" when that decoded name holds an @ (0 of 11,900
+    commits on every ref have an @ in either name, measured 2026-12-01); address_reason for the author and committer
+    addresses and each trailer address; and one "message" row when the pattern matches the message or
+    html.unescape(urllib.parse.unquote(message)); every line counts, comment and scissors lines included (the commit-msg
+    hook sees the message before git's cleanup; a git commit -v whose diff removes a shape is refused, so commit without
+    -v). str(Refusal) names the field and reason, never the value. CLI "commit-msg <path>": author and committer from
+    git var GIT_AUTHOR_IDENT and GIT_COMMITTER_IDENT, each split by ^(.*) <([^<>]*)> -?[0-9]+ [+-][0-9]{4}$ into name
+    and address (an ident that does not split is refused as malformed), root from git rev-parse --show-toplevel; prints
+    refusals to stderr and exits 1 on any refusal or HookConfigError. Its mapped unit tests are the seven
+    tests/test_session_commit_identity.py nodes in VP 1 (full per-file coverage); the rec acceptance tests in
+    tests/hooks/ drive the hook and CLI end to end, a message-body case included. Run VP 3.
   - >-
     config/ci_rca_taxonomy.yaml sits at 500 of 500 effective lines (the config class cap), so relieve it first:
     rewrite block-style workflows entries as one-line flow mappings (Main Canary, then CodeQL, then others only as
@@ -578,47 +643,61 @@ execution_steps:
     scripts/checks/hygiene/validate_commit_identity.py -- validate_commit_identity(failed, base=None, head=None). In
     push context (_common.push_context_base() not None) it declares skipped and returns. Under
     GITHUB_EVENT_NAME=pull_request, head defaults to pull_request.head.sha read from GITHUB_EVENT_PATH (never the
-    synthetic merge HEAD) and base to git merge-base origin/main <head>; an unreadable event or no base fails.
-    Elsewhere head defaults to HEAD and base to _common.status_diff_base(), skipping when it is None. The shape
-    pattern is the union of the block-sensitive-identifiers entry in the base commit's .pre-commit-config.yaml (git
-    show <base>:.pre-commit-config.yaml) and in the working tree's: a message or line fails when either entry matches,
-    and the check fails closed when neither parses. The exclude comes from the base commit only, so a pull request
-    cannot widen its own exclusion (a new exclude takes effect once merged); a base with no parseable exclude excludes
-    nothing. For each commit of git rev-list base..head, merges included: refusals() on its author, committer and
-    stored message (git log -1 --format with %ae, %ce and %B); then its added lines, from git diff-tree -p -U0 --text
-    --no-color --no-ext-diff --no-renames --root <sha> for a non-merge and git show --remerge-diff --format= -p -U0
-    --text --no-color --no-ext-diff <sha> for a two-parent merge (the lines its conflict resolution introduced), each
-    "+" line under a path the base exclude does not match tested against the pattern. A merge with more than two
-    parents fails closed ("commit <short>: octopus merge cannot be scanned; rebase or split it"), because git skips
-    remerge-diff for octopus merges and prints no lines (measured 2026-12-01, git 2.43.0). A failure reads "commit
-    <short>: <field> address <reason>", "commit <short>: message: never-commit shape" or "commit <short>: <path>:
-    never-commit shape in an added line", never the value, and a failing run ends with one line: these commits are already public in this
-    pull request; rewrite the branch (git push --force-with-lease) or close the pull request, and tell the operator.
-    Declares examined(<commit count>, unit="commits") (Decision 170). Register it in _manifest.py with pre=True, no
-    pre_globs and no full_segment (a full-tier run on main would keep a bad squash commit in range forever); update
-    the mirror test and add the taxonomy row. The merge test builds a branch whose merge commit has a personal
-    identity and a conflict resolution adding a shape, and expects both failures, plus an octopus merge adding a shape,
-    which fails closed; the base-entry test sets exclude '.*' in the pull request's tree and adds a free-mail line,
-    which still fails; the event test writes a temp event file whose head differs from HEAD. Run VP 1, 4 and 5.
+    synthetic merge HEAD) and base to git merge-base origin/main <head>; an unreadable event or no base fails. Elsewhere
+    head defaults to HEAD and base to _common.status_diff_base(), skipping when it is None. The shape pattern is the
+    union of the block-sensitive-identifiers entry in the base commit's .pre-commit-config.yaml (git show
+    <base>:.pre-commit-config.yaml) and in the working tree's, each through commit_identity.entry_pattern (re.ASCII): a
+    value fails when either entry matches, and the check fails closed when neither parses. The exclude comes from the
+    base commit only, so a pull request cannot widen its own exclusion (a new exclude takes effect once merged); a base
+    with no parseable exclude excludes nothing. For each commit of git rev-list base..head, merges included: refusals()
+    on Ident(%an, %ae), Ident(%cn, %ce) and its stored message %B (git log -1 --format); then its added lines, from git
+    diff-tree -p -U0 --text --no-color --no-ext-diff --no-renames --root <sha> for a non-merge and git show
+    --remerge-diff --format= -p -U0 --text --no-color --no-ext-diff <sha> for a two-parent merge (the lines its conflict
+    resolution introduced), each "+" line under a path the base exclude does not match tested against the pattern; then
+    the paths it adds, to which no exclude applies: git diff-tree -r -z --name-only --no-commit-id --no-renames
+    --diff-filter=A --root <sha> for a non-merge, and for a two-parent merge the paths added against both parents (the
+    intersection over each parent of git diff-tree -r -z --name-only --no-renames --diff-filter=A <parent> <sha>;
+    measured 2026-12-01, a path only the conflict resolution adds is the one path it yields), each tested against the
+    pattern, which also covers a new empty file (no "+" line). A merge with more than two parents fails closed ("commit
+    <short>: octopus merge cannot be scanned; rebase or split it"), because git skips remerge-diff for octopus merges
+    and prints no lines (measured 2026-12-01, git 2.43.0). A failure reads "commit <short>: <field>: <reason>", "commit
+    <short>: <path>: never-commit shape in an added line" or "commit <short>: an added path carries a never-commit
+    shape"; every printed line first passes through pattern.sub("[never-commit shape]", ...), so no value prints, a path
+    that itself carries a shape included. A failing run ends with one line: these commits are already public in this
+    pull request; rewrite the branch (git push --force-with-lease) or close the pull request, and tell the operator. A
+    Dependabot pull request whose commit body (upstream release notes) carries a shape cannot be rewritten by its
+    author: close it and land the same version bump as an agent pull request with its own message. Declares
+    examined(<commit count>, unit="commits") (Decision 170). Register it in _manifest.py with pre=True, no pre_globs and
+    no full_segment (a full-tier run on main would keep a bad squash commit in range forever); update the mirror test
+    and add the taxonomy row. The merge test builds a branch whose merge commit has a personal identity and a conflict
+    resolution adding a shape, and expects both failures, plus an octopus merge adding a shape, which fails closed; the
+    base-entry test sets exclude '.*' in the pull request's tree and adds a free-mail line, which still fails; the event
+    test writes a temp event file whose head differs from HEAD; the path test adds a new empty file, a renamed file and,
+    through a merge's resolution, a third file, each path carrying a runtime-built free-mail address, and expects three
+    failures; the name test sets an author name carrying one. Run VP 1, 4 and 5.
   - >-
-    validate_commit_identity input cases, each with its outcome and the VP 1 test that pins it (the closed list; a
-    form not listed here is a plan defect). Context: push context -> skipped (test_push_context_is_a_no_op); local run
-    with no base -> skipped (same test); explicit base and head -> used as given (VP 4, VP 5); pull_request with a
-    readable event -> head is pull_request.head.sha, base its merge-base with origin/main; pull_request with a
-    missing or unreadable event, no head sha, or no merge-base -> fails (test_pull_request_head_comes_from_the_event).
-    Pattern source: base and tree entries both parse -> union; one parses -> that one; neither -> fails; exclude ->
-    base only, a missing or unparsable base exclude excludes nothing, the tree's exclude is never read
-    (test_base_copy_of_the_hook_entry_applies). Commit kind: root -> diff-tree --root, every line added; one parent
-    -> diff against it (test_added_then_removed_address_fails); two parents -> --remerge-diff
-    (test_merge_commit_identity_and_resolution_are_checked); three or more -> fails closed
-    (test_octopus_merge_fails_closed); empty or mode-only change -> identity and message only. Commit fields: author,
-    committer, every -by/Cc trailer and the whole message (test_free_mail_author_fails, test_message_body_shape_fails,
-    and the commit_identity unit tests). Diff forms (test_root_binary_and_excluded_paths): binary content -> --text,
-    scanned as text; renames -> --no-renames, the new path scanned whole; deletions -> nothing added; submodule and
-    symlink entries -> their "+" lines scanned as text; non-UTF-8 bytes -> decoded with errors="replace" and scanned;
-    paths read from the "+++ b/" header with core.quotePath=false and C-unquoted, and a path that cannot be parsed is
-    scanned, never excluded; a content line that itself starts with "++" counts, because "+" lines are read only
-    after a hunk header and until the next "diff --git" line. Output: no case prints a value
+    validate_commit_identity input cases, each with its outcome and the VP 1 test that pins it (the closed list; a form
+    not listed here is a plan defect). Context: push context -> skipped (test_push_context_is_a_no_op); local run with
+    no base -> skipped (same test); explicit base and head -> used as given (VP 4, VP 5); pull_request with a readable
+    event -> head is pull_request.head.sha, base its merge-base with origin/main; pull_request with a missing or
+    unreadable event, no head sha, or no merge-base -> fails (test_pull_request_head_comes_from_the_event). Pattern
+    source: base and tree entries both parse -> union; one parses -> that one; neither -> fails; exclude -> base only, a
+    missing or unparsable base exclude excludes nothing, the tree's exclude is never read
+    (test_base_copy_of_the_hook_entry_applies). Commit kind: root -> diff-tree --root, every line and path added; one
+    parent -> diff against it (test_added_then_removed_address_fails); two parents -> --remerge-diff lines and the paths
+    new against both parents (test_merge_commit_identity_and_resolution_are_checked); three or more -> fails closed
+    (test_octopus_merge_fails_closed); empty or mode-only change -> identity and message only. Commit fields: author and
+    committer names (a shape, or an @) and addresses, every -by/Cc trailer and the whole message
+    (test_free_mail_author_fails, test_name_field_shape_fails, test_message_body_shape_fails, and the commit_identity
+    unit tests). Paths (test_path_name_shape_fails): every path a commit adds, a root commit's, a rename target, a new
+    empty file and a path only a merge resolution adds included, is tested against the pattern with no exclude; a
+    modified or deleted path was tested when its commit added it, or is the base's. Diff forms
+    (test_root_binary_and_excluded_paths): binary content -> --text, scanned as text; renames -> --no-renames, the new
+    path scanned whole; deletions -> nothing added; submodule and symlink entries -> their "+" lines scanned as text;
+    non-UTF-8 bytes -> decoded with errors="replace" and scanned; paths read from the "+++ b/" header with
+    core.quotePath=false and C-unquoted, and a path that cannot be parsed is scanned, never excluded; a content line
+    that itself starts with "++" counts, because "+" lines are read only after a hunk header and until the next "diff
+    --git" line. Output: every printed line is masked with the pattern, so no case prints a value
     (test_failures_never_print_the_value).
   - >-
     Apply every block of docs/plans/approved/personal-detail-commit-guards.yaml verbatim; fill {{DATE}} with the build
