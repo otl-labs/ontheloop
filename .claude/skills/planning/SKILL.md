@@ -109,13 +109,10 @@ constraint. Do not re-author it here.
 
 When a plan creates or modifies documentation artefacts, apply these rules:
 
-- Canonical field documentation pattern: ops.yaml extended contract. Add `description`
-  and `semantics` metadata fields directly to the column entry in ops.yaml. These fields are
-  ignored by the DQ runner and consumed by agents.
-  Do not create a separate briefing doc for the same information.
-- Decision 86 routing rule -- no new standing prose-architecture docs under docs/: route forward
-  intent to tier_items, rationale to Decisions, field semantics to contracts. A new
-  docs/INTENT-*.md or equivalent is forbidden.
+- Field documentation: add `description` and `semantics` to the column entry in ops.yaml (agents read them, the DQ runner
+  ignores them); no separate briefing doc.
+- Decision 86: no new standing prose-architecture docs under docs/ (no docs/INTENT-*.md): forward intent to tier_items,
+  rationale to Decisions, field semantics to contracts.
 
 ## Infrastructure & Lambda Assessment (Workflow Step 4)
 **Infrastructure:** If `.tf` files are in scope, add an "Infrastructure Dependencies table" to the plan. Lambda handlers must accept a `force_{param}` event field. Pre-merge vs post-deploy timing must be specified.
@@ -326,6 +323,8 @@ verification_plan: # min 1 step; step ids must be unique
     fix_if: what failure looks like
     hermetic: true # a hermetic step's expected assertions are programmatically checked
     expected_literals: [] # v5+, hermetic steps: the sole assertion carrier (empty/absent both fine)
+    after_merge: false # true only for a post-deploy step that cannot run before merge (needs after_merge_reason)
+    after_merge_reason: null # why the step cannot run before merge
 test_obligations: # v4 IMPLEMENTATION: one row per behavior-capable scope file
   - source: path/to/file.py # must equal a scope[].file
     behavior: what must stay guarded
