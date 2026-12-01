@@ -1,0 +1,155 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dual-run-push-time
+intent: >-
+  The dual-run tool times a head's supersession from the next head's push, read as that head's earliest ci.yml run
+  creation time (else its earliest persona-verdict run, else its commit time) rather than always its commit time, so a head whose runs ended while the /plan push hold
+  kept the next commit local is no longer typed cancelled_by_push and the no_verdict_share the plan_critic
+  calibration reads is not inflated (NS.8).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-dual-run-push-time.yaml
+phase: >-
+  T4.29 c4 (DUAL-RUN): rec-5878, the third prerequisite of rec-5805 (plan_critic calibration and N lock); the same
+  pairing read serves the code_reviewer and decision_scout rows.
+closes_criteria: []
+cites: [dec:229, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/dual_run/pairing.py
+    action: Modify
+    purpose: >-
+      Replace _next_commit_time with _next_push_time(pr, head): over the PR's heads committed after head, each later
+      head's push time is the earliest created_at among its ci_runs; when it has no ci_run, the earliest created_at
+      among its runs (persona-verdict runs); when it has neither, its committed_at (a lower bound, so the fallback can
+      only over-type cancelled_by_push); return the minimum over those later heads, or None when there is none. actions_loss reads
+      next_push from it; nothing else in actions_loss changes. Heads stay ordered by committed_at everywhere else.
+  - file: tests/personas/test_dual_run_plan_critic.py
+    action: Modify
+    purpose: >-
+      Add test_a_head_whose_run_ended_before_the_next_push_is_not_cancelled_by_push (rec-5878 acceptance): a plan PR
+      whose REVISE head h1 (committed 200) has a ci.yml run (created 201, updated 205, success) and a persona-verdict run
+      (created 210, updated 260, success) and no usable Actions review, and a next head h2 committed at 250 (before h1's
+      run concluded, as under the push hold) whose ci.yml run was created at 300 (the push): h1 reads not_routed, not
+      cancelled_by_push. The same facts read cancelled_by_push when h2's ci.yml run was created at 255; when h2 has no
+      ci.yml run and a persona-verdict run created at 255 (persona run fallback); when h2 has a ci.yml run created at 300
+      and a persona-verdict run created at 255 they read not_routed (a CI time wins); and with h2 carrying no run at all
+      they read cancelled_by_push (commit-time fallback). Existing nodes unchanged.
+bundled_recommendations: [rec-5878]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    bin/venv-python -m pytest
+    tests/personas/test_dual_run_plan_critic.py::test_a_head_whose_run_ended_before_the_next_push_is_not_cancelled_by_push
+    -q passes, and fails against main's pairing.py.
+  - The dual-run suites (test_dual_run.py, test_dual_run_count.py, test_dual_run_plan_critic.py) pass unchanged.
+  - The dual-run tool still reads a live window for plan_critic and exits 0.
+  - rec-5878 reads back closed after the squash merge's Resolves trailer.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec-5878 acceptance node passes.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_dual_run_plan_critic.py::test_a_head_whose_run_ended_before_the_next_push_is_not_cancelled_by_push
+      -q
+    expected: exit 0, one node passes
+    fix_if: the node fails or is missing; fix pairing.py or create the node, never the assertion
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: dual-run-push-time-units
+  - step: 2
+    phase: pre-deploy
+    action: The dual-run suites pass unchanged.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_dual_run.py tests/personas/test_dual_run_count.py
+      tests/personas/test_dual_run_plan_critic.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix pairing.py, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 3
+    phase: pre-deploy
+    action: The tool reads a live plan_critic window on the branch and exits 0 (the new read path runs on real run rows).
+    command: >-
+      git fetch origin main -q && GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.dual_run --persona
+      plan_critic --day-from 2026-12-01 --day-to 2026-12-01 --profile agent_platform
+    expected: exit 0 and one JSON line whose ceilings carry no_verdict_share and whose prs[].heads[] carry outcome
+    fix_if: an error line; read its class, fix forward on the branch
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: rec-5878 reads back closed after the squash merge's Resolves trailer.
+    command: >-
+      bin/venv-python -c "from src.common import ducklake_reader_client as c; rows = list(c.make_reader(profile='agent_platform').named('recs_by_ids', ids='rec-5878'));
+      raise SystemExit(0 if len(rows) == 1 and rows[0]['status'] == 'closed' else 1)"
+    expected: exit 0
+    fix_if: the rec stays open; read the trailer-closure job and close it through ops_data_portal once its acceptance passes on main
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live warehouse read-back
+test_obligations:
+  - source: scripts/personas/dual_run/pairing.py
+    behavior: a no-verdict head is superseded (cancelled_by_push) only when a run of it concluded at or after the next head's push, read from that head's earliest ci.yml run, else its earliest persona-verdict run, else its commit time
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_plan_critic.py::test_a_head_whose_run_ended_before_the_next_push_is_not_cancelled_by_push
+    red_green_expectation: red before (h1 reads cancelled_by_push from h2's commit time 250), green after
+constraints:
+  - Two scope files plus the graduation shard step 1 writes (implement-scope-boundary.yaml sanction rows); no new GitHub read (the tool already fetches every head's ci.yml and persona-verdict runs), no contract, workflow or plan.md change.
+  - scripts/personas/dual_run/ is a reset source of every row; all three rows are calibrating with n unset, so nothing resets. Merge before rec-5805 sets plan_critic to counting.
+  - Existing test assertions are kept (Decision 235); the test file stays under 500 SLOC.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Operator signed off this approach 2026-12-01 22:51 UTC (\"write the plan\"), including the settled consult choices."
+  - "Decision-scout r1 NO_FLAGS. CITE: dec:229, dec:235. RELATED: 221 (lands before counting), 231, 117, 100, 244. Decisions triaged: 244 of 244. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.8 4/5."
+  - "rec-5878 (filed by the rec-5859 planner, PLAN-plan-critique-push-wait context[5]); rec-5805's plan (PR 2647) names this plan's acceptance node in its prerequisite step."
+  - "Why: pairing.py:81 and 95-97 read the next head's committer date; the push hold (PR 2660) commits at once and pushes up to 20 minutes later."
+  - "Run times: __main__.py pr_facts holds ci_runs (ci.yml by head_sha, pull_request synchronize, created at push) and runs (persona-verdict workflow_run, created after the trigger run). A commit with no run is dropped unless it is the tip, so held local commits never become heads."
+  - "Blind consult /mnt/project-files/dual-run-push-time/advisor-brief/ADVICE.md: Q1 (CI time first, persona runs second), Q2 (commit-time fallback) and Q3 (minimum over later heads) adopted; its optional fallback-count field is not built (small plan). The repository activity API (exact push time) is set aside: an extra paged read per PR, and force pushes are a separate activity type."
+  - "Related-work check (scripts.ci_rca.red_overlap, 2026-12-01 22:55 UTC): blocked by rec-5879 (deploy_gate GitHub 502 without retry, Critical, 3.3 h old), shared paths only the transitively selected tests/personas/test_dual_run*.py. Deferral rationale: a scripts/ci/deploy_gate.py red that touches no scope file, and this plan is not its repair. The build re-runs red_overlap, and its handoff still needs a green full tier (validation_result --verify-head)."
+  - "Not bundled: rec-5861 (re-run replaces a counted head's verdict; actions_review, not actions_loss)."
+  - "Graduated shards plan-critic-dual-run-units and dual-run-calibration-reads-units are kept unchanged: the new node joins no existing shard; it graduates as its own shard dual-run-push-time-units guarding pairing.py."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:e7a70b4c403688bd3c7073e80ef675720f8d96ca24fe76f1ba871ffd412fc502"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: PCR-01, severity: nit, origin: judgement, anchor: "constraints[0]", subject: "contract not_routed meaning says the head was the PR tip; no cancelled_by_push meaning row; out of scope here, routed to rec-5805's plan to amend before counting", disposition: build-note}
+      - {id: PCR-02, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "docstring of _next_push_time states the persona-run fallback is an upper bound (late by at most the trigger-run latency, so it can only under-type) and the commit-time fallback a lower bound", disposition: build-note}
+      - {id: PCR-03, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "add an h1/h2/h3 case: h2 (commit 250) a ci.yml run at 300, h3 the tip (commit 255) with no run; h1 reads cancelled_by_push only under the minimum over every later head", disposition: build-note}
+      - {id: PCR-04, severity: nit, origin: judgement, anchor: "verification_plan[step=3].expected", subject: "expected names the real output keys (ceilings.no_verdict_share, prs[].heads[].outcome)", disposition: applied-wording}
+      - {id: PCR-05, severity: nit, origin: mechanical, anchor: "acceptance_criteria[1]", subject: "VP2 sweep and acceptance_criteria[1] also run tests/personas/test_dual_run_plan.py and tests/personas/test_dual_run_live_keys.py", disposition: build-note}
+      - {id: PCR-06, severity: nit, origin: judgement, anchor: "constraints[0]", subject: "two scope files plus the graduation shard", disposition: applied-wording}
+      - {id: PCR-07, severity: nit, origin: judgement, anchor: "test_obligations[0].behavior", subject: "superseded wording; the cancelled-conclusion and no-runs paths of actions_loss stay unchanged", disposition: applied-wording}
+      - {id: PCR-08, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "a None created_at is skipped (never read as 0) and an empty source falls through to the next one", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Add the acceptance node to tests/personas/test_dual_run_plan_critic.py and run it red against main's pairing.py.
+  - Edit scripts/personas/dual_run/pairing.py per scope (_next_push_time replaces _next_commit_time in actions_loss).
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the PR; pairing reads the next head's commit time again.
