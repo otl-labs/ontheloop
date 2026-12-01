@@ -50,8 +50,9 @@ scope:
       docs/contracts/structural-assumptions.yaml, and the row limit. Code pins MOVED_IDS (frozenset SA-01..SA-17) and
       ROW_MAX_BYTES = 800. Outcomes, one finding each: row_limit or its max_bytes missing, not an int or not positive;
       max_bytes above ROW_MAX_BYTES; two ids with the same number (SA-001 beside SA-01); any row whose id is not in
-      MOVED_IDS over max_bytes (naming the id and both figures), whatever its number. A row in MOVED_IDS is never
-      limited. Holds the basename literal (Decision 168 cl.2).
+      MOVED_IDS over max_bytes (naming the id and both figures), whatever its number. A moved row is held instead to
+      its own shrink-only ceiling MOVED_CEILINGS[id] = max(800, its compact-JSON bytes at the split), pinned in code
+      (SA-02 3,523), so it may shrink but not grow past it. Holds the basename literal (Decision 168 cl.2).
     new_imports: []
   - file: scripts/checks/contracts/validate_ports_contract.py
     action: Modify
@@ -65,6 +66,12 @@ scope:
   - file: scripts/checks/contracts/_manifest.py
     action: Modify
     purpose: validate_ports_contract's pre_globs gain docs/contracts/structural-assumptions.yaml (Decision 281 lets the set grow).
+  - file: tests/checks/contracts/test__manifest.py
+    action: Modify
+    purpose: >-
+      A TestStructuralAssumptionsGlob class (TestRoadmapArchiveGlobs-style) with test_a_sibling_only_diff_matches_the_ports_gate: some validate_ports_contract
+      pre_glob fnmatches docs/contracts/structural-assumptions.yaml (no other gate checks data-file coverage of
+      pre_globs; validate_pre_glob_closure walks import edges only).
   - file: tests/checks/contracts/test__structural_assumptions.py
     action: Create
     purpose: >-
@@ -76,7 +83,7 @@ scope:
       id. Negative cases, one test each: SA-001 beside SA-01; a non-moved id below SA-17's number (SA-00) is limited;
       max_bytes 900 (above the pin); row_limit missing; max_bytes 0 or a string; duplicate id; extra body key;
       unresolved owning_item; bad location; unknown semantics key; AGENTS.md not naming the file; unreadable file.
-      test_moved_rows_exempt: SA-02 (3,523 B) gives no limit finding. test_loader_returns_sa_rows:
+      test_moved_row_held_to_its_ceiling: SA-02 at its split size passes and one byte longer fails. test_loader_returns_sa_rows:
       load_structural_assumptions()[:17] ids are SA-01..SA-17 in order. Synthetic files go under tmp_path.
   - file: tests/checks/contracts/test_validate_ports_contract.py
     action: Modify
@@ -178,7 +185,7 @@ verification_plan:
       tests/telemetry/test_capture_hook_labels_contract_notes.py tests/telemetry/test_hook_denial_contract_notes.py
       tests/telemetry/test_capture_v8_contract_notes.py tests/telemetry/test_late_hook_records_contract_notes.py
       tests/checks/contracts/test_ports_verdict_chain_records.py tests/checks/contracts/test_persona_image_channel.py
-      tests/checks/contracts/test__manifest.py -q && bin/venv-python -m
+      tests/checks/contracts/test__manifest.py::TestStructuralAssumptionsGlob -q && bin/venv-python -m
       scripts.checks.verification.validate_graduated_rerun --check-id ports-sa01-recs-related --root . |
       bin/venv-python -c "import json, sys; d = json.load(sys.stdin); assert d['passed'], d; print('SA01_RECORD_OK')"
     expected: All pass and SA01_RECORD_OK.
@@ -188,26 +195,35 @@ verification_plan:
     graduation_waiver_reason: The fast tier runs these modules on change, and validate_graduated_rerun re-runs the record in the full tier.
   - step: 4
     phase: pre-deploy
-    action: Prove both contracts pass the check, the rows moved unchanged and no reader bypasses the loader.
+    action: Prove both contracts pass the check and the rows moved unchanged.
     command: >-
       bin/venv-python -c "from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as v;
       f = []; v(f); assert not f, f; print('BOTH_CONTRACTS_OK')" &&
       bin/venv-python -c "import subprocess, yaml; from scripts.checks.contracts._structural_assumptions import
       load_structural_assumptions as ld; base = subprocess.run(['git', 'show',
       'origin/main:docs/contracts/ports.yaml'], capture_output=True, text=True, check=True).stdout; assert
-      yaml.safe_load(base)['structural_assumptions'] == ld()[:17]; print('ROWS_UNCHANGED')" &&
-      test -z "$(git grep -nE "\[['\"]structural_assumptions['\"]\]|get\(['\"]structural_assumptions|structural-assumptions\.yaml['\"]\)" --
-      scripts tests config src ':!scripts/checks/contracts/_structural_assumptions.py'
-      ':!tests/checks/contracts/test__structural_assumptions.py' ':!tests/checks/contracts/test_validate_ports_contract.py')"
-      && echo NO_BYPASS
-    expected: BOTH_CONTRACTS_OK, ROWS_UNCHANGED and NO_BYPASS.
+      yaml.safe_load(base)['structural_assumptions'] == ld()[:17]; print('ROWS_UNCHANGED')"
+    expected: BOTH_CONTRACTS_OK and ROWS_UNCHANGED.
     fix_if: >-
       A check finding - fix the contract or check. Rows differ - re-cut them from origin/main's ports.yaml as text
-      (pre-merge only: after merge origin/main has no key). A hit - move that reader onto load_structural_assumptions
-      (a reader outside scope is a plan defect).
+      (pre-merge only: after merge origin/main has no key).
     hermetic: false
     graduation: waive
     graduation_waiver_reason: One-time migration evidence comparing against the pre-merge base; the check itself runs in the fast tier.
+  - step: 8
+    phase: pre-deploy
+    action: Prove no reader parses structural_assumptions except the loader.
+    command: >-
+      test -z "$(git grep -nE "\[['\"]structural_assumptions['\"]\]|get\(['\"]structural_assumptions|structural-assumptions\.yaml['\"]\)" --
+      scripts tests config src ':!scripts/checks/contracts/_structural_assumptions.py'
+      ':!tests/checks/contracts/test__structural_assumptions.py' ':!tests/checks/contracts/test_validate_ports_contract.py')" && echo NO_BYPASS
+    expected: NO_BYPASS.
+    fix_if: A hit - move that reader onto load_structural_assumptions (a reader outside scope is a plan defect).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      A direct parse reads the same file the check validates, so it cannot bypass the row limit or the row rules; the
+      loader is a convenience seam for a later fragment form (rec-5408), and pinning it is that plan's job.
   - step: 5
     phase: pre-deploy
     action: Run the fast tier.
@@ -268,8 +284,8 @@ test_obligations:
   - source: scripts/checks/contracts/_manifest.py
     behavior: A change to the sibling selects validate_ports_contract in the fast tier.
     verification_step: 3
-    test_selector: tests/checks/contracts/test__manifest.py
-    waiver_reason: A pre_globs literal; validate_check_manifests and validate_pre_glob_closure check the manifest grammar and closure in the fast tier.
+    test_selector: tests/checks/contracts/test__manifest.py::TestStructuralAssumptionsGlob::test_a_sibling_only_diff_matches_the_ports_gate
+    red_green_expectation: red before (no glob matches the sibling), green after
   - source: config/agent/verification_registry/entries/ports-sa01-recs-related.yaml
     behavior: The repaired record passes on HEAD.
     verification_step: 3
@@ -314,10 +330,11 @@ context:
   - "Kept as they are (not moved): the coupling_findings (Decision 212 cl.3), and ports.yaml's existing amendment_log rows (Decision 282 cl.3, tests count them)."
   - "Graduated records naming touched tests, kept unchanged: persona-image-channel-deploy-paths-row, persona-verdict-ports-records, ports-contract-rejects-undeclared-port-coupling, telemetry-capture-hook-labels-declared, telemetry-hook-denial-names-declared, telemetry-late-hook-records-declared, telemetry-metadata-keys-hook-denial-source."
   - "Deferred: docs/contracts/file-router.yaml's ports route text still mentions the assumptions; the file is at 500 of 500 lines, so rec-5885 carries it."
-  - "Consumers to tell after merge: rec-5134, rec-4191, rec-5729 and rec-5573 (ours or unowned) get a context note that rows go in the sibling; rec-5405 is Feedback Loop's, so the operator relays it."
+  - "Consumers to tell after merge: rec-5134, rec-4191, rec-5729 and rec-5573 (ours or unowned) get a context note that rows go in the sibling; rec-5405 is Feedback Loop's, so the operator relays it. Unbuilt PLAN-merge-annotate-producer's approved block ports-sa07 binds SA-07 words that will live in the sibling: whichever builds second amends its plan. If any SA row lands on main's ports.yaml before this build, the literal 17 (MOVED_IDS, VP 4, the loader prefix test) needs a plan amendment."
   - "Related-work check: red_overlap blocked on red rec-5879 (overlap via the shared test set). Deferred under the operator's ruling (2026-12-01 22:48Z) that all threads may defer rec-5879: it was transient and is another project's."
   - "Relief order (Decision 275 cl.3): step 1 is spent (amendment_compact selects 0 rows); step 2 (detail to the plan by citation) has run row by row since 18 Nov and still lost to a +15.8 KB 30-day delta with six rows queued, so step 3 is next."
   - "Lambda: compute_affected_artifacts maps only docs/ROADMAP-PLATFORM.yaml to data-pipeline, a data-only asset; no build, deploy or smoke test is owed (Decision 79, CD.16)."
+  - "Critique r2 PC-amend disputed: scripts/contracts_schema.py ChangeClass is a closed 8-value set with no removal class; semantic_break true carries the break, so governance_note_add stays."
   - "Row bytes are compact JSON of the parsed row (json.dumps, separators , :), so YAML layout cannot move the figure. The exempt set and ceiling live in code so a contract edit alone cannot loosen the limit (the Decision 163 membership precedent)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:62515382746be7dd15d45f12c0673a2bb1e80c3e084f85bf30304cf777af0055"}
@@ -341,6 +358,18 @@ gate_rounds:
       - {id: "PC-12c1:obligation_links", severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "check obligation linked to a module test; negative cases unlisted", disposition: fixed}
       - {id: "PC-6:dec275.cl3", severity: nit, origin: judgement, anchor: "context[0]", subject: "relief step 2 ordering unargued", disposition: fixed}
       - {id: "PC-followon:file_router", severity: nit, origin: mechanical, anchor: "followon_recs", subject: "file-router follow-on not recorded", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    findings:
+      - {id: "PC-12c1:test_obligations[5].manifest_glob", severity: blocking, origin: judgement, anchor: "test_obligations[5]", subject: "the pre_globs waiver promised a guard that does not exist", disposition: fixed}
+      - {id: "PC-guard:scope[2].moved_rows_unbounded", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "moved rows could grow without limit", disposition: fixed}
+      - {id: "PC-12k:stale_code_pointers", severity: nit, origin: mechanical, anchor: "followon_recs", subject: "three docstrings name SA rows in ports.yaml", disposition: fixed}
+      - {id: "PC-12o:vp4.no_bypass", severity: nit, origin: mechanical, anchor: "verification_plan[3].graduation", subject: "standing invariant shared a one-time waiver", disposition: fixed}
+      - {id: "PC-risk:context.consumers", severity: nit, origin: judgement, anchor: "context[8]", subject: "merge-annotate-producer and the literal 17 unnamed", disposition: fixed}
+      - {id: "PC-amend:ports.amendment_log.change_class", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "governance_note_add for a key removal", disposition: disputed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
