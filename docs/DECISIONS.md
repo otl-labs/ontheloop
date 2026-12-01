@@ -2,6 +2,91 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 295: On The Loop keeps one folder in a project -- settings in ontheloop/project.yaml, each clone's state in its ignored ontheloop/.local/, both paths an operator-approved contract key (amends Decisions 211 clause 5, 212 clause 8 and 224 clauses 2-5) (Decided)
+
+```yaml
+number: 295
+status: Decided
+decided_date: "2026-12-01"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 names the file every adopter sees, clause 3 makes it the marker the path resolver finds a project
+    by, and clause 4 puts later renames behind the operator's approval; undone, the paths revert to
+    ontheloop/platform.yaml and .ontheloop/ with no gate.
+amends: [211, 212, 224]
+serves: [NS.3, NS.4]
+plan: settings-file-rename
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decisions 211 cl.5, 212 cl.8 and 224 cl.2-5 state the paths and predate Decision 276, so they change
+    only by Decision (276 cl.7); dated notes on each (amendment_forms, considered) cannot re-measure a ratified clause,
+    and project-configuration.yaml (considered) holds the paths only once this entry delegates them.
+delegates:
+  - key: docs/contracts/project-configuration.yaml#files
+    change_rule: operator_approval
+    bounds: {text: "project_file is one tracked YAML file in the tracked project folder and marks the project root; local_root is one ignored folder inside it holding every per-clone file; after a release ships, a changed path is also read at its old place with a warning until the next major release."}
+```
+
+**Status:** Decided
+**Date:** 2026-12-01
+**Warehouse ID:** dec-295 (per Decision 84 backfill)
+
+**Problem:** Decisions 212 cl.8 and 224 cl.2 name the tracked settings file ontheloop/platform.yaml, though Decision
+240 retires an unqualified "platform" and the glossary's "project" is what the file configures. Decision 211 cl.5
+puts each clone's state in a gitignored .ontheloop/ one dot from the tracked ontheloop/, which mainstream tools
+avoid by ignoring a local part inside one folder. Nothing has shipped and neither path exists in an adopter's
+repository, and the checks already read both paths from one contract key (rec-5794), while every T4.24 slice
+would add readers of the old names (rec-4673, rec-5793).
+
+**Intent:** An adopter sees one On The Loop folder whose names say what is shared and what stays local, and a later
+rename needs the operator, not a new entry.
+
+**Decision:**
+1. **Settings file.** The tracked project settings file is `ontheloop/project.yaml`; its role, homes and precedence
+   are unchanged (Decision 212 cl.8 as amended, Decision 224 cl.2-5). `ontheloop/platform.yaml` is retired before
+   it exists, and a tree holding it fails validate_project_configuration.
+2. **One folder.** Each clone's state -- `config.yaml` (Decision 224 cl.2-3), catalog, logs, transcripts, run state
+   and rendered maps -- lives in `ontheloop/.local/`, which `otl init` ignores through `ontheloop/.gitignore` and
+   never through the repository's own .gitignore. This repository ignores
+   `/ontheloop/.local/` at its root until rec-5579 creates `ontheloop/`.
+3. **Marker.** The path resolver (rec-5564) finds a project root by the settings file, never by the bare folder.
+4. **Delegation.** Both paths are `docs/contracts/project-configuration.yaml` `files`, changed only with the
+   operator's approval inside the bounds above (Decision 276 cl.1), which approval-routing.yaml gates (Decision 279);
+   checks and the resolver read them there.
+5. **Records.** Older text keeps its wording (Decision 177) and reads through the glossary's read_as row, which
+   names the T4.24 and T4.34 c7 criteria; NS.3 names the new path.
+
+**Options considered:** dated notes on 211, 212 and 224 (rejected: Decision 276 cl.7); `ontheloop/config.yaml`
+(rejected: it shares a basename with the per-clone config); a root `ontheloop.yaml` (rejected: it splits the
+footprint); one dotted `.ontheloop/` (rejected: Decision 292 cl.6 keeps `ontheloop/`); a separate
+`.ontheloop-local/` (rejected: it edits the adopter's root .gitignore).
+
+**Coverage (Decision 181 cl.2):** cl.1, cl.2 and cl.4 -- validate_project_configuration; cl.2's ignore --
+test_clone_file_lives_under_ontheloop_local (the whole root), the block-rendered-maps hook (its maps folder) and
+validate_graduated_rerun (rendered-maps-never-commit-guard, visual-grammar-durable-structure); cl.3 -- rec-5564's
+acceptance; cl.4's approval -- validate_approval_routing; cl.5 -- validate_glossary and
+validate_tier_a_amendment_guard; cl.2's otl init half -- T4.24 c12.
+
+```yaml reversal-conditions
+decision: 295
+review_by: 2027-06-29
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: marker-ambiguous
+    kind: manual
+    description: "A repository holds ontheloop/project.yaml for a reason other than On The Loop, or the resolver finds a wrong root by it: re-decide the name."
+  - id: local-state-leaks
+    kind: manual
+    description: "A tracked-content reader or a commit picks up a file under ontheloop/.local/: re-decide one folder versus two."
+```
+
+**Related:** Decisions 211, 212 and 224 (amended), 177, 240, 276, 279, 292; NS.3; rec-4673, rec-5793, rec-5564,
+rec-5579.
+
+---
+
 ## Decision 294: A decision id names its issuer -- otl-NNN for On The Loop's decisions and dec-NNN for a project's own, never reused and never renamed when a decision starts or stops shipping, with a #cN clause suffix (amends Decision 196 clause 6) (Decided)
 
 ```yaml
@@ -5455,6 +5540,8 @@ conditions:
 
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
 
+> **Amended by Decision 295 (2026-12-01):** Clauses 2 to 5 read `ontheloop/project.yaml` for `ontheloop/platform.yaml` and platform.yaml, and `ontheloop/.local/config.yaml` for `.ontheloop/config.yaml`; both paths are docs/contracts/project-configuration.yaml `files`, changed with the operator's approval (Decision 295 cl.1, cl.2 and cl.4). Homes, precedence and kinds are unchanged.
+
 ---
 
 ## Decision 222: The smoke catalog's owner-login table step may add a declared nullable column an existing telemetry table lacks (amends Decision 216 clauses 2 and 3) (Decided)
@@ -6146,6 +6233,8 @@ conditions:
 
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
 
+> **Amended by Decision 295 (2026-12-01):** Clause 8's declaration file is `ontheloop/project.yaml`; `ontheloop/platform.yaml` is retired before it exists, and the path is docs/contracts/project-configuration.yaml `files.project_file`, changed with the operator's approval (Decision 295 cl.1 and cl.4).
+
 ---
 
 ## Decision 211: Brownfield adoption model -- otl init attaches to the code and its history, replaces only the change process and builds the verification plane; the house style is an optional profile and autonomy is earned by coverage (Decided)
@@ -6200,6 +6289,8 @@ conditions:
 > **Update (2026-11-02):** Promoted: this entry's intent is carried as NS.7 and NS.8 in docs/contracts/north-star.yaml; clauses unchanged.
 
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
+
+> **Amended by Decision 295 (2026-12-01):** Clause 5's two folders become one: each clone's runtime state, including the per-clone `config.yaml`, lives in the ignored `ontheloop/.local/` inside the tracked `ontheloop/`, ignored through `ontheloop/.gitignore`; both paths are docs/contracts/project-configuration.yaml `files`, changed with the operator's approval (Decision 295 cl.2 and cl.4).
 
 ---
 

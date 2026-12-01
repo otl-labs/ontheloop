@@ -95,6 +95,8 @@ class VerificationStep(BaseModel):
     graduation_check_id: str | None = None
     graduation_waiver_reason: str | None = None
     expected_literals: list[str] | None = None
+    after_merge: Annotated[bool, Field(strict=True)] = False
+    after_merge_reason: str | None = None
 
     @field_validator("command")
     @classmethod
@@ -102,6 +104,17 @@ class VerificationStep(BaseModel):
         if not v.strip():
             raise ValueError("verification step requires a non-empty executable command")
         return v
+
+    @model_validator(mode="after")
+    def _validate_after_merge(self) -> VerificationStep:
+        if self.after_merge:
+            if self.phase != "post-deploy":
+                raise ValueError(f"verification step {self.step}: after_merge requires phase='post-deploy'")
+            if not (self.after_merge_reason and self.after_merge_reason.strip()):
+                raise ValueError(f"verification step {self.step}: after_merge requires a non-empty after_merge_reason")
+        elif self.after_merge_reason is not None:
+            raise ValueError(f"verification step {self.step}: after_merge_reason requires after_merge true")
+        return self
 
     @model_validator(mode="after")
     def _validate_graduation_disposition(self) -> VerificationStep:

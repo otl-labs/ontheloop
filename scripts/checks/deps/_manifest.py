@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import Entry
+from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -48,7 +48,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_check_manifests",
         pre=True,
         pre_globs=(
-            "scripts/checks/**",
+            *CHECKS_TREE_GLOBS,
             "docs/contracts/check-manifest.yaml",
             "scripts/dependency_graph.py",
             "scripts/extract_imports.py",
@@ -65,7 +65,7 @@ ENTRIES: tuple[Entry, ...] = (
         # tracked .py files -- registry.py's fixed-point raise (Decision 187 point 6 form) refuses
         # to assemble pre_sequence() otherwise. Never narrow this below ("**/*.py",
         # "scripts/checks/**") -- see registry._assert_pre_glob_closure_gate_intact.
-        pre_globs=("**/*.py", "scripts/checks/**"),
+        pre_globs=("**/*.py", *CHECKS_TREE_GLOBS),
         full_segment="full_after_lint",
     ),
     Entry(
@@ -89,7 +89,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_pytest_diff.py",
             "scripts/checks/_scaffolding.py",
             "scripts/checks/_precommit_scope.py",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
             "scripts/checks/_budget_recs.py",
             "scripts/checks/_terraform.py",
@@ -124,7 +124,7 @@ ENTRIES: tuple[Entry, ...] = (
             "requirements-dev.txt",
             "scripts/checks/deps/validate_hermetic_fast_tier_collectability.py",
             "scripts/checks/_pytest_diff.py",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -140,7 +140,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/deps/affected_tests.py",
             "scripts/checks/deps/selection_budget.py",
             "scripts/checks/deps/validate_fast_tier.py",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",

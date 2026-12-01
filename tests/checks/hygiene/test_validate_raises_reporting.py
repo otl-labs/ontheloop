@@ -129,6 +129,7 @@ class TestRegistrationSurfaces:
             "tests/**",
             "scripts/checks/hygiene/**",
             "scripts/checks/_common.py",
+            "scripts/paths/**",
             "scripts/checks/registry.py",
         )
         assert entry.full_segment == "full_after_lint"

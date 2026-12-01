@@ -8,7 +8,10 @@ path in the diff must be a member of the resolved plan(s)' declared ``scope[].fi
 path derived from a ``docs/contracts/implement-scope-boundary.yaml`` ``sanction_rows`` entry whose
 trigger fired for that plan. It also flags a prohibited edit to a resolved plan's own scope-
 governing fields (``scope``, ``acceptance_criteria``, ``verification_plan[].command``/``.expected``/``.expected_literals``)
--- the CONTENT invariant's plan-field-edit and VP-step-substitution enforcement arms.
+-- the CONTENT invariant's plan-field-edit and VP-step-substitution enforcement arms. The
+``verification_plan[].after_merge`` and ``.after_merge_reason`` rows keep a build from marking its own base
+steps; an added-step arm also fails a working-tree step absent at base that carries after_merge true (a net-new
+plan returns early, so an original plan's marks pass by design: they are reviewed at sign-off and critique).
 
 Legs (mirrors validate_vp_replay's structure):
   Plan-only leg: a diff-present ``docs/plans/PLAN-*.yaml`` whose ``implementation_declared`` did
@@ -253,6 +256,13 @@ def _check_prohibited_field_edits(row: dict, plan_rel: str, doc, root: Path, bas
                         f"scope-boundary {plan_rel}: prohibited plan-field edit -- verification_plan step "
                         f"{step_id} field {sub!r} changed from base. {disposition}"
                     )
+            if field == "verification_plan[].after_merge":
+                for step_id, marked in working_steps.items():
+                    if marked and step_id not in base_steps:
+                        failed.append(
+                            f"scope-boundary {plan_rel}: prohibited plan-field edit -- verification_plan step "
+                            f"{step_id} added with after_merge. {disposition}"
+                        )
         elif field in base_content and base_content.get(field) != working_content.get(field):
             failed.append(
                 f"scope-boundary {plan_rel}: prohibited plan-field edit -- top-level field {field!r} changed from base. "

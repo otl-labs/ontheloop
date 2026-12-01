@@ -2,7 +2,9 @@
 
 The main checkout's root is derived from this file's own path, never the cwd, and goes first on sys.path; any sys.path
 entry that resolves inside $PERSONA_SNAPSHOT (the untrusted head tree) refuses the run before any other import.
-Stdlib only at import.
+Stdlib only at import. main() also pins OTL_PROJECT_ROOT to that root before the verb import, so every verb that
+reaches scripts.checks._common.ROOT resolves the main checkout, never the job's working directory or an inherited
+value.
 """
 
 from __future__ import annotations
@@ -65,6 +67,7 @@ def main(argv: Sequence[str]) -> int:
     if offender is not None:
         print(f"PERSONA_SNAPSHOT_ON_PATH {offender}", file=sys.stderr)
         return EXIT_SNAPSHOT_ON_PATH
+    os.environ["OTL_PROJECT_ROOT"] = root
     name, _, function = VERBS[argv[0]].partition(":")
     module = importlib.import_module(f"scripts.personas.{name}")
     return int(getattr(module, function or "main")([]))

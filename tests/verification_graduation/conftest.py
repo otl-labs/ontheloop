@@ -44,6 +44,9 @@ _GRADUATION_DEPS = (
         "scripts/checks/verification/_graduation_git.py",
         "scripts/contract_rules.py",
         "scripts/checks/iam_tf/validate_terraform_try.py",
+        "scripts/paths/__init__.py",
+        "scripts/paths/roots.py",
+        "docs/contracts/project-configuration.yaml",
     )
     # registry.py imports every domain's _manifest.py (Decision 169) -- a synthetic tree missing
     # any one of them fails the whole import chain, not just that domain's checks.
