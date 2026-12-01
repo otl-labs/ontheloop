@@ -5,7 +5,9 @@ Entry.module/Entry.attr is a plain ast.Constant str (never an f-string, a comput
 "module:attr" colon form); that every Entry.module resolves to a real
 scripts.dependency_graph node; and that scripts.checks._schema.SEGMENT_TOKENS equals
 check-manifest.yaml's declared_segment_tokens (derive-and-assert, so contract and dataclass
-cannot drift with both gates green).
+cannot drift with both gates green). It also asserts the tier-field rule (scripts/checks/_manifest_globs.py): every
+Entry's name, pre, product_coupled, full_segment and pre_globs are literals or proven _schema splats, with no
+positional or `**` arguments and no marker escape.
 """
 
 from __future__ import annotations
@@ -14,10 +16,11 @@ import ast
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import _common, _manifest_globs, registry
 from scripts.checks._schema import SEGMENT_TOKENS
 
 _MANIFEST_GLOB = "scripts/checks/*/_manifest.py"
+_SCHEMA_REL = "scripts/checks/_schema.py"
 
 
 def _entry_calls(tree: ast.Module) -> list[ast.Call]:
@@ -46,6 +49,13 @@ def _entry_display_name(call: ast.Call) -> str:
     return "<unnamed>"
 
 
+def _head_schema_tuples() -> dict[str, tuple[str, ...]]:
+    try:
+        return _manifest_globs.schema_glob_tuples((_common.ROOT / _SCHEMA_REL).read_text(encoding="utf-8"))
+    except OSError:
+        return {}
+
+
 @registry.register("validate_check_manifests", owner="platform")
 def validate_check_manifests(failed: list[str]) -> None:
     print("\n=== Check-manifest grammar (Decision 168/169, docs/contracts/check-manifest.yaml) ===")
@@ -69,6 +79,7 @@ def validate_check_manifests(failed: list[str]) -> None:
     from scripts.dependency_graph import build_graph  # noqa: PLC0415
 
     graph = build_graph(repo_root=_common.ROOT)
+    schema_tuples = _head_schema_tuples()
     entries_examined = 0
 
     for path in manifest_paths:
@@ -80,9 +91,12 @@ def validate_check_manifests(failed: list[str]) -> None:
             failed.append(f"Check-manifest grammar: {rel}: {exc}")
             continue
 
+        bindings = _manifest_globs.schema_bindings(tree)
         for call in _entry_calls(tree):
             entries_examined += 1
             entry_name = _entry_display_name(call)
+            for message in _manifest_globs.tier_field_violations(call, bindings, schema_tuples):
+                failed.append(f"Check-manifest grammar: {rel}: Entry {entry_name!r}: {message}.")
             for field in ("module", "attr"):
                 value_node = _kwarg_value(call, field)
                 if value_node is None:

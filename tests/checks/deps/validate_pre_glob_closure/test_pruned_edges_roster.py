@@ -11,6 +11,7 @@ from typing import cast
 from unittest.mock import patch
 
 from scripts.checks import _common, _marker_guard
+from scripts.checks._manifest_globs import Unresolvable, resolve, schema_glob_tuples
 from scripts.checks.deps import validate_pre_glob_closure as vpgc
 from scripts.checks.verification.validate_tier_demotion_markers import (
     TierState,
@@ -426,8 +427,11 @@ class TestPaydownDirection:
     def test_no_entry_except_the_auditor_newly_gains_a_repo_wide_glob(self) -> None:
         root = _common.ROOT
         all_paths = sorted(set(_head_manifest_paths(root)) | set(_base_manifest_paths(root)))
-        base_reader = _batched_base_reader(root, all_paths)
+        schema_rel = "scripts/checks/_schema.py"
+        base_reader = _batched_base_reader(root, [*all_paths, schema_rel])
         assert base_reader is not None, "git cat-file --batch failed -- cannot measure the paydown direction bound"
+        base_tuples = schema_glob_tuples(base_reader(schema_rel))
+        head_tuples = schema_glob_tuples((root / schema_rel).read_text(encoding="utf-8"))
 
         base_states = {}
         head_states = {}
@@ -442,8 +446,10 @@ class TestPaydownDirection:
             if name == self._SELF_NAME:
                 continue
             base_state = base_states.get(name)
-            base_globs = cast(TierState, base_state.state).pre_globs if base_state is not None else None
-            gained = self._newly_gained(base_globs, cast(TierState, head_state.state).pre_globs, self._FORBIDDEN)
+            base_globs = resolve(cast(TierState, base_state.state).pre_globs, base_tuples) if base_state is not None else None
+            head_globs = resolve(cast(TierState, head_state.state).pre_globs, head_tuples)
+            assert not isinstance(base_globs, Unresolvable) and not isinstance(head_globs, Unresolvable), name
+            gained = self._newly_gained(base_globs, head_globs, self._FORBIDDEN)
             if gained:
                 violations.append((name, sorted(gained)))
         assert violations == [], violations
