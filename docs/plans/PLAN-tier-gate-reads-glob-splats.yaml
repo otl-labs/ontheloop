@@ -1,0 +1,166 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: tier-gate-reads-glob-splats
+intent: >-
+  Teach validate_tier_demotion_markers (Decision 187's check-fleet tier-demotion gate) to read a manifest Entry's
+  pre_globs exactly: a splat of a module-level all-string tuple in scripts/checks/_schema.py resolves against that
+  file at the same ref (the base blob for the base entry, the working tree for head), and any other non-literal
+  element, or a splat naming no tuple, fails the entry loudly instead of being dropped. Today the extractor silently
+  keeps only string literals, so a splat reads as a narrowing and a non-literal at base masks one (rec-3734). This
+  lands before rec-5564, which splats shared glob tuples into the manifests, so that PR is judged by a gate already
+  on main.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-tier-gate-reads-glob-splats.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped):
+  rec-5836 (High), split from rec-5564 (release-boundary audit RB-01), bundling rec-3734 (Low, closed whole by this
+  change). Closes no roadmap criterion.
+cites: [dec:187, dec:235, dec:169]
+scope:
+  - file: scripts/checks/verification/validate_tier_demotion_markers.py
+    action: Modify
+    purpose: >-
+      The pre_globs extractor keeps string literals, records a Starred element (bare name or attribute) as a
+      symbolic splat reference, and records any other element as unresolvable. schema_glob_tuples(text) reads the
+      module-level all-string tuple constants of scripts/checks/_schema.py. The weakened hook resolves the base
+      state's references against the base _schema blob (fetched in the existing batched git cat-file read) and the
+      head state's against the working tree, then measures coverage as today; an unresolvable reference on either
+      side is a weakening, so the entry fails without a marker unless a fresh tier-demotion marker authorizes it
+      (the existing rule). _make_weakened's new splat maps default to empty, so existing callers keep their shape.
+      The module docstring names the splat rule.
+    new_imports: []
+  - file: tests/checks/verification/test_validate_tier_demotion_markers_splats.py
+    action: Create
+    purpose: >-
+      Concern-split mirror (the existing gate test module is 497 of 500 SLOC). Nodes over synthetic manifests and _schema texts: a base literal replaced at head by a splat of a tuple
+      carrying the same globs is clean; a tuple narrowed between base and head fails every Entry that splats it; a
+      splat naming no tuple fails, at head and at base; a non-literal element that is not a splat fails; a splat
+      plus a dropped literal still fails (non-weakening proof); schema_glob_tuples ignores non-tuple and mixed
+      constants; the live tree stays clean.
+  - file: docs/contracts/check-manifest.yaml
+    action: Modify
+    purpose: >-
+      entry_grammar gains pre_globs_splat_rule: a pre_globs element is a string literal or a splat of a
+      module-level all-string tuple in scripts/checks/_schema.py, which validate_tier_demotion_markers resolves at
+      each ref; any other element fails that gate. The rule carries enforced_by: validate_tier_demotion_markers,
+      and the description's "every rule this document declares" sentence names that one exception, so the
+      self-hosting claim stays true (Decision 168). One amendment_log row (field_add, summary at most 160
+      characters).
+bundled_recommendations: [rec-5836, rec-3734]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A splat of a _schema tuple that carries the base globs is clean; a narrowed tuple, an unknown splat name or another non-literal element fails.
+  - Every narrowing the gate catches today is still caught (the existing nodes plus the splat-and-dropped-literal node).
+  - The live tree passes the gate; the new tests fail on origin/main and pass on HEAD; validate --pre and the full tier pass before hand-off.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the new mirror nodes; each must fail on origin/main and pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_splat_of_equal_tuple_is_clean
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_narrowed_schema_tuple_fails
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_unresolved_splat_fails
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_unresolved_base_splat_fails
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_non_literal_element_fails
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_splat_plus_dropped_literal_still_fails
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_schema_glob_tuples_reads_only_string_tuples -q
+    expected: All pass.
+    fix_if: A failure - fix the resolution, never the assertion.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The mirror file runs in the fast tier's affected-set selection whenever the gate changes.
+  - step: 2
+    phase: pre-deploy
+    action: Run the whole gate test module (the existing nodes are the non-weakening proof) and the gate on the live tree.
+    command: >-
+      bin/venv-python -m pytest tests/checks/verification/test_validate_tier_demotion_markers.py
+      tests/checks/verification/test_validate_tier_demotion_markers_splats.py tests/checks/deps/test_validate_check_manifests.py -q
+    expected: All pass.
+    fix_if: An existing node fails - the change weakened the gate; fix the resolution.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The same modules run in the fast tier's affected-set selection whenever the gate or the contract changes.
+  - step: 3
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 4
+    phase: pre-deploy
+    action: Run the full tier before hand-off (backgrounded, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: Prove the merge closed rec-5836 and rec-3734.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5836', 'rec-3734']); assert len(rows) == 2 and
+      all(r['status'] == 'closed' for r in rows), rows; print('RECS_CLOSED')"
+    expected: The marker line.
+    fix_if: Still open - close it through ops_data_portal --update-rec with the merge sha once its acceptance holds on main.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/checks/verification/validate_tier_demotion_markers.py
+    behavior: A splat of a _schema tuple carrying the base globs is not a narrowing.
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_splat_of_equal_tuple_is_clean
+    red_green_expectation: red before (no module; on the old gate the splat is dropped and reads as a narrowing), green after
+  - source: scripts/checks/verification/validate_tier_demotion_markers.py
+    behavior: A tuple narrowed between base and head fails the Entries that splat it.
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_narrowed_schema_tuple_fails
+    red_green_expectation: red before (the splat is dropped on both sides, so the change is invisible), green after
+  - source: scripts/checks/verification/validate_tier_demotion_markers.py
+    behavior: An unresolvable splat or another non-literal element fails loudly (rec-3734).
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_tier_demotion_markers_splats.py::test_non_literal_element_fails
+    red_green_expectation: red before (silently dropped), green after
+  - source: docs/contracts/check-manifest.yaml
+    behavior: The grammar states the splat rule.
+    verification_step: 2
+    test_selector: tests/checks/deps/test_validate_check_manifests.py
+    waiver_reason: Prose rule and amendment row only; the gate's mirror nodes enforce the rule and the contract evaluator checks the document's shape.
+constraints:
+  - Tightening only; no tier-demotion marker is added anywhere.
+  - The gate stays a binding of scripts/checks/_marker_guard.py (Decision 187 cl.7); _marker_guard.py is not edited.
+  - Nothing raises at import (AGENTS.md Safety); no rescue agents or workaround loops (Decision 55).
+context:
+  - "Split 2 of rec-5564 (operator card 2026-11-30 22:31Z, 'Split the gate fix out first'; operator 'write the plan' 22:31Z, scheduled for 00:00Z): rec-5836 lands first; rec-5564 depends on rec-5824 and rec-5836 (both read back)."
+  - "Why (rec-5564 rehearsal, /mnt/project-files/decision-growth/release-boundary/resolver-plan/unit2/REHEARSAL.md): rec-5564 splats three _schema tuples (each an existing core glob plus scripts/paths/**) into 101 manifest sites so 87 gated checks cover scripts/paths at net 0 lines (ci_guards/_manifest.py is 497 of 500 SLOC). The gate today drops the splats, so all 87 read as unmarked narrowings."
+  - "Prototype on main 6f57b575 (unit2/tier-gate-proto.diff): with rec-5564's splats applied the gate passes 201 entries in 17 domains; narrowing COMMON_GLOBS to scripts/paths/** alone fails 63 entries; 45 of 46 existing nodes pass and the 46th only needs _make_weakened's new arguments to default."
+  - "Per-side resolution answers rec-5564 scout r2's Decision 187 NOTE: the base entry is measured against the base _schema blob (cl.1, protected set from the base ref), so a narrowed tuple narrows each Entry that splats it, under the existing marker rule; no separate tuple leg."
+  - "Decision 235 cl.5 floor: this gate is tier-demotion-approved's used_by check, so a change to it is a floor change. It tightens only and the operator chose it on the card; the non-weakening proof is VP step 2 (the 46 existing nodes) plus test_splat_plus_dropped_literal_still_fails."
+  - "rec-3734 (Low): the silent drop of non-literal pre_globs elements; relevance gate unknown (no signals), bundled, closed whole: a non-literal element now fails loudly."
+  - "Breadth: selection_budget over the scope (main 6f57b575): breadth_waived (213 selected, test half 169-640 s), declared here."
+  - "Graduated shards kept, not edited (their nodes in test_validate_tier_demotion_markers.py are unchanged): tier-demotion-guard-anti-ritual-pins, tier-demotion-guard-clean-on-live-fleet, tier-demotion-guard-discriminates-known-bad, tier-demotion-guard-tightening-free."
+  - "Build note (rec-5824 build, PR #2623): a new test that reaches a changed check at import distance 2 can evict the pinned registry driver tests (test_driver_tests_survive_the_cap, cap 35); if --pre shows that, import the gate module only where needed, as that build did."
+  - "red_overlap (2026-12-01): clear."
+  - "Decision-scout round 1: FLAGS_FOUND. CITE: 187, 235, 169. No CONTRADICT. SPIRIT 168 NOTE (the contract's evaluator does not read the new rule) -- answered: enforced_by on the rule and the description names the exception. Decisions triaged: 241 of 241. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 4/5."
+  - "Build note (scout 131): the new test module may not import helpers from test_validate_tier_demotion_markers.py (validate_no_cross_test_imports); build its own fixtures."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9bde88d459ae85e89a7bde6c17bd3a128e51bcc3096461808b7753bb281abbe3"}
+execution_steps:
+  - Extend the extractor and the weakened hook per the scope row; add _schema.py to the batched base read.
+  - Add the mirror nodes; add the contract rule and its amendment row.
+  - Execute the Verification Plan; loop until pass (Decision 55).
+  - 'Report: what was implemented, verification results'
