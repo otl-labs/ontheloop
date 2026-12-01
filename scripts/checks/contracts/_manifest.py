@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import Entry
+from scripts.checks._schema import COMMON_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -29,7 +29,7 @@ ENTRIES: tuple[Entry, ...] = (
             "logs/.retro-lite-log.jsonl",
             "logs/.execution-state.json",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
             "scripts/s3_log_store.py",
         ),
@@ -51,7 +51,7 @@ ENTRIES: tuple[Entry, ...] = (
             ".claude/**",
             "config/agent/executor/**",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_dependency_health",
@@ -64,7 +64,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             ".github/**",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -77,7 +77,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "CLAUDE.md",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -178,7 +178,7 @@ ENTRIES: tuple[Entry, ...] = (
             "src/common/ducklake_write_verbs.py",
             "scripts/ops_portal/write_validators.py",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
             "docs/contracts/*.yaml",
             "config/lambda/ducklake/field_semantics.yaml",
@@ -211,7 +211,7 @@ ENTRIES: tuple[Entry, ...] = (
             "src/common/ducklake_write_rules.py",
             "src/common/ducklake_write_verbs.py",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -229,7 +229,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/ROADMAP-PLATFORM.yaml",
             "scripts/contracts_schema.py",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -249,7 +249,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/ROADMAP-PLATFORM.yaml",
             "scripts/contracts_schema.py",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
             "scripts/checks/_marker_guard*.py",
             "scripts/decisions_md.py",
@@ -325,7 +325,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/decisions_md.py",
             "scripts/contract_rules.py",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -351,7 +351,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/contract_rules.py",
             "scripts/checks/contracts/**",
             "scripts/checks/*/_manifest.py",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -365,7 +365,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/contracts/actions-capacity.yaml",
             "scripts/ci/actions_capacity_contract.py",
             "scripts/checks/contracts/validate_actions_capacity.py",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
             ".github/workflows/**",
             "config/agent/data_quality/source_registry.yaml",
@@ -438,7 +438,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "src/**",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -456,7 +456,7 @@ ENTRIES: tuple[Entry, ...] = (
             "src/common/ducklake_write_verbs.py",
             "src/common/ducklake_partition_spec.py",
             "scripts/checks/contracts/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",

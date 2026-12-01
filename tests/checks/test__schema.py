@@ -49,3 +49,11 @@ class TestSegmentTokens:
         contract = yaml.safe_load((ROOT / "docs" / "contracts" / "check-manifest.yaml").read_text(encoding="utf-8"))
         declared = set(contract["entry_grammar"]["declared_segment_tokens"])
         assert declared == SEGMENT_TOKENS
+
+
+def test_shared_globs_carry_resolver() -> None:
+    from scripts.checks import _schema
+
+    assert _schema.COMMON_GLOBS == ("scripts/checks/_common.py", "scripts/paths/**")
+    assert _schema.CHECKS_TOP_GLOBS == ("scripts/checks/*.py", "scripts/paths/**")
+    assert _schema.CHECKS_TREE_GLOBS == ("scripts/checks/**", "scripts/paths/**")

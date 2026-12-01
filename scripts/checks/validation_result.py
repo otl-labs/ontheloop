@@ -22,10 +22,18 @@ def evidence_path_for(toplevel: Path) -> Path:
     return toplevel / "logs" / "debug" / "validation-result.json"
 
 
-# Anchored at scripts.checks._common.ROOT (the worktree THIS FILE lives in), never the process
-# cwd -- a `git worktree add` checkout of this module resolves ROOT to itself, so evidence always
-# lands in the worktree that actually ran the full tier (rec-3033's foreign-evidence fix).
-RESULT_PATH = evidence_path_for(_common.ROOT)
+def __getattr__(name: str) -> Path:
+    # RESULT_PATH is anchored at the resolved project root (scripts.checks._common.ROOT), never the process cwd on its
+    # own: validate runs as `-m` from the worktree that ran the full tier, so evidence lands in that worktree
+    # (rec-3033's foreign-evidence fix); --verify-head keeps its explicit evidence_path_for(toplevel).
+    if name == "RESULT_PATH":
+        return evidence_path_for(_common.ROOT)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _result_path() -> Path:
+    return sys.modules[__name__].RESULT_PATH
+
 
 # Accumulator of (check, label) attributions, populated by dispatch_recording() as each
 # registered check runs and reset by clear() (validate.py's own start-of-run lifecycle) so
@@ -98,7 +106,7 @@ def clear(path: Path | None = None) -> None:
     monkeypatches RESULT_PATH before calling clear() with no argument is honoured -- the previous
     `path: Path = RESULT_PATH` default bound the ORIGINAL RESULT_PATH object once, at import time.
     """
-    resolved = RESULT_PATH if path is None else path
+    resolved = _result_path() if path is None else path
     resolved.unlink(missing_ok=True)
     _ATTRIBUTIONS.clear()
     _OUTCOMES.clear()
@@ -202,8 +210,9 @@ def _rollups(outcomes: list[registry.CheckOutcome]) -> dict[str, int]:
 
 
 def write_completed(
-    *, started_at: str, exit_code: int, failed_checks: list[str], path: Path = RESULT_PATH
+    *, started_at: str, exit_code: int, failed_checks: list[str], path: Path | None = None
 ) -> dict[str, object]:
+    path = _result_path() if path is None else path
     outcomes_snapshot = list(_OUTCOMES)
     details_snapshot = dict(_FAILURE_DETAILS)
     record: dict[str, object] = {

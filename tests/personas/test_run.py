@@ -11,6 +11,7 @@ import pytest
 from scripts.personas import run
 
 ROOT = Path(__file__).resolve().parents[2]
+PIN_ENV = "OTL_PROJECT_ROOT"
 STDLIB = set(sys.stdlib_module_names)
 APP_TOKEN_ALLOWED = {"boto3", "botocore", "jwt", "cryptography", "yaml", "src"}
 INFERENCE_SMOKE_ALLOWED = {"boto3", "botocore", "yaml", "litellm", "src"}
@@ -42,6 +43,40 @@ ALLOWED = {
     "oidc_assume": set(),
     "inference_smoke": INFERENCE_SMOKE_ALLOWED,
 }
+
+
+@pytest.fixture(autouse=True)
+def _undo_project_root_pin(monkeypatch: pytest.MonkeyPatch) -> None:
+    # setenv then delenv: a bare delenv of an absent key records nothing, so main()'s pin would leak to later tests.
+    monkeypatch.setenv(PIN_ENV, "unset")
+    monkeypatch.delenv(PIN_ENV)
+
+
+def test_main_pins_project_root_to_main_checkout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from scripts import paths
+
+    decoy = tmp_path / "decoy"
+    marker = decoy / "docs" / "contracts" / "project-configuration.yaml"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("files: {}\n", encoding="utf-8")
+    monkeypatch.chdir(decoy)
+    monkeypatch.setenv(PIN_ENV, str(tmp_path / "elsewhere"))
+    seen: list[Path] = []
+
+    def verb_main(argv: object) -> int:
+        seen.append(paths.current().project_root)
+        return 0
+
+    monkeypatch.setattr(run.importlib, "import_module", lambda name: type("M", (), {"main": staticmethod(verb_main)}))
+    assert run.main(["post"]) == 0
+    assert seen == [run.ROOT]
+
+
+def test_pinned_env_name_matches_resolver() -> None:
+    from scripts import paths
+
+    assert PIN_ENV == paths.ENV_VAR
+    assert f'os.environ["{paths.ENV_VAR}"]' in Path(run.__file__).read_text(encoding="utf-8")
 
 
 def test_main_root_is_derived_from_the_file_and_goes_first(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

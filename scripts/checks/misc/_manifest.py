@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import Entry
+from scripts.checks._schema import COMMON_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -38,7 +38,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "logs/**",
             "scripts/checks/misc/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -63,7 +63,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/personas/keyed_sequence.py",
             "scripts/checks/ci_guards/validate_project_region.py",
             "docs/contracts/inference-provider.yaml",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
