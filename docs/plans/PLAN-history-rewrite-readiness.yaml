@@ -381,7 +381,7 @@ verification_plan:
       origin at itself; add a worktree at the rewritten branch tip, commit the map there and set the copy's main and
       origin/main to that commit (consumers read the map at origin/main, as they will after the cutover, and a fetch
       from origin cannot reach the original objects); add an unrewritten control worktree of the original copy with the
-      same ref topology (origin/main at its HEAD, no map) for step 6's skip attribution; keep both worktrees clean (the
+      same ref topology (an empty 'rehearsal: control' commit at HEAD, main and origin/main at it, no map) for step 6's skip attribution; keep both worktrees clean (the
       .venv symlinks excluded through each repository's info/exclude, since .gitignore's .venv/ matches directories
       only); prove the census ANCHOR no longer resolves there. Run as a background task.
     command: >-
@@ -403,7 +403,8 @@ verification_plan:
       git -C "$S/wt" update-ref refs/heads/main HEAD && git -C "$S/wt" update-ref refs/remotes/origin/main HEAD &&
       mkdir -p "$S/rew.git/info" "$S/orig.git/info" && printf '/.venv\n' >> "$S/rew.git/info/exclude" && printf '/.venv\n' >> "$S/orig.git/info/exclude" &&
       ln -s "$PWD/.venv" "$S/wt/.venv" &&
-      git -C "$S/orig.git" worktree add -q "$S/ctl" "$(git branch --show-current)" && git -C "$S/ctl" update-ref refs/heads/main HEAD && git -C "$S/ctl" update-ref refs/remotes/origin/main HEAD &&
+      git -C "$S/orig.git" worktree add -q "$S/ctl" "$(git branch --show-current)" && git -C "$S/ctl" -c commit.gpgsign=false commit -q --allow-empty -m "rehearsal: control" &&
+      git -C "$S/ctl" update-ref refs/heads/main HEAD && git -C "$S/ctl" update-ref refs/remotes/origin/main HEAD &&
       ln -s "$PWD/.venv" "$S/ctl/.venv" &&
       test -z "$(git -C "$S/wt" status --porcelain)" && test -z "$(git -C "$S/ctl" status --porcelain)" &&
       ! git -C "$S/wt" cat-file -e "$(bin/venv-python -c 'from scripts.checks.decisions.append_only_census import ANCHOR; print(ANCHOR)')^{commit}" &&
@@ -434,11 +435,14 @@ verification_plan:
       .venv/bin/python -c "from scripts.checks.structural._classify import classify_path; c = classify_path('config/history_scrub/commit-map.txt'); assert c == 'generated', c; print('MAP_GENERATED')" &&
       test "$(wc -c < config/history_scrub/commit-map.txt)" -le 512000 && echo MAP_UNDER_LARGE_FILE_LIMIT &&
       out=$(.venv/bin/python -m scripts.checks.decisions.append_only_census) && printf '%s\n' "$out" | tail -1 &&
+      ctl=$(cd "$REHEARSAL_DIR/ctl" && .venv/bin/python -m scripts.checks.decisions.append_only_census) &&
+      test "$(printf '%s\n' "$out" | tail -1)" = "$(printf '%s\n' "$ctl" | tail -1)" && echo CENSUS_EQUALS_CONTROL &&
       .venv/bin/python -c "from pathlib import Path; from scripts.roadmap import approved_text_provenance as p; from scripts.history_scrub import commit_map as m; c=m.load(Path('.')); r=c.new_for(p.GRANDFATHER_REF); assert r != p.GRANDFATHER_REF; print('GRANDFATHER_REF_MAPPED')" &&
       FIRST=$(.venv/bin/python -m scripts.history_scrub.commit_map new-for ddb28a40) && git cat-file -e "$FIRST^{commit}" && echo FIRST_BASE_RESOLVES
     expected: >-
       Exit 0; every hook passes on the map (detect-secrets, never-commit); MAP_UNDER_LARGE_FILE_LIMIT (500 KB, checked
-      directly: the large-files hook sizes only staged additions); MAP_GENERATED; the CENSUS line equals step 2's summary; GRANDFATHER_REF_MAPPED and FIRST_BASE_RESOLVES printed.
+      directly: the large-files hook sizes only staged additions); MAP_GENERATED; CENSUS_EQUALS_CONTROL (the rewritten census line, compared mechanically with the unrewritten
+      control's, which is step 2's tree); GRANDFATHER_REF_MAPPED and FIRST_BASE_RESOLVES printed.
     fix_if: >-
       A hook flag on the map means its format must change (plain unquoted text is required); a residual class means the
       banner is missing from the first ten lines; a census difference is a routing bug in append_only_census.py.
@@ -448,7 +452,9 @@ verification_plan:
     phase: pre-deploy
     action: >-
       Full tier in the rehearsal worktree (old SHAs gone, map at origin/main), which also re-runs every graduated record
-      (Decision 244): the empirical proof that no unrouted code path, test or record resolves a rewritten SHA. Run as a
+      (Decision 244): the empirical proof that no unrouted test or graduated record fails or newly skips on a rewritten
+      SHA. Check-level skips and vacuous passes are not attributed (diff-based checks skip by design when origin/main
+      equals HEAD); the scripts/checks git-object readers read base refs only. Run as a
       background task.
     command: >-
       cd "$REHEARSAL_DIR/wt" && timeout 7200 .venv/bin/python -m scripts.validate > "$REHEARSAL_DIR/validate.out" 2>&1;
@@ -456,7 +462,8 @@ verification_plan:
       .venv/bin/python -m scripts.history_scrub.verify --skip-diff "$HOME/history-scrub-step3-junit.xml" logs/debug/pytest-junit.xml --control "$REHEARSAL_DIR/ctl"
     expected: >-
       Exit 0, --verify-head attests the worktree's HEAD, and the SKIP_DIFF line shows rewrite=0 control_failed=0: every
-      test skipped here but not in step 3 also skips in the unrewritten control under the same ref topology (cause=topology:
+      test skipped here but not in step 3 also skips, with the same skip message, in the unrewritten control under the same
+      ref topology (cause=topology:
       origin/main equals HEAD here, unlike step 3), so none went blind on a rewritten SHA. No failure is tolerated: step 3 passed on the same code, and
       the copy's origin is itself, so a fetch works without reaching the original. A timeout (rc 124) or a killed run is
       a block, never a pass.
@@ -532,8 +539,8 @@ test_obligations:
     red_green_expectation: red before (module absent), green after
   - source: scripts/history_scrub/verify.py
     behavior: >-
-      Passes a rules-only rewrite; fails naming the commit and field on any other difference; writes the map with tree
-      flags and the expected refs; reports changed paths and changed deploy inputs; --skip-diff attributes each test
+      Passes a rules-only rewrite; fails naming the commit and field on any other difference; writes the map and the expected
+      refs; reports changed paths and changed deploy inputs; --skip-diff attributes each test
       skipped only after by a control run.
     verification_step: 1
     test_selector: tests/history_scrub/test_verify.py::test_fails_naming_the_commit_on_any_other_difference
@@ -780,6 +787,20 @@ gate_rounds:
       - {id: 5c-premap-unreachable-rows, severity: nit, origin: judgement, anchor: "scope[scripts/history_scrub/commit_map.py]", subject: "pre-cutover rows naming unreachable SHAs; accepted residual recorded on rec-5844", disposition: build-note}
       - {id: 12c-vp4-runtime, severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "step 4 runs as a background task", disposition: fixed}
       - {id: 12c-1-last-green-import-form, severity: nit, origin: mechanical, anchor: "scope[tests/ci/test_last_green.py]", subject: "import form named", disposition: fixed}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    findings:
+      - {id: R5-tree-flags, severity: nit, origin: mechanical, anchor: "test_obligations[scripts/history_scrub/verify.py]", subject: "map has no tree flags (two-column rows; Decision 254 reads tree_id live)", disposition: applied-wording}
+      - {id: R5-control-head-commit, severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "control gets an empty rehearsal commit so HEAD shape matches the rewritten worktree", disposition: applied-wording}
+      - {id: R5-skip-reason, severity: nit, origin: judgement, anchor: "execution_steps[4]", subject: "topology only when the control skips with the same message; collection-level skips map to their module", disposition: applied-wording}
+      - {id: R5-check-level-skips, severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "step 6 claim narrowed to tests and graduated records; check-level skips not attributed", disposition: applied-wording}
+      - {id: R5-real-clone-map-tests, severity: nit, origin: judgement, anchor: "execution_steps[1]", subject: "map tests build their own repositories via tests/fixtures/rewritten_repo.py, never the real clone", disposition: build-note}
+      - {id: R5-verify-size, severity: nit, origin: judgement, anchor: "scope[scripts/history_scrub/verify.py]", subject: "if verify.py would pass 500 SLOC, split --skip-diff out through a plan amendment (a new file is a scope change)", disposition: build-note}
+      - {id: R5-census-equality-by-eye, severity: nit, origin: mechanical, anchor: "verification_plan[5]", subject: "census line compared mechanically with the unrewritten control's", disposition: applied-wording}
+      - {id: R5-map-edit-premerge, severity: nit, origin: judgement, anchor: "scope[scripts/history_scrub/commit_map.py]", subject: "a post-cutover map edit is unchecked before merge; recorded on rec-5844 as a PR-head map parse check", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -856,9 +877,11 @@ execution_steps:
     2 when it cannot run). A changed deploy input is reported, not failed: the cutover redeploys that artifact. Writes
     the map (commit_map build) and expected refs ('<sha> <refname>' per ref, sorted). A separate mode, --skip-diff
     BEFORE AFTER --control DIR, reads two junit XML reports; for each test skipped in AFTER but not in BEFORE it runs
-    that node id (from the junit classname by the longest dotted prefix that is a test file in DIR) with pytest -rs in
-    DIR and prints 'NEW_SKIP <nodeid> cause=topology' (skips there too), 'cause=rewrite' (passes there) or
-    'cause=control_failed' (fails there), then 'SKIP_DIFF new=<n> rewrite=<r> control_failed=<f>' (exit 1 when r + f > 0).
+    that node id (from the junit classname by the longest dotted prefix that is a test file in DIR; a collection-level
+    skip, with an empty classname and the module path in its name, maps to that module file) with pytest -rs and its own
+    junit report in DIR and prints 'NEW_SKIP <nodeid> cause=topology' only when it skips there with the same skipped
+    message as in AFTER, 'cause=rewrite' when it passes there or skips with another message, or 'cause=control_failed'
+    (fails there), then 'SKIP_DIFF new=<n> rewrite=<r> control_failed=<f>' (exit 1 when r + f > 0).
   - >-
     6. Route each consumer in scope through commit_map (scope purposes give the seam); each gets the focused test its
     test_obligations row names, plus a case in the parametrized acceptance test (ids: last_green, deploy_gate_runs,
