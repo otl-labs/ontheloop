@@ -101,7 +101,8 @@ class CommitMap:
                 raise CommitMapError(f"{MAP_PATH} at {self.ref}: blob {blob[:12]} unreadable")
             parsed = _PARSED.setdefault(blob, parse(shown.stdout, f"{MAP_PATH} at {self.ref}"))
         forward, numbers = parsed
-        live = sorted((numbers[old], old) for old in forward if old in self._reachable())
+        reachable = self._reachable()
+        live = sorted((numbers[old], old) for old in forward if old in reachable)
         if live:
             number, old = live[0]
             raise CommitMapError(

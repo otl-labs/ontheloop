@@ -446,3 +446,17 @@ def test_build_refuses_a_malformed_row_or_an_unlistable_repository(repo: rr.Rewr
     source.write_text("old new\nnot a row\n", encoding="utf-8")
     with pytest.raises(cm.CommitMapError, match="line 2: not an '<old> <new>' row"):
         cm.build(source, repo.root, tmp_path / "out.txt")
+
+
+def test_a_load_resolves_the_ref_once_whatever_the_row_count(repo: rr.Rewritten, monkeypatch: pytest.MonkeyPatch) -> None:
+    rr.publish(repo, {os.urandom(20).hex(): os.urandom(20).hex() for _ in range(5)})
+    calls: list[tuple[str, ...]] = []
+    real = cm._git
+
+    def counted(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        return real(root, *args)
+
+    monkeypatch.setattr(cm, "_git", counted)
+    assert cm.load(repo.root).new_for(repo.old[1]) == repo.new[1]
+    assert [args[0] for args in calls].count("rev-parse") == 1, "the live-row check resolved the ref once per row"
