@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import Entry
+from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -25,7 +25,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/contract_rules.py",
             "scripts/roadmap/**",
             "scripts/checks/verification/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -45,7 +45,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_scaffolding.py",
             "scripts/checks/_precommit_scope.py",
             "scripts/checks/verification/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
             "scripts/checks/_budget_recs.py",
             "scripts/checks/_terraform.py",
@@ -74,7 +74,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "scripts/verifiers/**",
             "scripts/checks/verification/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -100,7 +100,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/verification_graduation.py",
             "scripts/verification_checks.py",
             "scripts/checks/verification/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/_scaffolding.py",
             "scripts/checks/_precommit_scope.py",
             "scripts/checks/_budget_recs.py",
@@ -149,7 +149,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/verification_checks.py",
             "scripts/verification_graduation.py",
             "scripts/checks/verification/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
             "scripts/checks/_budget_recs.py",
             "scripts/checks/_pytest_diff.py",
@@ -193,7 +193,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_red_case_floor",
         pre=True,
         pre_globs=(
-            "scripts/checks/**",
+            *CHECKS_TREE_GLOBS,
             "tests/checks/**",
             "scripts/test_coverage_checker.py",
             "scripts/decisions_md.py",
@@ -248,7 +248,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/decisions/decisions_size_measure.py",
             "scripts/north_star_models.py",
             "scripts/roadmap/plan_lint/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
             "scripts/checks/_marker_guard.py",
             "scripts/checks/_marker_guard_state_options.py",
@@ -282,7 +282,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/rec_trailer.py",
             "scripts/ops_portal/**",
             "scripts/checks/verification/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -309,7 +309,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/verification_graduation.py",
             "scripts/verification_checks.py",
             "scripts/checks/verification/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/_scaffolding.py",
             "scripts/checks/_precommit_scope.py",
             "scripts/checks/_budget_recs.py",
@@ -346,7 +346,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "config/agent/verification_registry/known_red.yaml",
             "scripts/checks/verification/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",

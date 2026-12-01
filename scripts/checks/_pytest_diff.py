@@ -130,13 +130,13 @@ NO_ARTIFACT_STATES = frozenset(
 )
 
 
-def _write_deferral_map(state: str, file_reasons: dict[str, str], *, root: Path = _common.ROOT) -> None:
+def _write_deferral_map(state: str, file_reasons: dict[str, str], *, root: Path | None = None) -> None:
     """Best-effort write of {"state": ..., "deferred": {test_file: reason}} (Decision 55: LOUD
     skip on OSError, never raising -- mirrors scripts/checks/deps/affected_tests.py's
     emit_manifest write style). `state` is one of the STATE_* constants above; `file_reasons`
     covers BOTH the collect-only partition's deferred list and the reactive heavy-dep probe's
     finds (previously printed and discarded, per this plan's acceptance criteria)."""
-    path = root / DEFERRAL_MAP_REL
+    path = (_common.ROOT if root is None else root) / DEFERRAL_MAP_REL
     payload = {"state": state, "deferred": file_reasons}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -414,10 +414,11 @@ _SECTION_SEPARATOR_RE = re.compile(r"^=+.+=+$", re.MULTILINE)
 _FAILED_SUMMARY_LINE_RE = re.compile(r"^(?:FAILED|ERROR)\s+(\S+)", re.MULTILINE)
 
 
-def _match_changed_test_path(file_token: str, changed_tests: list[str], *, repo_root: Path = _common.ROOT) -> str | None:
+def _match_changed_test_path(file_token: str, changed_tests: list[str], *, repo_root: Path | None = None) -> str | None:
     """Resolve a path token echoed by pytest (relative-as-passed, or occasionally an
     absolute/rootdir-relative variant) back to its exact entry in changed_tests."""
     normalized = file_token.replace("\\", "/")
+    repo_root = _common.ROOT if repo_root is None else repo_root
     for f in changed_tests:
         if normalized == f or normalized.endswith("/" + f):
             return f
@@ -554,7 +555,7 @@ def _reactive_heavy_dep_signature(combined_output: str, excluded: set[str]) -> s
     return None
 
 
-def _attribute_failed_test_files(combined: str, runnable: list[str], *, repo_root: Path = _common.ROOT) -> set[str] | None:
+def _attribute_failed_test_files(combined: str, runnable: list[str], *, repo_root: Path | None = None) -> set[str] | None:
     """Extract the subset of `runnable` implicated by the combined run's FAILED/ERROR short-summary
     lines, so the reactive heavy-dep probe below targets only files that actually failed instead of
     isolated-re-running every runnable file (rec-2871-adjacent fast-tier budget-breach fix: probing

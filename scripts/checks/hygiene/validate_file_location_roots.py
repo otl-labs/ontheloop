@@ -12,11 +12,22 @@ migrations shrink their own files without a shared baseline. A one-hop sibling r
 Known blind spots: ``__file__`` passed through ``inspect.getfile``, ``sys.modules[...].__file__``, ``__spec__.origin``,
 ``os.pardir`` or ``Path(__file__).parts`` slicing is not traced; a root built in one module and imported by another
 counts once, where it is built; a revert that restores a root reads as a rise (no marker route, Decision 187).
+
+Second counter (rec-5564): over the diff's test files under tests/ (changed, added, deleted, renamed and untracked, so a
+split or move nets out), the total of resolver ROOT patch targets at head must not exceed the same total at the base. A
+target is the first positional or target= argument of a call named patch or setattr when it is a str constant, a Name
+bound once at module level to one (and not rebound by an enclosing function) or an f-string of such Names with no
+conversion or format spec, and it names scripts.checks[.<path>]._common.ROOT, scripts.validate.ROOT or
+scripts.roadmap.plan_obligations.ROOT. Blind spot by decision (operator card 2026-12-01 10:00Z): receiver forms
+(patch.object, setattr on a module object, ``X.ROOT = ...``), concatenation, .format, unevaluable f-strings,
+sys.modules lookups, patch.multiple and patch.dict do not count; a file that does not parse counts 0 on that side; the
+resolver's own contract test (PATCH_EXEMPT) is exempt.
 """
 
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -27,6 +38,15 @@ from scripts.checks import _common, registry
 TREES = ("scripts", "src", ".claude/hooks", "packages/ontheloop-py/src")
 GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
 EXEMPT = frozenset({"scripts/paths/roots.py"})
+TEST_GLOB = "tests/*.py"
+PATCH_EXEMPT = frozenset({"tests/checks/_common/test_project_resolver.py"})
+_RESOLVER_ROOT = re.compile(r"^scripts\.checks\.(?:\w+\.)*_common\.ROOT$")
+_RESOLVER_EXACT = frozenset({"scripts.validate.ROOT", "scripts.roadmap.plan_obligations.ROOT"})
+_PATCH_CALLS = frozenset({"patch", "setattr"})
+_PATCH_FIX = (
+    "use the fixture_project fixture (tests.fixtures.project_root) or scripts.paths.use_project; for code that runs in "
+    "threads (use_project is a ContextVar) pass root explicitly or monkeypatch.setenv OTL_PROJECT_ROOT"
+)
 _PASSTHROUGH = frozenset({"resolve", "absolute", "abspath", "realpath", "normpath", "expanduser"})
 _PATH_CTORS = frozenset({"Path", "PurePath", "PosixPath"})
 _DECOMPOSE = "when decomposing a module, keep the root in the module that had it and import it from there"
@@ -123,6 +143,94 @@ def root_sites(text: str) -> tuple[list[int], list[int]]:
     return sorted(roots), sorted(siblings)
 
 
+def _scope_bindings(body: list[ast.stmt]) -> Counter[str]:
+    counts: Counter[str] = Counter()
+    stack: list[ast.AST] = list(body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            counts[node.name] += 1
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            counts[node.id] += 1
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                counts[(alias.asname or alias.name).split(".")[0]] += 1
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            counts[node.name] += 1
+        stack.extend(ast.iter_child_nodes(node))
+    return counts
+
+
+def _module_constants(tree: ast.Module) -> dict[str, str]:
+    bound = _scope_bindings(tree.body)
+    consts: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
+            continue
+        if isinstance(target, ast.Name) and bound[target.id] == 1:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                consts[target.id] = value.value
+    return consts
+
+
+def _target_text(node: ast.expr, consts: dict[str, str], shadow: frozenset[str]) -> str | None:
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.Name):
+        return None if node.id in shadow else consts.get(node.id)
+    if not isinstance(node, ast.JoinedStr):
+        return None
+    parts: list[str] = []
+    for piece in node.values:
+        if isinstance(piece, ast.Constant) and isinstance(piece.value, str):
+            parts.append(piece.value)
+        elif isinstance(piece, ast.FormattedValue) and piece.conversion == -1 and piece.format_spec is None:
+            inner = _target_text(piece.value, consts, shadow) if isinstance(piece.value, ast.Name) else None
+            if inner is None:
+                return None
+            parts.append(inner)
+        else:
+            return None
+    return "".join(parts)
+
+
+def _first_target(node: ast.Call) -> ast.expr | None:
+    if node.args:
+        return node.args[0]
+    return next((kw.value for kw in node.keywords if kw.arg == "target"), None)
+
+
+def patch_sites(text: str) -> list[int] | None:
+    """Lines of each patch/setattr call whose target text names a resolver ROOT; None when the text does not parse."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    consts = _module_constants(tree)
+    lines: list[int] = []
+
+    def visit(node: ast.AST, shadow: frozenset[str]) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            a = node.args
+            params = [*a.posonlyargs, *a.args, *a.kwonlyargs, *(x for x in (a.vararg, a.kwarg) if x)]
+            shadow = shadow | {x.arg for x in params} | set(_scope_bindings(node.body))
+        if isinstance(node, ast.Call) and _call_name(node) in _PATCH_CALLS:
+            target = _first_target(node)
+            name = _target_text(target, consts, shadow) if target is not None else None
+            if name is not None and (name in _RESOLVER_EXACT or _RESOLVER_ROOT.match(name)):
+                lines.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            visit(child, shadow)
+
+    visit(tree, frozenset())
+    return sorted(lines)
+
+
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
     return _common.run(["git", *args], cwd=str(root), capture_output=True)
 
@@ -165,9 +273,53 @@ def _changed(root: Path, base: str, failed: list[str]) -> list[tuple[str, str]] 
     return [(old, new) for old, new in pairs if new not in EXEMPT]
 
 
+def _test_changes(root: Path, base: str, failed: list[str]) -> list[tuple[str | None, str | None]] | None:
+    """(base path, head path) per changed test file; None marks an absent side (added, deleted or untracked)."""
+    diff = _git(root, "diff", "-z", "--name-status", "-M", base, "--", TEST_GLOB)
+    if diff.returncode != 0:
+        failed.append(f"file-location roots: git diff of tests/ against {base} failed: {_decode(diff.stderr).strip()}")
+        return None
+    tokens = [t for t in _decode(diff.stdout).split("\0") if t]
+    pairs: list[tuple[str | None, str | None]] = []
+    i = 0
+    while i < len(tokens):
+        status = tokens[i][0]
+        if status in ("R", "C"):
+            pairs.append((tokens[i + 1] if status == "R" else None, tokens[i + 2]))
+            i += 3
+            continue
+        path = tokens[i + 1]
+        pairs.append((path if status != "A" else None, path if status != "D" else None))
+        i += 2
+    listing = _git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", TEST_GLOB)
+    if listing.returncode != 0:
+        failed.append(f"file-location roots: untracked tests/ listing failed: {_decode(listing.stderr).strip()}")
+        return None
+    pairs.extend((None, p) for p in _decode(listing.stdout).split("\0") if p)
+    return [(old, new) for old, new in pairs if old not in PATCH_EXEMPT and new not in PATCH_EXEMPT]
+
+
+def _check_patch_sites(root: Path, base: str, changes: list[tuple[str | None, str | None]], failed: list[str]) -> None:
+    base_total = head_total = 0
+    where: list[str] = []
+    for old, new in changes:
+        if old is not None:
+            shown = _git(root, "show", f"{base}:{old}")
+            base_total += len(patch_sites(_decode(shown.stdout)) or []) if shown.returncode == 0 else 0
+        if new is not None and (root / new).is_file():
+            found = patch_sites(_decode((root / new).read_bytes())) or []
+            head_total += len(found)
+            if found:
+                where.append(f"{new}:{','.join(str(n) for n in found)}")
+    if head_total > base_total:
+        failed.append(
+            f"tests: resolver ROOT patch targets rose from {base_total} to {head_total} ({'; '.join(where)}); {_PATCH_FIX}"
+        )
+
+
 @registry.register("validate_file_location_roots", owner="platform")
 def validate_file_location_roots(failed: list[str], root: Path | None = None) -> None:
-    """Fail when a changed core file's count of module-location roots rises over the base."""
+    """Fail when a changed core file's module-location roots, or the diff's test ROOT patch targets, rise over the base."""
     tree = Path(root) if root is not None else _common.ROOT
     try:
         base = _common.status_diff_base(root)
@@ -194,7 +346,12 @@ def validate_file_location_roots(failed: list[str], root: Path | None = None) ->
         if head > base_count:
             lines = ", ".join(str(n) for n in root_sites(_decode((tree / new).read_bytes()))[0])
             failed.append(f"{new}: module-location roots rose from {base_count} to {head} (lines {lines}); {_fix(new)}")
-    registry.examined(len(pairs), unit="source_files")
+    changes = _test_changes(tree, base, failed)
+    if changes is None:
+        registry.examined(0, unit="source_files")
+        return
+    _check_patch_sites(tree, base, changes, failed)
+    registry.examined(len(pairs) + len(changes), unit="source_files")
 
 
 def _package(rel: str) -> str:

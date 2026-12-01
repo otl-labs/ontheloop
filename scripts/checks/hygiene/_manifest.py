@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import Entry
+from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -31,7 +31,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "tests/**",
             "scripts/checks/hygiene/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -44,7 +44,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "tests/**",
             "scripts/checks/hygiene/validate_no_cross_test_imports.py",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -90,7 +90,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.hygiene.validate_check_accounting",
         attr="validate_check_accounting",
         pre=True,
-        pre_globs=("scripts/checks/**", "config/check_accounting_baseline.yaml", "scripts/decisions_md.py"),
+        pre_globs=(*CHECKS_TREE_GLOBS, "config/check_accounting_baseline.yaml", "scripts/decisions_md.py"),
         full_segment="full_after_lint",
     ),
     Entry(
@@ -105,7 +105,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.hygiene.validate_root_scoped_diff_base",
         attr="validate_root_scoped_diff_base",
         pre=True,
-        pre_globs=("scripts/checks/**",),
+        pre_globs=(*CHECKS_TREE_GLOBS,),
         full_segment="full_after_lint",
     ),
     Entry(
@@ -122,7 +122,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "tests/**",
             "scripts/checks/hygiene/**",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -142,7 +142,7 @@ ENTRIES: tuple[Entry, ...] = (
             "tests/**/*.py",
             "scripts/checks/hygiene/validate_test_skip_citations.py",
             "scripts/checks/_weakening_ast.py",
-            "scripts/checks/_common.py",
+            *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
         full_segment="full_after_lint",
@@ -168,6 +168,7 @@ ENTRIES: tuple[Entry, ...] = (
             "src/*.py",
             ".claude/hooks/*.py",
             "packages/ontheloop-py/src/*.py",
+            "tests/*.py",
         ),
         full_segment="full_after_lint",
     ),
