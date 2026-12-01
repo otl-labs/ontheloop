@@ -28,8 +28,9 @@ scope:
     purpose: >-
       The one reader of config/history_scrub/commit-map.txt, read at the base ref (git show origin/main:<path>, as
       _precommit_scope and _marker_guard read protected inputs), never from the working tree, so a pull request cannot
-      change its own map; identity when the ref or the file is absent; malformed = CommitMapError. API new_for, old_for,
-      aliases. The build subcommand turns git-filter-repo's commit-map into the file; new-for serves shell consumers.
+      change its own map; identity when the ref or the file is absent; malformed = CommitMapError, as is any row whose
+      old SHA is reachable from the ref it was read at (a map is only valid once its old commits are gone, so a map
+      merged before the cutover cannot steer a gate). API new_for, old_for, aliases. The build subcommand turns git-filter-repo's commit-map into the file; new-for serves shell consumers.
       Standard library only.
   - file: scripts/history_scrub/rules.py
     action: Create
@@ -57,7 +58,9 @@ scope:
     purpose: >-
       _runs queries run evidence for a commit's aliases (its old SHA too) and keeps an old-SHA run only when the run's
       head_commit.tree_id equals the rewritten commit's tree, so coverage is derived from the run evidence, never from a
-      stored flag (Decision 254); last_green_sha, resolve_prev, full_tier_state, fast_tier_ran, covered, trailer_range
+      stored flag (Decision 254). The git seam: _runs gains an optional git (default Git() at the working directory)
+      for the map root and the tree id, so callers outside scope are unchanged; last_green_sha, resolve_prev,
+      full_tier_state, fast_tier_ran, covered, trailer_range
       and ci_rca range_context keep working.
   - file: scripts/ci/deploy_gate.py
     action: Modify
@@ -68,7 +71,11 @@ scope:
       translated commit; commit_map imported lazily (the module stays stdlib-only at the top).
   - file: scripts/ci/telemetry_content_deploy.sh
     action: Modify
-    purpose: FIRST_BASE (a pinned short SHA) resolves through commit_map new-for before its first git use.
+    purpose: >-
+      summary translates FIRST_BASE before its first git use with python3 -m scripts.history_scrub.commit_map new-for
+      --root . (PYTHONPATH set to the script's own repository root, two levels up from the script, so a run whose cwd
+      is another repository still imports the reader), and fails with step=translate-range-start when that call fails,
+      never falling back to the raw SHA.
   - file: scripts/checks/decisions/append_only_census.py
     action: Modify
     new_imports: [scripts.history_scrub.commit_map]
@@ -91,7 +98,7 @@ scope:
     purpose: >-
       The records loop translates each deploy record's source_git_sha through new_for before calling _is_fresh, which
       stays pure, so the graduated record convergence-drift-reachability-tests (it pins two real SHAs behind a stub
-      runner) is unaffected.
+      runner) is unaffected. _build_drift_acceptance writes the translated SHA into the drift rec's acceptance command.
   - file: scripts/convergence_health/record.py
     action: Modify
     new_imports: [scripts.history_scrub.commit_map]
@@ -110,14 +117,17 @@ scope:
   - file: scripts/checks/deps/fast_tier_harness.py
     action: Modify
     new_imports: [scripts.history_scrub.commit_map]
-    purpose: Corpus commit SHAs translate through new_for at load, so the full-tier historical-diff test stays green.
+    purpose: >-
+      Corpus commit SHAs translate through new_for in historical_diff, where repo_root is known (load_corpus has no
+      root), so the full-tier historical-diff test stays green.
   - file: scripts/checks/ci_guards/_manifest.py
     action: Modify
     purpose: >-
       validate_full_tier_range's pre_globs gain scripts/history_scrub/commit_map.py (its import closure now reaches the
       reader through last_green and deploy_gate; validate_pre_glob_closure is red without it). NEAR_CAP (497 of 500 SLOC
-      on 2026-12-01; this adds one line): measured against main at build time; if the line does not fit, stop and route a
-      plan gap to the coordinator, never a budget raise.
+      on 2026-12-01; this adds one line): measured against main at build time; relief if it does not fit: drop
+      validate_persona_image_digest's explicit pre_globs=None (the Entry default, same behaviour) when the manifest
+      grammar allows it; otherwise stop and route a plan gap to the coordinator, never a budget raise.
   - file: scripts/checks/verification/_manifest.py
     action: Modify
     purpose: >-
@@ -155,13 +165,22 @@ scope:
       the old objects pruned, so a test can hand any consumer an old SHA that no longer resolves.
   - file: tests/ci/test_last_green.py
     action: Modify
-    purpose: A run recorded against the old SHA counts for the rewritten commit.
+    purpose: >-
+      A run recorded against the old SHA counts for the rewritten commit only on an equal tree_id.
+      test_module_imports_only_stdlib_and_deploy_gate's allowed set gains scripts.history_scrub.commit_map, and the test
+      gains an assertion that commit_map itself imports only the standard library, keeping last_green runnable by a
+      system python3 (rec-5108); a Decision 235 weakening candidate, disposition recorded.
   - file: tests/ci/test_deploy_gate.py
     action: Modify
-    purpose: newest_green_sha finds old-SHA runs; records naming old SHAs decide as their rewritten commits; stdlib-only top preserved.
+    purpose: >-
+      newest_green_sha finds old-SHA runs on an equal tree_id; records naming old SHAs decide as their rewritten commits
+      and the record_sha output is the translated commit (deploy-telemetry-content.yml runs git worktree add on it);
+      stdlib-only top preserved.
   - file: tests/ci/test_telemetry_content_deploy_script.py
     action: Modify
-    purpose: The summary's range start resolves through the map.
+    purpose: >-
+      The summary's range start resolves through the map, and a failing translation call fails the step loudly with
+      step=translate-range-start.
   - file: tests/checks/decisions/test_append_only_census.py
     action: Modify
     purpose: Anchor, fixture merge, ledger rows and old-prefix annotations resolve through the map.
@@ -180,9 +199,6 @@ scope:
   - file: tests/convergence_health/test_record.py
     action: Modify
     purpose: The unapplied-commit count reads an old record SHA through the map.
-  - file: tests/ducklake_neon_smoke_test/test_lambda_telemetry_golden_gates.py
-    action: Modify
-    purpose: A deploy record naming an old SHA is unchanged (not skewed) through the map.
   - file: tests/checks/deps/test_fast_tier_harness.py
     action: Modify
     purpose: Corpus SHAs resolve through the map.
@@ -192,20 +208,22 @@ scope:
   - file: tests/checks/verification/test_validate_weakening_candidates.py
     action: Modify
     purpose: The two pinned short SHAs translate through the map before they reach git.
-bundled_recommendations: []
+bundled_recommendations: [rec-5843]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - >-
     rec-5843's acceptance selector
     tests/history_scrub/test_commit_map.py::test_every_sha_consumer_resolves_a_rewritten_sha_through_the_map passes,
-    covers every routed consumer in scope, and fails on origin/main.
-  - With no map file, every consumer behaves exactly as today (the reader returns its input) and every existing test of
-    the routed consumers passes unchanged.
+    covers every routed consumer in scope; each consumer's focused test fails by assertion against origin/main's code
+    (the red-before).
+  - >-
+    With no map file, every consumer behaves exactly as today (the reader returns its input) and every existing test of
+    the routed consumers passes unchanged, except last_green's import allowlist test, which gains commit_map.
   - >-
     The reader reads the map at origin/main only: a map present in the working tree but absent at origin/main is the
     identity. An old-SHA run counts for a rewritten commit only when the run's head_commit.tree_id equals that commit's
-    tree; a run without one does not count.
+    tree; a run without one does not count. A map row whose old SHA is reachable from origin/main is refused.
   - >-
     Rehearsal on a scratch clone (the real AWS-literal rewrite of this repository by git-filter-repo 2.47.0, nothing
     pushed): verify passes and reports no changed deploy input; the built map passes every pre-commit hook and is
@@ -213,7 +231,7 @@ acceptance_criteria:
     census prints the same CENSUS summary as on the original, and the full tier fails nothing that passes on the
     original tree.
   - >-
-    The scan reports category and path (blobs) or commit (messages) and never a matched value; exits 1 with
+    The scan reports category and location (path, commit, tree, ref target or tag object) and never a matched value; exits 1 with
     --fail-on-hit on a hit, 0 on none, and 2 when a category's class is undefined or no AWS literal source exists.
   - >-
     Verify passes a rules-only rewrite and fails, naming the commit and the field, when anything else differs (a path,
@@ -226,6 +244,8 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest
       tests/history_scrub/test_commit_map.py::test_every_sha_consumer_resolves_a_rewritten_sha_through_the_map
+      "tests/history_scrub/test_commit_map.py::test_every_sha_consumer_resolves_a_rewritten_sha_through_the_map[ci_rca_lifecycle]"
+      "tests/history_scrub/test_commit_map.py::test_every_sha_consumer_resolves_a_rewritten_sha_through_the_map[golden_gates]"
       tests/history_scrub/test_commit_map.py::test_absent_map_is_identity
       tests/history_scrub/test_commit_map.py::test_new_for_old_for_and_aliases_round_trip
       tests/history_scrub/test_commit_map.py::test_unique_prefix_resolves_and_ambiguous_prefix_fails
@@ -234,9 +254,12 @@ verification_plan:
       tests/history_scrub/test_commit_map.py::test_module_imports_only_stdlib
       tests/history_scrub/test_commit_map.py::test_new_for_cli_prints_the_translation
       tests/history_scrub/test_commit_map.py::test_reads_the_map_at_origin_main_only
+      tests/history_scrub/test_commit_map.py::test_rows_naming_live_commits_are_refused
+      tests/history_scrub/test_commit_map.py::test_each_consumer_maps_a_map_error_to_its_own_failure_contract
       tests/history_scrub/test_rules.py::test_emitted_rules_parse_back_identically
       tests/history_scrub/test_rules.py::test_apply_matches_filter_repo_semantics
       tests/history_scrub/test_rules.py::test_rules_file_inside_the_repository_is_refused
+      tests/history_scrub/test_rules.py::test_aws_literal_comes_from_the_named_profile_only
       tests/history_scrub/test_scan.py::test_reports_category_and_location_never_the_value
       tests/history_scrub/test_scan.py::test_scans_identities_paths_ref_names_and_tag_messages
       tests/history_scrub/test_scan.py::test_branches_mode_ignores_pull_refs
@@ -249,10 +272,13 @@ verification_plan:
       tests/history_scrub/test_verify.py::test_reports_changed_paths_and_deploy_inputs
       tests/ci/test_last_green.py::test_runs_recorded_against_the_old_sha_count_for_the_rewritten_commit
       tests/ci/test_last_green.py::test_an_old_sha_run_on_a_different_tree_does_not_count
+      tests/ci/test_last_green.py::test_module_imports_only_stdlib_and_deploy_gate
       tests/ci/test_deploy_gate.py::test_newest_green_finds_a_run_recorded_against_the_old_sha
       tests/ci/test_deploy_gate.py::test_records_naming_old_shas_decide_as_their_rewritten_commits
+      tests/ci/test_deploy_gate.py::test_record_sha_output_is_the_translated_commit
       tests/ci/test_deploy_gate.py::test_module_imports_only_stdlib
       tests/ci/test_telemetry_content_deploy_script.py::test_first_base_resolves_through_the_commit_map
+      tests/ci/test_telemetry_content_deploy_script.py::test_a_failing_translation_fails_the_summary_loudly
       tests/checks/decisions/test_append_only_census.py::test_anchor_fixture_and_ledger_resolve_through_the_commit_map
       tests/test_approved_text_provenance.py::test_grandfather_ref_resolves_through_the_commit_map
       tests/test_approved_text_github.py::test_approval_run_head_sha_resolves_through_the_commit_map
@@ -260,7 +286,6 @@ verification_plan:
       tests/convergence_health/code_drift/test_prod.py::test_record_sha_resolves_through_the_commit_map
       tests/convergence_health/test_record.py::test_unapplied_count_resolves_the_record_sha_through_the_commit_map
       tests/checks/deps/validate_pre_glob_closure/test_blocking_contract.py::TestLiveTreeSmoke::test_runs_clean_on_the_real_tree
-      tests/ducklake_neon_smoke_test/test_lambda_telemetry_golden_gates.py::test_record_sha_resolves_through_the_commit_map
       tests/checks/deps/test_fast_tier_harness.py::test_corpus_shas_resolve_through_the_commit_map -q
     expected: Exit 0; the acceptance selector fails on origin/main and passes after.
     fix_if: A failure names the consumer or the invariant; fix the code, never loosen a test.
@@ -301,36 +326,39 @@ verification_plan:
     action: >-
       Rehearsal rewrite on scratch clones of the committed branch, outside the repo. Bare-clone this repository; install
       git-filter-repo 2.47.0 into a scratch venv; emit the AWS-literal rule set to a 0600 file outside the repo (literal
-      from the session's sts caller account, never printed); rewrite a copy with --sensitive-data-removal
-      --preserve-commit-hashes --prune-empty never --prune-degenerate never and the rules as text and message rules;
-      remove the copy's origin remote so nothing can fetch the old objects back; run verify, writing the map and expected
-      refs; add a worktree at the rewritten branch tip, commit the map there and point the copy's origin/main at that
-      commit (consumers read the map at origin/main, as they will after the cutover); prove the census ANCHOR no longer
-      resolves there.
+      from the agent_platform profile's sts caller account, named explicitly, never printed); copy the clone and remove
+      the copy's origin remote BEFORE the rewrite (with --sensitive-data-removal and an origin, filter-repo fetches
+      +refs/*:refs/* from it first, which would add refs the original lacks); rewrite the copy with
+      --sensitive-data-removal --preserve-commit-hashes --prune-empty never --prune-degenerate never and the rules as
+      text and message rules; run verify (refs/heads and refs/tags), writing the map and expected refs; point the copy's
+      origin at itself; add a worktree at the rewritten branch tip, commit the map there and set the copy's main and
+      origin/main to that commit (consumers read the map at origin/main, as they will after the cutover, and a fetch
+      from origin cannot reach the original objects); prove the census ANCHOR no longer resolves there.
     command: >-
       S=$(mktemp -d) && git clone -q --bare --no-local . "$S/orig.git" && bin/venv-python -m venv "$S/fr" &&
       "$S/fr/bin/pip" -q install git-filter-repo==2.47.0 &&
-      bin/venv-python -m scripts.history_scrub.scan --repo "$S/orig.git" --categories aws_account_id --emit-rules "$S/rules.txt" &&
-      cp -r "$S/orig.git" "$S/rew.git" &&
+      bin/venv-python -m scripts.history_scrub.scan --repo "$S/orig.git" --categories aws_account_id --aws-profile agent_platform --emit-rules "$S/rules.txt" &&
+      cp -r "$S/orig.git" "$S/rew.git" && git -C "$S/rew.git" remote remove origin &&
       (cd "$S/rew.git" && PATH="$S/fr/bin:$PATH" git filter-repo --force --sensitive-data-removal --preserve-commit-hashes
       --prune-empty never --prune-degenerate never --replace-text "$S/rules.txt" --replace-message "$S/rules.txt") &&
-      (git -C "$S/rew.git" remote remove origin 2>/dev/null || true) &&
       bin/venv-python -m scripts.history_scrub.verify --original "$S/orig.git" --rewritten "$S/rew.git"
       --text-rules "$S/rules.txt" --message-rules "$S/rules.txt" --filter-repo-map "$S/rew.git/filter-repo/commit-map"
-      --categories aws_account_id --map-out "$S/commit-map.txt" --expected-refs-out "$S/expected-refs.txt" > "$S/verify.out" &&
+      --categories aws_account_id --aws-profile agent_platform --map-out "$S/commit-map.txt" --expected-refs-out "$S/expected-refs.txt" > "$S/verify.out" &&
       tail -1 "$S/verify.out" && grep -q "deploy_inputs_changed=0" "$S/verify.out" &&
+      git -C "$S/rew.git" remote add origin "$S/rew.git" &&
       git -C "$S/rew.git" worktree add -q "$S/wt" "$(git branch --show-current)" &&
       mkdir -p "$S/wt/config/history_scrub" && cp "$S/commit-map.txt" "$S/wt/config/history_scrub/commit-map.txt" &&
       git -C "$S/wt" add config/history_scrub/commit-map.txt && git -C "$S/wt" -c commit.gpgsign=false commit -q -m "rehearsal: commit map" &&
-      git -C "$S/wt" update-ref refs/remotes/origin/main HEAD && ln -s "$PWD/.venv" "$S/wt/.venv" &&
+      git -C "$S/wt" update-ref refs/heads/main HEAD && git -C "$S/wt" update-ref refs/remotes/origin/main HEAD &&
+      ln -s "$PWD/.venv" "$S/wt/.venv" &&
       ! git -C "$S/wt" cat-file -e "$(bin/venv-python -c 'from scripts.checks.decisions.append_only_census import ANCHOR; print(ANCHOR)')^{commit}" &&
       echo "REHEARSAL_DIR $S"
     expected: >-
       Exit 0; verify's last line is VERIFY OK with nonzero rewritten commit and map row counts and
-      deploy_inputs_changed=0; REHEARSAL_DIR printed. Steps 5 to 7 run in that directory.
+      deploy_inputs_changed=0; REHEARSAL_DIR printed. Export REHEARSAL_DIR from that line by hand; steps 5 to 8 use it.
     fix_if: >-
       A verify failure names the commit and field: a filter-repo semantic rules.py does not mirror is a bug there; a
-      pruned or reordered commit means a flag is missing. A changed deploy input means deploy-record translation is
+      pruned or reordered commit means a flag is missing; a ref-set difference means the copy fetched from an origin. A changed deploy input means deploy-record translation is
       unsound for that artifact: stop and report the path to the coordinator. If the ANCHOR still resolves, the rewrite
       did not reach it and the rehearsal proves nothing: stop and report.
     hermetic: false
@@ -362,26 +390,29 @@ verification_plan:
       (Decision 244): the empirical proof that no unrouted code path, test or record resolves a rewritten SHA. Run as a
       background task.
     command: >-
-      cd "$REHEARSAL_DIR/wt" && .venv/bin/python -m scripts.validate > "$REHEARSAL_DIR/validate.out" 2>&1;
-      tail -5 "$REHEARSAL_DIR/validate.out"
+      cd "$REHEARSAL_DIR/wt" && timeout 7200 .venv/bin/python -m scripts.validate > "$REHEARSAL_DIR/validate.out" 2>&1;
+      rc=$?; tail -5 "$REHEARSAL_DIR/validate.out"; test "$rc" = 0 && .venv/bin/python -m scripts.checks.validation_result --verify-head
     expected: >-
-      Exit 0, or every failure also fails in step 3's run on this checkout. A failure that names only a missing network
-      remote is environmental (the copy has no origin) and is recorded, not fixed.
+      Exit 0 and --verify-head attests the worktree's HEAD. No failure is tolerated: step 3 passed on the same code, and
+      the copy's origin is itself, so a fetch works without reaching the original. A timeout (rc 124) or a killed run is
+      a block, never a pass.
     fix_if: >-
       A check, test or graduated record that fails only here resolves a rewritten SHA outside this plan's scope: stop and
-      report it (file and SHA source) to the coordinator for a plan amendment; never route it unplanned.
+      report it (file and SHA source) to the coordinator for a plan amendment; never route it unplanned. A timeout:
+      rerun from the start.
     hermetic: false
     graduation: not-applicable
   - step: 7
     phase: pre-deploy
     action: Real-scale positive control of the scan on this repository (AWS literal only; the other two classes arrive with rec-5833).
     command: >-
-      bin/venv-python -m scripts.history_scrub.scan --branches --categories aws_account_id --fail-on-hit > "$REHEARSAL_DIR/scan.out";
-      rc=$?; tail -1 "$REHEARSAL_DIR/scan.out"; ! grep -qE '(^|[^0-9])[0-9]{12}([^0-9]|$)' "$REHEARSAL_DIR/scan.out" && test "$rc" = 1 && echo SCAN_FOUND_HISTORY_HITS_NO_VALUES;
-      bin/venv-python -m scripts.history_scrub.scan --repo "$REHEARSAL_DIR/rew.git" --branches --categories aws_account_id --fail-on-hit && echo REWRITTEN_CLEAN
+      bin/venv-python -m scripts.history_scrub.scan --branches --categories aws_account_id --aws-profile agent_platform --fail-on-hit > "$REHEARSAL_DIR/scan.out";
+      rc=$?; tail -1 "$REHEARSAL_DIR/scan.out"; ! grep -qE '(^|[^0-9])[0-9]{12}([^0-9]|$)' "$REHEARSAL_DIR/scan.out" && test "$rc" = 1 && echo SCAN_FOUND_HISTORY_HITS_NO_VALUES &&
+      bin/venv-python -m scripts.history_scrub.scan --repo "$REHEARSAL_DIR/rew.git" --branches --categories aws_account_id --aws-profile agent_platform --fail-on-hit && echo REWRITTEN_CLEAN;
+      ok=$?; rm -f "$REHEARSAL_DIR/rules.txt"; test "$ok" = 0
     expected: >-
       SCAN_FOUND_HISTORY_HITS_NO_VALUES (exit 1 on this history, no twelve-digit run in the output) and REWRITTEN_CLEAN
-      printed.
+      printed and exit 0 (the exit status covers both scans); the rules file is deleted either way.
     fix_if: >-
       Exit 0 on this history means the literal source failed silently (a bug); any twelve-digit run in the output is a
       leak: stop, delete the rehearsal folder, fix the printer.
@@ -394,19 +425,29 @@ verification_plan:
       rm -rf "$REHEARSAL_DIR" && AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import
       fetch_recs_by_ids, make_reader; r,_=fetch_recs_by_ids(make_reader(),['rec-5843']); print(r[0]['status']); assert
       r[0]['status']=='closed'"
-    expected: closed printed; the rehearsal folder (which holds the rules file with the literal) is gone.
+    expected: closed printed; the rehearsal folder is gone.
     fix_if: Still open means the trailer was dropped from the squash body; close it with update_rec naming the merge SHA.
     hermetic: false
 test_obligations:
+  - source: scripts/history_scrub/__init__.py
+    behavior: Package marker with a docstring only; no executable behaviour.
+    verification_step: 1
+    test_selector: tests/history_scrub/test_commit_map.py::test_module_imports_only_stdlib
+    waiver_reason: >-
+      A docstring-only package marker has no behaviour to make red; importing scripts.history_scrub.commit_map in the
+      linked test imports the package, so a broken marker fails collection there.
   - source: scripts/history_scrub/commit_map.py
     behavior: >-
-      Identity without a map; reads the map at origin/main only; translation both ways and by unique prefix; fail-loud
-      on a malformed map; build keeps only reachable rewritten commits; stdlib only.
+      Identity without a map; reads the map at origin/main only; refuses rows whose old SHA is reachable from that ref;
+      translation both ways and by unique prefix; fail-loud on a malformed map; build keeps only reachable rewritten
+      commits; stdlib only.
     verification_step: 1
     test_selector: tests/history_scrub/test_commit_map.py::test_new_for_old_for_and_aliases_round_trip
     red_green_expectation: red before (module absent), green after
   - source: scripts/history_scrub/rules.py
-    behavior: Emitted rules parse back identically and apply with git-filter-repo's semantics; a rules path inside the repository is refused.
+    behavior: >-
+      Emitted rules parse back identically and apply with git-filter-repo's semantics; a rules path inside the
+      repository is refused; the AWS literal comes only from the explicitly named profile.
     verification_step: 1
     test_selector: tests/history_scrub/test_rules.py::test_apply_matches_filter_repo_semantics
     red_green_expectation: red before (module absent), green after
@@ -430,9 +471,11 @@ test_obligations:
     test_selector: tests/ci/test_last_green.py::test_runs_recorded_against_the_old_sha_count_for_the_rewritten_commit
     red_green_expectation: red before, green after
   - source: scripts/ci/deploy_gate.py
-    behavior: Old-SHA runs are found and old-SHA records decide as their rewritten commits; the module top stays stdlib-only.
+    behavior: >-
+      Old-SHA runs on an equal tree_id are found; old-SHA records decide as their rewritten commits and record_sha is the
+      translated commit; the module top stays stdlib-only.
     verification_step: 1
-    test_selector: tests/ci/test_deploy_gate.py::test_records_naming_old_shas_decide_as_their_rewritten_commits
+    test_selector: tests/ci/test_deploy_gate.py::test_record_sha_output_is_the_translated_commit
     red_green_expectation: red before, green after
   - source: scripts/ci/telemetry_content_deploy.sh
     behavior: The summary's pinned range start resolves through the map.
@@ -472,12 +515,12 @@ test_obligations:
   - source: scripts/ops_portal/ci_rca_lifecycle.py
     behavior: A stale rerun of a commit fixed by an old fixed_by_sha classifies as drop, not regression.
     verification_step: 1
-    test_selector: tests/history_scrub/test_commit_map.py::test_every_sha_consumer_resolves_a_rewritten_sha_through_the_map
+    test_selector: tests/history_scrub/test_commit_map.py::test_every_sha_consumer_resolves_a_rewritten_sha_through_the_map[ci_rca_lifecycle]
     red_green_expectation: red before, green after
   - source: scripts/ducklake_smoke/lambda_telemetry_golden_gates.py
     behavior: A deploy record naming an old SHA reads as unchanged, so the golden gates are not skipped.
     verification_step: 1
-    test_selector: tests/ducklake_neon_smoke_test/test_lambda_telemetry_golden_gates.py::test_record_sha_resolves_through_the_commit_map
+    test_selector: tests/history_scrub/test_commit_map.py::test_every_sha_consumer_resolves_a_rewritten_sha_through_the_map[golden_gates]
     red_green_expectation: red before, green after
   - source: scripts/checks/deps/fast_tier_harness.py
     behavior: Corpus commit SHAs resolve through the map at load.
@@ -510,19 +553,21 @@ test_obligations:
     test_selector: tests/checks/deps/validate_pre_glob_closure/test_blocking_contract.py::TestLiveTreeSmoke::test_runs_clean_on_the_real_tree
     red_green_expectation: red once the consumers import the reader without the globs, green after
 constraints:
-  - Never print, log, commit or store a matched value, the AWS account id or the rules file's literal lines (Decision 224 cl.1-2, Decision 290 cl.2); scan and verify print categories, paths and commit SHAs only. The rules file lives outside the repository, mode 0600, and is deleted with the rehearsal folder.
+  - Never print, log, commit or store a matched value, the AWS account id or the rules file's literal lines (Decision 224 cl.1-2, Decision 290 cl.2); scan and verify print categories, paths and commit SHAs only. The rules file lives outside the repository, mode 0600, and is deleted at the end of step 7.
   - No live change and nothing pushed except this branch; the rehearsal rewrites scratch clones only.
   - commit_map.py imports only the standard library; deploy_gate.py imports it lazily (its top stays stdlib-only, tests/ci/test_deploy_gate.py::test_module_imports_only_stdlib).
   - New modules take their root from the caller or an argument, never Path(__file__).parents[n] (validate_file_location_roots).
   - Translate at the git or API lookup seam only; never rewrite a stored record, deploy record, warehouse row or citation, and never translate a SHA used as a storage key (restore_rehearsal's lambda-packages/<sha>/ zip key stays raw).
-  - Translation never turns a missing or unresolvable SHA into a pass; each consumer keeps its fail-closed path (Decision 142 cl.3 for fixed_by_sha; code_drift's unresolvable-sha case).
+  - >-
+    Translation never turns a missing or unresolvable SHA into a pass; each consumer keeps its fail-closed path (Decision
+    142 cl.3 for fixed_by_sha; code_drift's unresolvable-sha case). No module reads AWS credentials from the ambient
+    profile; the AWS literal comes from an explicitly named profile.
   - No module or test imports git_filter_repo; the tool runs only as a CLI from a scratch venv in the rehearsal (Decision 293).
   - Any weakening candidate the two test-side edits raise gets its recorded disposition (Decision 235 cl.1).
   - >-
     Graduated shards kept unchanged (tests are added, none renamed): approved-text-github-adapter,
     approved-text-provenance, decision-append-only-census, deploy-gate-decisions,
-    golden-replay-asserts-catalog-before-registration, last-green-resolver-cl2, persona-image-pin-verify,
-    telemetry-golden-replay-over-fakes, weakening-candidates-discriminate, weakening-candidates-report-only,
+    last-green-resolver-cl2, persona-image-pin-verify, weakening-candidates-discriminate, weakening-candidates-report-only,
     convergence-drift-reachability-tests.
   - No rescue agents or workaround loops (Decision 55); never skip, disable or quarantine a test to get green.
 context:
@@ -533,15 +578,15 @@ context:
     166 -> GENERATED banner; 279 -> no CODEOWNERS edit (moved to rec-5844); 290 -> scan widened; 254 -> run tree_id
     test, no stored flag; 283 (r3 NOTE) -> reconcile not routed, precondition on rec-5844.
   - >-
-    Operator rulings 2026-12-01 (cmsg_017f94mmYqSe3q2p9o6tPW3UJWRCF6uwBihgbeAtsFNfzN, card
-    cmsg_017f94mmYqSe3q2p9o6tPW3UVjwfbhre5KnaKgPTaiZzoC): rewrite regardless of Support, proportionate; one pass, three
-    classes; 14-day bundle; one-day token. Evidence: /mnt/project-files/history-scrub/step6b-presentation.md.
+    Operator rulings 2026-12-01 (cmsg_017f94mmYqSe3q2p9o6tPW3UJWRCF6uwBihgbeAtsFNfzN, cmsg_017f94mmYqSe3q2p9o6tPW3UVjwfbhre5KnaKgPTaiZzoC):
+    rewrite regardless of Support, proportionate; one pass, three classes. Evidence: /mnt/project-files/history-scrub/.
   - >-
     Census 2026-12-01. Not routed: lambda_telemetry_causal_chain_prior.py (skips an unreadable head, self-heals in 8
     days); context_docs.py stamp (advisory); read_sets.yaml and wording-check bases (never resolved); restore_rehearsal
     S3 key (stays raw); PR heads (refs/pull not rewritten); citations (historic); reconcile.yml's RED_SHA checkout (a red
     record at the push could not heal at its commit, so rec-5844 holds the push until no convergence record is red,
-    Decision 283 cl.2). Step 6 is the backstop.
+    Decision 283 cl.2); push-moment github.event.before users (terraform-bootstrap-apply.yml, notice-digest.yml: the
+    force-push's before SHA is gone; rec-5844 pauses Actions around the push). Step 6 is the backstop.
   - >-
     Settled with notice: map is plain unquoted text (detect-secrets 1.4.0 flags hex in YAML values, not plain text;
     config/persona_image.yaml needs an allowlist pragma for its one SHA), rows for rewritten commits reachable from heads
@@ -558,9 +603,10 @@ context:
     this build uses aws_account_id alone. Six scope files are code-owned (approved_text_{provenance,github} and their
     tests, telemetry_content_deploy.sh, persona_image_pin.py): the build merge needs the operator's final-diff word.
   - >-
-    tests/test_ci_rca_lifecycle.py is NEAR_CAP (478/500): ci_rca_lifecycle's proof is its acceptance case. Files shared
+    ci_rca_lifecycle and golden gates are proved by their acceptance cases: tests/test_ci_rca_lifecycle.py is NEAR_CAP
+    (478/500) and the golden-gates test file needs duckdb, which the fast tier lacks. Files shared
     with unbuilt plans (plan_obligations lists them, ci_guards/_manifest.py among them): second rebases.
-  - "breadth_waived: selection_budget 2026-12-01, 41 paths, 337 of 1,454 selected, test half 273-1,038 s of a 1,038 s allowance."
+  - "breadth_waived: selection_budget 2026-12-01, 40 paths, 337 of 1,454 selected, test half 273-1,038 s of a 1,038 s allowance."
   - >-
     red_overlap 2026-12-01: blocked by critical ci_rca rec-5842 (via tests/personas/test_telemetry_send.py); the operator
     deferred it for this project, another project owns it (10:34Z, cmsg_017f94mmYqSe3q2p9o6tPW3UCq6X85RMhnz5emg17ShWhL).
@@ -568,6 +614,30 @@ gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:79f4da5a0e5993cbd537a6052faeabdb44b75a1b82df728d8666448b7cea0875"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:250ca7a817c2cdbfac09621c5a1af0df41c6fc509df27ef7c5546a1b44e386f3"}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:cc878332a4c45afbe714c49df045abf890124221bc2796ffbc6f7f75adb88fbc"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 6
+    nits: 12
+    findings:
+      - {id: 12k-bundled, severity: blocking, origin: mechanical, anchor: "bundled_recommendations", subject: "rec-5843 resolved but not bundled, so merge_step would refuse the Resolves trailer; bundled", disposition: fixed}
+      - {id: 5c-vp4-profile, severity: blocking, origin: judgement, anchor: "verification_plan[4]", subject: "sts literal came from the ambient admin profile; scan, rules and verify take an explicit --aws-profile agent_platform, tested", disposition: fixed}
+      - {id: 5c-live-rows, severity: blocking, origin: judgement, anchor: "scope[scripts/history_scrub/commit_map.py]", subject: "a map merged before the cutover could steer gates row by row; rows whose old SHA is reachable from the read ref are refused", disposition: fixed}
+      - {id: 12c-vp4-fetch, severity: blocking, origin: judgement, anchor: "verification_plan[4]", subject: "filter-repo SDR fetches +refs/* from origin first; origin removed before the rewrite, verify compares heads and tags only", disposition: fixed}
+      - {id: 12c-vp6-exit, severity: blocking, origin: mechanical, anchor: "verification_plan[6]", subject: "full tier in the rehearsal exited with tail's status; returns validate's code, --verify-head, timeout is a block, no tolerated failures", disposition: fixed}
+      - {id: 12c-1-last-green-imports, severity: blocking, origin: judgement, anchor: "scope[scripts/ci/last_green.py]", subject: "test_last_green's import allowlist would reject commit_map; edit named in the test row and carved out of acceptance_criteria[1]", disposition: fixed}
+      - {id: 12n-nearcap, severity: nit, origin: mechanical, anchor: "scope[scripts/checks/ci_guards/_manifest.py]", subject: "relief named: drop an explicit default pre_globs=None", disposition: fixed}
+      - {id: 5c-error-mapping, severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "each consumer's CommitMapError mapping named, one test", disposition: fixed}
+      - {id: 12c-1-last-green-seam, severity: nit, origin: judgement, anchor: "scope[scripts/ci/last_green.py]", subject: "optional git argument on _runs named", disposition: fixed}
+      - {id: 12c-1-harness-root, severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/fast_tier_harness.py]", subject: "translate in historical_diff where repo_root is known", disposition: fixed}
+      - {id: 10-drift-acceptance, severity: nit, origin: judgement, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "_build_drift_acceptance writes the translated SHA", disposition: fixed}
+      - {id: 12c-1-record-sha, severity: nit, origin: judgement, anchor: "test_obligations[scripts/ci/deploy_gate.py]", subject: "record_sha output asserted translated", disposition: fixed}
+      - {id: 5c-rules-lifetime, severity: nit, origin: judgement, anchor: "constraints[0]", subject: "rules file deleted at the end of step 7", disposition: fixed}
+      - {id: 12c-vp-env, severity: nit, origin: mechanical, anchor: "verification_plan[7]", subject: "REHEARSAL_DIR export stated; step 7's exit status covers both scans (expected_literals is hermetic-only)", disposition: fixed}
+      - {id: 12c-1-script-import, severity: nit, origin: judgement, anchor: "scope[scripts/ci/telemetry_content_deploy.sh]", subject: "interpreter and PYTHONPATH named; a failing call fails loudly, tested", disposition: fixed}
+      - {id: 10-push-before, severity: nit, origin: judgement, anchor: "context[2]", subject: "push-moment github.event.before users listed as not routed, owned by rec-5844", disposition: fixed}
+      - {id: 12c-1-param-ids, severity: nit, origin: mechanical, anchor: "test_obligations[scripts/ops_portal/ci_rca_lifecycle.py]", subject: "parametrize ids pinned and hosted in step 1", disposition: fixed}
+      - {id: 11-red-before, severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "red-before restated as each focused test failing by assertion", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -580,8 +650,12 @@ execution_steps:
     config/history_scrub/commit-map.txt with git show <ref>:<path> in root (never the working tree); a missing ref or a
     missing file at the ref is the identity. Format: line 1 '# GENERATED -- DO NOT EDIT (python -m
     scripts.history_scrub.commit_map build)', other '# ' comment lines, then '<old40> <new40>' rows, lowercase, sorted
-    by old. A row that is not two 40-hex SHAs, a duplicate old or new, or an old==new row raises CommitMapError naming
-    the line.
+    by old. A row that is not two 40-hex SHAs, a duplicate old or new, an old==new row, or a row whose old SHA is
+    reachable from the read ref (one git rev-list <ref> set, cached with the blob id) raises CommitMapError naming the
+    line. Each consumer maps CommitMapError onto its own failure contract: census CensusError (exit 2), deploy_gate
+    GateError, approved_text_github GitHubError, approved_text_provenance its ApprovedTextError path, persona_image_pin
+    its ValueError family, the others (last_green, code_drift, record, ci_rca_lifecycle, golden gates, fast-tier
+    harness, the deploy script) let it propagate as a loud failure.
     new_for(x): a 40-hex old SHA maps to its new SHA; a 7-39-hex prefix matching exactly one old SHA maps to that new
     SHA; a prefix matching two or more raises; anything else (unmapped, non-hex such as origin/main or HEAD) returns x
     unchanged. old_for(new) is the reverse; aliases(new) returns (new,) or (new, old_for(new)); a run-evidence consumer
@@ -596,7 +670,8 @@ execution_steps:
     points at, deletes the old refs and prunes so old SHAs no longer resolve.
   - >-
     3. scripts/history_scrub/rules.py: categories aws_account_id (runtime literals: the sts caller account via
-    `aws sts get-caller-identity`, plus an optional --literals-file outside the repository), personal_email
+    `aws sts get-caller-identity --profile <P>`, P from a required --aws-profile with no ambient default, plus an
+    optional --literals-file outside the repository), personal_email
     (src.sensitive_values CLASSES['FREEMAIL_ADDRESS']), neon_org_id (CLASSES['NEON_ORG_ID']); each becomes a
     filter-repo replace-text line regex:<bytes pattern with inline flags>==>[REDACTED:<CLASS>] (MARKER_FORMAT; the
     literal as a digit-bounded regex). Write refuses a path inside the repository working tree and sets mode 0600.
@@ -604,7 +679,7 @@ execution_steps:
     skip); write the mirrored semantics with a citation to the filter-repo source line in a comment.
   - >-
     4. scripts/history_scrub/scan.py: --repo (default this repository), --branches (refs/heads and refs/tags; default) or
-    --all-refs, --categories (default all three), --literals-file, --fail-on-hit, --emit-rules PATH, --json PATH. Reads
+    --all-refs, --categories (default all three), --aws-profile, --literals-file, --fail-on-hit, --emit-rules PATH, --json PATH. Reads
     every reachable blob once (git rev-list --objects plus one git cat-file --batch), every commit message and
     author/committer name and e-mail, every tree path, every ref name and every annotated tag message; prints
     'HIT category=<c> kind=blob path=<p>' (kind=blob object=<blob sha> when the path itself matches),
@@ -615,7 +690,8 @@ execution_steps:
     (undefined class, no AWS literal source when that category is asked for, git failure).
   - >-
     5. scripts/history_scrub/verify.py: --original, --rewritten, --text-rules, --message-rules, --filter-repo-map,
-    --categories, --map-out, --expected-refs-out. Checks: same ref names; per ref identical tip tree and identical
+    --categories, --aws-profile, --map-out, --expected-refs-out. Compares refs/heads and refs/tags only (the namespaces
+    scan --branches reads; refs/pull and refs/remotes are ignored). Checks: same ref names; per ref identical tip tree and identical
     rev-list and first-parent counts; for every map pair identical author, committer, encoding and tree shape, parents
     equal to the mapped originals, message equal to the message rules applied to the original, and every differing blob
     equal to the text rules applied to the original (signature headers ignored: a rewrite drops them); then scan of the
