@@ -51,8 +51,9 @@ scope:
   - file: scripts/history_scrub/verify.py
     action: Create
     purpose: >-
-      Equality proof of a rewrite: original and rewritten repositories differ only by the rule set (same refs, tip
-      trees, counts, metadata, mapped parents; changed blobs and messages equal the rules applied to the originals),
+      Equality proof of a rewrite: original and rewritten repositories differ only by the rule set (same refs and counts;
+      each tip tree equals the original's with the text rules applied; same metadata, mapped parents; changed blobs and
+      messages equal the rules applied to the originals),
       then a zero-hit scan; writes the commit map (via commit_map build) and the expected refs file; prints every changed
       path and whether it is a deploy input (Lambda-packaged pattern or persona image file); --skip-diff compares two
       full-tier junit reports and attributes each test skipped only in the second by re-running it in a control tree.
@@ -175,7 +176,9 @@ scope:
     purpose: Scan behaviour on synthetic repositories with planted values built at runtime.
   - file: tests/history_scrub/test_verify.py
     action: Create
-    purpose: Verify passes a rules-only rewrite and fails, naming the commit, on any other difference.
+    purpose: >-
+      Verify passes a rules-only rewrite, including one that changes a branch tip holding a planted value, and fails,
+      naming the commit, on any other difference.
   - file: tests/fixtures/rewritten_repo.py
     action: Create
     purpose: >-
@@ -464,7 +467,8 @@ verification_plan:
       Exit 0, --verify-head attests the worktree's HEAD, and the SKIP_DIFF line shows rewrite=0 control_failed=0: every
       test skipped here but not in step 3 also skips, with the same skip message, in the unrewritten control under the same
       ref topology (cause=topology:
-      origin/main equals HEAD here, unlike step 3), so none went blind on a rewritten SHA. No failure is tolerated: step 3 passed on the same code, and
+      origin/main equals HEAD here, unlike step 3), so none went blind on a rewritten SHA. No failure is tolerated: step 3 passed on the same code (the
+      rewritten tip differs only where a rule matched, each such path printed as CHANGED_PATH), and
       the copy's origin is itself, so a fetch works without reaching the original. A timeout (rc 124) or a killed run is
       a block, never a pass.
     fix_if: >-
@@ -472,7 +476,8 @@ verification_plan:
       worktree, resolves a rewritten SHA outside this plan's scope: stop and report it (file and SHA source) to the
       coordinator for a plan amendment; never route it unplanned. A failure or cause=control_failed that also fails in the
       control is a rehearsal-topology artefact: stop and report it with the control evidence to the coordinator (a rec,
-      not a plan amendment). A timeout: rerun from the start.
+      not a plan amendment). A failure in a test that reads a CHANGED_PATH file is a rules artefact: stop and report it
+      for rec-5844. A timeout: rerun from the start.
     hermetic: false
     graduation: not-applicable
   - step: 7
@@ -704,8 +709,9 @@ context:
     478/500; the golden-gates test file needs duckdb, which the fast tier lacks). Files shared with unbuilt plans: second
     rebases. breadth_waived: selection_budget 2026-12-01, 46 paths, 339 of 1,454 selected, test half 275-1,046 s of 1,046 s.
   - >-
-    red_overlap 2026-12-01: blocked by critical ci_rca rec-5842 (via tests/personas/test_telemetry_send.py); the operator
-    deferred it for this project, another project owns it (10:34Z, cmsg_017f94mmYqSe3q2p9o6tPW3UCq6X85RMhnz5emg17ShWhL).
+    Amendment 1 (build report via the coordinator, 2026-12-01 20:13Z): verify compares each rewritten tip tree with the
+    original's text-rules image, not for identity (most branch tips hold a personal-email hit). No scope, tier or cite change.
+  - "red_overlap 2026-12-01 20:15Z (amendment 1): blocked by critical ci_rca rec-5879 (deploy_gate GithubApi.get has no transient-5xx retry) via scripts/ci/deploy_gate.py. Deferred: this amendment is wording only and the build is running work; the build merge needs a green full tier, so it waits for the repair and rebases onto it (red-main-recovery slo_clock)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:79f4da5a0e5993cbd537a6052faeabdb44b75a1b82df728d8666448b7cea0875"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:250ca7a817c2cdbfac09621c5a1af0df41c6fc509df27ef7c5546a1b44e386f3"}
@@ -866,8 +872,9 @@ execution_steps:
   - >-
     5. scripts/history_scrub/verify.py: --original, --rewritten, --text-rules, --message-rules, --filter-repo-map,
     --categories, --aws-profile, --map-out, --expected-refs-out. Compares refs/heads and refs/tags only (the namespaces
-    scan --branches reads; refs/pull and refs/remotes are ignored). Checks: same ref names; per ref identical tip tree and identical
-    rev-list and first-parent counts; for every map pair identical author, committer, encoding and tree shape, parents
+    scan --branches reads; refs/pull and refs/remotes are ignored). Checks: same ref names; per ref a tip tree equal to the original
+    tip tree with the text rules applied (amendment 1: a tip holding a rule match changes; one holding none is identical)
+    and identical rev-list and first-parent counts; for every map pair identical author, committer, encoding and tree shape, parents
     equal to the mapped originals, message equal to the message rules applied to the original, and every differing blob
     equal to the text rules applied to the original (signature headers ignored: a rewrite drops them); then scan of the
     rewritten repository returns zero hits. Prints 'CHANGED_PATH path=<p> deploy_input=<yes|no>' for every path whose
