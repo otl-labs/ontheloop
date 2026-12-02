@@ -39,7 +39,7 @@ def range_merges(api: Any, git: Git, head: str, *, parse_trailer: Callable[[str]
     if status != "unresolved":
         try:
             for sha in [c for c in reversed(rng["commits"]) if c != head]:
-                if status == "widened" and lg.full_tier_state(api, sha) == _STARTED:
+                if status == "widened" and lg.full_tier_state(api, sha) != "absent":
                     continue
                 ids = parse_trailer(git.out("log", "-1", "--format=%B", sha))
                 if ids:

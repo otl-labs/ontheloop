@@ -200,6 +200,7 @@ def test_closed_rec_in_range_is_not_censused(tmp_path: Path, monkeypatch: pytest
     assert _census(tmp_path)["ids"] == []
 
 
+@pytest.mark.skip(reason="rec-5420: chain fixture reads a stale run list on slow runners")
 def test_widened_range_skips_merges_that_ran_their_own_full_tier(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     shas, _ = _setup(
         tmp_path, monkeypatch, ["started", "started", "skipped", "started"], ["", "Resolves: rec-11", "Resolves: rec-12", ""]

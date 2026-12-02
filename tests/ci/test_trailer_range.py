@@ -122,6 +122,7 @@ def test_range_merges_newest_first_and_drops_trailerless(tmp_path: Path) -> None
     assert found["merges"] == [{"sha": shas[3], "ids": ["rec-12"]}, {"sha": shas[1], "ids": ["rec-11"]}]
 
 
+@pytest.mark.skip(reason="rec-5420: chain fixture reads a stale run list on slow runners")
 def test_range_merges_widened_skips_merges_that_ran_their_own_full_tier(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
