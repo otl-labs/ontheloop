@@ -32,7 +32,8 @@ scope:
       the dual-run tool tree hash it was read with, the pin source_commit, r in the fixed form "r = <a>/<b>" (a and b
       integers), the computed N, the expected in-session REVISE PR count N * a / b as a decimal to one place with no
       second "r = " form, and the counted-span rule of constraints[Seed waiver] with its expected span length 10 * b / a
-      PRs; variance_note records how attempts were obtained (job-level re-runs of the persona-verdict run
+      PRs (at a = 0 n_rule records "expected REVISE PRs 0.0; span length unbounded at a = 0", and the lock still
+      proceeds: the 10-pair minimum binds the flip, not the lock); variance_note records how attempts were obtained (job-level re-runs of the persona-verdict run
       job on merged code PR heads, which also add decision_scout attempts only where the scout routed; in-session repeat
       reviews in clean detached worktrees), the Actions and in-session changed-head counts, that every figure comes from
       one segment after the last reset-source change, that max_changed_heads applies once across both lanes (30 heads,
@@ -64,9 +65,12 @@ scope:
       calibrating, n None, seed_requirement {"key": "seed_key_sha256"}, validity_min_in_session_revise 5); BASE =
       registration.parse_row(CAL_TEXT, PERSONA), so COUNTING (derived from BASE) follows it. The five fixture nodes
       constraints[Decision 235] names read CAL_TEXT in place of REG_TEXT (BASE, edit(), load_registration and FakeGit
-      text) with their assertions unchanged. REG_TEXT stays the committed file for test_committed_registration_and_records_parse,
+      text) with their assertions unchanged, save one operand: the digest assertion in
+      test_read_back_lists_every_code_pr_and_prints_the_registration_digest hashes CAL_TEXT in place of REG_TEXT, because
+      load_registration hashes the text it is fed (registration.py:258); the comparison is unchanged. REG_TEXT stays the committed file for test_committed_registration_and_records_parse,
       SCOUT_ROW and test_modified_or_deleted_records_invalidate_the_window, so the committed row's ceilings, records_epoch and
-      skip_reasons guards stay on main. Net growth stays inside the file's 29 SLOC headroom.
+      skip_reasons guards stay on main. Net growth stays inside the file's headroom (measured on a scratch build of ea71e23c:
+      471 -> 483 of 500 SLOC; a yaml round-trip CAL_TEXT is shorter than text substitution).
   - file: docs/ROADMAP-PLATFORM.yaml
     action: Modify
     purpose: >-
@@ -119,7 +123,7 @@ verification_plan:
       prerequisites-ok (node names as the rec-5904 and rec-5905 builds landed them, read from those recs' acceptance
       fields after their builds merge; <M> is the window-start main commit, constraints[Window]). At the build's start,
       before M is known, the same command runs with <M> = origin/main and also requires that the pin was made after the
-      last persona-image input change (git diff --quiet "$S" origin/main -- <config/persona_image.yaml build.copy paths>);
+      last persona-image input change (git diff --quiet "$S" origin/main -- <config/persona_image.yaml build.copy and build.files paths>);
       at handoff only the digest comparison against M applies, since an input changed on main without a re-pin does not
       change the image the Actions lane runs, and a re-pin inside the window is a segment reset (constraints[Window]).
     fix_if: >-
@@ -222,6 +226,7 @@ verification_plan:
     command: |-
       bin/venv-python - <<'EOF'
       import json, math
+      from datetime import datetime
       from scripts.telemetry_capture.read_route import make_routed_reader
       r = make_routed_reader('agent_platform')
       def tree(sid):
@@ -240,7 +245,7 @@ verification_plan:
               rows = tree(s['session_id'])
               if any(k == 'telemetry_agents' and j.get('agent_type') == 'code-review' for k, j in rows):
                   turns.append(sum(1 for k, j in rows if k == 'telemetry_observations' and j.get('observation_type') == 'model_call'))
-                  wall.append(float(s.get('duration_seconds') or 0))
+                  wall.append((datetime.fromisoformat(str(s['last_event_timestamp'])) - datetime.fromisoformat(str(s['session_started_at']))).total_seconds())
       q = lambda v: sorted(v)[max(0, math.ceil(0.95 * len(v)) - 1)] if v else None
       print(len(turns), q(turns), q(wall))
       EOF
@@ -248,8 +253,10 @@ verification_plan:
       Three figures: runs read (at least 20; each session tree is paged 500 rows at a time, so no long run is
       undercounted), p95 turns (at most max_turns 120) and p95 wall-clock seconds (at most 2400);
       the budget_exhausted count is the number of window code_reviewer checks titled budget_exhausted, read from step 6's
-      Actions run refs. The builder confirms the code_reviewer agent_type and the root duration field against
-      docs/contracts/persona-registry and the reader's row shape before running, and reports any name it changed.
+      Actions run refs. Wall-clock is last_event_timestamp - session_started_at
+      (docs/contracts/ducklake_reader.yaml telemetry_root_sessions); a missing field raises, never reads as 0. The builder
+      confirms the code_reviewer agent_type against docs/contracts/persona-registry before running, and reports any name
+      it changed.
     fix_if: A p95 above its cap or any budget_exhausted run; report it in the PR body and file a rec; not a lock trip.
     hermetic: false
     graduation: not-applicable
@@ -355,6 +362,9 @@ weakening_dispositions:
   - candidate: "[assertion-changed] tests/personas/test_dual_run.py::test_committed_registration_and_records_parse"
     disposition: planned-change
     cite: "test_obligations[0]"
+  - candidate: "[assertion-changed] tests/personas/test_dual_run.py::test_read_back_lists_every_code_pr_and_prints_the_registration_digest"
+    disposition: planned-change
+    cite: "test_obligations[0]"
 constraints:
   - >-
     Seed waiver (operator decision 2026-12-02): seed_requirement {waiver: "N locked on real PRs: the flip needs a streak
@@ -415,7 +425,8 @@ constraints:
   - >-
     Decision 235 (cl.1, cl.5: every non-roadmap scope path is a Decision 117 boundary path): exactly one live-row
     assertion is reversed by design, moving into the new counting node: row.status == "calibrating" and row.n is None in
-    test_committed_registration_and_records_parse, which keeps reading the committed REG_TEXT. The operator approved two
+    test_committed_registration_and_records_parse, which keeps reading the committed REG_TEXT; only those two clauses go,
+    and row.records_epoch == 0 stays as its own assertion. The operator approved two
     reversals on the 14:33 UTC card; the second (BASE.seed_requirement == {"key": "seed_key_sha256"} in
     test_code_reviewer_outcomes_unchanged_under_the_generic_row) is not needed, because BASE now parses CAL_TEXT, and the
     assertion stays (CRC3-02). Five nodes (test_registration_counts_only_after_n_lock,
@@ -423,10 +434,13 @@ constraints:
     test_window_validity_needs_the_minimum_in_session_revise_pairs,
     test_read_back_lists_every_code_pr_and_prints_the_registration_digest,
     test_run_assembles_the_read_back_from_stubbed_sources) read CAL_TEXT, directly or through BASE, with their assertions
-    unchanged; test_committed_registration_and_records_parse, SCOUT_ROW and
+    unchanged, save the digest operand in test_read_back_lists_every_code_pr_and_prints_the_registration_digest, which
+    hashes CAL_TEXT because it now feeds CAL_TEXT (not a loosening and not a reversal: the hash still follows the text the
+    node loads); test_committed_registration_and_records_parse, SCOUT_ROW and
     test_modified_or_deleted_records_invalidate_the_window keep REG_TEXT (measured 2026-12-02 on a scratch counting row of
     a26c5b63: unedited, 7 fail and 935 pass in tests/personas/; with this wiring, test_dual_run.py has only the one
-    reversed node red). At step 2, after the prerequisite builds land, the builder re-measures on a scratch counting row:
+    reversed node red, and validate_weakening_candidates lists exactly the two
+    candidates weakening_dispositions names). At step 2, after the prerequisite builds land, the builder re-measures on a scratch counting row:
     any other node that goes red (for example a rec-5904, rec-5905 or rec-5901 node reading the live row) is routed to
     this planner before the window opens, never fixed at lock time. Any other assertion change is a plan defect routed
     to this planner. The seed waiver (seed_requirement key -> waiver on a boundary-path contract) is a second in-class
@@ -518,6 +532,19 @@ gate_rounds:
       - {id: CRC3-04, severity: nit, origin: judgement, anchor: "verification_plan[3].action", subject: "step 3 reads a head only after its step-4 repeat returned", disposition: fixed}
       - {id: CRC3-05, severity: nit, origin: judgement, anchor: "verification_plan[4].action", subject: "repeat the last head carrying a clean original in-session review", disposition: fixed}
       - {id: CRC3-06, severity: nit, origin: judgement, anchor: "scope[docs/contracts/persona-dual-run.yaml].purpose", subject: "n_rule records the full N formula", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: CRC4-01, severity: blocking, origin: mechanical, anchor: "scope[tests/personas/test_dual_run.py].purpose", subject: "the read-back node's digest operand follows CAL_TEXT; second weakening disposition recorded", disposition: fixed}
+      - {id: CRC4-02, severity: nit, origin: judgement, anchor: "verification_plan[7].command", subject: "wall-clock from last_event_timestamp - session_started_at, missing field raises", disposition: fixed}
+      - {id: CRC4-03, severity: nit, origin: mechanical, anchor: "execution_steps[0]", subject: "start-only input check covers build.files", disposition: fixed}
+      - {id: CRC4-04, severity: nit, origin: judgement, anchor: "constraints[Seed waiver]", subject: "n_rule text at a = 0 and the lock still proceeds", disposition: fixed}
+      - {id: CRC4-05, severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_dual_run.py].purpose", subject: "measured SLOC headroom stated", disposition: fixed}
+      - {id: CRC4-06, severity: nit, origin: judgement, anchor: "constraints[Decision 235]", subject: "records_epoch == 0 kept as its own assertion", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -526,7 +553,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - 'Confirm step 2 at the start with <M> = origin/main plus the start-only input check: S="$(sed -n ''s/^source_commit: "\([0-9a-f]*\)".*/\1/p'' config/persona_image.yaml)" && git diff --quiet "$S" origin/main -- $(bin/venv-python -c "import yaml; print(chr(32).join(yaml.safe_load(open(''config/persona_image.yaml''))[''build''][''copy'']))") && echo pin-current; then set M and D0 (constraints[Window]).'
+  - 'Confirm step 2 at the start with <M> = origin/main plus the start-only input check: S="$(sed -n ''s/^source_commit: "\([0-9a-f]*\)".*/\1/p'' config/persona_image.yaml)" && git diff --quiet "$S" origin/main -- $(bin/venv-python -c "import yaml; print(chr(32).join(yaml.safe_load(open(''config/persona_image.yaml''))[''build''][''copy'']+yaml.safe_load(open(''config/persona_image.yaml''))[''build''][''files'']))") && echo pin-current; then set M and D0 (constraints[Window]).'
 
   - Run step 3 on the first window head, after its in-session review returned.
   - Run step 4 (in-session repeats) as code PRs merge, before any read-back of the window.
