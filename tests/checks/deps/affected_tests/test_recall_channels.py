@@ -136,8 +136,8 @@ class TestMentionChannel:
         assert result["selected"] == []
 
     def test_real_repo_rec_2548_reproducer(self) -> None:
-        """tests/test_rec_write_guidance.py names source_registry.yaml only in a docstring."""
-        victim = "tests/test_rec_write_guidance.py"
+        """tests/ops_data_portal/test_rec_write_guidance.py names source_registry.yaml only in a docstring."""
+        victim = "tests/ops_data_portal/test_rec_write_guidance.py"
         assert "source_registry.yaml" in Path(victim).read_text(encoding="utf-8"), "premise: the mention still exists"
         result = at.derive_affected_tests([("M", "config/agent/data_quality/source_registry.yaml")])
         assert victim in result["selected"]

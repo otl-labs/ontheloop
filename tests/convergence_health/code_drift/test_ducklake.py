@@ -325,14 +325,14 @@ class TestAcceptanceLint:
 
     def test_ducklake_drift_acceptance_lint_valid(self) -> None:
         from scripts.convergence_health.code_drift import _build_ducklake_drift_rec_fields
-        from scripts.executor.acceptance_lint import lint_acceptance_command
+        from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
         fields = _build_ducklake_drift_rec_fields([_DUCKLAKE_WRITER_FUNCTION], "abc123def456")
         assert lint_acceptance_command(fields["acceptance"]) == (True, None)
 
     def test_prod_drift_acceptance_lint_valid(self) -> None:
         from scripts.convergence_health.code_drift import _build_prod_drift_rec_fields
-        from scripts.executor.acceptance_lint import lint_acceptance_command
+        from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
         fields = _build_prod_drift_rec_fields(["agent-platform-scheduled-agent-dispatcher"], "abc123def456")
         assert lint_acceptance_command(fields["acceptance"]) == (True, None)

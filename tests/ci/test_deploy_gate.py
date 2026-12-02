@@ -6,9 +6,12 @@ import json
 import os
 import stat
 import subprocess
+import time
+import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -148,6 +151,67 @@ def test_api_error_raises_gate_error(repo: Repo) -> None:
     api.fail = True
     with pytest.raises(dg.GateError):
         dg.newest_green_sha(api, repo.git, ref="HEAD")
+
+
+def _http(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://x/y", code, "err", None, None)  # type: ignore[arg-type]
+
+
+def _scripted_api(monkeypatch: pytest.MonkeyPatch, outcomes: list[Any]) -> tuple[list[int], list[float]]:
+    calls: list[int] = []
+    sleeps: list[float] = []
+
+    def fake_urlopen(*_a: Any, **_k: Any) -> Any:
+        calls.append(1)
+        outcome = outcomes[min(len(calls), len(outcomes)) - 1]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return MagicMock(__enter__=lambda self: MagicMock(read=lambda: outcome))
+
+    monkeypatch.setattr(dg.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    return calls, sleeps
+
+
+def test_api_get_retries_a_transient_5xx_then_succeeds(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    calls, sleeps = _scripted_api(monkeypatch, [_http(502), b'{"ok": 1}'])
+    api = dg.GithubApi(token="s3cret-token", repo="o/r")
+    assert api.get("actions/runs") == {"ok": 1}
+    assert len(calls) == 2
+    assert sleeps == [2]
+    err = capsys.readouterr().err
+    assert "retrying GitHub API read for actions/runs (attempt 2 of 3)" in err
+    assert "s3cret-token" not in err
+
+
+_OK, _FAIL = b"{}", "GitHub API read failed for p:"
+_RETRY_CASES = [
+    ([_http(503), _OK], 2, [2], ""),
+    ([_http(500), _OK], 2, [2], ""),
+    ([urllib.error.URLError(TimeoutError("t")), _OK], 2, [2], ""),
+    ([TimeoutError(), _OK], 2, [2], ""),
+    ([ConnectionResetError(), _OK], 2, [2], ""),
+    *[([_http(code)], 1, [], _FAIL) for code in (404, 403, 422, 429)],
+    ([b"not json"], 1, [], _FAIL),
+    ([_http(502)], 3, [2, 4], "after 3 attempts"),
+]
+
+
+@pytest.mark.parametrize("outcomes, n_calls, sleeps_want, message", _RETRY_CASES)
+def test_api_get_retry_classes(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any, outcomes: list[Any], n_calls: int, sleeps_want: list[float], message: str
+) -> None:
+    calls, sleeps = _scripted_api(monkeypatch, outcomes)
+    api = dg.GithubApi(token="s3cret-token", repo="o/r")
+    if message:
+        with pytest.raises(dg.GateError, match=message):
+            api.get("p")
+    else:
+        assert api.get("p") == {}
+    assert (len(calls), sleeps) == (n_calls, sleeps_want)
+    err = capsys.readouterr().err
+    assert "s3cret-token" not in err
+    assert err.count("retrying GitHub API read for p") == len(sleeps_want)
 
 
 def test_limit_bounds_the_walk(repo: Repo) -> None:

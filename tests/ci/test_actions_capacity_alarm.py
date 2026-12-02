@@ -12,7 +12,7 @@ from scripts.ci import actions_capacity_alarm as alarm
 from scripts.ci import actions_capacity_gauge as g
 from scripts.ci import actions_capacity_github as gh
 from scripts.ci.actions_capacity_contract import load_contract
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
 CONTRACT = load_contract()
 NOW = datetime(2026, 11, 11, 12, 30, tzinfo=timezone.utc)

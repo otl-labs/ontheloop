@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from scripts.checks._scaffolding import _TRANSIENT_INIT_SIGNATURES
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
 WORKFLOWS_DIR = Path(".github/workflows")
 DRIFT_WORKFLOW = WORKFLOWS_DIR / "terraform-drift.yml"

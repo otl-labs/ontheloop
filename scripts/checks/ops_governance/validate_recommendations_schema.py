@@ -9,7 +9,7 @@ from scripts.checks import _common, registry
 def validate_recommendations_schema(failed: list[str]) -> None:
     """Validate that all entries in logs/.recommendations-log.jsonl conform to schema.
 
-    Uses Pydantic v2 Recommendation model from scripts.executor.jsonl_store.
+    Uses the Pydantic v2 RecRecord read model from src/schemas/rec.py.
     Validates line-by-line, skips comments and blank lines, collects errors.
     """
     print("\n=== Recommendations schema validation ===")
@@ -38,7 +38,7 @@ def validate_recommendations_schema(failed: list[str]) -> None:
     try:
         from pydantic import ValidationError
 
-        from scripts.executor.jsonl_store import Recommendation
+        from src.schemas.rec import RecRecord
     except ImportError as e:
         logger_error = f"Could not import Recommendation model: {e}"
         print(f"ERROR: {logger_error}")
@@ -64,7 +64,7 @@ def validate_recommendations_schema(failed: list[str]) -> None:
                 continue
 
             try:
-                Recommendation.model_validate(entry)
+                RecRecord.model_validate(entry)
             except ValidationError as e:
                 field_errors = "; ".join(f"{err['loc'][0]}: {err['msg']}" for err in e.errors())
                 errors.append(f"Line {line_num}: {field_errors}")

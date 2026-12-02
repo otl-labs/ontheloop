@@ -83,21 +83,21 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/checks/_common.py",
         "scripts/checks/registry.py",
     ),
-    # No manifest change: "scripts/**" already covers this closure. acceptance_lint's src/common
-    # tail hangs off _check_acceptance_on_main (the executor runtime path), which the check never
-    # calls -- it imports lint_acceptance_command only.
+    # No manifest change: "scripts/**" already covers this closure. lint_acceptance_command lives in
+    # scripts/ops_portal/acceptance_lint.py (rec-5866), whose only first-party import is ops_portal/_common.py.
     "validate_acceptance_literals": (
-        "scripts/executor/acceptance_lint.py",
+        "scripts/ops_portal/acceptance_lint.py",
+        "scripts/ops_portal/_common.py",
         "scripts/checks/_common.py",
         "scripts/checks/registry.py",
     ),
     # --- promoted out of the full-only tier -------------------------------------------------
-    # The Recommendation model this validates is defined WHOLLY in scripts/executor/jsonl_store.py;
-    # that module's scripts.ops_data_portal tail is imported inside functions the check never
-    # calls (update_rec/file_rec), so the ops_portal/src.common closure is pruned, not missed.
+    # The RecRecord model this validates is defined WHOLLY in src/schemas/rec.py (rec-5866), whose
+    # only first-party import is src/schemas/annotations.py (through the src.schemas package).
     "validate_recommendations_schema": (
         "logs/.recommendations-log.jsonl",
-        "scripts/executor/jsonl_store.py",
+        "src/schemas/rec.py",
+        "src/schemas/annotations.py",
         "scripts/s3_log_store.py",
         "scripts/checks/ops_governance/validate_recommendations_schema.py",
         "scripts/checks/_common.py",

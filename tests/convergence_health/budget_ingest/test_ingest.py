@@ -124,7 +124,7 @@ class TestIngestBudgetBreaches:
             _ingest_one(portal_caller=_caller)
 
     def test_rec_fields_pass_the_real_acceptance_linter_and_write_time_validators(self) -> None:
-        from scripts.executor.acceptance_lint import lint_acceptance_command
+        from scripts.ops_portal.acceptance_lint import lint_acceptance_command
         from scripts.ops_portal.risk_scoring import _derive_computed_fields
         from tests.fixtures.portal_gate import assert_portal_gate_clean
 

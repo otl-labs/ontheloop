@@ -526,9 +526,9 @@ class TestLifecycleFieldsInProjection:
         assert {"regression_of", "fixed_by_sha", "affected_nodeids", "flaky", "escape_class"} <= fields
 
     def test_lifecycle_fields_absent_from_recommendation_columns(self):
-        from scripts.executor.jsonl_store import Recommendation
+        from src.schemas.rec import RecRecord
 
-        rec_fields = set(Recommendation.model_fields)
+        rec_fields = set(RecRecord.model_fields)
         for name in ("regression_of", "fixed_by_sha", "affected_nodeids", "flaky", "escape_class"):
             assert name not in rec_fields, f"{name} must not be a top-level ops_recommendations column"
 

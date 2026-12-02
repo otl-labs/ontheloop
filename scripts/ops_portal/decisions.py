@@ -36,12 +36,12 @@ from typing import TYPE_CHECKING, Optional, cast
 
 import yaml
 
-from scripts.executor.jsonl_store import DECISIONS_JSONL, Decision
-from scripts.ops_portal._common import ROOT
+from scripts.ops_portal._common import DECISIONS_JSONL, ROOT
 from scripts.ops_portal.cache import _refresh_cache_after_write, _sanitize_record, _sync_table
 from scripts.ops_portal.reader_transient import is_reader_unavailable
 from scripts.ops_portal.write_validators import carry_forward, gate_write
 from scripts.ops_portal.writer_transport import _ducklake_write
+from src.schemas.decision import DecisionRecord
 
 if TYPE_CHECKING:
     from src.common.ducklake_reader_client import Reader
@@ -236,7 +236,7 @@ def file_decision(
 
     gate_write("ops_decisions", merged, insert=False)
 
-    Decision.model_validate(merged)
+    DecisionRecord.model_validate(merged)
 
     response = _ducklake_write("ops_decisions", merged, action="write_ops", profile=profile)
     logger.info("[PORTAL] Filed decision %s: %s", dec_id, merged.get("title", ""))
@@ -296,7 +296,7 @@ def update_decision(decision_id: str, updates: dict, profile: Optional[str] = No
     merged["id"] = decision_id
 
     gate_write("ops_decisions", merged, insert=False, existing=existing)
-    Decision.model_validate(merged)
+    DecisionRecord.model_validate(merged)
 
     response = _ducklake_write("ops_decisions", merged, action="update_ops", profile=profile)
     logger.info("[PORTAL] Updated %s: %s", decision_id, list(updates.keys()))
