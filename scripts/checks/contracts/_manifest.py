@@ -315,6 +315,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "docs/contracts/ports.yaml",
+            "docs/contracts/structural-assumptions.yaml",
             "docs/contracts/inference-provider.yaml",
             "AGENTS.md",
             "docs/ROADMAP-PLATFORM.yaml",

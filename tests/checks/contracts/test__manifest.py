@@ -168,6 +168,14 @@ class TestRoadmapArchiveGlobs:
         assert not any(fnmatch("scripts/roadmap/plan_audit.py", glob) for glob in self._globs(name))
 
 
+class TestStructuralAssumptionsGlob:
+    """The sibling contract is evaluated by validate_ports_contract, so a diff touching only it selects the gate."""
+
+    def test_a_sibling_only_diff_matches_the_ports_gate(self) -> None:
+        entry = next(e for e in _manifest.ENTRIES if e.name == "validate_ports_contract")
+        assert any(fnmatch("docs/contracts/structural-assumptions.yaml", glob) for glob in entry.pre_globs or ())
+
+
 class TestGithubOrgTransferPromotedUngated:
     """The org-transfer evaluator reads the contract plus both trust files (and, once the literal sweep
     extends it, every tracked file), so it is ungated like validate_portal_drift."""

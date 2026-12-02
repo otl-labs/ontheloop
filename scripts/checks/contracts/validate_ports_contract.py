@@ -1,4 +1,5 @@
-"""Ports contract check (Decisions 211 and 212): schema and cross-reference rules for docs/contracts/ports.yaml.
+"""Ports contract check (Decisions 211 and 212): schema and cross-reference rules for docs/contracts/ports.yaml
+and, through _structural_assumptions, docs/contracts/structural-assumptions.yaml.
 
 The contract is the sole port registry: ports with required verbs, adapters and tiers, a credential-free
 oracle or a recorded oracle gap, a conformance-suite pointer, cross-port coupling findings and the
@@ -6,7 +7,7 @@ repository-structure assumptions otl init must not make. Rules enforced here:
 
 (a) coupling findings name only declared ports; (b) every owning_item resolves (tier item, optionally
 <item>:<criterion>; rec-NNNN by format; dec-NNN against the Decision corpus); (c) implemented adapter
-locations and present suite paths exist; (d) finding and assumption locations are repo paths or dec ids;
+locations and present suite paths exist; (d) finding and assumption locations (the latter in the sibling) are paths or dec ids;
 (e) semantics keys name a real field; (f) the ambient trigger file names this contract; (g) oracle
 consistency; (h) run_persona adapters and inference-provider.yaml persona_backend values agree both ways.
 """
@@ -21,6 +22,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from scripts.checks import _common, registry
+from scripts.checks.contracts._structural_assumptions import check_structural_assumptions
 
 _CONTRACT_BASENAME = "ports.yaml"
 _CHECK_LABEL = "Ports contract"
@@ -123,22 +125,6 @@ class CouplingFinding(_Strict):
         return self
 
 
-class StructuralAssumption(_Strict):
-    id: str
-    assumption: str
-    location: str
-    status: Literal["open", "accepted", "resolved"]
-    owning_item: str
-
-    @model_validator(mode="after")
-    def _shape(self) -> "StructuralAssumption":
-        if not re.match(r"^SA-\d{2,}$", self.id):
-            raise ValueError(f"structural assumption id {self.id!r} must match SA-NN")
-        if not self.assumption.strip():
-            raise ValueError(f"structural assumption {self.id} has a blank assumption")
-        return self
-
-
 class PortsBody(_Strict):
     contract: dict[str, Any]
     amendment_log: list[Any]
@@ -146,7 +132,6 @@ class PortsBody(_Strict):
     ambient_trigger: str
     ports: list[Port]
     coupling_findings: list[CouplingFinding]
-    structural_assumptions: list[StructuralAssumption]
 
     @model_validator(mode="after")
     def _unique(self) -> "PortsBody":
@@ -155,7 +140,6 @@ class PortsBody(_Strict):
         for label, rows in (
             ("port", self.ports),
             ("coupling finding", self.coupling_findings),
-            ("structural assumption", self.structural_assumptions),
         ):
             ids = [r.id for r in rows]
             if len(set(ids)) != len(ids):
@@ -195,7 +179,6 @@ def _owning_refs(body: PortsBody) -> list[tuple[str, str]]:
         if port.oracle is not None and port.oracle.kind == "harness":
             refs.append((f"port {port.id} harness oracle", port.oracle.ref))
     refs += [(f"coupling finding {f.id}", f.owning_item) for f in body.coupling_findings]
-    refs += [(f"structural assumption {a.id}", a.owning_item) for a in body.structural_assumptions]
     return refs
 
 
@@ -204,11 +187,10 @@ def _check_refs(body: PortsBody, root: Path) -> list[str]:
     findings = [
         f"{who}: owning_item {ref!r} does not resolve" for who, ref in _owning_refs(body) if not _resolves(ref, items, decs)
     ]
-    for kind, rows in (("coupling finding", body.coupling_findings), ("structural assumption", body.structural_assumptions)):
-        for row in rows:
-            loc = row.location
-            if not (root / loc).exists() and not (re.match(r"^dec-\d+$", loc) and _resolves(loc, items, decs)):
-                findings.append(f"{kind} {row.id}: location {loc!r} is neither an existing path nor a resolvable dec id")
+    for row in body.coupling_findings:
+        loc = row.location
+        if not (root / loc).exists() and not (re.match(r"^dec-\d+$", loc) and _resolves(loc, items, decs)):
+            findings.append(f"coupling finding {row.id}: location {loc!r} is neither an existing path nor a resolvable dec id")
     return findings
 
 
@@ -240,7 +222,7 @@ def _check_ports(body: PortsBody, root: Path) -> list[str]:
 
 def _check_semantics(body: PortsBody) -> list[str]:
     fields = set(PortsBody.model_fields)
-    for model in (Port, Adapter, Suite, Oracle, CouplingFinding, StructuralAssumption):
+    for model in (Port, Adapter, Suite, Oracle, CouplingFinding):
         fields |= set(model.model_fields)
     return [f"semantics key {k!r} names no field" for k in body.semantics if k not in _DOC_KEYS and k not in fields]
 
@@ -265,6 +247,14 @@ def _check_personas(body: PortsBody, root: Path) -> list[str]:
     return findings
 
 
+def _sibling_findings(root: Path) -> list[str]:
+    try:
+        items, decs = _roadmap_criteria(root), _dec_numbers(root)
+        return check_structural_assumptions(root, lambda ref: _resolves(ref, items, decs))
+    except (OSError, yaml.YAMLError, ValidationError, KeyError, TypeError, ValueError) as exc:
+        return [f"{root / 'docs' / 'contracts' / 'structural-assumptions.yaml'}: {exc}"]
+
+
 def _rule_findings(body: PortsBody, root: Path) -> list[str]:
     return [
         *_check_ports(body, root),
@@ -272,6 +262,7 @@ def _rule_findings(body: PortsBody, root: Path) -> list[str]:
         *_check_semantics(body),
         *_check_trigger(body, root),
         *_check_personas(body, root),
+        *_sibling_findings(root),
     ]
 
 
