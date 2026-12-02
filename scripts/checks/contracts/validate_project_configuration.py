@@ -1,5 +1,6 @@
 """Project-configuration registry check (Decision 224): schema and cross-reference rules for
-docs/contracts/project-configuration.yaml.
+docs/contracts/project-configuration.yaml, and (rec-5908) the role-table rules for docs/contracts/path-roles.yaml
+through scripts/checks/contracts/_path_roles.py.
 
 The contract is the sole registry of user-set configuration: one row per setting with its kind,
 home per substrate, readers, setter, override and exported variables, local and cloud defaults,
@@ -35,6 +36,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from scripts.checks import _common, registry
+from scripts.checks.contracts._path_roles import check_path_roles
 from scripts.checks.contracts.validate_ports_contract import _dec_numbers, _resolves, _roadmap_criteria
 
 _CONTRACT_BASENAME = "project-configuration.yaml"
@@ -369,6 +371,7 @@ def _rule_findings(body: ProjectConfigurationBody, root: Path) -> list[str]:
         *_check_gate_rows(body, root),
         *_check_verdict_app_row(body),
         *_check_files(body, root),
+        *check_path_roles(root),
     ]
 
 

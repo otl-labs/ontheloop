@@ -258,3 +258,15 @@ class TestProjectConfigurationRuleLInputs:
         globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
         for path in [files["project_file"], *files["retired"]]:
             assert any(fnmatch(path, glob) for glob in globs), path
+
+
+class TestPathRolesGlob:
+    """The role table and the inputs of its classification rule select validate_project_configuration in the fast tier."""
+
+    @pytest.mark.parametrize(
+        "path",
+        ["docs/contracts/path-roles.yaml", "docs/contracts/release-classification.yaml", "docs/decisions-index.json"],
+    )
+    def test_a_table_only_diff_matches_the_project_configuration_gate(self, path: str) -> None:
+        globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
+        assert any(fnmatch(path, glob) for glob in globs)

@@ -23,9 +23,12 @@ from scripts.session.merge_checks import verdict_app_id
 
 _REPO = Path(__file__).resolve().parents[3]
 _CONTRACT = "docs/contracts/project-configuration.yaml"
+_ROLES = "docs/contracts/path-roles.yaml"
 _COPIED = (
     _CONTRACT,
     "docs/contracts/ports.yaml",
+    "docs/contracts/path-roles.yaml",
+    "docs/contracts/release-classification.yaml",
     "docs/contracts/executor-personas.yaml",
     "docs/contracts/inference-provider.yaml",
     "docs/ROADMAP-PLATFORM.yaml",
@@ -63,6 +66,14 @@ def root(tmp_path: Path) -> Path:
         shutil.copy(src, tmp_path / rel)
     for rel in _TOUCHED:
         _touch(tmp_path, rel)
+    files = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["files"]
+    (tmp_path / files["project_file"]).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / files["project_file"]).write_text("project: {}\n", encoding="utf-8")
+    for row in yaml.safe_load((_REPO / _ROLES).read_text(encoding="utf-8"))["roles"].values():
+        if row["path"].endswith("/"):
+            (tmp_path / row["path"]).mkdir(parents=True, exist_ok=True)
+        else:
+            _touch(tmp_path, row["path"])
     return tmp_path
 
 
@@ -312,6 +323,20 @@ def test_real_contract_passes_rule_l(root: Path) -> None:
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
     assert failed == []
+
+
+def test_role_table_finding_fails_the_check(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _seed_every_reader(root)
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert failed == []
+    path = root / _ROLES
+    body = yaml.safe_load(path.read_text(encoding="utf-8"))
+    names = list(body["roles"])
+    names[-1], names[-2] = names[-2], names[-1]
+    body["roles"] = {n: body["roles"][n] for n in names}
+    path.write_text(yaml.safe_dump(body, sort_keys=False), encoding="utf-8")
+    _expect_failure(root, capsys, "path-roles: roles are not sorted by name")
 
 
 def test_rejects_missing_gates_row(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
