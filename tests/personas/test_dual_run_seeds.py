@@ -221,6 +221,9 @@ def test_registered_digest_is_a_sha256_and_a_mismatched_key_is_refused(
     args += ["--run-sheet", str(sheet), "--findings", str(found)]
     assert seeds.main(args, git=env.git()) == 1
     assert "key_digest_mismatch" in capsys.readouterr().err
+    missing = [*args[:4], str(env.key) + ".gone", *args[5:]]
+    assert seeds.main(missing, git=env.git()) == 1
+    assert "key_digest_mismatch" in capsys.readouterr().err
     assert seeds.main([*args[:2], "plan_critic", *args[3:]], git=env.git()) == 1
     assert "persona_unregistered" in capsys.readouterr().err
 

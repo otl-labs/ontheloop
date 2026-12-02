@@ -261,7 +261,11 @@ def score(
     """
     if persona not in REGISTERED:
         raise ScoreError("persona_unregistered")
-    if file_sha256(key_path) != REGISTERED[persona]:
+    try:
+        digest = file_sha256(key_path)
+    except OSError:
+        raise ScoreError("key_digest_mismatch") from None
+    if digest != REGISTERED[persona]:
         raise ScoreError("key_digest_mismatch")
     key = load_key(key_path)
     patch_lines = _patches(key, patches)
