@@ -41,3 +41,20 @@ def test_missing_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: p
 def test_empty_expected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     assert _run(tmp_path, monkeypatch, "") == 1
     assert "sha256 mismatch" in capsys.readouterr().err
+
+
+def test_optional_skips_when_no_digest_was_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setenv("FRESH_PLAN_SHA256", "")
+    plan = tmp_path / "plan.bin"
+    plan.write_bytes(b"plan")
+    assert mod.main(["--label", LABEL, "--plan", str(plan), "--optional"]) == 0
+    assert "skipped" in capsys.readouterr().out
+
+
+def test_optional_still_checks_a_recorded_digest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FRESH_PLAN_SHA256", "0" * 64)
+    plan = tmp_path / "plan.bin"
+    plan.write_bytes(b"plan")
+    assert mod.main(["--label", LABEL, "--plan", str(plan), "--optional"]) == 1
