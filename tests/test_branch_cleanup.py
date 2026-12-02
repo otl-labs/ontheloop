@@ -195,6 +195,9 @@ class TestInputParsing:
         assert parse_min_age_hours(" 0.5 ") == 0.5
         assert parse_min_age_hours("0") == 0.0
 
+    def test_min_age_hours_accepts_a_day_multiple(self) -> None:
+        assert parse_min_age_hours("2*24") == 48.0
+
     @pytest.mark.parametrize("raw", ["", None, "abc", "-1"])
     def test_min_age_hours_falls_back_to_the_default(self, raw: str | None) -> None:
         assert parse_min_age_hours(raw) == DEFAULT_MIN_AGE_HOURS
