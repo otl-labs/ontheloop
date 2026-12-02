@@ -204,6 +204,7 @@ def validate_plan_documents(
     if injected:
         sys.path.insert(0, root_str)
     try:
+        from scripts.roadmap import vp_evidence  # noqa: PLC0415
         from scripts.roadmap.plan_document import (  # noqa: PLC0415
             CONTEXT_BLOCK_LINE_ADVISORY,
             context_block_lines,
@@ -256,6 +257,11 @@ def validate_plan_documents(
             advisories.append(
                 "no merge base resolves, so no wording-check row or approval lookup is required (planning SKILL.md Step 8b)"
             )
+        due_errors, due_advisories = vp_evidence.repo_due_days(
+            _common.ROOT, wording_base, docs, {p.name for p in plan_paths}, real=plans_dir is None
+        )
+        errors += due_errors
+        advisories += due_advisories
         seam_names = _plan_rescout_wiring.seam_names(plans_dir, added_plan_names, modified_plan_names)
         rescout_failures, rescout_warnings, rescout_line = _plan_rescout_wiring.run(
             docs=docs,

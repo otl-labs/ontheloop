@@ -47,7 +47,7 @@ When reading `logs/.preflight-report.json`, apply these conditionals:
 - **`data_quality.checks_defined == 0`** -- none defined; a plan touching data write paths should
   add YAML checks under `config/agent/data_quality/`. See scripts/data_quality_runner.py's module
   docstring.
-- **`ci_rca_unresolved_recs` non-empty** -- **HARD BLOCK** at commitment time for overlapping work only (Decision 226): the Step 8 Related-Work Check always runs `scripts.ci_rca.red_overlap`, which blocks work that overlaps a red, and every plan once a red is past its repair SLO. (Legacy: if the report only has `ci_rca_recs` and no `ci_rca_unresolved_recs`, treat all entries as HARD BLOCK.) Full triage surfacing and the SOFT PROMPT / HARD ALERT classification is `/orient`'s responsibility -- run `/orient` for the full ci-rca visibility layer.
+- **`ci_rca_unresolved_recs` non-empty** -- **HARD BLOCK** at commitment time for overlapping work only (Decision 226): the Step 8 Related-Work Check always runs `scripts.ci_rca.red_overlap`, which blocks work that overlaps a red, and every plan once a red is past its repair SLO. Full triage surfacing and the SOFT PROMPT / HARD ALERT classification is `/orient`'s responsibility -- run `/orient` for the full ci-rca visibility layer.
 - **`ci_rca_likely_resolved_recs`, `ci_rca_liveness_alert`, `forward_fix_recursion_alert`** -- Full triage (SOFT PROMPT, HARD ALERT, forward-fix recursion) is surfaced by `/orient`. If still unresolved when `/plan` runs, apply the close or triage guidance from the orient skill.
 - **`budget_bypass_alert` non-null** -- **Informational.** Surface the bypass count and recent
   reasons as planning context. Repeated `--ignore-budget` use indicates fast-tier drift and likely
@@ -325,6 +325,7 @@ verification_plan: # min 1 step; step ids must be unique
     expected_literals: [] # v5+, hermetic steps: the sole assertion carrier (empty/absent both fine)
     after_merge: false # true only for a post-deploy step that cannot run before merge (needs after_merge_reason)
     after_merge_reason: null # why the step cannot run before merge
+    # after_merge_due_days: 1-90, required when after_merge is true (days after the merge the proof is due)
 test_obligations: # v4 IMPLEMENTATION: one row per behavior-capable scope file
   - source: path/to/file.py # must equal a scope[].file
     behavior: what must stay guarded
