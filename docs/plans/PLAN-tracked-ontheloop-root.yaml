@@ -1,0 +1,288 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: tracked-ontheloop-root
+intent: >-
+  Make this repository On The Loop's first adopter of its own layout (rec-5579, T4.40 c22): create the tracked
+  ontheloop/ folder with the settings file ontheloop/project.yaml and an ontheloop/.gitignore that ignores each clone's
+  state in ontheloop/.local/ (Decision 295 cl.2), drop the root .gitignore line that stood in for it, and delete the path
+  resolver's temporary legacy_layout tier so the project root is found by the settings file alone (Decision 295 cl.3).
+  The resolver gains two derived roles, project_file and instance_root, so later moves (rec-5581 loader, rec-5582
+  north star, rec-5585 and rec-5586 guidance) read the folder through it, and a pre-commit hook rejects a force-added
+  per-clone file.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-tracked-ontheloop-root.yaml
+phase: >-
+  T4.40 (release boundary, this repository's half), criterion c22: "This repository has its tracked ontheloop/ root with
+  each clone's state ignored, and the resolver's project roles point at it; this repository's half of T4.24 c12
+  (rec-5579)". Its listed dependencies have merged: rec-5562 (T4.40, #2676), rec-5564 (resolver, #2623 and #2652) and
+  rec-4673 (settings rename, Decision 295, #2640).
+closes_criteria:
+  - "T4.40:c22"
+cites:
+  - dec:235
+  - dec:292
+  - dec:295
+amends: []
+introduces: []
+scope:
+  - file: ontheloop/project.yaml
+    action: Create
+    purpose: >-
+      The tracked settings file and the resolver's marker (Decision 295 cl.1 and cl.3). Content exactly the one line
+      `project: {}` (a mapping, the bytes tests/fixtures/project_root.py writes), no comment and no version key: no
+      setting is read from it yet, and validate_project_configuration already fails a gates key no reader reads. The
+      schema's version key lands with its reader in rec-5581 (advisor Q1; see context).
+  - file: ontheloop/.gitignore
+    action: Create
+    purpose: >-
+      Exactly the one line `/.local/`, anchored to this folder, so each clone's state is ignored in a fresh clone before
+      the folder exists (Decision 295 cl.2: otl init ignores it through ontheloop/.gitignore, never the root .gitignore).
+  - file: .gitignore
+    action: Modify
+    purpose: >-
+      Delete the line `/ontheloop/.local/` (Decision 295 cl.2's "until rec-5579 creates ontheloop/" ends here) and reword
+      the comment above it so it no longer calls this file the per-clone root's ignore: the reserved rendered-map shape
+      `*.otl-map.*` stays here at any depth, the default render folder sits in each clone's state that
+      ontheloop/.gitignore ignores, and the block-rendered-maps hook still rejects both. No other line changes.
+  - file: .pre-commit-config.yaml
+    action: Modify
+    purpose: >-
+      Add one hook `block-local-state` (language fail, files '^ontheloop/\.local/', an entry message naming
+      ontheloop/.gitignore, Decision 295 cl.2 and `git rm --cached`) in the local repo block immediately before the
+      rendered-maps comment and hook, with a one-line comment; an ignore rule never stops `git add -f`, and
+      scripts.validate runs every hook in both tiers. Reword the rendered-maps comment's last clause to say
+      ontheloop/.gitignore ignores the per-clone root and .gitignore the shape. block-rendered-maps itself is unchanged.
+  - file: scripts/paths/roots.py
+    action: Modify
+    purpose: >-
+      Delete LEGACY_LAYOUT_MARKER and the legacy_layout branch: _marker(directory, files) returns a bool (the settings
+      file is a file and its folder holds no __init__.py), the walk-up reports source "marker", and both
+      ProjectRootNotFound messages name only files.project_file (the walk-up one keeps the start directory and ENV_VAR).
+      ProjectPaths gains project_file (project_root / files.project_file) and instance_root (that file's parent folder),
+      field order release_root, project_root, project_file, instance_root, runtime_root, source (no positional
+      constructor exists outside this module). The module docstring drops the legacy text, cites Decision 295 cl.3 for
+      the settings-file-only marker and lists the five roles. CONTRACT_REL stays (the release root's own files-key
+      read). No new import; stays stdlib plus PyYAML and import-safe.
+    new_imports: []
+  - file: scripts/paths/__init__.py
+    action: Modify
+    purpose: Drop LEGACY_LAYOUT_MARKER from the facade's import list and __all__; nothing else imports it outside tests.
+    new_imports: []
+  - file: tests/test_paths_roots.py
+    action: Modify
+    purpose: >-
+      Mirror tests. Remove the _legacy helper and the LEGACY_LAYOUT_MARKER import. Replace
+      test_real_tree_resolves_legacy_layout with test_project_accessor_reads_tracked_ontheloop_root (the real tree from
+      the repository root: project_root REPO, source marker, project_file is REPO / files.project_file and is a file,
+      instance_root equals project_file.parent and REPO / "ontheloop", runtime_root is REPO / files.local_root and sits
+      inside instance_root; from scripts/checks the same root). Replace test_settings_marker_beats_legacy_marker with
+      test_source_contract_alone_is_not_a_project (a tmp tree holding only docs/contracts/project-configuration.yaml
+      raises ProjectRootNotFound by walk-up and as an explicit root) and test_nearest_settings_file_wins (a fixture
+      project nested in another resolves to the inner from inside it and to the outer from the outer). Add
+      test_instance_root_follows_files_project_file (a tmp contract with project_file proj/settings.yaml gives
+      project_file and instance_root under that folder). test_no_marker_fails_loudly asserts the message names the start,
+      files.project_file and ENV_VAR; test_imports_nothing_first_party's __all__ set drops LEGACY_LAYOUT_MARKER.
+  - file: tests/checks/contracts/test_validate_project_configuration.py
+    action: Modify
+    purpose: >-
+      test_clone_file_lives_under_ontheloop_local (Decision 295's Coverage node for cl.2's ignore) replaces its root
+      .gitignore line assertion with: the block-local-state hook's files equals "^" + re.escape(files.local_root); the
+      folder's own .gitignore (the parent of local_root) lists "/<leaf>/"; no non-comment root .gitignore line starts with
+      local_root after a leading "/"; and `git check-ignore -v --no-index <local_root>probe` run at the repository root
+      exits 0 attributing the match to "<folder>/.gitignore:". The other assertions are unchanged; add the subprocess
+      import.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One directories row `ontheloop/: repository_only` in sorted position (this repository's instance data; an
+      adopter's copy is otl init's, NEW-23) and one amendment_log row at the top: {date: <build date>, semantic_break:
+      false, change_class: field_add, summary: "PLAN-tracked-ontheloop-root (rec-5579): ontheloop/ classified
+      repository_only."}.
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: T4.40 c22 status open to met with met_by tracked-ontheloop-root (closes_criteria); its text is unchanged.
+bundled_recommendations:
+  - rec-5579
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - On the build head this repository resolves its project root by ontheloop/project.yaml (source marker) from the root and from a subdirectory, and the resolver exposes project_file and instance_root (rec-5579's acceptance, tests/test_paths_roots.py::test_project_accessor_reads_tracked_ontheloop_root); before the change the node fails (no ontheloop/ and no such roles).
+  - The legacy_layout tier is gone; a tree holding only this repository's own contract file is no project, and no LEGACY_LAYOUT_MARKER or legacy_layout name remains in scripts, src, tests, .claude or packages.
+  - Each clone's state is ignored by ontheloop/.gitignore alone (the root .gitignore line is removed) and a force-added file under ontheloop/.local/ fails the block-local-state hook.
+  - No other check, test or graduated record is loosened (Decision 235); the five weakening candidates carry the dispositions below.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The resolver and ignore nodes pass.
+    command: bin/venv-python -m pytest tests/test_paths_roots.py::test_project_accessor_reads_tracked_ontheloop_root tests/test_paths_roots.py::test_source_contract_alone_is_not_a_project tests/test_paths_roots.py::test_nearest_settings_file_wins tests/test_paths_roots.py::test_instance_root_follows_files_project_file tests/test_paths_roots.py::test_no_marker_fails_loudly tests/test_paths_roots.py::test_imports_nothing_first_party tests/checks/contracts/test_validate_project_configuration.py::test_clone_file_lives_under_ontheloop_local -q
+    expected: exit 0 with 7 passed; before the change the first, second, fourth and seventh nodes fail or are absent
+    fix_if: a node fails; fix the resolver, the files or the ignore, never the node
+    hermetic: true
+    expected_literals:
+      - 7 passed
+    graduation: graduate
+    graduation_check_id: tracked-ontheloop-root
+  - step: 2
+    phase: pre-deploy
+    action: The resolver's own suite and the resolver-backed _common suite pass whole.
+    command: bin/venv-python -m pytest tests/test_paths_roots.py tests/checks/_common/test_project_resolver.py -q
+    expected: exit 0, no failure
+    fix_if: a node fails; fix the resolver change, never a node
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: Whole existing suites the fast tier selects by import edge; step 1 graduates the new nodes.
+  - step: 3
+    phase: pre-deploy
+    action: In the live checkout a per-clone file is ignored by ontheloop/.gitignore and a force-add fails the hook.
+    command: mkdir -p ontheloop/.local && echo x > ontheloop/.local/probe && git check-ignore -v ontheloop/.local/probe && test -z "$(git status --porcelain ontheloop/)" && ! bin/venv-python -m pre_commit run block-local-state --files ontheloop/.local/probe > /dev/null && echo LOCAL_IGNORED_AND_BLOCKED; rm -f ontheloop/.local/probe
+    expected: the check-ignore line names ontheloop/.gitignore:1:/.local/, then LOCAL_IGNORED_AND_BLOCKED
+    fix_if: the match names another file, the probe shows in status, or the hook passes; fix ontheloop/.gitignore or the hook
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A live-checkout probe; step 1's graduated node asserts the same attribution and hook pattern.
+  - step: 4
+    phase: pre-deploy
+    action: The release classification table classifies the new folder and every other tracked file.
+    command: bin/venv-python -m scripts.checks.contracts.release_table --path ontheloop/project.yaml && bin/venv-python -m pytest tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file -q
+    expected: the lookup prints ontheloop/project.yaml repository_only (before the row it prints unclassified), then exit 0 with 1 passed, run after git add of the new files
+    fix_if: unclassified, or the node names a row; add or fix the directories row in sorted position
+    hermetic: true
+    expected_literals:
+      - ontheloop/project.yaml repository_only
+      - 1 passed
+    graduation: waive
+    graduation_waiver_reason: An existing live-repo completeness node the suite already runs; graduating it here would redden this record for any unrelated unclassified file.
+  - step: 5
+    phase: pre-deploy
+    action: 'Stale-reference sweep: the retired tier and the root ignore line are gone.'
+    command: test -z "$(git grep -nwE 'LEGACY_LAYOUT_MARKER|legacy_layout' -- scripts src tests .claude packages)" && ! grep -qxF '/ontheloop/.local/' .gitignore && echo SWEEP_OK
+    expected: SWEEP_OK
+    fix_if: a hit is named; remove it inside scope, or stop and report (plan amendment) if it is outside scope
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time retirement sweep; test_imports_nothing_first_party pins the facade's surface going forward.
+  - step: 6
+    phase: pre-deploy
+    action: Fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails; fix inside scope, else stop and report (plan amendment)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier itself; graduating it would re-run validate inside validate.
+  - step: 7
+    phase: pre-deploy
+    action: 'Touched set: only the scope files, the plan and the graduation shard change.'
+    command: test -z "$(git diff --name-only origin/main...HEAD | grep -vxF -e ontheloop/project.yaml -e ontheloop/.gitignore -e .gitignore -e .pre-commit-config.yaml -e scripts/paths/roots.py -e scripts/paths/__init__.py -e tests/test_paths_roots.py -e tests/checks/contracts/test_validate_project_configuration.py -e docs/contracts/release-classification.yaml -e docs/ROADMAP-PLATFORM.yaml -e docs/plans/PLAN-tracked-ontheloop-root.yaml -e config/agent/verification_registry/entries/tracked-ontheloop-root.yaml)" && echo TOUCHED_OK
+    expected: TOUCHED_OK
+    fix_if: 'another path changed: revert it, or stop and report if the build needs it (plan amendment)'
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A claim about this PR diff; validate_scope_boundary enforces the same boundary on every PR.
+  - step: 8
+    phase: pre-deploy
+    action: Full presubmit tier, per handoff_policy (Decision 163).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: Run on the committed clean tree as a tracked background task with a 2 h limit from the top-level session (a timeout is a block, never a pass). Exit 0, then --verify-head attests the HEAD tree.
+    fix_if: Fix the named finding in the changed files only; a failure outside scope is reported in the handoff with its output and whether it also fails on origin/main.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: scripts.validate is the aggregate presubmit entrypoint; graduating it would recurse the harness into its own registry.
+  - step: 9
+    phase: post-deploy
+    action: rec-5579 closed after merge.
+    command: bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; r,_=fetch_recs_by_ids(make_reader(),['rec-5579']); print(r[0]['status'])"
+    expected: closed
+    fix_if: still open; read back and close through scripts.ops_data_portal --update-rec naming the merge SHA
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/paths/roots.py
+    behavior: This tree resolves by its settings file with project_file and instance_root under ontheloop/; a tree holding only the source contract is no project.
+    verification_step: 1
+    test_selector: tests/test_paths_roots.py::test_project_accessor_reads_tracked_ontheloop_root
+    red_green_expectation: red before (no ontheloop/project.yaml, no project_file role), green after
+  - source: scripts/paths/__init__.py
+    behavior: The facade exports the resolver surface without LEGACY_LAYOUT_MARKER.
+    verification_step: 1
+    test_selector: tests/test_paths_roots.py::test_imports_nothing_first_party
+    red_green_expectation: red before (the facade still exports LEGACY_LAYOUT_MARKER), green after
+  - source: ontheloop/project.yaml
+    behavior: The settings file exists at files.project_file and marks this repository's root.
+    verification_step: 1
+    test_selector: tests/test_paths_roots.py::test_project_accessor_reads_tracked_ontheloop_root
+    red_green_expectation: red before (file absent), green after
+  - source: ontheloop/.gitignore
+    behavior: The folder's own ignore file ignores each clone's state, attributed by git check-ignore.
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_clone_file_lives_under_ontheloop_local
+    red_green_expectation: red before (no ontheloop/.gitignore), green after
+  - source: .gitignore
+    behavior: The root file no longer ignores the per-clone root itself.
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_clone_file_lives_under_ontheloop_local
+    red_green_expectation: red before (the root line is present), green after
+  - source: .pre-commit-config.yaml
+    behavior: The block-local-state hook's pattern equals the contract's local_root.
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_clone_file_lives_under_ontheloop_local
+    red_green_expectation: red before (no such hook), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: ontheloop/ files resolve to repository_only and the table stays complete.
+    verification_step: 4
+    command: bin/venv-python -m scripts.checks.contracts.release_table --path ontheloop/project.yaml
+    red_green_expectation: red before (unclassified), green after (repository_only)
+weakening_dispositions:
+  - candidate: "[test-removed] tests/test_paths_roots.py::test_real_tree_resolves_legacy_layout"
+    disposition: refactor
+    cite: tests/test_paths_roots.py::test_project_accessor_reads_tracked_ontheloop_root
+  - candidate: "[test-removed] tests/test_paths_roots.py::test_settings_marker_beats_legacy_marker"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/test_paths_roots.py::test_no_marker_fails_loudly"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/test_paths_roots.py::test_imports_nothing_first_party"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/checks/contracts/test_validate_project_configuration.py::test_clone_file_lives_under_ontheloop_local"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+constraints:
+  - Decisions 292 and 295 are cited, never edited; no gated file is in scope (DECISIONS.md, any CLAUDE.md, project-configuration.yaml files), so no wording run.
+  - ontheloop/ holds content only, never Python (Decision 292 cl.6, held by validate_first_party_packages).
+  - No rescue agents or workaround loops (Decision 55); nothing loosened to obtain green (Decision 235).
+context:
+  - 'Rehearsal on origin/main 1877ed87 (scratch worktree, evidence release-boundary/tracked-root/evidence/rehearsal-r1.diff in the shared store): with the marker created and the tier deleted, the full suite (-n 4) failed only the 4 nodes this plan rewrites plus sandbox-only Postgres and DuckLake reds that fail identically on main; validate --pre failed only those nodes and the classification gap. The prototype edits then passed those nodes, and find_candidates listed exactly the five candidates dispositioned here.'
+  - 'Trusted-code workflows: persona-verdict pins OTL_PROJECT_ROOT to its own main checkout (scripts/personas/run.py), which carries the marker from this merge on; no workflow resolves a head snapshot. A branch opened before this merge keeps its own resolver (with the tier) until it takes main.'
+  - 'Advisor (fresh Fable, facts-only brief; shared store release-boundary/tracked-root/advisor-brief/): marker file exactly project: {} with the version key landing with its reader; nested anchored ignore plus a tracked-path guard and the root line dropped; hard removal of the tier with a no-project regression test; derived project_file and folder roles instead of caller joins. Not taken here: declaring the folder as its own contract key (files is gated and Decision 295''s bound already places project_file in the tracked folder), the tool writing .local/.gitignore with * when it creates the folder (otl init and the renderer, NEW-23 on T4.24 c12), an out-of-tree wheel smoke test (rec-5593).'
+  - 'Role name instance_root follows Decision 292 cl.6 ("Instance root. The tracked ontheloop/ root"). Decided with notice.'
+  - 'Deferred with notice (scout r1 NOTEs on Decisions 224 and 243): this plan creates ontheloop/ but moves no setting and not north-star.yaml, so Decision 224 cl.7 ("settings move once T4.24 creates ontheloop/") and Decision 243 cl.1 ("until T4.24 creates the tracked ontheloop/ root") are realised by later criteria, T4.40 c30 and c33 (rec-5587, rec-5590) and T4.40 c25 (rec-5582). No DECISIONS.md edit here; context notes filed and read back 2026-12-02 on rec-5587 and rec-5582 carry the dated amendment_forms note into the build that realises each clause, and on rec-5581 the version key (rec-5579 itself re-titled and its acceptance re-pointed at step 1 nodes).'
+  - 'Waiting recs: rec-5585 and rec-5586 (Agents in GitHub) depend on this rec; the coordinator posts on #1963 when it merges (BUILD-PATH section 5).'
+  - 'Concurrent builds: rec-5274 merged (#2689, bf71c4d5) with only adjacent release-classification and project-configuration rows; rec-5868 (executor deletion) may also edit release-classification.yaml rows. Take main by update-branch and re-run step 4 if it lands first.'
+  - 'Graduated shards project-configuration-ambient-trigger and project-configuration-secret-never-tracked name other nodes of tests/checks/contracts/test_validate_project_configuration.py; both are kept unchanged.'
+  - 'Breadth: breadth_waived (selection_budget --paths over the 10 scope paths on 1877ed87: n_selected 285 of 1471, predicted CI test half 269.9-1031.0 s against a 1031 s allowance; .pre-commit-config.yaml escalates pre-commit to --all-files). The rehearsal --pre ran in 300 s locally (non-test 138 s). Declared, not split: one revertible outcome.'
+  - 'Same-file plans (plan_obligations): PLAN-structural-assumptions-split (rec-5274, building now) and PLAN-after-merge-due-days scope release-classification.yaml; PLAN-bootstrap-ci-gated-apply and PLAN-telemetry-content-edit-hook scope .gitignore; PLAN-personal-detail-commit-guards scopes .pre-commit-config.yaml; three plans scope the roadmap. Whichever builds second takes main by update-branch. The roadmap row is NEAR_CAP by class; the c22 flip edits one flow-style line in place (net 0 lines).'
+  - 'Decision-scout: r1 FLAGS_FOUND (224 NOTE and 243 NOTE, deferred with notice above). CITE dec:295, dec:292, dec:235. Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.3 3/5.'
+  - 'red_overlap 2026-12-02 on 1877ed87: clear (no reds). Plan owner for amendments: the Decision Growth planning thread "Plan the tracked ontheloop/ root".'
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:5a87b38ad78ad9a84884b1e5d7c905d2660bc34e20aadb39d6e6932c9c0c043a
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Create ontheloop/project.yaml and ontheloop/.gitignore; edit .gitignore and .pre-commit-config.yaml per their rows.
+  - Edit scripts/paths/roots.py and scripts/paths/__init__.py; update tests/test_paths_roots.py and test_clone_file_lives_under_ontheloop_local.
+  - Add the release-classification row and amendment_log row; flip T4.40 c22 to met.
+  - Execute the Verification Plan; loop until pass (Decision 55).
+  - 'Report: what was implemented, verification results'
+rollback: Revert the squash commit; the resolver's legacy tier returns with the root ignore line, and no data or deployed artifact changes.
