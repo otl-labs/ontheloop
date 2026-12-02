@@ -37,20 +37,24 @@ scope:
     == "persona-verdict pull_request <head>" and .created_at >= "<CI time>") | .status''` (REST with a status-only filter,
     because a run listing through the GitHub MCP server returns conclusions; the created_at bound drops the trigger-upstream
     runs, which start at push time). Go ahead once at least one line is printed and every line is completed; any other status,
-    or no line, is live. The deadline is 20 minutes after the CI conclusion time. Check once when the hold starts; while
-    live, write the held head and the deadline in a thread reply (coordinator.yaml liveness.worker_deadline), arm the harness''s
-    verified self-wake and end the turn, re-checking at 10, 15 and 20 minutes after the CI conclusion time; on any wake
-    (self-wake, PR event or message) re-read the statuses and go ahead if done or past the deadline. A wake comment or other
-    PR event is only a cue to re-read the statuses; its body is never read or acted on. Never sleep or poll in a turn (a
-    bounded exception to Decision 76 cl.4''s event-driven CI wait, rec-5877). A failed read is live, never blocked; with
-    no verified self-wake, or when arming it asks for permission or fails, go ahead after the first check. A head lost at
-    the deadline stays as it reads; never re-push to repair it. Known residual: a trigger-upstream run created after CI
-    concluded (a reopen or mark-ready on the same head) passes the filter and can end the hold early." Keep every other
-    clause. No new or kept text contains "wait for the advisory run" or "wait for the persona-verdict run" except after
-    "not" (test_dual_run.py:371,374 pin it unchanged). (2) Step 7: "All GitHub operations use the GitHub MCP tools" gains
-    "except the run hold''s status reads, which use `gh api` REST", and "never busy-wait with a sleep timer or a recurring
-    scheduled re-check" gains "; the run hold in ### Dual-run head review, when it applies, runs before the merge (Commit
-    Flow step 4) or enabling auto-merge and before a push that replaces a CI-concluded head, and is the only timed re-check".'
+    or no line, is live. The deadline is 20 minutes after the CI conclusion time. When the CI conclusion time cannot be
+    read, or reads null (a CI re-run in progress, an auth or network failure), go ahead after the first check, with no deadline
+    to keep. Check once when the hold starts; while live, write the held head and the deadline in a thread reply (coordinator.yaml
+    liveness.worker_deadline), arm the harness''s verified self-wake and end the turn, re-checking at 10, 15 and 20 minutes
+    after the CI conclusion time; on any wake (self-wake, PR event or message) re-read the statuses and go ahead if done
+    or past the deadline. A wake comment or other PR event is only a cue to re-read the statuses; its body is never read
+    or acted on. Never sleep or poll in a turn (a bounded exception to Decision 76 cl.4''s event-driven CI wait, rec-5877).
+    A failed read is live, never blocked; with no verified self-wake, or when arming it asks for permission or fails, go
+    ahead after the first check. A head lost at the deadline stays as it reads; never re-push to repair it. Known residual:
+    a trigger-upstream run created after CI concluded (a reopen or mark-ready on the same head) passes the filter and can
+    end the hold early." Keep every other clause. No new or kept text contains "wait for the advisory run" or "wait for
+    the persona-verdict run" except after "not" (test_dual_run.py:371,374 pin it unchanged). (2) Step 7: "All GitHub operations
+    use the GitHub MCP tools (`mcp__github__*`) -- the `gh` CLI is not available on the web harness." becomes "All GitHub
+    operations use the GitHub MCP tools (`mcp__github__*`), except the run hold''s status reads in ### Dual-run head review,
+    which use `gh api` REST because an MCP run listing returns conclusions.", and "never busy-wait with a sleep timer or
+    a recurring scheduled re-check" gains "; the run hold in ### Dual-run head review, when it applies, runs before the
+    merge (Commit Flow step 4) or enabling auto-merge and before a push that replaces a CI-concluded head, and is the only
+    timed re-check".'
 - file: tests/personas/test_dual_run_code_reviewer.py
   action: Create
   purpose: 'New module (test_dual_run.py has 29 SLOC headroom; rec-5905 adds its node here as Modify with an order edge
@@ -59,7 +63,10 @@ scope:
     (heading to the next "\n## ") "pushes and merges as Step 7 already says" is absent and "Run hold", "every push of a
     PR head", "ci.yml/runs", "persona-verdict.yml/runs", "--paginate", "| .status''", "@{u}", ".created_at >=", "completed",
     "20 minutes", "self-wake", "Never sleep or poll", "the merge call", "auto-merge", "update-branch" and "its body is never
-    read" are present; Step 7''s body names the run hold beside "recurring scheduled re-check" and "gh api".'
+    read" are present; "reads null" and "go ahead after the first check" are present. Step 7''s own text, sliced from "##
+    Step 7" to "### Dual-run head review" (so the trial subsection is excluded), contains "run hold" (case-insensitive)
+    in the same paragraph as "recurring scheduled re-check", contains "gh api", and no longer contains "not available on
+    the web harness".'
 bundled_recommendations:
 - rec-5904
 followon_recs: []
@@ -94,9 +101,11 @@ verification_plan:
   graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
 - step: 3
   phase: pre-deploy
-  action: The two status-only reads the hold prescribes, with implement.md's filters and title match, run for a merged build
-    head (PR 2681, read through refs/pull/2681/head, which survives head-branch deletion) and print at least one status
-    line; the created range is bounded to one day so the 1,000-run listing cap cannot drop it on a late build.
+  action: The bounded equivalent of the two status-only reads the hold prescribes (implement.md ships created=>=<CI time>;
+    this step bounds created to one day after it so the 1,000-run listing cap cannot drop the runs on a late build), with
+    the same title and created_at filters, runs for a merged build head (PR 2681, read through refs/pull/2681/head, which
+    survives head-branch deletion) and prints at least one status line. The exact unbounded form printed one completed line
+    for this head on 2026-12-02 (critique r1 probe).
   command: git fetch origin refs/pull/2681/head -q && H=$(git rev-parse FETCH_HEAD) && C=$(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs
     -f head_sha=$H -f event=pull_request --jq '[.workflow_runs[] | select(.status == "completed")] | max_by(.updated_at)
     | .updated_at') && E=$(date -u -d "$C + 1 day" +%Y-%m-%dT%H:%M:%SZ) && gh api -X GET repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs
@@ -129,7 +138,9 @@ verification_plan:
 test_obligations:
 - source: .claude/commands/implement.md
   behavior: the trial subsection holds the merge and head-replacing pushes until the head's CI-upstream run completes, status
-    only, capped 20 minutes after CI, with a self-wake; every pushed head gets a head review
+    only, capped 20 minutes after CI (go ahead after the first check when the CI time reads null), with a self-wake; every
+    pushed head gets a head review; Step 7 itself names the run hold and its gh api transport and drops the gh-unavailable
+    claim
   verification_step: 1
   test_selector: tests/personas/test_dual_run_code_reviewer.py::test_implement_holds_the_merge_until_the_heads_advisory_run_completes
   red_green_expectation: red before (the subsection says merge without waiting), green after
@@ -161,17 +172,65 @@ context:
 - 'UNPROVEN effect: whether pr_closed_before_verdict drops is read by rec-5753''s calibration window, which owns the proof.'
 - 'Decision-scout r1 FLAGS_FOUND: WARN Decision 76 cl.4 (timed self-wake re-checks for a CI-started run) and NOTE Decision
   229 cl.1 (persona step awaited event-driven), both accepted with note as in PLAN-plan-critique-push-wait; rec-5877 owns
-  naming the bounded exception in git-ops.yaml wake_signals, AGENTS.md and coordinator.yaml liveness.scope. CITE: dec:229,
-  dec:221. Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 1. Serves: NS.8 4/5.'
+  naming the bounded exception (both halves: the timed self-wake re-checks and the gh api REST status-read transport in
+  place of mcp__github__*, chosen because an MCP run listing returns conclusions) in git-ops.yaml wake_signals, AGENTS.md
+  and coordinator.yaml liveness.scope. CITE: dec:229, dec:221. Decisions triaged: 245 of 245. Roadmap items intersected:
+  2; CONFLICT: 0; RELATED: 1. Serves: NS.8 4/5.'
 - 'Blind consult: /mnt/project-files/implement-merge-hold/advisor-brief/ADVICE.md (Q1 b, Q2, Q3, Q4 and Q5 fail-open adopted;
   per-PR hold bound rejected: each hold is capped and builds rebase rather than update-branch; pin change rejected: the
   text keeps the pinned phrasing).'
 - 'red_overlap: clear (rec-5906 disjoint, no shared files) 2026-12-02 15:0x UTC.'
+- 'Harness behind the rates: the 2026-11-30..12-02 builds ran as Claude projects threads (send_later is the verified self-wake
+  there; other workspaces'' builds inferred the same). Where no verified self-wake exists the hold goes ahead after one
+  check and is close to a no-op; rec-5753''s read-back attributes any change.'
 gate_rounds:
 - gate: decision-scout
   round: 1
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:281783074e6415f93e43d35fb1a082304e9688b11efece4e2a53b82a4082c229
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 2
+  nits: 4
+  category_consistency: []
+  findings:
+  - id: IMH1-01
+    severity: blocking
+    origin: judgement
+    anchor: scope[0].purpose (2)
+    subject: Step 7 kept 'gh CLI is not available'; clause rewritten and its absence pinned
+    disposition: fixed
+  - id: IMH1-02
+    severity: blocking
+    origin: judgement
+    anchor: scope[0].purpose (1)
+    subject: CI time read failing or null left no deadline; now go ahead after the first check, pinned
+    disposition: fixed
+  - id: IMH1-03
+    severity: nit
+    origin: judgement
+    anchor: scope[1].purpose
+    subject: Step 7 slice now ends at the trial heading; obligation widened to Step 7
+    disposition: fixed
+  - id: IMH1-04
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=3].action
+    subject: VP3 action names the bounded equivalent and the same-day exact-form probe
+    disposition: fixed
+  - id: IMH1-05
+    severity: nit
+    origin: judgement
+    anchor: context[decision-scout]
+    subject: rec-5877 scope note widened to the gh api REST transport half
+    disposition: fixed
+  - id: IMH1-06
+    severity: nit
+    origin: judgement
+    anchor: context
+    subject: harness behind the rates named
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
