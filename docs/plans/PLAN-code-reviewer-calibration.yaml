@@ -52,7 +52,7 @@ scope:
     purpose: >-
       Created by the rec-5904 and rec-5905 builds (their acceptance nodes live here, because test_dual_run.py is at 471 of
       500 SLOC); step 2 confirms it exists. New node test_code_reviewer_row_is_counting_with_n_at_least_20: the committed
-      row parses with status counting, an integer n, seed_requirement equal to {"waiver": <the constraints[Seed waiver]
+      row parses with status counting or closed (so the flip's status change needs no new reversal), an integer n, seed_requirement equal to {"waiver": <the constraints[Seed waiver]
       text>} naming rec-5751, seed_key_sha256 None and validity_min_in_session_revise 10; n_rule names the rule and
       carries exactly one "r = <a>/<b>" the node parses by regex, asserting b >= 20, 0 <= a <= b, and n == 40 when
       a == 0, else n == min(40, 5 * ceil(max(20, ceil(20 * b / a)) / 5)) in integer arithmetic (so 20 <= n <= 40 and
@@ -82,9 +82,9 @@ scope:
       No other item changes. The bracket is appended inside c5's existing text line, so the file grows by zero lines
       (the roadmap is at 9,254 of its 10,000-line ceiling, Decisions 114/147).
   - file: audits/dual-run/code_reviewer/
-    action: Create
+    action: Modify
     purpose: >-
-      One disposition record per item in the final window read-back's undisposed list, plus PR 2610 head befa777a (kind
+      The directory exists (tracked .gitkeep); new files inside it: one disposition record per item in the final window read-back's undisposed list, plus PR 2610 head befa777a (kind
       break, outside the window, on the pre-v5 image) and PR 2639 head 21d13c37 (kind actions_only_high, erring_lane
       in_session_miss, the v_evidence High rec-5753's context asks to record), each at the path, with the fields and
       vocabularies, the row's disposition block names; registration_sha256 is origin/main's persona-dual-run.yaml sha256
@@ -109,8 +109,9 @@ verification_plan:
     expected_literals: ['8 passed']
     graduation: waive
     graduation_waiver_reason: >-
-      the counting node reads a live row status the flip plan later moves to closed; the existing code_reviewer dual-run
-      nodes already guard the n floor and the calibrating behaviour
+      the step is a one-time lock proof on a row that exists only after this build merges; the counting node accepts
+      counting or closed, so it stays green through the flip, and the existing code_reviewer dual-run nodes already guard
+      the n floor and the calibrating behaviour
   - step: 2
     phase: pre-deploy
     action: >-
@@ -121,7 +122,8 @@ verification_plan:
       git fetch origin main --quiet && git merge-base --is-ancestor origin/main HEAD && bin/venv-python -m pytest tests/personas/test_dual_run_code_reviewer.py::test_implement_holds_the_merge_until_the_heads_advisory_run_completes tests/personas/test_dual_run_code_reviewer.py::test_a_persona_image_pin_pr_reads_no_in_session_lane tests/personas/test_dual_run_plan_critic.py::test_the_read_back_prints_the_n_rule_inputs -q && S="$(sed -n 's/^source_commit: "\([0-9a-f]*\)".*/\1/p' config/persona_image.yaml)" && git merge-base --is-ancestor bb294000 "$S" && [ "$(git show <M>:config/persona_image.yaml | grep '^digest:')" = "$(grep '^digest:' config/persona_image.yaml)" ] && echo prerequisites-ok
     expected: >-
       prerequisites-ok (node names as the rec-5904 and rec-5905 builds landed them, read from those recs' acceptance
-      fields after their builds merge; <M> is the window-start main commit, constraints[Window]). At the build's start,
+      fields after their builds merge; rec-5901's merged node must include a code_pr case for the code_reviewer row, read
+      in its test source, else stop and route to this planner, since n_rule_inputs is the only source of a and b; <M> is the window-start main commit, constraints[Window]). At the build's start,
       before M is known, the same command runs with <M> = origin/main and also requires that the pin was made after the
       last persona-image input change (git diff --quiet "$S" origin/main -- <config/persona_image.yaml build.copy and build.files paths>);
       at handoff only the digest comparison against M applies, since an input changed on main without a re-pin does not
@@ -153,14 +155,15 @@ verification_plan:
       of the first 10 merged code PRs of the window by merge time that came from an /implement build (an
       agent_branch_prefixes branch, not a persona-image pin PR), one fresh-context repeat code review of the PR's last
       head carrying a clean original in-session review, in a clean detached worktree. $SCRATCH is the build session's scratchpad directory, <n> the PR number,
-      <head> the head sha. The build session dispatches each repeat as the interim coordinator (Decision 229 cl.1) with
+      <head> the full 40-hex head sha (merged PR branches are deleted on merge, so the head is fetched from
+      refs/pull/<n>/head first). The build session dispatches each repeat as the interim coordinator (Decision 229 cl.1) with
       implement.md Step 5's code-review dispatch, with exactly two substitutions: the worktree is the repository root,
       where every command the reviewer runs runs, and the diff under review is <head> against its merge base with the PR's
       base.sha (gh REST pulls/<n> .base.sha), never against current main. The worktree's .venv is a symlink to the main
       checkout's; .gitignore's .venv/ is directory-only and does not match a symlink, so an unslashed .venv line goes in
       the shared info/exclude first (untracked, applies to every worktree), keeping the worktree clean.
     command: |-
-      E="$(git rev-parse --git-common-dir)/info/exclude"; { grep -qxF .venv "$E" || echo .venv >> "$E"; } && git worktree add --detach "$SCRATCH/repeat-<n>" <head> && ln -s "$PWD/.venv" "$SCRATCH/repeat-<n>/.venv" && git -C "$SCRATCH/repeat-<n>" status --porcelain | wc -l
+      E="$(git rev-parse --git-common-dir)/info/exclude"; { grep -qxF .venv "$E" || echo .venv >> "$E"; } && git fetch origin "refs/pull/<n>/head" main --quiet && git cat-file -e "<head>^{commit}" && git worktree add --detach "$SCRATCH/repeat-<n>" <head> && ln -s "$PWD/.venv" "$SCRATCH/repeat-<n>/.venv" && git -C "$SCRATCH/repeat-<n>" status --porcelain | wc -l
     expected: >-
       0 (a clean worktree) for each of the 10 heads; each repeat's PERSONA_RESULT has subject_sha equal to <head> and
       subject_dirty false; the repeat's own PERSONA_RESULT, kept in the build session's notes, is the per-head count (the
@@ -171,7 +174,8 @@ verification_plan:
       only on a match; an unstable head's report names input drift (main moved since the review) as a possible cause.
     fix_if: >-
       The first repeat's PERSONA_RESULT lacks subject_sha equal to <head> with subject_dirty false (read from the repeat's
-      own output, not a window read-back); stop and route the defect to this planner before more.
+      own output, not a window read-back), or <head> cannot be fetched (git cat-file fails after the fetch); stop and
+      route the defect to this planner before more.
     hermetic: false
     graduation: not-applicable
   - step: 5
@@ -203,7 +207,8 @@ verification_plan:
     phase: pre-deploy
     action: >-
       The window read-back from the branch, after step 5's last re-run concludes. <D0> and <D1> are the window days
-      (constraints). The read takes about 30 minutes for three days, so it runs as a Bash background task.
+      (constraints). The read takes about 30 minutes for three days, so it runs as a Bash background task (run_in_background,
+      timeout 7200000); a timeout is a typed error under fix_if, routed to this planner, never a partial read.
     command: |-
       bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from <D0> --day-to <D1> --profile agent_platform
     expected: >-
@@ -214,7 +219,7 @@ verification_plan:
       per head): for each step-5 head, gh api "repos/otl-labs/ontheloop/commits/<sha>/check-runs?filter=all&per_page=100"
       --jq '[.check_runs[] | select(.name == "persona-verdict/code_reviewer" and .app.id == <verdict app id>)] | length'
       prints at least 3; for each step-4 head, the repeat's own PERSONA_RESULT (step 4).
-    fix_if: A typed error, heads_with_repeats below 30, or a step-5 head with fewer than three verdict-app checks; route to this planner.
+    fix_if: A typed error, heads_with_repeats below 30, n_rule_inputs absent from the code_reviewer read-back, or a step-5 head with fewer than three verdict-app checks; route to this planner.
     hermetic: false
     graduation: not-applicable
   - step: 7
@@ -296,9 +301,9 @@ verification_plan:
     phase: pre-deploy
     action: The build PR body carries the calibration read-back (AC2); <n> is the build PR number.
     command: |-
-      B="$(gh api repos/otl-labs/ontheloop/pulls/<n> --jq .body)"; for v in "r = <a>/<b>" "<N>" "<tool tree hash>" "<pin source_commit>" "<D0>" "<D1>" "<Actions heads changed>" "<in-session heads changed>" "<step-3 head sha>" "<p95 turns>" "<p95 wall-clock>" registration_sha256 unreviewed_head budget_exhausted; do printf '%s %s\n' "$(grep -cF -- "$v" <<<"$B")" "$v"; done
+      B="$(gh api repos/otl-labs/ontheloop/pulls/<n> --jq .body)"; for v in "r = <a>/<b>" "N = <N>" "<tool tree hash>" "<pin source_commit>" "<D0>" "<D1>" "<Actions heads changed>" "<in-session heads changed>" "<step-3 head sha>" "<p95 turns>" "<p95 wall-clock>" registration_sha256 unreviewed_head budget_exhausted; do printf '%s %s\n' "$(grep -cF -- "$v" <<<"$B")" "$v"; done
     expected: >-
-      Every printed count is at least 1; the angle-bracket values are the literal figures written in the row's n_rule and
+      Every printed count is at least 1 (the body writes N as "N = <N>"); the angle-bracket values are the literal figures written in the row's n_rule and
       variance_note, so each number in the row's text fields is found in the body.
     fix_if: A figure is missing; add the read-back to the PR body.
     hermetic: false
@@ -418,6 +423,12 @@ constraints:
     The build session dispatches step 4's repeat reviews as the interim coordinator with no Actions result in the
     prompt, and runs them before its first read-back of the window; step 3 reads one check's title on one merged head
     only after that head's in-session review returned.
+  - >-
+    Pin churn (CRC5-04): every re-pin or lane-definition edit moves D0, and seven re-pins landed 2026-11-25..12-02. At
+    window start the build session asks the coordinator to hold non-urgent persona-image re-pins and code_reviewer
+    definition edits until the lock PR merges or a trip fires, and to land the v6 re-pin at a point that suits rec-5805's
+    plan_critic window too (the digest is a reset source there). The start-only check stays strict (all build.copy and
+    build.files inputs): a pin that lags an input is a stale image, so the cost is a re-pin, which the operator merges.
   - >-
     Scope limits: gates.code_reviewer.verdict_source stays in_session; no workflow, job, permission, secret, IAM, image,
     model or spend change; no dual_run tool code edit (rec-5905 owns its fix). The other rows of persona-dual-run.yaml
@@ -545,6 +556,20 @@ gate_rounds:
       - {id: CRC4-04, severity: nit, origin: judgement, anchor: "constraints[Seed waiver]", subject: "n_rule text at a = 0 and the lock still proceeds", disposition: fixed}
       - {id: CRC4-05, severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_dual_run.py].purpose", subject: "measured SLOC headroom stated", disposition: fixed}
       - {id: CRC4-06, severity: nit, origin: judgement, anchor: "constraints[Decision 235]", subject: "records_epoch == 0 kept as its own assertion", disposition: fixed}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: CRC5-01, severity: blocking, origin: mechanical, anchor: "verification_plan[4].command", subject: "merged heads are fetched from refs/pull/<n>/head before the worktree add; unfetchable head stops", disposition: fixed}
+      - {id: CRC5-02, severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "step 2 checks rec-5901's code_pr case; step 6 stops on absent n_rule_inputs", disposition: fixed}
+      - {id: CRC5-03, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_dual_run_code_reviewer.py].purpose", subject: "counting node accepts counting or closed", disposition: fixed}
+      - {id: CRC5-04, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "pin churn: coordinator asked to hold non-urgent re-pins; v6 re-pin timed with rec-5805", disposition: fixed}
+      - {id: CRC5-05, severity: nit, origin: judgement, anchor: "verification_plan[6].action", subject: "step 6 background timeout stated", disposition: fixed}
+      - {id: CRC5-06, severity: nit, origin: mechanical, anchor: "scope[audits/dual-run/code_reviewer/].action", subject: "directory exists: Modify, records created inside", disposition: fixed}
+      - {id: CRC5-07, severity: nit, origin: judgement, anchor: "verification_plan[11].command", subject: "N probed as 'N = <N>'", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
