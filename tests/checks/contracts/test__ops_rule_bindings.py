@@ -17,7 +17,7 @@ _REPO = Path(__file__).resolve().parents[3]
 _OPS = "config/agent/data_quality/ops.yaml"
 _EARLIER_NN = "exclude_before is earlier than the contract's not_null date"
 _EARLIER_AV = "exclude_before is earlier than the contract's accepted_values"
-_SOURCES = (_OPS, "src/common/ducklake_scd2_schema.py", "scripts/executor/jsonl_store.py")
+_SOURCES = (_OPS, "src/common/ducklake_scd2_schema.py", "scripts/executor/jsonl_store.py", "src/schemas/rec.py")
 
 
 @pytest.fixture
@@ -97,9 +97,10 @@ def test_status_sources_fail_closed(tmp_path: Path, recs) -> None:
     root = _root(tmp_path)
     assert bindings._status_errors(root, intents) == []
     (root / "scripts/executor/jsonl_store.py").write_text("OTHER = 1\n", encoding="utf-8")
+    (root / "src/schemas/rec.py").write_text("OTHER = 1\n", encoding="utf-8")
     errors = bindings._status_errors(root, intents)
     assert any("could not read the jsonl_store._VALID_STATUSES" in e for e in errors)
-    assert any("could not read the Recommendation status Literal" in e for e in errors)
+    assert any("could not read the RecRecord status Literal" in e for e in errors)
     (root / "scripts/executor/jsonl_store.py").write_text("_VALID_STATUSES = frozenset(compute())\n", encoding="utf-8")
     assert any("could not read the jsonl_store._VALID_STATUSES" in e for e in bindings._status_errors(root, intents))
     (root / "src/common/ducklake_scd2_schema.py").write_text("STATUS_TRANSITIONS = {}\n", encoding="utf-8")

@@ -109,7 +109,7 @@ def test_rec_text_carries_counts_classes_and_scope_only() -> None:
 
 
 def test_telemetry_verify_source_is_registered_and_projected() -> None:
-    from scripts.executor.rec_write_guidance import validate_source  # noqa: PLC0415
+    from scripts.ops_portal.rec_write_guidance import validate_source  # noqa: PLC0415
 
     validate_source(ALARM_SOURCE)
     with pytest.raises(Exception):  # noqa: B017, PT011 -- any refusal of an unregistered neighbour
@@ -138,9 +138,9 @@ def _callers() -> list[tuple[str, Any, int | None]]:
 )
 def test_every_alarm_record_passes_the_portal_row_gate(caller: int, cls: str, scope: str) -> None:
     """build_fields' record clears file_rec's client-side gates (rec-4515: an under-80-character context was refused)."""
-    from scripts.executor.jsonl_store import Recommendation  # noqa: PLC0415
-    from scripts.executor.rec_write_guidance import validate_source  # noqa: PLC0415
+    from scripts.ops_portal.rec_write_guidance import validate_source  # noqa: PLC0415
     from scripts.ops_portal.risk_scoring import _derive_computed_fields  # noqa: PLC0415
+    from src.schemas.rec import RecRecord  # noqa: PLC0415
     from tests.fixtures.portal_gate import assert_portal_gate_clean  # noqa: PLC0415
 
     file, acceptance_for, parser_version = _callers()[caller]
@@ -150,7 +150,7 @@ def test_every_alarm_record_passes_the_portal_row_gate(caller: int, cls: str, sc
     _derive_computed_fields(fields)
     validate_source(fields["source"])
     assert_portal_gate_clean("ops_recommendations", fields, insert=True)
-    Recommendation.model_validate({**fields, "id": "rec-0", "date": "2026-10-26"})
+    RecRecord.model_validate({**fields, "id": "rec-0", "date": "2026-10-26"})
 
 
 def test_an_old_format_rec_is_still_found_and_rewritten_once() -> None:

@@ -440,7 +440,7 @@ class TestAmendsStaysIndexOnly:
 
 
 class TestDualModelFieldSync:
-    """DecisionPayload (write-side) and jsonl_store.Decision (read-side) must both carry
+    """DecisionPayload (write-side) and DecisionRecord (read-side) must both carry
     the four DAF-01 fields plus intent (Decision 151 / PLAN-dcg-intent-capture), as plain
     (non-Dq-Annotated) optional strings, with the dual-write invariant preserved.
     """
@@ -448,12 +448,11 @@ class TestDualModelFieldSync:
     _NEW_FIELDS = ("raw_block", "reversal_conditions", "superseded_by", "content_hash")
 
     def test_dual_model_both_declare_the_four_fields(self) -> None:
-        from scripts.executor.jsonl_store import Decision
-        from src.schemas.decision import DecisionPayload
+        from src.schemas.decision import DecisionPayload, DecisionRecord
 
         for field in self._NEW_FIELDS:
             assert field in DecisionPayload.model_fields, f"DecisionPayload missing {field}"
-            assert field in Decision.model_fields, f"jsonl_store.Decision missing {field}"
+            assert field in DecisionRecord.model_fields, f"DecisionRecord missing {field}"
 
     def test_dual_model_fields_are_plain_not_annotated(self) -> None:
         """Never Annotated[...]/DqNotNull -- would redden validate_pydantic_yaml_drift."""
@@ -466,8 +465,7 @@ class TestDualModelFieldSync:
             )
 
     def test_dual_model_record_validates_on_both_and_dual_write_invariant_holds(self) -> None:
-        from scripts.executor.jsonl_store import Decision
-        from src.schemas.decision import DecisionPayload
+        from src.schemas.decision import DecisionPayload, DecisionRecord
 
         record = {
             "id": "dec-999",
@@ -482,7 +480,7 @@ class TestDualModelFieldSync:
             "content_hash": "a" * 64,
         }
         payload = DecisionPayload.model_validate(record)
-        read_side = Decision.model_validate(record)
+        read_side = DecisionRecord.model_validate(record)
         assert payload.raw_block == read_side.raw_block == record["raw_block"]
         assert payload.reversal_conditions == read_side.reversal_conditions == record["reversal_conditions"]
         assert payload.superseded_by == read_side.superseded_by == record["superseded_by"]
@@ -492,17 +490,16 @@ class TestDualModelFieldSync:
         with pytest.raises(Exception, match="Dual-write invariant"):
             DecisionPayload.model_validate(mismatched)
         with pytest.raises(Exception, match="Dual-write invariant"):
-            Decision.model_validate(mismatched)
+            DecisionRecord.model_validate(mismatched)
 
     def test_intent_field_synced_plain_on_both_models(self) -> None:
         """Decision 151 / PLAN-dcg-intent-capture: intent is declared plain (non-Annotated) on
         both models, mirroring the four DAF-01 fields above, and a record carrying it
         validates on both."""
-        from scripts.executor.jsonl_store import Decision
-        from src.schemas.decision import DecisionPayload
+        from src.schemas.decision import DecisionPayload, DecisionRecord
 
         assert "intent" in DecisionPayload.model_fields, "DecisionPayload missing intent"
-        assert "intent" in Decision.model_fields, "jsonl_store.Decision missing intent"
+        assert "intent" in DecisionRecord.model_fields, "DecisionRecord missing intent"
 
         hints = typing.get_type_hints(DecisionPayload, include_extras=True)
         assert typing.get_origin(hints["intent"]) is not typing.Annotated, (
@@ -519,7 +516,7 @@ class TestDualModelFieldSync:
             "intent": "Make the durable why quotable.",
         }
         payload = DecisionPayload.model_validate(record)
-        read_side = Decision.model_validate(record)
+        read_side = DecisionRecord.model_validate(record)
         assert payload.intent == read_side.intent == record["intent"]
 
 

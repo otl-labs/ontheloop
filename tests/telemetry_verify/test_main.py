@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.telemetry_capture import read_route
 from scripts.telemetry_verify import __main__ as cli
 from scripts.telemetry_verify import monitor

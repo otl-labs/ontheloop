@@ -129,8 +129,8 @@ def _dispatch(args: argparse.Namespace) -> PhaseOutcome:
             profile_s3_client=_s3_client(args.profile),
         )
 
-    from scripts.executor.rec_write_guidance import get_rec_write_guidance  # noqa: PLC0415
     from scripts.ops_data_portal import file_rec  # noqa: PLC0415
+    from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance  # noqa: PLC0415
 
     return phase_close(
         profile_s3_client=_s3_client(args.profile),

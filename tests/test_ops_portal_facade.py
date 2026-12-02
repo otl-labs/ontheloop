@@ -167,8 +167,8 @@ class TestImportedNameTrapTypes:
 
         assert _facade.ET is ET
 
-    def test_trap_recommendation_is_the_jsonl_store_class(self) -> None:
-        from scripts.executor.jsonl_store import Recommendation as _rec_cls
+    def test_trap_recommendation_is_the_rec_record_class(self) -> None:
+        from src.schemas.rec import RecRecord as _rec_cls
 
         assert _facade.Recommendation is _rec_cls
 

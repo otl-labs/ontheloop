@@ -11,8 +11,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.executor.rec_write_guidance import validate_source
 from scripts.ops_data_portal import _print_ci_rca_back_validation_report, back_validate_ci_rca, main
+from scripts.ops_portal.rec_write_guidance import validate_source
 
 _VALID_CONTEXT_V2 = {
     "schema_version": 1,
@@ -261,7 +261,7 @@ class TestRefileAudit:
         # The composed acceptance string must itself pass the file_rec write-boundary lint
         # (require_discrimination=True) -- code-review finding: this call site's acceptance
         # was widened to a chained assertion specifically to keep clearing that boundary.
-        from scripts.executor.acceptance_lint import lint_acceptance_command
+        from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
         lint_ok, lint_msg = lint_acceptance_command(fields["acceptance"], require_discrimination=True)
         assert lint_ok, lint_msg

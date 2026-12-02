@@ -35,6 +35,14 @@ SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 MAX_REFERENCED = 200
 NO_CANDIDATES = "no weakening candidates"
 BODY_WITHHELD = "description withheld: over the size cap"
+MERGE_APPLIED = {
+    "roots": ["terraform/personal/"],
+    "trusted_plan_comment": {
+        "author_login": "github-actions[bot]",
+        "first_line": "### terraform/personal speculative plan (trusted, Decision 238)",
+        "artifact_states": ["State: CHANGES", "State: NO_CHANGES", "State: OVERLAY_REFUSED", "State: SCREEN_REFUSED"],
+    },
+}
 STATUS_MAP = {"added": "A", "modified": "M", "changed": "M", "removed": "D"}
 
 
@@ -55,6 +63,7 @@ def _load_context() -> dict[str, Any]:
         "merge_base_texts": dict,
         "check_runs": list,
         "body_author_association": str,
+        "body_author_login": str,
         "comments": list,
         "head_ref": str,
     }
@@ -282,9 +291,17 @@ def _evidence(resolution: dict[str, Any], ctx: dict[str, Any]) -> str:
     else:
         body = str(resolution.get("body") or "")
     doc = {
-        "description": {"author_association": ctx["body_author_association"], "text": body},
+        "description": {
+            "author_association": ctx["body_author_association"],
+            "author_login": ctx["body_author_login"],
+            "text": body,
+        },
         "comments": [
-            {"author_association": str(c.get("author_association") or ""), "text": str(c.get("body") or "")}
+            {
+                "author_association": str(c.get("author_association") or ""),
+                "author_login": str(c.get("author_login") or ""),
+                "text": str(c.get("body") or ""),
+            }
             for c in ctx["comments"]
             if isinstance(c, dict)
         ],
@@ -299,6 +316,7 @@ def _guidance(base: Path) -> str:
         raise Unusable("input_unusable", "deploy-paths.yaml has no admin_out_of_band at the base")
     guidance = _base_read(base, TESTS_GUIDANCE)
     parts = [yaml.safe_dump({"admin_out_of_band": block}, sort_keys=False)]
+    parts.append(yaml.safe_dump({"merge_applied": MERGE_APPLIED}, sort_keys=False))
     parts += [s for s in (_section(guidance, p) for p in GUIDANCE_SECTIONS) if s]
     return "\n".join(parts)
 
