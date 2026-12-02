@@ -118,7 +118,6 @@ Before code review (Step 5), produce a VP compliance table in the chat output fo
 - If ANY row is FAIL, do NOT proceed. An after_merge row reads "pending (after_merge)", never FAIL or BLOCKED.
 - If a VP step was skipped or is awaiting a human-gated action (e.g., terraform apply), mark it BLOCKED and wait.
 - Lack of AWS credentials is NOT automatically a block: verify the static-key chain per Preflight Constraints.
-- This table is the proof artifact: per the IMPLEMENTATION Commit Flow below, it is appended to the PR body verbatim (with its Attempts column and any NONDETERMINISTIC markers) so the executed evidence survives past the chat transcript.
 
 ### V3 Merge Gate
 If the Verification Plan contains V3 post-deploy steps, execute the full sequence (steps 2-4 cover only post-deploy steps not marked after_merge):
@@ -312,7 +311,7 @@ Wait for the PR-tier CI (fast `--pre` tier; Decision 73) via subscription, never
 
 **On wake**, always confirm check runs via `mcp__github__pull_request_read` (`get_status` / `get_check_runs`) BEFORE merging, then branch on status:
    - **All green** -> for an IMPLEMENTATION PR, Commit Flow step 4 (premerge, squash-merge, readback); otherwise `mcp__github__merge_pull_request(owner, repo, pullNumber, merge_method="squash")`. Then `mcp__github__unsubscribe_pr_activity(...)`. Report the merge with its sha. **Carve-out:** for a PR touching `terraform/personal/**`, do NOT unsubscribe here -- defer to the "Hold subscription through apply" section below (the real outcome is the post-merge apply, not the merge).
-   - **Any red** -> diagnose, fix, re-run the Commit Flow (re-triggers PR CI). Stay subscribed and end the turn. Per `docs/contracts/ci-rca-lifecycle.yaml` trigger_scope, this failure is uncovered by ci-rca by construction -- no rec is filed, nothing gates; the existing 3-fix-attempt STOP and VF-08 rules above govern the loop (Decision 55). Never weaken a check to obtain green -- `docs/contracts/implement-scope-boundary.yaml`'s CONTENT invariant is canonical; cited here, not restated. `executor-rca` is out of scope here -- Step 8's RCA-First Protocol is separate, session-end friction capture.
+   - **Any red** -> diagnose, fix, re-run the Commit Flow (re-triggers PR CI). Stay subscribed and end the turn. Per `ci-rca-lifecycle.yaml` trigger_scope no rec is filed; the existing 3-fix-attempt STOP and VF-08 rules above govern the loop (Decision 55). Never weaken a check to obtain green -- `docs/contracts/implement-scope-boundary.yaml`'s CONTENT invariant is canonical; cited here, not restated. `executor-rca` is out of scope here -- Step 8's RCA-First Protocol is separate, session-end friction capture.
    - **Still running** -> end the turn; a later event wakes you.
 
 ### Hold subscription through apply (terraform/personal PRs -- CD.35 / T2.20)
@@ -336,8 +335,7 @@ out-of-budget IAM still exit 2 and route here. The job declares `environment: tf
 until benjamin-blake approves in GitHub Actions** (Actions tab -> select the run -> Review pending deployments
 -> Approve). This is NOT a PR required status check -- the PR merges normally; the gated apply is a separate
 post-merge job. After approval, the gated-apply job applies the same saved plan.bin and writes the convergence
-record. The authoritative baseline is still the next planning session's convergence-record re-check (not the
-wake). The gated apply gates the JOB, never from a laptop.
+record. The gated apply gates the JOB, never from a laptop.
 
 ### Pre-Push Rebase
 See `docs/contracts/git-ops.yaml#rebase_phase_distinction.commit_flow_time`; once pushed, use
@@ -353,6 +351,7 @@ bin/venv-python -m scripts.validate
 bin/venv-python -m scripts.checks.validation_result --verify-head
 git push -u origin HEAD   # its own tool call
 ```
+After this push and after every later push to the PR (a fix, a bookkeeping commit or a merge of main), run implement.md's "### Dual-run head review (T4.28 c5 trial)" on that head before step 1 or anything else; when its PERSONA_RESULT line has no subject_sha, one that differs from the pushed head, or subject_dirty true, restore the clean pushed head and dispatch the review again once (a second miss is a rec).
 Then via GitHub MCP (owner/repo from `git remote get-url origin`):
 1. Build the PR body, repeating the commit's `Resolves:` trailer block (`docs/contracts/git-ops.yaml#resolves_trailer`; `ci.yml`'s trailer jobs close each named rec after merge). Under a clear heading (e.g. `## VP Compliance`), append the VP compliance table to the PR body -- the same bounded table produced by the VP Compliance Gate, including the Attempts column and any NONDETERMINISTIC markers -- so the executed proof lands in the PR/merge record instead of vanishing chat (Decision 115: this PR-body table is PR-scoped ephemeral evidence, not the durable record -- the durable record is the tier_item criterion closure in the roadmap, staged by the bookkeeping walk below).
 2. `mcp__github__create_pull_request(owner, repo, head=<this branch>, base="main", title="feat({slug}): {brief-description}", body=<body from step 1>)`
