@@ -52,9 +52,11 @@ scope:
   - file: .pre-commit-config.yaml
     action: Modify
     purpose: >-
-      Add one hook `block-local-state` (language fail, files '^ontheloop/\.local(/|$)', `types: []` and `types_or:
-      [file, symlink]` because pre-commit's default types [file] skips a symlink (measured in scratch: Skipped without,
-      Failed with), an entry message naming ontheloop/.gitignore, Decision 295 cl.2 and `git rm --cached`) in the local
+      Add one hook `block-local-state` (language fail, files '(?i)^ontheloop/\.local(/|$)', `types: []` and `types_or:
+      [file, symlink, directory]`: pre-commit's default types [file] skips a symlink, and identify tags a force-added
+      nested repository (gitlink, mode 160000) `directory` (each measured in scratch: Skipped without, Failed with); the
+      (?i) flag also rejects a case-variant spelling such as ontheloop/.LOCAL/x, which a case-insensitive clone
+      (core.ignorecase) ignores but `git add -f` can still stage (measured: Skipped without, Failed with), an entry message naming ontheloop/.gitignore, Decision 295 cl.2 and `git rm --cached`) in the local
       repo block immediately before the rendered-maps comment and hook, with a one-line comment; an ignore rule never
       stops `git add -f`, and scripts.validate runs every hook in both tiers. Reword the rendered-maps comment's last clause to say
       ontheloop/.gitignore ignores the per-clone root and .gitignore the shape. block-rendered-maps itself is unchanged.
@@ -93,7 +95,7 @@ scope:
     purpose: >-
       test_clone_file_lives_under_ontheloop_local (Decision 295's Coverage node for cl.2's ignore) replaces its root
       .gitignore line assertion with: the block-local-state hook's files equals "^" + re.escape(local_root without its
-      trailing slash) + "(/|$)" and its types_or holds symlink; the folder's own .gitignore (the parent of local_root)
+      trailing slash) + "(/|$)" prefixed "(?i)" and its types_or holds file, symlink and directory; the folder's own .gitignore (the parent of local_root)
       lists "/<leaf>" (no trailing slash); no non-comment root .gitignore line starts with local_root after a leading
       "/"; and `git check-ignore -v --no-index` run at the repository root on both `<local_root>probe` and the bare
       local_root without its slash exits 0 attributing each match to "<folder>/.gitignore:". The other assertions are
@@ -124,14 +126,14 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - On the build head this repository resolves its project root by ontheloop/project.yaml (source marker) from the root and from a subdirectory, and the resolver exposes project_file and instance_root (rec-5579's acceptance, tests/test_paths_roots.py::test_project_accessor_reads_tracked_ontheloop_root); before the change the node fails (no ontheloop/ and no such roles).
   - The legacy_layout tier is gone; a tree holding only this repository's own contract file is no project, and no LEGACY_LAYOUT_MARKER or legacy_layout name remains in scripts, src, tests, .claude or packages.
-  - Each clone's state is ignored by ontheloop/.gitignore alone (the root .gitignore line is removed), whether ontheloop/.local is a folder or a symlink, and a force-added ontheloop/.local symlink or file under it fails the block-local-state hook.
+  - Each clone's state is ignored by ontheloop/.gitignore alone (the root .gitignore line is removed), whether ontheloop/.local is a folder or a symlink, and a force-added ontheloop/.local symlink, nested repository or file under it, in any letter case, fails the block-local-state hook.
   - No other check, test or graduated record is loosened (Decision 235); the five weakening candidates carry the dispositions below.
 verification_plan:
   - step: 1
     phase: pre-deploy
     action: The resolver and ignore nodes pass.
     command: bin/venv-python -m pytest tests/test_paths_roots.py::test_project_accessor_reads_tracked_ontheloop_root tests/test_paths_roots.py::test_source_contract_alone_is_not_a_project tests/test_paths_roots.py::test_nearest_settings_file_wins tests/test_paths_roots.py::test_instance_root_follows_files_project_file tests/test_paths_roots.py::test_no_marker_fails_loudly tests/test_paths_roots.py::test_imports_nothing_first_party tests/checks/contracts/test_validate_project_configuration.py::test_clone_file_lives_under_ontheloop_local -q
-    expected: exit 0 with 7 passed; before the change the first, second, fourth and seventh nodes fail or are absent
+    expected: exit 0 with 7 passed; before the change nodes 1, 2, 3, 4, 6 and 7 fail or are absent
     fix_if: a node fails; fix the resolver, the files or the ignore, never the node
     hermetic: true
     expected_literals:
@@ -149,13 +151,13 @@ verification_plan:
     graduation_waiver_reason: Whole existing suites the fast tier selects by import edge; step 1 graduates the new nodes.
   - step: 3
     phase: pre-deploy
-    action: On the committed tree, a per-clone file and a per-clone symlink are each ignored by ontheloop/.gitignore, and a force-added one fails the hook.
-    command: 'test -z "$(git status --porcelain)" && mkdir -p ontheloop/.local && echo x > ontheloop/.local/probe && git check-ignore -v ontheloop/.local/probe && test -z "$(git status --porcelain)" && bin/venv-python -m pre_commit run block-local-state --files ontheloop/.local/probe | grep -q Failed && rm -rf ontheloop/.local && ln -s /tmp ontheloop/.local && git check-ignore -v ontheloop/.local && test -z "$(git status --porcelain)" && git add -f ontheloop/.local && bin/venv-python -m pre_commit run block-local-state --files ontheloop/.local | grep -q Failed && echo LOCAL_IGNORED_AND_BLOCKED; rc=$?; git rm -q --cached --ignore-unmatch ontheloop/.local; rm -rf ontheloop/.local; exit $rc'
-    expected: two check-ignore lines naming ontheloop/.gitignore:1:/.local (the file probe, then the symlink), then LOCAL_IGNORED_AND_BLOCKED, exit 0, and a clean tree after (rehearsed in scratch)
+    action: On the committed tree, a per-clone file and a per-clone symlink are each ignored by ontheloop/.gitignore, and a force-added file, symlink, nested repository or case-variant path fails the hook.
+    command: 'test -z "$(git status --porcelain)" && mkdir -p ontheloop/.local && echo x > ontheloop/.local/probe && git check-ignore -v ontheloop/.local/probe && test -z "$(git status --porcelain)" && bin/venv-python -m pre_commit run block-local-state --files ontheloop/.local/probe | grep -q Failed && rm -rf ontheloop/.local && ln -s /tmp ontheloop/.local && git check-ignore -v ontheloop/.local && test -z "$(git status --porcelain)" && git add -f ontheloop/.local && bin/venv-python -m pre_commit run block-local-state --files ontheloop/.local | grep -q Failed && git rm -q --cached ontheloop/.local && rm ontheloop/.local && git init -q ontheloop/.local && git -C ontheloop/.local -c user.name=probe -c user.email=probe@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m probe && git -c advice.addEmbeddedRepo=false add -f ontheloop/.local && test "$(git ls-files -s ontheloop/.local | cut -c1-6)" = 160000 && bin/venv-python -m pre_commit run block-local-state --files ontheloop/.local | grep -q Failed && mkdir -p ontheloop/.LOCAL && echo x > ontheloop/.LOCAL/probe && git add -f ontheloop/.LOCAL/probe && bin/venv-python -m pre_commit run block-local-state --files ontheloop/.LOCAL/probe | grep -q Failed && echo LOCAL_IGNORED_AND_BLOCKED; rc=$?; git rm -q -r -f --cached --ignore-unmatch ontheloop/.local ontheloop/.LOCAL; rm -rf ontheloop/.local ontheloop/.LOCAL; exit $rc'
+    expected: two check-ignore lines naming ontheloop/.gitignore:1:/.local (the file probe, then the symlink), then LOCAL_IGNORED_AND_BLOCKED, exit 0, and a clean tree and index after (rehearsed in scratch; the forced cleanup touches only the probe's own index entries)
     fix_if: a match names another file, a probe shows in status, or the hook prints Skipped or Passed; fix ontheloop/.gitignore or the hook
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: A live-checkout probe; step 1's graduated node asserts the same attribution and hook pattern.
+    graduation_waiver_reason: A live-checkout probe that stages paths; step 1's graduated node asserts the same attribution, hook pattern and types, and only this step shows the hook firing on a staged path.
   - step: 4
     phase: pre-deploy
     action: The release classification table classifies the new folder and every other tracked file.
@@ -244,7 +246,7 @@ test_obligations:
     test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_clone_file_lives_under_ontheloop_local
     red_green_expectation: red before (the root line is present), green after
   - source: .pre-commit-config.yaml
-    behavior: The block-local-state hook's pattern equals the contract's local_root.
+    behavior: The block-local-state hook's pattern equals the contract's local_root in any case and its types cover file, symlink and directory (configuration only; the hook firing on a staged path is shown by live step 3).
     verification_step: 1
     test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_clone_file_lives_under_ontheloop_local
     red_green_expectation: red before (no such hook), green after
@@ -319,6 +321,15 @@ gate_rounds:
       - {id: '12b-04:context', severity: nit, origin: mechanical, anchor: 'context', subject: 'Lambda data-only line added', disposition: fixed}
       - {id: '12c1-05:test_obligations[0]', severity: nit, origin: judgement, anchor: 'test_obligations[0]', subject: 'second roots.py obligation for the tier deletion', disposition: fixed}
       - {id: '10-06:context', severity: nit, origin: judgement, anchor: 'context', subject: 'PEP 420 note; rec-5593 already carries it', disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 2
+    findings:
+      - {id: '5c-01:scope[.pre-commit-config.yaml]', severity: blocking, origin: judgement, anchor: 'scope[.pre-commit-config.yaml].purpose', subject: 'a force-added nested repository (gitlink) at ontheloop/.local was skipped by the hook, and a case variant unexamined; types_or adds directory, files gains (?i), test, AC[2] and step 3 cover both', disposition: fixed}
+      - {id: '12c-02:verification_plan[1].expected', severity: nit, origin: mechanical, anchor: 'verification_plan[1].expected', subject: 'red-before list corrected to nodes 1, 2, 3, 4, 6 and 7', disposition: fixed}
+      - {id: '12c1-03:test_obligations[6]', severity: nit, origin: judgement, anchor: 'test_obligations[6]', subject: 'obligation and step 3 waiver say the hook firing is shown only by the live probe', disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
