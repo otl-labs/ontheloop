@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 PLAN = "PLAN-telemetry-capture-producer-fixes"
 
@@ -83,6 +85,6 @@ def test_agents_background_outcome_follows_the_notice() -> None:
     assert len(_logged(agents["amendment_log"])) == 1
     assert any(PLAN in str(e.get("summary")) for e in agents["fields"]["outcome"]["amendment_log"])
     ports = _contract("ports.yaml")
-    sa02 = next(a for a in ports["structural_assumptions"] if a["id"] == "SA-02")
+    sa02 = next(a for a in load_structural_assumptions() if a["id"] == "SA-02")
     assert "<task-notification> <status> token" in _flat(sa02["assumption"]) and "default branch main" in sa02["assumption"]
     assert any(PLAN in str(e.get("summary")) for e in ports["amendment_log"])

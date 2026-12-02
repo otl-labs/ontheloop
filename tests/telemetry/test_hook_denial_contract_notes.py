@@ -8,6 +8,8 @@ from typing import Any
 
 import yaml
 
+from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 PLAN = "PLAN-telemetry-hook-denial-names"
 
@@ -49,7 +51,7 @@ def test_envelope_amendment_log_holds_the_parser_version_10_entry() -> None:
 
 def test_ports_sa02_names_the_hook_denial_assumption() -> None:
     doc = _load("ports.yaml")
-    sa02 = next(a for a in doc["structural_assumptions"] if a["id"] == "SA-02")["assumption"]
+    sa02 = next(a for a in load_structural_assumptions() if a["id"] == "SA-02")["assumption"]
     assert "a hook's block may survive only in the denied tool_result text" in sa02
     assert any(PLAN in str(e.get("summary")) for e in doc["amendment_log"])
 

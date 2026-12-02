@@ -232,8 +232,10 @@ def test_prompt_warning_record_is_not_a_witness() -> None:
 
 
 def test_sa02_states_the_deferral_warning_assumptions() -> None:
-    text = " ".join((ROOT / "docs" / "contracts" / "ports.yaml").read_text(encoding="utf-8").split())
-    sa02 = text[text.index("SA-02") :]
+    contracts = ROOT / "docs" / "contracts"
+    text = " ".join((contracts / "ports.yaml").read_text(encoding="utf-8").split())
+    sibling = " ".join((contracts / "structural-assumptions.yaml").read_text(encoding="utf-8").split())
+    sa02 = sibling[sibling.index("SA-02") :]
     assert "hookSpecificOutput.additionalContext" in sa02 and "version field" in sa02
     assert "capture_warning.py is a further function_url client" in text
 
