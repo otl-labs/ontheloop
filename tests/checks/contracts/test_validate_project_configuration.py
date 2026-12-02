@@ -8,7 +8,9 @@ a finding that names the defect, modelled on tests/checks/contracts/test_validat
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
@@ -508,4 +510,39 @@ def test_clone_file_lives_under_ontheloop_local() -> None:
     hooks = yaml.safe_load((_REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"))["repos"]
     hook = next(h for r in hooks for h in r.get("hooks", []) if h["id"] == "block-rendered-maps")
     assert hook["files"] == grammar["never_commit_regex"]
-    assert "/ontheloop/.local/" in (_REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    local_hook = next(h for r in hooks for h in r.get("hooks", []) if h["id"] == "block-local-state")
+    bare = files["local_root"].rstrip("/")
+    assert local_hook["language"] == "system" and local_hook["always_run"] is True and local_hook["pass_filenames"] is False
+    assert f'":(icase){bare}"' in local_hook["entry"]
+    folder, _, leaf = bare.rpartition("/")
+    assert f"/{leaf}" in (_REPO / folder / ".gitignore").read_text(encoding="utf-8").splitlines()
+    root_lines = (_REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert not [x for x in root_lines if not x.startswith("#") and x.lstrip("/").startswith(bare)]
+    for probe in (files["local_root"] + "probe", bare):
+        done = subprocess.run(
+            ["git", "check-ignore", "-v", "--no-index", probe], cwd=_REPO, capture_output=True, text=True, encoding="utf-8"
+        )
+        assert done.returncode == 0 and done.stdout.startswith(f"{folder}/.gitignore:"), done.stdout + done.stderr
+
+
+def test_local_state_hook_reads_the_index(tmp_path: Path) -> None:
+    hooks = yaml.safe_load((_REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"))["repos"]
+    entry = shlex.split(next(h for r in hooks for h in r.get("hooks", []) if h["id"] == "block-local-state")["entry"])
+
+    def hook_rc(name: str, mode: str, path: str) -> int:
+        repo = tmp_path / name
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        if mode:
+            blob = subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"], cwd=repo, input="x", capture_output=True, text=True, check=True
+            ).stdout.strip()
+            subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}"], cwd=repo, check=True)
+        return subprocess.run(entry, cwd=repo, capture_output=True, text=True).returncode
+
+    assert hook_rc("dangling", "120000", "ontheloop/.local") != 0
+    assert hook_rc("gitlink", "160000", "ontheloop/.local") != 0
+    assert hook_rc("file", "100644", "ontheloop/.local/config.yaml") != 0
+    assert hook_rc("case", "100644", "ontheloop/.LOCAL/p") != 0
+    assert hook_rc("near", "100644", "ontheloop/.localfoo/q") == 0
+    assert hook_rc("settings", "100644", "ontheloop/project.yaml") == 0
+    assert hook_rc("empty", "", "") == 0

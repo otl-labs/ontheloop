@@ -2,7 +2,6 @@
 
 from scripts.paths.roots import (
     ENV_VAR,
-    LEGACY_LAYOUT_MARKER,
     ProjectPaths,
     ProjectRootNotFound,
     current,
@@ -12,7 +11,6 @@ from scripts.paths.roots import (
 
 __all__ = [
     "ENV_VAR",
-    "LEGACY_LAYOUT_MARKER",
     "ProjectPaths",
     "ProjectRootNotFound",
     "current",
