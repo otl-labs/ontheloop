@@ -6,6 +6,8 @@ from pathlib import Path
 
 import yaml
 
+from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+
 _REPO = Path(__file__).resolve().parents[3]
 
 
@@ -14,7 +16,7 @@ def _ports() -> dict:
 
 
 def test_sa14_records_the_verdict_chain_shell() -> None:
-    rows = [r for r in _ports()["structural_assumptions"] if r["id"] == "SA-14"]
+    rows = [r for r in load_structural_assumptions() if r["id"] == "SA-14"]
     assert len(rows) == 1
     row = rows[0]
     assert row["location"] == "scripts/personas/"
@@ -38,7 +40,7 @@ def test_pc12_records_decision_263_clause_4() -> None:
 
 
 def test_sa14_names_app_installation_tokens() -> None:
-    (row,) = [r for r in _ports()["structural_assumptions"] if r["id"] == "SA-14"]
+    (row,) = [r for r in load_structural_assumptions() if r["id"] == "SA-14"]
     for token in ("installation token", "github_app_token", "docs/plans/PLAN-persona-verdict-app-post.yaml"):
         assert token in row["assumption"], token
 
@@ -51,7 +53,7 @@ def test_pc14_records_the_app_post_coupling() -> None:
 
 
 def test_sa11_and_sa13_keep_their_pinned_phrases_and_cite_their_plans() -> None:
-    rows = {r["id"]: r for r in _ports()["structural_assumptions"]}
+    rows = {r["id"]: r for r in load_structural_assumptions()}
     assert "an adopting repository is guaranteed none" in rows["SA-11"]["assumption"]
     assert "docs/plans/approved/persona-contracts-verdict-slice.yaml" in rows["SA-11"]["assumption"]
     assert "T4.24 c16" in rows["SA-13"]["assumption"] and "fails loudly" in rows["SA-13"]["assumption"]
@@ -61,7 +63,7 @@ def test_sa11_and_sa13_keep_their_pinned_phrases_and_cite_their_plans() -> None:
 
 
 def test_sa15_names_the_container_floor_variant_assumptions() -> None:
-    (row,) = [r for r in _ports()["structural_assumptions"] if r["id"] == "SA-15"]
+    (row,) = [r for r in load_structural_assumptions() if r["id"] == "SA-15"]
     for token in (
         "egress_floor_container.py",
         "LiveRestore observed and not gated",
