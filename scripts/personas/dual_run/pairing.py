@@ -78,7 +78,7 @@ def actions_loss(pr: PrFacts, head: HeadFacts) -> str:
         return "actions_failure"
     ci_done = max((_concluded(r) for r in head.ci_runs), default=None)
     upstream = [r for r in head.runs if ci_done is not None and float(r.get("created_at") or 0) >= ci_done]
-    next_push = None if head.is_tip else _next_commit_time(pr, head)
+    next_push = None if head.is_tip else _next_push_time(pr, head)
     times = [_concluded(r) for r in [*head.ci_runs, *upstream]]
     superseded = next_push is not None and (not times or any(t >= next_push for t in times))
     if any(r.get("conclusion") == "cancelled" for r in [*head.ci_runs, *head.runs]) or superseded:
@@ -92,8 +92,21 @@ def actions_loss(pr: PrFacts, head: HeadFacts) -> str:
     return "not_routed"
 
 
-def _next_commit_time(pr: PrFacts, head: HeadFacts) -> float | None:
-    later = [h.committed_at for h in pr.heads if h.committed_at > head.committed_at]
+def _push_time(head: HeadFacts) -> float:
+    """When the head reached GitHub: its earliest ci.yml run, else its earliest persona-verdict run, else its commit.
+
+    The persona-run fallback is an upper bound (late by at most the trigger-run latency, so it can only under-type
+    cancelled_by_push); the commit-time fallback is a lower bound (it can only over-type it). A None created_at is skipped.
+    """
+    for runs in (head.ci_runs, head.runs):
+        created = [float(r["created_at"]) for r in runs if r.get("created_at") is not None]
+        if created:
+            return min(created)
+    return head.committed_at
+
+
+def _next_push_time(pr: PrFacts, head: HeadFacts) -> float | None:
+    later = [_push_time(h) for h in pr.heads if h.committed_at > head.committed_at]
     return min(later) if later else None
 
 

@@ -44,7 +44,7 @@ from scripts.backlog_health import census as census_mod
 from scripts.backlog_health import probe as probe_mod
 from scripts.ci import trailer_range
 from scripts.ci.deploy_gate import Git, GithubApi
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.closure_gate import ACCEPTANCE_VERDICTS, FAILS, HOLDS, OUT_OF_GRAMMAR, UNMEASURABLE
 from scripts.rec_trailer_acceptance_junit import ROUTE_JUNIT, ROUTE_REFUSE, ROUTE_STATIC, classify_grammar
 

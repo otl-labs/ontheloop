@@ -36,7 +36,7 @@ class Api:
         if self.fail_on and self.fail_on in path:
             raise RuntimeError("boom")
         if path.endswith("/pulls/7"):
-            return {"author_association": "MEMBER", "head": {"ref": "agent/x"}}
+            return {"author_association": "MEMBER", "user": {"login": "alice"}, "head": {"ref": "agent/x"}}
         raise AssertionError(path)
 
     def request(self, method: str, url: str, token: Any, body: Any = None, accept: str = "") -> tuple[int, bytes]:
@@ -63,7 +63,14 @@ class Api:
             ][(page - 1) * 100 : page * 100]
             return 200, json.dumps({"check_runs": rows}).encode()
         if "/comments" in url:
-            return 200, json.dumps([{"body": "hi", "author_association": "NONE"}] if page == 1 else []).encode()
+            return 200, json.dumps(
+                [
+                    {"body": "hi", "author_association": "NONE", "user": {"login": "bot"}},
+                    {"body": "anon", "author_association": "NONE"},
+                ]
+                if page == 1
+                else []
+            ).encode()
         raise AssertionError(url)
 
 
@@ -92,7 +99,10 @@ def test_fetch_writes_the_review_context(
     doc = json.loads((tmp_path / "prepared" / "review-context.json").read_text())
     assert doc["merge_base_sha"] == BASE and doc["truncated"] is False
     assert doc["head_ref"] == "agent/x" and doc["body_author_association"] == "MEMBER"
-    assert doc["comments"] == [{"body": "hi", "author_association": "NONE"}]
+    assert doc["comments"] == [
+        {"body": "hi", "author_association": "NONE", "author_login": "bot"},
+        {"body": "anon", "author_association": "NONE", "author_login": ""},
+    ]
     assert len(doc["check_runs"]) == 150 and doc["check_runs"][0]["app_slug"] == "gha"
     assert set(doc["merge_base_texts"]) == {"scripts/a.py", "scripts/old.py", "src/gone.py"} - {"src/gone.py"}
     assert doc["merge_base_texts"]["scripts/old.py"] == "text of scripts/old.py"
@@ -158,3 +168,12 @@ def test_fetch_is_a_noop_without_the_route(
     assert review_context.main([]) == 0
     assert "review-context skip" in capsys.readouterr().out
     assert api.calls == [] and not (tmp_path / "prepared" / "review-context.json").exists()
+
+
+def test_context_keeps_each_author_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, Api())
+    _prepared(tmp_path, monkeypatch, ["code_reviewer"])
+    assert review_context.main([]) == 0
+    doc = json.loads((tmp_path / "prepared" / "review-context.json").read_text())
+    assert doc["body_author_login"] == "alice"
+    assert [c["author_login"] for c in doc["comments"]] == ["bot", ""]

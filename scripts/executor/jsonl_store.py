@@ -1,4 +1,8 @@
-"""Unified JSONL read/write for the recommendation executor.
+"""Unified JSONL read/write for the retired recommendation executor (rec-5868 deletes it).
+
+Recommendation, Decision, RECS_JSONL and DECISIONS_JSONL are re-exported from their live homes
+(src/schemas/rec.py, src/schemas/decision.py, scripts/ops_portal/_common.py) for the retired
+executor only; live code imports those homes directly.
 
 Centralises all access to logs/.recommendations-log.jsonl and
 logs/.execution-plans.jsonl so encoding, atomic writes, and comment-line
@@ -11,70 +15,17 @@ import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
+from scripts.ops_portal._common import DECISIONS_JSONL, RECS_JSONL
 from scripts.s3_log_store import get_backend, read_jsonl
+from src.schemas.decision import DecisionRecord as Decision  # noqa: F401 -- retired-executor re-export
+from src.schemas.rec import RecRecord as Recommendation  # noqa: F401 -- retired-executor re-export
 
 logger = logging.getLogger(__name__)
 
 
-class Recommendation(BaseModel):
-    """Pydantic v2 model for recommendation JSONL entries.
-
-    Enforces canonical IDs (rec-, agent-, test-). Unknown fields (including
-    Decision-56-deprecated columns that still appear in legacy warehouse rows) are
-    silently ignored so backward-compat reads do not fail.
-    """
-
-    id: str = Field(..., description="Recommendation ID matching rec-\\d+, agent-\\d+ or test-\\d+")
-    title: Optional[str] = Field(None, description="Concise title")
-    source: Optional[str] = Field(None, description="Origin: executor-supervision, code-review, planning, brainstorm")
-    effort: Optional[str] = Field(None, description="Effort estimation (XS, S, M, L, XL)")
-    priority: Optional[str] = Field(None, description="Priority level (Critical, High, Medium, Low)")
-    status: Literal["open", "closed", "failed", "declined", "superseded"] = Field(
-        ..., description="Lifecycle state; portal-enforced domain"
-    )
-    automatable: Optional[bool] = Field(None, description="Can the executor handle this?")
-    risk: Optional[str] = Field(None, description="Risk level: low, medium, or high (portal-derived from file + effort)")
-    file: Optional[str] = Field(None, description="Primary target file")
-    context: Optional[str] = Field(None, description="Why this rec exists")
-    acceptance: Optional[str] = Field(None, description="Shell command that returns 0 on success")
-    verification: Optional[str] = Field(None, description="Behavioural shell command for end-to-end proof")
-    verification_tier: Optional[str] = Field(None, description="V1=static, V2=unit, V3=integration")
-    dependencies: Optional[list[str]] = Field(None, description="Array of blocking rec IDs")
-    tags: Optional[list[str]] = Field(None, description="Categorisation tags")
-    resolution: Optional[str] = Field(None, description="Why declined/superseded")
-    execution_result: Optional[str] = Field(None, description="success|failure|manual|already_implemented|compound")
-    execution_date: Optional[str] = Field(None, description="ISO-8601 execution date")
-    execution_branch: Optional[str] = Field(None, description="Branch used for execution")
-    execution_pr_url: Optional[str] = Field(None, description="URL of the created PR")
-    execution_steps: Optional[int] = Field(None, description="Number of execution steps")
-
-    # SCD2 timestamps managed by OpsWriter; row deduplication is view-only and must not appear in base table writes.
-    created_timestamp: Optional[str] = Field(None, description="SCD2 creation timestamp")
-    last_updated_timestamp: Optional[str] = Field(None, description="SCD2 update timestamp")
-
-    # extra='ignore': silently drops Decision-56-deprecated fields (date, failure_step, failure_reason,
-    # execution_steps_attempted, execution_steps_total, ingested_at, rn, trade_date) from legacy rows.
-    model_config = ConfigDict(extra="ignore")
-
-    @field_validator("id")
-    @classmethod
-    def validate_id(cls, v: str) -> str:
-        """Ensure ID starts with rec-, agent-, or test- prefix. dec- is forbidden."""
-        if not v:
-            raise ValueError("ID cannot be empty")
-        val = str(v).strip()
-        if not (val.startswith(("rec-", "agent-", "test-"))):
-            raise ValueError(f"Invalid ID prefix: {val}. Must be rec-, agent-, or test-.")
-        return val
-
-
-RECS_JSONL = Path("logs/.recommendations-log.jsonl")
 PLANS_JSONL = Path("logs/.execution-plans.jsonl")
-DECISIONS_JSONL = Path("logs/.decisions-index.jsonl")
 
 # S3 key for recommendations (used when S3_LOG_BUCKET is set)
 S3_RECS_KEY = "recommendations/recommendations.jsonl"
@@ -332,58 +283,6 @@ def _atomic_write(path: Path, content: str) -> None:
 
 
 _DECISION_ID_RE = re.compile(r"^dec-\d+$")
-
-
-class Decision(BaseModel):
-    """Pydantic v2 model for ops_decisions JSONL entries.
-
-    Dual-write invariant: when both id and decision_id are present,
-    int(id.split('-')[1]) must equal decision_id. A mismatch raises
-    ValidationError -- Phase 6 column drop depends on this holding for every row.
-    """
-
-    id: str = Field(..., description="Decision ID matching dec-\\d+")
-    title: str
-    status: str
-    created_timestamp: str
-    last_updated_timestamp: str
-    problem: Optional[str] = None
-    decision_text: Optional[str] = None
-    context: Optional[str] = None
-    decided_date: Optional[str] = None
-    related_decisions: Optional[list[int]] = None
-    related_decisions_v2: Optional[list[str]] = None
-    decision_id: Optional[int] = None
-    # DAF-01 parity backstop (PLAN-daf-etl-parity-fidelity, Decision 134 cl.4) plus intent
-    # (PLAN-dcg-intent-capture, Decision 151, audit finding DCG-06). Plain Optional[str] --
-    # NEVER Annotated[...]/DqNotNull/any Dq* marker; hand-synced counterpart of
-    # src/schemas/decision.py::DecisionPayload's same fields (see that file's comment for the
-    # drift-check rationale).
-    raw_block: Optional[str] = None
-    reversal_conditions: Optional[str] = None
-    superseded_by: Optional[str] = None
-    content_hash: Optional[str] = None
-    intent: Optional[str] = None
-
-    model_config = ConfigDict(extra="ignore")
-
-    @field_validator("id")
-    @classmethod
-    def validate_id(cls, v: str) -> str:
-        if not _DECISION_ID_RE.match(v):
-            raise ValueError(f"Decision ID must match ^dec-\\d+$: {v!r}")
-        return v
-
-    @model_validator(mode="after")
-    def validate_dual_write(self) -> "Decision":
-        if self.id is not None and self.decision_id is not None:
-            expected = int(self.id.split("-")[1])
-            if expected != self.decision_id:
-                raise ValueError(
-                    f"Dual-write invariant violated: id={self.id!r} implies decision_id={expected}, "
-                    f"but got decision_id={self.decision_id}"
-                )
-        return self
 
 
 def load_decision(decision_id: str | int) -> Optional[dict]:

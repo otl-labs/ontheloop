@@ -27,7 +27,7 @@ from scripts.ci_rca.probe_health import (
     find_open_probe_health_rec,
     main,
 )
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.preflight.recs_signals_source import RecsSignalInputs
 
 NOW = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
@@ -572,7 +572,7 @@ class TestAssertClearReaderBacked:
         stale = tmp_path / "recs.jsonl"
         stale.write_text(json.dumps(self._undetermined_rows()[0]) + "\n", encoding="utf-8")
         with (
-            patch("scripts.executor.jsonl_store.RECS_JSONL", stale),
+            patch("scripts.ops_portal._common.RECS_JSONL", stale),
             patch(self._FETCH, return_value=self._inputs("ok", [])),
         ):
             assert main(["--assert-clear"]) == 0

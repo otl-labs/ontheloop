@@ -361,3 +361,61 @@ def test_run_passes_rescout_heads_to_enrich(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(read_route, "content_reader", lambda profile: None)
     assert tool.run(PERSONA, "2026-11-28", "2026-11-28", None) == {"ok": True}
     assert seen["rescout"] == frozenset({"h1"})
+
+
+def test_plan_md_holds_the_next_push_until_the_previous_heads_run_completes() -> None:
+    body = PLAN_MD.split(TRIAL, 1)[1].split("\n#", 1)[0]
+    assert "without waiting for the advisory run" not in body
+    for needle in (
+        "Push hold",
+        "persona-verdict.yml/runs",
+        "--paginate",
+        "| .status'",
+        "@{u}",
+        "completed",
+        "20 minutes",
+        "self-wake",
+        "never sleep or poll",
+        "push once",
+        "rec-5877",
+    ):
+        assert needle in body, needle
+    blindness = PLAN_MD.split("### Dual-run blindness (T4.29 c4, T4.30 c4)", 1)[1].split("\n#", 1)[0]
+    assert "push hold" in blindness and "status-only" in blindness
+    step9 = PLAN_MD.split("## Step 9", 1)[1].split("## Step 10", 1)[0]
+    step10 = PLAN_MD.split("## Step 10", 1)[1].split("## Step 11", 1)[0]
+    step11 = PLAN_MD.split("## Step 11", 1)[1].split("## Step 12", 1)[0]
+    for step in (step9, step10):
+        assert "Commit each revision immediately" in step and "push hold" in step
+    assert "push hold" in step11
+
+
+def _push_pr(*later: HeadFacts) -> tuple[PrFacts, HeadFacts]:
+    run = {"created_at": 210.0, "updated_at": 260.0, "conclusion": "success"}
+    ci = {"created_at": 201.0, "updated_at": 205.0, "conclusion": "success"}
+    first = head("h1", 200.0, ins=[rev("i1", "REVISE")], runs=[run], ci_runs=[ci])
+    return plan_pr(1, [first, *later]), first
+
+
+def _next(at: float, ci: float | None = None, run: float | None = None, tip: bool = True) -> HeadFacts:
+    ci_runs = [{"created_at": ci, "updated_at": ci + 5, "conclusion": "success"}] if ci is not None else []
+    runs = [{"created_at": run, "updated_at": run + 5, "conclusion": "success"}] if run is not None else []
+    return head("h2", at, runs=runs, ci_runs=ci_runs, is_tip=tip)
+
+
+def test_a_head_whose_run_ended_before_the_next_push_is_not_cancelled_by_push() -> None:
+    pr, first = _push_pr(_next(250.0, ci=300.0))
+    assert pairing.actions_loss(pr, first) == "not_routed"
+    pr, first = _push_pr(_next(250.0, ci=255.0))
+    assert pairing.actions_loss(pr, first) == "cancelled_by_push"
+    pr, first = _push_pr(_next(250.0, run=255.0))
+    assert pairing.actions_loss(pr, first) == "cancelled_by_push"
+    pr, first = _push_pr(_next(250.0, ci=300.0, run=255.0))
+    assert pairing.actions_loss(pr, first) == "not_routed"
+    pr, first = _push_pr(_next(250.0))
+    assert pairing.actions_loss(pr, first) == "cancelled_by_push"
+    pr, first = _push_pr(_next(250.0, ci=300.0, tip=False), head("h3", 255.0))
+    assert pairing.actions_loss(pr, first) == "cancelled_by_push"
+    pr, first = _push_pr(_next(250.0, ci=300.0))
+    pr.heads[1].ci_runs[0]["created_at"] = None
+    assert pairing.actions_loss(pr, first) == "cancelled_by_push"

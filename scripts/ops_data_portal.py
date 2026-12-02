@@ -45,14 +45,15 @@ from typing import Optional, cast
 
 import yaml
 
-from scripts.executor.jsonl_store import (
-    DECISIONS_JSONL,  # noqa: F401 -- imported-name trap; read by decisions.py, re-exported here
-    RECS_JSONL,  # noqa: F401 -- retained patch target (tests patch it); the recs cache is retired (Decision 215)
-    Recommendation,
-)
-from scripts.executor.rec_write_guidance import validate_source
 from scripts.ops_portal import decisions as _decisions
-from scripts.ops_portal._common import _AWS_REGION, _REPO_ROOT, _SSO_PROFILE, ROOT  # noqa: F401
+from scripts.ops_portal._common import (  # noqa: F401
+    _AWS_REGION,
+    _REPO_ROOT,
+    _SSO_PROFILE,
+    DECISIONS_JSONL,  # imported-name trap; read by decisions.py, re-exported here
+    RECS_JSONL,  # retained patch target (tests patch it); the recs cache is retired (Decision 215)
+    ROOT,
+)
 from scripts.ops_portal.cache import (  # noqa: F401
     _append_to_local_jsonl,
     _refresh_cache_after_write,
@@ -108,6 +109,7 @@ from scripts.ops_portal.maintenance_ops import (  # noqa: F401
     selftest_roundtrip,
 )
 from scripts.ops_portal.outcomes import FileRecOutcome
+from scripts.ops_portal.rec_write_guidance import validate_source
 from scripts.ops_portal.risk_scoring import (  # noqa: F401
     _compute_risk_score,
     _derive_computed_fields,
@@ -121,6 +123,7 @@ from scripts.ops_portal.writer_transport import (  # noqa: F401
     _project_ops_record,
     _resolve_writer_url,
 )
+from src.schemas.rec import RecRecord as Recommendation  # imported-name trap (Decision 124); facade callers use this name
 
 logger = logging.getLogger(__name__)
 

@@ -85,6 +85,7 @@ def _context(**override: Any) -> dict[str, Any]:
         "merge_base_texts": {},
         "check_runs": [],
         "body_author_association": "MEMBER",
+        "body_author_login": "alice",
         "comments": [],
         "head_ref": "agent/sample",
     }
@@ -247,11 +248,20 @@ def test_untrusted_text_is_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     ctx = _context(comments=[{"body": marker + " comment", "author_association": "NONE"}, {"author_association": "OWNER"}])
     body = _build(tmp_path, monkeypatch, ctx, resolution={"body": marker + " body"})
     evidence = json.loads(body["change_evidence"])
-    assert evidence["description"] == {"author_association": "MEMBER", "text": marker + " body"}
+    assert evidence["description"] == {"author_association": "MEMBER", "author_login": "alice", "text": marker + " body"}
     assert [c["author_association"] for c in evidence["comments"]] == ["NONE", "OWNER"]
     assert not any(marker in str(v) for k, v in body.items() if k != "change_evidence")
     big = _build(tmp_path, monkeypatch, _context(), resolution={"body_oversized": True, "body": ""})
     assert review_input.BODY_WITHHELD in big["change_evidence"]
+
+
+def test_change_evidence_carries_each_author_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _context(
+        comments=[{"body": "c", "author_association": "NONE", "author_login": "github-actions[bot]"}, {"body": "d"}]
+    )
+    evidence = json.loads(_build(tmp_path, monkeypatch, ctx)["change_evidence"])
+    assert evidence["description"]["author_login"] == "alice"
+    assert [c["author_login"] for c in evidence["comments"]] == ["github-actions[bot]", ""]
 
 
 def test_missing_or_truncated_context_is_input_incomplete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -264,6 +274,7 @@ def test_missing_or_truncated_context_is_input_incomplete(tmp_path: Path, monkey
         _context(files=[{"filename": "x"}]),
         _context(diff=" "),
         _context(comments="no"),
+        {k: v for k, v in _context().items() if k != "body_author_login"},
     ):
         _unusable(tmp_path, monkeypatch, "input_incomplete", ctx=ctx)
 

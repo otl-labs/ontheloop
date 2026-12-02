@@ -20,7 +20,7 @@ import pytest
 duckdb = pytest.importorskip("duckdb")
 
 from scripts.ducklake_smoke import lambda_telemetry_golden_gates as gates  # noqa: E402
-from scripts.executor.acceptance_lint import lint_acceptance_command  # noqa: E402
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command  # noqa: E402
 from scripts.telemetry_capture import read_route  # noqa: E402
 from src.common import ducklake_event_reads as ev  # noqa: E402
 from src.telemetry.append import append_events  # noqa: E402
