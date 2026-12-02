@@ -42,13 +42,14 @@ scope:
     purpose: >-
       Stdlib and PyYAML only (Decision 292 cl.5; scripts.paths moves into ontheloop unchanged). ROLES_REL =
       "docs/contracts/path-roles.yaml". Role frozen dataclass (name, root, path, required). PathRoleError(ValueError);
-      UnknownRole(PathRoleError). parse_roles(text, label) -> dict[str, Role]: refuses (PathRoleError naming the label and the offending key) a duplicate key, a body
+      UnknownRole(PathRoleError). RoleTable frozen dataclass (body: the parsed top-level mapping as a read-only MappingProxyType, roots,
+      roles: dict[str, Role]). parse_roles(text, label) -> RoleTable, the one parser of the table: refuses (PathRoleError naming the label and the offending key) a duplicate key, a body
       that is not a mapping or lacks roots or roles, roots, roles or a row that is not a mapping, a roots value
       outside the directory roots DIRECTORY_ROOTS = {release_root, project_root, instance_root, runtime_root} (never
       source or project_file), a row with a missing or extra field, a root not in roots, required not a bool, a path
       that is not a string, empty, absolute, contains a backslash, or has an empty, . or .. segment (a trailing / is
       the only empty segment allowed), or a role name that is not a string or does not match ^[a-z][a-z0-9_]*$. load_roles(release_root)
-      reads release_root / ROLES_REL (functools.cache per release root) and returns (roots, roles). role(name,
+      reads release_root / ROLES_REL (functools.cache per release root) and returns parse_roles' RoleTable. role(name,
       paths=None) -> Path: paths defaults to scripts.paths.current(); loads the table from paths.release_root and
       returns getattr(paths, roots[role.root]) / role.path; an unknown name raises UnknownRole naming the table path and the
       known names, sorted. role_table(paths=None) returns the parsed rows (from paths.release_root, current() when None) as a read-only
@@ -71,21 +72,23 @@ scope:
       scripts.paths.resolve(root, release_root=root), so a tmp tree is checked against itself, never the running
       checkout; a ProjectRootNotFound there is one finding naming it, never a crash; a directory
       role must be a directory, a file role a file), skipped for root runtime (per-clone, never tracked). The
-      classification rule looks each role's repository-relative path up in release_table.load(root /
+      table is read fresh on every call (file text through parse_roles, never the cached load_roles), and the body,
+      roots and roles all come from that one RoleTable, so the check holds no second parser. The classification rule
+      looks each role's repository-relative path up in release_table.load(root /
       "docs/contracts/release-classification.yaml"), never the default _common.ROOT; an instance role's path is
       prefixed with instance_root relative to project_root, a release role's is taken as is (release_root is this
-      repository's root), and a runtime role is skipped (untracked per-clone state, never classified). Outcomes,
-      one finding each: unclassified (None) for any non-runtime role; a project or instance role on a bucket row
-      core_engine or optional_profile, or on a candidate row whose candidate is either (a role names content, never
-      code that ships or may ship); a release role on anything but the bucket row release_schema_defaults (a split
-      or candidate row is a finding: a release role must name data that ships whole). A project or instance role
-      on a split row passes (content that never ships whole). A directory role is also checked against every
-      directories and files row strictly under its path (a role path is an ancestor of shipping code as easily as it
-      is shipping code: release_table gives scripts/ repository_only although scripts/checks/ is core_engine): a
-      project or instance role with a descendant bucket row core_engine or optional_profile, or a descendant
-      candidate row whose candidate is either, is one finding naming the first such row; a release role with any
-      descendant row other than a release_schema_defaults bucket row is one finding. Descendant split rows follow the
-      own-path rule (they pass for project and instance roles). The table and the classification are read here: an
+      repository's root), and a runtime role is skipped (untracked per-clone state, never classified). The rule is an
+      allowlist, applied to the role's own row and, for a directory role, to every directories and files row strictly
+      under its path (release_table gives scripts/ repository_only although scripts/checks/ is core_engine). A project
+      or instance role passes only where each such row is a bucket row repository_only or init_scaffold, or a split
+      row (content that lives in the project; a split row never ships whole). A release role passes only where each
+      such row is the bucket row release_schema_defaults (data that ships whole). Anything else is one finding per
+      role naming the first offending row: core_engine, optional_profile or release_schema_defaults under a project
+      or instance role (code that ships, or shipped defaults that never exist under an adopter's project root: make it
+      a release role), any candidate row under either root, or anything but release_schema_defaults under a release
+      role. An unclassified own path (None) is one finding for any non-runtime role. A project or instance role whose
+      resolved path is under runtime_root (files.local_root, per-clone state) is one finding: only a runtime role
+      names it. The table and the classification are read here: an
       absent or unreadable path-roles.yaml or release-classification.yaml is one labelled finding (path-roles:
       <reason>), never the project-configuration loader's skip. Holds the basename literal (Decision 168 cl.2). Classified repository_only: its
       existence and classification rules bind this repository only (Decision 211 cl.2); scripts/paths/roles.py holds
@@ -118,7 +121,7 @@ scope:
       this repository, like project-configuration.yaml and structural-assumptions.yaml), and
       scripts/checks/contracts/_path_roles.py: repository_only (it checks this repository's table and layout, and
       imports the repository_only release_table). pins.split_max rises by one from its value on the build head (67 on
-      main bf71c4d5). One amendment_log row naming this plan and rec-5908.
+      main aedf9530). One amendment_log row naming this plan and rec-5908.
   - file: tests/test_paths_roles.py
     action: Create
     purpose: >-
@@ -146,10 +149,13 @@ scope:
       (tests.fixtures.project_root), so a negative case carries only its own finding. Node names:
       test_unsorted_roles_is_a_finding, test_extra_top_level_key_is_a_finding, test_orphan_semantics_is_a_finding,
       test_missing_semantics_is_a_finding, test_missing_required_file_is_a_finding,
-      test_directory_role_on_a_file_is_a_finding, test_parse_error_is_one_finding, test_absent_table_is_one_finding,
+      test_directory_role_on_a_file_is_a_finding, test_parse_error_is_one_finding, test_absent_table_is_one_finding, test_table_is_read_fresh (a second call
+      on the same tmp root after an edit sees the edit),
       and one parametrised test_classification_outcomes over: project role on core_engine (scripts/checks/), on
-      optional_profile (scripts/checks/sloc/), on a candidate core_engine row (scripts/ci_rca/), on an unclassified
-      path, on a split row (docs/DECISIONS.md, passes), a project directory role
+      optional_profile (scripts/checks/sloc/), on a candidate core_engine row (scripts/ci_rca/), on
+      release_schema_defaults (config/sensitive_value_detectors.yaml), a project directory role at config/ (descendant
+      release_schema_defaults), an instance role on a release_schema_defaults row, a project role on init_scaffold
+      (.claude/settings.json, passes), a project role under ontheloop/.local/ (finding), on an unclassified path, on a split row (docs/DECISIONS.md, passes), a project directory role
       at scripts/ (repository_only itself, descendant scripts/checks/ core_engine: finding) and a project directory
       role at src/data/ (no shipping descendant: passes); release role on release_schema_defaults (passes), on a
       split row, on a candidate row, on repository_only, and a release directory role whose
@@ -164,8 +170,8 @@ scope:
     action: Modify
     purpose: >-
       The root fixture's copied tree (_COPIED and its touched paths) also carries docs/contracts/path-roles.yaml,
-      docs/contracts/release-classification.yaml, the settings file at files.project_file and the six seed paths, so
-      the passing-tree tests (test_real_contract_passes_rule_l, test_project_file_without_a_gates_key_passes,
+      docs/contracts/release-classification.yaml, the settings file at files.project_file and the six seed paths (directory roles
+      made with mkdir, never _touch, which creates a file), so the passing-tree tests (test_real_contract_passes_rule_l, test_project_file_without_a_gates_key_passes,
       test_real_contract_passes_rule_m, test_retired_folder_or_absent_path_is_not_a_finding) stay green once
       check_path_roles runs, and the real-tree runs (test_real_contract_passes and
       tests/persona_contracts/test_canary_persona.py) stay green through the live table; their assertions unchanged.
@@ -321,13 +327,13 @@ context:
   - "Decision-scout round 2: FLAGS_FOUND. CITE 168, 211, 292. CONTRADICT 211 WARN (required-path and classification rules shipped in a core_engine helper would fail an adopter without this layout; the table classified wholly as shipping) -- fixed: _path_roles.py is repository_only and the table is a rec-5589 split row. CONTRADICT 292 NOTE (a shipping helper importing the repository_only release_table) -- fixed by the same row. validate_project_configuration (core_engine by directory) keeps one edge to that repository_only helper, as it already reads this repository's registry; separating its repository rules before it moves is rec-5575's. Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5."
   - "Decision-scout round 3 (after critique round 1 added two test files to scope): NO_FLAGS. CITE 168, 211, 292. Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5."
   - "Operator (2026-12-02 17:51Z card): role list first, then the census check (rec-5573, which now depends on rec-5908); 17:52Z 'write the plan'. Advisor (blind Fable): /mnt/project-files/decision-growth/release-boundary/rec-5573/advisor-brief/ADVICE.md."
-  - "Depends on rec-5579 (PLAN-tracked-ontheloop-root): it adds ProjectPaths.project_file and instance_root, edits scripts/paths/__init__.py's __all__ (tests/test_paths_roots.py pins the exact set) and appends to release-classification.yaml, so this builds after it. If its merged API differs (no instance_root), this plan is amended before the build."
+  - "Depends on rec-5579 (PLAN-tracked-ontheloop-root): it adds ProjectPaths.project_file and instance_root, edits scripts/paths/__init__.py's __all__ (tests/test_paths_roots.py pins the exact set) and appends to release-classification.yaml, so this builds after it. It merged at 710692f6 with project_file and instance_root as planned (main merged into this branch at e576dea4), so no amendment is needed."
   - "Roles stay at artifact-family level (tens, not one per file); each migration adds the rows it needs (rec-5574 roadmap, rec-5575 check domains, rec-5576 session, rec-5577 portal). docs/contracts/ itself gets no role until rec-5589 splits schema from instance rows."
   - "Measured on main 1877ed87 (prototype AST scan): 539 shipping .py files; 632 quoted paths point at non-shipping content; top families docs/contracts 102, docs/DECISIONS.md 36, docs/DECISIONS_ARCHIVE.md 26, .github/workflows 21, docs/plans 20, docs/ROADMAP-PLATFORM.yaml 16. .github/workflows is externally dictated, so it is a structural-assumption row (rec-5573), never a role."
   - "Graduated shards naming tests/checks/contracts/test__manifest.py, kept unchanged (the new class leaves their node ids unchanged): actions-capacity-evaluator-and-steps, contract-pointer-evaluators-mirror-tests, ducklake-partition-spec-preglob-closure."
   - "Graduated shards naming tests/checks/contracts/test_validate_project_configuration.py, kept unchanged (the fixture gains files, no node or assertion changes): project-configuration-ambient-trigger, project-configuration-secret-never-tracked."
-  - "Unbuilt plans also scoping scripts/checks/contracts/_manifest.py (PLAN-delete-retired-executor, PLAN-merge-annotate-producer): whichever builds second takes main; _manifest.py has 35 SLOC headroom and this adds three pre_glob lines."
-  - "red_overlap (2026-12-02, main bf71c4d5): clear (no reds)."
+  - "An unbuilt plan also scopes scripts/checks/contracts/_manifest.py (PLAN-merge-annotate-producer; PLAN-delete-retired-executor merged at 7913c00f): whichever builds second takes main; _manifest.py has 36 SLOC headroom and this adds three pre_glob lines."
+  - "red_overlap (2026-12-02, main aedf9530): clear (no reds)."
   - "Roadmap: no T4.40 criterion is closed. c18 (check domains read through resolver roles) and c31 (init specification from the resolver's role list) consume this table; rec-5575 and rec-5588 carry them. No criterion records the role list itself; adding one is left to the next T4.40 roadmap edit."
   - "Overrides: an adopter's role path is a settings row read by rec-5581's loader; this table holds defaults only."
 gate_rounds:
@@ -382,6 +388,20 @@ gate_rounds:
       - {id: "R3-N-04:scope[9]", severity: nit, origin: mechanical, anchor: "scope[9] test_validate_project_configuration.py passing-tree list", subject: "passing-tree list incomplete", disposition: fixed}
       - {id: "R3-N-05:scope[1]", severity: nit, origin: judgement, anchor: "scope[1] parse_roles role-name rule", subject: "non-string role key raises TypeError", disposition: fixed}
       - {id: "R3-N-06:context", severity: nit, origin: judgement, anchor: "context[12] defaults-only vs scope[6] split-row purpose", subject: "split halves unnamed", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator
+    findings:
+      - {id: "5c-R4-01:scope[3]", severity: blocking, origin: judgement, anchor: "scope[3] _path_roles.py classification rule; acceptance_criteria[2]", subject: "project or instance role on release_schema_defaults passes", disposition: fixed}
+      - {id: "N4-01:scope[3]", severity: nit, origin: judgement, anchor: "scope[1] parse_roles return; scope[3] top-level/semantics rules; acceptance_criteria[1]", subject: "check needs a second parser for the raw body", disposition: fixed}
+      - {id: "N4-02:scope[9]", severity: nit, origin: judgement, anchor: "scope[9] test_role_table_finding_fails_the_check", subject: "cached load_roles hides the edit", disposition: fixed}
+      - {id: "N4-03:scope[9]", severity: nit, origin: mechanical, anchor: "scope[9] fixture seed paths", subject: "_touch makes directory roles files", disposition: fixed}
+      - {id: "N4-04:scope[3]", severity: nit, origin: judgement, anchor: "scope[3] runtime-role skip / local_root", subject: "non-runtime role under local_root passes", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
