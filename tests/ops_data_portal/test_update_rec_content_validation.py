@@ -200,7 +200,7 @@ def test_update_rec_acceptance_requires_discrimination(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="does not discriminate"):
             update_rec(
                 "rec-4001",
-                {"acceptance": "bin/venv-python -m pytest tests/test_executor_acceptance_lint.py -q"},
+                {"acceptance": "bin/venv-python -m pytest tests/ops_data_portal/test_acceptance_lint.py -q"},
             )
     mock_write2.assert_not_called()
 

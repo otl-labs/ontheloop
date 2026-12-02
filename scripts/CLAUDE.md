@@ -5,7 +5,7 @@ Loaded automatically when Claude reads or edits files in this directory. Univers
 ## Placement: root vs subpackage
 `scripts/` root holds only entry points (run as `python -m scripts.<name>`) and genuine unclassed
 singles. Any prefix family of >= 3 related modules is a subpackage, not loose root files -- the
-existing `scripts/checks/`, `scripts/executor/`, `scripts/verifiers/` packages prove the pattern.
+existing `scripts/checks/`, `scripts/verifiers/`, `scripts/roadmap/` packages prove the pattern.
 
 - Governs NEW files now: do not add a third `scripts/<prefix>_*.py` sibling at the root -- create
   `scripts/<prefix>/` and place it there.

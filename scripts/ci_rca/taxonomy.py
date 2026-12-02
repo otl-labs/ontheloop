@@ -58,9 +58,7 @@ def _parse_failed_checks_block(log_text: str) -> list[str]:
     block (see scripts/validate.py's `Failed checks:\\n  - <name>` emission). Returns the
     checks in the order they appear; an empty list if no such block is present.
 
-    Independent re-implementation of the same block scripts.executor.run_summary's
-    _extract_validation_failed_checks parses -- kept separate on purpose: a ci_rca ->
-    executor import would cross the executor self-modification boundary.
+    The retired executor's run summary parsed the same block until its deletion (rec-5868).
     """
     checks: list[str] = []
     in_block = False

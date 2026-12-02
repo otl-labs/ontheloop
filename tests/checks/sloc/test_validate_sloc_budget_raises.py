@@ -230,4 +230,7 @@ class TestExaminedDeclaration:
         assert decl is not None
         assert decl.kind == "examined"
         assert decl.count == len(_SPEC.extractor(live))
-        assert decl.count > 0
+        expected = "enforced" if decl.count else "vacuous"
+        assert (
+            registry.build_outcome("validate_sloc_budget_raises", "check", decl, appended_to_failed=False).status == expected
+        )

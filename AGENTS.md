@@ -152,7 +152,7 @@ fires, only its committer-email half (`%ce != noreply@anthropic.com`) is real. N
 - Manual confirmation: if `validate.py` appears to skip tests, run `pytest` directly to confirm.
 
 ## Instruction architecture
-The layered contract (Layer 1 universal rules through Layer 5 executor prompts) is at
+The layered contract (Layer 1 universal rules through Layer 7 project guidance) is at
 `docs/contracts/instruction-architecture.yaml` -- see it for the full layer table.
 
 The `.github/prompts/scheduled/` and `.github/agents/schedule.yaml` surfaces are retained for

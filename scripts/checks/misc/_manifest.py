@@ -14,7 +14,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.misc.validate_invariants",
         attr="validate_invariants",
         pre=True,
-        pre_globs=("scripts/**", "tests/test_execute_recommendation.py"),
+        pre_globs=("scripts/**",),
         full_segment="full_after_lint",
     ),
     Entry(

@@ -171,7 +171,6 @@ ENTRIES: tuple[Entry, ...] = (
             "config/agent/data_quality/ops.yaml",
             "config/agent/data_quality/source_registry.yaml",
             "scripts/contract_rules.py",
-            "scripts/executor/jsonl_store.py",
             "src/schemas/rec.py",
             "src/common/ducklake_scd2_schema.py",
             "src/common/ducklake_write_rules.py",

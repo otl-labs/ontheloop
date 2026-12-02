@@ -25,7 +25,7 @@ import time
 from pathlib import Path as _Path
 
 # Some callers invoke this file as a direct script path (`python scripts/validate.py`,
-# e.g. scripts/execute_recommendation.py's [VALIDATE] finalize step) rather than as a
+# e.g. a hook or CI step) rather than as a
 # module (`python -m scripts.validate`); the former does not put the repo root on
 # sys.path, so `scripts` would not be importable as a top-level package. Ensure it is,
 # before importing scripts.checks.* below.

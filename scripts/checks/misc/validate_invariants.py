@@ -13,11 +13,6 @@ def validate_invariants(failed: list[str]) -> None:
     invocations that use '-p @file' without an inline instruction string --
     this causes agentic models to implement specs rather than plan against
     them (see '-p @file vs user message' gotcha).
-
-    Check 2 (mock count): Verify that the subprocess.run calls added to
-    cleanup_after_merge() in scripts/executor/postflight.py are covered by the
-    mock side_effect lists in TestCleanupAfterMerge. A mismatch causes silent
-    StopIteration failures in CI (see 'cleanup_after_merge mock exhaustion' gotcha).
     """
     print("\n=== Invariant checks ===")
     errors: list[str] = []
@@ -37,57 +32,6 @@ def validate_invariants(failed: list[str]) -> None:
             errors.append(
                 f"{rel}:{line_num}: '-p @file' used without instruction string -- see '-p @file vs user message' gotcha"
             )
-
-    # -----------------------------------------------------------------------
-    # Check 2: cleanup_after_merge mock side_effect count
-    # Count subprocess.run calls in cleanup_after_merge() and compare against
-    # the maximum side_effect list length in TestCleanupAfterMerge tests.
-    # Formula: subprocess_count > max_side_effect * 2 + 2 -> mismatch
-    # (The factor of 2+2 accounts for conditional branches that not all tests
-    # exercise; adding a new subprocess.run call shifts the balance.)
-    # -----------------------------------------------------------------------
-    postflight_path = _common.ROOT / "scripts" / "executor" / "postflight.py"
-    test_path = _common.ROOT / "tests" / "test_execute_recommendation.py"
-    if postflight_path.exists() and test_path.exists():
-        postflight_src = postflight_path.read_text(encoding="utf-8")
-        # Extract cleanup_after_merge function body
-        fn_match = re.search(
-            r"def cleanup_after_merge\(.*?\).*?(?=\ndef |\Z)",
-            postflight_src,
-            re.DOTALL,
-        )
-        if fn_match:
-            fn_body = fn_match.group()
-            subprocess_count = len(re.findall(r"\bsubprocess\.run\(", fn_body))
-
-            test_src = test_path.read_text(encoding="utf-8")
-            # Find TestCleanupAfterMerge class body
-            class_match = re.search(
-                r"class TestCleanupAfterMerge\b.*?(?=\nclass |\Z)",
-                test_src,
-                re.DOTALL,
-            )
-            if class_match:
-                class_body = class_match.group()
-                # Find all list literals containing MagicMock items (covers both
-                # inline side_effect=[...] and pre-assigned variables like responses=[...])
-                list_items_pattern = re.compile(
-                    r"\[([^\[\]]*(?:MagicMock|CalledProcessError)[^\[\]]*)\]",
-                    re.DOTALL,
-                )
-                max_side_effect = 0
-                for match in list_items_pattern.finditer(class_body):
-                    item_count = len(re.findall(r"MagicMock\(", match.group(1)))
-                    max_side_effect = max(max_side_effect, item_count)
-
-                threshold = max_side_effect * 2 + 2
-                if subprocess_count > threshold:
-                    errors.append(
-                        f"cleanup_after_merge mock side_effect count mismatch: "
-                        f"function has {subprocess_count} subprocess.run calls but "
-                        f"max side_effect list has {max_side_effect} entries "
-                        f"(threshold: {threshold}). Update TestCleanupAfterMerge side_effect lists."
-                    )
 
     if errors:
         print("Invariant check errors:")

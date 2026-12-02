@@ -10,7 +10,6 @@ import pytest
 
 from scripts.checks import registry, validation_result
 from scripts.ci_rca.taxonomy import _parse_failed_checks_block
-from scripts.executor.run_summary import _extract_validation_failed_checks
 from src.turn_capture.markers import parse_markers
 from tests.fixtures.subprocess_stubs import _pre_mock_run
 from tests.fixtures.validate_module import _validate
@@ -132,4 +131,3 @@ def test_stdout_consumers_still_read_only_the_labels(monkeypatch: pytest.MonkeyP
     out = capsys.readouterr().out
     expected = ["synthetic failure label", "synthetic precommit label"]
     assert _parse_failed_checks_block(out) == expected
-    assert _extract_validation_failed_checks(out) == expected

@@ -1,7 +1,6 @@
 """Portal-boundary mirror test for the acceptance-discrimination arm (rec-3220 /
 PLAN-probe-discrimination-vacuity-alarm). scripts/ops_data_portal.py IS coverage-mapped by
-map_source_to_test (unlike scripts/executor/**, which Decision 124 leaves deliberately
-unmapped), so this file -- not tests/test_executor_acceptance_lint.py -- is the Decision 131
+map_source_to_test, so this file -- not tests/ops_data_portal/test_acceptance_lint.py -- is the Decision 131
 mirror location that genuinely binds for the file_rec() write-boundary wiring.
 
 Defines its own minimal valid-fields fixture locally rather than importing
@@ -66,7 +65,7 @@ class TestFileRecRefusesNonDiscriminating:
     def test_bare_pytest_path_that_exists_raises_value_error(self, tmp_path: Path) -> None:
         fields = {
             **_BASE_FIELDS,
-            "acceptance": "bin/venv-python -m pytest tests/test_executor_acceptance_lint.py -q",
+            "acceptance": "bin/venv-python -m pytest tests/ops_data_portal/test_acceptance_lint.py -q",
         }
         with (
             patch("scripts.ops_data_portal._ducklake_write") as mock_write,

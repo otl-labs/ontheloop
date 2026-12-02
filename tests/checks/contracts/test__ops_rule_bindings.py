@@ -17,7 +17,7 @@ _REPO = Path(__file__).resolve().parents[3]
 _OPS = "config/agent/data_quality/ops.yaml"
 _EARLIER_NN = "exclude_before is earlier than the contract's not_null date"
 _EARLIER_AV = "exclude_before is earlier than the contract's accepted_values"
-_SOURCES = (_OPS, "src/common/ducklake_scd2_schema.py", "scripts/executor/jsonl_store.py", "src/schemas/rec.py")
+_SOURCES = (_OPS, "src/common/ducklake_scd2_schema.py", "src/schemas/rec.py")
 
 
 @pytest.fixture
@@ -96,13 +96,9 @@ def test_status_sources_fail_closed(tmp_path: Path, recs) -> None:
     _, intents = recs
     root = _root(tmp_path)
     assert bindings._status_errors(root, intents) == []
-    (root / "scripts/executor/jsonl_store.py").write_text("OTHER = 1\n", encoding="utf-8")
     (root / "src/schemas/rec.py").write_text("OTHER = 1\n", encoding="utf-8")
     errors = bindings._status_errors(root, intents)
-    assert any("could not read the jsonl_store._VALID_STATUSES" in e for e in errors)
     assert any("could not read the RecRecord status Literal" in e for e in errors)
-    (root / "scripts/executor/jsonl_store.py").write_text("_VALID_STATUSES = frozenset(compute())\n", encoding="utf-8")
-    assert any("could not read the jsonl_store._VALID_STATUSES" in e for e in bindings._status_errors(root, intents))
     (root / "src/common/ducklake_scd2_schema.py").write_text("STATUS_TRANSITIONS = {}\n", encoding="utf-8")
     assert any("STATUS_TRANSITIONS enforced set" in e for e in bindings._status_errors(root, intents))
     (root / "src/common/ducklake_scd2_schema.py").write_text("STATUS_TRANSITIONS = build()\n", encoding="utf-8")
@@ -119,6 +115,6 @@ def test_unreadable_inputs_raise_for_the_entry_to_report(tmp_path: Path, recs) -
     with pytest.raises(OSError):
         bindings.binding_errors(tmp_path, *recs)
     root = _root(tmp_path / "b")
-    (root / "scripts/executor/jsonl_store.py").write_text("_VALID_STATUSES = []\nx = (\n", encoding="utf-8")
+    (root / "src/schemas/rec.py").write_text("x = (\n", encoding="utf-8")
     with pytest.raises(SyntaxError):
         bindings.binding_errors(root, *recs)
