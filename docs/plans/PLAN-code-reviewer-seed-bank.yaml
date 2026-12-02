@@ -36,8 +36,10 @@ scope:
     per seed_id (a re-opened seed); the last row per seed_id is scored and the earlier ones are listed under replaced. Per
     run head it reads the latest usable Actions verdict review (as pairing.actions_review picks) and the in-session verdict
     review whose subject_sha is that head with subject_dirty false (more than one such review: if their verdicts differ the
-    head reads in_session_unstable under incomplete, as pairing.in_session_side reads unstable, else the first is scored);
-    a head lacking either lane is listed under incomplete. A head whose commit git cannot read (git cat-file -e fails) reads
+    head reads in_session_unstable under incomplete, as pairing.in_session_side reads unstable, else the last usable one is
+    scored, with pairing.in_session_side''s usable filter; a head with no usable in-session review reads in_session_failure);
+    a head lacking either lane is listed under incomplete. A key seed with no run-sheet row (dropped from the run) is listed
+    under not_run and left out of defects and the recall denominators, never under incomplete. A head whose commit git cannot read (git cat-file -e fails) reads
     head_absent under incomplete, never anchor_unresolved; a head whose added and removed lines (git diff <head>^ <head>,
     as a multiset ignoring context and line numbers) differ from its patch''s reads head_patch_mismatch under incomplete.
     Per defect it locates the anchor lines in the seed head with git show <head>:<file> (lines whose stripped text equals
@@ -46,9 +48,10 @@ scope:
     at a blocking severity of the persona-dual-run.yaml row, same file, line within the row''s match_rule line_tolerance of
     an anchor line, or, for a finding with no line, the row''s match_rule file_level rule as judge.matches applies it), found_under_graded
     (the same match at a nit severity) or miss. The row is read from origin/main (git show), as the dual-run tool reads it.
-    Output keys: persona, digest_ok, scorer_blob (git hash-object of this file), registration_sha256 (of origin/main''s persona-dual-run.yaml),
+    Output keys: persona, digest_ok, scorer_blob (git hash-object of this file, or git rev-parse HEAD:<package dir> when the Decision 128 facade
+    fallback makes it a package), registration_sha256 (of origin/main''s persona-dual-run.yaml),
     judge_tree (registration.tree_hash of scripts/personas/dual_run at origin/main, which pins the imported anchor parse),
-    heads, replaced, incomplete, defects (per defect: seed_id, origin, dimension, reach, in_session, actions), seeded_breaks
+    heads, replaced, incomplete, not_run, defects (per defect: seed_id, origin, dimension, reach, in_session, actions), seeded_breaks
     (defects whose in_session is hit and whose actions is not hit), recall (hit share per lane, overall and for reach out).
     Finding anchors parse with the dual-run tool''s finding_of. No network, no warehouse read, no write. Size: if either file
     would pass 500 SLOC, the build decomposes it (Decision 128): the scorer into a facade package scripts/personas/dual_run_seeds/
@@ -62,8 +65,10 @@ scope:
     (and a missing patch reads patch_missing); test_an_absent_head_is_incomplete_not_unresolved; test_a_head_whose_diff_differs_from_its_patch_is_incomplete;
     test_a_defect_is_hit_under_graded_or_missed_per_lane; test_an_alternate_anchor_counts_as_a_hit; test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses
     (an Actions under-grade is a break too); test_a_miss_by_both_lanes_is_recall_not_a_break; test_a_head_missing_a_lane_is_incomplete
-    (and two in-session reviews with differing verdicts read in_session_unstable); test_an_unresolved_or_ambiguous_anchor_is_incomplete;
-    test_a_lineless_finding_follows_the_row_file_level; test_gap_lines_are_skipped_and_a_seed_head_gap_is_incomplete; test_the_last_run_row_per_seed_is_scored;
+    (and two in-session reviews with differing verdicts read in_session_unstable, and a head whose only in-session review
+    is unusable reads in_session_failure); test_an_unresolved_or_ambiguous_anchor_is_incomplete;
+    test_a_lineless_finding_follows_the_row_file_level; test_gap_lines_are_skipped_and_a_seed_head_gap_is_incomplete; test_the_last_run_row_per_seed_is_scored
+    (and a key seed with no run-sheet row is listed under not_run, outside the recall denominators);
     test_tolerance_severities_and_file_level_follow_the_code_reviewer_row (the scorer reads line_tolerance, file_level, blocking
     and nit severities from the row, so a row change cannot drift from the scorer). The anchors verb is covered inside test_an_unresolved_or_ambiguous_anchor_is_incomplete.'
 bundled_recommendations:
@@ -219,13 +224,15 @@ verification_plan:
   after_merge_due_days: 2
 - step: 10
   phase: pre-deploy
-  action: 'Before merge, prove the harness accepts an audit/ push (constraints[Branch route]): push origin/main''s tip, unchanged,
-    to one throwaway audit/ branch and delete it; no PR is opened.'
-  command: git fetch origin main --quiet && git checkout --quiet -B audit/route-check origin/main && git push -u origin HEAD;
-    R=$?; git push origin --delete audit/route-check; git checkout --quiet -; git branch -D audit/route-check; echo "push=$R"
-  expected: push=0, and the delete succeeds.
-  fix_if: 'A refused push: stop before merge and route to this planner (the operator''s route needs another way), so REGISTERED
-    never lands without a run route.'
+  action: 'Before merge and after step 5, prove the harness accepts an audit/ push (constraints[Branch route]): push the
+    build head, whose tree step 5''s evidence attests, to one throwaway audit/ branch, then delete it; no PR is opened. Two
+    separate tool calls, each alone in its call so the Decision 203 gate parses it as canonical: the command below, then
+    git push origin --delete audit/route-check.'
+  command: git push origin HEAD:audit/route-check
+  expected: both calls exit 0 (the push creates audit/route-check, the delete removes it).
+  fix_if: 'A stderr line starting handoff-evidence-gate: is the repo''s own gate denying the call (fix the command or re-run
+    step 5, never route it); a rejection from the remote is the harness refusing audit/: stop before merge and route to this
+    planner (the operator''s route needs another way), so REGISTERED never lands without a run route.'
   hermetic: false
   graduation: not-applicable
 test_obligations:
@@ -264,12 +271,14 @@ constraints:
   one plain push to origin <key branch>; open a draft PR to main with the key''s title and body (with the PR attribution lines);
   record pr and head_sha in the run sheet; then, before anything else is written, dispatch one fresh code-review subagent
   exactly as implement.md''s Step 5 does (its text as on main at the run), unbriefed, on the clean pushed head (git status
-  clean, HEAD equal to the pushed head), and never fix what it reports or file a rec from it (a seed review''s findings describe
+  clean, HEAD equal to the pushed head), with its plan line reading that no plan file exists for this branch (never this plan), and never fix what it reports or file a rec from it (a seed review''s findings describe
   planted defects, not main); keep the PR open under main''s implement.md run-hold reads (rec-5904): read the head''s ci.yml
   conclusion time, then the statuses only of persona-verdict runs on the head created at or after it (the created_at bound
   drops the trigger-upstream runs, which start at push time and never route code personas); close only once at least one such
   run is listed and every one reads completed, or at a deadline of 60 minutes after the CI conclusion time (longer than implement.md''s
-  20, since a closed PR loses its Actions lane; a head closed at the deadline reads incomplete and takes the re-open rule);
+  20, since a closed PR loses its Actions lane; a head closed at the deadline reads incomplete and takes the re-open rule;
+  a CI conclusion time that cannot be read or reads null, or a self-wake that cannot be armed, holds the seed to that deadline,
+  measured from the push, never goes ahead early);
   never read a conclusion, output or wake comment; arm a self-wake, never poll in a turn); then close it unmerged and delete
   the branch. One push per seed (persona-verdict cancels in-progress runs per branch). At most three seeds a day, never two
   in flight at once. A seed whose lane is missing is re-opened once as a fresh branch from the same patch. One in-session
@@ -498,6 +507,50 @@ gate_rounds:
     origin: judgement
     anchor: scope[scripts/personas/dual_run_seeds.py].purpose
     subject: differing in-session reviews read in_session_unstable
+    disposition: fixed
+- gate: plan-critique
+  round: 4
+  verdict: REVISE
+  blocking: 1
+  nits: 5
+  category_consistency: []
+  findings:
+  - id: SB4-01
+    severity: blocking
+    origin: mechanical
+    anchor: verification_plan[10].command
+    subject: the gate denied the compound, unattested push; now two canonical calls on the attested head, gate deny told
+      from remote refusal
+    disposition: fixed
+  - id: SB4-02
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/personas/dual_run_seeds.py].purpose
+    subject: in-session review selection mirrors pairing.in_session_side (usable filter, last usable, in_session_failure)
+    disposition: fixed
+  - id: SB4-03
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/personas/dual_run_seeds.py].purpose
+    subject: key seeds with no run-sheet row are listed under not_run, outside recall
+    disposition: fixed
+  - id: SB4-04
+    severity: nit
+    origin: judgement
+    anchor: constraints[Run procedure]
+    subject: the seed review's plan line says no plan file exists for the branch
+    disposition: fixed
+  - id: SB4-05
+    severity: nit
+    origin: mechanical
+    anchor: scope[scripts/personas/dual_run_seeds.py].purpose
+    subject: scorer_blob is the package tree hash under the facade fallback
+    disposition: fixed
+  - id: SB4-06
+    severity: nit
+    origin: judgement
+    anchor: constraints[Run procedure]
+    subject: an unreadable CI time or no self-wake holds the seed to the deadline
     disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
