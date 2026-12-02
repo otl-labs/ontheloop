@@ -396,6 +396,7 @@ def test_registered_in_the_contracts_manifest() -> None:
         "config/agent/data_quality/source_registry.yaml",
         "scripts/contract_rules.py",
         "scripts/executor/jsonl_store.py",
+        "src/schemas/rec.py",
         "src/common/ducklake_scd2_schema.py",
         "scripts/ops_portal/write_validators.py",
         "scripts/checks/contracts/**",
