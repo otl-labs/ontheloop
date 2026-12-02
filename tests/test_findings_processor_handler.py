@@ -2,231 +2,63 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import logging
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 import src.data.handlers.findings_processor_handler as proc_mod
-from src.data.handlers.findings_processor_handler import _next_agent_rec_id, handler
+from scripts.lambda_manifest import load, stage_bundle
+from src.data.handlers.findings_processor_handler import handler
+
+_ROOT = Path(__file__).resolve().parents[1]
+_SMOKE_KEYS = {"unified_count", "new_rec_count", "duplicate_count", "queue_entries_written", "skipped_comparison"}
+_QUEUE_KEY = "priority-queue/.priority-queue.jsonl"
 
 
-class TestNextAgentRecId:
-    """Tests for _next_agent_rec_id()."""
-
-    def test_returns_agent_001_for_empty_list(self) -> None:
-        assert _next_agent_rec_id([]) == "agent-001"
-
-    def test_returns_next_sequential_id(self) -> None:
-        recs = [{"id": "agent-001"}, {"id": "agent-002"}, {"id": "agent-003"}]
-        assert _next_agent_rec_id(recs) == "agent-004"
-
-    def test_skips_non_agent_ids(self) -> None:
-        recs = [{"id": "rec-001"}, {"id": "rec-002"}]
-        assert _next_agent_rec_id(recs) == "agent-001"
-
-    def test_handles_mixed_ids(self) -> None:
-        recs = [{"id": "rec-001"}, {"id": "agent-005"}, {"id": "rec-010"}]
-        assert _next_agent_rec_id(recs) == "agent-006"
-
-    def test_handles_malformed_ids(self) -> None:
-        recs = [{"id": "agent-xyz"}, {"id": "agent-002"}]
-        assert _next_agent_rec_id(recs) == "agent-003"
+@pytest.fixture(autouse=True)
+def _local_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep every local-mode run out of the repo's logs/ tree and free of ambient PAT or bucket settings."""
+    monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
+    monkeypatch.delenv("GITHUB_PAT", raising=False)
+    monkeypatch.delenv("GITHUB_PAT_SECRET_ARN", raising=False)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    with patch("scripts.s3_log_store._LOGS_DIR", logs):
+        yield logs
 
 
 class TestHandlerStep1DeterministicUnion:
-    """Tests for the deterministic union step (Step 1)."""
+    """Tests for the deterministic union step."""
 
-    def test_unifies_all_findings_local(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Step 1 writes unified.jsonl when no S3 bucket is configured."""
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.delenv("GITHUB_PAT", raising=False)
-        monkeypatch.delenv("GITHUB_PAT_SECRET_ARN", raising=False)
-
-        log_dir = tmp_path / "logs"
-        log_dir.mkdir()
-
+    def test_unifies_all_findings_local(self, _local_logs: Path) -> None:
         findings = [{"title": "stale doc", "source": "doc-freshness/ts"}]
 
-        with (
-            patch("scripts.s3_log_store.read_all_agent_findings", return_value=findings),
-            patch.object(proc_mod, "_get_github_pat", return_value=""),
-            patch("scripts.s3_log_store._LOGS_DIR", log_dir),
-        ):
+        with patch("scripts.s3_log_store.read_all_agent_findings", return_value=findings):
             result = handler({}, None)
 
         assert result["unified_count"] == 1
-        unified_path = log_dir / "findings" / "unified.jsonl"
+        unified_path = _local_logs / "findings" / "unified.jsonl"
         assert unified_path.exists()
         data = json.loads(unified_path.read_text(encoding="utf-8").strip())
         assert data["title"] == "stale doc"
 
-    def test_skips_comparison_when_no_pat(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.delenv("GITHUB_PAT", raising=False)
-        monkeypatch.delenv("GITHUB_PAT_SECRET_ARN", raising=False)
-
-        with (
-            patch("scripts.s3_log_store.read_all_agent_findings", return_value=[]),
-            patch.object(proc_mod, "_get_github_pat", return_value=""),
-            patch("scripts.s3_log_store._LOGS_DIR", Path("/tmp/__nonexistent")),
-        ):
-            # Patch open to avoid file write errors for empty findings
-            with patch("builtins.open", MagicMock()):
-                result = handler({}, None)
+    def test_skips_comparison_when_no_pat(self) -> None:
+        with patch("scripts.s3_log_store.read_all_agent_findings", return_value=[]):
+            result = handler({}, None)
 
         assert result["skipped_comparison"] is True
         assert result["new_rec_count"] == 0
 
 
-class TestHandlerStep2AgentComparison:
-    """Tests for the agent comparison step (Step 2)."""
-
-    def _make_comparison_response(self, duplicate_ids: list[str], new_recs: list[dict]) -> dict:
-        content = json.dumps({"duplicate_ids": duplicate_ids, "new_recommendations": new_recs})
-        return {"choices": [{"message": {"content": content}}]}
-
-    def test_appends_new_recommendations(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.setenv("GITHUB_PAT", "ghp_test")
-
-        new_rec = {
-            "title": "Fix stale ARCHITECTURE.md",
-            "file": "docs/ARCHITECTURE.md",
-            "context": "File not updated in 30 days",
-            "acceptance": "Update doc to match current code",
-            "priority": "medium",
-            "effort": "low",
-            "automatable": False,
-            "risk": "low",
-            "source_findings": ["doc-freshness/ts"],
-        }
-        api_response = self._make_comparison_response([], [new_rec])
-
-        with (
-            patch("scripts.s3_log_store.read_all_agent_findings", return_value=[{"title": "stale"}]),
-            patch("scripts.s3_log_store.read_jsonl", return_value=[]),
-            patch("scripts.s3_log_store.append_jsonl", return_value=True),
-            patch.object(proc_mod, "_get_github_pat", return_value="ghp_test"),
-            patch.object(proc_mod, "_load_compare_prompt", return_value="compare prompt"),
-            patch("scripts.llm.github_models_client.chat_completion", return_value=api_response),
-            patch("scripts.s3_log_store._LOGS_DIR", Path("/tmp/__nonexistent")),
-            patch("builtins.open", MagicMock()),
-        ):
-            result = handler({}, None)
-
-        assert result["new_rec_count"] == 1
-        assert result["duplicate_count"] == 0
-
-    def test_records_duplicate_ids(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.setenv("GITHUB_PAT", "ghp_test")
-        api_response = self._make_comparison_response(["agent-001", "agent-002"], [])
-        existing = [{"id": "agent-001"}, {"id": "agent-002"}]
-
-        with (
-            patch("scripts.s3_log_store.read_all_agent_findings", return_value=[{"title": "stale"}]),
-            patch("scripts.s3_log_store.read_jsonl", return_value=existing),
-            patch.object(proc_mod, "_get_github_pat", return_value="ghp_test"),
-            patch.object(proc_mod, "_load_compare_prompt", return_value="compare prompt"),
-            patch("scripts.llm.github_models_client.chat_completion", return_value=api_response),
-            patch("scripts.s3_log_store._LOGS_DIR", Path("/tmp/__nonexistent")),
-            patch("builtins.open", MagicMock()),
-        ):
-            result = handler({}, None)
-
-        assert result["duplicate_count"] == 2
-        assert result["new_rec_count"] == 0
-
-    def test_assigns_agent_namespace_ids(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.setenv("GITHUB_PAT", "ghp_test")
-
-        new_rec = {
-            "title": "New finding",
-            "file": "src/foo.py",
-            "context": "ctx",
-            "acceptance": "acc",
-            "priority": "low",
-            "effort": "low",
-            "automatable": False,
-            "risk": "low",
-            "source_findings": [],
-        }
-        api_response = self._make_comparison_response([], [new_rec])
-        appended_entries: list[dict] = []
-
-        def capture_append(key: str, entry: dict) -> bool:
-            appended_entries.append(entry)
-            return True
-
-        with (
-            patch("scripts.s3_log_store.read_all_agent_findings", return_value=[{"title": "f"}]),
-            patch("scripts.s3_log_store.read_jsonl", return_value=[]),
-            patch("scripts.s3_log_store.append_jsonl", side_effect=capture_append),
-            patch.object(proc_mod, "_get_github_pat", return_value="ghp_test"),
-            patch.object(proc_mod, "_load_compare_prompt", return_value="compare prompt"),
-            patch("scripts.llm.github_models_client.chat_completion", return_value=api_response),
-            patch("scripts.s3_log_store._LOGS_DIR", Path("/tmp/__nonexistent")),
-            patch("builtins.open", MagicMock()),
-        ):
-            handler({}, None)
-
-        assert len(appended_entries) == 1
-        assert appended_entries[0]["id"].startswith("agent-")
-        assert appended_entries[0]["status"] == "open"
-        assert appended_entries[0]["source"] == "agent-cron"
-
-    def test_handles_api_error_gracefully(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.setenv("GITHUB_PAT", "ghp_test")
-        api_response = {"error": True, "message": "Rate limit exceeded"}
-
-        with (
-            patch("scripts.s3_log_store.read_all_agent_findings", return_value=[{"title": "f"}]),
-            patch("scripts.s3_log_store.read_jsonl", return_value=[]),
-            patch.object(proc_mod, "_get_github_pat", return_value="ghp_test"),
-            patch.object(proc_mod, "_load_compare_prompt", return_value="compare prompt"),
-            patch("scripts.llm.github_models_client.chat_completion", return_value=api_response),
-            patch("scripts.s3_log_store._LOGS_DIR", Path("/tmp/__nonexistent")),
-            patch("builtins.open", MagicMock()),
-        ):
-            result = handler({}, None)
-
-        assert "error" in result
-        assert result["new_rec_count"] == 0
-
-    def test_handles_markdown_fenced_json_response(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.setenv("GITHUB_PAT", "ghp_test")
-        fenced_content = '```json\n{"duplicate_ids": [], "new_recommendations": []}\n```'
-        api_response = {"choices": [{"message": {"content": fenced_content}}]}
-
-        with (
-            patch("scripts.s3_log_store.read_all_agent_findings", return_value=[]),
-            patch("scripts.s3_log_store.read_jsonl", return_value=[]),
-            patch.object(proc_mod, "_get_github_pat", return_value="ghp_test"),
-            patch.object(proc_mod, "_load_compare_prompt", return_value="compare prompt"),
-            patch("scripts.llm.github_models_client.chat_completion", return_value=api_response),
-            patch("scripts.s3_log_store._LOGS_DIR", Path("/tmp/__nonexistent")),
-            patch("builtins.open", MagicMock()),
-        ):
-            result = handler({}, None)
-
-        assert result["new_rec_count"] == 0
-        assert "error" not in result
-
-
 class TestHandlerPriorityQueueRouting:
     """Tests for priority-queue-entry extraction and routing."""
 
-    def test_priority_queue_entries_routed_to_overwrite_jsonl(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_priority_queue_entries_routed_to_overwrite_jsonl(self) -> None:
         """Findings with type priority-queue-entry are written via overwrite_jsonl."""
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.delenv("GITHUB_PAT", raising=False)
-        monkeypatch.delenv("GITHUB_PAT_SECRET_ARN", raising=False)
-
         queue_entry = {"type": "priority-queue-entry", "rank": 1, "rec_id": "rec-001", "status": "queued"}
         written_calls: list = []
 
@@ -236,138 +68,158 @@ class TestHandlerPriorityQueueRouting:
 
         with (
             patch("scripts.s3_log_store.read_all_agent_findings", return_value=[queue_entry]),
-            patch.object(proc_mod, "_get_github_pat", return_value=""),
             patch("scripts.s3_log_store.overwrite_jsonl", side_effect=capture_overwrite),
-            patch("builtins.open", MagicMock()),
         ):
             handler({}, None)
 
         assert len(written_calls) == 1
         key, entries = written_calls[0]
-        assert key == "priority-queue/.priority-queue.jsonl"
+        assert key == _QUEUE_KEY
         assert entries == [queue_entry]
 
-    def test_priority_queue_entries_excluded_from_comparison_step(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """priority-queue-entry findings are not passed to the agent comparison."""
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.setenv("GITHUB_PAT", "ghp_test")
-
-        queue_entry = {"type": "priority-queue-entry", "rank": 1, "rec_id": "rec-001", "status": "queued"}
-        normal_entry = {"type": "cluster", "title": "Some finding"}
-        api_response = {"choices": [{"message": {"content": '{"duplicate_ids": [], "new_recommendations": []}'}}]}
-        prompt_received: list[str] = []
-
-        def capture_chat(prompt: str, model: str, api_key: str) -> dict:
-            prompt_received.append(prompt)
-            return api_response
-
-        with (
-            patch("scripts.s3_log_store.read_all_agent_findings", return_value=[queue_entry, normal_entry]),
-            patch("scripts.s3_log_store.read_jsonl", return_value=[]),
-            patch("scripts.s3_log_store.overwrite_jsonl", return_value=True),
-            patch.object(proc_mod, "_get_github_pat", return_value="ghp_test"),
-            patch.object(proc_mod, "_load_compare_prompt", return_value="compare prompt"),
-            patch("scripts.llm.github_models_client.chat_completion", side_effect=capture_chat),
-            patch("builtins.open", MagicMock()),
-        ):
-            result = handler({}, None)
-
-        assert result["queue_entries_written"] == 1
-        # The comparison prompt should only see the normal finding
-        assert len(prompt_received) == 1
-        assert "priority-queue-entry" not in prompt_received[0]
-
-    def test_normal_findings_unaffected_by_queue_routing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_normal_findings_unaffected_by_queue_routing(self) -> None:
         """Findings without type priority-queue-entry continue through the existing path."""
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.delenv("GITHUB_PAT", raising=False)
-        monkeypatch.delenv("GITHUB_PAT_SECRET_ARN", raising=False)
-
         normal_finding = {"type": "cluster", "title": "Some cluster finding"}
         overwrite_calls: list = []
 
         with (
             patch("scripts.s3_log_store.read_all_agent_findings", return_value=[normal_finding]),
-            patch.object(proc_mod, "_get_github_pat", return_value=""),
             patch("scripts.s3_log_store.overwrite_jsonl", side_effect=lambda k, e: overwrite_calls.append((k, e)) or True),
-            patch("builtins.open", MagicMock()),
         ):
             result = handler({}, None)
 
         assert result["unified_count"] == 1
         assert result["queue_entries_written"] == 0
-        # overwrite_jsonl should not have been called
         assert overwrite_calls == []
 
-    def test_mixed_findings_correctly_split(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Mixed findings: queue entries routed, remaining passed to comparison."""
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.setenv("GITHUB_PAT", "ghp_test")
-
+    def test_mixed_findings_correctly_split(self) -> None:
+        """Mixed findings: queue entries routed, the remainder unified."""
         queue_entry = {"type": "priority-queue-entry", "rank": 1, "rec_id": "rec-001", "status": "queued"}
         normal_entry = {"type": "root-cause-rec", "title": "Fix something"}
-        api_response = {"choices": [{"message": {"content": '{"duplicate_ids": [], "new_recommendations": []}'}}]}
 
         with (
-            patch(
-                "scripts.s3_log_store.read_all_agent_findings",
-                return_value=[queue_entry, normal_entry],
-            ),
-            patch("scripts.s3_log_store.read_jsonl", return_value=[]),
+            patch("scripts.s3_log_store.read_all_agent_findings", return_value=[queue_entry, normal_entry]),
             patch("scripts.s3_log_store.overwrite_jsonl", return_value=True),
-            patch.object(proc_mod, "_get_github_pat", return_value="ghp_test"),
-            patch.object(proc_mod, "_load_compare_prompt", return_value="compare prompt"),
-            patch("scripts.llm.github_models_client.chat_completion", return_value=api_response),
-            patch("builtins.open", MagicMock()),
         ):
             result = handler({}, None)
 
-        assert result["unified_count"] == 1  # only normal_entry reaches comparison
+        assert result["unified_count"] == 1
         assert result["queue_entries_written"] == 1
 
 
 class TestHandlerComparisonStep:
-    """Tests for the findings_processor comparison step's run/skip branches."""
+    """The comparison step is gone; the handler never calls a model."""
 
-    def _make_comparison_response(self) -> dict:
-        content = '{"duplicate_ids": [], "new_recommendations": []}'
-        return {"choices": [{"message": {"content": content}}]}
-
-    def test_comparison_runs_when_pat_available(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The comparison step calls the model when a PAT is available."""
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.setenv("GITHUB_PAT", "ghp_test")
-
+    def test_comparison_skipped_when_pat_unavailable(self) -> None:
         with (
             patch("scripts.s3_log_store.read_all_agent_findings", return_value=[]),
-            patch("scripts.s3_log_store.read_jsonl", return_value=[]),
-            patch.object(proc_mod, "_get_github_pat", return_value="ghp_test"),
-            patch.object(proc_mod, "_load_compare_prompt", return_value="compare"),
-            patch(
-                "scripts.llm.github_models_client.chat_completion",
-                return_value=self._make_comparison_response(),
-            ) as mock_chat,
-            patch("builtins.open", MagicMock()),
-        ):
-            result = handler({}, None)
-
-        mock_chat.assert_called_once()
-        assert result["new_rec_count"] == 0
-        assert not result.get("skipped_comparison")
-
-    def test_comparison_skipped_when_pat_unavailable(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The comparison step is skipped (no model call) when no PAT is available."""
-        monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        monkeypatch.delenv("GITHUB_PAT", raising=False)
-        monkeypatch.delenv("GITHUB_PAT_SECRET_ARN", raising=False)
-
-        with (
-            patch("scripts.s3_log_store.read_all_agent_findings", return_value=[]),
-            patch.object(proc_mod, "_get_github_pat", return_value=""),
             patch("scripts.llm.github_models_client.chat_completion") as mock_chat,
-            patch("builtins.open", MagicMock()),
         ):
             result = handler({}, None)
 
         mock_chat.assert_not_called()
         assert result.get("skipped_comparison") is True
+
+
+def _imported_modules(source: str) -> set[str]:
+    mods: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            mods.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            mods.add(node.module)
+            mods.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return mods
+
+
+def test_rec_append_step_is_retired(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a PAT present the handler neither compares nor appends and returns the five-key dict."""
+    monkeypatch.setenv("GITHUB_PAT", "dummy-token")
+    finding = {"type": "cluster", "title": "A normal finding"}
+
+    with (
+        patch("scripts.s3_log_store.read_all_agent_findings", return_value=[finding]),
+        patch("scripts.llm.github_models_client.chat_completion") as mock_chat,
+        patch("scripts.s3_log_store.read_jsonl") as mock_read,
+        patch("scripts.s3_log_store.append_jsonl") as mock_append,
+    ):
+        result = handler({}, None)
+
+    mock_chat.assert_not_called()
+    mock_append.assert_not_called()
+    mock_read.assert_not_called()
+    assert result == {
+        "unified_count": 1,
+        "new_rec_count": 0,
+        "duplicate_count": 0,
+        "queue_entries_written": 0,
+        "skipped_comparison": True,
+    }
+
+
+def test_result_matches_deployed_smoke_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("S3_LOG_BUCKET", "test-bucket")
+    queue_entry = {"type": "priority-queue-entry", "rank": 1}
+    normal = {"type": "cluster", "title": "n"}
+    s3 = MagicMock()
+    clients: list[str] = []
+
+    def fake_client(service: str, **_: object) -> MagicMock:
+        clients.append(service)
+        return s3
+
+    with (
+        patch("scripts.s3_log_store.read_all_agent_findings", return_value=[queue_entry, normal]),
+        patch("scripts.s3_log_store.overwrite_jsonl", return_value=True) as mock_overwrite,
+        patch("boto3.client", side_effect=fake_client),
+    ):
+        result = handler({}, None)
+
+    body = s3.put_object.call_args.kwargs["Body"].decode("utf-8")
+    assert [json.loads(line) for line in body.splitlines()] == [normal]
+    mock_overwrite.assert_called_once_with(_QUEUE_KEY, [queue_entry])
+    assert clients and set(clients) == {"s3"}
+    assert set(result) == _SMOKE_KEYS
+    assert result["unified_count"] == 1
+    assert result["queue_entries_written"] == 1
+    assert result["skipped_comparison"] is True
+
+
+def test_unified_write_failure_is_logged_not_raised(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setenv("S3_LOG_BUCKET", "test-bucket")
+    s3 = MagicMock()
+    s3.put_object.side_effect = RuntimeError("boom")
+
+    with (
+        patch("scripts.s3_log_store.read_all_agent_findings", return_value=[{"title": "n"}]),
+        patch("boto3.client", return_value=s3),
+        caplog.at_level(logging.ERROR, logger=proc_mod.logger.name),
+    ):
+        result = handler({}, None)
+
+    assert any(r.levelno == logging.ERROR and "unified.jsonl" in r.getMessage() for r in caplog.records)
+    assert set(result) == _SMOKE_KEYS
+    assert result["unified_count"] == 1
+
+
+def test_handler_has_no_comparison_surface() -> None:
+    for name in ("_get_github_pat", "_load_compare_prompt", "_next_agent_rec_id", "_AGENT_RECS_KEY"):
+        assert not hasattr(proc_mod, name), name
+    imported = _imported_modules(Path(proc_mod.__file__).read_text(encoding="utf-8"))
+    banned = [m for m in imported if m.split(".")[:2] in (["scripts", "executor"], ["scripts", "llm"])]
+    assert banned == []
+
+
+def test_handler_first_party_imports_are_bundled(tmp_path: Path) -> None:
+    manifest = load(_ROOT / "src" / "lambdas" / "data-pipeline" / "manifest.yaml")
+    stage_bundle(manifest, tmp_path, skip_pip=True)
+    imported = _imported_modules(Path(proc_mod.__file__).read_text(encoding="utf-8"))
+    first_party = {m for m in imported if m.split(".")[0] in ("scripts", "src")}
+    assert first_party
+    missing = []
+    for mod in sorted(first_party):
+        base = tmp_path.joinpath(*mod.split("."))
+        parent = tmp_path.joinpath(*mod.split(".")[:-1])
+        if not (base.with_suffix(".py").is_file() or (base / "__init__.py").is_file() or parent.with_suffix(".py").is_file()):
+            missing.append(mod)
+    assert missing == []
