@@ -121,3 +121,13 @@ def test_seed_roles_present(fixture_project: Path) -> None:
     for name, path in expected.items():
         assert table[name].path == path
     load_roles.cache_clear()
+
+
+def test_roots_not_a_mapping_refused() -> None:
+    with pytest.raises(PathRoleError, match="roots must be a mapping"):
+        parse_roles("roots: [a]\nroles: {}\n", "label")
+
+
+def test_unreadable_table_fails_loudly(tmp_path: Path) -> None:
+    with pytest.raises(PathRoleError, match="cannot read the role table"):
+        load_roles(tmp_path)

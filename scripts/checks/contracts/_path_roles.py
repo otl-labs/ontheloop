@@ -40,9 +40,7 @@ def _structure(table: RoleTable) -> list[str]:
     return out
 
 
-def _bucket_ok(role: Role, row: release_table.Row | None, table: RoleTable) -> bool:
-    if row is None:
-        return False
+def _bucket_ok(role: Role, row: release_table.Row, table: RoleTable) -> bool:
     kind = table.roots[role.root]
     if kind == "release_root":
         return row.kind == "bucket" and row.bucket == "release_schema_defaults"

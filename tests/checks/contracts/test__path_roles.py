@@ -149,3 +149,22 @@ def test_classification_outcomes(tmp_path: Path, root_name: str, path: str, ok: 
     _add(root, "probe", {"root": root_name, "path": path, "required": False})
     findings = [f for f in check_path_roles(root) if "role probe" in f]
     assert (findings == []) is ok, findings
+
+
+def test_non_mapping_semantics_is_a_finding(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    _edit(root, lambda b: b.update(semantics="x"))
+    assert "semantics must be a mapping" in _joined(check_path_roles(root))
+
+
+def test_unreadable_classification_is_a_finding(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / "docs/contracts/release-classification.yaml").unlink()
+    assert "cannot read release classification" in _joined(check_path_roles(root))
+
+
+def test_missing_project_root_is_a_finding(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    cfg = yaml.safe_load((root / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"))["files"]
+    (root / cfg["project_file"]).unlink()
+    assert "no project root" in _joined(check_path_roles(root)) or "holds no" in _joined(check_path_roles(root))
