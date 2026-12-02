@@ -32,7 +32,8 @@ scope:
       that a flip on fewer than N consecutive counted PRs is an operator override recorded by the flip plan as a dated
       T4.29 c4 amendment, never a count rule (context); variance_note records how attempts were obtained (job-level
       re-runs of the persona-verdict run job on merged plan PR heads, which also add decision_scout attempts rec-5809's
-      calibration will read) and the Actions and in-session changed-head counts, says variance.in_session_runs_on_seeds
+      calibration will read) and the read-back's combined variance.heads_changed and heads_with_repeats (the tool
+      prints no per-lane split), says variance.in_session_runs_on_seeds
       was read on the 10 live step-3 heads (there is no seed bank) and max_changed_heads applied once across
       both lanes (every repeated input in the window, the 30 picked heads plus any natural repeat, as the tool's
       variance.untrusted reads it), and says no variance re-run happens after counting_starts (rec-5861 owns the
@@ -48,7 +49,8 @@ scope:
   - file: tests/personas/test_dual_run_plan_critic.py
     action: Modify
     purpose: >-
-      New node test_plan_critic_row_is_counting_with_n_at_least_20: the committed row parses with status counting and
+      New node test_plan_critic_row_is_counting_with_n_at_least_20: the committed row parses with status counting or
+      closed (so the flip's later status change needs no new reversal) and
       an integer n; n_rule names the rule (the literal "max(20, ceil(20 / r))") and carries exactly one "r = <a>/<b>"
       the node parses by regex, asserting b >= 20, 0 < a <= b and n == min(40, 5 * ceil(max(20, ceil(20 * b / a)) / 5))
       in integer arithmetic (so 20 <= n <= 40 and n % 5 == 0 follow).
@@ -105,11 +107,11 @@ verification_plan:
       and the plan path is the worktree's copy. The worktree's .venv is a symlink to the main checkout's; .gitignore's
       .venv/ is directory-only and does not match a symlink, so an unslashed .venv line goes in the shared
       info/exclude first (untracked, applies to every worktree), keeping the worktree clean.
-    command: E="$(git rev-parse --git-common-dir)/info/exclude"; { grep -qxF .venv "$E" || echo .venv >> "$E"; } && git worktree add --detach "$SCRATCH/repeat-<n>" <round-1 head sha> && ln -s "$PWD/.venv" "$SCRATCH/repeat-<n>/.venv" && git -C "$SCRATCH/repeat-<n>" status --porcelain | wc -l
+    command: git fetch --quiet origin pull/<n>/head && E="$(git rev-parse --git-common-dir)/info/exclude"; { grep -qxF .venv "$E" || echo .venv >> "$E"; } && git worktree add --detach "$SCRATCH/repeat-<n>" <round-1 head sha> && ln -s "$PWD/.venv" "$SCRATCH/repeat-<n>/.venv" && git -C "$SCRATCH/repeat-<n>" status --porcelain | wc -l
     expected: >-
       0 (a clean worktree) for each of the 10 heads (checked 2026-12-01 on the plan head: 0); each repeat's
-      PERSONA_RESULT has subject_sha equal to the round-1 head and subject_dirty false; step 5's read-back lists two
-      in-session run refs on that head. A repeat whose definition_sha256 or served model differs from the original
+      PERSONA_RESULT has subject_sha equal to the round-1 head and subject_dirty false, and its own capture row exists
+      (fix_if). A repeat whose definition_sha256 or served model differs from the original
       round's is excluded and replaced by the next merged PR; an unstable head's report names input drift (main moved
       since the round) as a possible cause.
     fix_if: >-
@@ -134,7 +136,10 @@ verification_plan:
       round-1 head is still due a repeat. gh REST is the route because thread sessions have no
       GitHub MCP server (2026-11-30 ruling) and the job re-run endpoint is REST.
     command: gh api -X POST repos/otl-labs/ontheloop/actions/jobs/<run job id>/rerun
-    expected: exit 0 (gh prints no body on 201) for each re-run; each concluded attempt that is not a placement stop posts a fresh plan_critic check.
+    expected: >-
+      exit 0 (gh prints no body on 201) for each re-run; each concluded attempt that is not a placement stop posts a
+      fresh plan_critic check, and the run's attempt listing (gh api repos/otl-labs/ontheloop/actions/runs/<id>/attempts/<k>)
+      shows three verdict-bearing attempts per head.
     fix_if: >-
       A concluded attempt that is not a placement stop has no fresh verdict check (its attempt's run_ref), or a second
       placement stop on the same head; stop (trip 5).
@@ -147,11 +152,11 @@ verification_plan:
       (constraints).
     command: bin/venv-python -m scripts.personas.dual_run --persona plan_critic --day-from <D0> --day-to <D1> --profile agent_platform
     expected: >-
-      One JSON object with status calibrating, each of the 20 step-4 heads holding three verdict-bearing Actions run
-      refs, n_rule_inputs (revise_prs a, paired_prs b) and the figures the stop trips read; registration_sha256 equals origin/main's
+      One JSON object with status calibrating, variance.heads_with_repeats at least 30 (the 30 picked heads; the tool
+      lists one run ref per head, so the three-attempt minimum is read from step 4's own attempt listing), n_rule_inputs (revise_prs a, paired_prs b) and the figures the stop trips read; registration_sha256 equals origin/main's
       persona-dual-run.yaml sha256. Round-1 agreement is reported apart, derived from each window PR's first paired
       head and labelled derived in the PR body (the tool prints no round_one field).
-    fix_if: A typed error or a step-4 head with fewer than three verdict-bearing attempts; route to this planner.
+    fix_if: A typed error or variance.heads_with_repeats below 30; route to this planner.
     hermetic: false
     graduation: not-applicable
   - step: 6
@@ -187,10 +192,10 @@ verification_plan:
   - step: 9
     phase: pre-deploy
     action: The build PR body carries the calibration read-back (AC2); <n> is the build PR number.
-    command: B="$(gh api repos/otl-labs/ontheloop/pulls/<n> --jq .body)"; for v in "r = <a>/<b>" "n = <N>" "dual_run tree <tool tree hash>" "first D0 <D0 first>" "final D0 <D0 final>" "D1 <D1>" "Actions heads_changed <x>" "in-session heads_changed <y>" registration_sha256 head_ref_force_pushed round_one; do printf '%s %s\n' "$(grep -cF -- "$v" <<<"$B")" "$v"; done
+    command: B="$(gh api repos/otl-labs/ontheloop/pulls/<n> --jq .body)"; for v in "r = <a>/<b>" "n = <N>" "dual_run tree <tool tree hash>" "first D0 <D0 first>" "final D0 <D0 final>" "D1 <D1>" "heads_changed <x>" "heads_with_repeats <y>" registration_sha256 head_ref_force_pushed round_one; do printf '%s %s\n' "$(grep -cF -- "$v" <<<"$B")" "$v"; done
     expected: >-
       Every printed count is at least 1. n_rule and variance_note write each figure in the same labelled form (for
-      example "n = 25", "Actions heads_changed 0"), so a bare common numeral never satisfies the check.
+      example "n = 25", "heads_changed 0"), so a bare common numeral never satisfies the check.
     fix_if: A figure is missing; add the read-back to the PR body.
     hermetic: false
     graduation: not-applicable
@@ -304,7 +309,8 @@ context:
     ("calibrating", None) status and n half) at 15:20 UTC. Variance escalation (PCC4-01, card, 18:18 UTC): one
     max_changed_heads limit across both lanes, as the tool's variance.untrusted reads it (trip 3). Round-6 REVISE
     escalation (card, 2026-12-02 13:13 UTC): fix and run one more round; round-7 REVISE (card, 13:38 UTC): the tool prints a
-    and b (rec-5901, a prerequisite) and round 8 runs.
+    and b (rec-5901, a prerequisite) and round 8 runs; round-8 REVISE (card, 14:29 UTC): fix and merge
+    without another round.
   - >-
     Day-one read-back (2026-12-01, 11 plan PRs, tool at cdaac081, pre-prerequisite): no_verdict_share 0.75
     (cancelled_by_push dominant; PR 2642 all 4 round heads), 0 in-session REVISE pairs. Probe: job re-run of run
@@ -384,6 +390,9 @@ gate_rounds:
   - gate: plan-critique
     round: 4
     verdict: REVISE
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator
     blocking: 1
     nits: 5
     category_consistency: []
@@ -407,6 +416,9 @@ gate_rounds:
   - gate: plan-critique
     round: 6
     verdict: REVISE
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator
     blocking: 1
     nits: 3
     category_consistency: []
@@ -418,6 +430,9 @@ gate_rounds:
   - gate: plan-critique
     round: 7
     verdict: REVISE
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator
     blocking: 1
     nits: 4
     category_consistency: []
@@ -427,6 +442,19 @@ gate_rounds:
       - {id: PCC7-N2, severity: nit, origin: judgement, anchor: "verification_plan.step3.fix_if", subject: "the first repeat's own capture row is read", disposition: fixed}
       - {id: PCC7-N3, severity: nit, origin: judgement, anchor: "constraints[Stop trips].trip3", subject: "variance covers every repeated input, natural repeats included", disposition: fixed}
       - {id: PCC7-N4, severity: nit, origin: mechanical, anchor: "scope[docs/contracts/persona-dual-run.yaml].purpose", subject: "the row's pairing text claims a round_one field the tool does not print; the build files a rec for it and labels round_one derived", disposition: build-note}
+  - gate: plan-critique
+    round: 8
+    verdict: REVISE
+    escalated: true
+    escalation_choice: accept-with-deferral
+    escalation_decider: operator
+    blocking: 1
+    nits: 2
+    category_consistency: []
+    findings:
+      - {id: PCC8-01, severity: blocking, origin: judgement, anchor: "verification_plan.step5.expected", subject: "the plan expected per-head attempt refs and a per-lane changed split the tool does not print; checks re-pointed at heads_with_repeats, combined heads_changed and step 4's attempt listing", disposition: fixed}
+      - {id: PCC8-N1, severity: nit, origin: mechanical, anchor: "verification_plan.step3.command", subject: "fetch pull/<n>/head before the worktree add", disposition: fixed}
+      - {id: PCC8-N2, severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the new node accepts status counting or closed", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
