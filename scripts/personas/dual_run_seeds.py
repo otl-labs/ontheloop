@@ -140,7 +140,7 @@ def _diff_lines(git: Git, head: str) -> Counter[tuple[str, str]] | None:
 
 def _in_session(facts: HeadFacts) -> tuple[Review | None, str | None]:
     review, why = pairing.in_session_side(facts)
-    return review, {"unstable": "in_session_unstable", "no_pair": "in_session_missing"}.get(why or "", why)
+    return review, {"unstable": "in_session_unstable", "no_pair": "in_session_failure"}.get(why or "", why)
 
 
 class Scorer:
@@ -254,6 +254,11 @@ def _share(defects: list[dict[str, Any]], lane: str) -> float | None:
 def score(
     persona: str, key_path: Path, patches: Path, sheet: Path, findings: Path, git: Git, scorer_path: Path
 ) -> dict[str, Any]:
+    """Score a run sheet against the registered key; returns replaced, replaced_complete, not_run, seeded_breaks, recall.
+
+    Inputs: persona name, key file, patch dir, run-sheet file, findings JSONL, a git callable, the scorer's own path.
+    Raises ScoreError with a typed refusal code when an input is unregistered, missing or malformed.
+    """
     if persona not in REGISTERED:
         raise ScoreError("persona_unregistered")
     if file_sha256(key_path) != REGISTERED[persona]:

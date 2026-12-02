@@ -292,6 +292,8 @@ def test_a_head_missing_a_lane_is_incomplete(env: Env) -> None:
     assert reasons(env.score(sheet, env.findings(*split))) == {"in_session_unstable"}
     broken = rows("in_session", env.head, 1, "PROCEED", parse_status="unparsed") + rows("actions", env.head, 3, "PROCEED")
     assert reasons(env.score(sheet, env.findings(*broken))) == {"in_session_failure"}
+    absent = rows("actions", env.head, 3, "PROCEED")
+    assert reasons(env.score(sheet, env.findings(*absent))) == {"in_session_failure"}
 
 
 def test_an_unresolved_or_ambiguous_anchor_is_incomplete(env: Env, capsys: pytest.CaptureFixture[str]) -> None:
