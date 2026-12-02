@@ -45,7 +45,7 @@ from typing import Callable, Sequence
 
 PROTECTED_BRANCHES = frozenset({"main"})
 
-DEFAULT_MIN_AGE_HOURS = 48.0
+DEFAULT_MIN_AGE_HOURS = 24.0
 _PR_QUERY_LIMIT = "200"
 
 # Guard and class sentinels. These strings are the classifier's vocabulary: they appear in the
