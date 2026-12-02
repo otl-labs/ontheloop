@@ -109,9 +109,8 @@ verification_plan:
     expected_literals: ['8 passed']
     graduation: waive
     graduation_waiver_reason: >-
-      the step is a one-time lock proof on a row that exists only after this build merges; the counting node accepts
-      counting or closed, so it stays green through the flip, and the existing code_reviewer dual-run nodes already guard
-      the n floor and the calibrating behaviour
+      the counting node runs in the regular pytest suite on every PR after merge, so it is already a standing guard; the
+      step itself is the one-time lock proof that the row and the nodes agree at the lock commit
   - step: 2
     phase: pre-deploy
     action: >-
@@ -131,7 +130,8 @@ verification_plan:
     fix_if: >-
       At the start: a node is missing, the pin predates bb294000, or an image input changed after the pin; the
       calibration has not started; wait for the prerequisite or the re-pin (an agent opens it, the operator merges it,
-      Decision 296). At handoff: the digest moved after M; the segment rule moves D0 and the window is read again.
+      Decision 296). At handoff: the digest moved after M; the segment rule moves D0, M becomes that re-pin's merge commit, step 3 is
+      re-run on the new segment, and the window is read again.
     hermetic: false
     graduation: not-applicable
   - step: 3
@@ -210,7 +210,7 @@ verification_plan:
       (constraints). The read takes about 30 minutes for three days, so it runs as a Bash background task (run_in_background,
       timeout 7200000); a timeout is a typed error under fix_if, routed to this planner, never a partial read.
     command: |-
-      bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from <D0> --day-to <D1> --profile agent_platform
+      GH_TOKEN="$(gh auth token)" bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from <D0> --day-to <D1> --profile agent_platform
     expected: >-
       One JSON object with status calibrating, variance.heads_with_repeats at least 30, variance.heads_changed and
       variance.untrusted, the figures the stop trips read, and rec-5901's n_rule_inputs {revise_prs: a, paired_prs: b}, the
@@ -425,8 +425,9 @@ constraints:
     only after that head's in-session review returned.
   - >-
     Pin churn (CRC5-04): every re-pin or lane-definition edit moves D0, and seven re-pins landed 2026-11-25..12-02. At
-    window start the build session asks the coordinator to hold non-urgent persona-image re-pins and code_reviewer
-    definition edits until the lock PR merges or a trip fires, and to land the v6 re-pin at a point that suits rec-5805's
+    window start the build session asks the coordinator to hold non-urgent persona-image re-pins and edits to either lane's
+    definition (docs/contracts/personas/code_reviewer.yaml, .claude/skills/code-review/SKILL.md, the implement.md trial
+    subsection, the thinking or effort selection) until the lock PR merges or a trip fires, and to land the v6 re-pin at a point that suits rec-5805's
     plan_critic window too (the digest is a reset source there). The start-only check stays strict (all build.copy and
     build.files inputs): a pin that lags an input is a stale image, so the cost is a re-pin, which the operator merges.
   - >-
@@ -570,6 +571,18 @@ gate_rounds:
       - {id: CRC5-05, severity: nit, origin: judgement, anchor: "verification_plan[6].action", subject: "step 6 background timeout stated", disposition: fixed}
       - {id: CRC5-06, severity: nit, origin: mechanical, anchor: "scope[audits/dual-run/code_reviewer/].action", subject: "directory exists: Modify, records created inside", disposition: fixed}
       - {id: CRC5-07, severity: nit, origin: judgement, anchor: "verification_plan[11].command", subject: "N probed as 'N = <N>'", disposition: fixed}
+  - gate: plan-critique
+    round: 6
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: CRC6-01, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "a digest segment move re-sets M and re-runs step 3", disposition: applied-wording}
+      - {id: CRC6-02, severity: nit, origin: judgement, anchor: rollback, subject: "a re-lock after a revert starts its flip read after the re-lock", disposition: applied-wording}
+      - {id: CRC6-03, severity: nit, origin: judgement, anchor: "constraints[Pin churn]", subject: "the hold names both lanes' definition sources", disposition: applied-wording}
+      - {id: CRC6-04, severity: nit, origin: judgement, anchor: "verification_plan[6].command", subject: "GH_TOKEN named in step 6", disposition: applied-wording}
+      - {id: CRC6-05, severity: nit, origin: judgement, anchor: "verification_plan[1].graduation_waiver_reason", subject: "waiver rests on the node running in the regular suite", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -587,4 +600,7 @@ execution_steps:
   - Edit the code_reviewer row, the test file and the roadmap as scoped, write the disposition records; open the build PR with the read-back in its body.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - 'Report: N, the read-back, verification results, pending-after-merge steps'
-rollback: Revert the lock PR; the row returns to calibrating with n null and nothing has counted.
+rollback: >-
+  Revert the lock PR; the row returns to calibrating with n null and nothing has counted. counting_starts stays the
+  first version ever at counting and a re-lock is not a row reset, so a re-lock after a revert goes through this planner
+  and its flip read starts after the re-lock commit.
