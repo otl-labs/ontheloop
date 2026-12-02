@@ -25,7 +25,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
-from scripts.checks.verification import _implementation_merge
+from scripts.checks.verification import _implementation_merge, post_merge_proof, proof_file
 from scripts.rec_trailer import parse_resolves_trailer
 from scripts.roadmap import approved_text, approved_text_github, review_page
 from scripts.roadmap import approved_text_provenance as provenance
@@ -84,6 +84,16 @@ def _check_trailer(plan_rel: str, bundled: list[str], root: Path, base: str) -> 
             return None
     remedies = "; ".join(trailer_remedy(bundled, found))
     return f"{plan_rel}: branch-commit Resolves trailers {found} != bundled_recommendations {bundled}; {remedies}"
+
+
+def _closure_only_gated(plan_rel: str, data: dict[str, Any], root: Path, base: str) -> str | None:
+    """A proof-gated plan declares in the PR that carries its code (post-merge-proof.yaml); a flip with no other
+    scope file changed is refused."""
+    scope = {s["file"] for s in data.get("scope") or [] if isinstance(s, dict) and isinstance(s.get("file"), str)}
+    changed = set(_git(root, "diff", "--name-only", base, "HEAD").stdout.split())
+    if changed & (scope - {plan_rel}):
+        return None
+    return f"{plan_rel}: closure-only flip of a proof-gated plan refused; it declares in the PR that carries its code"
 
 
 @dataclass
@@ -178,8 +188,13 @@ def validate_merge_step(
     deadline = provenance.Deadline(provenance.DEADLINE_SECONDS)
     for plan_rel in plans:
         data = yaml.safe_load((root / plan_rel).read_text(encoding="utf-8")) or {}
-        bundled = list(data.get("bundled_recommendations") or [])
-        if not in_push and bundled:
+        bundled = post_merge_proof.expected_trailer(data, None, None)
+        gated = proof_file.is_proof_gated(data)
+        if not in_push and gated and _declared_at_head(plan_rel, root):
+            closure = _closure_only_gated(plan_rel, data, root, diff_base)
+            if closure:
+                errors.append(closure)
+        if not in_push and (bundled or gated):
             error = _check_trailer(plan_rel, bundled, root, diff_base)
             if error:
                 errors.append(error)

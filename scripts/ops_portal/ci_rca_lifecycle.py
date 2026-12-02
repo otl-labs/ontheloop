@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from scripts.checks.verification import proof_file
 from scripts.ops_portal._common import ROOT
 from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, derive_ci_rca_priority, preventive_deficiency
 from scripts.ops_portal.closure_gate import changed_files, closure_stamps_applicable, confirmed_repair_track
@@ -38,6 +39,7 @@ _ESCAPE_CLOSURE_REFUSAL_MARKER = "[REC-AUTOCLOSE] Decision 186 closure refusal"
 # commits (which would make EVERY autoclose refuse under the empty/None arm while the workflow
 # stays green by design) is greppable apart from a normal plan-leg refusal.
 _MERGE_LEG_PLAN_ONLY_REFUSAL_MARKER = "[REC-AUTOCLOSE] merge-leg refusal (plan-only diff)"
+_PROOF_GATED_REFUSAL_MARKER = "[REC-AUTOCLOSE] PROOF-GATED refusal (docs/contracts/post-merge-proof.yaml)"
 _MERGE_LEG_EMPTY_REFUSAL_MARKER = "[REC-AUTOCLOSE] merge-leg refusal (empty/unresolvable diff)"
 
 # Decision 201 acceptance-verdict refusal marker: a THIRD, distinct constant, never shared with
@@ -464,6 +466,8 @@ def close_recs_from_trailer(
         _mirror_refusal_to_step_summary(heading, marker)
         return 0
 
+    proof_gated = set(proof_file.closing_refusal(ids, commit_sha, changed, ROOT))
+    fix = proof_file.fix_sha(commit_sha, changed, ROOT)
     resolution = f"Auto-closed by rec-autoclose workflow: merge commit {commit_sha} (run: {run_url})"
     exit_code = 0
 
@@ -471,6 +475,13 @@ def close_recs_from_trailer(
 
     for rec_id in ids:
         existing = recs_cache.get(rec_id)
+        if rec_id in proof_gated:
+            marker = (
+                f"{_PROOF_GATED_REFUSAL_MARKER}: {rec_id} left OPEN -- closes only on its plan's first all-PASS proof merge"
+            )
+            print(marker)
+            _mirror_refusal_to_step_summary(_PROOF_GATED_REFUSAL_MARKER, marker)
+            continue
         if existing and existing.get("status") == "closed":
             print(f"rec-autoclose: {rec_id} already closed -- skipping (idempotent)")
             continue
@@ -481,7 +492,7 @@ def close_recs_from_trailer(
             continue
         stamp_kwargs: dict = {}
         if closure_stamps_applicable(existing.get("context_v2_json") if existing else None):
-            stamp_kwargs["closure_fix_sha"] = commit_sha
+            stamp_kwargs["closure_fix_sha"] = fix
         try:
             update_rec(
                 rec_id,
@@ -514,8 +525,8 @@ def close_recs_from_trailer(
         # No-op for non-ci_rca recs; idempotent alongside closure_fix_sha for ci_rca ones.
         if existing and existing.get("source") == "ci_rca":
             try:
-                stamp_fixed_by_sha(rec_id, commit_sha, profile=profile)
-                print(f"rec-autoclose: stamped fixed_by_sha={commit_sha} on {rec_id}")
+                stamp_fixed_by_sha(rec_id, fix, profile=profile)
+                print(f"rec-autoclose: stamped fixed_by_sha={fix} on {rec_id}")
             except Exception as exc:  # noqa: BLE001 -- best-effort, mirrors the prior inline behaviour
                 print(f"rec-autoclose: WARN could not stamp fixed_by_sha on {rec_id}: {exc}", file=sys.stderr)
 
