@@ -1,0 +1,186 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: implement-merge-hold
+intent: While the code_reviewer dual-run row is calibrating or counting, /implement holds every act that starts a new persona-verdict
+  run on its PR or ends the PR (a new head push, update-branch, the merge) until the persona-verdict runs on the current
+  pushed head have status completed, reading status only so the build stays blind, re-checking by timed self-wake and going
+  ahead after 20 minutes, so a build no longer merges before the advisory code_reviewer verdict lands and the dual-run can
+  pair the heads it exists to test (NS.8, NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V1
+plan_path: docs/plans/PLAN-implement-merge-hold.yaml
+phase: 'T4.28 c5 (DUAL-RUN): rec-5904, a prerequisite of rec-5753 (code_reviewer calibration and N lock); mirrors rec-5859
+  (PLAN-plan-critique-push-wait, the /plan push hold).'
+closes_criteria: []
+cites:
+- dec:221
+- dec:229
+amends: []
+introduces: []
+scope:
+- file: .claude/commands/implement.md
+  action: Modify
+  purpose: '(1) "### Dual-run head review (T4.28 c5 trial)": "after the PR head is pushed" becomes "after every push of
+    a PR head (the first push, each fix push and any --force-with-lease rebase push; a GitHub update-branch merge head reads
+    update_branch and gets none)". Replace "The session does not wait for the advisory run: it pushes and merges as Step
+    7 already says." with, in substance: "The session does not wait for the advisory run''s verdict; it holds only on run
+    status. Run hold: while the code_reviewer row is calibrating or counting, once the in-session head review of the PR''s
+    pushed head (`git rev-parse @{u}`, read before any local commit of the hold) has returned and the head''s CI has concluded,
+    hold every act that ends the PR or replaces that head (the merge call or enabling auto-merge; a fix push or --force-with-lease
+    rebase push; GitHub''s update-branch); a push made before the head''s CI concludes is not held. Read the CI conclusion
+    time: `gh api -X GET repos/{owner}/{repo}/actions/workflows/ci.yml/runs -f head_sha=<head> -f event=pull_request --jq
+    ''[.workflow_runs[] | select(.status == "completed")] | max_by(.updated_at) | .updated_at''`, then the statuses only
+    of the persona-verdict runs on the head created at or after it: `gh api -X GET repos/{owner}/{repo}/actions/workflows/persona-verdict.yml/runs
+    --paginate -f event=workflow_run -f per_page=100 -f "created=>=<CI time>" --jq ''.workflow_runs[] | select(.display_title
+    == "persona-verdict pull_request <head>" and .created_at >= "<CI time>") | .status''` (REST with a status-only filter,
+    because a run listing through the GitHub MCP server returns conclusions; the created_at bound drops the trigger-upstream
+    runs, which start at push time). Go ahead once at least one line is printed and every line is completed; any other status,
+    or no line, is live. The deadline is 20 minutes after the CI conclusion time. Check once when the hold starts; while
+    live, write the held head and the deadline in a thread reply (coordinator.yaml liveness.worker_deadline), arm the harness''s
+    verified self-wake and end the turn, re-checking at 10, 15 and 20 minutes after the CI conclusion time; on any wake
+    (self-wake, PR event or message) re-read the statuses and go ahead if done or past the deadline. A wake comment or other
+    PR event is only a cue to re-read the statuses; its body is never read or acted on. Never sleep or poll in a turn (a
+    bounded exception to Decision 76 cl.4''s event-driven CI wait, rec-5877). A failed read is live, never blocked; with
+    no verified self-wake, or when arming it asks for permission or fails, go ahead after the first check. A head lost at
+    the deadline stays as it reads; never re-push to repair it. Known residual: a trigger-upstream run created after CI
+    concluded (a reopen or mark-ready on the same head) passes the filter and can end the hold early." Keep every other
+    clause. No new or kept text contains "wait for the advisory run" or "wait for the persona-verdict run" except after
+    "not" (test_dual_run.py:371,374 pin it unchanged). (2) Step 7: "All GitHub operations use the GitHub MCP tools" gains
+    "except the run hold''s status reads, which use `gh api` REST", and "never busy-wait with a sleep timer or a recurring
+    scheduled re-check" gains "; the run hold in ### Dual-run head review, when it applies, runs before the merge (Commit
+    Flow step 4) or enabling auto-merge and before a push that replaces a CI-concluded head, and is the only timed re-check".'
+- file: tests/personas/test_dual_run_code_reviewer.py
+  action: Create
+  purpose: 'New module (test_dual_run.py has 29 SLOC headroom; rec-5905 adds its node here as Modify with an order edge
+    on rec-5904, and rec-5753 after). Module docstring names rec-5904; one IMPLEMENT_MD read; no helper shared with another
+    test module. Add test_implement_holds_the_merge_until_the_heads_advisory_run_completes: in the trial subsection body
+    (heading to the next "\n## ") "pushes and merges as Step 7 already says" is absent and "Run hold", "every push of a
+    PR head", "ci.yml/runs", "persona-verdict.yml/runs", "--paginate", "| .status''", "@{u}", ".created_at >=", "completed",
+    "20 minutes", "self-wake", "Never sleep or poll", "the merge call", "auto-merge", "update-branch" and "its body is never
+    read" are present; Step 7''s body names the run hold beside "recurring scheduled re-check" and "gh api".'
+bundled_recommendations:
+- rec-5904
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- bin/venv-python -m pytest tests/personas/test_dual_run_code_reviewer.py::test_implement_holds_the_merge_until_the_heads_advisory_run_completes
+  -q passes, and fails against main's .claude/commands/implement.md.
+- tests/personas/test_dual_run.py::test_implement_command_dispatches_the_trial_head_review passes unchanged.
+- rec-5904 reads back closed after the squash merge's Resolves trailer.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The rec-5904 acceptance node passes.
+  command: bin/venv-python -m pytest tests/personas/test_dual_run_code_reviewer.py::test_implement_holds_the_merge_until_the_heads_advisory_run_completes
+    -q
+  expected: exit 0, one node passes
+  fix_if: the node fails; fix implement.md's wording, never the assertion
+  hermetic: true
+  expected_literals:
+  - 1 passed
+  graduation: waive
+  graduation_waiver_reason: a text pin on agent instructions; CI's selection runs the node whenever implement.md or the
+    test changes
+- step: 2
+  phase: pre-deploy
+  action: The existing trial-subsection pin and the dual-run suite pass unchanged.
+  command: bin/venv-python -m pytest tests/personas/test_dual_run.py tests/personas/test_dual_run_code_reviewer.py -q
+  expected: exit 0, no failures
+  fix_if: an existing node fails; fix implement.md, never the assertion (Decision 235)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+- step: 3
+  phase: pre-deploy
+  action: The two status-only reads the hold prescribes, with implement.md's filters and title match, run for a merged build
+    head (PR 2681, read through refs/pull/2681/head, which survives head-branch deletion) and print at least one status
+    line; the created range is bounded to one day so the 1,000-run listing cap cannot drop it on a late build.
+  command: git fetch origin refs/pull/2681/head -q && H=$(git rev-parse FETCH_HEAD) && C=$(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs
+    -f head_sha=$H -f event=pull_request --jq '[.workflow_runs[] | select(.status == "completed")] | max_by(.updated_at)
+    | .updated_at') && E=$(date -u -d "$C + 1 day" +%Y-%m-%dT%H:%M:%SZ) && gh api -X GET repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs
+    --paginate -f event=workflow_run -f per_page=100 -f "created=$C..$E" --jq ".workflow_runs[] | select(.display_title
+    == \"persona-verdict pull_request $H\" and .created_at >= \"$C\") | .status"
+  expected: one or more lines, each a run status (queued, waiting, in_progress or completed), never a conclusion
+  fix_if: 'no line or an error: check the seed (refs/pull/2681/head resolves, its CI and persona-verdict runs exist), then
+    correct the filters or title match in implement.md'
+  hermetic: false
+  graduation: not-applicable
+- step: 4
+  phase: pre-deploy
+  action: The full tier passes on the committed tree (handoff_policy).
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: exit 0 and a verified head
+  fix_if: a failure; fix forward on the branch, never skip a check
+  hermetic: false
+  graduation: not-applicable
+- step: 5
+  phase: post-deploy
+  action: rec-5904 reads back closed after the squash merge's Resolves trailer.
+  command: bin/venv-python -c "from src.common import ducklake_reader_client as c; rows = list(c.make_reader(profile='agent_platform').named('recs_by_ids',
+    ids='rec-5904')); raise SystemExit(0 if len(rows) == 1 and rows[0]['status'] == 'closed' else 1)"
+  expected: exit 0
+  fix_if: the rec stays open; read the trailer-closure job and close it through ops_data_portal once its acceptance passes
+    on main
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a live warehouse read-back
+test_obligations:
+- source: .claude/commands/implement.md
+  behavior: the trial subsection holds the merge and head-replacing pushes until the head's CI-upstream run completes, status
+    only, capped 20 minutes after CI, with a self-wake; every pushed head gets a head review
+  verification_step: 1
+  test_selector: tests/personas/test_dual_run_code_reviewer.py::test_implement_holds_the_merge_until_the_heads_advisory_run_completes
+  red_green_expectation: red before (the subsection says merge without waiting), green after
+constraints:
+- Two files only; no workflow, contract, hook, skill or code change (a queue or per-head concurrency key in persona-verdict.yml
+  is workflow-security code, set aside as in rec-5859).
+- 'Blindness holds: the hold reads run status only, never a conclusion, check run, wake comment or PR activity; it waits
+  on the run concluding, never on its verdict, so the Actions lane stays advisory (Decision 229 cl.4).'
+- Existing test assertions are kept unchanged (Decision 235), including test_dual_run.py's "does not wait for the advisory
+  run" and its no-"wait for the ... run" regex.
+- The trial subsection is the code_reviewer reference_protocol entry (a reset source once counting); merge before rec-5753
+  sets counting.
+- tests/personas/test_dual_run_code_reviewer.py is created here; rec-5905 adds its node as Modify with an order edge on
+  rec-5904.
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'rec-5904; operator chose prerequisites-first 2026-12-02 14:30 UTC (rec-5753 thread). Precedent PLAN-plan-critique-push-wait
+  (rec-5859, #2660). Operator signed off 2026-12-02 15:01 UTC (''write the plan''); Decision 76 WARN and 229 NOTE accepted
+  with note.'
+- 'Why: read-back 2026-11-30..12-02 (43 code PRs) no_verdict_share 0.20 vs 0.10, 8 PRs pr_closed_before_verdict; the CI-upstream
+  persona-verdict run starts at CI completion and takes about 9 minutes (probe 2026-12-02: PR 2681 run 14:30:21-14:39:51,
+  merged 14:32:18; PR 2678 11:40:59-11:49:55, merged 11:42:25).'
+- 'Each code head has a trigger-upstream run (starts at push, about 2 minutes) and a CI-upstream run (starts at CI conclusion,
+  about 9 minutes) under one title; concurrency groups differ by upstream path (.github/workflows/persona-verdict.yml:17-23).
+  Probe 2026-12-02 on PR 2681: CI concluded 14:30:15Z and the created_at-bounded read printed one line, completed (the CI-upstream
+  run).'
+- Runs are matched by display_title, since a workflow_run run's head_sha is main's (precedent context).
+- 'Self-wake: harness profile self_wake (Claude projects: send_later).'
+- 'UNPROVEN effect: whether pr_closed_before_verdict drops is read by rec-5753''s calibration window, which owns the proof.'
+- 'Decision-scout r1 FLAGS_FOUND: WARN Decision 76 cl.4 (timed self-wake re-checks for a CI-started run) and NOTE Decision
+  229 cl.1 (persona step awaited event-driven), both accepted with note as in PLAN-plan-critique-push-wait; rec-5877 owns
+  naming the bounded exception in git-ops.yaml wake_signals, AGENTS.md and coordinator.yaml liveness.scope. CITE: dec:229,
+  dec:221. Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 1. Serves: NS.8 4/5.'
+- 'Blind consult: /mnt/project-files/implement-merge-hold/advisor-brief/ADVICE.md (Q1 b, Q2, Q3, Q4 and Q5 fail-open adopted;
+  per-PR hold bound rejected: each hold is capped and builds rebase rather than update-branch; pin change rejected: the
+  text keeps the pinned phrasing).'
+- 'red_overlap: clear (rec-5906 disjoint, no shared files) 2026-12-02 15:0x UTC.'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:281783074e6415f93e43d35fb1a082304e9688b11efece4e2a53b82a4082c229
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Create tests/personas/test_dual_run_code_reviewer.py with the acceptance node and run it red against main's implement.md.
+- Edit .claude/commands/implement.md per scope (trial subsection run hold and every-push head review; Step 7 sentence).
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'
+rollback: Revert the PR; implement.md returns to merging without the hold.
