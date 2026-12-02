@@ -114,7 +114,7 @@ def validate_rec_id_open(rec_id: str, reader: Callable[[str], list[dict[str, Any
     rows = reader(rec_id)
     if not rows:
         return False
-    return rows[0].get("status") == "open"
+    return rows[0].get("status") in ("open", "in_progress")
 
 
 def _default_reader(profile: Optional[str]) -> Callable[[str], list[dict[str, Any]]]:

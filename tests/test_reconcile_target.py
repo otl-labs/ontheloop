@@ -135,6 +135,11 @@ def test_open_rec_id_validates() -> None:
     assert validate_rec_id_open("rec-2658", reader) is True
 
 
+def test_in_progress_rec_id_validates() -> None:
+    reader = _reader_returning([{"id": "rec-2658", "status": "in_progress"}])
+    assert validate_rec_id_open("rec-2658", reader) is True
+
+
 def test_closed_rec_id_rejected() -> None:
     reader = _reader_returning([{"id": "rec-2658", "status": "closed"}])
     assert validate_rec_id_open("rec-2658", reader) is False
