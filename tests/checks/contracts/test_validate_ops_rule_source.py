@@ -47,7 +47,6 @@ _FILES = (
     "config/agent/data_quality/ops.yaml",
     "config/agent/data_quality/source_registry.yaml",
     "src/common/ducklake_scd2_schema.py",
-    "scripts/executor/jsonl_store.py",
     "src/schemas/rec.py",
     "scripts/ops_portal/write_validators.py",
     check_mod.CHECK_REL,
@@ -234,20 +233,15 @@ def test_unreadable_inputs_fail_closed(tmp_path: Path) -> None:
     (root / "docs/contracts/ops_decisions.yaml").write_text("- not a mapping\n", encoding="utf-8")
     assert any("contract unreadable" in item for item in _run(root))
     root = _make_root(tmp_path / "b")
-    (root / "scripts/executor/jsonl_store.py").write_text("_VALID_STATUSES = []\nx = (\n", encoding="utf-8")
+    (root / "src/schemas/rec.py").write_text("x = (\n", encoding="utf-8")
     assert any("parity inputs unreadable" in item for item in _run(root))
     root = _make_root(tmp_path / "c")
-    (root / "scripts/executor/jsonl_store.py").write_text("OTHER = 1\n", encoding="utf-8")
     (root / "src/schemas/rec.py").write_text("OTHER = 1\n", encoding="utf-8")
     failed = _run(root)
-    assert any("could not read the jsonl_store._VALID_STATUSES" in item for item in failed)
     assert any("could not read the RecRecord status Literal" in item for item in failed)
     root = _make_root(tmp_path / "d")
     (root / "src/common/ducklake_scd2_schema.py").write_text("STATUS_TRANSITIONS = {}\n", encoding="utf-8")
     assert any("STATUS_TRANSITIONS enforced set" in item for item in _run(root))
-    root = _make_root(tmp_path / "g")
-    (root / "scripts/executor/jsonl_store.py").write_text("_VALID_STATUSES = frozenset(compute())\n", encoding="utf-8")
-    assert any("could not read the jsonl_store._VALID_STATUSES" in item for item in _run(root))
     root = _make_root(tmp_path / "h")
     (root / "src/common/ducklake_scd2_schema.py").write_text("STATUS_TRANSITIONS = build()\n", encoding="utf-8")
     assert any("STATUS_TRANSITIONS enforced set" in item for item in _run(root))
@@ -397,7 +391,6 @@ def test_registered_in_the_contracts_manifest() -> None:
         "config/agent/data_quality/ops.yaml",
         "config/agent/data_quality/source_registry.yaml",
         "scripts/contract_rules.py",
-        "scripts/executor/jsonl_store.py",
         "src/schemas/rec.py",
         "src/common/ducklake_scd2_schema.py",
         "scripts/ops_portal/write_validators.py",

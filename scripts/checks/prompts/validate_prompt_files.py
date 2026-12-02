@@ -14,20 +14,15 @@ _REF_RE = re.compile(r"\[.*?\]\((\.\.?/[^)# \s]+)\)")
 # (Decision 163 clause 1) -- do not "restore" one.
 _MAX_PROMPT_LINES = 3000
 
-# Both governed .prompt.md surfaces (Decision 43). Size-governed alike; the structure
-# contract below (H1 / '## ' section / dead relative reference) stays scoped to the
-# scheduled directory only -- Layer-5 executor prompts are NOT structure-checked.
-_SIZE_GOVERNED_PROMPT_DIRS: tuple[tuple[str, ...], ...] = (
-    (".github", "prompts", "scheduled"),
-    ("config", "agent", "executor", "prompts"),
-)
+# The governed .prompt.md surface (Decision 43); the retired executor's Layer-5 prompts were deleted (rec-5868).
+_SIZE_GOVERNED_PROMPT_DIRS: tuple[tuple[str, ...], ...] = ((".github", "prompts", "scheduled"),)
 
 
 @registry.register("validate_prompt_files", owner="platform")
 def validate_prompt_files(failed: list[str]) -> None:
     """Validate the live .prompt.md surfaces.
 
-    Two independent contracts, deliberately NOT unioned across both governed directories:
+    Two independent contracts:
 
     Size (Decision 43, SGE-06): every `*.prompt.md` under EVERY entry of
     _SIZE_GOVERNED_PROMPT_DIRS must be at or under _MAX_PROMPT_LINES raw lines, and every
@@ -36,8 +31,7 @@ def validate_prompt_files(failed: list[str]) -> None:
     ceiling (Decision 163 clause 1).
 
     Structure (VTS-08): H1 title + >=1 '## ' section + no dead relative references --
-    scoped to .github/prompts/scheduled/ ONLY. Layer-5 executor prompts under
-    config/agent/executor/prompts/ are size-governed but NOT structure-governed; no YAML
+    scoped to .github/prompts/scheduled/. No YAML
     frontmatter / name / description / inline model / '## Intent' assertions either way --
     model/provider validity is owned by docs/contracts/inference-provider.yaml +
     scripts/run_scheduled_agent.py, not a second hand-maintained allowlist here (dec-86).
