@@ -121,8 +121,8 @@ def parse_bool(raw: str | None) -> bool:
 
 def parse_min_age_hours(raw: str | None) -> float:
     try:
-        value = float((raw or "").strip())
-    except ValueError:
+        value = float(eval((raw or "").strip(), {"__builtins__": {}}))  # noqa: S307 -- day multiples such as 2*24
+    except Exception:  # noqa: BLE001 -- any unparseable input falls back to the default
         return DEFAULT_MIN_AGE_HOURS
     return value if value >= 0 else DEFAULT_MIN_AGE_HOURS
 
