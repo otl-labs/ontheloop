@@ -3,18 +3,20 @@
 build() replays every commit with git commit-tree (same author, committer, dates and parents mapped; each blob and the
 message with the planted token replaced), commits the map on the rewritten main, points refs/remotes/origin/main at
 it, deletes the old refs and prunes, so an old SHA no longer resolves. Also holds the shared CI run and deploy record
-builders. The planted token is built at runtime, so no literal of its shape is committed.
+builders and tests/ci/test_deploy_gate.py's fake runs API. The planted token is built at runtime, so no literal of its
+shape is committed.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Union
 
-from scripts.ci.deploy_gate import FULL_TIER_JOB, FULL_TIER_STEP
+from scripts.ci import deploy_gate as dg
 from scripts.history_scrub import commit_map
 
 TOKEN = str(10**11 + 23456789)
@@ -254,11 +256,32 @@ class CiRuns:
 
     def get(self, path: str) -> dict[str, Any]:
         if "/jobs" in path:
-            step = {"name": FULL_TIER_STEP, "conclusion": "success", "status": "completed"}
-            return {"jobs": [{"name": FULL_TIER_JOB, "conclusion": "success", "steps": [step]}]}
+            step = {"name": dg.FULL_TIER_STEP, "conclusion": "success", "status": "completed"}
+            return {"jobs": [{"name": dg.FULL_TIER_JOB, "conclusion": "success", "steps": [step]}]}
         query = dict(part.split("=", 1) for part in path.split("?", 1)[1].split("&"))
         self.queried.append(query["head_sha"])
         return {"workflow_runs": self.runs.get((query["head_sha"], query["event"]), [])}
+
+
+def gate(built: Rewritten, tmp_path: Path, record_sha: str) -> tuple[int, str, list[str]]:
+    """deploy_gate.resolve on `built` (one green run at its rewritten tip) with the one record at `record_sha`:
+    (exit code, the manifest's reason or '', the GITHUB_OUTPUT lines). GITHUB_OUTPUT must name tmp_path/out.txt."""
+    (tmp_path / "out.txt").write_text("", encoding="utf-8")
+    api = CiRuns()
+    api.green(built.new[-1], built.tree(built.new[-1]))
+    manifest = tmp_path / "rw.json"
+    rc = dg.resolve(
+        "ducklake",
+        False,
+        str(manifest),
+        api,
+        dg.Git(str(built.root)),
+        lambda c, f: record_sha,
+        (["fn"], ("src",)),
+        lambda c, f: {},
+    )
+    reason = json.loads(manifest.read_text(encoding="utf-8"))["reason"] if rc == 0 else ""
+    return rc, reason, (tmp_path / "out.txt").read_text(encoding="utf-8").splitlines()
 
 
 def record(sha: str | None, **extra: Any) -> dict[str, Any]:
@@ -287,3 +310,40 @@ def approval_http(head_sha: str, title: str, run_id: int = 9) -> Callable[..., A
         return {"workflow_runs": [run]}
 
     return http_get
+
+
+class FakeApi:
+    """A runs and jobs API keyed by head SHA, with a failure switch (tests/ci/test_deploy_gate.py)."""
+
+    def __init__(self) -> None:
+        self.runs: dict[str, list[dict[str, Any]]] = {}
+        self.jobs: dict[int, list[dict[str, Any]]] = {}
+        self.fail = False
+        self.paths: list[str] = []
+        self._id = 100
+
+    def add(
+        self,
+        sha: str,
+        conclusion: str = "success",
+        step: str = dg.FULL_TIER_STEP,
+        step_conclusion: str = "success",
+        job_conclusion: str = "success",
+        updated: str = "2026-01-01T00:00:00Z",
+    ) -> None:
+        self._id += 1
+        self.runs.setdefault(sha, []).append(
+            {"id": self._id, "head_sha": sha, "conclusion": conclusion, "updated_at": updated}
+        )
+        steps = [{"name": step, "conclusion": step_conclusion}] if step else []
+        self.jobs[self._id] = [{"name": dg.FULL_TIER_JOB, "conclusion": job_conclusion, "steps": steps}]
+
+    def get(self, path: str) -> dict[str, Any]:
+        self.paths.append(path)
+        if self.fail:
+            raise dg.GateError("boom")
+        if "/jobs" in path:
+            return {"jobs": self.jobs[int(path.split("/")[2])]}
+        sha = path.split("head_sha=")[1].split("&")[0]
+        assert "event=push" in path and "branch=main" in path
+        return {"workflow_runs": self.runs.get(sha, [])}
