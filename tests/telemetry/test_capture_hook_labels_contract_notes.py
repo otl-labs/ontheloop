@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 PLAN = "PLAN-telemetry-capture-hook-labels"
 
@@ -29,7 +31,7 @@ def test_envelope_declares_parser_version_9_after_8_and_before_r8() -> None:
 
 def test_ports_sa02_names_the_label_and_stderr_assumption() -> None:
     doc = load("ports.yaml")
-    sa02 = next(a for a in doc["structural_assumptions"] if a["id"] == "SA-02")["assumption"]
+    sa02 = next(a for a in load_structural_assumptions() if a["id"] == "SA-02")["assumption"]
     for token in ("command hook N", "2.1.317", "statusMessage", "stderr lines", "legacy form"):
         assert token in sa02, token
     assert any(PLAN in str(e.get("summary")) for e in doc["amendment_log"])

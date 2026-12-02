@@ -6,6 +6,8 @@ from pathlib import Path
 
 import yaml
 
+from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -36,7 +38,7 @@ def test_codeowners_names_the_persona_image_channel() -> None:
 
 def test_ports_records_the_persona_image_row() -> None:
     data = yaml.safe_load((ROOT / "docs/contracts/ports.yaml").read_text(encoding="utf-8"))
-    rows = data["structural_assumptions"]
+    rows = load_structural_assumptions()
     image = [r for r in rows if "config/persona_image.yaml" in r["assumption"]]
     assert len(image) == 1
     row_id = image[0]["id"]

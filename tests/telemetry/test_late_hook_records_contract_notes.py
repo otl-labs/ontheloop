@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
+
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 PLAN = "PLAN-telemetry-late-hook-records"
 
@@ -51,7 +53,7 @@ def test_envelope_declares_parser_version_7_before_r8() -> None:
 
 def test_ports_sa02_names_late_and_twin_records() -> None:
     contract = load("ports")
-    sa02 = next(a for a in contract["structural_assumptions"] if a["id"] == "SA-02")
+    sa02 = next(a for a in load_structural_assumptions() if a["id"] == "SA-02")
     text = flat(sa02["assumption"])
     for token in ("late-loaded plugin's SessionStart hook records", "heldContent", "shares one toolUseID", "queued prompt"):
         assert token in text, token

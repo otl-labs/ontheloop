@@ -20,6 +20,7 @@ from scripts.checks.contracts.validate_ports_contract import validate_ports_cont
 _REPO = Path(__file__).resolve().parents[3]
 _COPIED = (
     "docs/contracts/ports.yaml",
+    "docs/contracts/structural-assumptions.yaml",
     "docs/contracts/inference-provider.yaml",
     "docs/ROADMAP-PLATFORM.yaml",
     "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
@@ -28,6 +29,7 @@ _COPIED = (
     "AGENTS.md",
 )
 _PORTS = "docs/contracts/ports.yaml"
+_SIBLING = "docs/contracts/structural-assumptions.yaml"
 
 
 def _touch(root: Path, rel: str) -> None:
@@ -54,14 +56,15 @@ def root(tmp_path: Path) -> Path:
         suite = port.get("conformance_suite") or {}
         if suite.get("status") == "present":
             _touch(tmp_path, suite["path"])
-    for row in data["coupling_findings"] + data["structural_assumptions"]:
+    sibling = yaml.safe_load((tmp_path / _SIBLING).read_text(encoding="utf-8"))
+    for row in data["coupling_findings"] + sibling["structural_assumptions"]:
         if not row["location"].startswith("dec-"):
             _touch(tmp_path, row["location"])
     return tmp_path
 
 
-def _mutate(root: Path, fn: Callable[[dict[str, Any]], None]) -> None:
-    path = root / _PORTS
+def _mutate(root: Path, fn: Callable[[dict[str, Any]], None], rel: str = _PORTS) -> None:
+    path = root / rel
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     fn(data)
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
@@ -228,10 +231,31 @@ def test_accepts_structural_assumption_row(root: Path) -> None:
                 "owning_item": "T4.24",
             }
         ),
+        _SIBLING,
     )
     failed: list[str] = []
     validate_ports_contract(failed, root=root)
     assert failed == []
+
+
+def test_sibling_finding_fails_the_check(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, lambda d: d["structural_assumptions"].append(dict(d["structural_assumptions"][0])), _SIBLING)
+    _expect_failure(root, capsys, "duplicate structural assumption ids")
+
+
+def test_missing_sibling_names_the_sibling_file(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (root / _SIBLING).unlink()
+    _expect_failure(root, capsys, "structural-assumptions.yaml")
+
+
+def test_rejects_assumption_with_bad_id(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, lambda d: d["structural_assumptions"].append(_assumption(id="bad")), _SIBLING)
+    _expect_failure(root, capsys, "must match SA-NN")
+
+
+def test_rejects_blank_assumption(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, lambda d: d["structural_assumptions"].append(_assumption(id="SA-98", assumption=" ")), _SIBLING)
+    _expect_failure(root, capsys, "blank assumption")
 
 
 def test_failing_contract_appends_check_label(root: Path) -> None:
@@ -261,8 +285,6 @@ _SCHEMA_DEFECTS: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ("no_adapters", lambda d: _port(d, "ops_verbs").update(adapters=[]), "non-empty with unique ids"),
     ("finding_id", lambda d: d["coupling_findings"][0].update(id="X-1"), "must match PC-NN"),
     ("finding_description", lambda d: d["coupling_findings"][0].update(description=" "), "blank description"),
-    ("assumption_id", lambda d: d["structural_assumptions"].append(_assumption(id="bad")), "must match SA-NN"),
-    ("assumption_blank", lambda d: d["structural_assumptions"].append(_assumption(assumption=" ")), "blank assumption"),
     ("no_ports", lambda d: d.update(ports=[], coupling_findings=[]), "ports must be non-empty"),
 ]
 
@@ -296,8 +318,7 @@ def test_missing_contract_file_fails(tmp_path: Path, capsys: pytest.CaptureFixtu
 def test_skips_persona_rule_without_run_persona_port(root: Path) -> None:
     def drop(d: dict[str, Any]) -> None:
         d["ports"].remove(_port(d, "run_persona"))
-        for key in ("coupling_findings", "structural_assumptions"):
-            d[key] = [r for r in d[key] if "run_persona" not in r.get("ports", [])]
+        d["coupling_findings"] = [r for r in d["coupling_findings"] if "run_persona" not in r.get("ports", [])]
 
     _mutate(root, drop)
     failed: list[str] = []
