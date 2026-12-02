@@ -30,8 +30,9 @@ scope:
       waiver constraints[Seed waiver] gives, word for word, with seed_key_sha256 left null; validity_min_in_session_revise
       5 -> 10; n_rule records the rule (the literal "max(20, ceil(20 / r))"), the calibration window (first and last day),
       the dual-run tool tree hash it was read with, the pin source_commit, r in the fixed form "r = <a>/<b>" (a and b
-      integers), the computed N and the expected in-session REVISE PR count N * a / b as a decimal to one place with no
-      second "r = " form; variance_note records how attempts were obtained (job-level re-runs of the persona-verdict run
+      integers), the computed N, the expected in-session REVISE PR count N * a / b as a decimal to one place with no
+      second "r = " form, and the counted-span rule of constraints[Seed waiver] with its expected span length 10 * b / a
+      PRs; variance_note records how attempts were obtained (job-level re-runs of the persona-verdict run
       job on merged code PR heads, which also add decision_scout attempts only where the scout routed; in-session repeat
       reviews in clean detached worktrees), the Actions and in-session changed-head counts, that every figure comes from
       one segment after the last reset-source change, that max_changed_heads applies once across both lanes (30 heads,
@@ -68,9 +69,11 @@ scope:
     purpose: >-
       T4.28 c5 text only, one appended bracket: "[Amendment <lock date>, PLAN-code-reviewer-calibration, rec-5753
       (operator decision 2026-12-02): N is locked on real code PRs under a seed waiver, read from a calibration on the
-      image carrying code_reviewer contract v6; the counted window needs 10 in-session REVISE pairs; the seeded-defect bank
+      image carrying code_reviewer contract v6; the flip needs a streak of at least N and 10 in-session REVISE pairs in the
+      same counted span (from the latest of counting_starts, the last reset and the last break); the seeded-defect bank
       (rec-5751) runs before the c6 flip and a seeded break blocks the flip; N = <N>, r = <a>/<b>.]" Status stays open.
-      No other item changes.
+      No other item changes. The bracket is appended inside c5's existing text line, so the file grows by zero lines
+      (the roadmap is at 9,254 of its 10,000-line ceiling, Decisions 114/147).
   - file: audits/dual-run/code_reviewer/
     action: Create
     purpose: >-
@@ -108,13 +111,18 @@ verification_plan:
       source_commit contains bb294000 (code_reviewer contract v6) with no persona-image input changed between it and
       origin/main. Graduation is not this plan's: the nodes are the prerequisite builds' own.
     command: |-
-      git fetch origin main --quiet && git merge-base --is-ancestor origin/main HEAD && bin/venv-python -m pytest tests/personas/test_dual_run_code_reviewer.py::test_implement_holds_the_merge_until_the_heads_advisory_run_completes tests/personas/test_dual_run_code_reviewer.py::test_a_persona_image_pin_pr_reads_no_in_session_lane -q && S="$(sed -n 's/^source_commit: "\([0-9a-f]*\)".*/\1/p' config/persona_image.yaml)" && git merge-base --is-ancestor bb294000 "$S" && git diff --quiet "$S" origin/main -- docker/persona scripts/__init__.py scripts/run_persona.py scripts/llm src/__init__.py src/persona_backends src/turn_capture docs/contracts/personas docs/contracts/inference-provider.yaml docs/contracts/project-configuration.yaml && echo prerequisites-ok
+      git fetch origin main --quiet && git merge-base --is-ancestor origin/main HEAD && bin/venv-python -m pytest tests/personas/test_dual_run_code_reviewer.py::test_implement_holds_the_merge_until_the_heads_advisory_run_completes tests/personas/test_dual_run_code_reviewer.py::test_a_persona_image_pin_pr_reads_no_in_session_lane -q && S="$(sed -n 's/^source_commit: "\([0-9a-f]*\)".*/\1/p' config/persona_image.yaml)" && git merge-base --is-ancestor bb294000 "$S" && [ "$(git show <M>:config/persona_image.yaml | grep '^digest:')" = "$(grep '^digest:' config/persona_image.yaml)" ] && echo prerequisites-ok
     expected: >-
       prerequisites-ok (node names as the rec-5904 and rec-5905 builds landed them, read from those recs' acceptance
-      fields after their builds merge; the diff paths are config/persona_image.yaml's build.copy list as of origin/main).
+      fields after their builds merge; <M> is the window-start main commit, constraints[Window]). At the build's start,
+      before M is known, the same command runs with <M> = origin/main and also requires that the pin was made after the
+      last persona-image input change (git diff --quiet "$S" origin/main -- <config/persona_image.yaml build.copy paths>);
+      at handoff only the digest comparison against M applies, since an input changed on main without a re-pin does not
+      change the image the Actions lane runs, and a re-pin inside the window is a segment reset (constraints[Window]).
     fix_if: >-
-      A node is missing, the pin predates bb294000, or an image input changed after the pin; the calibration has not
-      started; wait for the prerequisite or the re-pin (an agent opens it, the operator merges it, Decision 296).
+      At the start: a node is missing, the pin predates bb294000, or an image input changed after the pin; the
+      calibration has not started; wait for the prerequisite or the re-pin (an agent opens it, the operator merges it,
+      Decision 296). At handoff: the digest moved after M; the segment rule moves D0 and the window is read again.
     hermetic: false
     graduation: not-applicable
   - step: 3
@@ -147,9 +155,12 @@ verification_plan:
       E="$(git rev-parse --git-common-dir)/info/exclude"; { grep -qxF .venv "$E" || echo .venv >> "$E"; } && git worktree add --detach "$SCRATCH/repeat-<n>" <head> && ln -s "$PWD/.venv" "$SCRATCH/repeat-<n>/.venv" && git -C "$SCRATCH/repeat-<n>" status --porcelain | wc -l
     expected: >-
       0 (a clean worktree) for each of the 10 heads; each repeat's PERSONA_RESULT has subject_sha equal to <head> and
-      subject_dirty false; step 6's read-back lists two in-session run refs on that head. A repeat whose
+      subject_dirty false; the repeat's own PERSONA_RESULT, kept in the build session's notes, is the per-head count (the
+      read-back prints one run ref per lane per head). A repeat whose
       definition_sha256 or served model differs from the original review's is excluded and replaced by the next merged
-      PR; an unstable head's report names input drift (main moved since the review) as a possible cause.
+      PR; the build checks before each dispatch that its code-review subagent's model and the in-session definition hash
+      match the original review's (the tool cannot exclude a mismatched row, which would read unstable), and dispatches
+      only on a match; an unstable head's report names input drift (main moved since the review) as a possible cause.
     fix_if: >-
       The first repeat's PERSONA_RESULT lacks subject_sha equal to <head> with subject_dirty false (read from the repeat's
       own output, not a window read-back); stop and route the defect to this planner before more.
@@ -162,7 +173,9 @@ verification_plan:
       persona-verdict run under 24 hours old because the prepare artifacts the re-run reuses keep retention-days 1 in
       persona-verdict.yml, the PR merged and no open PR on the branch), job-level re-runs of the persona-verdict run job,
       one at a time, each issued after the previous attempt concludes (the wake is a send_later reminder about 15 minutes
-      after each re-run, which reads that attempt's conclusion once; no in-turn polling), until the head holds three
+      after each re-run, which reads that attempt's status once and, while it is not completed, re-arms at 15, then 30
+      minutes, up to the run job's 75-minute timeout; no in-turn polling; the first re-run is the canary that proves the
+      POST route through the proxy before more), until the head holds three
       verdict-bearing attempts whatever their attempt numbers. <run job id> is the run job of the head's latest
       persona-verdict attempt (actions/runs/<id>/jobs). An attempt whose first failed step is "Check the egress filter"
       (placement_rerun.py's SELF_CHECK_STEP signature, which that workflow does not re-run on a merged PR) is a placement
@@ -186,10 +199,13 @@ verification_plan:
     command: |-
       bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from <D0> --day-to <D1> --profile agent_platform
     expected: >-
-      One JSON object with status calibrating, each of the 20 step-5 heads holding three verdict-bearing Actions run
-      refs, each of the 10 step-4 heads holding two in-session run refs, and the figures the stop trips and the N rule
-      read; registration_sha256 equals origin/main's persona-dual-run.yaml sha256.
-    fix_if: A typed error or a step-5 head with fewer than three verdict-bearing attempts; route to this planner.
+      One JSON object with status calibrating, variance.heads_with_repeats at least 30, variance.heads_changed and
+      variance.untrusted, and the figures the stop trips and the N rule read; registration_sha256 equals origin/main's
+      persona-dual-run.yaml sha256. Per-head attempt counts come from outside the read-back (it prints one run ref per lane
+      per head): for each step-5 head, gh api "repos/otl-labs/ontheloop/commits/<sha>/check-runs?filter=all&per_page=100"
+      --jq '[.check_runs[] | select(.name == "persona-verdict/code_reviewer" and .app.id == <verdict app id>)] | length'
+      prints at least 3; for each step-4 head, the repeat's own PERSONA_RESULT (step 4).
+    fix_if: A typed error, heads_with_repeats below 30, or a step-5 head with fewer than three verdict-app checks; route to this planner.
     hermetic: false
     graduation: not-applicable
   - step: 7
@@ -201,7 +217,8 @@ verification_plan:
     command: |-
       bin/venv-python -c "import json, math; from scripts.telemetry_capture.read_route import make_routed_reader as m; r=m('agent_platform'); t=[]; w=[]; b=0; [None for d in '<days>'.split(',') for s in r.named('telemetry_root_sessions', day_from=d, day_to=d) if str(s.get('host_run_ref','')).startswith('gha:') for rows in [[(x['table_name'], json.loads(x['row_json'])) for x in r.named('session_tree_rows', session_id=s['session_id'], offset=0, max_rows=500)]] if any(k == 'telemetry_agents' and j.get('agent_type') == 'code-review' for k, j in rows) for _ in [t.append(sum(1 for k, j in rows if k == 'telemetry_observations' and j.get('observation_type') == 'model_call')), w.append(float(s.get('duration_seconds') or 0))]]; q=lambda v: sorted(v)[max(0, math.ceil(0.95 * len(v)) - 1)] if v else None; print(len(t), q(t), q(w))"
     expected: >-
-      Three figures: runs read (at least 20), p95 turns (at most max_turns 120) and p95 wall-clock seconds (at most 2400);
+      Three figures: runs read (at least 20; a tree returning exactly 500 rows is paged with offset 500 before counting,
+      so no long run is undercounted), p95 turns (at most max_turns 120) and p95 wall-clock seconds (at most 2400);
       the budget_exhausted count is the number of window code_reviewer checks titled budget_exhausted, read from step 6's
       Actions run refs. The builder confirms the code_reviewer agent_type and the root duration field against
       docs/contracts/persona-registry and the reader's row shape before running, and reports any name it changed.
@@ -231,11 +248,11 @@ verification_plan:
     phase: pre-deploy
     action: T4.28 c5 carries the one dated amendment and only c5's text changes in the roadmap (AC3).
     command: |-
-      bin/venv-python -c "import subprocess, yaml; a=yaml.safe_load(subprocess.run(['git','show','origin/main:docs/ROADMAP-PLATFORM.yaml'],capture_output=True,text=True,check=True).stdout); b=yaml.safe_load(open('docs/ROADMAP-PLATFORM.yaml')); f=lambda d: {(i['id'], c['id']): c for i in d['items'] for c in i.get('exit_criteria', [])}; x, y=f(a), f(b); d=[k for k in x if x[k]!=y.get(k)]; assert d==[('T4.28','c5')] and set(x)==set(y), d; n=y[('T4.28','c5')]['text']; assert n.startswith(x[('T4.28','c5')]['text']) and 'PLAN-code-reviewer-calibration' in n and 'rec-5751' in n and y[('T4.28','c5')]['status']=='open'; print('c5 amended only')"
+      bin/venv-python -c "import subprocess, yaml; a=yaml.safe_load(subprocess.run(['git','show','origin/main:docs/ROADMAP-PLATFORM.yaml'],capture_output=True,text=True,check=True).stdout); b=yaml.safe_load(open('docs/ROADMAP-PLATFORM.yaml')); f=lambda d: {(i['id'], c['id']): c for i in d['tier_items'] for c in i.get('exit_criteria', [])}; x, y=f(a), f(b); d=[k for k in x if x[k]!=y.get(k)]; assert d==[('T4.28','c5')] and set(x)==set(y), d; n=y[('T4.28','c5')]['text']; assert n.startswith(x[('T4.28','c5')]['text']) and 'PLAN-code-reviewer-calibration' in n and 'rec-5751' in n and y[('T4.28','c5')]['status']=='open'; print('c5 amended only')"
     expected: c5 amended only
     fix_if: >-
       An assertion fails; restore the roadmap from origin/main and append the c5 bracket again (the builder first confirms
-      the roadmap's item and criterion keys, items and exit_criteria, and reports any key it changed).
+      the roadmap's item and criterion keys, tier_items and exit_criteria, and reports any key it changed).
     hermetic: false
     graduation: waive
     graduation_waiver_reason: a moment claim against pre-merge origin/main (Decision 244 cl.4); vacuous after merge
@@ -243,7 +260,7 @@ verification_plan:
     phase: pre-deploy
     action: The build PR body carries the calibration read-back (AC2); <n> is the build PR number.
     command: |-
-      B="$(gh api repos/otl-labs/ontheloop/pulls/<n> --jq .body)"; for v in "r = <a>/<b>" "<N>" "<tool tree hash>" "<pin source_commit>" "<D0>" "<D1>" "<Actions heads changed>" "<in-session heads changed>" registration_sha256 unreviewed_head budget_exhausted; do printf '%s %s\n' "$(grep -cF -- "$v" <<<"$B")" "$v"; done
+      B="$(gh api repos/otl-labs/ontheloop/pulls/<n> --jq .body)"; for v in "r = <a>/<b>" "<N>" "<tool tree hash>" "<pin source_commit>" "<D0>" "<D1>" "<Actions heads changed>" "<in-session heads changed>" "<step-3 head sha>" "<p95 turns>" "<p95 wall-clock>" registration_sha256 unreviewed_head budget_exhausted; do printf '%s %s\n' "$(grep -cF -- "$v" <<<"$B")" "$v"; done
     expected: >-
       Every printed count is at least 1; the angle-bracket values are the literal figures written in the row's n_rule and
       variance_note, so each number in the row's text fields is found in the body.
@@ -314,15 +331,21 @@ weakening_dispositions:
     cite: "test_obligations[0]"
 constraints:
   - >-
-    Seed waiver (operator decision 2026-12-02): seed_requirement {waiver: "N locked on real PRs: in-session REVISE pairs
-    must reach validity_min_in_session_revise 10 inside the counted window; the seed bank (rec-5751) runs before the flip
-    and a seeded break blocks it"}; seed_key_sha256 stays null.
+    Seed waiver (operator decision 2026-12-02): seed_requirement {waiver: "N locked on real PRs: the flip needs a streak
+    of at least n and at least validity_min_in_session_revise 10 in-session REVISE pairs inside the same counted span,
+    the code PRs from the latest of counting_starts, the last reset and the last break through the flip read, whose
+    --day-from is that span's first day; the seed bank (rec-5751) runs before the flip and a seeded break blocks it"};
+    seed_key_sha256 stays null. At a low REVISE rate the span simply runs past n PRs until the 10 pairs accrue; n_rule
+    states this and the expected span length 10 * b / a PRs (CRC1-01, option b: it defines the window the operator's
+    "counted window needs 10 REVISE pairs" names, so it is settled with notice, not re-asked).
   - >-
     N rule (the plan_critic rule, rec-5805): r = closed window code PRs with at least one paired head whose in-session
     verdict is REVISE, over closed window code PRs with at least one paired head, written "r = <a>/<b>" in n_rule; N = 40
     when a = 0, else N = min(40, 5 * ceil(max(20, ceil(20 / r)) / 5)). For r below 0.5 the cap holds N at 40 (the
     day-one read-back, 2 of about 39, gives 40); n_rule states the expected count N * r. The break count, divergent_high
-    count and any Actions-lane verdict share are never inputs (Decision 221 cl.4).
+    count and any Actions-lane verdict share are never inputs (Decision 221 cl.4). This replaces rec-5753 item 5's
+    "the operator picks N from the read-back": the rule was in the presentation the operator answered with "write the
+    plan" (2026-12-02 14:30 UTC), the same rule he chose for plan_critic on 2026-12-01 (rec-5805).
   - >-
     Window: M is the latest of the rec-5904 build merge, the rec-5905 build merge and the merge of the pin PR whose
     source_commit first contains bb294000 (step 2). D0 starts as the UTC day after M's day, so the tool's day-granular
@@ -405,10 +428,29 @@ context:
     rec-5861 (re-run after counting replaces a paired verdict) and rec-5860 (force-push uncount, plan PRs) change reset
     sources, so they land before the lock or the build PR body names the known early reset for the flip plan.
   - "Decision 205 cl.1 burden: the build PR body states the step-5 re-runs' total job-minutes, for T4.15 c10's burden measure (scout r2 NOTE)."
+  - "Decision 79 / CD.16: compute_affected_artifacts maps docs/ROADMAP-PLATFORM.yaml to data-pipeline (active), a data-only asset; no build, deploy or smoke test is owed (PCD1-07, CDR1-06 precedent)."
   - "Siblings: rec-5805 (plan_critic calibration, PR #2647), rec-5809 (decision_scout). rec-5751 (seed bank) now gates the c6 flip."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6dd2ec062bf4dbfef54d331d490a7d3ec0ac0924488940ab43f4a999f67426cb"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:bd22ea23f4b77631457f763eff53270653d124b226c7efdc68d601d2b7972e0a"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: CRC1-01, severity: blocking, origin: judgement, anchor: "constraints[Seed waiver]", subject: "the validity minimum's window was undefined and unattainable inside an N-PR window at the observed r", disposition: fixed}
+      - {id: CRC1-02, severity: blocking, origin: judgement, anchor: "verification_plan[6].expected", subject: "the read-back prints one run ref per lane per head, so per-head attempt counts are read from check runs and repeat outputs", disposition: fixed}
+      - {id: CRC1-03, severity: blocking, origin: judgement, anchor: "verification_plan[2].command", subject: "the image-input diff against moving origin/main fails at handoff; handoff compares the digest against M", disposition: fixed}
+      - {id: CRC1-04, severity: nit, origin: mechanical, anchor: "verification_plan[10].command", subject: "roadmap key is tier_items", disposition: fixed}
+      - {id: CRC1-05, severity: nit, origin: mechanical, anchor: "infrastructure_dependencies", subject: "data-pipeline data-only asset deferral recorded", disposition: fixed}
+      - {id: CRC1-06, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "model and definition match checked before each repeat dispatch", disposition: fixed}
+      - {id: CRC1-07, severity: nit, origin: judgement, anchor: "verification_plan[5].action", subject: "wake re-arm rule and canary first re-run", disposition: fixed}
+      - {id: CRC1-08, severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "step 11 greps the step-3 head and step-7 figures", disposition: fixed}
+      - {id: CRC1-09, severity: nit, origin: mechanical, anchor: "scope[docs/ROADMAP-PLATFORM.yaml]", subject: "zero line growth stated", disposition: fixed}
+      - {id: CRC1-10, severity: nit, origin: judgement, anchor: "constraints[N rule]", subject: "the approval that replaces the operator's N pick named", disposition: fixed}
+      - {id: CRC1-11, severity: nit, origin: judgement, anchor: "verification_plan[7].command", subject: "session_tree_rows paged past 500 rows", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
