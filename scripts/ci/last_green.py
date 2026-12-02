@@ -23,6 +23,7 @@ __all__ = [
     "GithubApi",
     "Git",
     "covered",
+    "covered_many",
     "fast_tier_ran",
     "full_tier_state",
     "last_green_sha",
@@ -86,6 +87,14 @@ def last_green_sha(api: Any, git: Git, *, ref: str = "origin/main", limit: int =
 def covered(api: Any, git: Git, sha: str, *, ref: str = "origin/main") -> bool:
     green = last_green_sha(api, git, ref=ref)
     return green is not None and (sha == green or git.ok("merge-base", "--is-ancestor", sha, green))
+
+
+def covered_many(api: Any, git: Git, shas: list[str], *, ref: str = "origin/main") -> dict[str, bool]:
+    """covered() for each sha, resolving the last green commit once."""
+    green = last_green_sha(api, git, ref=ref)
+    if green is None:
+        return dict.fromkeys(shas, False)
+    return {sha: sha == green or git.ok("merge-base", "--is-ancestor", green, sha) for sha in shas}
 
 
 def full_tier_state(api: Any, sha: str) -> str:

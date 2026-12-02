@@ -139,6 +139,15 @@ def test_covered_is_green_and_its_ancestors(repo: Repo) -> None:
     assert not lg.covered(api, repo.git, c[3], ref="HEAD")
 
 
+def test_covered_many_reads_the_green_commit_once(repo: Repo) -> None:
+    c = gate_repo(repo)
+    api = Api()
+    api.add(c[2])
+    result = lg.covered_many(api, repo.git, [c[2], "f" * 40], ref="HEAD")
+    assert result == {c[2]: True, "f" * 40: False}
+    assert lg.covered_many(Api(), repo.git, [c[2]], ref="HEAD") == {c[2]: False}
+
+
 def test_full_tier_state_started_skipped_absent() -> None:
     api = Api()
     api.add("a1", step_conclusion="success")
