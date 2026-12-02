@@ -120,6 +120,13 @@ def test_rejects_malformed_rec_owning_item(root: Path, capsys: pytest.CaptureFix
     _expect_failure(root, capsys, "'rec-abc' does not resolve")
 
 
+def test_accepts_rec_owning_item_by_format(root: Path) -> None:
+    _mutate(root, lambda d: _port(d, "ops_verbs")["adapters"][0].update(owning_item="rec-1234"))
+    failed: list[str] = []
+    validate_ports_contract(failed, root=root)
+    assert failed == []
+
+
 def test_rejects_dec_owning_item_without_decision_header(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _mutate(root, lambda d: d["coupling_findings"][0].update(owning_item="dec-9999"))
     _expect_failure(root, capsys, "'dec-9999' does not resolve")

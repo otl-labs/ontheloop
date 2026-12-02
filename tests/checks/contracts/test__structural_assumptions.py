@@ -192,6 +192,14 @@ def test_moved_rows_sit_at_or_below_their_ceilings() -> None:
     assert sizes["SA-02"] == MOVED_CEILINGS["SA-02"]
 
 
+def test_bad_id_and_blank_assumption_are_schema_errors(root: Path) -> None:
+    bad_id = _padded_row(18) | {"id": "bad"}
+    with pytest.raises(ValueError, match="must match SA-NN"):
+        _mutated(root, lambda d: d["structural_assumptions"].append(bad_id))
+    with pytest.raises(ValueError, match="blank assumption"):
+        _mutated(root, lambda d: d["structural_assumptions"].append(_padded_row(18) | {"assumption": " "}))
+
+
 def test_unreadable_file_raises(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         _findings(tmp_path)
