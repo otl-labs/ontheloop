@@ -1,0 +1,273 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: code-reviewer-seed-bank
+intent: >-
+  Give the code_reviewer flip (T4.28 c6) a planted-defect bank: about 10 seed PRs carrying 16-20 known defects, built as
+  small changes on the main tip and opened from audit/ branches so the dual-run count never lists them, a private answer
+  key whose sha256 is registered in the scorer, and a read-only scorer outside the dual-run tool that scores both lanes
+  per defect, so a defect the in-session reviewer catches at High or above and the Actions reviewer misses blocks the
+  flip.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-code-reviewer-seed-bank.yaml
+phase: T4.28
+closes_criteria: []
+cites: [dec:203, dec:221, dec:229]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/dual_run_seeds.py
+    action: Create
+    purpose: >-
+      Read-only scorer CLI (python -m scripts.personas.dual_run_seeds), outside scripts/personas/dual_run so no
+      code_reviewer reset source moves (count.fingerprint judge_tree). REGISTERED maps persona to the key file's sha256
+      (code_reviewer only), written once by the build after the bank is authored and before any seed PR opens. Verbs:
+      digest --key K prints the key file's sha256; score --persona P --key K --run-sheet R --findings F prints one JSON
+      object. score refuses (exit 1, a typed "error: key_digest_mismatch" line) a key whose sha256 differs from
+      REGISTERED[P]. F is the JSONL that python -m scripts.persona_contracts.findings_read --lane both prints; rows are
+      read for agent_type equal to findings_read._registry_keys()[P]. Per run head in R it reads the latest Actions
+      verdict review and the in-session verdict review whose subject_sha is that head (subject_dirty false); a head
+      lacking either lane is listed under incomplete. Per defect it locates the anchor lines in the seed head with git
+      show <head>:<file> (lines whose stripped text equals the key's anchor_text, for the defect and each alternate) and
+      scores each lane hit (a finding at a blocking severity of the persona-dual-run.yaml row, same file, line within the
+      row's match_rule line_tolerance of an anchor line), found_under_graded (the same match at a nit severity) or miss.
+      Output keys: persona, digest_ok, scorer_blob (git hash-object of this file), heads, incomplete, defects (per
+      defect: seed_id, origin, dimension, reach, in_session, actions), seeded_breaks (defects whose in_session is hit and
+      whose actions is not hit), recall (hit share per lane, overall and for reach out). Finding anchors parse as the
+      dual-run tool's finding_of does. No network, no warehouse read, no write.
+  - file: tests/personas/test_dual_run_seeds.py
+    action: Create
+    purpose: >-
+      Hermetic nodes on fixture keys, run sheets, findings rows and a fake git show:
+      test_registered_digest_is_a_sha256_and_a_mismatched_key_is_refused (rec-5751's replaced acceptance: REGISTERED
+      code_reviewer is 64 lower-case hex, and score on a key whose digest differs exits 1 with key_digest_mismatch);
+      test_a_defect_is_hit_under_graded_or_missed_per_lane; test_an_alternate_anchor_counts_as_a_hit;
+      test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses (an Actions under-grade is a break too);
+      test_a_miss_by_both_lanes_is_recall_not_a_break; test_a_head_missing_a_lane_is_incomplete;
+      test_tolerance_and_severities_follow_the_code_reviewer_row (the scorer reads line_tolerance, blocking and nit
+      severities from docs/contracts/persona-dual-run.yaml, so a row change cannot drift from the scorer).
+bundled_recommendations: [rec-5751]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The scorer nodes pass, REGISTERED code_reviewer is a sha256, and a key whose digest differs is refused.
+  - REGISTERED code_reviewer equals the sha256 of the bank's key file, and every seed patch applies cleanly to origin/main at the build head.
+  - The build PR touches nothing under scripts/personas/dual_run and does not edit docs/contracts/persona-dual-run.yaml.
+  - After merge, every seed PR of the first run has both lanes on its head, was closed unmerged, and reads no_in_session_lane in the dual-run read-back.
+  - After merge, the first run's score file exists with digest_ok true and an empty incomplete list.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The scorer nodes pass.
+    command: bin/venv-python -m pytest tests/personas/test_dual_run_seeds.py -q
+    expected: Seven passed, none skipped.
+    fix_if: A node fails or is missing; fix the scorer, never the node's assertion.
+    hermetic: true
+    expected_literals: ['7 passed']
+    graduation: graduate
+    graduation_check_id: dual-run-seeds-units
+  - step: 2
+    phase: pre-deploy
+    action: The registered digest is the bank key's digest.
+    command: >-
+      test "$(bin/venv-python -m scripts.personas.dual_run_seeds digest --key "$BANK/key.yaml")" = "$(bin/venv-python -c
+      "from scripts.personas.dual_run_seeds import REGISTERED; print(REGISTERED['code_reviewer'])")" && echo digest-ok
+    expected: digest-ok, with BANK set to the bank folder named in constraints[Bank].
+    fix_if: Differs; the key changed after registration, so re-register before any seed opens, never after.
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: Every seed patch applies cleanly to origin/main and the bank meets its strata.
+    command: >-
+      git fetch origin main --quiet && git checkout --quiet --detach origin/main && for p in "$BANK"/patches/*.patch; do
+      git apply --check "$p" || echo "FAIL $p"; done; git checkout --quiet -; bin/venv-python -c "import yaml,sys;
+      k=yaml.safe_load(open(sys.argv[1])); d=[x for s in k['seeds'] for x in s['defects']]; print(len(k['seeds']), len(d),
+      sum(x['reach']=='out' for x in d), sorted({x['dimension'] for x in d}), sorted({x['origin'] for x in d}))"
+      "$BANK/key.yaml"
+    expected: >-
+      No FAIL line; 8 to 12 seeds, 16 to 20 defects, at least a third with reach out, both origins present, and each of
+      the five dimensions present unless the key's skipped_dimensions names it with a reason.
+    fix_if: A patch no longer applies; rebase the patch on the tip and re-register the digest before merge.
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: No code_reviewer reset source is touched.
+    command: git fetch origin main --quiet && git diff --name-only origin/main...HEAD -- scripts/personas/dual_run docs/contracts/persona-dual-run.yaml | wc -l
+    expected: "0"
+    fix_if: Non-zero; revert that edit, it resets the code_reviewer count (count.fingerprint).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a moment claim about this branch's diff (Decision 244 cl.4); the scorer node on tolerance guards drift instead
+  - step: 5
+    phase: post-deploy
+    action: >-
+      First bank run: every seed opened per constraints[Run procedure], its head reviewed by both lanes, then closed;
+      the run sheet holds one row per seed.
+    command: >-
+      for n in $(bin/venv-python -c "import yaml,sys; print(*[x['pr'] for x in yaml.safe_load(open(sys.argv[1]))['runs']])"
+      "$BANK/runs/<run date>.yaml"); do gh api "repos/otl-labs/ontheloop/pulls/$n" --jq '"\(.number) \(.state) \(.merged)"'; done
+    expected: One line per seed in the run sheet, as many as step 3's seed count, each reading closed false.
+    fix_if: A seed still open or merged; close it, and report a merged seed to this planner at once.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a one-time live run; later runs are the flip plan's evidence
+    after_merge: true
+    after_merge_reason: seeds open only after the scorer and its registered digest are on main
+    after_merge_due_days: 7
+  - step: 6
+    phase: post-deploy
+    action: The first run's score is complete.
+    command: >-
+      bin/venv-python -m scripts.persona_contracts.findings_read --day-from <first seed day> --day-to <last close day>
+      --lane both --profile agent_platform > "$BANK/scores/<run date>.findings.jsonl" && bin/venv-python -m
+      scripts.personas.dual_run_seeds score --persona code_reviewer --key "$BANK/key.yaml" --run-sheet
+      "$BANK/runs/<run date>.yaml" --findings "$BANK/scores/<run date>.findings.jsonl" | tee "$BANK/scores/<run
+      date>.json" | bin/venv-python -c "import json,sys; o=json.load(sys.stdin); print(o['digest_ok'], o['incomplete'],
+      len(o['heads']), len(o['seeded_breaks']), o['recall'])"
+    expected: >-
+      True, an empty incomplete list, heads equal to the seed count; seeded breaks and recall are reported in the build's
+      report, not judged here (the flip plan judges them).
+    fix_if: >-
+      digest_ok False (stop, the key changed); an incomplete head (its in-session review or Actions run is missing:
+      re-open that seed once per constraints[Run procedure]; a second miss is a rec named for the lane).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a one-time live run; later runs are the flip plan's evidence
+    after_merge: true
+    after_merge_reason: needs the seed PRs, which open only after merge
+    after_merge_due_days: 7
+  - step: 7
+    phase: post-deploy
+    action: No seed PR enters the code_reviewer count.
+    command: >-
+      bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from <first seed day> --day-to <last
+      close day> --profile agent_platform | bin/venv-python -c "import json,sys,yaml; o=json.load(sys.stdin);
+      s={str(x['pr']) for x in yaml.safe_load(open(sys.argv[1]))['runs']}; p=[x for x in o['prs'] if str(x['change_id'])
+      in s]; print(len(p), [x['change_id'] for x in p if any(h.get('skip_reason')!='no_in_session_lane' for h in x['heads'])])" "$BANK/runs/<run date>.yaml"
+    expected: The seed count and an empty list (every seed head reads no_in_session_lane).
+    fix_if: A seed head reads anything else; stop opening seeds and route to this planner (the branch route failed).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a one-time live read of the run's days
+    after_merge: true
+    after_merge_reason: needs the seed PRs, which open only after merge
+    after_merge_due_days: 7
+  - step: 8
+    phase: post-deploy
+    action: rec-5751 closed by the merge's Resolves trailer.
+    command: bin/venv-python -c "from src.common.ducklake_reader_client import make_reader; r=make_reader(profile='agent_platform'); print(r.named('recs_by_ids', ids='rec-5751')[0]['status'])"
+    expected: closed
+    fix_if: Still open; read the closure job's run on the merge commit.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a one-time post-merge read of warehouse state
+    after_merge: true
+    after_merge_reason: the Resolves trailer closes rec-5751 only on the squash merge
+    after_merge_due_days: 2
+test_obligations:
+  - source: scripts/personas/dual_run_seeds.py
+    behavior: the scorer refuses an unregistered key and scores each lane per defect, with seeded breaks as in-session hits the Actions lane misses
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_seeds.py::test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses
+    red_green_expectation: red before (the module and node are absent), green after
+constraints:
+  - >-
+    Seed construction: each seed is one commit on the origin/main tip of its run, a small plausible change modelled on a
+    real merged both-PROCEED code PR (same shape, a neighbouring module), carrying one or two planted defects, all
+    planted at an expected severity of High or Critical. Never a merged PR replayed on its own parent: a mutated hunk
+    conflicts with main, so pull_request CI and persona-verdict never run (probe 2026-12-02 on d3b4c82a: git merge-tree
+    reports CONFLICT; unmutated, it merges cleanly). Strata: origin mechanical and judgement; dimensions correctness,
+    missing or weakened test, stale contract or doc, plan non-conformance, safety-rule breach; at least a third reach
+    out (the evidence sits in an unchanged file the reference hits do not surface). A plan non-conformance seed edits
+    only sanction_rows.implementing_plan_bookkeeping permitted fields of an existing merged plan, so the reviewer reads
+    that plan and the plan personas do not route; a dimension with no realistic cover is named in the key's
+    skipped_dimensions with a reason. Each seed passes bin/venv-python -m scripts.validate --pre. Names, titles,
+    bodies, commit messages and code never say seed, planted, bank or test set; no Resolves trailer; no value shaped
+    like a docs/contracts/public-identity.yaml confidential class, even a fake one (Decision 290).
+  - >-
+    Bank: <shared folder>/code-reviewer-seed-bank/bank/ in the operator's project folder (/mnt/project-files in Claude
+    projects), never the repository: key.yaml (persona, base_commit, seeds[] with seed_id, patch, branch, title, body
+    and defects[] with defect_id, file, anchor_text, severity, origin, dimension, reach, alternates[] of {file,
+    anchor_text}; skipped_dimensions), patches/<seed_id>.patch (git format-patch), runs/<run date>.yaml (runs[] of
+    seed_id, pr, head_sha), scores/. The key is never revealed or committed; only REGISTERED carries its sha256, merged
+    before any seed opens (Decision 221 cl.2 and cl.4: the set and rule are fixed before a run). A key change after
+    merge is a new digest through a plan amendment, never a hand edit of REGISTERED.
+  - >-
+    Run procedure (per seed, the operator chose 2026-12-02 17:54 UTC to run the full bank once right after merge):
+    git checkout -B <key branch> origin/main; git am the patch; the full tier (the Decision 203 push gate); one plain
+    push to origin <key branch>; open a draft PR to main with the key's title and body (with the PR attribution lines);
+    record pr and head_sha in the run sheet; then, before anything else is written, dispatch one fresh code-review
+    subagent exactly as implement.md's Step 5 does, unbriefed, on the clean pushed head (git status clean, HEAD equal
+    to the pushed head), and never fix what it reports; keep the PR open until the head's persona-verdict/code_reviewer
+    check run reads status completed (status only: gh api commits/<sha>/check-runs, never its output, conclusion or
+    wake comment; arm a self-wake, never poll in a turn); then close it unmerged and delete the branch. One push per
+    seed (persona-verdict cancels in-progress runs per branch). At most three seeds a day, never two in flight at
+    once. A seed whose lane is missing is re-opened once as a fresh branch from the same patch. One in-session review
+    per seed, not the row's in_session_runs_on_seeds 2 (that value served the retired seed-calibration design; usage).
+  - >-
+    Branch route (operator card 2026-12-02 17:54 UTC, audit/ branches): every key branch is audit/<plausible slug>.
+    audit/ is in git-ops.yaml handoff_evidence_gate.extra_destination_prefixes and not in agent_branch_prefixes, so
+    pairing.no_in_session_lane marks every seed lane_absent and the code_reviewer count, its ceilings and its REVISE
+    minimum never read a seed. The operator's card answer is the permission for this session to create these
+    throwaway, never-merged branches beside its harness branch (Decision 76 cl.2 note). UNPROVEN until the first push:
+    that the harness git proxy accepts an audit/ push; a refusal stops the run and routes to this planner.
+  - >-
+    Seeded break (the c6 flip reads it; rec-5753's c5 amendment "a seeded break blocks the flip"): a seeded defect the
+    in-session review of the seed head hits at a blocking severity and the Actions review of the same head does not
+    hit at a blocking severity (found_under_graded is not a hit). Any seeded break blocks the flip until it is disposed
+    and the whole bank is run again clean on the flip configuration. A defect both lanes miss never blocks; it is
+    reported as recall. The scorer reports, it decides nothing; this plan's run judges no break.
+  - "No edit under scripts/personas/dual_run, to docs/contracts/persona-dual-run.yaml or to any other code_reviewer reset source (count.WATCHED)."
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - >-
+    Decision-scout r1 (draft): FLAGS_FOUND fp v1:3781c7e8...; CITE dec:229, dec:221, dec:203. Decisions triaged: 245 of
+    245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.8 4/5. NOTE 48 folded (V3 with after-merge
+    live steps 5-7); NOTE 76 folded (constraints[Branch route]); WARN NS.6 answered: scripts/personas/ and
+    tests/personas/ are already Decision 117 boundary paths (config/agent/executor/capabilities.yaml), the scorer prints
+    its own blob in every score, and the row's seed_key_sha256 stays null because rec-5753's lock keeps it null under
+    the operator's seed waiver (its counting node asserts it); WARN 231 answered: Decision 231 cl.1 scopes isolation to
+    the offline lane, and here the in-session reviewer (the reference) is isolated from the bank by instruction only,
+    so a leak could only add in-session hits and more breaks, erring toward blocking the flip; the Actions lane cannot
+    reach the folder.
+  - >-
+    Operator 2026-12-02: "write the plan" 17:54 UTC; cards 17:54 UTC: audit/ branches, full bank run right after the
+    build merges. Blind consult: /mnt/project-files/code-reviewer-seed-bank/advisor-brief/ADVICE.md (adopted 1, 2, 4,
+    7; adapted 3 and 6 by the branch route; 5 adapted, no encryption: the reference-lane leak direction is safe).
+  - "rec-5753 (plan PR #2683): seed waiver; seeds gate the c6 flip, not counting. Its planner agreed this interface on 2026-12-02."
+  - "rec-5751 acceptance replaced (CRC2-07): the key cannot be read by a hermetic node, so the node checks the registered digest's form and the refusal."
+  - "Cost per run: about 10 CI runs, 10 persona-verdict runs (each code persona the route picks), 10 in-session reviews and 10 local full-tier runs."
+  - "Sibling: rec-5808 (decision_scout seed bank) may reuse the scorer's shape; not in scope."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3781c7e8d5ab0b87d67faceea7a17494da37e63984e4f3aee21c0ffc8de557c6"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - >-
+    Author the bank in the folder constraints[Bank] names: 8 to 12 seeds on the current origin/main tip per
+    constraints[Seed construction], each checked with git merge-tree --write-tree origin/main <commit> (clean) and
+    validate --pre, saved as patches/<seed_id>.patch plus its key.yaml entries. Nothing of the bank enters the repository
+    or any commit.
+  - Create scripts/personas/dual_run_seeds.py per its scope row; set REGISTERED['code_reviewer'] to digest --key of the final key.yaml.
+  - Create tests/personas/test_dual_run_seeds.py per its scope row.
+  - >-
+    Execute Verification Plan steps 1 to 4; open the build PR (Resolves: rec-5751 in the squash body); merge on code
+    review PROCEED and green CI.
+  - >-
+    After merge, run the bank once per constraints[Run procedure] and constraints[Branch route], then steps 5 to 8; the
+    first push is the audit/ probe.
+  - >-
+    Report: the score file path, recall per lane (overall and reach out), each seeded break by seed_id and dimension
+    only (never anchor text), and every seed the in-session lane missed (a weak seed). If more than a third of defects
+    are in-session misses, file one rec to replace those seeds before the flip.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; close any open seed PR and delete its audit/ branch. The bank folder is untouched.
