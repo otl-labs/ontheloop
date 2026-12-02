@@ -3,6 +3,7 @@ than the contract (one-way), and the status vocabulary legs (rec-4158)."""
 
 from __future__ import annotations
 
+import ast
 import shutil
 from pathlib import Path
 from typing import Any
@@ -118,3 +119,15 @@ def test_unreadable_inputs_raise_for_the_entry_to_report(tmp_path: Path, recs) -
     (root / "src/schemas/rec.py").write_text("x = (\n", encoding="utf-8")
     with pytest.raises(SyntaxError):
         bindings.binding_errors(root, *recs)
+
+
+def test_module_assign_reads_plain_and_annotated_assignments() -> None:
+    tree = ast.parse("PLAIN = {'a'}\nTYPED: frozenset[str] = frozenset({'b'})\n")
+    assert bindings._literal_strings(bindings._module_assign(tree, "PLAIN")) == ["a"]
+    assert bindings._literal_strings(bindings._module_assign(tree, "TYPED")) == ["b"]
+    assert bindings._module_assign(tree, "ABSENT") is None
+
+
+def test_literal_strings_refuses_anything_that_is_not_a_literal_collection() -> None:
+    assert bindings._literal_strings(ast.parse("frozenset(build())", mode="eval").body) is None
+    assert bindings._literal_strings(ast.parse("'text'", mode="eval").body) is None

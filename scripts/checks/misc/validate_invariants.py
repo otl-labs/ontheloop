@@ -24,7 +24,8 @@ def validate_invariants(failed: list[str]) -> None:
     # instruction string), flag it.
     # -----------------------------------------------------------------------
     at_file_pattern = re.compile(r'"-p"\s*,\s*f?"@')
-    for py_file in sorted(scripts_dir.glob("**/*.py")):
+    scanned = sorted(scripts_dir.glob("**/*.py"))
+    for py_file in scanned:
         content = py_file.read_text(encoding="utf-8")
         for m in at_file_pattern.finditer(content):
             line_num = content[: m.start()].count("\n") + 1
@@ -33,6 +34,7 @@ def validate_invariants(failed: list[str]) -> None:
                 f"{rel}:{line_num}: '-p @file' used without instruction string -- see '-p @file vs user message' gotcha"
             )
 
+    registry.examined(len(scanned), unit="scripts")
     if errors:
         print("Invariant check errors:")
         for e in errors:
