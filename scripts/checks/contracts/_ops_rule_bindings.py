@@ -1,8 +1,8 @@
 """The ops_recommendations-only legs of validate_ops_rule_source (rec-4158; moved from the entry module).
 
 Two surviving copies of the contract's rules stay honest here: config/agent/data_quality/ops.yaml, a DQ backstop with
-no write-time role that is never stricter than the contract (one-way), and the status vocabularies the writer, the
-executor store and the RecRecord read model carry. The status sources are read by ast, never imported.
+no write-time role that is never stricter than the contract (one-way), and the status vocabularies the writer and the
+RecRecord read model carry. The status sources are read by ast, never imported.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from scripts import contract_rules
 _OPS_YAML_REL = "config/agent/data_quality/ops.yaml"
 _STATUS_SOURCES = (
     "src/common/ducklake_scd2_schema.py",
-    "scripts/executor/jsonl_store.py",
     "src/schemas/rec.py",
 )
 
@@ -131,13 +130,8 @@ def _scd2_status(root: Path) -> list[str] | None:
     return None
 
 
-def _store_status(root: Path) -> list[str] | None:
-    target = _module_assign(ast.parse((root / _STATUS_SOURCES[1]).read_text(encoding="utf-8")), "_VALID_STATUSES")
-    return _literal_strings(target) if target is not None else None
-
-
 def _model_status(root: Path) -> list[str] | None:
-    tree = ast.parse((root / _STATUS_SOURCES[2]).read_text(encoding="utf-8"))
+    tree = ast.parse((root / _STATUS_SOURCES[1]).read_text(encoding="utf-8"))
     for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "RecRecord"):
         for stmt in cls.body:
             if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id == "status":
@@ -153,7 +147,6 @@ def _status_errors(root: Path, intents: dict[str, dict[str, Any]]) -> list[str]:
     errors = []
     for label, reader in (
         ("STATUS_TRANSITIONS enforced set", _scd2_status),
-        ("jsonl_store._VALID_STATUSES", _store_status),
         ("RecRecord status Literal", _model_status),
     ):
         found = reader(root)

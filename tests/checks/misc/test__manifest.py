@@ -66,17 +66,13 @@ class TestDiffCoveragePreTierOnlyDisposition:
 class TestPromotedGateClosures:
     """validate_invariants and validate_scheduled_agent_logs are promoted into --pre.
 
-    validate_invariants' second invariant compares the subprocess.run count inside
-    cleanup_after_merge() against the mock side_effect lengths in one specific test module, so
-    that test file is a real INPUT, not merely a scan target.
+    validate_invariants scans scripts/ only.
     validate_scheduled_agent_logs engages only when EVERY changed file is under logs/, so a
     logs/**-gated skip is exactly the branch the check would take anyway.
     """
 
     _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
         "validate_invariants": (
-            "scripts/executor/postflight.py",
-            "tests/test_execute_recommendation.py",
             "scripts/checks/misc/validate_invariants.py",
             "scripts/checks/_common.py",
             "scripts/checks/registry.py",

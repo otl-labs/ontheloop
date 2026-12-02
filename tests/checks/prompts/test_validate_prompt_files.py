@@ -1,5 +1,5 @@
 """Tests for validate_prompt_files() (VTS-08: rescoped to .github/prompts/scheduled/;
-SGE-06: size ceiling added over both governed .prompt.md directories)."""
+SGE-06: size ceiling over the governed .prompt.md directory; the executor's directory left with it, rec-5868)."""
 
 from pathlib import Path
 from unittest.mock import patch
@@ -27,21 +27,12 @@ def _write_scheduled(tmp_path: Path, name: str, content: str) -> Path:
     return f
 
 
-def _write_executor(tmp_path: Path, name: str, content: str) -> Path:
-    prompts_dir = tmp_path / "config" / "agent" / "executor" / "prompts"
-    prompts_dir.mkdir(parents=True, exist_ok=True)
-    f = prompts_dir / name
-    f.write_text(content, encoding="utf-8")
-    return f
-
-
 class TestValidatePromptFiles:
     """Tests for validate_prompt_files() against the scheduled-prompt structural contract."""
 
     def test_passes_with_h1_and_section(self, tmp_path: Path) -> None:
         """A well-formed scheduled prompt (H1 + a '## ' section) passes with no errors."""
         _write_scheduled(tmp_path, "ok.prompt.md", "# ok\n\n## Instructions\n\ndo the thing\n")
-        _write_executor(tmp_path, "ok.prompt.md", _AT_LIMIT_PROMPT)
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             validate_prompt_files(failed)
@@ -50,11 +41,7 @@ class TestValidatePromptFiles:
     def test_fails_when_no_prompt_files_found(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Acceptance criterion: a zero-file result fails loudly (the old "All 0 ... passed" no-op is gone).
 
-        Pins the SCHEDULED directory specifically (mirrors
-        TestPromptSizeLimit.test_fails_when_a_governed_directory_is_empty, which pins the
-        executor directory) -- both governed dirs are empty here, so without this path
-        assertion the executor guard alone could satisfy the generic substring check while a
-        narrowed scheduled-only guard silently regressed undetected.
+        Pins the scheduled directory by path.
         """
         (tmp_path / ".github" / "prompts" / "scheduled").mkdir(parents=True)
         with patch("scripts.checks._common.ROOT", tmp_path):
@@ -105,7 +92,6 @@ class TestValidatePromptFiles:
             "ok.prompt.md",
             "# ok\n\n## Instructions\n\nsee [other](../sibling.md) for detail\n",
         )
-        _write_executor(tmp_path, "ok.prompt.md", _AT_LIMIT_PROMPT)
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             validate_prompt_files(failed)
@@ -116,7 +102,6 @@ class TestValidatePromptFiles:
         inline model / '## Intent') are removed -- a plain H1 + '## ' section file with none
         of that passes clean."""
         _write_scheduled(tmp_path, "plain.prompt.md", "# plain\n\n## Output\n\nno frontmatter, no Intent section\n")
-        _write_executor(tmp_path, "plain.prompt.md", _AT_LIMIT_PROMPT)
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             validate_prompt_files(failed)
@@ -139,7 +124,6 @@ class TestPromptSizeLimit:
     def test_fails_on_oversized_scheduled_prompt(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """A 3,001-raw-line, otherwise-valid scheduled prompt fails on size alone."""
         _write_scheduled(tmp_path, "big.prompt.md", _OVERSIZED_PROMPT)
-        _write_executor(tmp_path, "ok.prompt.md", _AT_LIMIT_PROMPT)
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             validate_prompt_files(failed)
@@ -150,48 +134,6 @@ class TestPromptSizeLimit:
     def test_passes_at_exactly_the_line_limit(self, tmp_path: Path) -> None:
         """Exactly 3,000 raw lines is compliant (strict `>`, not `>=`)."""
         _write_scheduled(tmp_path, "boundary.prompt.md", _AT_LIMIT_PROMPT)
-        _write_executor(tmp_path, "ok.prompt.md", _AT_LIMIT_PROMPT)
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_prompt_files(failed)
-        assert failed == []
-
-    def test_fails_when_a_governed_directory_is_empty(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        """An empty governed directory fails the check itself rather than passing vacuously."""
-        _write_scheduled(tmp_path, "ok.prompt.md", "# t\n\n## s\n\nbody\n")
-        # config/agent/executor/prompts/ is never created: zero *.prompt.md files there.
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_prompt_files(failed)
-        assert failed == ["Prompt file validation"]
-        out = capsys.readouterr().out
-        assert "no *.prompt.md files found under " in out
-        assert str(tmp_path / "config" / "agent" / "executor" / "prompts") in out
-
-
-class TestExecutorPromptScope:
-    """SGE-06 critical seam: executor prompts are size-governed but NOT structure-governed."""
-
-    def test_fails_on_oversized_executor_prompt(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        """The executor directory IS swept for size."""
-        _write_scheduled(tmp_path, "ok.prompt.md", "# t\n\n## s\n\nbody\n")
-        _write_executor(tmp_path, "big.prompt.md", _OVERSIZED_PROMPT)
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_prompt_files(failed)
-        assert failed == ["Prompt file validation"]
-        out = capsys.readouterr().out
-        assert "config/agent/executor/prompts/big.prompt.md : 3001 raw lines exceeds the 3000-line limit" in out
-
-    def test_executor_prompts_are_not_structure_checked(self, tmp_path: Path) -> None:
-        """No H1, no '## ' section, and a dead relative reference: still passes when under
-        the limit, because the structure contract stays scoped to the scheduled directory."""
-        _write_scheduled(tmp_path, "ok.prompt.md", "# t\n\n## s\n\nbody\n")
-        _write_executor(
-            tmp_path,
-            "no-structure.prompt.md",
-            "no title, no section, see [other](../missing-file.md)\n",
-        )
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             validate_prompt_files(failed)
@@ -244,35 +186,31 @@ class TestPromptFilesAccountingDeclaration:
     def test_declares_every_prompt_file_across_both_governed_dirs(self, tmp_path: Path) -> None:
         _write_scheduled(tmp_path, "a.prompt.md", "# a\n\n## s\n")
         _write_scheduled(tmp_path, "b.prompt.md", "# b\n\n## s\n")
-        _write_executor(tmp_path, "c.prompt.md", "body\n")
         failed, declaration = self._run(tmp_path)
         assert failed == []
         assert declaration is not None
-        assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 3, "prompt_files")
+        assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 2, "prompt_files")
 
     def test_declared_count_tracks_the_input(self, tmp_path: Path) -> None:
         _write_scheduled(tmp_path, "a.prompt.md", "# a\n\n## s\n")
-        _write_executor(tmp_path, "c.prompt.md", "body\n")
         _, first = self._run(tmp_path)
         _write_scheduled(tmp_path, "b.prompt.md", "# b\n\n## s\n")
-        _write_executor(tmp_path, "d.prompt.md", "body\n")
-        _write_executor(tmp_path, "e.prompt.md", "body\n")
+        _write_scheduled(tmp_path, "c.prompt.md", "# c\n\n## s\n")
         _, second = self._run(tmp_path)
         assert first is not None and second is not None
-        assert (first.count, second.count) == (2, 5)
+        assert (first.count, second.count) == (1, 3)
 
     def test_files_outside_the_prompt_glob_are_not_counted(self, tmp_path: Path) -> None:
         _write_scheduled(tmp_path, "a.prompt.md", "# a\n\n## s\n")
         _write_scheduled(tmp_path, "notes.md", "# not a prompt\n")
-        _write_executor(tmp_path, "c.prompt.md", "body\n")
-        _write_executor(tmp_path, "c.txt", "body\n")
+        _write_scheduled(tmp_path, "c.txt", "body\n")
         _, declaration = self._run(tmp_path)
         assert declaration is not None
-        assert declaration.count == 2
+        assert declaration.count == 1
 
     def test_failing_prompt_is_counted_as_examined(self, tmp_path: Path) -> None:
         _write_scheduled(tmp_path, "bad.prompt.md", "no title, no section\n")
-        _write_executor(tmp_path, "c.prompt.md", "body\n")
+        _write_scheduled(tmp_path, "c.prompt.md", "# c\n\n## s\n")
         failed, declaration = self._run(tmp_path)
         assert failed == ["Prompt file validation"]
         assert declaration is not None
@@ -280,7 +218,7 @@ class TestPromptFilesAccountingDeclaration:
 
     def test_oversized_prompt_is_counted_as_examined(self, tmp_path: Path) -> None:
         _write_scheduled(tmp_path, "ok.prompt.md", "# ok\n\n## s\n")
-        _write_executor(tmp_path, "big.prompt.md", _OVERSIZED_PROMPT)
+        _write_scheduled(tmp_path, "big.prompt.md", _OVERSIZED_PROMPT)
         failed, declaration = self._run(tmp_path)
         assert failed == ["Prompt file validation"]
         assert declaration is not None
@@ -288,7 +226,7 @@ class TestPromptFilesAccountingDeclaration:
 
     def test_populated_tree_is_recorded_enforced(self, tmp_path: Path) -> None:
         _write_scheduled(tmp_path, "a.prompt.md", "# a\n\n## s\n")
-        _write_executor(tmp_path, "c.prompt.md", "body\n")
+        _write_scheduled(tmp_path, "c.prompt.md", "# c\n\n## s\n")
         outcome = self._outcome(tmp_path)
         assert (outcome.status, outcome.examined_count, outcome.examined_unit) == ("enforced", 2, "prompt_files")
 

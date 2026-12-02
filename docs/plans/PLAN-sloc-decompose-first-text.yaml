@@ -1,0 +1,157 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: sloc-decompose-first-text
+intent: >-
+  Make the SLOC check's failure text match Decision 128 (rec-5568): both blocking messages say decompose into a facade
+  package first, give the one-line reason (model portability), and describe a raise as a hand edit carrying a
+  raise-approved marker. The unregistered-file message stops telling the agent to register via
+  validate --update-sloc-budgets, a command the same module documents as never seeding such a file.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-sloc-decompose-first-text.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-5568
+  (Low, XS), release-boundary audit RB-07 slice NEW-4. Closes no roadmap criterion.
+closes_criteria: []
+cites: [dec:128]
+scope:
+  - file: scripts/checks/sloc/sloc_limits.py
+    action: Modify
+    purpose: >-
+      Add a module-level constant _DECOMPOSE_FIRST_TEXT (the prose_limits._RELIEF_VALVE_TEXT precedent) that names
+      Decision 128, says decompose into a facade package first (an __init__.py facade re-exporting the public surface,
+      cohesive submodules each under budget), gives the reason in one clause (the 500-SLOC limit keeps files readable
+      by lower-tier models), and says a raise is a deliberate hand edit of config/sloc_budgets.yaml carrying an inline
+      raise-approved: dec-NNN marker whose cited Decision authorises the entry (Decision 165; authorisation rules in
+      docs/contracts/marker-grammar.yaml). Use it in both blocking messages in validate_sloc_limits: over-budget (replacing
+      "Reduce, or (with justification) raise the budget ...") and unregistered-oversize (replacing "Reduce below 500,
+      or register via validate --update-sloc-budgets."; the complexity-waiver sentence stays). Neither blocking
+      message names --update-sloc-budgets. The ratchet-down advisory, the section header, the failed label and
+      _update_sloc_budgets are unchanged.
+    new_imports: []
+  - file: tests/checks/sloc/test_sloc_failure_text.py
+    action: Create
+    purpose: >-
+      Two nodes on a tmp_path tree with scripts.checks._common.ROOT patched (the test_sloc_limits.py fixture shape),
+      reading the violation lines from capsys. test_unregistered_oversize_says_decompose_and_cites_decision_128 (rec-5568's
+      acceptance node): a 501-SLOC unregistered file; its violation line contains "Decision 128", "facade package" and
+      "raise-approved", and contains neither "register via" nor "update-sloc-budgets".
+      test_over_budget_says_decompose_and_names_raise_marker: a file registered at 600 with 601 SLOC; its violation line
+      contains "Decision 128", "facade package" and "raise-approved", and not "raise the budget".
+    new_imports: [scripts.checks.sloc.sloc_limits]
+bundled_recommendations: [rec-5568]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "Both blocking SLOC messages name Decision 128, say decompose into a facade package first, and name the raise-approved marker."
+  - "Neither blocking message offers validate --update-sloc-budgets; the unregistered message no longer says 'or register via'."
+  - "The section header, the failed label, the ratchet-down advisory and _update_sloc_budgets are unchanged; existing SLOC tests pass unedited."
+  - "rec-5568 is closed by the merge's Resolves trailer, its acceptance passing."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The two new text nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/sloc/test_sloc_failure_text.py::test_unregistered_oversize_says_decompose_and_cites_decision_128
+      tests/checks/sloc/test_sloc_failure_text.py::test_over_budget_says_decompose_and_names_raise_marker -q
+    expected: exit 0 with 2 passed; on main the file does not exist, and against main's sloc_limits.py both nodes fail
+    fix_if: a node fails; read which phrase is missing or still present in the violation line
+    hermetic: true
+    expected_literals: ["2 passed"]
+    graduation: waive
+    graduation_waiver_reason: Both nodes sit in tests/, which the PR and main pytest tiers already run on every change, so a registry row would duplicate that guard.
+  - step: 2
+    phase: pre-deploy
+    action: rec-5568's acceptance command holds, and the existing SLOC suite passes unedited.
+    command: >-
+      ! grep -q 'or register via' scripts/checks/sloc/sloc_limits.py &&
+      bin/venv-python -m pytest tests/checks/sloc/test_sloc_failure_text.py::test_unregistered_oversize_says_decompose_and_cites_decision_128
+      tests/checks/sloc/test_sloc_limits.py -q &&
+      git diff --exit-code origin/main -- tests/checks/sloc/test_sloc_limits.py
+    expected: exit 0, all selected tests pass, and test_sloc_limits.py is byte-identical to main
+    fix_if: the grep finds the old text, a test fails, or an existing test was edited
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Reads origin/main for the unedited-test check, so it is not hermetic; step 1 graduates the new nodes.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy); start it backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 4
+    phase: post-deploy
+    action: rec-5568 is closed by the merge's Resolves trailer.
+    command: >-
+      AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids,
+      make_reader; rows, _ = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5568']); print([(r['id'], r['status']) for r in rows])"
+    expected: rec-5568 closed, after the closure job runs on the merge commit
+    fix_if: rec-5568 still open; read the closure job log for the refusal marker and fix its cause, never a direct status write
+    hermetic: false
+test_obligations:
+  - source: scripts/checks/sloc/sloc_limits.py
+    behavior: both blocking SLOC messages say decompose first, cite Decision 128 and name the raise marker, and never offer --update-sloc-budgets
+    verification_step: 1
+    test_selector: tests/checks/sloc/test_sloc_failure_text.py::test_unregistered_oversize_says_decompose_and_cites_decision_128
+    red_green_expectation: red before (main's text says register via --update-sloc-budgets and lacks Decision 128), green after
+  - source: scripts/checks/sloc/sloc_limits.py
+    behavior: the over-budget message carries the same guidance and no longer says raise the budget
+    verification_step: 1
+    test_selector: tests/checks/sloc/test_sloc_failure_text.py::test_over_budget_says_decompose_and_names_raise_marker
+    red_green_expectation: red before (main's over-budget text says raise the budget and lacks Decision 128), green after
+constraints:
+  - "Text only: no change to what the check passes or fails, its header, its failed label or the budget registry."
+  - "No existing assertion is changed or loosened (Decision 235)."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Evidence: audits/release-boundary-79f93f087.yaml RB-07 (current_behavior, acceptance) and slice NEW-4; Decision 128 Problem (model portability) and cl.1 (decompose by default)."
+  - "Precedent: scripts/checks/prose/prose_limits.py _RELIEF_VALVE_TEXT names the Decision 128 marker in its failure text."
+  - "Not bundled: rec-2711 (header wording) changes the failed label, which tests/ci_rca fixtures read; rec-4873 (merge-robust ratchets, L) changes semantics. The general check-level why field is NEW-10 (RB-05/RB-07), not this plan."
+  - "Decision-scout verdict NO_FLAGS (round 1). CITE: 128. CONTRADICT: none. SPIRIT: none. RELATED: 43, 102, 165, 130, 131, 166, 132, 235, 181, 187, 201, 294, 86, 127, 211. Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 4/5."
+  - "Build gotchas from the scout: the new test file copies the test_sloc_limits.py fixture shape but never imports from it (Decision 131 cl.2); the marker wording says the cited Decision must authorise the entry (Decision 165)."
+  - "Decided with notice (consistency-only): the over-budget message gets the same text, since it carries the same contradiction (RB-07 current_behavior names both)."
+  - "Approval: Benjamin wrote write the plan in this thread at 2026-12-02 17:52Z. No gated wording and no new Decision, so no approved-text sidecar."
+  - "red_overlap verdict clear (no reds), 2026-12-02 17:5xZ."
+  - "Concurrent: rec-5868's build edits config/sloc_budgets.yaml and test_validate_sloc_budget_raises.py, disjoint from this scope."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:0d233c48e9d59b648fa4585d2b5a84eb36edad8ad82d3b5c4e506a89674665e7"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    findings:
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "marker wording names Decision 165 authorisation and the Decision 279 direction-kind rule", disposition: applied-wording}
+      - {id: N2, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "over-budget node also asserts update-sloc-budgets is absent", disposition: build-note}
+      - {id: N3, severity: nit, origin: mechanical, anchor: "acceptance_criteria[2]", subject: "optionally pin the unchanged section header in a new node", disposition: build-note}
+      - {id: N4, severity: nit, origin: judgement, anchor: "tests/checks/sloc/test_sloc_limits.py:249", subject: "stale line cite in an existing docstring stays; file byte-identical", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    findings:
+      - {id: R2-N1, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "point the marker clause at marker-grammar.yaml instead of restating the Decision 279 kind floor", disposition: applied-wording}
+      - {id: R2-N2, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "both nodes also assert decompose", disposition: build-note}
+      - {id: R2-N3, severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "diff against the merge-base rather than moving origin/main", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Set implementation_declared: true in this plan file in the build commit."
+  - "Add _DECOMPOSE_FIRST_TEXT to scripts/checks/sloc/sloc_limits.py and use it in both blocking messages. Post: VP 1 and VP 2."
+  - "Create tests/checks/sloc/test_sloc_failure_text.py with the two nodes. Confirm each is red against main's sloc_limits.py (git stash the source edit, run VP 1, restore)."
+  - "CLOSURE (implement skill Commit Flows): commit with Resolves: rec-5568; rebase; VP 3; push; PR titled build(sloc-decompose-first-text); code review in a fresh context; merge on PROCEED and green CI with Resolves: rec-5568 in the squash body; then VP 4."
+  - "Report: what was implemented, verification results, run ids."
+  - "Build notes from critique r2 (not plan edits): N2, both nodes also assert decompose is in the line; N3, VP 2's unedited-file diff may compare against git merge-base HEAD origin/main so a concurrent main change to test_sloc_limits.py cannot redden it."
+  - "Build notes from critique r1 (not plan edits): N2, the over-budget node also asserts update-sloc-budgets is absent from its line, so AC2 is fully asserted; N3, optionally assert the unchanged section header in one new node; N4, the stale sloc_limits.py:111 docstring cite in test_sloc_limits.py stays (that file stays byte-identical); keep _DECOMPOSE_FIRST_TEXT on one printed line so each violation prints as one line."
+rollback: Revert the build PR; the old text returns and the new test file goes.

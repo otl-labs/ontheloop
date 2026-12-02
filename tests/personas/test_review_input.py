@@ -336,7 +336,7 @@ def test_rule_text_reads_base_root(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         ARCHIVE_PATH: "## Code Review Exemptions\nHEAD-MARKER archive\n",
         SCOPE_PATH: yaml.safe_dump({"invariants": {"content": {"review_dispositions": {"x": "HEAD-MARKER"}}}}),
         DEPLOY_PATH: yaml.safe_dump({"admin_out_of_band": {"roots": ["HEAD-MARKER"]}}),
-        GUIDANCE_PATH: "## Mock exhaustion\nHEAD-MARKER\n",
+        GUIDANCE_PATH: "## Test-count coupling\nHEAD-MARKER\n",
         CONFIG_PATH: _config(999),
     }
     runs = [_run("a", app_id=999), _run("b", app_id=BASE_APP)]
@@ -344,8 +344,8 @@ def test_rule_text_reads_base_root(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert body["project_context"] == "base project context\n"
     assert body["review_exemptions"] == "## Code Review Exemptions\nexempt one"
     assert "weakening: rule text" in body["review_dispositions"]
-    assert "terraform/bootstrap" in body["review_guidance"] and "mock text" in body["review_guidance"]
-    assert "count text" in body["review_guidance"] and "skip" not in body["review_guidance"]
+    assert "terraform/bootstrap" in body["review_guidance"] and "count text" in body["review_guidance"]
+    assert "mock text" not in body["review_guidance"] and "skip" not in body["review_guidance"]
     assert [c["name"] for c in json.loads(body["ci_results"])["checks"]] == ["a"]
     assert not any("HEAD-MARKER" in str(v) for k, v in body.items() if k != "review_scope_files")
 

@@ -18,7 +18,7 @@ deferred file's covering test, by definition, did not run) and covers exactly th
   (b) heavy-dependency exclusion -- the covering test is in _pytest_diff.py's deferral map
       (collect-only partition deferred list, or the reactive per-file heavy-dep probe).
   (d) never a selection candidate -- map_source_to_test returns None (includes the Decision 124
-      carve-outs scripts/executor/** and scripts/ops_portal/**, deliberately NOT closed here).
+      carve-out scripts/ops_portal/**, deliberately NOT closed here).
 A fourth shape -- lines covered only by a test the `-m "not integration"` marker excludes on
 every run_pytest_diff invocation (class (c)) -- is a DECLARED KNOWN RESIDUAL, not a derived
 DEFERRED class: map_source_to_test carries no marker information, so it lands in UNCOVERED like

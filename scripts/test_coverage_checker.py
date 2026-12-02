@@ -127,8 +127,8 @@ def _grandfathered_source_to_test(source_path: Path) -> Path | None:
                               _NESTED_SUBPACKAGE_TEST_PREFIX (whitelisted to these eight; no
                               general len==3 rule).
 
-    Returns None for paths not under src/ or scripts/ -- including scripts/executor/** and
-    scripts/ops_portal/**, which deliberately have no source-to-test mapping (Decision 124).
+    Returns None for paths not under src/ or scripts/ -- including scripts/ops_portal/**, which
+    deliberately has no source-to-test mapping (Decision 124).
     """
     try:
         rel = source_path.resolve().relative_to(ROOT)
@@ -230,7 +230,6 @@ _CONCERN_SPLIT_TEST_PACKAGES: frozenset[str] = frozenset(
         "src/data/handlers/scheduled_agent_handler.py",
         "scripts/checks/iam_tf/validate_ci_refresh_read_coverage.py",
         "scripts/validate.py",
-        "scripts/execute_recommendation.py",
         "scripts/session/preflight.py",
         "scripts/sync/ops.py",
         "scripts/session/postflight.py",
@@ -261,8 +260,7 @@ def _mirror_source_to_test(source_path: Path) -> Path | None:
     Drops the leading src/scripts root segment, keeps the remaining directory sub-path, and
     names the test test_<stem>.py in that mirrored directory -- e.g.
     scripts/checks/hygiene/validate_prose_allowlist.py ->
-    tests/checks/hygiene/test_validate_prose_allowlist.py; scripts/executor/step_runner.py ->
-    tests/executor/test_step_runner.py; src/common/config.py -> tests/common/test_config.py.
+    tests/checks/hygiene/test_validate_prose_allowlist.py; src/common/config.py -> tests/common/test_config.py.
     A root script (no sub-path, e.g. scripts/validate.py) mirrors to tests/test_validate.py --
     identical to the flat rule, so retiring a root-script home is a no-op unless the source is
     a declared concern-split monolith. A declared concern-split monolith
@@ -301,7 +299,6 @@ def map_source_to_test(source_path: Path) -> Path | None:
        sub-path, name the file test_<stem>.py (or, for a declared concern-split monolith, the
        test PACKAGE DIRECTORY <mirror-subpath>/<stem>/). Examples: scripts/checks/hygiene/
        validate_prose_allowlist.py -> tests/checks/hygiene/test_validate_prose_allowlist.py;
-       scripts/executor/step_runner.py -> tests/executor/test_step_runner.py;
        src/common/config.py -> tests/common/test_config.py; scripts/sync/ops.py (concern-split)
        -> tests/sync/ops/.
 
@@ -311,7 +308,7 @@ def map_source_to_test(source_path: Path) -> Path | None:
     KNOWN BOUNDARY: a future scripts/<x>/ vs src/<x>/ collision would need a preserve-root
     exception for that pair -- out of scope now, flagged for the map's maintainer.
 
-    scripts/executor/** and scripts/ops_portal/** deliberately return None on both rules
+    scripts/ops_portal/** deliberately returns None on both rules
     (Decision 124) -- their grandfathered home is already None, so neither the retiring nor the
     mirror branch ever fires for them; a source path with no grandfathered home never joins the
     roster.

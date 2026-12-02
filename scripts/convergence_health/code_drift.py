@@ -158,8 +158,7 @@ def _build_drift_acceptance(stale_functions: list[str], latest_sha: str, channel
     off a newer commit) would fail even though the drift is genuinely resolved. Extracts the
     current deploy record's source_git_sha and asserts it is a git-ancestor of (or equal to)
     `latest_sha` via the same `git merge-base --is-ancestor` idiom used elsewhere in this repo
-    for reachability checks (e.g. scripts/executor/branch_lifecycle.py,
-    scripts/ops_portal/ci_rca_lifecycle.py). `test -n "$sha"` guards against an empty extraction
+    for reachability checks (e.g. scripts/ops_portal/ci_rca_lifecycle.py). `test -n "$sha"` guards against an empty extraction
     (missing/malformed record) silently short-circuiting to a false pass.
     """
     return " && ".join(

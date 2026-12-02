@@ -1,7 +1,7 @@
 """Acceptance-command lint for the recommendation writer and its gates (lint_acceptance_command).
 
-Moved from scripts/executor/acceptance_lint.py (rec-5866); the retired executor's feasibility and
-run-on-main helpers stay behind there until rec-5868 deletes them.
+Moved out of the retired executor package (rec-5866); its feasibility and run-on-main helpers were deleted with it
+(rec-5868).
 """
 
 import logging

@@ -135,9 +135,8 @@ def _approval_gaps(path: Path, doc: Any, base: str, in_push: bool, deadline: Any
 def _is_documentation(file: str) -> bool:
     """True for prose that carries no runtime or agent behavior.
 
-    The suffix alone does not settle it: a prompt file is executable instruction text (Layer 5 of
-    docs/contracts/instruction-architecture.yaml), so config/agent/executor/prompts/*.prompt.md
-    and .github/prompts/**/*.prompt.md change behavior exactly the way a .py file does and never
+    The suffix alone does not settle it: a prompt file is executable instruction text, so
+    .github/prompts/**/*.prompt.md and any other prompts/ file change behavior exactly the way a .py file does and never
     inherit the documentation exemption.
     """
     path = PurePosixPath(file)
