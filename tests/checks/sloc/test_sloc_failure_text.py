@@ -1,22 +1,24 @@
 """Failure text of validate_sloc_limits says decompose first (Decision 128, rec-5568)."""
 
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
 from scripts.checks.sloc.sloc_limits import validate_sloc_limits
+from scripts.paths import use_project
+from tests.fixtures.project_root import make_fixture_project
 
 
 def _violation_line(tmp_path: Path, capsys: pytest.CaptureFixture[str], budget: int | None, sloc: int) -> str:
-    scripts_dir = tmp_path / "scripts"
+    root = make_fixture_project(tmp_path)
+    scripts_dir = root / "scripts"
     scripts_dir.mkdir()
     (scripts_dir / "big_module.py").write_text("x = 1\n" * sloc, encoding="utf-8")
-    config_dir = tmp_path / "config"
+    config_dir = root / "config"
     config_dir.mkdir()
     if budget is not None:
         (config_dir / "sloc_budgets.yaml").write_text(f"budgets:\n  scripts/big_module.py: {budget}\n", encoding="utf-8")
-    with patch("scripts.checks._common.ROOT", tmp_path):
+    with use_project(root):
         failed: list[str] = []
         validate_sloc_limits(failed)
     assert failed == ["SLOC limits (Decision 43)"]
