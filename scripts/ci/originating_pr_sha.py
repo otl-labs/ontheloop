@@ -12,6 +12,8 @@ import os
 import subprocess
 import sys
 
+TIMEOUT_SECONDS = 60
+
 
 def main() -> int:
     repo, red_sha = os.environ.get("REPO", ""), os.environ.get("RED_SHA", "")
@@ -23,6 +25,7 @@ def main() -> int:
             encoding="utf-8",
             errors="replace",
             check=False,
+            timeout=TIMEOUT_SECONDS,
         )
         value = res.stdout.strip() if res.returncode == 0 else ""
     except OSError:

@@ -34,6 +34,18 @@ def _gh(monkeypatch: pytest.MonkeyPatch, stdout: str = "", rc: int = 0, exc: Exc
     return calls
 
 
+def test_gh_call_is_bounded_by_a_timeout(out: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        seen.update(kw)
+        return subprocess.CompletedProcess(cmd, 0, "deadbeef\n", "")
+
+    monkeypatch.setattr(mod.subprocess, "run", fake)
+    assert mod.main() == 0
+    assert seen["timeout"] == mod.TIMEOUT_SECONDS
+
+
 def test_resolved(out: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _gh(monkeypatch, "deadbeef\n")
     assert mod.main() == 0
