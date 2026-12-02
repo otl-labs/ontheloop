@@ -150,6 +150,22 @@ def test_reports_changed_paths_and_deploy_inputs(tmp_path: Path, capsys) -> None
     assert f"VERIFY FAIL commit=- field=scan_path object={tree}" in out and rr.TOKEN not in "\n".join(out)
 
 
+def test_an_identical_subtree_pair_at_two_paths_reports_both_paths(tmp_path: Path, capsys) -> None:
+    deploy_input = load_pin(REPO).files[0]
+    directory, name = deploy_input.rsplit("/", 1)
+    planted = {f"copy/{name}": "{token}\n", deploy_input: "{token}\n"}
+    pair = rr.pair(tmp_path, (rr.Step("init", {"README.md": "hello\n"}), rr.Step("planted", planted)))
+    assert rr.git(pair.original, "rev-parse", f"{pair.old[1]}:copy") == rr.git(
+        pair.original, "rev-parse", f"{pair.old[1]}:{directory}"
+    )
+    assert vf.main(_args(tmp_path, pair)) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert (
+        f"CHANGED_PATH path={deploy_input} deploy_input=yes" in out and f"CHANGED_PATH path=copy/{name} deploy_input=no" in out
+    )
+    assert out[-1].endswith("changed_paths=2 deploy_inputs_changed=1")
+
+
 def test_deploy_inputs_follow_the_lambda_manifests_and_the_persona_image(monkeypatch) -> None:
     import scripts.lambda_manifest as manifest
 

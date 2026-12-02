@@ -98,7 +98,7 @@ class Comparer:
         self.old, self.new = old, new
         self.text_rules, self.message_rules, self.mask_rules = text_rules, message_rules, mask_rules
         self.is_input = is_input
-        self._trees: set[tuple[str, str]] = set()
+        self._trees: dict[tuple[str, str], list[tuple[str, str]]] = {}
         self._blobs: set[tuple[str, str]] = set()
 
     def fresh(self) -> "Comparer":
@@ -121,29 +121,44 @@ class Comparer:
             outcome.fail(old, "message")
         self.tree(sc.text(sc.header(old_headers, b"tree")), sc.text(sc.header(new_headers, b"tree")), "", old, outcome)
 
-    def tree(self, old_tree: str, new_tree: str, prefix: str, commit: str, outcome: Outcome) -> None:
-        if old_tree == new_tree or (old_tree, new_tree) in self._trees:
-            return
-        self._trees.add((old_tree, new_tree))
+    def tree(self, old_tree: str, new_tree: str, prefix: str, commit: str, outcome: Outcome) -> list[tuple[str, str]]:
+        """Compare a tree pair once; return its changed blobs as (path below the tree, old blob id), so a pair met again
+        at another path still records every changed path under that path."""
+        if old_tree == new_tree:
+            return []
+        cached = self._trees.get((old_tree, new_tree))
+        if cached is not None:
+            for relative, old_id in cached:
+                self._record(prefix + relative, old_id, outcome)
+            return cached
+        changed: list[tuple[str, str]] = []
+        self._trees[(old_tree, new_tree)] = changed
         old_entries = list(sc.tree_entries(self.old.read(old_tree)[1]))
         new_entries = list(sc.tree_entries(self.new.read(new_tree)[1]))
         if [entry[:2] for entry in old_entries] != [entry[:2] for entry in new_entries]:
             outcome.fail(commit, "tree_shape", sc.located("path", prefix or "/", old_tree, self.mask_rules))
-            return
+            return changed
         for (mode, name, old_id), (_, _, new_id) in zip(old_entries, new_entries):
             if old_id == new_id:
                 continue
-            path = prefix + sc.text(name)
+            relative = sc.text(name)
             if mode == TREE_MODE:
-                self.tree(old_id, new_id, path + "/", commit, outcome)
+                below = self.tree(old_id, new_id, prefix + relative + "/", commit, outcome)
+                changed += [(relative + "/" + path, blob) for path, blob in below]
             elif mode == SUBMODULE_MODE:
-                outcome.fail(commit, "submodule", sc.located("path", path, old_id, self.mask_rules))
+                outcome.fail(commit, "submodule", sc.located("path", prefix + relative, old_id, self.mask_rules))
             else:
-                self.blob(old_id, new_id, path, commit, outcome)
+                self.blob(old_id, new_id, prefix + relative, commit, outcome)
+                changed.append((relative, old_id))
+        return changed
 
-    def blob(self, old_id: str, new_id: str, path: str, commit: str, outcome: Outcome) -> None:
+    def _record(self, path: str, old_id: str, outcome: Outcome) -> str:
         where = sc.located("path", path, old_id, self.mask_rules)
         outcome.changed[where] = outcome.changed.get(where, False) or self.is_input(path)
+        return where
+
+    def blob(self, old_id: str, new_id: str, path: str, commit: str, outcome: Outcome) -> None:
+        where = self._record(path, old_id, outcome)
         if (old_id, new_id) in self._blobs:
             return
         self._blobs.add((old_id, new_id))
