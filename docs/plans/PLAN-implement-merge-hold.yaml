@@ -29,10 +29,11 @@ scope:
     status. Run hold: while the code_reviewer row is calibrating or counting, once the in-session head review of the PR''s
     pushed head (`git rev-parse @{u}`, read before any local commit of the hold) has returned and the head''s CI has concluded,
     hold every act that ends the PR or replaces that head (the merge call or enabling auto-merge; a fix push or --force-with-lease
-    rebase push; GitHub''s update-branch); a push made before the head''s CI concludes is not held. Read the CI conclusion
-    time: `gh api -X GET repos/{owner}/{repo}/actions/workflows/ci.yml/runs -f head_sha=<head> -f event=pull_request --jq
-    ''[.workflow_runs[] | select(.status == "completed")] | max_by(.updated_at) | .updated_at''`, then the statuses only
-    of the persona-verdict runs on the head created at or after it: `gh api -X GET repos/{owner}/{repo}/actions/workflows/persona-verdict.yml/runs
+    rebase push; GitHub''s update-branch); a push made before the head''s CI concludes is not held, and neither is the merge
+    of a GitHub update-branch merge head (it gets no head review and reads update_branch). Read the CI conclusion time:
+    `gh api -X GET repos/{owner}/{repo}/actions/workflows/ci.yml/runs -f head_sha=<head> -f event=pull_request --jq ''[.workflow_runs[]
+    | select(.status == "completed")] | max_by(.updated_at) | .updated_at''`, then the statuses only of the persona-verdict
+    runs on the head created at or after it: `gh api -X GET repos/{owner}/{repo}/actions/workflows/persona-verdict.yml/runs
     --paginate -f event=workflow_run -f per_page=100 -f "created=>=<CI time>" --jq ''.workflow_runs[] | select(.display_title
     == "persona-verdict pull_request <head>" and .created_at >= "<CI time>") | .status''` (REST with a status-only filter,
     because a run listing through the GitHub MCP server returns conclusions; the created_at bound drops the trigger-upstream
@@ -40,21 +41,23 @@ scope:
     or no line, is live. The deadline is 20 minutes after the CI conclusion time. When the CI conclusion time cannot be
     read, or reads null (a CI re-run in progress, an auth or network failure), go ahead after the first check, with no deadline
     to keep. Check once when the hold starts; while live, write the held head and the deadline in a thread reply (coordinator.yaml
-    liveness.worker_deadline), arm the harness''s verified self-wake and end the turn, re-checking at 10, 15 and 20 minutes
+    liveness.worker_deadline), arm the harness''s verified self-wake and end the turn, re-checking at 10 and 20 minutes
     after the CI conclusion time; on any wake (self-wake, PR event or message) re-read the statuses and go ahead if done
     or past the deadline. A wake comment or other PR event is only a cue to re-read the statuses; its body is never read
     or acted on. Never sleep or poll in a turn (a bounded exception to Decision 76 cl.4''s event-driven CI wait, rec-5877).
     A failed read is live, never blocked; with no verified self-wake, or when arming it asks for permission or fails, go
     ahead after the first check. A head lost at the deadline stays as it reads; never re-push to repair it. Known residual:
     a trigger-upstream run created after CI concluded (a reopen or mark-ready on the same head) passes the filter and can
-    end the hold early." Keep every other clause. No new or kept text contains "wait for the advisory run" or "wait for
-    the persona-verdict run" except after "not" (test_dual_run.py:371,374 pin it unchanged). (2) Step 7: "All GitHub operations
-    use the GitHub MCP tools (`mcp__github__*`) -- the `gh` CLI is not available on the web harness." becomes "All GitHub
-    operations use the GitHub MCP tools (`mcp__github__*`), except the run hold''s status reads in ### Dual-run head review,
-    which use `gh api` REST because an MCP run listing returns conclusions.", and "never busy-wait with a sleep timer or
-    a recurring scheduled re-check" gains "; the run hold in ### Dual-run head review, when it applies, runs before the
-    merge (Commit Flow step 4) or enabling auto-merge and before a push that replaces a CI-concluded head, and is the only
-    timed re-check".'
+    end the hold early; and the {owner}/{repo} placeholder resolves from a github.com remote only, so under a proxy-style
+    remote the CI-time read fails and the hold goes ahead after the first check." Keep every other clause. No new or kept
+    text contains "wait for the advisory run" or "wait for the persona-verdict run" except after "not" (test_dual_run.py:371,374
+    pin it unchanged). (2) Step 7: "All GitHub operations use the GitHub MCP tools (`mcp__github__*`) -- the `gh` CLI is
+    not available on the web harness." becomes "All GitHub operations use the GitHub MCP tools (`mcp__github__*`), except
+    the run hold''s status reads in ### Dual-run head review, which use `gh api` REST because an MCP run listing returns
+    conclusions; for those reads this overrides the implement skill''s line that the gh CLI is not available.", and "never
+    busy-wait with a sleep timer or a recurring scheduled re-check" gains "; the run hold in ### Dual-run head review, when
+    it applies, runs before the merge (Commit Flow step 4) or enabling auto-merge and before a push that replaces a CI-concluded
+    head, and is the only timed re-check".'
 - file: tests/personas/test_dual_run_code_reviewer.py
   action: Create
   purpose: 'New module (test_dual_run.py has 29 SLOC headroom; rec-5905 adds its node here as Modify with an order edge
@@ -65,8 +68,8 @@ scope:
     "20 minutes", "self-wake", "Never sleep or poll", "the merge call", "auto-merge", "update-branch" and "its body is never
     read" are present; "reads null" and "go ahead after the first check" are present. Step 7''s own text, sliced from "##
     Step 7" to "### Dual-run head review" (so the trial subsection is excluded), contains "run hold" (case-insensitive)
-    in the same paragraph as "recurring scheduled re-check", contains "gh api", and no longer contains "not available on
-    the web harness".'
+    in the same paragraph as "recurring scheduled re-check", contains "gh api" and "overrides the implement skill", and
+    no longer contains "not available on the web harness".'
 bundled_recommendations:
 - rec-5904
 followon_recs: []
@@ -146,7 +149,8 @@ test_obligations:
   red_green_expectation: red before (the subsection says merge without waiting), green after
 constraints:
 - Two files only; no workflow, contract, hook, skill or code change (a queue or per-head concurrency key in persona-verdict.yml
-  is workflow-security code, set aside as in rec-5859).
+  is workflow-security code, set aside as in rec-5859). The implement skill's stale 'gh CLI is NOT available' line is overridden
+  from Step 7 for the run-hold reads; rewording it in the skill is follow-on rec-5907 (its prose budget has zero headroom).
 - 'Blindness holds: the hold reads run status only, never a conclusion, check run, wake comment or PR activity; it waits
   on the run concluding, never on its verdict, so the Actions lane stays advisory (Decision 229 cl.4).'
 - Existing test assertions are kept unchanged (Decision 235), including test_dual_run.py's "does not wait for the advisory
@@ -230,6 +234,38 @@ gate_rounds:
     origin: judgement
     anchor: context
     subject: harness behind the rates named
+    disposition: fixed
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 3
+  category_consistency: []
+  findings:
+  - id: IMH2-01
+    severity: blocking
+    origin: judgement
+    anchor: constraints[0]
+    subject: 'skill SKILL.md:298 keeps ''gh CLI is NOT available''; option b: Step 7 states the override, pinned; skill
+      reword filed as rec-5907'
+    disposition: fixed
+  - id: IMH2-02
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose (1)
+    subject: re-checks now at 10 and 20 minutes after CI (growing gaps)
+    disposition: fixed
+  - id: IMH2-03
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose (1)
+    subject: merge of an update-branch merge head stated as not held
+    disposition: fixed
+  - id: IMH2-04
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose (1)
+    subject: proxy-style remote named as a known residual
     disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
