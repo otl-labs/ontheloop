@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from src.schemas.annotations import DqAcceptedValues, DqNotNull
-from src.schemas.rec import RecPayload
+from src.schemas.rec import RecPayload, RecRecord
 
 _KNOWN_GOOD_REC = {
     "id": "rec-720",
@@ -89,3 +89,172 @@ def test_recpayload_requires_all_core_fields() -> None:
     minimal = {k: v for k, v in _KNOWN_GOOD_REC.items() if k != "title"}
     with pytest.raises(ValidationError):
         RecPayload(**minimal)
+
+
+class TestRecRecord:
+    """Tests for Recommendation Pydantic schema validation."""
+
+    def test_valid_minimal_recommendation(self) -> None:
+        """Valid recommendation with only required fields."""
+        data = {
+            "id": "rec-001",
+            "date": "2026-04-09",
+            "title": "Test recommendation",
+            "source": "code-review",
+            "effort": "S",
+            "priority": "High",
+            "status": "open",
+            "automatable": True,
+            "risk": "low",
+            "file": "src/test.py",
+            "context": "This is a test",
+            "acceptance": "grep -q 'pattern' file.py",
+        }
+        rec = RecRecord.model_validate(data)
+        assert rec.id == "rec-001"
+        assert rec.status == "open"
+
+    def test_valid_complete_recommendation(self) -> None:
+        """Valid recommendation with all fields."""
+        data = {
+            "id": "rec-042",
+            "date": "2026-04-09",
+            "title": "Complete recommendation",
+            "source": "executor-supervision",
+            "effort": "M",
+            "priority": "Critical",
+            "status": "closed",
+            "automatable": True,
+            "risk": "high",
+            "file": "scripts/executor/plan.py",
+            "context": "Full context here",
+            "acceptance": "test command",
+            "dependencies": ["rec-001", "rec-002"],
+            "tags": ["critical", "executor"],
+            "resolution": "Implemented successfully",
+            "execution_result": "success",
+            "execution_date": "2026-04-09T20:00:00Z",
+            "execution_branch": "agent/rec-042",
+            "execution_pr_url": "https://github.com/org/repo/pull/123",
+            "execution_steps": 3,
+            "failure_step": None,
+            "failure_reason": None,
+            "execution_steps_attempted": 3,
+            "execution_steps_total": 3,
+        }
+        rec = RecRecord.model_validate(data)
+        assert rec.id == "rec-042"
+        assert rec.status == "closed"
+
+    def test_rejects_dec_id_format(self) -> None:
+        """Reject IDs starting with dec- prefix."""
+        data = {
+            "id": "dec-001",
+            "status": "open",
+        }
+        with pytest.raises(ValidationError, match="Invalid ID prefix: dec-001"):
+            RecRecord.model_validate(data)
+
+    def test_rejects_empty_id(self) -> None:
+        """Reject an empty ID."""
+        with pytest.raises(ValidationError, match="ID cannot be empty"):
+            RecRecord.model_validate({"id": "", "status": "open"})
+
+    def test_rejects_invalid_status_value(self) -> None:
+        """Rejects status values outside the enforced Literal domain."""
+        for bad_status in ("done", "Decided", "Unknown", ""):
+            data = {"id": "rec-001", "status": bad_status}
+            with pytest.raises(ValidationError):
+                RecRecord.model_validate(data)
+
+    def test_accepts_valid_status_values(self) -> None:
+        """Accepts all five valid lifecycle states."""
+        for status in ("open", "closed", "failed", "declined", "superseded"):
+            rec = RecRecord.model_validate({"id": "rec-001", "status": status})
+            assert rec.status == status
+
+    def test_accepts_any_effort_value(self) -> None:
+        """Accepts any effort string for legacy compatibility."""
+        data = {
+            "id": "rec-001",
+            "status": "open",
+            "effort": "HUGE",
+        }
+        rec = RecRecord.model_validate(data)
+        assert rec.effort == "HUGE"
+
+    def test_accepts_any_priority_value(self) -> None:
+        """Accepts any priority string for legacy compatibility."""
+        data = {
+            "id": "rec-001",
+            "status": "open",
+            "priority": "Urgent",
+        }
+        rec = RecRecord.model_validate(data)
+        assert rec.priority == "Urgent"
+
+    def test_accepts_any_risk_value(self) -> None:
+        """Accepts any risk string for legacy compatibility."""
+        data = {
+            "id": "rec-001",
+            "status": "open",
+            "risk": "extreme",
+        }
+        rec = RecRecord.model_validate(data)
+        assert rec.risk == "extreme"
+
+    def test_rejects_missing_status(self) -> None:
+        """Rejects when required status field is missing."""
+        data = {
+            "id": "rec-001",
+        }
+        with pytest.raises(ValidationError):
+            RecRecord.model_validate(data)
+
+    def test_ignores_extra_fields(self) -> None:
+        """Extra fields are silently ignored (extra='ignore') for backward compat with legacy warehouse rows."""
+        data = {
+            "id": "rec-001",
+            "status": "open",
+            "foo": "unknown field",
+            "legacy_field": 123,
+        }
+        rec = RecRecord.model_validate(data)
+        assert rec.id == "rec-001"
+        assert not hasattr(rec, "foo")
+
+    def test_accepts_scd2_timestamp_fields(self) -> None:
+        """Accepts SCD2 timestamp metadata fields (view-only dedup columns must not be present)."""
+        data = {
+            "id": "rec-001",
+            "status": "open",
+            "created_timestamp": "2026-05-01 21:00:16.050000",
+            "last_updated_timestamp": "2026-05-01 21:05:17.351000",
+        }
+        rec = RecRecord.model_validate(data)
+        assert rec.id == "rec-001"
+        assert rec.created_timestamp == "2026-05-01 21:00:16.050000"
+
+    def test_ignores_row_num_field(self) -> None:
+        """row_num is a view-only SCD2 artifact; model ignores it (extra='ignore')."""
+        data = {"id": "rec-001", "status": "open", "row_num": 1}
+        rec = RecRecord.model_validate(data)
+        assert rec.id == "rec-001"
+        assert not hasattr(rec, "row_num")
+
+    def test_ignores_rn_alias_field(self) -> None:
+        """_rn is a view-only SCD2 artifact; model ignores it (extra='ignore')."""
+        data = {"id": "rec-001", "status": "open", "_rn": "1"}
+        rec = RecRecord.model_validate(data)
+        assert rec.id == "rec-001"
+        assert not hasattr(rec, "_rn")
+
+    def test_accepts_long_title(self) -> None:
+        """Accepts long titles for legacy compatibility."""
+        data = {
+            "id": "rec-001",
+            "status": "open",
+            "title": "x" * 200,
+        }
+        rec = RecRecord.model_validate(data)
+        assert len(rec.title) == 200

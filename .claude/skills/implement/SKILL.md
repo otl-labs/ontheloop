@@ -60,9 +60,9 @@ After code changes are complete and unit tests pass, the implementing agent MUST
 
 ### Why This Exists (Rationale)
 Acceptance commands prove the code landed (`grep`/`pytest`). Verification commands prove the feature works end-to-end. Examples of bugs only verification catches:
-- A warehouse view is created successfully but returns 0 rows due to a bad filter
-- Lambda deployed successfully but times out on invocation
-- CLI script passes unit tests with mocks but crashes with real input
+- A warehouse view is created but returns 0 rows (bad filter)
+- Lambda deployed but times out on invocation
+- CLI passes mocked unit tests but crashes on real input
 
 ### Protocol
 1. **For each step:**
@@ -74,12 +74,12 @@ Acceptance commands prove the code landed (`grep`/`pytest`). Verification comman
 
 ### Nondeterminism rule (VF-08, Decision 55 -- RCA-first, not retry-into-green)
 Track Attempts per step (see VP Compliance Gate below). This rule governs what a re-run is allowed to mean:
-- If a step **FAILS** and is then re-run with an **EMPTY `git diff`** since the prior attempt (i.e. nothing in the tree changed) and the re-run goes green, the step is **NONDETERMINISTIC** -- record it as NONDETERMINISTIC in the VP compliance table, never as PASS. An empty-diff green is evidence the failure was flaky, not fixed, and a silent PASS would hide that.
+- If a step **FAILS** and is then re-run with an **EMPTY `git diff`** since the prior attempt (i.e. nothing in the tree changed) and the re-run goes green, the step is **NONDETERMINISTIC** -- record it as NONDETERMINISTIC in the VP compliance table, never as PASS. An empty-diff green means flaky, not fixed.
 - Re-runs stay capped at the existing 3-fix-attempt bound. The nondeterminism rule does not license looping toward green -- it only names what an unexplained green means. On a NONDETERMINISTIC result, STOP and raise the alarm (Decision 55: RCA-first, no rescue loops).
 - A genuine fix requires a real code change (a **non-empty** `git diff` since the prior attempt). After such a change, the step must pass **two consecutive times** to count as PASS. These two confirmation passes verify an ALREADY-APPLIED fix and are **not** additional fix attempts -- they do not consume the 3-attempt fix budget, which governs diagnose-and-change cycles only.
 - **Interactive-era alarm (now):** until the Decision 185 loop is live (T4.2) the alarm is STOP plus one plan-defect report (`deviation_trigger.escalation`: to the coordinator if one exists, else the human); files nothing.
-- **Forward-note (T3.19, `deferred_post_mvp`):** when the Decision 185 loop goes live (T4.2) this alarm flips to auto-filing a rec via `scripts.ops_data_portal` (Decision 84; CD.29's quarantine-that-files-a-rec) -- do not build that path now.
-- **Distinguish from declared non-determinism:** a VP step's DETECTED nondeterminism (this rule -- an agent-observed flaky re-run) is not the same thing as a verifier's DECLARED `Hermeticity.NON_HERMETIC_BY_CONSTRUCTION` property (a typed, audited characteristic of the verifier itself). Never silently relabel a detected-flaky VP step as "expected non-hermetic behavior" to justify passing it -- the two are orthogonal, and only the latter is a designed exemption.
+- **Forward-note (T3.19, `deferred_post_mvp`):** when the Decision 185 loop goes live (T4.2) this alarm flips to auto-filing a rec via `scripts.ops_data_portal` (Decision 84) -- do not build that path now.
+- **Distinguish from declared non-determinism:** a VP step's DETECTED nondeterminism (this rule -- an agent-observed flaky re-run) is not the same thing as a verifier's DECLARED `Hermeticity.NON_HERMETIC_BY_CONSTRUCTION` property (a typed, audited characteristic of the verifier itself). Never relabel a detected-flaky VP step as "expected non-hermetic behavior" to pass it; only the latter is a designed exemption.
 
 ### Deviation trigger
 Three branches for a decision point hit during implementation (full detail:
@@ -102,36 +102,32 @@ the alarm; T3.19's auto-file-a-rec path stays deferred.
 ### VP Failure Is Not Negotiable
 If a VP step fails for ANY reason (including credential/environment issues), the status is FAIL.
 There is no "graceful" failure, no "local pass", no "env blocked" — only PASS or FAIL. If the
-failure is due to missing credentials or infrastructure: attempt the static-key recovery (see
-Preflight Constraints above), re-run the VP step, and if still failing mark FAIL and STOP — do not
-proceed, do not merge.
+failure is due to missing credentials or infrastructure: attempt the static-key recovery (Preflight
+Constraints above), re-run the step, and if still failing mark FAIL and STOP; do not merge.
 
 ### VP Compliance Gate
-Before proceeding to code review (Step 5), produce a VP compliance table in the chat output:
+Before code review (Step 5), produce a VP compliance table in the chat output for the pre-merge steps:
 ```
 | VP# | Command Executed | Actual Output (truncated) | Attempts | PASS/FAIL |
 ```
 - The "Command Executed" must be the actual shell command run.
-- The "Attempts" column records the number of executions (1 = first-try pass; failed-then-passed
-  records 2, etc.) -- the per-step count the nondeterminism rule below references.
-- Bound each "Actual Output" cell to ~200 characters (or head+tail lines) so the table stays a
-  compact, pasteable artifact rather than a full transcript dump.
+- "Attempts" counts executions (1 = first-try pass; failed-then-passed = 2) -- the count the nondeterminism rule below uses.
+- Bound each "Actual Output" cell to ~200 characters (or head+tail lines).
 - PASS/FAIL is not the only status: a step whose green result is flagged by the nondeterminism
   rule is recorded as NONDETERMINISTIC, never PASS.
-- If ANY row is FAIL, do NOT proceed.
+- If ANY row is FAIL, do NOT proceed. An after_merge row reads "pending (after_merge)", never FAIL or BLOCKED.
 - If a VP step was skipped or is awaiting a human-gated action (e.g., terraform apply), mark it BLOCKED and wait.
-- Lack of AWS credentials is NOT automatically a block. Verify the static-key chain per Preflight
-  Constraints; there is no interactive login to run.
+- Lack of AWS credentials is NOT automatically a block: verify the static-key chain per Preflight Constraints.
 - This table is the proof artifact: per the IMPLEMENTATION Commit Flow below, it is appended to the PR body verbatim (with its Attempts column and any NONDETERMINISTIC markers) so the executed evidence survives past the chat transcript.
 
 ### V3 Merge Gate
-If the Verification Plan contains V3 post-deploy steps, execute the full sequence:
+If the Verification Plan contains V3 post-deploy steps, execute the full sequence (steps 2-4 cover only post-deploy steps not marked after_merge):
 0. Confirm credentials are active (static-key recovery per Preflight Constraints if the chain fails).
 1. Complete all pre-deploy VP steps.
 2. Present the deploy output.
 3. WAIT for human confirmation of deployment success.
 4. Execute post-deploy VP steps.
-5. **Post the post-deploy evidence to the PR** (body or comment) before merge: the live invocation output AND a run URL (e.g. a CloudWatch, Lambda or GitHub Actions run URL; Decision 103: closure needs a proof, not a self-assertion). Admin-only root: the posted pre-merge plan evidence for the PR head is this artifact and the post-merge walk is acceptance (deploy-paths.yaml admin_out_of_band.pre_merge_live_plan). Do NOT merge a V3 plan without this posted evidence artifact -- code-review checks for it (see the code-review skill's V3 Post-Deploy Evidence check).
+5. **Meet the [v3 evidence] rule of docs/contracts/personas/code_reviewer.yaml before merge** (both review lanes read it from main): post each unmarked post-deploy step's evidence (live output AND a real run URL; for an admin-only root, its pre-merge plan evidence per deploy-paths.yaml admin_out_of_band.pre_merge_live_plan; Decision 103) to the PR, and paste the output of bin/venv-python -m scripts.roadmap.vp_evidence --plan <plan> into the PR body for the after_merge steps. Do NOT merge while that rule raises a finding. Never set after_merge on your own plan (validate_scope_boundary refuses it); an unmarked step that cannot run before merge is a plan defect for the planner. After merge, run each after_merge step you can and report the results to the coordinator.
 Only when ALL steps pass can you proceed to code review.
 
 

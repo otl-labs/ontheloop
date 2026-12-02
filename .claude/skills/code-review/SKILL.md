@@ -89,7 +89,6 @@ Any finding that claims a command or validation gate fails must include the exac
   asserting test, or a deterministic-limit waiver.
 - **Weakening candidates** -- Disposition each `bin/venv-python -m scripts.checks.verification.validate_weakening_candidates`
   item per `implement-scope-boundary.yaml` `review_dispositions`; High if `weakening` or missing.
-- **Mock Exhaustion (postflight.py)** - If `scripts/executor/postflight.py` is modified, apply the mock-exhaustion rule in `tests/CLAUDE.md`.
 
 ### 4. Maintainability and Scalability
 
@@ -152,20 +151,14 @@ Any finding that claims a command or validation gate fails must include the exac
 
 ## V3 Post-Deploy Evidence
 
-Applies only when the plan's `verification_tier` is V3. Verify the PR (body or comments) carries
-a posted post-deploy evidence artifact: live invocation output AND a real run URL that coheres
-with the plan's post-deploy expected outcomes (Decision 103). Admin-only root
-(deploy-paths.yaml admin_out_of_band.pre_merge_live_plan): the posted pre-merge plan evidence for
-the PR head is the artifact, judged by the gate step's expected outcome; bullets 1 and 3
-apply.
-
-Raise a **High-priority finding** (drives `Verdict: REVISE` per the deterministic rule below) if:
-- The evidence artifact is absent from the PR entirely, or
-- It is present but names no real run URL (a placeholder, a local-only path or none), or
-- It contradicts the plan's post-deploy expected outcomes (e.g. the invocation output shows an
-  error or an unexpected result the plan did not anticipate).
-
-Skip this check for V1/V2-tier plans; raise no finding.
+Applies only when the plan's `verification_tier` is V3. Apply the [v3 evidence] rule of
+docs/contracts/personas/code_reviewer.yaml word for word, read at origin/main
+(`git show origin/main:docs/contracts/personas/code_reviewer.yaml`), as the Actions lane reads its rules from main:
+it covers steps marked after_merge, admin-only roots and the merge-applied terraform/personal case (the
+trusted plan comment for the PR head). Read its change_evidence as this PR's body and comments with each author's
+association and login, head_sha as the PR head, and review_guidance as deploy-paths.yaml admin_out_of_band
+(admin_out_of_band.pre_merge_live_plan for admin-only roots) plus review_input.py's merge_applied block, both also
+read at origin/main. A finding it raises is High (drives `Verdict: REVISE`). Skip for V1/V2-tier plans.
 
 ---
 

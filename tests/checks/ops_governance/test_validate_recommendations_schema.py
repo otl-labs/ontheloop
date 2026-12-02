@@ -167,7 +167,7 @@ class TestRecommendationsSchemaImportFailure:
 
         failed: list[str] = []
         with (
-            patch.dict(sys.modules, {"scripts.executor.jsonl_store": None}),
+            patch.dict(sys.modules, {"src.schemas.rec": None}),
             patch("scripts.checks._common.ROOT", tmp_path),
         ):
             validate_recommendations_schema(failed)

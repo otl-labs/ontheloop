@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 from scripts.checks import _common, registry
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
 _PLACEHOLDER = "<EXPR>"
 

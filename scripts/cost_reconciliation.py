@@ -374,10 +374,10 @@ def _validate_rec_payload(fields: dict[str, Any]) -> None:
     validate_source, derivation on a copy, then gate_write over the contract's projection: the acceptance
     lint takes require_discrimination from the contract's declared leg, exactly as file_rec does.
     """
-    from scripts.executor.jsonl_store import Recommendation  # noqa: PLC0415
-    from scripts.executor.rec_write_guidance import validate_source  # noqa: PLC0415
+    from scripts.ops_portal.rec_write_guidance import validate_source  # noqa: PLC0415
     from scripts.ops_portal.risk_scoring import _derive_computed_fields  # noqa: PLC0415
     from scripts.ops_portal.write_validators import gate_write  # noqa: PLC0415
+    from src.schemas.rec import RecRecord  # noqa: PLC0415
 
     validate_source(fields["source"])
     derived = dict(fields)
@@ -386,7 +386,7 @@ def _validate_rec_payload(fields: dict[str, Any]) -> None:
     if unclean:
         listed = ", ".join(f"{r.column} {r.kind} {r.outcome}" for r in unclean)
         raise ValueError(f"cost-rec template has advisory lint results: {listed}")
-    Recommendation.model_validate({**derived, "id": "rec-0"})
+    RecRecord.model_validate({**derived, "id": "rec-0"})
 
 
 def find_open_cost_rec_for(trigger_key: str) -> Optional[str]:

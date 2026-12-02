@@ -509,7 +509,7 @@ class TestAcceptanceLint:
 
     def test_escalate_acceptance_lint_valid(self) -> None:
         from scripts.convergence_health.escalate import _build_rec_fields
-        from scripts.executor.acceptance_lint import lint_acceptance_command
+        from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
         verdict = HealthVerdict(
             status="red",

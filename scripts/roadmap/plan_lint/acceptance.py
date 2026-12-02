@@ -18,7 +18,7 @@ def _default_fetch(ids: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
 def main(
     argv: list[str] | None = None, *, fetch: Callable[[list[str]], tuple[list[dict[str, Any]], list[str]]] | None = None
 ) -> int:
-    from scripts.executor.acceptance_lint import lint_acceptance_command  # noqa: PLC0415
+    from scripts.ops_portal.acceptance_lint import lint_acceptance_command  # noqa: PLC0415
 
     ids = list(sys.argv[1:] if argv is None else argv)
     rows, missing = (fetch or _default_fetch)(ids)

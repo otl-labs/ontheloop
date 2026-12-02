@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.executor.rec_write_guidance import get_rec_write_guidance
+from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
 
 FILE_RULE = (
     "file names the surface the acceptance probe checks: the probe's verdict depends on that file's content, directly or "

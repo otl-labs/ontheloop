@@ -8,13 +8,13 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from scripts.executor.acceptance_lint import lint_acceptance_command
-from scripts.executor.jsonl_store import Recommendation
-from scripts.executor.rec_write_guidance import validate_source
 from scripts.feedback_loop import friction, proposals
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.rec_write_guidance import validate_source
 from scripts.ops_portal.risk_scoring import _derive_computed_fields
 from scripts.ops_portal.write_validators import gate_write
 from src.common.ducklake_event_read_verbs import FRICTION_RULES
+from src.schemas.rec import RecRecord
 from tests import feedback_loop as fx
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +42,7 @@ def test_every_draft_passes_file_recs_pre_write_sequence() -> None:
         context = d["context_v2_json"]
         assert json.loads(json.dumps(context)) == context
         merged = {**fields, "context_v2_json": json.dumps(context), "date": "2026-11-21"}
-        Recommendation.model_validate({**merged, "id": "rec-0"})
+        RecRecord.model_validate({**merged, "id": "rec-0"})
 
 
 def test_acceptance_is_decidable_discriminating_and_carries_the_version() -> None:
