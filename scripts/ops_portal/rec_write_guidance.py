@@ -17,7 +17,8 @@ from typing import Any
 
 import yaml
 
-_ROOT = Path(__file__).parent.parent.parent
+from scripts.ops_portal._common import ROOT as _ROOT
+
 _DEFAULT_REGISTRY = _ROOT / "config" / "agent" / "data_quality" / "source_registry.yaml"
 _DEFAULT_OPS_YAML = _ROOT / "config" / "agent" / "data_quality" / "ops.yaml"
 _DEFAULT_GLOSSARY = _ROOT / "docs" / "contracts" / "glossary.yaml"

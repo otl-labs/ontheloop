@@ -318,9 +318,9 @@ class TestCiRcaFingerprintDedup:
     def test_no_new_ops_recommendations_column(self):
         """fingerprint/failure_category/occurrence_count/last_seen are CiRcaContext fields,
         NOT Recommendation (ops_recommendations row) fields -- Decision 103 / 84 I-2."""
-        from scripts.executor.jsonl_store import Recommendation
+        from src.schemas.rec import RecRecord
 
-        rec_fields = set(Recommendation.model_fields)
+        rec_fields = set(RecRecord.model_fields)
         for name in ("fingerprint", "occurrence_count", "last_seen"):
             assert name not in rec_fields, f"{name} must not be a top-level ops_recommendations column"
 

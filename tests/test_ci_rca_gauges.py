@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.preflight.ci_rca_gauges import (
     DEDUP_EFFECTIVENESS_MIN_SAMPLE,
     DEDUP_EFFECTIVENESS_THRESHOLD,

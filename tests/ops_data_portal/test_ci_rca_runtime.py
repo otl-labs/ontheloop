@@ -524,7 +524,7 @@ class TestDetectionGapUnknownGate:
             )
 
     def test_guidance_documents_unknown_and_mirror_instruction(self) -> None:
-        from scripts.executor.rec_write_guidance import get_rec_write_guidance
+        from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
 
         guidance = get_rec_write_guidance(source="ci_rca")
         detection_gap_doc = guidance["context_v2_json"]["schema_fields"]["detection_gap"]

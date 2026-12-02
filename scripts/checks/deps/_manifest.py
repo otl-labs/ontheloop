@@ -98,6 +98,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/decisions_md.py",
             "scripts/aws_profile.py",
             "scripts/executor/**",
+            "src/schemas/**",
             "scripts/llm/**",
             "scripts/ops_data_portal.py",
             "scripts/ops_portal/**",

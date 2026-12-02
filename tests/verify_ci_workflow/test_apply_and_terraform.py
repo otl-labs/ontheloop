@@ -481,7 +481,7 @@ class TestReconcileStarvedFilingJobShape:
         it through the REAL linter, rather than grepping for the string 'file_rec' and inferring
         the write would succeed.
         """
-        from scripts.executor.acceptance_lint import lint_acceptance_command
+        from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
         acceptance = self._extract_acceptance(job)
         assert acceptance.strip(), "acceptance literal resolved empty"

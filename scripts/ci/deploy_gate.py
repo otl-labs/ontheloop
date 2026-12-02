@@ -18,6 +18,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -28,6 +29,8 @@ from typing import Any, Callable, Optional
 FULL_TIER_JOB = "main-validate"
 FULL_TIER_STEP = "Validate full tier (ruff, mypy, pytest, DQ runner, verifier harness)"
 GATE_MODULE = "scripts/ci/deploy_gate.py"
+API_ATTEMPTS = 3
+API_BACKOFF_S = (2, 4)
 RECORD_BUCKET = "agent-platform-data-lake"
 ABSENT_RECORD_TEXT = "(404) when calling the HeadObject operation"
 DEFAULT_REPO = "otl-labs/ontheloop"
@@ -78,11 +81,28 @@ class GithubApi:
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         url = f"{self.base}/repos/{self.repo}/{path.lstrip('/')}"
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as resp:  # noqa: S310
-                return json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            raise GateError(f"GitHub API read failed for {path}: {exc}") from exc
+        for attempt in range(API_ATTEMPTS):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as resp:  # noqa: S310
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                if exc.code < 500:
+                    raise GateError(f"GitHub API read failed for {path}: {exc}") from exc
+                failure: Exception = exc
+                exc.close()
+            except (urllib.error.URLError, OSError) as exc:
+                failure = exc
+            except ValueError as exc:
+                raise GateError(f"GitHub API read failed for {path}: {exc}") from exc
+            if attempt == API_ATTEMPTS - 1:
+                raise GateError(f"GitHub API read failed for {path} after {API_ATTEMPTS} attempts: {failure}") from failure
+            time.sleep(API_BACKOFF_S[attempt])
+            print(
+                f"::warning::DEPLOY-GATE retrying GitHub API read for {path} "
+                f"(attempt {attempt + 2} of {API_ATTEMPTS}): {failure}",
+                file=sys.stderr,
+            )
+        raise GateError(f"GitHub API read failed for {path}")  # pragma: no cover
 
 
 def _parse_time(value: str) -> datetime:

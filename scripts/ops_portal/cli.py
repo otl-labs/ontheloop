@@ -442,7 +442,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
 
     if args.guidance:
-        from scripts.executor.rec_write_guidance import get_rec_write_guidance
+        from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
 
         guidance = get_rec_write_guidance(source=args.source)
         print(yaml.dump(guidance, default_flow_style=False, sort_keys=True, allow_unicode=True))

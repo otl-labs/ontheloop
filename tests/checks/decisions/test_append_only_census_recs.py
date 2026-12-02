@@ -17,7 +17,7 @@ import yaml
 from scripts.backlog_health import census as bh_census
 from scripts.checks.decisions import append_only_census as census_mod
 from scripts.checks.decisions import append_only_census_recs as recs
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
 _ROOT = Path(__file__).resolve().parents[3]
 M1 = "a" * 40
