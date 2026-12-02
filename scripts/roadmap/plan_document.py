@@ -97,6 +97,7 @@ class VerificationStep(BaseModel):
     expected_literals: list[str] | None = None
     after_merge: Annotated[bool, Field(strict=True)] = False
     after_merge_reason: str | None = None
+    after_merge_due_days: Annotated[int, Field(strict=True, ge=1, le=90)] | None = None
 
     @field_validator("command")
     @classmethod
@@ -114,6 +115,8 @@ class VerificationStep(BaseModel):
                 raise ValueError(f"verification step {self.step}: after_merge requires a non-empty after_merge_reason")
         elif self.after_merge_reason is not None:
             raise ValueError(f"verification step {self.step}: after_merge_reason requires after_merge true")
+        if not self.after_merge and self.after_merge_due_days is not None:
+            raise ValueError(f"verification step {self.step}: after_merge_due_days requires after_merge: true")
         return self
 
     @model_validator(mode="after")
