@@ -100,6 +100,12 @@ def test_verify_strips_surrounding_whitespace_before_comparing(tmp_path: Path) -
     verify(plan, f"  {reference}\n")  # must not raise -- surrounding whitespace is not a mismatch
 
 
+def test_verify_accepts_an_uppercase_reference(tmp_path: Path) -> None:
+    plan = tmp_path / "plan.bin"
+    plan.write_bytes(b"terraform plan bytes")
+    verify(plan, hashlib.sha256(b"terraform plan bytes").hexdigest().upper())
+
+
 def test_verify_raises_oserror_on_missing_plan_file(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         verify(tmp_path / "absent.bin", "somereference")

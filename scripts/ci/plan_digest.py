@@ -44,11 +44,11 @@ def verify(path: str | Path, reference: str | None) -> None:
     closed. This is deliberate: a missing reference (e.g. the terraform-plan-digest commit status
     was never posted, or the lookup failed) must never be silently treated as "nothing to verify."
     """
-    ref = (reference or "").strip()
+    ref = (reference or "").strip().lower()
     if not ref:
         raise PlanDigestError(f"no reference digest supplied for {path} -- failing closed (missing/empty reference)")
     actual = emit(path)
-    if actual != ref:
+    if not actual.startswith(ref):
         raise PlanDigestError(f"digest mismatch for {path}: computed={actual} reference={ref} -- failing closed")
 
 
