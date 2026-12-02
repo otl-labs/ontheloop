@@ -39,7 +39,7 @@ import sys
 from typing import Optional
 
 _STALE_PLAN_RE = re.compile(
-    r"saved plan is stale|plan file can no longer be applied|state was changed",
+    r"saved plan is stale|plan file can no longer be applied|state was changed|state lock",
     re.IGNORECASE,
 )
 
