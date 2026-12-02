@@ -97,8 +97,7 @@ def resolve(
                 break
         else:
             raise ProjectRootNotFound(
-                f"no project root at or above {start}: looked for {files.project_file}; "
-                f"pass a project root or set {ENV_VAR}"
+                f"no project root at or above {start}: looked for {files.project_file}; pass a project root or set {ENV_VAR}"
             )
     settings = root / files.project_file
     return ProjectPaths(release, root, settings, settings.parent, root / files.local_root, source)
