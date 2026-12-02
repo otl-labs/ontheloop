@@ -128,11 +128,8 @@ def _gated_bundlers(root: Path, sha: str) -> dict[str, str] | None:
         match = _PLAN_RE.match(path)
         if not match:
             continue
-        shown = _git(root, "show", f"{sha}:{path}")
-        if shown.returncode != 0:
-            return None
         try:
-            plan = yaml.safe_load(shown.stdout)
+            plan = yaml.safe_load(_git(root, "show", f"{sha}:{path}").stdout)
         except yaml.YAMLError:
             return None
         if not isinstance(plan, dict):

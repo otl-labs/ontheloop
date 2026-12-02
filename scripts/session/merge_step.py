@@ -45,8 +45,10 @@ def plan_at(ref: str, slug: str, root: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def expected_set(plan: dict[str, Any]) -> list[str]:
-    return list(plan.get("bundled_recommendations") or []) if plan.get("implementation_declared") else []
+def expected_set(plan: dict[str, Any], root: Path, base: str, head: str) -> list[str]:
+    from scripts.session import merge_step_proof  # noqa: PLC0415
+
+    return merge_step_proof.expected(plan, root, base, head)
 
 
 def undeclared_line(slug: str, ref: str) -> str:
@@ -216,7 +218,7 @@ def cmd_premerge(args: argparse.Namespace) -> int:
     from scripts.session import merge_step_proof  # noqa: PLC0415
 
     base = _git(root, "merge-base", "origin/main", "HEAD").stdout.strip() or "origin/main"
-    expected = merge_step_proof.expected(plan, root, base, "HEAD")
+    expected = expected_set(plan, root, base, "HEAD")
     message_text = Path(args.message_file).read_text(encoding="utf-8")
     parsed = _parsed_trailer(message_text)
     ok = True
@@ -240,9 +242,7 @@ def cmd_premerge(args: argparse.Namespace) -> int:
 
             for remedy in trailer_remedy(expected, parsed):
                 print(f"  remedy: {remedy}")
-    for line in merge_step_proof.premerge_refusals(plan, root, base, "HEAD", _fetch_rows):
-        print(line)
-        ok = False
+    ok = merge_step_proof.premerge_ok(plan, root, base, "HEAD", _fetch_rows) and ok
     from scripts.session import session_trailer  # noqa: PLC0415
 
     ok = session_trailer.premerge_attribution(root=root, base=base, message=message_text) and ok
@@ -254,12 +254,10 @@ def cmd_premerge(args: argparse.Namespace) -> int:
 
 def _readback_state(slug: str, sha: str, root: Path) -> tuple[list[str], list[str], list[str], bool] | None:
     """(expected, missing, extra, declared) at `sha`, or None when the plan is unreadable there."""
-    from scripts.session import merge_step_proof  # noqa: PLC0415
-
     plan = plan_at(sha, slug, root)
     if plan is None:
         return None
-    expected = merge_step_proof.expected(plan, root, f"{sha}^", sha)
+    expected = expected_set(plan, root, f"{sha}^", sha)
     parsed = _parsed_trailer(_git(root, "log", "-1", "--format=%B", sha).stdout)
     missing = [r for r in expected if r not in parsed]
     extra = [r for r in parsed if r not in expected]

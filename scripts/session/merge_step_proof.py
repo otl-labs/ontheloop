@@ -75,3 +75,13 @@ def recover_admits(slug: str, sha: str, root: Path) -> bool:
         and _common._plan_declared_at_ref(rel, root, f"{sha}^")
         and proof_file.first_all_pass(root, f"{sha}^", sha, slug)
     )
+
+
+def premerge_ok(
+    plan: dict[str, Any], root: Path, base: str, head: str, fetch: Callable[[list[str]], list[dict[str, Any]]]
+) -> bool:
+    """Print each refusal line; True when there is none."""
+    lines = premerge_refusals(plan, root, base, head, fetch)
+    for line in lines:
+        print(line)
+    return not lines

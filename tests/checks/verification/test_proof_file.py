@@ -85,3 +85,21 @@ def test_closing_refusal_fails_closed_on_an_unreadable_sha_or_plan_or_two_proof_
     pr.write_proof(repo, build, [pr.row(1, "PASS", sha=build)])
     ungated = pr.commit(repo, "ungated plan")
     assert pf.closing_refusal(recs, ungated, {pr.PROOF}, repo) == recs
+
+
+def test_closing_refusal_reads_around_odd_plan_paths_and_a_failing_scan(tmp_path, monkeypatch):
+    repo, build, first, second = _proof_merge(tmp_path, monkeypatch)
+    fx.write(repo, "docs/plans/PLAN-Odd_Name.yaml", "after_merge_due_days: 3\n")
+    fx.write(repo, pr.PLAN, "a: [\n")
+    broken = pr.commit(repo, "odd path and a plan that does not parse")
+    assert pf.closing_refusal(["rec-1"], broken, {pr.PROOF}, repo) == ["rec-1"]
+    original = pf._git
+
+    def failing_scan(root, *args):
+        result = original(root, *args)
+        if args[:1] == ("grep",):
+            result.returncode = 2
+        return result
+
+    monkeypatch.setattr(pf, "_git", failing_scan)
+    assert pf.closing_refusal(["rec-1"], second, {"src.py"}, repo) == ["rec-1"]

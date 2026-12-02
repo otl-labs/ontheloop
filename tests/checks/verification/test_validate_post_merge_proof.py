@@ -233,3 +233,28 @@ def test_push_context_range_with_build_and_proof_merges_passes(tmp_path, monkeyp
     pr.commit(repo, "proof 2 and another file")
     failed = _run(repo, [pr.PROOF, "other.txt", pr.PLAN, "src.py"], base="HEAD~3", push_base="HEAD~3")
     assert failed == []
+
+
+def test_unreadable_inputs_fail_closed(tmp_path, monkeypatch):
+    repo, build = _proof_branch(_sub(tmp_path, "a"), monkeypatch)
+    fx.write(repo, "docs/plans/PLAN-broken.yaml", "a: [\n")
+    fx.write(repo, "docs/plans/proof/broken.yaml", pr.proof_text(build, [pr.row(1, "UNPROVEN")], plan="broken"))
+    pr.commit(repo, "plan that does not parse")
+    assert any("missing or unparseable" in e for e in _run(repo, ["docs/plans/proof/broken.yaml"]))
+    fx.git(repo, "rm", "-q", pr.PROOF)
+    pr.commit(repo, "proof listed but gone")
+    assert any("unreadable" in e for e in _run(repo, [pr.PROOF]))
+    walk, wbuild = pr.make_built_repo(_sub(tmp_path, "b"), monkeypatch)
+    fx.branch(walk, "walk")
+    pr.write_proof(walk, wbuild, [pr.row(1, "PASS", sha=wbuild)])
+    fx.write(walk, pr.ROADMAP, yaml.safe_dump({"tier_items": "nope"}))
+    pr.commit(walk, "roadmap that is not a list\n\nResolves: rec-1")
+    assert any("unreadable at the base or HEAD" in e for e in _run(walk, [pr.PROOF, pr.ROADMAP], base="main"))
+    fx.git(walk, "rm", "-q", pr.ROADMAP)
+    pr.commit(walk, "roadmap removed\n\nResolves: rec-1")
+    assert any("unreadable at the base or HEAD" in e for e in _run(walk, [pr.PROOF, pr.ROADMAP], base="main"))
+    junk = {"tier_items": [{"id": "T-1", "exit_criteria": ["junk", {"id": "c1", "status": "open"}]}]}
+    gated, _ = pr.make_built_repo(_sub(tmp_path, "c"), monkeypatch)
+    fx.write(gated, pr.ROADMAP, yaml.safe_dump(junk))
+    pr.commit(gated, "junk criterion")
+    assert _run(gated, [pr.ROADMAP], base="HEAD") == []

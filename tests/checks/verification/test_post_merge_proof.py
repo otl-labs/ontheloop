@@ -136,3 +136,19 @@ def test_implementation_merge_must_equal_a_code_carrying_flip(tmp_path, monkeypa
     assert pmp.gated_set_change(before, after) == ["step 1 changed after_merge or after_merge_due_days"]
     assert pmp.gated_set_change(before, pr.plan_mapping(declared=True, gated=False)) == ["gated step 1 dropped or renumbered"]
     assert pmp.gated_set_change(pr.plan_mapping(declared=True, gated=False), before) == ["gated step 1 added"]
+
+
+def test_evidence_shapes_refuse_an_empty_list_and_a_root_flip_reads_its_files(tmp_path, monkeypatch):
+    repo, _ = pr.make_built_repo(tmp_path, monkeypatch)
+    fx.write(repo, pr.CONTRACT, "evidence_url_shapes: []\n")
+    with pytest.raises(ValueError, match="is empty"):
+        pmp.evidence_shapes(repo)
+    (tmp_path / "root").mkdir()
+    root = fx.make_repo(tmp_path / "root")
+    fx.git(root, "checkout", "--orphan", "fresh")
+    fx.git(root, "rm", "-rf", "-q", ".")
+    pr.write_plan(root, declared=True)
+    fx.write(root, "src.py", "x\n")
+    first = pr.commit(root, "everything in one root commit")
+    proof = {"plan": pr.SLUG, "implementation_merge": first, "rows": []}
+    assert pmp.implementation_merge_errors(pr.plan_mapping(declared=True), proof, root, "HEAD") == []

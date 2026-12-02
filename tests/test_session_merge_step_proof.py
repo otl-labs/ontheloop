@@ -123,3 +123,13 @@ def test_recover_accepts_the_first_all_pass_proof_merge(tmp_path, monkeypatch, c
     assert "is not the merge that flipped" in capsys.readouterr().out
     assert ms.main([*argv, "--sha", build]) == 2
     assert "reports no missing recs" in capsys.readouterr().out
+
+
+def test_premerge_ok_prints_each_refusal_and_reports_the_verdict(tmp_path, monkeypatch, capsys):
+    repo = _branch_with_proof(tmp_path, monkeypatch, [pr.row(1, "UNPROVEN")])
+    plan = pr.plan_mapping(declared=True)
+    closed = MagicMock(return_value=[{"id": "rec-9", "status": "closed"}])
+    assert msp.premerge_ok(plan, repo, "main", "HEAD", closed) is False
+    assert "PREMERGE PROOF rec-9 is not open" in capsys.readouterr().out
+    opened = MagicMock(return_value=[{"id": "rec-9", "status": "open"}])
+    assert msp.premerge_ok(plan, repo, "main", "HEAD", opened) is True

@@ -157,10 +157,7 @@ def _anchor(root: Path) -> str | None:
 def _declared_gated(root: Path) -> list[tuple[str, dict[str, Any]]]:
     found = []
     for path in sorted((root / "docs" / "plans").glob("PLAN-*.yaml")):
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
+        text = path.read_text(encoding="utf-8")
         if "after_merge_due_days" not in text:
             continue
         plan = _yaml_text(text)
