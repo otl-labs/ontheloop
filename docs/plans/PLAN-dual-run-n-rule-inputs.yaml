@@ -14,7 +14,8 @@ verification_tier: V2
 plan_path: docs/plans/PLAN-dual-run-n-rule-inputs.yaml
 phase: >-
   T4.29 c4 (DUAL-RUN): rec-5901, the last prerequisite of rec-5805 (plan_critic calibration and N lock); the
-  code_reviewer read-back is unchanged.
+  code_reviewer read-back is unchanged. decision_scout is also unit plan_pr, so its read-back gains the same keys,
+  with revise meaning its blocking verdict BLOCK there (available to rec-5809).
 closes_criteria: []
 cites: [dec:221, dec:235]
 amends: []
@@ -32,18 +33,24 @@ scope:
     purpose: >-
       read_back, plan_pr rows only (inside the existing reg.row.unit == "plan_pr" branch): add
       out["n_rule_inputs"] = count.n_rule_inputs(reads.prs), and print each head's in_session_revise as
-      h.detail.get("in_session_revise") (true or false when the head's in-session side gave a clean usable review,
-      null when it gave none). Code PR rows print neither key; every existing key and value is unchanged.
+      h.detail.get("in_session_revise") if h.in_session_run_ref is not None else None (true or false when the head's
+      in-session side gave a clean usable review, null when it gave none; pair_head sets the detail false for a head
+      with no Actions review and no in-session review, so the detail alone is not printed). Code PR rows print neither
+      key; every existing key and value is unchanged.
   - file: tests/personas/test_dual_run_plan_critic.py
     action: Modify
     purpose: >-
       Add test_the_read_back_prints_the_n_rule_inputs (rec-5901 acceptance): read_back over plan_pr outcomes built
-      with pair_window from four plan PRs: #1 closed, one paired head whose in-session verdict is REVISE; #2 closed,
-      one paired head with both lanes PROCEED (outcome agree, like #1, so the outcome alone cannot tell them apart);
-      #3 closed, its only head unpaired (no Actions review) with an in-session REVISE; #4 open, one paired REVISE head.
-      Asserts n_rule_inputs == {"revise_prs": 1, "paired_prs": 2, "revise_pr_ids": ["1"], "paired_pr_ids": ["1", "2"]}
-      and the per-head in_session_revise values (#1 true, #2 false, #3 true, #4 true) and that a head with no
-      in-session review prints null. Existing nodes unchanged.
+      with pair_window from four plan PRs: #1 closed, one paired head whose in-session verdict is REVISE and whose
+      Actions verdict is REVISE with its blocking finding on the same plan row (outcome agree); #2 closed, one paired
+      head with both lanes PROCEED (outcome agree, like #1, so the outcome alone cannot tell them apart) and a second,
+      later head with neither an Actions nor an in-session review; #3 closed, its only head unpaired (no Actions
+      review) with an in-session REVISE; #4 open (state "open", not the plan_pr helper's hardcoded "closed"), one
+      paired REVISE head. read_back takes a local git stub (lambda *a: "") and
+      registration.Registration(PERSONA, ROW, "0" * 64, ()); no cross-test import. Asserts n_rule_inputs ==
+      {"revise_prs": 1, "paired_prs": 2, "revise_pr_ids": ["1"], "paired_pr_ids": ["1", "2"]}, the per-head
+      in_session_revise values (#1 true, #2 first head false, #3 true, #4 true) and that #2's review-less second head
+      prints null. Existing nodes unchanged.
 bundled_recommendations: [rec-5901]
 followon_recs: []
 infrastructure_dependencies: []
@@ -84,8 +91,8 @@ verification_plan:
       git fetch origin main -q && GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.dual_run --persona
       plan_critic --day-from 2026-12-01 --day-to 2026-12-01 --profile agent_platform | bin/venv-python -c "import json,
       sys; d=json.load(sys.stdin); n=d['n_rule_inputs']; assert set(n)=={'revise_prs','paired_prs','revise_pr_ids','paired_pr_ids'};
-      assert all('in_session_revise' in h for p in d['prs'] for h in p['heads']); print(n['revise_prs'], n['paired_prs'])"
-    expected: exit 0 and one line "<a> <b>"
+      assert d['prs']; assert all('in_session_revise' in h for p in d['prs'] for h in p['heads']); print(n['revise_prs'], n['paired_prs'])"
+    expected: exit 0 and one line "<a> <b>" (the window holds plan PRs, so the per-head check is not vacuous)
     fix_if: an error line or a missing key; read its class, fix forward on the branch
     hermetic: false
     graduation: not-applicable
@@ -117,7 +124,9 @@ test_obligations:
     test_selector: tests/personas/test_dual_run_plan_critic.py::test_the_read_back_prints_the_n_rule_inputs
     red_green_expectation: red before (read_back prints no n_rule_inputs and no per-head in_session_revise), green after
   - source: scripts/personas/dual_run/__main__.py
-    behavior: read_back prints n_rule_inputs and each head's in_session_revise for plan_pr rows only (null when the head had no clean usable in-session review)
+    behavior: >-
+      read_back prints n_rule_inputs and each head's in_session_revise for plan_pr rows only, null when the head had no
+      clean usable in-session review (in_session_run_ref unset), including a head with no Actions review either
     verification_step: 1
     test_selector: tests/personas/test_dual_run_plan_critic.py::test_the_read_back_prints_the_n_rule_inputs
     red_green_expectation: red before (neither key is printed), green after
@@ -135,9 +144,22 @@ context:
   - "Field names and the closed reading (merged or closed, not open) agreed with the rec-5805 planner 2026-12-02 13:43 UTC; its plan (PR 2647) step 2 runs this acceptance node and step 5 reads n_rule_inputs."
   - "Why: pairing.py pair_head sets detail in_session_revise, but read_back prints only outcome and run refs per head; agree covers both-PROCEED and both-REVISE, and validity.in_session_revise_pairs.total counts judged inputs, not PRs."
   - "Graduated shards plan-critic-dual-run-units, dual-run-calibration-reads-units and dual-run-push-time-units are kept unchanged: the new node joins no existing shard; it graduates as its own shard dual-run-n-rule-inputs-units guarding count.py and __main__.py."
+  - "r = a/b is a new input beside the plan_critic row's validity, variance and ceiling read-back, pinned here by judge_tree_sha, not the row's sha256; rec-5805 cites it against the registered n_rule text (or amends the row) before n is set."
   - "Not bundled: rec-5860 (force-push uncount), rec-5861 (re-run replaces a counted verdict)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:098ccda5100df5d0d5feac87c04c2344859aedc79400e88ae6e969db7cbe501c"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: NRI1-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "per-head flag printed false, not null, for a head with no Actions and no in-session review; gate on in_session_run_ref and pin the null case in the node", disposition: fixed}
+      - {id: NRI1-02, severity: nit, origin: judgement, anchor: "phase", subject: "decision_scout (unit plan_pr) gains the same keys, revise meaning BLOCK", disposition: fixed}
+      - {id: NRI1-03, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_dual_run_plan_critic.py].purpose", subject: "fixture: #1 Actions REVISE on the same row, #4 state open, local git stub", disposition: fixed}
+      - {id: NRI1-04, severity: nit, origin: judgement, anchor: "verification_plan[step=3].command", subject: "assert the live window holds plan PRs", disposition: fixed}
+      - {id: NRI1-05, severity: nit, origin: judgement, anchor: "intent", subject: "rec-5805 cites r against the registered n_rule text", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
