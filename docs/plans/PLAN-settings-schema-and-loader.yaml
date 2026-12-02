@@ -9,7 +9,7 @@ intent: >-
   type, and a new stdlib-plus-PyYAML package scripts/settings/ validates the tracked file and each clone's
   ontheloop/.local/config.yaml against it and resolves a setting in Decision 224 cl.3's precedence (flag, OTL_ override
   variable, clone file, project file, built-in default) with the winning layer reported. The file gains a format
-  version key, schema_version: 1, whose absence is an error. A new fast-tier check validates the tracked file in CI. A
+  version key, schema_version: 1, whose absence is an error. The fast-tier validate_project_configuration check validates the tracked file in CI. A
   row may narrow its layers, so the gates.<persona>.verdict_source rows and gates.verdict_app.app_id never take a
   flag, variable or clone-file value (rec-5133). No setting moves here: rec-5587 moves the AWS region first and adds the CI read step.
 plan_type: IMPLEMENTATION
@@ -25,7 +25,9 @@ closes_criteria:
 cites:
   - dec:224
   - dec:264
+  - dec:271
   - dec:292
+  - dec:294
   - dec:295
 amends: []
 introduces: []
@@ -71,8 +73,10 @@ scope:
       (p) every non-null default of a typed row is a value of the row's type, and of its enum (bool never passes as integer), decided
       by the one predicate scripts.settings.schema exports (value_matches), never a second implementation; (q)
       layers, when present, is {use, by}: use a non-empty proper subsequence of precedence.project_and_machine in order,
-      only on a project or machine row, and by is a non-empty list of clause ids, each matching decision-entry.yaml
-      id_grammar.pattern (read from that contract, never a second regex) with issuer otl and a clause group, its number
+      only on a project or machine row, and by is a non-empty list of clause ids, each matching id_grammar.pattern read
+      from <root>/docs/contracts/decision-entry.yaml (the check root, like every other input; never a second regex; an
+      unreadable file, an absent id_grammar.pattern or a pattern that does not compile is one finding, fail closed,
+      never an exception escaping _rule_findings; critique r3 PC3-02) with issuer otl and a clause group, its number
       an existing Decision other than 224 (the existing _dec_numbers), since Decision 224 cl.3 sets one precedence and
       only another Decision narrows it (Decision 276 cl.7; scout r1 WARN; Decision 294 cl.2 and cl.4, scout r2 WARN);
       the docstring notes that this match moves onto the shared id parser when rec-5823 lands (Decision 294 cl.7); the docstring records the residual that the check proves
@@ -111,7 +115,8 @@ scope:
       never a TypeError); settings_file.version_key is present, an int that is not a bool, and in
       settings_file.versions (absent: "missing 'schema_version' (add 'schema_version: 1' as the first line)"; newer than
       max(versions): "is newer than this release supports; upgrade ontheloop"); every other dotted path is a row id, a
-      prefix of one (a mapping), or matches a row id with its <port> segment read as [a-z0-9_]+; a leaf's value is of the
+      prefix of one (a mapping; a null at a prefix path, such as a bare `aws:` under clouds, is a finding saying "use
+      `aws: {}`" and selects nothing, critique r3 PC3-N7), or matches a row id with its <port> segment read as [a-z0-9_]+; a leaf's value is of the
       row's type and in its enum (a YAML bool is never a string, so bare on/off fails an enum row); a project_file leaf
       names a row whose homes name project_file on some substrate, or a secret or private row whose value then matches
       ^[A-Z][A-Z0-9_]*$ (the variable in use, Decision 224 cl.2); a machine row in the project file is a finding naming
@@ -124,17 +129,20 @@ scope:
   - file: scripts/settings/loader.py
     action: Create
     purpose: >-
-      load(project_root=None, *, flags=None, env=None, substrate="local") -> Settings. Resolves paths through
+      load(project_root=None, *, flags=None, env=None, substrate="local", schema=None) -> Settings; schema (a
+      schema.Schema) defaults to load_schema(release_root), and tests pass fixture rows through it (critique r3 PC3-N3). Resolves paths through
       scripts.paths (resolve(project_root) or current()); reads project_file (must exist; it is the resolver's marker)
       and runtime_root / "config.yaml" (absent is valid) with schema's loader; validates both; raises SettingsError
       listing every finding of either file (structural errors fail at load); logs each clone-file warning through
       logging.getLogger("ontheloop.settings"). SUBSTRATES = (local, ci, cloud); substrate ci reads defaults.local,
-      cloud reads defaults.cloud. Settings is frozen; A flag naming a row whose layers.use excludes flag is a SettingsError at load,
-      never silently skipped. Settings.get(key) -> Resolved(value, layer, source) walks the
+      cloud reads defaults.cloud; substrate selects defaults only, and homes govern which file may hold a key
+      (validate_document), not the read order (critique r3 PC3-N6). Settings is frozen. Any flag key that is not a typed
+      row whose layers.use includes flag (an unknown key, a secret or private row, project.root, a narrowed row) is a
+      SettingsError at load naming the flag, never silently skipped (PC3-N4). Settings.get(key) -> Resolved(value, layer, source) walks the
       row's layers.use (default precedence.project_and_machine) in order: flag from the flags mapping by dotted key (the
       caller parses argv, never the loader); override_variable from env (default os.environ) when the row declares
       variable, an empty string read as unset (matches src/common/ducklake_reader_client.py:60), coerced by type
-      (integer via int(), boolean only true, false, 1 or 0, list and mapping rows not env-overridable), then checked
+      (integer only when the text matches ^-?[0-9]+$, then int(), PC3-N5; boolean only true, false, 1 or 0, list and mapping rows not env-overridable), then checked
       with value_matches against type and enum, a bad value a SettingsError naming the variable; a flag value is
       checked the same way, a bad one a SettingsError naming the flag key; clone_file; project_file; built_in_default (the substrate's non-null default).
       source is the flag key, the variable name, the file path or "registry". No value: SettingsError naming the key,
@@ -148,14 +156,16 @@ scope:
   - file: scripts/checks/contracts/_manifest.py
     action: Modify
     purpose: >-
-      validate_project_configuration's pre_globs gain "scripts/settings/**" (its new rule q runs the settings schema);
+      validate_project_configuration's pre_globs gain "scripts/settings/**" (rule r runs the settings schema) and
+      "docs/contracts/decision-entry.yaml" (rule q reads its id_grammar; pre_glob closure follows imports only, so a
+      data input is declared by hand; critique r3 PC3-01);
       no new Entry, since config/ci_rca_taxonomy.yaml is at 500 of 500 lines and a new check would need a row there.
   - file: tests/checks/contracts/test__manifest.py
     action: Modify
     purpose: >-
       TestProjectConfigurationRuleLInputs.test_rule_l_input_matches_a_pre_glob's parametrize gains
-      "scripts/settings/schema.py" (red before the glob, green after), and its docstring names rule (r) beside (l) and
-      (n).
+      "scripts/settings/schema.py" and "docs/contracts/decision-entry.yaml" (each red before its glob, green after), and
+      its docstring names rules (q) and (r) beside (l) and (n).
   - file: ontheloop/project.yaml
     action: Modify
     purpose: >-
@@ -187,7 +197,7 @@ scope:
       with neither the project-file value resolves with layer project_file, then with that key removed the registry
       default with layer built_in_default; a flag on gates.verdict_app.app_id also raises SettingsError at load); test_missing_setting_fails_on_access_only (load succeeds with clouds.aws.region unset; get
       raises naming the key, ontheloop/project.yaml and that cloud aws is not selected, and with clouds: {aws: {}} that
-      it is required; other keys still resolve); test_env_override_coerced_by_type (an integer and a boolean
+      it is required; a bare `aws:` with a null value raises at load with the "use `aws: {}`" finding; other keys still resolve); test_env_override_coerced_by_type (an integer and a boolean
       fixture row coerce, a bad value names the variable, an out-of-enum OTL_OPS_VERBS_TRANSPORT value and an
       out-of-enum flag each raise, an empty string reads as unset); test_substrate_selects_defaults
       (ci reads defaults.local, cloud reads defaults.cloud, an unknown substrate raises); test_load_fails_on_any_structural_finding
@@ -217,7 +227,8 @@ scope:
       that port, then no schema_version, then a duplicate key, then a list top level, then an empty file, each appends the check label to failed and prints the
       key); test_settings_rule_never_reads_local_root (a malformed config.yaml under files.local_root leaves the check
       green). This file writes its own tmp-root helper (no cross-test import) that copies every contract and doc the
-      check reads (project-configuration.yaml, ports.yaml, executor-personas.yaml, inference-provider.yaml, both
+      check reads (project-configuration.yaml, ports.yaml, executor-personas.yaml, inference-provider.yaml,
+      decision-entry.yaml, both
       roadmap and both DECISIONS files, scripts/CLAUDE.md) and touches every row reader path, so each negative case
       carries only its own finding and the green cases are green.
   - file: tests/checks/contracts/test_validate_project_configuration.py
@@ -226,12 +237,14 @@ scope:
       Change test_project_file_without_a_gates_key_passes's input from `other: 1` to `schema_version: 1` plus
       `project: {ref: demo}`: under rule (r) `other` is an unknown key and the version is missing; the node's intent
       (a settings file with no gates key passes) and its `failed == []` assertion are unchanged, so this is a
-      planned input change, not a loosening (Decision 235; critique r1 PC-01). The root fixture is unchanged, since a
-      missing settings file is no finding of rule (r). Add test_rows_carry_a_type_by_kind (rule o: a file-home project row without type, a secret row with type, an empty or
+      planned input change, not a loosening (Decision 235; critique r1 PC-01). The root fixture's _COPIED gains
+      docs/contracts/decision-entry.yaml, which rule (q) reads from the check root once the four live rows carry layers
+      (critique r3 PC3-02); it writes no settings file, since a missing settings file is no finding of rule (r). Add test_rows_carry_a_type_by_kind (rule o: a file-home project row without type, a secret row with type, an empty or
       duplicated enum), test_defaults_conform_to_type (rule p: a string default on an integer row, true on an integer
       row, a default outside its enum) and test_layers_are_an_ordered_subset_of_precedence (rule q: unknown
       layer, reversed order, empty or full use, layers on a secret row, by missing or empty, a prose "Decision 264 cl.4" entry, a
-      dec- issuer, an id without a #c clause, otl-224#c3, or a number that does not exist), each mutating a copy of the real contract.
+      dec- issuer, an id without a #c clause, otl-224#c3, a number that does not exist, and decision-entry.yaml absent
+      from the root or its pattern removed, each one finding), each mutating a copy of the real contract.
   - file: docs/ROADMAP-PLATFORM.yaml
     action: Modify
     purpose: T4.40 c24 status open to met with met_by settings-schema-and-loader (closes_criteria); its text is unchanged.
@@ -252,7 +265,7 @@ verification_plan:
     phase: pre-deploy
     action: The new loader, schema, check and registry-rule nodes pass.
     command: bin/venv-python -m pytest tests/settings/test_loader.py::test_precedence_flag_over_env_over_file tests/settings/test_loader.py::test_gate_rows_skip_flag_env_and_clone_layers tests/settings/test_loader.py::test_missing_setting_fails_on_access_only tests/settings/test_loader.py::test_env_override_coerced_by_type tests/settings/test_loader.py::test_substrate_selects_defaults tests/settings/test_loader.py::test_load_fails_on_any_structural_finding tests/settings/test_loader.py::test_clone_file_unknown_key_warns tests/settings/test_loader.py::test_get_refuses_secret_rootless_and_unknown_rows tests/settings/test_loader.py::test_package_imports_stdlib_yaml_and_paths_only tests/settings/test_schema.py::test_tracked_file_rejects_unknown_misplaced_and_mistyped_keys tests/settings/test_schema.py::test_version_key_required_and_bounded tests/settings/test_schema.py::test_duplicate_keys_rejected tests/settings/test_schema.py::test_port_template_matches_any_port_segment tests/settings/test_schema.py::test_live_registry_types_every_file_home_row tests/checks/contracts/test_validate_project_configuration_settings_file.py::test_live_settings_file_validates tests/checks/contracts/test_validate_project_configuration_settings_file.py::test_bad_settings_file_fails tests/checks/contracts/test_validate_project_configuration_settings_file.py::test_settings_rule_never_reads_local_root tests/checks/contracts/test_validate_project_configuration.py::test_rows_carry_a_type_by_kind tests/checks/contracts/test_validate_project_configuration.py::test_defaults_conform_to_type tests/checks/contracts/test_validate_project_configuration.py::test_layers_are_an_ordered_subset_of_precedence tests/checks/contracts/test_validate_project_configuration.py::test_project_file_without_a_gates_key_passes tests/checks/contracts/test__manifest.py::TestProjectConfigurationRuleLInputs -q
-    expected: exit 0 with every named node passed and none failed; before the change every new node is absent or fails (the last node passes before and after)
+    expected: exit 0 with every named node passed and none failed; before the change every new node is absent or fails, the TestProjectConfigurationRuleLInputs class fails on its two new cases, and test_project_file_without_a_gates_key_passes passes before and after
     fix_if: a node fails; fix the loader, schema, check or registry rows, never the node
     hermetic: true
     expected_literals:
@@ -366,10 +379,10 @@ test_obligations:
     test_selector: tests/checks/contracts/test_validate_project_configuration_settings_file.py::test_live_settings_file_validates
     red_green_expectation: red before (no version key, no check), green after
   - source: scripts/checks/contracts/_manifest.py
-    behavior: validate_project_configuration's fast-tier selection includes scripts/settings/.
+    behavior: validate_project_configuration's fast-tier selection includes scripts/settings/ and decision-entry.yaml.
     verification_step: 1
     test_selector: tests/checks/contracts/test__manifest.py::TestProjectConfigurationRuleLInputs::test_rule_l_input_matches_a_pre_glob
-    red_green_expectation: red before for the scripts/settings/schema.py case (no glob), green after
+    red_green_expectation: red before for the scripts/settings/schema.py and docs/contracts/decision-entry.yaml cases (no glob), green after
   - source: tests/fixtures/project_root.py
     behavior: Fixture projects carry a valid settings file.
     verification_step: 2
@@ -406,6 +419,7 @@ context:
   - 'red_overlap 2026-12-02 on aedf9530: clear (no reds).'
   - 'Decision-scout r1 FLAGS_FOUND: WARN on Decision 224 (a general layers field would let contract edits rewrite cl.3 row by row; Decision 276 cl.7). Resolved in the plan: layers carries by, a Decision clause other than 224 that authorises the narrowing (Decision 264 cl.4-5 for the gates rows), enforced by rule (q); export half named as deferred. CITE dec:224, dec:264, dec:292, dec:295. Decisions triaged: 245 of 245. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.3 4/5.'
   - 'Decision-scout r2 FLAGS_FOUND: WARN on Decision 294 (by was an ad hoc "Decision N cl.X" string in a file whose schema part ships; fixed: by is a list of otl id_grammar clause ids, rule (q) matches the contract pattern); NOTE on Decision 271 (gates.verdict_app.app_id is the merge gate''s other origin/main row; fixed: it gains the same layers with by [otl-271#c1, otl-271#c3]); RELATED Decision 282 (each added amendment_log row owes a decay compaction; fixed: both contract rows run amendment_compact --write). CITE dec:224, dec:264, dec:292, dec:295. Decisions triaged: 245 of 245. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.3 4/5.'
+  - 'Decision-scout r3 NO_FLAGS: the r2 fixes hold; CITE adds dec:271 (authority for app_id layers) and dec:294 (the by grammar), both now in cites. CITE dec:224, dec:264, dec:271, dec:292, dec:294, dec:295. Decisions triaged: 245 of 245. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.3 4/5.'
   - 'Plan owner for amendments: the Decision Growth planning thread "Plan the settings schema and loader".'
 gate_rounds:
   - gate: decision-scout
@@ -450,6 +464,25 @@ gate_rounds:
     round: 2
     verdict: FLAGS_FOUND
     scout_input_fingerprint: v1:37e957a27d54a51c29bbb5df3843a1f8a09f899114c99bb5d866be42c1d1934e
+  - gate: decision-scout
+    round: 3
+    verdict: NO_FLAGS
+    scout_input_fingerprint: v1:c28eaf1ccdbe534a06ae802c1f1e0b7ef444065991750c8e90ad215f7579386c
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 2
+    nits: 7
+    findings:
+      - {id: '5c:PC3-01', severity: blocking, origin: mechanical, anchor: 'scope[file=scripts/checks/contracts/_manifest.py].purpose', subject: 'pre_globs gain docs/contracts/decision-entry.yaml, rule q''s data input; test__manifest case added', disposition: fixed}
+      - {id: '5c:PC3-02', severity: blocking, origin: mechanical, anchor: 'scope[file=tests/checks/contracts/test_validate_project_configuration.py].purpose', subject: 'rule q reads decision-entry.yaml from the check root, fails closed on an unreadable grammar; both copy lists gain it', disposition: fixed}
+      - {id: '12c:PC3-N1', severity: nit, origin: mechanical, anchor: 'verification_plan[step=1].expected', subject: 'step 1 names which nodes fail before and which pass before and after', disposition: fixed}
+      - {id: '8:PC3-N2', severity: nit, origin: judgement, anchor: 'intent', subject: 'intent names the existing check, not a new one', disposition: fixed}
+      - {id: '12c-1:PC3-N3', severity: nit, origin: judgement, anchor: 'scope[file=scripts/settings/loader.py].purpose', subject: 'load takes a schema keyword for fixture rows', disposition: fixed}
+      - {id: '10:PC3-N4', severity: nit, origin: judgement, anchor: 'scope[file=scripts/settings/loader.py].purpose', subject: 'any flag key that is not a flag-layer typed row raises at load', disposition: fixed}
+      - {id: '10:PC3-N5', severity: nit, origin: judgement, anchor: 'scope[file=scripts/settings/loader.py].purpose', subject: 'integer text matches ^-?[0-9]+$ before int()', disposition: fixed}
+      - {id: '10:PC3-N6', severity: nit, origin: judgement, anchor: 'scope[file=scripts/settings/loader.py].purpose', subject: 'substrate selects defaults only; homes govern placement', disposition: fixed}
+      - {id: '10:PC3-N7', severity: nit, origin: judgement, anchor: 'scope[file=scripts/settings/schema.py].purpose', subject: 'a null at a prefix path is a finding and selects nothing', disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
