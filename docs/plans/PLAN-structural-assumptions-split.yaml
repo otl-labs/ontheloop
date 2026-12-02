@@ -112,6 +112,16 @@ scope:
   - file: tests/checks/contracts/test_persona_image_channel.py
     action: Modify
     purpose: The SA-15 numbering check reads rows through load_structural_assumptions.
+  - file: tests/telemetry/test_persona_producer_contract_notes.py
+    action: Modify
+    purpose: >-
+      The SA-02 PERSONA_SKILLS sentence is read from docs/contracts/structural-assumptions.yaml's text; the
+      amendment_log assertion stays on ports.yaml; assertions unchanged.
+  - file: tests/telemetry_capture/test_deferred_no_pin_surface.py
+    action: Modify
+    purpose: >-
+      test_sa02_states_the_deferral_warning_assumptions reads SA-02 from the sibling's text and the capture_warning.py
+      sentence (a ports row) from ports.yaml; assertions unchanged.
   - file: config/agent/verification_registry/entries/ports-sa01-recs-related.yaml
     action: Modify
     purpose: >-
@@ -121,6 +131,9 @@ scope:
   - file: config/structural_size_budgets.yaml
     action: Modify
     purpose: Delete the ports.yaml byte_budgets entry (Decision 275 cl.2, removal unrestricted).
+  - file: config/prose_budgets.yaml
+    action: Modify
+    purpose: Ratchet root_ambient_load_set from 16666 to 16661, because the approved AGENTS.md line is 5 B shorter (decreases are unrestricted).
   - file: AGENTS.md
     action: Modify
     purpose: Sidecar block AGENTS-1, the port-code line names ports.yaml for couplings and the sibling for assumptions.
@@ -170,8 +183,9 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest
       tests/checks/contracts/test__structural_assumptions.py::test_new_rows_grow_only_the_sibling
-      tests/checks/contracts/test__structural_assumptions.py::test_row_over_limit_fails -q
-    expected: Both pass.
+      tests/checks/contracts/test__structural_assumptions.py::test_row_over_limit_fails
+      tests/checks/contracts/test__structural_assumptions.py::test_moved_row_held_to_its_ceiling -q
+    expected: All three pass.
     fix_if: A failure - fix the contract, loader or check, never the assertion.
     hermetic: true
     graduation: waive
@@ -185,7 +199,9 @@ verification_plan:
       tests/telemetry/test_capture_hook_labels_contract_notes.py tests/telemetry/test_hook_denial_contract_notes.py
       tests/telemetry/test_capture_v8_contract_notes.py tests/telemetry/test_late_hook_records_contract_notes.py
       tests/checks/contracts/test_ports_verdict_chain_records.py tests/checks/contracts/test_persona_image_channel.py
-      tests/checks/contracts/test__manifest.py::TestStructuralAssumptionsGlob -q && bin/venv-python -m
+      tests/checks/contracts/test__manifest.py::TestStructuralAssumptionsGlob
+      tests/telemetry/test_persona_producer_contract_notes.py tests/telemetry_capture/test_deferred_no_pin_surface.py -q
+      && bin/venv-python -m
       scripts.checks.verification.validate_graduated_rerun --check-id ports-sa01-recs-related --root . |
       bin/venv-python -c "import json, sys; d = json.load(sys.stdin); assert d['passed'], d; print('SA01_RECORD_OK')"
     expected: All pass and SA01_RECORD_OK.
@@ -202,8 +218,9 @@ verification_plan:
       bin/venv-python -c "import subprocess, yaml; from scripts.checks.contracts._structural_assumptions import
       load_structural_assumptions as ld; base = subprocess.run(['git', 'show',
       'origin/main:docs/contracts/ports.yaml'], capture_output=True, text=True, check=True).stdout; assert
-      yaml.safe_load(base)['structural_assumptions'] == ld()[:17]; print('ROWS_UNCHANGED')"
-    expected: BOTH_CONTRACTS_OK and ROWS_UNCHANGED.
+      yaml.safe_load(base)['structural_assumptions'] == ld()[:17]; print('ROWS_UNCHANGED')" &&
+      bin/venv-python -c "import pathlib, yaml; n = sum(len(pathlib.Path(f).read_bytes()) for f in ('AGENTS.md', 'CLAUDE.md')); b = yaml.safe_load(open('config/prose_budgets.yaml'))['S1']['root_ambient_load_set']; assert b == n == 16661, (n, b); print('S1_RATCHETED')"
+    expected: BOTH_CONTRACTS_OK, ROWS_UNCHANGED and S1_RATCHETED.
     fix_if: >-
       A check finding - fix the contract or check. Rows differ - re-cut them from origin/main's ports.yaml as text
       (pre-merge only: after merge origin/main has no key).
@@ -256,6 +273,12 @@ verification_plan:
     after_merge: true
     after_merge_reason: The Resolves trailer closes the rec only when the squash commit lands on main.
 test_obligations:
+  - source: config/prose_budgets.yaml
+    behavior: The S1 budget equals the measured AGENTS.md plus CLAUDE.md bytes after the 5 B shorter approved line.
+    verification_step: 4
+    command: >-
+      bin/venv-python -c "import pathlib, yaml; n = sum(len(pathlib.Path(f).read_bytes()) for f in ('AGENTS.md', 'CLAUDE.md')); b = yaml.safe_load(open('config/prose_budgets.yaml'))['S1']['root_ambient_load_set']; assert b == n == 16661, (n, b); print('S1_RATCHETED')"
+    red_green_expectation: red before (16666), green after
   - source: scripts/checks/contracts/_structural_assumptions.py
     behavior: Every non-moved row is held to row_limit.max_bytes; the 17 moved rows to their shrink-only ceilings.
     verification_step: 2
@@ -329,7 +352,7 @@ context:
   - "Operator (2026-12-01 22:46Z card): split assumptions out plus a per-row byte limit; 22:47Z 'write the plan'. Advisor (blind Fable): /mnt/project-files/decision-growth/ports-relief/advisor-brief/ADVICE.md."
   - "Measured at main 9d22218b: ports.yaml 50,185 B of its 50,251 B seed; structural_assumptions 13,215 B; amendment_compact finds 0 rows. After the cut about 36.8 KB; sibling about 14.5 KB."
   - "Kept as they are (not moved): the coupling_findings (Decision 212 cl.3), and ports.yaml's existing amendment_log rows (Decision 282 cl.3, tests count them)."
-  - "Graduated records naming touched tests, kept unchanged: persona-image-channel-deploy-paths-row, persona-verdict-ports-records, ports-contract-rejects-undeclared-port-coupling, telemetry-capture-hook-labels-declared, telemetry-hook-denial-names-declared, telemetry-late-hook-records-declared, telemetry-metadata-keys-hook-denial-source, actions-capacity-evaluator-and-steps, contract-pointer-evaluators-mirror-tests, ducklake-partition-spec-preglob-closure (these three name test__manifest.py; the new class leaves their node ids unchanged)."
+  - "Graduated records naming touched tests, kept unchanged: persona-image-channel-deploy-paths-row, persona-verdict-ports-records, ports-contract-rejects-undeclared-port-coupling, telemetry-capture-hook-labels-declared, telemetry-hook-denial-names-declared, telemetry-late-hook-records-declared, telemetry-metadata-keys-hook-denial-source, telemetry-definition-hash-required, capture-deferral-warning-surface, actions-capacity-evaluator-and-steps, contract-pointer-evaluators-mirror-tests, ducklake-partition-spec-preglob-closure (these three name test__manifest.py; the new class leaves their node ids unchanged)."
   - "Deferred: docs/contracts/file-router.yaml's ports route text still mentions the assumptions; the file is at 500 of 500 lines, so rec-5885 carries it."
   - "Consumers to tell after merge: rec-5134, rec-4191, rec-5729 and rec-5573 (ours or unowned) get a context note that rows go in the sibling; rec-5405 is Feedback Loop's, so the operator relays it. Unbuilt PLAN-persona-telemetry-send (rec-5551) grows SA-14 (716 B, moved ceiling 800 B): its rec gets a note that the row lives in the sibling under that ceiling. Unbuilt PLAN-merge-annotate-producer's approved block ports-sa07 binds SA-07 words that will live in the sibling: whichever builds second amends its plan. If any SA row lands on main's ports.yaml before this build, the literal 17 (MOVED_IDS, VP 4, the loader prefix test) needs a plan amendment."
   - "Related-work check: red_overlap blocked on red rec-5879 (overlap via the shared test set). Deferred under the operator's ruling (2026-12-01 22:48Z) that all threads may defer rec-5879: it was transient and is another project's."
@@ -337,6 +360,7 @@ context:
   - "Lambda: compute_affected_artifacts maps only docs/ROADMAP-PLATFORM.yaml to data-pipeline, a data-only asset; no build, deploy or smoke test is owed (Decision 79, CD.16)."
   - "Critique r2 PC-amend disputed: scripts/contracts_schema.py ChangeClass is a closed 8-value set with no removal class; semantic_break true carries the break, so governance_note_add stays."
   - "Row bytes are compact JSON of the parsed row (json.dumps, separators , :), so YAML layout cannot move the figure. The exempt set and ceiling live in code so a contract edit alone cannot loosen the limit (the Decision 163 membership precedent)."
+  - "Scope amendment 1 (2 Dec, from the build): two tests read SA-02 as file text, not the key, so VP 8's key grep could not see them: tests/telemetry/test_persona_producer_contract_notes.py and tests/telemetry_capture/test_deferred_no_pin_surface.py. Both are now in scope and VP 3 with assertions unchanged. VP 2 gains test_moved_row_held_to_its_ceiling (scope_boundary forbids the build editing VP commands), and config/prose_budgets.yaml S1 ratchets to 16661."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:62515382746be7dd15d45f12c0673a2bb1e80c3e084f85bf30304cf777af0055"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1560a92ce80e1552c9d936d0eb65f644e6b4aaf1336b68cb46b0cfcb9efe19a9"}
