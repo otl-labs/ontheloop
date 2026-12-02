@@ -17,7 +17,7 @@ import pytest
 from scripts.backlog_health import census as census_mod
 from scripts.backlog_health import probe as probe_mod
 from scripts.checks.verification._vp_replay_classify import OUTCOME_CLASSES
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.closure_gate import ACCEPTANCE_VERDICTS, FAILS, HOLDS, OUT_OF_GRAMMAR, UNMEASURABLE
 from scripts.rec_trailer_acceptance import (
     _CENSUS_ARTIFACT,

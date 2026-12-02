@@ -48,6 +48,7 @@ _FILES = (
     "config/agent/data_quality/source_registry.yaml",
     "src/common/ducklake_scd2_schema.py",
     "scripts/executor/jsonl_store.py",
+    "src/schemas/rec.py",
     "scripts/ops_portal/write_validators.py",
     check_mod.CHECK_REL,
 )
@@ -237,9 +238,10 @@ def test_unreadable_inputs_fail_closed(tmp_path: Path) -> None:
     assert any("parity inputs unreadable" in item for item in _run(root))
     root = _make_root(tmp_path / "c")
     (root / "scripts/executor/jsonl_store.py").write_text("OTHER = 1\n", encoding="utf-8")
+    (root / "src/schemas/rec.py").write_text("OTHER = 1\n", encoding="utf-8")
     failed = _run(root)
     assert any("could not read the jsonl_store._VALID_STATUSES" in item for item in failed)
-    assert any("could not read the Recommendation status Literal" in item for item in failed)
+    assert any("could not read the RecRecord status Literal" in item for item in failed)
     root = _make_root(tmp_path / "d")
     (root / "src/common/ducklake_scd2_schema.py").write_text("STATUS_TRANSITIONS = {}\n", encoding="utf-8")
     assert any("STATUS_TRANSITIONS enforced set" in item for item in _run(root))

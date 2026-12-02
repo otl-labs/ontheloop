@@ -25,8 +25,8 @@ from typing import Any, Callable, cast
 
 import yaml
 
-from scripts.executor.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal._common import _REPO_ROOT
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.writer_transport import _project_ops_record
 from src.common.ducklake_scd2_schema import SchemaGateError, resolve_table_spec, schema_gate
 from src.common.ducklake_write_rules import (

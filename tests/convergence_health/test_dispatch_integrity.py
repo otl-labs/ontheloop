@@ -10,7 +10,7 @@ from typing import Any, Callable
 import pytest
 
 from scripts.convergence_health import dispatch_integrity as di
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
 API = "https://api.github.com/repos/x/y"
 BOT = "otl-workflow-dispatcher[bot]"

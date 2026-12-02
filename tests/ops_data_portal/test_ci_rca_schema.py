@@ -156,7 +156,7 @@ class TestCiRcaSchemaEnforcement:
 
     def test_guidance_returns_schema(self) -> None:
         """get_rec_write_guidance('ci_rca') returns all six CiRcaContext schema fields."""
-        from scripts.executor.rec_write_guidance import get_rec_write_guidance
+        from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
 
         guidance = get_rec_write_guidance(source="ci_rca")
         assert "context_v2_json" in guidance

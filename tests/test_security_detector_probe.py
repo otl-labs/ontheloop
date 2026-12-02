@@ -11,7 +11,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from scripts.ci import security_detector_probe as probe
-from scripts.executor.rec_write_guidance import validate_source
+from scripts.ops_portal.rec_write_guidance import validate_source
 
 REGION = "zz-test-1"
 ACCOUNT = "4" * 12

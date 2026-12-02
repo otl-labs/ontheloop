@@ -1,18 +1,18 @@
-"""Canonical write-side DecisionPayload model (T0.12, CD.12).
+"""Canonical decision models: write-side DecisionPayload and read-side DecisionRecord (T0.12, CD.12).
 
 Mirrors ops.yaml::tables.ops_decisions. Most fields have enforced: false because
 the decisions table is in a multi-phase normalisation migration; markers document
 the intended final-state DQ discipline.
 
-Read-side counterpart lives in scripts/executor/jsonl_store.py::Decision.
+DecisionRecord is the read-side counterpart for rows read back from the warehouse.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, Optional
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.schemas.annotations import DqAcceptedValues, DqNotNull
 
@@ -69,6 +69,57 @@ class DecisionPayload(BaseModel):
 
     @model_validator(mode="after")
     def validate_dual_write(self) -> "DecisionPayload":
+        if self.id is not None and self.decision_id is not None:
+            expected = int(self.id.split("-")[1])
+            if expected != self.decision_id:
+                raise ValueError(
+                    f"Dual-write invariant violated: id={self.id!r} implies decision_id={expected}, "
+                    f"but got decision_id={self.decision_id}"
+                )
+        return self
+
+
+class DecisionRecord(BaseModel):
+    """Read-side Pydantic v2 model for ops_decisions rows.
+
+    Dual-write invariant: when both id and decision_id are present,
+    int(id.split('-')[1]) must equal decision_id. A mismatch raises
+    ValidationError -- Phase 6 column drop depends on this holding for every row.
+    """
+
+    id: str = Field(..., description="Decision ID matching dec-\\d+")
+    title: str
+    status: str
+    created_timestamp: str
+    last_updated_timestamp: str
+    problem: Optional[str] = None
+    decision_text: Optional[str] = None
+    context: Optional[str] = None
+    decided_date: Optional[str] = None
+    related_decisions: Optional[list[int]] = None
+    related_decisions_v2: Optional[list[str]] = None
+    decision_id: Optional[int] = None
+    # DAF-01 parity backstop (PLAN-daf-etl-parity-fidelity, Decision 134 cl.4) plus intent
+    # (PLAN-dcg-intent-capture, Decision 151, audit finding DCG-06). Plain Optional[str] --
+    # NEVER Annotated[...]/DqNotNull/any Dq* marker; hand-synced counterpart of
+    # DecisionPayload's same fields above (see its comment for the drift-check rationale).
+    raw_block: Optional[str] = None
+    reversal_conditions: Optional[str] = None
+    superseded_by: Optional[str] = None
+    content_hash: Optional[str] = None
+    intent: Optional[str] = None
+
+    model_config = ConfigDict(extra="ignore")
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, v: str) -> str:
+        if not _DECISION_ID_RE.match(v):
+            raise ValueError(f"Decision ID must match ^dec-\\d+$: {v!r}")
+        return v
+
+    @model_validator(mode="after")
+    def validate_dual_write(self) -> "DecisionRecord":
         if self.id is not None and self.decision_id is not None:
             expected = int(self.id.split("-")[1])
             if expected != self.decision_id:

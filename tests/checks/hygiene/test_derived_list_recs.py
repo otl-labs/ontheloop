@@ -14,7 +14,7 @@ import yaml
 
 from scripts.backlog_health import census as bh_census
 from scripts.checks.hygiene import derived_list_recs as recs
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
 _ROOT = Path(__file__).resolve().parents[3]
 _WORKFLOW = _ROOT / ".github/workflows/derived-list-scan.yml"

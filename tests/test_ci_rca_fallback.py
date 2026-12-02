@@ -14,7 +14,7 @@ import yaml
 from pydantic import ValidationError
 
 from scripts.ci_rca import fallback
-from scripts.executor.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.ci_rca_schema import CiRcaContext
 
 ROOT = Path(__file__).resolve().parents[1]

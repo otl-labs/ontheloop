@@ -20,7 +20,7 @@ import yaml
 from scripts.checks import _common, registry
 from scripts.checks.contracts import _glossary_words
 from scripts.checks.contracts._glossary_stock import live_hits, unnoted
-from scripts.executor.rec_write_guidance import get_rec_write_guidance
+from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
 
 _CONTRACT = "glossary.yaml"
 _LABEL = "Glossary"
