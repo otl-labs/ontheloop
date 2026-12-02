@@ -21,10 +21,10 @@ from scripts.persona_contracts import findings_read
 from scripts.persona_contracts.findings import FindingRow
 from scripts.personas.dual_run import __main__ as tool
 from scripts.personas.dual_run import pairing, registration
+from scripts.personas.dual_run.__main__ import ROOT
 from scripts.personas.dual_run.judge import Finding, HeadFacts, Review, in_set, matches
 from scripts.personas.dual_run.registration import REF, Git, Row
 
-ROOT = Path(__file__).resolve().parents[2]
 REGISTERED: dict[str, str] = {
     "code_reviewer": "f163250ea93d851114892565c4267feb4b769b7a6f3f8d58d6fdd0eb3fe8e3c9",  # pragma: allowlist secret
 }
@@ -106,7 +106,7 @@ def resolve_defect(git: Git, rev: str, defect: dict[str, Any]) -> tuple[list[tup
             reason = reason or "anchor_unresolved"
         elif len(found) > 1:
             reason = "anchor_ambiguous" if reason != "anchor_unresolved" else reason
-        lines += [(file, n) for n in found]
+        lines += [(file, n) for n in found or []]
     return lines, reason
 
 
