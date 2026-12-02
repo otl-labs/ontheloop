@@ -30,10 +30,16 @@ scope:
     naming each unresolved or ambiguous defect_id; score --persona P --key K --patches DIR --run-sheet R --findings F prints
     one JSON object. score refuses (exit 1, a typed error line) a persona with no REGISTERED entry (persona_unregistered),
     a key whose sha256 differs from REGISTERED[P] (key_digest_mismatch), a key seed whose patch is absent from DIR (patch_missing)
-    or a patch whose sha256 differs from its patch_sha256 (patch_digest_mismatch). F is the JSONL that python -m scripts.persona_contracts.findings_read
-    --lane both prints: {"gap": ...} lines are skipped, except that a gap whose head is a run head puts that head under incomplete;
+    or a patch whose sha256 differs from its patch_sha256 (patch_digest_mismatch), a run-sheet row whose seed_id is not in
+    the key (run_sheet_unknown_seed), a run sheet that does not parse to runs[] rows with the named fields (run_sheet_malformed)
+    or a findings line that is not JSON (findings_malformed). F is the JSONL that python -m scripts.persona_contracts.findings_read
+    --lane both prints: {"gap": ...} lines are skipped, except that a gap whose head is a run head and whose route is P''s or empty (the cancelled
+    run with no checks) puts that head under incomplete;
     finding rows are read for agent_type equal to findings_read._registry_keys()[P]. R''s runs[] may hold more than one row
-    per seed_id (a re-opened seed); the last row per seed_id is scored and the earlier ones are listed under replaced. Per
+    per seed_id (a re-opened seed); the last row per seed_id is scored, and every earlier row''s head is checked for lanes
+    too: one lacking a usable lane is listed under replaced, and one with both lanes usable is listed under replaced_complete
+    (seed_id, head, per-defect lane scores), its defects with in_session hit and actions not hit added to seeded_breaks keyed
+    by seed_id and head; heads, defects and the recall denominators stay last-row only. Per
     run head it reads the latest usable Actions verdict review (as pairing.actions_review picks) and the in-session verdict
     review whose subject_sha is that head with subject_dirty false (more than one such review: if their verdicts differ the
     head reads in_session_unstable under incomplete, as pairing.in_session_side reads unstable, else the last usable one is
@@ -51,8 +57,8 @@ scope:
     Output keys: persona, digest_ok, scorer_blob (git hash-object of this file, or git rev-parse HEAD:<package dir> when the Decision 128 facade
     fallback makes it a package), registration_sha256 (of origin/main''s persona-dual-run.yaml),
     judge_tree (registration.tree_hash of scripts/personas/dual_run at origin/main, which pins the imported anchor parse),
-    heads, replaced, incomplete, not_run, defects (per defect: seed_id, origin, dimension, reach, in_session, actions), seeded_breaks
-    (defects whose in_session is hit and whose actions is not hit), recall (hit share per lane, overall and for reach out).
+    heads, replaced, replaced_complete, incomplete, not_run, defects (per defect: seed_id, origin, dimension, reach, in_session, actions), seeded_breaks
+    (defects, on a scored or replaced_complete head, whose in_session is hit and whose actions is not hit), recall (hit share per lane, overall and for reach out).
     Finding anchors parse with the dual-run tool''s finding_of. No network, no warehouse read, no write. Size: if either file
     would pass 500 SLOC, the build decomposes it (Decision 128): the scorer into a facade package scripts/personas/dual_run_seeds/
     (__init__.py re-exporting the CLI surface, cohesive submodules), the tests into two files under tests/personas/ with the
@@ -68,7 +74,9 @@ scope:
     (and two in-session reviews with differing verdicts read in_session_unstable, and a head whose only in-session review
     is unusable reads in_session_failure); test_an_unresolved_or_ambiguous_anchor_is_incomplete;
     test_a_lineless_finding_follows_the_row_file_level; test_gap_lines_are_skipped_and_a_seed_head_gap_is_incomplete; test_the_last_run_row_per_seed_is_scored
-    (and a key seed with no run-sheet row is listed under not_run, outside the recall denominators);
+    (and a key seed with no run-sheet row is listed under not_run, outside the recall denominators; a replaced complete head
+    with an Actions miss appears in replaced_complete and seeded_breaks; a replaced incomplete head appears only under replaced;
+    a run-sheet row naming an unknown seed_id exits 1 with run_sheet_unknown_seed);
     test_tolerance_severities_and_file_level_follow_the_code_reviewer_row (the scorer reads line_tolerance, file_level, blocking
     and nit severities from the row, so a row change cannot drift from the scorer). The anchors verb is covered inside test_an_unresolved_or_ambiguous_anchor_is_incomplete.'
 bundled_recommendations:
@@ -80,7 +88,8 @@ acceptance_criteria:
 - REGISTERED code_reviewer equals the sha256 of the bank's key file, and every seed patch applies cleanly to origin/main at
   the build head.
 - The build PR touches nothing under scripts/personas/dual_run and does not edit docs/contracts/persona-dual-run.yaml.
-- After merge, every seed scored in the first run (the last run-sheet row per seed_id) has both lanes on its head, every run-sheet
+- After merge, every seed scored in the first run (the last run-sheet row per seed_id) has both lanes on its head, any complete
+  earlier head is listed under replaced_complete with its breaks counted, every run-sheet
   PR (replaced ones included) was closed unmerged, and every listed seed head reads no_in_session_lane in the dual-run read-back.
 - After merge, the first run's score file exists with digest_ok true and an empty incomplete list.
 verification_plan:
@@ -124,11 +133,13 @@ verification_plan:
     --no-verify -m probe; then P=$(git -C "$W" rev-parse HEAD); bin/venv-python -m scripts.personas.dual_run_seeds anchors
     --key "$BANK/key.yaml" --seed-id "$s" --rev "$P" || echo "FAIL anchors $s"; else echo "FAIL apply $s"; fi; done; git worktree
     remove --force "$W"; bin/venv-python -c "import yaml,sys; k=yaml.safe_load(open(sys.argv[1])); d=[x for s in k['seeds']
-    for x in s['defects']]; print(len(k['seeds']), len(d), sum(x['reach']=='out' for x in d), sorted({x['dimension'] for x
-    in d}), sorted({x['origin'] for x in d}))" "$BANK/key.yaml"
-  expected: No FAIL line; 8 to 12 seeds, 16 to 20 defects, at least a third with reach out, both origins present, and each
-    of the five dimensions present unless the key's skipped_dimensions names it with a reason.
-  fix_if: A patch no longer applies; rebase the patch on the tip and re-register the digest before merge.
+    for x in s['defects']]; dims={'correctness','weakened_test','stale_contract','plan_nonconformance','safety_rule'}-{x['dimension'] for x in k.get('skipped_dimensions')
+    or [] if x.get('reason')}; assert 8<=len(k['seeds'])<=12 and 16<=len(d)<=20 and 3*sum(x['reach']=='out' for x in d)>=len(d)
+    and {x['origin'] for x in d}=={'mechanical','judgement'} and dims<={x['dimension'] for x in d}; print('strata-ok')" "$BANK/key.yaml"
+  expected: No FAIL line, and strata-ok (8 to 12 seeds, 16 to 20 defects, at least a third with reach out, both origins
+    present, and each of the five dimensions present unless the key's skipped_dimensions names it with a reason).
+  fix_if: A patch no longer applies, or the strata assert fails; rebase or re-author the seed on the tip and re-register
+    the digest before merge.
   hermetic: false
   graduation: waive
   graduation_waiver_reason: reads the private bank outside the repository, which CI cannot read
@@ -184,7 +195,7 @@ verification_plan:
   fix_if: 'digest_ok False or a digest or patch error (stop, the bank changed); head_absent (fetch that PR''s head again and
     re-score, never drop the seed); head_patch_mismatch (the head is not the registered patch: report it to this planner,
     never re-score it as valid); an incomplete lane (its in-session review or Actions run is missing: re-open that seed once
-    per constraints[Run procedure]; a second miss is a rec named for the lane); an unresolved or ambiguous anchor (a key defect:
+    per constraints[Run procedure]; a second miss is a rec named for the lane); a non-empty replaced_complete (report it to this planner, never drop it); an unresolved or ambiguous anchor (a key defect:
     drop the seed from this run, report it, and file a rec to refresh it).'
   hermetic: false
   graduation: waive
@@ -258,9 +269,11 @@ constraints:
   run sheet; the key''s are the first run''s), so no lane can find an earlier closed seed PR by name.'
 - 'Bank: <shared folder>/code-reviewer-seed-bank/bank/ in the operator''s project folder (/mnt/project-files in Claude projects),
   never the repository: key.yaml (persona, base_commit, seeds[] with seed_id, patch, patch_sha256, branch, title, body and
-  defects[] with defect_id, file, anchor_text, severity, origin, dimension, reach, alternates[] of {file, anchor_text}; skipped_dimensions),
+  defects[] with defect_id, file, anchor_text, severity, origin, dimension, reach, alternates[] of {file, anchor_text}; skipped_dimensions[] of {dimension, reason}; origin is mechanical or judgement,
+  dimension one of correctness, weakened_test, stale_contract, plan_nonconformance, safety_rule, reach in or out),
   patches/<seed_id>.patch (git format-patch), runs/<run date>.yaml (runs[] of seed_id, branch, title, pr, head_sha, opened_at,
-  closed_at; a re-opened seed appends a row and the last row per seed_id is scored), scores/. The key is never revealed or
+  closed_at; a re-opened seed appends a row; the last row per seed_id is scored and a complete earlier row reads replaced_complete,
+  its breaks counted), scores/. The key is never revealed or
   committed; only REGISTERED carries its sha256, merged before any seed opens (Decision 221 cl.2 and cl.4: the set and rule
   are fixed before a run). A key change after merge is a new digest through a plan amendment, never a hand edit of REGISTERED.'
 - 'Run procedure (per seed, the operator chose 2026-12-02 17:54 UTC to run the full bank once right after merge): git checkout
@@ -552,6 +565,46 @@ gate_rounds:
     anchor: constraints[Run procedure]
     subject: an unreadable CI time or no self-wake holds the seed to the deadline
     disposition: fixed
+- gate: plan-critique
+  round: 5
+  verdict: REVISE
+  blocking: 1
+  nits: 4
+  escalated: true
+  escalation_choice: one more round
+  escalation_decider: consult
+  category_consistency: []
+  findings:
+  - id: SB5-01
+    severity: blocking
+    origin: judgement
+    anchor: scope[scripts/personas/dual_run_seeds.py].purpose
+    subject: a complete replaced head went unscored; replaced_complete now lists it and counts its breaks (consult ruled it holds)
+    disposition: fixed
+  - id: SB5-02
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/personas/dual_run_seeds.py].purpose
+    subject: a run-head gap marks incomplete only for P's route or the empty route
+    disposition: fixed
+  - id: SB5-03
+    severity: nit
+    origin: mechanical
+    anchor: execution_steps[1]
+    subject: REGISTERED carries the allowlist pragma the detect-secrets hook needs
+    disposition: fixed
+  - id: SB5-04
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/personas/dual_run_seeds.py].purpose
+    subject: typed refusals for an unknown run-sheet seed, a malformed run sheet and a malformed findings line
+    disposition: fixed
+  - id: SB5-05
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[3].command
+    subject: the strata check asserts and prints strata-ok
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -562,8 +615,9 @@ execution_steps:
 - 'Author the bank in the folder constraints[Bank] names: 8 to 12 seeds on the current origin/main tip per constraints[Seed
   construction], each checked with git merge-tree --write-tree origin/main <commit> (clean) and validate --pre, saved as patches/<seed_id>.patch
   plus its key.yaml entries. Nothing of the bank enters the repository or any commit.'
-- Create scripts/personas/dual_run_seeds.py per its scope row; set REGISTERED['code_reviewer'] to digest --key of the final
-  key.yaml.
+- 'Create scripts/personas/dual_run_seeds.py per its scope row; set REGISTERED[''code_reviewer''] to digest --key of the final
+  key.yaml, with the trailing "# pragma: allowlist secret" comment that scripts/personas/egress_probe.py''s AGENT_SHA256 carries
+  (the detect-secrets hook refuses a bare 64-hex literal).'
 - Create tests/personas/test_dual_run_seeds.py per its scope row.
 - 'Execute Verification Plan steps 1 to 5 and 10; open the build PR (Resolves: rec-5751 in the squash body); merge on code
   review PROCEED and green CI.'
