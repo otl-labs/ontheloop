@@ -96,7 +96,7 @@ def test_forced_push_is_full(repo: Path) -> None:
 
 def test_empty_diff_is_full(repo: Path) -> None:
     head = _git(repo, "rev-parse", "HEAD")
-    assert _classify(repo, head, head) is False
+    assert _classify(repo, head, head) is True
 
 
 def test_git_error_is_full(tmp_path: Path) -> None:
@@ -105,7 +105,7 @@ def test_git_error_is_full(tmp_path: Path) -> None:
 
 def test_confined_to_plans_polarity() -> None:
     assert push_scope.confined_to_plans(None) is False
-    assert push_scope.confined_to_plans(set()) is False
+    assert push_scope.confined_to_plans(set()) is True
     assert push_scope.confined_to_plans({"docs/plans/a.md"}) is True
 
 

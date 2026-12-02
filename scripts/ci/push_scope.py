@@ -22,7 +22,7 @@ _ZERO_SHA = "0" * 40
 
 
 def confined_to_plans(changed: set[str] | None) -> bool:
-    if not changed:
+    if changed is None:
         return False
     return all(path.startswith(PLAN_PREFIX) for path in changed)
 
@@ -53,7 +53,7 @@ def classify(before: str, after: str, forced: str, cwd: str | None = None) -> tu
     if changed is None:
         return False, "before is zero or unresolvable, or git failed"
     if not confined_to_plans(changed):
-        return False, "diff is empty or reaches outside " + PLAN_PREFIX
+        return False, "diff reaches outside " + PLAN_PREFIX
     return True, f"{len(changed)} path(s), all under {PLAN_PREFIX}"
 
 
