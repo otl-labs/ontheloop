@@ -77,6 +77,14 @@ def _update_sloc_budgets() -> None:
             print(f"  - {k} (now <={_SLOC_LIMIT} or deleted)")
 
 
+_DECOMPOSE_FIRST_TEXT = (
+    "Decision 128: decompose into a facade package first (an __init__.py facade re-exporting the public surface, "
+    "cohesive submodules each under budget), because the 500-SLOC limit keeps files readable by lower-tier models. "
+    "A raise is a deliberate hand edit of config/sloc_budgets.yaml carrying an inline `# raise-approved: dec-NNN "
+    "<reason>` marker whose cited Decision authorises the entry (Decision 165; see docs/contracts/marker-grammar.yaml)."
+)
+
+
 @registry.register("validate_sloc_limits", owner="platform")
 def validate_sloc_limits(failed: list[str]) -> None:
     """Enforce Decision 43/102/130: whole-repo per-file SLOC budget ratchet."""
@@ -106,10 +114,7 @@ def validate_sloc_limits(failed: list[str]) -> None:
         if rel in budgets:
             budget = budgets[rel]
             if sloc > budget:
-                errors.append(
-                    f"{rel}: {sloc} SLOC exceeds budget {budget}. "
-                    f"Reduce, or (with justification) raise the budget in config/sloc_budgets.yaml."
-                )
+                errors.append(f"{rel}: {sloc} SLOC exceeds budget {budget}. {_DECOMPOSE_FIRST_TEXT}")
             elif sloc < budget:
                 advisories.append(
                     f"{rel}: {sloc} SLOC below budget {budget}; run `validate --update-sloc-budgets` to ratchet down."
@@ -117,7 +122,7 @@ def validate_sloc_limits(failed: list[str]) -> None:
         else:
             errors.append(
                 f"{rel}: {sloc} SLOC exceeds limit {_SLOC_LIMIT} and is not registered in config/sloc_budgets.yaml. "
-                f"Reduce below {_SLOC_LIMIT}, or register via `validate --update-sloc-budgets`. "
+                f"{_DECOMPOSE_FIRST_TEXT} "
                 f"A bare '# complexity-waiver: decision-43' no longer authorises unbounded SLOC."
             )
 

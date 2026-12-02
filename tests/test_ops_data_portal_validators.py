@@ -275,8 +275,8 @@ def test_glossary_lint_passes_quotes_identifiers_and_none(column: str, value: st
 
 def test_compute_automatable_boundary_file():
     """Files matching a boundary pattern return False regardless of risk score."""
-    # "scripts/executor/" is in the boundary_patterns of config/agent/executor/capabilities.yaml
-    result = compute_automatable("scripts/executor/some_tool.py", "S")
+    # "scripts/llm/client.py" is in the boundary_patterns of config/agent/executor/capabilities.yaml
+    result = compute_automatable("scripts/llm/client.py", "S")
     assert result is False
 
 
@@ -333,9 +333,9 @@ def test_automatable_override_warning(caplog):
     long_context = "This recommendation exists because the system needs improvement to handle edge cases."
     fields = {
         "title": "Test boundary recommendation",
-        "file": "scripts/executor/some_tool.py",  # boundary file -> compute_automatable returns False
+        "file": "scripts/llm/client.py",  # boundary file -> compute_automatable returns False
         "context": long_context,
-        "acceptance": "grep -q 'pattern' scripts/executor/some_tool.py && grep -q 'other' scripts/executor/some_tool.py",
+        "acceptance": "grep -q 'pattern' scripts/llm/client.py && grep -q 'other' scripts/llm/client.py",
         "effort": "S",
         "priority": "Low",
         "source": "manual",

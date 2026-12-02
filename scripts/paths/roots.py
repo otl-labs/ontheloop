@@ -2,9 +2,10 @@
 
 Core code asks this module where a project lives instead of deriving it from its own file location. The project root
 comes from an explicit argument, then OTL_PROJECT_ROOT, then a walk up from the working directory to the first
-directory holding the settings file (project-configuration.yaml files.project_file) or, until rec-5579 creates this
-repository's ontheloop/ root, this source tree's own layout marker (LEGACY_LAYOUT_MARKER, source legacy_layout). A
-settings-file candidate whose folder holds __init__.py is a Python package, never a project (Decision 292 cl.6).
+directory holding the settings file (project-configuration.yaml files.project_file), never the bare folder (Decision
+295 cl.3). A settings-file candidate whose folder holds __init__.py is a Python package, never a project (Decision 292
+cl.6). Roles: release_root, project_root, project_file (the settings file), instance_root (the tracked folder holding
+it) and runtime_root (files.local_root, each clone's ignored state).
 Nothing here raises at import; resolve() fails loudly instead. Stdlib and PyYAML only: this package moves into
 ontheloop unchanged (Decision 292 cl.5).
 
@@ -29,7 +30,6 @@ import yaml
 
 ENV_VAR = "OTL_PROJECT_ROOT"
 CONTRACT_REL = "docs/contracts/project-configuration.yaml"
-LEGACY_LAYOUT_MARKER = CONTRACT_REL
 _RELEASE_ROOT = Path(__file__).resolve().parents[2]
 _override: contextvars.ContextVar[Path | None] = contextvars.ContextVar("otl_project_root_override", default=None)
 
@@ -42,6 +42,8 @@ class ProjectRootNotFound(RuntimeError):
 class ProjectPaths:
     release_root: Path
     project_root: Path
+    project_file: Path
+    instance_root: Path
     runtime_root: Path
     source: str
 
@@ -67,13 +69,9 @@ def _files(release_root: Path) -> _Files:
     return _Files(str(values["project_file"]), str(values["local_root"]))
 
 
-def _marker(directory: Path, files: _Files) -> str | None:
+def _marker(directory: Path, files: _Files) -> bool:
     settings = directory / files.project_file
-    if settings.is_file() and not (settings.parent / "__init__.py").exists():
-        return "marker"
-    if (directory / LEGACY_LAYOUT_MARKER).is_file():
-        return "legacy_layout"
-    return None
+    return settings.is_file() and not (settings.parent / "__init__.py").exists()
 
 
 def resolve(
@@ -89,22 +87,20 @@ def resolve(
     explicit, source = (project_root, "argument") if project_root is not None else (environ.get(ENV_VAR) or None, "env")
     if explicit is not None:
         root = Path(explicit).resolve()
-        if _marker(root, files) is None:
-            raise ProjectRootNotFound(
-                f"{source} project root {root} holds neither {files.project_file} nor {LEGACY_LAYOUT_MARKER}"
-            )
+        if not _marker(root, files):
+            raise ProjectRootNotFound(f"{source} project root {root} holds no {files.project_file}")
     else:
         start = Path(cwd if cwd is not None else Path.cwd()).resolve()
         for root in (start, *start.parents):
-            if (found := _marker(root, files)) is not None:
-                source = found
+            if _marker(root, files):
+                source = "marker"
                 break
         else:
             raise ProjectRootNotFound(
-                f"no project root at or above {start}: looked for {files.project_file} (or {LEGACY_LAYOUT_MARKER}); "
-                f"pass a project root or set {ENV_VAR}"
+                f"no project root at or above {start}: looked for {files.project_file}; pass a project root or set {ENV_VAR}"
             )
-    return ProjectPaths(release, root, root / files.local_root, source)
+    settings = root / files.project_file
+    return ProjectPaths(release, root, settings, settings.parent, root / files.local_root, source)
 
 
 def current() -> ProjectPaths:

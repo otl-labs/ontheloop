@@ -1,14 +1,14 @@
-"""ops_execution_plans producer -- Single-Portal write path for the executor's plan-revision log.
+"""ops_execution_plans producer -- Single-Portal write path for plan-revision rows.
 
-Owner-concern: projecting ExecutionPlan.to_dict() (scripts/executor/plan.py) onto the
+Owner-concern: projecting a plan-revision dict (the retired executor's ExecutionPlan.to_dict() shape) onto the
 ops_execution_plans registered columns and writing it through the DuckLake closed boundary
 (Decision 84 / 81 cl.4). Mirrors scripts/ops_portal/decisions.py's file_decision shape: a single
 caller-keyed write_ops upsert -- merge_key is rec_id, and every write (first revision or a later
 one) goes through the same verb (no file_ops/update_ops referential distinction; write_ops never
 requires the merge key to pre-exist, so it covers both cases uniformly).
 
-The executor producer (scripts/executor/plan.py::save_plan) is CD.17-frozen, so this producer
-lands no rows in production until the executor resumes; VP proves the write path directly against
+Its only caller, the retired executor's save_plan, was deleted (rec-5868), so this producer has no caller and the
+table stays dormant until a successor producer exists; VP proved the write path directly against
 the deployed writer/reader (save_execution_plan -> write_ops -> reader round-trip).
 """
 
@@ -25,8 +25,8 @@ from scripts.ops_portal.writer_transport import _ducklake_write
 logger = logging.getLogger(__name__)
 
 # Current-state read cache for ops_execution_plans (Decision 84 I-4: downstream of the writer,
-# never a write source). Deliberately distinct from logs/.execution-plans.jsonl -- the executor's
-# own append-only per-revision log (scripts/executor/plan.py::save_plan / get_latest_plan) -- since
+# never a write source). Deliberately distinct from logs/.execution-plans.jsonl -- the retired executor's
+# own append-only per-revision log (deleted with it, rec-5868) -- since
 # this cache is a one-row-per-rec_id CURRENT projection (upsert_cache_row semantics, the same shape
 # as RECS_JSONL/DECISIONS_JSONL); collapsing the executor's append log onto that shape would destroy
 # its per-revision history.

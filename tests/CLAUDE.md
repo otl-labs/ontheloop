@@ -13,7 +13,7 @@ instead resolves via the MIRROR convention:
 - Drop the leading `src`/`scripts` root segment, keep the remaining directory sub-path, and name
   the test `test_<stem>.py` in that mirrored directory. Examples:
   - `scripts/checks/hygiene/validate_prose_allowlist.py` -> `tests/checks/hygiene/test_validate_prose_allowlist.py`
-  - `scripts/executor/step_runner.py` -> `tests/executor/test_step_runner.py`
+  - `scripts/ci/deploy_gate.py` -> `tests/ci/test_deploy_gate.py`
   - `src/common/ducklake/runtime.py` -> `tests/common/ducklake/test_runtime.py`
 - A declared concern-split monolith (a single-file source with no per-submodule source to mirror
   1:1) instead resolves to a test PACKAGE DIRECTORY, not a single file -- e.g.
@@ -30,12 +30,8 @@ exempt from the cross-test-import guard because its names never start with `test
 fixtures -- never imported from another `test_*` module.
 
 **Later-wave hand-offs (read before decomposing a roster home):**
-(a) Three roster homes -- `test_executor_step_runner.py`, `test_executor_plan.py`,
-`test_executor_postflight.py` -- have NO source path mapping to them (`scripts/executor/**` returns
-`None` in the grandfather helper, preserved per Decision 124). Their decomposition is a PURE
-test-file split + `config/sloc_budgets.yaml` entry deletion; deleting their
-`_RETIRING_GRANDFATHER_HOMES` line is a no-op (the mirror branch never fires, since the source still
-returns `None`), so "one-line retirement" isn't uniform across all 24 roster homes.
+(a) The retired executor's three roster homes were deleted with it (rec-5868); nothing remains to decompose
+there.
 (b) Drop-root is safe/chosen because it matches repo precedent (`tests/checks/`,
 `tests/test_verifiers/`) and is collision-free for the fixed 24-home roster (no `scripts/<x>/` vs
 `src/<x>/` subdirectory-name overlap exists). A future collision needs a preserve-root
@@ -65,9 +61,6 @@ sub-conftest per-wave, alongside that package's test-file decomposition -- not a
 
 ## Coverage policy
 Every source file modified on a branch must have a corresponding test file with 100% coverage of the new code. Plan test stub creation when modifying pre-existing scripts that lack test files. Enforced by `scripts/test_coverage_checker.py`.
-
-## Mock exhaustion (postflight.py)
-When `scripts/executor/postflight.py` adds a new `subprocess.run` call inside any function (e.g., `cleanup_after_merge()`, `finalize()`), count the total call sequence and update the mock `side_effect` counts in `tests/execute_recommendation/`. Missing mock entries cause silent `StopIteration` failures that only surface in CI. See rec-117, rec-325.
 
 ## After editing tests
 - After **removing** a test class: run `ruff check --fix` to catch unused imports (F401).
