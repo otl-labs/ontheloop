@@ -54,6 +54,19 @@ def _paired(h: HeadResult) -> bool:
     return h.skip_reason is None and h.outcome in ("agree", "break", "divergent_high")
 
 
+def n_rule_inputs(prs: list[PrOutcome]) -> dict[str, Any]:
+    """The N rule's inputs over the window's closed PRs: those with a paired head (b) and those whose paired head's
+    in-session verdict is blocking (a)."""
+    paired = [p for p in prs if p.state != "open" and any(_paired(h) for h in p.heads)]
+    revise = [p for p in paired if any(_paired(h) and h.detail.get("in_session_revise") for h in p.heads)]
+    return {
+        "revise_prs": len(revise),
+        "paired_prs": len(paired),
+        "revise_pr_ids": [p.change_id for p in revise],
+        "paired_pr_ids": [p.change_id for p in paired],
+    }
+
+
 def pair_resets(heads: list[HeadResult], starts: float) -> list[float]:
     """Boundaries (the changed pair's own time) where a definition hash or served model differs from the previous pair."""
     out: list[float] = []

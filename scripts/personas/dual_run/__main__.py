@@ -278,6 +278,7 @@ def read_back(
                         "actions_run_ref": h.actions_run_ref,
                         "in_session_run_ref": h.in_session_run_ref,
                         "outcome": h.skip_reason or h.outcome,
+                        "in_session_revise": h.detail.get("in_session_revise") if h.in_session_run_ref is not None else None,
                         **({"cite_difference": h.detail["cite_difference"]} if h.detail.get("cite_difference") else {}),
                     }
                     for h in p.heads
@@ -285,6 +286,7 @@ def read_back(
             }
             for p in reads.prs
         ],
+        "n_rule_inputs": count.n_rule_inputs(reads.prs),
         "resets": reads.boundaries,
         "streak": reads.streak,
         "validity": validity,
