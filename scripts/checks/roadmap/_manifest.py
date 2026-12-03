@@ -86,6 +86,23 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_plan_item_outcomes",
+        module="scripts.checks.roadmap.validate_plan_item_outcomes",
+        attr="validate_plan_item_outcomes",
+        pre=True,
+        pre_globs=(
+            "scripts/contract_rules.py",
+            "docs/plans/**",
+            ".github/workflows/**",
+            "docs/contracts/item-outcomes.yaml",
+            "scripts/roadmap/**",
+            "scripts/checks/roadmap/**",
+            *COMMON_GLOBS,
+            "scripts/checks/registry.py",
+        ),
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_plan_documents",
         module="scripts.checks.roadmap.validate_plan_documents",
         attr="validate_plan_documents",
