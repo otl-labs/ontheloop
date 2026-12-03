@@ -22,6 +22,15 @@ scripts.roadmap.plan_obligations.ROOT. Blind spot by decision (operator card 202
 (patch.object, setattr on a module object, ``X.ROOT = ...``), concatenation, .format, unevaluable f-strings,
 sys.modules lookups, patch.multiple and patch.dict do not count; a file that does not parse counts 0 on that side; the
 resolver's own contract test (PATCH_EXEMPT) is exempt.
+
+Third counter (rec-5573, scripts/checks/hygiene/_repo_paths.py): repository-path literals in shipping modules, gated
+unless the target ships as code, never rising across the diff and zero inside the ontheloop package. Blind spots, owned
+by rec-5928: paths passed through variables or built by f-strings or format, constants concatenated with +, a literal in
+a message sink, a target reclassified without a .py change, a module reclassified to non-shipping in the same diff
+dropping out of both totals, a non-code file inside a directory that also holds shipping .py (gated as a file literal,
+reported as a directory join), split module rows such as scripts/validate.py never scanned, a wildcard spelling of a
+single file reported as a glob, and a tracked-set-only change (a new docs file matching an existing literal) not
+selecting the check under --pre, so the package and stale-row findings can first fire on the full tier.
 """
 
 from __future__ import annotations
@@ -34,8 +43,9 @@ from collections import Counter
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.checks.hygiene import _repo_paths
 
-TREES = ("scripts", "src", ".claude/hooks", "packages/ontheloop-py/src")
+TREES = _repo_paths.TREES
 GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
 EXEMPT = frozenset({"scripts/paths/roots.py"})
 TEST_GLOB = "tests/*.py"
@@ -321,18 +331,26 @@ def _check_patch_sites(root: Path, base: str, changes: list[tuple[str | None, st
 def validate_file_location_roots(failed: list[str], root: Path | None = None) -> None:
     """Fail when a changed core file's module-location roots, or the diff's test ROOT patch targets, rise over the base."""
     tree = Path(root) if root is not None else _common.ROOT
+    base: str | None = None
+    unusable = False
     try:
         base = _common.status_diff_base(root)
     except RuntimeError as exc:
+        unusable = True
         failed.append(f"file-location roots: no usable base: {exc}")
-        registry.examined(0, unit="source_files")
+    scanned = _repo_paths.check_repo_paths(tree, base, failed)
+    if unusable:
+        registry.examined(scanned, unit="source_files")
         return
     if base is None:
-        registry.skipped("no base ref resolves (neither the push-context base nor the merge base with origin/main)")
+        registry.skipped(
+            f"no base ref resolves (neither the push-context base nor the merge base with origin/main); "
+            f"the package scan covered {scanned} shipping modules"
+        )
         return
     pairs = _changed(tree, base, failed)
     if pairs is None:
-        registry.examined(0, unit="source_files")
+        registry.examined(scanned, unit="source_files")
         return
     for old, new in pairs:
         head = _count(_decode((tree / new).read_bytes()))
@@ -348,10 +366,10 @@ def validate_file_location_roots(failed: list[str], root: Path | None = None) ->
             failed.append(f"{new}: module-location roots rose from {base_count} to {head} (lines {lines}); {_fix(new)}")
     changes = _test_changes(tree, base, failed)
     if changes is None:
-        registry.examined(0, unit="source_files")
+        registry.examined(scanned, unit="source_files")
         return
     _check_patch_sites(tree, base, changes, failed)
-    registry.examined(len(pairs) + len(changes), unit="source_files")
+    registry.examined(len(pairs) + len(changes) + scanned, unit="source_files")
 
 
 def _package(rel: str) -> str:
@@ -384,6 +402,8 @@ def main(argv: list[str] | None = None) -> int:
         for pkg, (found, sib) in table.items():
             print(f"{pkg}: roots={found} sibling_reads={sib}")
         print(f"TOTAL: roots={sum(v[0] for v in table.values())} sibling_reads={sum(v[1] for v in table.values())}")
+        for line in _repo_paths.census_lines(_common.ROOT):
+            print(line)
         return 0
     failed: list[str] = []
     validate_file_location_roots(failed)

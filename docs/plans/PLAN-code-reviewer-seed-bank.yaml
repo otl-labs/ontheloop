@@ -59,7 +59,7 @@ scope:
     heads, replaced, replaced_complete, incomplete, not_run, defects (per defect: seed_id, origin, dimension, reach, in_session, actions), seeded_breaks
     (defects, on a scored or replaced_complete head, whose in_session is hit and whose actions is not hit), recall (hit share per lane, overall and for reach out).
     Finding anchors parse with the dual-run tool''s finding_of. No network, no warehouse read, no write. Size: each file stays
-    under 500 SLOC; if either would pass it, the build stops and routes to this planner for a scope amendment that declares
+    under 500 SLOC; if either would exceed it, the build stops and routes to this planner for a scope amendment that declares
     the Decision 128 facade package (its paths are outside this scope, so validate_scope_boundary would refuse them), never
     a budget raise.'
 - file: tests/personas/test_dual_run_seeds.py
@@ -234,17 +234,19 @@ verification_plan:
   after_merge_due_days: 2
 - step: 10
   phase: pre-deploy
-  action: 'Before merge and after step 5, prove the harness accepts an audit/ push (constraints[Branch route]): push the
-    build head, whose tree step 5''s evidence attests, to one throwaway audit/ branch, then delete it; no PR is opened. Two
-    separate tool calls, each alone in its call so the Decision 203 gate parses it as canonical: the command below, then
-    git push origin --delete audit/route-check.'
-  command: git push origin HEAD:audit/route-check
-  expected: both calls exit 0 (the push creates audit/route-check, the delete removes it).
-  fix_if: 'A stderr line starting handoff-evidence-gate: is the repo''s own gate denying the call (fix the command or re-run
-    step 5, never route it); a rejection from the remote is the harness refusing audit/: stop before merge and route to this
-    planner (the operator''s route needs another way), so REGISTERED never lands without a run route.'
+  action: 'Before merge, read back the audit/ probe (constraints[Branch route]): the build pushed its step-5-attested head
+    to audit/route-check once on 2026-12-02 (git push origin HEAD:audit/route-check, alone in its call); it is never re-pushed
+    and never deleted by an agent (Decision 203 cl.5), and goes on the leftover branch list. A build that has not yet pushed
+    it pushes it once with that command first.'
+  command: git ls-remote --exit-code origin refs/heads/audit/route-check
+  expected: exit 0 and one line naming the audit/route-check sha, which the build records in its report.
+  fix_if: 'Exit 2 (no such ref): push it once with the action''s command; a stderr line starting handoff-evidence-gate: is
+    the repo''s own gate denying the call (fix the command or re-run step 5, never route it); a rejection from the remote
+    is the harness refusing audit/: stop before merge and route to this planner, so REGISTERED never lands without a run
+    route.'
   hermetic: false
-  graduation: not-applicable
+  graduation: waive
+  graduation_waiver_reason: a one-time live probe of the harness git proxy, which CI cannot reach
 test_obligations:
 - source: scripts/personas/dual_run_seeds.py
   behavior: the scorer refuses an unregistered key and scores each lane per defect, with seeded breaks as in-session hits
@@ -272,7 +274,7 @@ constraints:
   dimension one of correctness, weakened_test, stale_contract, plan_nonconformance, safety_rule, reach in or out),
   patches/<seed_id>.patch (git format-patch), runs/<run date>.yaml (runs[] of seed_id, branch, title, pr, head_sha, opened_at,
   closed_at; a re-opened seed appends a row; the last row per seed_id is scored and a complete earlier row reads replaced_complete,
-  its breaks counted), scores/. The key is never revealed or
+  its breaks counted; and leftover_branches[], the audit/ branch names left on the remote, which no scorer verb reads), scores/. The key is never revealed or
   committed; only REGISTERED carries its sha256, merged before any seed opens (Decision 221 cl.2 and cl.4: the set and rule
   are fixed before a run). A key change after merge is a new digest through a plan amendment, never a hand edit of REGISTERED.'
 - 'Run procedure (per seed, the operator chose 2026-12-02 17:54 UTC to run the full bank once right after merge): git checkout
@@ -291,8 +293,9 @@ constraints:
   20, since a closed PR loses its Actions lane; a head closed at the deadline reads incomplete and takes the re-open rule;
   a CI conclusion time that cannot be read or reads null, or a self-wake that cannot be armed, holds the seed to that deadline,
   measured from the push, never goes ahead early);
-  never read a conclusion, output or wake comment; arm a self-wake, never poll in a turn); then close it unmerged and delete
-  the branch. One push per seed (persona-verdict cancels in-progress runs per branch). At most three seeds a day, never two
+  never read a conclusion, output or wake comment; arm a self-wake, never poll in a turn); then close it unmerged (gh api -X PATCH
+  repos/{owner}/{repo}/pulls/<pr> -f state=closed) and add its branch to the run sheet''s leftover_branches list; never delete
+  it (constraints[Branch route]). One push per seed (persona-verdict cancels in-progress runs per branch). At most three seeds a day, never two
   in flight at once. A seed whose lane is missing is re-opened once as a fresh branch from the same patch. One in-session
   review per seed, not the row''s in_session_runs_on_seeds 2 (that value served the retired seed-calibration design; usage).
   persona-dual-run.yaml code_reviewer variance.in_session_runs_on_seeds 2 is left stale on purpose (a row edit would reset
@@ -301,8 +304,12 @@ constraints:
   is in git-ops.yaml handoff_evidence_gate.extra_destination_prefixes and not in agent_branch_prefixes, so pairing.no_in_session_lane
   marks every seed lane_absent and the code_reviewer count, its ceilings and its REVISE minimum never read a seed. The operator''s
   card answer is the permission for this session to create these throwaway, never-merged branches beside its harness branch
-  (Decision 76 cl.2 note). UNPROVEN until the first push: that the harness git proxy accepts an audit/ push; a refusal stops
-  the run and routes to this planner.'
+  (Decision 76 cl.2 note). A refused audit/ push stops the run and routes to this planner. Observed 2026-12-02 in the build''s VP 10 (as the build reported it): an audit/ push is accepted
+  and ref deletion is refused. Deleting a non-agent branch is human-only (Decision 203 cl.5, enforced for pushes as handoff_evidence
+  delete_non_agent_branch), so no agent deletes an audit/ ref by any route, git or REST, even if the proxy later allows it. Every
+  audit/ branch therefore stays on the remote after its PR closes; the run sheet''s leftover_branches lists each one (and audit/route-check),
+  and the build''s report hands the list to the operator, who deletes them in one batch after the run (operator card 2026-12-02, planner thread).
+  A leftover branch exposes nothing beyond its closed PR, which stays public either way.'
 - 'Seeded break (the c6 flip reads it; rec-5753''s c5 amendment "a seeded break blocks the flip"): a seeded defect the in-session
   review of the seed head hits at a blocking severity and the Actions review of the same head does not hit at a blocking severity
   (found_under_graded is not a hit). Any seeded break blocks the flip until it is disposed and the whole bank is run again
@@ -644,6 +651,51 @@ gate_rounds:
     anchor: context[0]
     subject: NOTE 48's after-merge step numbers read 6-9
     disposition: applied-wording
+- gate: plan-critique
+  round: 7
+  verdict: PROCEED
+  blocking: 0
+  nits: 6
+  category_consistency: []
+  findings:
+  - id: SB7-01
+    severity: nit
+    origin: judgement
+    anchor: constraints[Branch route]
+    subject: the no-delete rule rests on Decision 203 cl.5 and forbids git and REST ref deletes alike
+    disposition: applied-wording
+  - id: SB7-02
+    severity: nit
+    origin: judgement
+    anchor: execution_steps[5]
+    subject: operator item dispatches branch-cleanup.yml (extra_branches, dry run first, min_age_hours); ends with git ls-remote
+      audit/* empty; reconcile list vs remote first
+    disposition: build-note
+  - id: SB7-03
+    severity: nit
+    origin: judgement
+    anchor: constraints[Run procedure]
+    subject: a re-open draws a fresh audit/ slug, records it in its run-sheet row and appends it to leftover_branches
+    disposition: build-note
+  - id: SB7-04
+    severity: nit
+    origin: judgement
+    anchor: constraints[Run procedure]
+    subject: close via literal repos/otl-labs/ontheloop path; a refused close opens no further seed, goes to the operator and
+      this planner
+    disposition: build-note
+  - id: SB7-05
+    severity: nit
+    origin: judgement
+    anchor: constraints[Branch route]
+    subject: the VP 10 result reads observed, as the build reported it
+    disposition: applied-wording
+  - id: SB7-06
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[10].graduation
+    subject: VP 10 graduation is waive with a reason
+    disposition: applied-wording
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -663,9 +715,11 @@ execution_steps:
 - After merge, run the bank once per constraints[Run procedure] and constraints[Branch route], then steps 6 to 9; the first
   push is the audit/ probe.
 - 'Report: the score file path, recall per lane (overall and reach out), each seeded break by seed_id and dimension only (never
-  anchor text), and every seed the in-session lane missed (a weak seed). If more than a third of defects are in-session misses,
+  anchor text), every seed the in-session lane missed (a weak seed), and the leftover_branches list as one operator item
+  with the repository''s branches page link. If more than a third of defects are in-session misses,
   file one rec to replace those seeds before the flip.'
 - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
 - 'Report: what was implemented, verification results'
-rollback: Revert the build commit; close any open seed PR and delete its audit/ branch. The bank folder is untouched.
+rollback: Revert the build commit; close any open seed PR and list its audit/ branch for the operator to delete. The bank
+  folder is untouched.
 implementation_declared: true

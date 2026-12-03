@@ -178,9 +178,14 @@ def test_imports_nothing_first_party() -> None:
     assert not [m for m in mods if m.split(".")[0] in {"scripts", "src", "tests"}]
     assert set(paths_pkg.__all__) == {
         "ENV_VAR",
+        "PathRoleError",
         "ProjectPaths",
         "ProjectRootNotFound",
+        "Role",
+        "UnknownRole",
         "current",
         "resolve",
+        "role",
+        "role_table",
         "use_project",
     }

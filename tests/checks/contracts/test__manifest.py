@@ -244,9 +244,18 @@ class TestTelemetryFieldRealizationRegistered:
 
 
 class TestProjectConfigurationRuleLInputs:
-    """Rules (l) and (n) read executor-personas.yaml and the files paths: a diff touching only one reruns the check."""
+    """Rules (l), (n), (q) and (r) read executor-personas.yaml, the files paths, the id grammar and the settings schema:
+    a diff touching only one reruns the check."""
 
-    @pytest.mark.parametrize("path", ["docs/contracts/executor-personas.yaml", "ontheloop/settings.yaml"])
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "docs/contracts/executor-personas.yaml",
+            "ontheloop/settings.yaml",
+            "scripts/settings/schema.py",
+            "docs/contracts/decision-entry.yaml",
+        ],
+    )
     def test_rule_l_input_matches_a_pre_glob(self, path: str) -> None:
         globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
         assert any(fnmatch(path, glob) for glob in globs)
@@ -258,3 +267,15 @@ class TestProjectConfigurationRuleLInputs:
         globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
         for path in [files["project_file"], *files["retired"]]:
             assert any(fnmatch(path, glob) for glob in globs), path
+
+
+class TestPathRolesGlob:
+    """The role table and the inputs of its classification rule select validate_project_configuration in the fast tier."""
+
+    @pytest.mark.parametrize(
+        "path",
+        ["docs/contracts/path-roles.yaml", "docs/contracts/release-classification.yaml", "docs/decisions-index.json"],
+    )
+    def test_a_table_only_diff_matches_the_project_configuration_gate(self, path: str) -> None:
+        globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
+        assert any(fnmatch(path, glob) for glob in globs)
