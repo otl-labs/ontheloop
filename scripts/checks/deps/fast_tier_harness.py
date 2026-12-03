@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import hashlib
 import json
 import os
@@ -19,6 +20,7 @@ from typing import Any, Iterator
 import yaml
 
 from scripts.checks.deps import fast_tier_harness_capture, fast_tier_harness_support
+from scripts.history_scrub.commit_map import CommitMap
 
 _FILE_LAUNCH = __package__ in {None, ""}
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -157,7 +159,18 @@ def _git_bytes(repo_root: Path, args: list[str], *, input_bytes: bytes | None = 
     return result.stdout
 
 
+def _translated(repo_root: Path, case: CorpusCase) -> CorpusCase:
+    """The case with its corpus SHAs read through the commit map at origin/main (idempotent)."""
+    mapping = CommitMap(repo_root)
+    return dataclasses.replace(
+        case,
+        merge_parent_sha=mapping.new_for(case.merge_parent_sha),
+        merge_commit_sha=mapping.new_for(case.merge_commit_sha),
+    )
+
+
 def historical_diff(repo_root: Path, case: CorpusCase) -> list[tuple[str, str]]:
+    case = _translated(repo_root, case)
     fast_tier_harness_support.assert_pinned_objects_available(
         repo_root, (case.merge_parent_sha, case.merge_commit_sha), case_id=case.case_id
     )
@@ -367,7 +380,8 @@ def run_comparison(
     artifact_root = output_path.parent / f"{output_path.stem}-artifacts"
     environment_root = artifact_root / "environments"
     results: list[dict[str, Any]] = []
-    for case in selected_cases:
+    for selected in selected_cases:
+        case = _translated(repo_root, selected)
         entries = historical_diff(repo_root, case)
         baseline = capture_case(
             repo_root,

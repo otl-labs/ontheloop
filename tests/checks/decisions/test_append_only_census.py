@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from scripts.checks.decisions import append_only_census as census_mod
+from tests.fixtures import rewritten_repo as rr
 
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -379,3 +380,45 @@ class TestResult:
     def test_unwritable_result_path_exits_two(self, history: dict, tmp_path: Path, capsys) -> None:
         assert census_mod.main(["--result", str(tmp_path / "no-such-dir" / "r.json")]) == 2
         assert "cannot write result" in capsys.readouterr().out
+
+
+def _rewritten_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> rr.Rewritten:
+    """The history fixture's shape, rewritten: every census SHA (anchor, fixture merge, ledger row) is an old SHA."""
+    rewritten = _D1 + "\n" + _D2.replace("original", "REWRITTEN")
+    built = rr.build(
+        tmp_path / "rw",
+        (
+            rr.Step("anchor", {"settings.txt": "account={token}\n", "docs/DECISIONS.md": _D1 + "\n" + _D2}),
+            rr.Step("rewrite two (#7)", {"settings.txt": None, "docs/DECISIONS.md": rewritten}),
+            rr.Step("annotate", {"docs/DECISIONS.md": lambda shas: rewritten + _annotation(shas[1])}),
+        ),
+    )
+    (built.root / "docs" / "DECISIONS_ARCHIVE.md").write_text("", encoding="utf-8")
+    monkeypatch.setattr(census_mod, "ANCHOR", built.old[0])
+    monkeypatch.setattr(census_mod, "SELF_TEST_FIXTURE", (built.old[1], (2,)))
+    monkeypatch.setattr(census_mod._common, "ROOT", built.root)
+    return built
+
+
+def test_anchor_fixture_and_ledger_resolve_through_the_commit_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = _rewritten_history(tmp_path, monkeypatch)
+    assert not built.resolves(built.old[0]) and not built.resolves(built.old[1])
+    digest = census_mod.census(built.root).findings[0].digest
+    ledger = built.root / "config" / "agent" / "decision_census.yaml"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(_ledger((built.old[1], 2, digest)), encoding="utf-8")
+    result = census_mod.census(built.root)
+    assert [f.merge for f in result.acknowledged] == [built.new[1]] and result.defects == []
+    assert census_mod.main([]) == 0
+    assert "CENSUS merges=2 findings=1 acknowledged=1 open=0 self_test=ok" in capsys.readouterr().out
+
+
+def test_a_commit_map_error_exits_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = _rewritten_history(tmp_path, monkeypatch)
+    rr.publish(built, {built.new[1]: built.head})
+    assert census_mod.main([]) == 2
+    assert "CENSUS ERROR: commit map unusable" in capsys.readouterr().out
