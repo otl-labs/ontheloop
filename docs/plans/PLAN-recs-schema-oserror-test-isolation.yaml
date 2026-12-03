@@ -34,7 +34,9 @@ acceptance_criteria:
   - >-
     The backlog-health-package-suite record command passes under seeds 324341524, 2401415099, 1374814438 and 1937014829
     (each fails on main 7b3bb639) and under seeds 101-140 (12 of 40 fail on main).
-  - The test still asserts that an OSError on the JSONL read is reported as a failed check, not raised.
+  - >-
+    The test still asserts that an OSError on the JSONL read is reported as a failed check, not raised, and now also asserts
+    the OSError branch itself (stdout carries the line Could not read JSONL file: disk error).
   - rec-5944's acceptance (validate_graduated_rerun --check-id backlog-health-package-suite) prints passed true.
 verification_plan:
   - step: 1
@@ -43,8 +45,10 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest
       "tests/checks/ops_governance/test_validate_recommendations_schema.py::TestValidateRecommendationsSchema::test_fails_on_oserror_reading_jsonl"
-      -q -p no:randomly
-    expected: one test passes; on main the same command fails with OSError disk error raised from the pydantic plugin loader
+      -q
+    expected: >-
+      one test passes; on main the same command fails (1 failed) with OSError disk error raised through
+      pydantic/plugin/_loader.py from the patched read_text
     expected_literals: ["1 passed"]
     fix_if: OSError escapes from src/schemas import -- the patch still reaches reads other than the JSONL path
     hermetic: true
@@ -70,9 +74,9 @@ verification_plan:
     phase: pre-deploy
     action: Confirm the test still guards the check's OSError handling (the patched read raises and the check reports it)
     command: >-
-      bin/venv-python -m pytest tests/checks/ops_governance/test_validate_recommendations_schema.py -q -p no:randomly &&
-      grep -c 'OSError("disk error")' tests/checks/ops_governance/test_validate_recommendations_schema.py
-    expected: the whole file passes and the disk-error side effect is still present in the test
+      bin/venv-python -m pytest tests/checks/ops_governance/test_validate_recommendations_schema.py::TestValidateRecommendationsSchema -q &&
+      grep -c 'Could not read JSONL file: disk error' tests/checks/ops_governance/test_validate_recommendations_schema.py
+    expected: the TestValidateRecommendationsSchema class passes and the test asserts the OSError branch's own output line
     expected_literals: ["passed"]
     fix_if: the OSError injection was removed or the file has a failure
     hermetic: true
@@ -92,6 +96,14 @@ verification_plan:
       Re-runs the existing graduated record backlog-health-package-suite through its own re-run entry point; graduating it
       again would duplicate that record.
   - step: 5
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy)
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
     phase: post-deploy
     action: Read back closure of rec-5944 and rec-5936 after the squash merge's Resolves trailer runs the closure job
     command: >-
@@ -132,13 +144,44 @@ context:
   - >-
     Preventive half of rec-5944 (graduated re-run keeps pytest node ids; unwrap bash -c records) is out of scope: CI RCA
     evidence machinery, not this red's fix.
-  - tests/checks/ops_governance/test_validate_warehouse_write_sources.py:107 uses the same global patch but passes alone
-    (no lazy pydantic import); not in scope.
+  - >-
+    Five other tests patch Path.read_text process-wide but pass alone today (same latent class, not a red); rec-5981 (Low,
+    filed 2026-12-03) owns them. Not in scope.
 gate_rounds:
   - gate: decision-scout
     round: 1
     verdict: FLAGS_FOUND
     scout_input_fingerprint: v1:63da730355f2906e3150ffed27362e30ada7c2b524bab59da924eebd76ad9835
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 2
+    findings:
+      - id: VP-01
+        severity: blocking
+        origin: mechanical
+        anchor: verification_plan[step=1].command
+        subject: -p no:randomly breaks on the pyproject --randomly-seed=last addopt; dropped the flag and corrected the red-before text
+        disposition: fixed
+      - id: VP-03
+        severity: blocking
+        origin: mechanical
+        anchor: verification_plan[step=3].command
+        subject: same -p no:randomly usage error kept the grep leg unreachable; flag dropped
+        disposition: fixed
+      - id: AC-01
+        severity: nit
+        origin: judgement
+        anchor: acceptance_criteria[2]
+        subject: kept assertion does not tell the OSError branch from the ImportError branch; capsys assertion on the OSError line added
+        disposition: fixed
+      - id: SIB-01
+        severity: nit
+        origin: judgement
+        anchor: context[7]
+        subject: five other process-wide read_text patches are the same latent class; filed rec-5981 (Low) instead of widening scope
+        disposition: fixed
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -150,7 +193,9 @@ execution_steps:
     tests/checks/ops_governance/test_validate_recommendations_schema.py -- in test_fails_on_oserror_reading_jsonl, keep a
     reference to the real Path.read_text and patch it (patch.object(Path, "read_text", autospec=True, side_effect=...)) with
     a function that raises OSError("disk error") only when the path is the tmp_path JSONL file and otherwise returns the
-    real read; keep the assertion that the check appends "Recommendations schema validation".
+    real read; keep the assertion that the check appends "Recommendations schema validation", and add a capsys argument
+    plus an assertion that captured stdout contains "Could not read JSONL file: disk error" (the OSError branch,
+    validate_recommendations_schema.py:83), so the test tells that branch apart from the ImportError branch.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - >-
     Before the merge, stamp the Decision 186 closure artifact on both escape-classified recs (escape_mode tier_misplaced):
