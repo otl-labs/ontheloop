@@ -313,8 +313,6 @@ def approval_http(head_sha: str, title: str, run_id: int = 9) -> Callable[..., A
 
 
 class FakeApi:
-    """A runs and jobs API keyed by head SHA, with a failure switch (tests/ci/test_deploy_gate.py)."""
-
     def __init__(self) -> None:
         self.runs: dict[str, list[dict[str, Any]]] = {}
         self.jobs: dict[int, list[dict[str, Any]]] = {}
