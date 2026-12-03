@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import random
 import re
@@ -346,7 +347,14 @@ def fetch_phase(
     doc = json.loads(readback.read_text(encoding="utf-8"))
     if not isinstance(doc.get("registration_sha256"), str):
         raise PacketError("readback_lacks_registration")
-    win = tool.window_facts(persona, doc["window"]["day_from"], doc["window"]["day_to"], profile)
+    for attempt in range(4):
+        try:
+            win = tool.window_facts(persona, doc["window"]["day_from"], doc["window"]["day_to"], profile)
+            break
+        except (ConnectionError, TimeoutError, http.client.HTTPException) as exc:  # a dropped proxy connection, not a result
+            if attempt == 3:
+                raise PacketError("network_unavailable") from exc
+            _time.sleep(10 * (attempt + 1))
     recorded = records.load_records(
         win.git, persona, until=_time.time(), epoch_time=win.reg.records_epoch_time, disposition=win.reg.row.disposition
     ).names

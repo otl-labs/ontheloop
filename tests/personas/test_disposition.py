@@ -516,3 +516,23 @@ def test_committed_records_parse() -> None:
             rec = records.Record.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
             assert rec.persona == persona and records.in_vocabulary(rec, vocab)
             assert path.name == records.record_name(rec.head_sha, rec.subject)
+
+
+def test_fetch_retries_a_dropped_connection_then_fails_typed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.personas.dual_run import __main__ as tool
+
+    calls: list[int] = []
+
+    def drop(*_a: Any, **_k: Any) -> Any:
+        calls.append(1)
+        raise ConnectionError("dropped")
+
+    monkeypatch.setattr(tool, "window_facts", drop)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    readback = tmp_path / "rb.json"
+    readback.write_text(
+        json.dumps({"registration_sha256": REG_SHA, "window": {"day_from": "a", "day_to": "b"}, "undisposed": []})
+    )
+    with pytest.raises(packets.PacketError, match="network_unavailable"):
+        packets.fetch_phase(tmp_path, "code_reviewer", readback, set(), "s", None)
+    assert len(calls) == 4
