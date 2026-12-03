@@ -716,11 +716,13 @@ Source: the retired coordinator log, public issue #1963 (title "Coordinator log"
   (#issuecomment-7105570111). T3.3 and T3.4 not_started. The CD.45 pilot fixture's subject is this loop's design.
 - The log's issue body names five projects (Feedback Loop, Agents in GitHub, CI Reform, Property Transfer, Cost
   Optimisation); the last two never posted; Decision Growth joined later.
-- Conventions the log established that `coordinator.yaml` does not carry: one comment per entry with a "Project | UTC"
-  header, append-only with corrections as new entries; `[verified]`/`[reported]`/`[inferred]` markers on claims;
-  "whichever builds second rebases", generated files regenerated never hand-merged; "Only one merged-but-unapplied
-  bootstrap change at a time"; others do not start parallel fixes to a red another workspace has claimed; post before
-  merging an edit to a Decision that other workspaces' plans cite, because those plans need a re-scout.
+- Conventions used in the log that `coordinator.yaml` does not carry: one comment per entry, headed with the posting
+  project's name and a UTC timestamp; append-only, with corrections as new entries (the contract's own
+  `coordinator_operations.corrections` instead corrects in place with strike-through); `[verified]`/`[reported]`/
+  `[inferred]` markers on claims; "whichever builds second rebases", generated files regenerated never hand-merged;
+  "Only one merged-but-unapplied bootstrap change at a time" (#issuecomment-6829165037); a request that others not start
+  parallel fixes to reds a workspace has claimed (#issuecomment-7190662505); posting before merging an edit to a
+  Decision that other workspaces' plans cite, because those plans need a re-scout (#issuecomment-6948697781).
 - Conventions the contract carries in part: claiming (a red included, since a ci_rca red is a rec) is a `ws-` tag
   claim with a read-back (`cross_workspace.claim`, `coordinator.yaml:299`), a worker reads other workspaces' tags before
   starting (`overlap`, `:311`), and "a build's pre-merge file-edit notice" goes to the notice channel
@@ -821,8 +823,9 @@ files) or `observed` (from a sample below). At equal severity, observed findings
   instrument).
 - P6 Rate the rubric.
 - P7 Dedup every finding (Section 13).
-- P8 Synthesize LAST: finalise Q8's build sequence, run DD-C against it, update Q3's links, then Q9 coordinator kit,
-  Q10, final classification (Section 2), severity, maturity, summary, report.
+- P8 Synthesize LAST: finalise Q8's build sequence, run DD-C against it (fold any plan DD-C shows the coordinator needs
+  back into the sequence), update Q3's links, then Q9 coordinator kit, Q10, final classification (Section 2), severity,
+  maturity, summary, report.
 
 ## 13. DEDUP DISCIPLINE
 
