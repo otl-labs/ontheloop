@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.contract_rules import CONTRACTS_DIR
 from scripts.paths import role
 
 _CONTRACT_NAME = "item-outcomes.yaml"
@@ -26,11 +27,12 @@ def _normalise(path: str) -> str:
     return os.path.normpath(path.replace("\\", "/")).replace("\\", "/")
 
 
-def _contract_path(plans_dir: Path) -> Path:
-    return plans_dir.parent / "contracts" / _CONTRACT_NAME
+def _contract_path(plans_dir: Path | None) -> Path:
+    base = CONTRACTS_DIR if plans_dir is None else plans_dir.parent / CONTRACTS_DIR.name
+    return base / _CONTRACT_NAME
 
 
-def _load_patterns(plans_dir: Path) -> tuple[re.Pattern[str], re.Pattern[str]] | str:
+def _load_patterns(plans_dir: Path | None) -> tuple[re.Pattern[str], re.Pattern[str]] | str:
     """Both trigger patterns compiled, or one failure string naming the unreadable contract or bad key."""
     try:
         data = yaml.safe_load(_contract_path(plans_dir).read_text(encoding="utf-8"))
@@ -80,7 +82,7 @@ def plan_needs_ledger(
 ) -> str | None:
     """The first scope row that obliges doc to carry item_outcomes (or a bad input), else None. Never raises on input."""
     if patterns is None:
-        loaded = _load_patterns(plans_dir if plans_dir is not None else role("plans"))
+        loaded = _load_patterns(plans_dir)
         if isinstance(loaded, str):
             return loaded
         patterns = loaded
@@ -144,7 +146,7 @@ def validate_plan_item_outcomes(
         added_plan_names = set() if unresolved_base else _added_names(root)
     from scripts.roadmap.plan_document import load  # noqa: PLC0415
 
-    patterns = _load_patterns(target)
+    patterns = _load_patterns(plans_dir)
     errors: list[str] = [patterns] if isinstance(patterns, str) else []
     examined = 0
     for path in sorted(target.glob("PLAN-*.yaml")):

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -289,3 +291,14 @@ def test_added_names_come_from_the_status_diff(tree: Path) -> None:
         failed: list[str] = []
         validate_plan_item_outcomes(failed, plans_dir=tree / "docs" / "plans", root=tree)
     assert any("leg b" in f for f in failed)
+
+
+def test_contract_bucket_is_pinned() -> None:
+    out = subprocess.run(
+        [sys.executable, "-m", "scripts.checks.contracts.release_table", "--path", "docs/contracts/item-outcomes.yaml"],
+        capture_output=True,
+        text=True,
+        cwd=_REPO,
+        check=True,
+    ).stdout
+    assert "split:release_schema_defaults+repository_only" in out and "rec-5589" in out
