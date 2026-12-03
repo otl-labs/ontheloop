@@ -25,29 +25,41 @@ scope:
     CLI `python -m scripts.personas.telemetry_reconcile --repo OWNER/NAME [--day YYYY-MM-DD] [--junit-xml PATH]`, GH_TOKEN from the
     environment; --day defaults to the UTC date two days before now (one 1-day artifact retention plus a sweep). Calls
     side: list persona-verdict.yml runs created on that day (REST runs listing with created=DAY, per_page=100, at most
-    PAGE_CAP=10 pages), list the jobs (filter=all) of each run whose conclusion is not skipped, keep jobs named in keyed_run.JOB_ROLES (run, run-fallback)
+    PAGE_CAP=10 pages), list the jobs (filter=all, per_page=100; a listing whose total_count exceeds the jobs returned is
+    unreadable) of each run whose conclusion is not skipped, keep jobs named in keyed_run.JOB_ROLES (run, run-fallback)
     that started, dedupe by job id (a re-run attempt lists the earlier attempt's copied jobs again), fetch each kept
     job's log through telemetry_send's _fetch_redirect and _fetch_body (no Authorization header on the blob host,
     LOG_CAP bytes), and count lines matching `egress-proxy POST <path> 2xx` (the line egress_proxy.py writes for every
     upstream answer, whatever the provider's chat path). Telemetry side: one model_usage_rollup read for that day through
-    the telemetry reader, summing model_call_count over rows whose branch is null and whose workflow is the registry_key
+    the telemetry reader (scripts.telemetry_capture.read_route.TelemetryReader, which honours the
+    DUCKLAKE_TELEMETRY_READER_URL the workflow's resolve step exports and the session route alike), summing model_call_count over rows whose branch is null and whose workflow is the registry_key
     of a keyed persona (execute.keyed_personas and execute.registry_key over docs/contracts/executor-personas.yaml: the
     same set the run and run-fallback jobs launch, so the fixture canary-persona counts on both sides; a host persona
     run's root carries that key as its workflow, sessions.py). Known residual: a local-twin persona run
     (persona_hosts/local_container, host_run.LocalRun) also writes null-branch rows under a persona key, and the rollup
     carries no field that tells it apart; such rows can only raise the telemetry side (hide a loss, never false-red), and
-    on 2026-12-02 there were none (telemetry 1,145 = the finished routes of the 27 runs the sweep reached, RCA.md). Verdict: gap_pct = 100 * |proxy - telemetry| / proxy; red when gap_pct > GAP_THRESHOLD_PCT
+    on 2026-12-02 there were none (telemetry 1,145 = the finished routes of the 27 runs the sweep reached, RCA.md). Second
+    residual: the keyed-persona set is read at HEAD while the judged day is D-2, so a persona leaving implemented in that
+    window false-reds for up to two days. Verdict: gap_pct = 100 * |proxy - telemetry| / proxy; red when gap_pct > GAP_THRESHOLD_PCT
     (15, above the ~8% cancelled runs still lose until rec-5985); skipped only when no run or run-fallback job started that
     day (Decision 250 cl.2: an empty denominator reports skipped, never passes); unreadable when started jobs yield zero
     matched proxy lines (the signature of a drifted log format, not an empty day), the listing is incomplete, a GET fails
     or answers a redirect with no Location, GET_CAP (600: about 3 listing pages, ~300 jobs listings and ~160 logs on a
-    ~290-run day, inside GitHub's per-repository GITHUB_TOKEN budget of 1,000 an hour, which persona-verdict and
-    persona-telemetry-send share) or LOG_CAP (50 MB per log) is exceeded, or the reader errors. Prints one line `PERSONA_CALLS status=<ok|red|skipped|unreadable>
+    ~290-run day), LOG_CAP (50 MB per log) or BUDGET_S (900 s wall clock, under the job's 30-minute timeout after the
+    arrival step) is exceeded, or the reader errors. Rate-limit reserve: GitHub's GITHUB_TOKEN budget is 1,000 requests
+    an hour per repository, shared by every workflow in it (persona-verdict's prepare, post and wake steps,
+    persona-telemetry-send's GET_CAP 200 sweep, CI, ci-rca). The check reads X-RateLimit-Remaining on every JSON
+    response it gets and stops as unreadable before the next GET once it is below RATE_RESERVE (400), so it never takes
+    the last 400 calls of an hour from persona-verdict's posts. Peak hourly use by other workflows is not measured (the
+    session cannot read the job token's counter); the reserve is the guard, and a busy hour reds unreadable, which the
+    second daily tick on the same day retries. Prints one line `PERSONA_CALLS status=<ok|red|skipped|unreadable>
     day=<date> runs=<n> jobs=<n> proxy_calls=<n> telemetry_calls=<n> gap_pct=<n.n> threshold_pct=15`; exits 1 on red or
     unreadable, 0 on ok or skipped. With --junit-xml it attributes itself to its own module (Decision 250 cl.4): two
     testcases persona_calls_gap and persona_calls_unreadable with file=scripts/personas/telemetry_reconcile.py (failure on
     red or unreadable with the fixed types PersonaCallGap and PersonaCallsUnreadable, so a standing gap stays one ci-rca
-    fingerprint chain rather than a new chain a day; skipped on skipped), appended to the root element of an existing file
+    fingerprint chain rather than a new chain a day, and constant failure messages that carry no counts, day or cause text,
+    because ci-rca's signature keeps small integers and decimals of the message head; skipped on skipped), creating the
+    file's parent directory first (the arrival step that runs mkdir is skipped when the URL resolve step failed), appended to the root element of an existing file
     (the arrival step's suite in the same pytest-junit artifact ci-rca downloads; fingerprint.py reads
     root.iter("testcase")) with the root's tests count raised by 2, or written as a new testsuite when the file is absent
     or unparsable.
@@ -60,14 +72,16 @@ scope:
     Hermetic tests with injected fake GitHub and reader. Acceptance nodes: test_call_gap_over_threshold_fails (proxy 100,
     telemetry 26: status=red, exit 1, counts on the line) and test_rerun_attempt_copies_are_counted_once (a job listed
     under two attempts with one id is fetched and counted once; a re-run job with a new id counts). Also: a gap at or under
-    15% is ok and exits 0; a day with no started run or run-fallback job is skipped and exits 0; started jobs with zero
+    15% is ok and exits 0; X-RateLimit-Remaining under RATE_RESERVE stops the next GET as unreadable; a jobs listing whose
+    total_count exceeds its jobs is unreadable; a day with no started run or run-fallback job is skipped and exits 0; started jobs with zero
     matched proxy lines are unreadable and exit 1; a failed listing page, a failed log GET and a reader
     error are each unreadable and exit 1; non-2xx proxy lines and other log lines do not count; rows with a branch or a
     non-persona workflow do not count, and a canary-persona row (keyed fixture persona) does count; the proxy line pattern
     matches the literal egress_proxy.py writes (the test reads that module's source for
     `egress-proxy POST {proxy.chat_path} {status}`, so a format change breaks it); the default day is two UTC days back; the printed line carries no run id;
     --junit-xml appends both testcases with the module file attribute and fixed failure types to an existing
-    arrival-shaped testsuite, keeps its arrival testcases, raises its tests count by 2, and creates the file when absent.
+    arrival-shaped testsuite, keeps its arrival testcases, raises its tests count by 2, uses the constant failure messages, and creates the file and its parent directory when
+    absent.
   new_imports: []
 - file: .github/workflows/telemetry-arrival.yml
   action: Modify
@@ -77,7 +91,9 @@ scope:
     `if: ${{ !cancelled() && github.event_name != 'workflow_run' }}` (the 12-hourly cron and dispatch on main, not every
     main CI completion), env GH_TOKEN from github.token, body `set -euo pipefail` then
     `.venv/bin/python -m scripts.personas.telemetry_reconcile --repo "$GITHUB_REPOSITORY" --junit-xml reports/pytest-junit.xml`. Header comment gains one
-    sentence naming the second alarm. Triggers, job guard, concurrency, timeout and the junit upload are unchanged.
+    sentence naming the second alarm. Triggers, job guard, concurrency, timeout and the junit upload are unchanged. Known
+    residual: the telemetry-arrival concurrency group keeps one pending run, so a pending schedule run can be replaced by
+    a later workflow_run run and that tick is lost; the two daily ticks judge the same D-2 day, which is the mitigation.
   new_imports: []
 - file: tests/test_telemetry_arrival_workflow.py
   action: Modify
@@ -150,9 +166,9 @@ verification_plan:
 - step: 5
   phase: post-deploy
   action: Read the newest non-workflow_run telemetry-arrival run on main after merge and match the reconcile line
-  command: git fetch origin main --quiet && RID=$(gh api "repos/otl-labs/ontheloop/actions/workflows/telemetry-arrival.yml/runs?branch=main&status=completed&per_page=20" --jq '[.workflow_runs[] | select(.event != "workflow_run")][0].id') && HS=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID" --jq .head_sha) && git merge-base --is-ancestor "$(git log origin/main -1 --format=%H --grep='persona-call-reconcile')" "$HS" && JID=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID/jobs" --jq '.jobs[0].id') && gh api "repos/otl-labs/ontheloop/actions/jobs/$JID/logs" | grep -E 'PERSONA_CALLS status=(ok|red|skipped|unreadable) day='
+  command: git fetch origin main --quiet && RID=$(gh api "repos/otl-labs/ontheloop/actions/workflows/telemetry-arrival.yml/runs?branch=main&status=completed&per_page=20" --jq '[.workflow_runs[] | select(.event != "workflow_run")][0].id') && HS=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID" --jq .head_sha) && git merge-base --is-ancestor "$(git log origin/main -1 --format=%H --grep='Resolves.*rec-5986')" "$HS" && JID=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID/jobs" --jq '.jobs[0].id') && gh api "repos/otl-labs/ontheloop/actions/jobs/$JID/logs" | grep -E 'PERSONA_CALLS status=(ok|red|skipped|unreadable) day='
   expected: the ancestry check passes (the run's head is the build's merge commit or later), then one PERSONA_CALLS line; status=ok once rec-5984's build is live
-  fix_if: no line matches; check the step's if and that the run used main's new workflow; a red is a real gap for ci-rca, not a fix target here
+  fix_if: no line matches; check the step's if and that the run used main's new workflow; a red is a real gap for ci-rca, not a fix target here (gh, not MCP, because the job log is a redirect download)
   after_merge: true
   after_merge_reason: needs a scheduled or dispatched run on main's new workflow
   after_merge_due_days: 3
@@ -216,9 +232,9 @@ context:
 - "Operator sign-off 2026-12-03 19:05Z ('write the plan') on: proxy job-log count vs telemetry per UTC day, a step in telemetry-arrival.yml off the CI trigger, day D-2, 15% threshold until rec-5985, counts only, build after rec-5984's build. rec-5986 now depends on rec-5984 (read back)."
 - "Decision-scout r1 FLAGS_FOUND (WARN on Decision 250), resolved without changing the signed-off approach: cl.4 attribution by the module's own junit testcases in the pytest-junit artifact (scope[0]); cl.2 a zero-call day reports skipped, not red; cl.3 is already met, because scripts/convergence_health/sensor_liveness.py derives every workflow with a schedule block and reads its newest event=schedule run, so a stopped telemetry-arrival cron alarms even while its workflow_run runs stay green. CITE dec:250 (cl.2 unreadable is red and an empty denominator never passes, cl.3 watched, cl.4 alarm with module attribution), dec:290 (cl.2 log line); dec:55 kept for the no-workaround constraint. Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
 - "Day boundary: runs are selected by created day and telemetry by the rollup's day window; a run straddling midnight is a few calls of noise, inside the threshold."
-- "GET load per run of the check: about 3 listing pages, ~300 jobs listings and ~160 log fetches on a ~290-run day; GET_CAP bounds it under the job token's hourly limit."
+- "GET load per run of the check: about 3 listing pages, ~300 jobs listings and ~160 log fetches on a ~290-run day; GET_CAP bounds it and RATE_RESERVE keeps 400 of the repository's shared 1,000-an-hour GITHUB_TOKEN budget for other workflows."
 - "rec-5985 (cancelled runs lose the in-flight route, ~8%) is held for calibration; lower GAP_THRESHOLD_PCT when it lands."
-- "Adds no data-modeling-standard arrival declaration: persona-run arrival stays with telemetry_agents' residual expectation (owner rec-4951); this is a count reconciliation alarm, not a set-inclusion expectation."
+- "Adds no data-modeling-standard arrival declaration: persona-run arrival stays with telemetry_agents' residual expectation (owner rec-4951), and this check is the independent model_call denominator telemetry_observations' residual names (owner rec-4950), so either owner can cite it; it is a count reconciliation alarm, not a set-inclusion expectation."
 - "No ci_rca_taxonomy.yaml row: that file is at 500 of 500 effective lines, so ci-rca classifies a PERSONA_CALLS red through taxonomy_fallback (checked: classify_failure returns unknown/taxonomy_fallback) and still files its rec; a pattern row waits for taxonomy headroom."
 - "Overlap: CI Reform's rec-5971 and the unbuilt PLAN-scheduled-workflow-dispatch.yaml also scope telemetry-arrival.yml and composite_action_body_baseline.yaml; this build waits on rec-5984, which waits on rec-5971, so whichever builds second rebases."
 - 'Related-work check (scripts.ci_rca.red_overlap, 2026-12-03 19:11 UTC): blocked (slo_breached) by rec-5936 (Main Canary
@@ -245,6 +261,26 @@ gate_rounds:
   - {id: PC-AC3, severity: nit, origin: judgement, anchor: 'acceptance_criteria[2]', subject: map AC3 to VP 2 nodes, disposition: fixed}
   - {id: PC-12L, severity: nit, origin: mechanical, anchor: phase, subject: state the closes-no-criterion exception, disposition: fixed}
   - {id: PC-GH, severity: nit, origin: judgement, anchor: 'verification_plan[step=3]', subject: say why VP 3 needs a raw gh token, disposition: fixed}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 10
+  category_consistency: []
+  escalated: true
+  escalation_choice: one more round
+  findings:
+  - {id: PC2-RATE, severity: blocking, origin: judgement, anchor: 'scope[0].purpose', subject: shared per-repository token budget needs an X-RateLimit-Remaining reserve stop, disposition: fixed}
+  - {id: PC2-MSG, severity: nit, origin: judgement, anchor: 'scope[0].purpose', subject: constant junit failure messages keep one fingerprint chain, disposition: fixed}
+  - {id: PC2-MKDIR, severity: nit, origin: judgement, anchor: 'scope[2].purpose', subject: module creates the junit parent directory, disposition: fixed}
+  - {id: PC2-WALL, severity: nit, origin: judgement, anchor: 'scope[0].purpose', subject: wall-clock budget ends unreadable, disposition: fixed}
+  - {id: PC2-CONC, severity: nit, origin: judgement, anchor: 'scope[2].purpose', subject: declare the lost pending tick residual, disposition: fixed}
+  - {id: PC2-JOBPAGE, severity: nit, origin: mechanical, anchor: 'scope[0].purpose', subject: jobs listing per_page 100 with a total_count check, disposition: fixed}
+  - {id: PC2-VP5GREP, severity: nit, origin: judgement, anchor: 'verification_plan[step=5]', subject: ancestry check greps the build Resolves trailer, disposition: fixed}
+  - {id: PC2-SET, severity: nit, origin: judgement, anchor: 'scope[0].purpose', subject: declare the HEAD persona set residual, disposition: fixed}
+  - {id: PC2-ARRDECL, severity: nit, origin: judgement, anchor: 'context[6]', subject: name rec-4950 beside rec-4951, disposition: fixed}
+  - {id: PC2-READER, severity: nit, origin: judgement, anchor: 'scope[0].purpose', subject: name the telemetry reader client, disposition: fixed}
+  - {id: PC2-GHVP, severity: nit, origin: judgement, anchor: 'verification_plan[step=5]', subject: say why VP 5 uses gh, disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - rec-5984 reads back closed (fetch_recs_by_ids); otherwise stop, the build is not yet eligible
