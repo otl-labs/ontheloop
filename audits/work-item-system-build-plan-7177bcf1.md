@@ -11,8 +11,9 @@ re-decides the sequencing, the three core tables filled in shadow from the rec l
 receipt, the two admission fields re-derived, and the pick surface. The priority queue becomes a view: a deterministic
 "what can start now" read, plus an append-only table of ranking judgments that the view reads as one ordering key. The
 rec log stays the system of record until after the MVP, and the roadmap stays in git, projected into the store at merge.
-The whole backlog migrates; nothing is bulk-closed. Before the start gate opens the operator has two decisions: dispose
-of the pilot fixture (CD.45) by 2027-01-31, and hold T4.3 so no workspace builds it as written.
+The whole backlog migrates; nothing is bulk-closed. Before the start gate opens the operator has three decisions:
+dispose of the pilot fixture (CD.45) by 2027-01-31; hold T4.3 so no workspace builds it as written; and, only if the
+governing Decision has not merged by 2027-03-29, record a Decision 197 review outcome (PG-01 to PG-03).
 
 ## Verdicts
 
