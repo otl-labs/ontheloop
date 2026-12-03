@@ -281,6 +281,7 @@ def read_back(
                         "outcome": h.skip_reason or h.outcome,
                         "in_session_revise": h.detail.get("in_session_revise") if h.in_session_run_ref is not None else None,
                         **({"cite_difference": h.detail["cite_difference"]} if h.detail.get("cite_difference") else {}),
+                        **({"alignment": h.detail["alignment"]} if h.detail.get("alignment") else {}),
                     }
                     for h in p.heads
                 ],
@@ -305,6 +306,8 @@ def read_back(
         out["missed_tracked_share"] = reads.ceilings.get("missed_tracked_share")
         out["carried_heads"] = sum(h.skip_reason == "carried" for h in heads)
         out["stale_scout_heads"] = sum(h.skip_reason == "stale_scout" for h in heads)
+    if reads.alignment is not None:
+        out["alignment"] = reads.alignment
     return out
 
 
