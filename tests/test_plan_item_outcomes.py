@@ -65,6 +65,15 @@ def test_failing_step_rejects_a_boolean() -> None:
         ItemOutcomes.model_validate(_pipeline(outcomes=[row]))
 
 
+def test_blank_names_are_refused() -> None:
+    with pytest.raises(ValidationError):
+        ItemOutcomes.model_validate(_pipeline(outcomes=[{"outcome": " ", "ends": "delivered"}]))
+    with pytest.raises(ValidationError):
+        ItemOutcomes.model_validate(
+            _pipeline(outcomes=[{"outcome": "x", "ends": "named_loss", "bound": {**_BOUND, "limit": " "}}])
+        )
+
+
 def test_pipeline_true_requires_keys() -> None:
     ItemOutcomes.model_validate(_pipeline())
     for key in ("outcomes", "denominator", "reconcile_step"):

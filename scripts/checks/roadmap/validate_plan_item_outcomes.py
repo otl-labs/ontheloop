@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -143,36 +142,28 @@ def validate_plan_item_outcomes(
     if added_plan_names is None:
         unresolved_base = _common.status_diff_base(root) is None
         added_plan_names = set() if unresolved_base else _added_names(root)
-    root_str = str(_common.ROOT)
-    injected = root_str not in sys.path
-    if injected:
-        sys.path.insert(0, root_str)
-    try:
-        from scripts.roadmap.plan_document import load  # noqa: PLC0415
+    from scripts.roadmap.plan_document import load  # noqa: PLC0415
 
-        patterns = _load_patterns(target)
-        errors: list[str] = [patterns] if isinstance(patterns, str) else []
-        examined = 0
-        for path in sorted(target.glob("PLAN-*.yaml")):
-            added = path.name in added_plan_names
-            if not added and "item_outcomes:" not in path.read_text(encoding="utf-8"):
-                continue
-            try:
-                doc = load(path)
-            except Exception:  # noqa: BLE001 -- validate_plan_documents owns parse failures
-                continue
-            errors.extend(_ledger_failures(path.name, doc))
-            if not added or doc.plan_type != "IMPLEMENTATION":
-                continue
-            examined += 1
-            if doc.item_outcomes is not None:
-                continue
-            reason = None if isinstance(patterns, str) else plan_needs_ledger(doc, root, patterns)
-            if reason:
-                errors.append(f"{path.name}: no item_outcomes ledger ({reason}); read the {_CONTRACT_NAME} contract")
-    finally:
-        if injected and root_str in sys.path:
-            sys.path.remove(root_str)
+    patterns = _load_patterns(target)
+    errors: list[str] = [patterns] if isinstance(patterns, str) else []
+    examined = 0
+    for path in sorted(target.glob("PLAN-*.yaml")):
+        added = path.name in added_plan_names
+        if not added and "item_outcomes:" not in path.read_text(encoding="utf-8"):
+            continue
+        try:
+            doc = load(path)
+        except Exception:  # noqa: BLE001 -- validate_plan_documents owns parse failures
+            continue
+        errors.extend(_ledger_failures(path.name, doc))
+        if not added or doc.plan_type != "IMPLEMENTATION":
+            continue
+        examined += 1
+        if doc.item_outcomes is not None:
+            continue
+        reason = None if isinstance(patterns, str) else plan_needs_ledger(doc, root, patterns)
+        if reason:
+            errors.append(f"{path.name}: no item_outcomes ledger ({reason}); read the {_CONTRACT_NAME} contract")
     if errors:
         for err in errors:
             print(f"  FAIL: {err}")

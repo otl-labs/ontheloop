@@ -266,3 +266,26 @@ def test_live_corpus_passes(capsys: pytest.CaptureFixture[str]) -> None:
 def test_plan_needs_ledger_pure() -> None:
     doc = SimpleNamespace(scope=[SimpleNamespace(file="scripts/x.py", action="Modify", purpose="a schedule")])
     assert plan_needs_ledger(doc, _REPO) is None
+
+
+def test_plan_needs_ledger_reports_a_bad_contract(tree: Path) -> None:
+    (tree / "docs" / "contracts" / "item-outcomes.yaml").write_text("{ unreadable", encoding="utf-8")
+    doc = SimpleNamespace(scope=[SimpleNamespace(file="scripts/x.py", action="Modify", purpose="x")])
+    assert "unreadable" in (plan_needs_ledger(doc, tree, plans_dir=tree / "docs" / "plans") or "")
+
+
+def test_unparseable_plan_is_left_to_plan_documents(tree: Path) -> None:
+    (tree / "docs" / "plans" / "PLAN-broken.yaml").write_text("slug: [unclosed\n", encoding="utf-8")
+    assert _run(tree, {"PLAN-broken.yaml"}) == []
+
+
+def test_added_names_come_from_the_status_diff(tree: Path) -> None:
+    name = _write_plan(tree, "p", [_row(".github/workflows/absent.yml")])
+    diff = [("A", f"docs/plans/{name}"), ("M", "docs/plans/PLAN-other.yaml"), ("A", "scripts/x.py")]
+    with (
+        patch.object(module._common, "status_diff_base", return_value="abc"),
+        patch.object(module._common, "get_status_aware_diff", return_value=diff),
+    ):
+        failed: list[str] = []
+        validate_plan_item_outcomes(failed, plans_dir=tree / "docs" / "plans", root=tree)
+    assert any("leg b" in f for f in failed)
