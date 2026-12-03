@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -369,7 +370,6 @@ def test_plan_md_holds_the_next_push_until_the_previous_heads_run_completes() ->
     for needle in (
         "Push hold",
         "persona-verdict.yml/runs",
-        "--paginate",
         "| .status'",
         "@{u}",
         "completed",
@@ -388,6 +388,19 @@ def test_plan_md_holds_the_next_push_until_the_previous_heads_run_completes() ->
     for step in (step9, step10):
         assert "Commit each revision immediately" in step and "push hold" in step
     assert "push hold" in step11
+
+
+def test_push_hold_reads_unfiltered_run_listings() -> None:
+    body = PLAN_MD.split(TRIAL, 1)[1].split("\n#", 1)[0]
+    paragraph = next(p for p in body.split("\n\n") if p.startswith("Push hold"))
+    spans = [s for s in re.findall(r"`([^`]*)`", paragraph) if "actions/workflows/" in s]
+    assert len(spans) == 1
+    span = spans[0]
+    assert "persona-verdict.yml/runs" in span
+    assert re.findall(r"-f \S+", span) == ["-f per_page=100"]
+    assert "--paginate" not in span
+    assert '.display_title == "persona-verdict pull_request <previous head>"' in span
+    assert "rec-5909" in paragraph
 
 
 def _push_pr(*later: HeadFacts) -> tuple[PrFacts, HeadFacts]:
