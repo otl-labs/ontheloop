@@ -22,12 +22,14 @@ scope:
   - file: docs/contracts/item-outcomes.yaml
     action: Create
     purpose: >-
-      Class D mechanism contract (contract block id item-outcomes, class D, contract_version 1, status draft, evaluator
-      check validate_plan_item_outcomes; amendment_log row naming this plan). Keys: (1) trigger -- the two scope legs
+      Class D mechanism contract (contract block id item-outcomes, class D, contract_version 1, status draft, subject
+      item-outcomes, evaluator check validate_plan_item_outcomes; amendment_log row naming this plan). Keys: (1) trigger -- the two scope legs
       the check reads: leg a, a scope row with action Create whose file matches ^\.github/workflows/[^/]+\.ya?ml$ and
       whose purpose matches (case-insensitive) schedule|cron|workflow_run; leg b, a scope row with action Modify on a
-      workflow file whose on-disk text on the checked tree has an on.schedule or on.workflow_run key; plus the
-      Decision's residual (Lambda, EventBridge or dispatch-only pipelines, plans touching no workflow). (2) grammar --
+      workflow file whose purpose matches the same pattern, or whose text on the checked tree has a schedule or
+      workflow_run event (on as a mapping, a string or a list; YAML's True key read as "on"); plus the Decision's
+      residuals (Lambda, EventBridge or dispatch-only pipelines; plans touching no workflow; a scope amendment to an
+      already merged plan; clause 4), each owned by rec-5991. The pattern is a key the check loads from this file. (2) grammar --
       the plan field item_outcomes: pipeline (bool); not_pipeline_reason (str, at least 20 stripped characters, required
       when pipeline is false, forbidden when true); outcomes (list, required and non-empty when pipeline is true) of
       {outcome: str, ends: delivered | red | named_loss, bound: {kind: count | age, limit: str, failing_step: int} or
@@ -35,7 +37,8 @@ scope:
       delivered or red row carries neither; drain (optional) {arrival_per_day, capacity_per_pass, passes_per_day,
       deadline, measured: list of "<number> <source> <YYYY-MM-DD>" or "<number> assumed -> <runtime check>"};
       denominator (str, required when pipeline is true: the count outside the pipeline the reconcile step reads);
-      reconcile_step (int, required when pipeline is true). (3) semantics of each key, one line each, quoting the
+      reconcile_step (int, required when pipeline is true). bound.failing_step names the VP step that proves the bound
+      turns the named run red (a test or live read that exercises the limit), not merely a step that exists. (3) semantics of each key, one line each, quoting the
       Decision's clause numbers. (4) what stays judgement: completeness of the outcomes list, truth of the numbers,
       that the denominator is outside the pipeline (plan critique; rec-5991's loss-walk step).
   - file: scripts/roadmap/plan_item_outcomes.py
@@ -57,12 +60,17 @@ scope:
   - file: scripts/checks/roadmap/validate_plan_item_outcomes.py
     action: Create
     purpose: >-
-      Registered fast-tier check validate_plan_item_outcomes(failed: list[str]) -> None. For each docs/plans/PLAN-*.yaml
+      Registered fast-tier check validate_plan_item_outcomes(failed: list[str], *, plans_dir: Path | None = None,
+      added_plan_names: set[str] | None = None, root: Path | None = None) -> None (validate_plan_documents.py:173-179's
+      seams plus a root for workflow and contract reads). It loads the trigger pattern from
+      docs/contracts/item-outcomes.yaml (an unreadable contract is a failure). For each docs/plans/PLAN-*.yaml
       ADDED in the diff (validate_plan_documents._added_plan_names' rule: status A or ??, filename match; read it from
       that module or its _common seam, never restated) whose plan_type is IMPLEMENTATION: evaluate the contract's two
       trigger legs against its scope (leg b reads the workflow file on the checked tree with yaml.safe_load, treating
       YAML's True key as "on"); when either fires and item_outcomes is absent, append one failure naming the plan, the
-      triggering scope row and docs/contracts/item-outcomes.yaml. For every plan on the tree that carries
+      triggering scope row and docs/contracts/item-outcomes.yaml. Leg b outcomes: a Modify path absent on the tree, a
+      glob path, an unparseable workflow, or one that parses to an empty or non-mapping document is a failure naming
+      it (never a pass, Decision 250 cl.2); on as a string or list is read as event names. For every plan on the tree that carries
       item_outcomes with pipeline true (added or not): reconcile_step and each bound.failing_step must name an existing
       verification_plan step, and the reconcile step must have after_merge true; each miss is a failure naming the
       plan and the key. Per-key shape rules stay with the PlanDocument model, which validate_plan_documents already
@@ -70,6 +78,12 @@ scope:
       file on leg b is a failure naming it, never a pass (Decision 250 cl.2). Calls registry.examined(n, unit="added
       plans") (Decision 170). A pure function plan_needs_ledger(doc, root) -> str | None returns the triggering row so
       tests call it without git.
+  - file: scripts/roadmap/plan_fingerprint.py
+    action: Modify
+    purpose: >-
+      FIELD_CLASSES gains "PlanDocument.item_outcomes": "excluded" (plan content that critique judges, like
+      verification_plan; it holds no Decision or roadmap input the scout reads), so
+      tests/test_plan_fingerprint.py::test_digest_shape_and_every_input_key_classified stays green (critique IOL1-02).
   - file: scripts/checks/roadmap/_manifest.py
     action: Modify
     purpose: >-
@@ -90,10 +104,14 @@ scope:
   - file: tests/checks/roadmap/test_validate_plan_item_outcomes.py
     action: Create
     purpose: >-
-      Mirror test (Decision 131). test_persona_telemetry_send_plan_fails: load the live
-      docs/plans/PLAN-persona-telemetry-send.yaml as a fixture copy in a tmp plans dir marked added; the check appends a
-      failure naming its scope row for .github/workflows/persona-telemetry-send.yml (leg a). test_modified_scheduled_workflow_triggers
-      (leg b on a tmp tree whose workflow has on.schedule; and one with only workflow_dispatch does not trigger);
+      Mirror test (Decision 131). test_persona_telemetry_send_plan_fails: first assert the live docs/plans/PLAN-persona-telemetry-send.yaml still
+      has no item_outcomes and its first scope row creates .github/workflows/persona-telemetry-send.yml (so a later edit
+      cannot silently change this node's input), then copy it into a tmp plans dir marked added; the check appends a
+      failure naming that scope row (leg a). test_modified_scheduled_workflow_triggers
+      (leg b on a tmp tree whose workflow has on.schedule; on as a string "schedule" and as a list; one with only
+      workflow_dispatch does not trigger); test_modify_adding_schedule_triggers (a Modify row whose purpose names a
+      cron on a workflow with no schedule yet); test_leg_b_bad_inputs_fail (absent path, glob path, empty document,
+      non-mapping document: each a failure); test_check_registered (the roadmap manifest holds the entry, pre=True);
       test_ledger_satisfies (the same fixture with a pipeline ledger passes the obligation);
       test_not_pipeline_reason_satisfies and a 19-character reason is refused by the model; test_named_loss_needs_bound_or_acceptance
       (neither, both: refused; each alone: accepted; a delivered row with a bound: refused);
@@ -142,7 +160,7 @@ verification_plan:
   - step: 2
     phase: pre-deploy
     action: The existing plan-document suites still pass with the new optional field.
-    command: bin/venv-python -m pytest tests/checks/roadmap/test_validate_plan_documents.py tests/checks/roadmap/test_validate_plan_documents_latest_format.py tests/roadmap -q
+    command: bin/venv-python -m pytest tests/checks/roadmap/test_validate_plan_documents.py tests/checks/roadmap/test_validate_plan_documents_latest_format.py tests/roadmap tests/test_plan_fingerprint.py -q
     expected: exit 0, no failures
     fix_if: an existing node fails; the field must stay optional and version-neutral
     hermetic: false
@@ -155,7 +173,8 @@ verification_plan:
     expected: exit 0
     fix_if: a failure; fix forward, never skip a check
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: its verdict depends on this branch's transient diff; CI's pr-validate runs the same tier on every PR
   - step: 4
     phase: pre-deploy
     action: The full tier passes on the committed tree (handoff_policy).
@@ -164,6 +183,16 @@ verification_plan:
     fix_if: a failure; fix forward on the branch, never skip a check
     hermetic: false
     graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: /plan Step 4 carries the read-trigger naming the contract (acceptance criterion 4).
+    command: test "$(grep -c 'docs/contracts/item-outcomes.yaml' .claude/commands/plan.md)" -ge 1
+    expected: exit 0
+    fix_if: the line is missing; add Step 4 item 8 as scoped
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a one-line pointer in an agent instruction file, no behaviour to regress
   - step: 5
     phase: post-deploy
     action: rec-5990 reads back closed after the squash merge's Resolves trailer.
@@ -191,9 +220,14 @@ test_obligations:
     red_green_expectation: red before (extra key forbidden), green after
   - source: scripts/checks/roadmap/_manifest.py
     behavior: the check is registered in the fast tier
-    verification_step: 3
-    command: bin/venv-python -m scripts.validate --pre
-    red_green_expectation: red before (an added pipeline plan without a ledger is not refused), green after
+    verification_step: 1
+    test_selector: tests/checks/roadmap/test_validate_plan_item_outcomes.py::test_check_registered
+    red_green_expectation: red before (no manifest entry), green after
+  - source: scripts/roadmap/plan_fingerprint.py
+    behavior: every PlanDocument field, item_outcomes included, has a fingerprint class
+    verification_step: 2
+    test_selector: tests/test_plan_fingerprint.py::test_digest_shape_and_every_input_key_classified
+    red_green_expectation: red after the model field alone, green with the row
   - source: config/ci_rca_taxonomy.yaml
     behavior: the new check has a ci_rca category
     verification_step: 3
@@ -206,8 +240,8 @@ test_obligations:
     waiver_reason: a contract record whose rules run in validate_plan_item_outcomes and plan_item_outcomes.py, both under the mirror test
   - source: .claude/commands/plan.md
     behavior: Step 4 carries the item-outcome read-trigger
-    verification_step: 3
-    command: bin/venv-python -m scripts.validate --pre
+    verification_step: 6
+    command: test "$(grep -c 'docs/contracts/item-outcomes.yaml' .claude/commands/plan.md)" -ge 1
     waiver_reason: an agent-instruction pointer with no executable behaviour; the check it points at is tested
 constraints:
   - No persona image, persona workflow, lane-definition, plan-critique skill or code-review skill edits (calibration windows; rec-5991 holds the critique step).
@@ -230,6 +264,24 @@ gate_rounds:
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8c310d5f542a720017d8e80f4d95f1bdeac19500f2576c13a6cbf5482909c247"}
   - {gate: wording-check, round: 3, verdict: PASS, digest: fb83c521026751151c66b7eb570c32f56f00b11bb389125b4be840d413d9d325, base: 1d0fd856e047bcc69aacdeb777c50ee67e127b6f, selection: complete}  # pragma: allowlist secret
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f96351a56bb31e1041f2316be6d8d5f48930fee9bc865347f0953bb61a636d40"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 8
+    category_consistency: [{entry: 'A plan that moves items accounts for every item -- each outcome delivered, red or a loss a Decision or rec accepts, its timings measured, its live proof a reconciled window (amends Decision 235 clause 1 and Decision 250 clause 1) (Decided)', verdict: PASS}]
+    findings:
+      - {id: IOL1-01, severity: blocking, origin: judgement, anchor: "sidecar decision-entry clause 4 + clause 7", subject: "clause 4 had no coverage or owner; clause 7 now names it a rec-5991 residual judged at plan time, derived class unchanged", disposition: fixed}
+      - {id: IOL1-02, severity: blocking, origin: mechanical, anchor: "scope[scripts/roadmap/plan_document.py]", subject: "new field reds the every-field-classified fingerprint test; plan_fingerprint.py scoped, item_outcomes excluded", disposition: fixed}
+      - {id: IOL1-03, severity: blocking, origin: judgement, anchor: "scope[docs/contracts/item-outcomes.yaml].purpose; sidecar clause 7", subject: "two silent paths; leg b now matches Modify purposes, and a scope amendment to a merged plan is a rec-5991 residual", disposition: fixed}
+      - {id: IOL1-04, severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/roadmap/_manifest.py]", subject: "red not producible by --pre; now test_check_registered", disposition: fixed}
+      - {id: IOL1-05, severity: nit, origin: mechanical, anchor: "verification_plan[step=3].graduation", subject: "waive with a transient-diff reason", disposition: fixed}
+      - {id: IOL1-06, severity: nit, origin: judgement, anchor: "scope[docs/contracts/item-outcomes.yaml]", subject: "subject added; the check loads the trigger pattern from the contract", disposition: fixed}
+      - {id: IOL1-07, severity: nit, origin: judgement, anchor: "scope[tests/checks/roadmap/test_validate_plan_item_outcomes.py]", subject: "acceptance node first asserts the live telemetry plan still lacks item_outcomes and keeps its first scope row", disposition: fixed}
+      - {id: IOL1-08, severity: nit, origin: judgement, anchor: "scope[docs/contracts/item-outcomes.yaml].grammar", subject: "failing_step names the step that proves the bound turns the run red", disposition: fixed}
+      - {id: IOL1-09, severity: nit, origin: mechanical, anchor: "acceptance_criteria[3]", subject: "VP step 6 greps plan.md for the contract path", disposition: fixed}
+      - {id: IOL1-10, severity: nit, origin: judgement, anchor: "scope[scripts/checks/roadmap/validate_plan_item_outcomes.py]", subject: "plans_dir, added_plan_names and root seams", disposition: fixed}
+      - {id: IOL1-11, severity: nit, origin: judgement, anchor: "scope[scripts/checks/roadmap/validate_plan_item_outcomes.py] leg b", subject: "absent, glob, empty and non-mapping workflows fail; on as string or list read as events; test nodes added", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
