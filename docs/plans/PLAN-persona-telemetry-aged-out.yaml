@@ -11,7 +11,7 @@ plan_type: IMPLEMENTATION
 implementation_declared: true
 verification_tier: V2
 plan_path: docs/plans/PLAN-persona-telemetry-aged-out.yaml
-phase: ad_hoc_rec repair (rec-5984) of rec-5551's persona telemetry sweep; T4.32 context only, closes no criterion.
+phase: ad_hoc_rec repair (rec-5984) of rec-5551's persona telemetry sweep (PLAN-persona-telemetry-send); closes no roadmap criterion.
 cites:
 - dec:250
 - dec:290
@@ -22,9 +22,10 @@ scope:
 - file: scripts/personas/telemetry_send.py
   action: Modify
   purpose: >-
-    Age every run from the listing row's updated_at (the run's last change, at or after its results upload; no GET),
-    parsed like created_at, falling back to created_at when absent. run_sweep walks unhandled runs oldest updated_at first
-    instead of newest created_at first, so a capped sweep reads the runs whose artifacts expire soonest. Sweep.one gains an
+    Age every run from one clock, max(created_at, updated_at) of the listing row (updated_at is the run's last change, at
+    or after its results upload, inferred; no GET), falling back to created_at when updated_at is absent or unparsable.
+    run_sweep sorts unhandled runs by that parsed clock ascending (never by a str() of a possibly missing field), instead
+    of newest created_at first, so a capped sweep reads the runs whose artifacts expire soonest. Sweep.one gains an
     aged_out branch after the handled, baselined and admit/foreign checks (admit costs no GET; a foreign run never reds as
     aged_out) and before the GET_CAP/budget deferral: a run with now - updated_at >= RETENTION + MARGIN costs no GET,
     counts aged_out, appends "aged_out run=<id> attempt=<n>" and is recorded in the cursor so it reds once. aged_out joins
@@ -32,7 +33,8 @@ scope:
     also counts runs that never uploaded (no rows lost); the counter documents that. Declared side effects of moving admit
     ahead of the cap: a run missing an admit field reds as unreadable even when it would have been deferred, and a foreign
     run is recorded even when the budget is spent. Younger runs keep today's path (deferred when the cap or budget is
-    spent; visited otherwise, where lost() still splits no_artifact/expired_unseen). Code constants only: no new user-set
+    spent; visited otherwise, where lost() still splits no_artifact/expired_unseen on created_at; that second clock is
+    rec-5796's and this build does not widen it). Code constants only: no new user-set
     setting, because docs/contracts/project-configuration.yaml is copied into the persona image and a change there stales
     the image pin and restarts calibration windows.
   new_imports: []
@@ -43,16 +45,19 @@ scope:
     exits 1 with aged_out=1 in the summary, prints its aged_out line, makes no GET for it and is recorded in the cursor; a
     second sweep with that cursor stays green; a run created RETENTION + MARGIN ago but updated 2 h after creation is
     visited and sent, not aged_out; a foreign run past retention counts foreign, not aged_out. Add
-    test_capped_sweep_visits_runs_nearest_expiry_first: with GET_CAP lowered so only one young run fits, the run with the
-    oldest updated_at is sent and the others deferred. Declared inversion, not a weakening: test_cursor_order_budget_and_pruning's
+    test_capped_sweep_visits_runs_nearest_expiry_first: with GET_CAP lowered so only one young run fits, among runs whose
+    created_at order and updated_at order disagree, the run with the oldest updated_at is sent and the others deferred. Declared inversion, not a weakening: test_cursor_order_budget_and_pruning's
     sent order assertion (newest first, run=702, run=703, run=701) becomes oldest first (run=701, run=703, run=702), with
-    the fake's updated_at following created_at. FakeGitHub's run rows gain updated_at. Never weakens another assertion.
+    the fake's updated_at following created_at; the build records it as a planned-change weakening disposition citing
+    test_obligations[1]. test_cursor_cap_defers_oldest_then_baselines asserts counts only and still passes. Never weakens
+    another assertion.
   new_imports: []
 - file: tests/personas/telemetry_send_fakes.py
   action: Modify
   purpose: >-
-    SLOC relief only if the new tests push test_telemetry_send.py past its 500 budget (468 at planning, measured against
-    main at build time): move shared run-row and cursor builders here unchanged.
+    FakeGitHub.add_run gains an optional updated_at (default equal to created_at) on the run rows it serves. Also SLOC
+    relief if the new tests push test_telemetry_send.py past its 500 budget (468 at planning, measured against main at
+    build time): move shared run-row and cursor builders here unchanged.
   new_imports: []
 bundled_recommendations:
 - rec-5984
@@ -86,8 +91,7 @@ verification_plan:
   command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py -q
   expected: exit 0, no failures or errors
   fix_if: an existing test fails other than the declared order inversion
-  hermetic: true
-  expected_literals: [passed]
+  hermetic: false
   graduation: waive
   graduation_waiver_reason: the whole file is already in the fast tier on every PR; not a single standing check
 - step: 3
@@ -101,8 +105,8 @@ verification_plan:
 - step: 4
   phase: post-deploy
   action: Read the newest persona-telemetry-send run on main after merge and match its summary
-  command: RID=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&per_page=1" --jq '.workflow_runs[0].id') && JID=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID/jobs" --jq '.jobs[0].id') && gh api "repos/otl-labs/ontheloop/actions/jobs/$JID/logs" | grep -E 'PERSONA_TELEMETRY_SEND runs=.* aged_out='
-  expected: one summary line with an aged_out= field, from a run whose head_sha is the merge commit or later
+  command: RID=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&status=completed&per_page=1" --jq '.workflow_runs[0] | .id') && gh api "repos/otl-labs/ontheloop/actions/runs/$RID" --jq .head_sha && JID=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID/jobs" --jq '.jobs[0].id') && gh api "repos/otl-labs/ontheloop/actions/jobs/$JID/logs" | grep -E 'PERSONA_TELEMETRY_SEND runs=.* aged_out='
+  expected: the printed head_sha is the merge commit or a later main commit, then one summary line with an aged_out= field
   fix_if: no line matches
   after_merge: true
   after_merge_reason: needs a sweep run on main's new code
@@ -222,8 +226,70 @@ gate_rounds:
     subject: phase as ad_hoc_rec repair, T4.32 context only
     disposition: fixed
 - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:569d3a51cad6c7fc29b341c03a734cdedd9e3c83110c7bc7ee6a97941da2b923'}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 8
+  category_consistency: []
+  findings:
+  - id: RV-01
+    severity: blocking
+    origin: mechanical
+    anchor: verification_plan[step=2]
+    subject: whole in-scope test file on a hermetic step; VP 2 set hermetic false (rule_v findings now [])
+    disposition: fixed
+  - id: ORD-01
+    severity: nit
+    origin: judgement
+    anchor: test_obligations[1]
+    subject: ordering test uses runs whose created_at and updated_at orders disagree
+    disposition: fixed
+  - id: FAKE-01
+    severity: nit
+    origin: judgement
+    anchor: scope[2].purpose
+    subject: fakes edit stated unconditionally
+    disposition: fixed
+  - id: WD-01
+    severity: nit
+    origin: mechanical
+    anchor: scope[1].purpose
+    subject: order inversion recorded as a planned-change weakening disposition
+    disposition: fixed
+  - id: PRE-01
+    severity: nit
+    origin: judgement
+    anchor: acceptance_criteria[4]
+    subject: pre-implementation check that rec-5971 and rec-5972 read back closed
+    disposition: fixed
+  - id: VP4-01
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[step=4]
+    subject: status=completed and head_sha printed
+    disposition: fixed
+  - id: AGE-03
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: lost() created_at clock named as rec-5796's, not widened
+    disposition: fixed
+  - id: IN-01
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: clock is max(created_at, updated_at) with created_at fallback; sort on the parsed clock
+    disposition: fixed
+  - id: 12l-01
+    severity: nit
+    origin: mechanical
+    anchor: phase
+    subject: phase reworded as rec-5551 sweep context
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
+- rec-5971 and rec-5972 read back closed (fetch_recs_by_ids); otherwise stop, the build is not yet eligible
 - docs/PROJECT_CONTEXT.md read
 - only the plan-cited decision sections
 - All files in scope located and readable
