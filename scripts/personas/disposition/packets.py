@@ -47,10 +47,13 @@ def title_from_text(text: str | None, finding_id: str | None, lane: str) -> str 
     if lane == "actions":
         found = re.search(rf"^\s*[-*]\s*{re.escape(finding_id)}\s*:\s*(.+)$", text, re.MULTILINE)
         return found.group(1).strip() or None if found else None
-    for line in text.splitlines():
-        at = line.find(finding_id)
-        if at >= 0:
-            return _LEAD.sub("", line[at + len(finding_id) :]).strip() or None
+    prose = [ln for ln in text.splitlines() if not ln.lstrip().startswith(("{", '"', "PERSONA_RESULT"))]
+    prefix = finding_id.rsplit(":", 1)[0] if finding_id.count(":") >= 2 else None
+    for needle in (finding_id, prefix):
+        for line in prose if needle else []:
+            at = re.search(rf"(?<![\w./-]){re.escape(str(needle))}(?:-\d+)?(?!\w|:\w)", line)
+            if at:
+                return _LEAD.sub("", line[at.end() :]).strip() or None
     return None
 
 

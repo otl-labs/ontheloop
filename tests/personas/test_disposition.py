@@ -568,3 +568,17 @@ def test_retrying_fetch_row_retries_then_reports_a_failed_row(monkeypatch: pytes
         raise OSError("proxy")
 
     assert packets._retrying_fetch_row(dead, failures)(None, "s2", "p", "e", 1) == ("", {}) and failures == ["s2"]
+
+
+def test_in_session_title_skips_json_lines_and_matches_on_boundaries() -> None:
+    text = "\n".join(
+        [
+            '{"id": "x.py:1:a", "title": "json junk"}',
+            'PERSONA_RESULT: {"findings": [{"id": "x.py:1:a"}]}',
+            "- x.py:1:ab -- the longer id's line",
+            "- x.py:1-4 the prefix line for the shorter id",
+        ]
+    )
+    assert packets.title_from_text(text, "x.py:1:ab", "in_session") == "the longer id's line"
+    assert packets.title_from_text(text, "x.py:1:a", "in_session") == "the prefix line for the shorter id"
+    assert packets.title_from_text('{"id": "q"}', "q", "in_session") is None
