@@ -5,7 +5,7 @@ handoff_policy:
 slug: scheduling-port-adapter-choice
 intent: >-
   Make the scheduling port's adapter a project setting, so an adopter chooses GitHub's best-effort cron (github_cron, the
-  default, no cloud needed) or the AWS clock (eventbridge, this repository) over one adapter-neutral schedule register
+  default while the local_cron adapter is pending, no cloud needed) or the AWS clock (eventbridge, this repository) over one adapter-neutral schedule register
   whose every row's cron is held equal to its workflow's on.schedule (full coverage of the 17 unregistered workflows is
   rec-5971's).
 plan_type: IMPLEMENTATION
@@ -39,7 +39,7 @@ scope:
       New settings row ports.scheduling.adapter placed immediately before the generic ports.<port>.adapter row
       (scripts.settings.schema row_for_path returns the first matching row; scripts/settings is Decision Growth's and
       is not edited): kind project, type {enum: [github_cron, eventbridge]}, basis the new Decision cl.2 and Decision
-      224 cl.4, applies_when always, homes project_file on local, ci and cloud, variable null, exports [], readers
+      224 cl.4 (github_cron is the supported default while local_cron is pending), applies_when always, homes project_file on local, ci and cloud, variable null, exports [], readers
       [scripts/checks/ci_guards/validate_schedule_register.py, rec-5972, rec-5973, rec-5974], set_by init, defaults
       {local: github_cron, cloud: github_cron}, this_repository {current_home: ontheloop/project.yaml, note naming the
       repository variable SCHEDULING_ADAPTER that rec-5974 has Terraform write from it (GitHub-side gating, Decision 224
@@ -223,6 +223,26 @@ verification_plan:
     after_merge: true
     after_merge_reason: needs the deployed register and the next hourly rule tick
     after_merge_due_days: 2
+  - step: 10
+    phase: pre-deploy
+    action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off (handoff_policy), started in the background from the top-level session with a 2 h limit
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 11
+    phase: post-deploy
+    action: after the squash merge, whose body carries the trailer Resolves rec-5970, the closure job in ci.yml closes the rec
+    command: >-
+      PYTHONPATH=. bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids;
+      rows, missing = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5970']); print('REC_STATUS', rows[0]['status'] if rows else missing)"
+    expected: REC_STATUS closed
+    fix_if: still open after the closure job ran; read the job's log, re-run its acceptance and RCA, never close by hand without the acceptance passing (Decision 201)
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the closure job runs on main after the squash merge
+    after_merge_due_days: 1
 test_obligations:
   - source: scripts/checks/ci_guards/validate_schedule_register.py
     behavior: every register row's cron equals its workflow's on.schedule and renders to its aws_cron; the adapter is implemented; a tight floor needs eventbridge
@@ -267,6 +287,7 @@ constraints:
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 245 of 245; Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11; Serves: NS.1 4/5. CITE: 267, 212, 224, 295, 205, 279, 276."
+  - "Decision-scout r2 FLAGS_FOUND; Decisions triaged: 245 of 245; Roadmap items intersected: 12; CONFLICT: 0; RELATED: 12; Serves: NS.1 4/5 (NS.3 also served). Round-1 resolutions all held; one new 224 NOTE (cl.4 default) -> the Decision's cl.2 now says github_cron is the default while local_cron is pending, as 224 cl.4's supported default. Wording r1 FAIL: validate_supersession_annotations wanted a forward pointer on Decision 267 -> sidecar block dec-267-pointer. Scout r3 FLAGS_FOUND (same counts): r2 NOTE resolved; residual 224 NOTE -> the 267 pointer and this plan's intent carry the same pending-local_cron qualifier, pointer cites cl.2. Scout r4 NO_FLAGS; Decisions triaged: 245 of 245; Roadmap items intersected: 12; CONFLICT: 0; RELATED: 12; Serves: NS.1 4/5 (NS.3 also); CITE: 267, 224, 212, 295, 205, 279, 276."
   - "Scout flags resolved (operator saw them 2026-12-03 16:3xZ before 'write the plan'): 267 WARN -> the check covers rows-to-workflows only, every-workflow coverage is rec-5971's, and the Decision names 267 cl.1's fallback sentence and cl.3/cl.6; 212 WARN -> PC-11 widened to github_cron; 224 NOTE -> variable null, repository variable SCHEDULING_ADAPTER is GitHub-side gating written by Terraform in rec-5974; NS.3 NOTE -> reason beside the value."
   - "Split of rec-5113 (umbrella); siblings rec-5971 A, rec-5972 B, rec-5973 C, rec-5974 D; depends on rec-5126 (the liveness_floor field, PLAN in the liveness-floor thread). Agreed with that thread: rec-5126 stays adapter-blind and R4 here gates it."
   - "Operator direction 2026-12-03 16:21Z: the scheduler is a port; adopters choose GitHub's best-effort cron or AWS by config. 'write the plan' 16:39Z."
@@ -276,6 +297,11 @@ context:
   - "Red-overlap (red_overlap 2026-12-03 ~16:55Z, verdict blocked, slo_breached, shared none): deferred. rec-5944 -- Benjamin 16:40Z: another project is investigating and ongoing threads may defer it. rec-5936 -- past SLO, shares no file; another project's repair. This plan touches neither red's files."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:13adcbb636ba33fcad436ba6855d615efcc99a2755c6d037d5a85bb56c6ead60"}
+  - {gate: wording-check, round: 1, verdict: FAIL, digest: ec60b1926db68c897aec87caa5c8f1d88d1c29d3acc8531501bbbd6f0641d067, base: 7b3bb639e7e2647a1eb96de22d9c8209ce3718d7, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e8da7d42d7cbd60751840fed26641db056c75df4dd23897ec9ec2154be502989"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0f105cacdef6dc7eccfe8157670fc2eabb48f14099a464c9d065d4b907882dc4"}
+  - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:4283912cbd5c313b588f1154f9fc71a016cce6d0b4f09a278657d0b0419c49b8"}
+  - {gate: wording-check, round: 2, verdict: PASS, digest: 2c7a4849630459acaaad812d981d0934abba65357ab5c884e7e8846a35fae96e, base: 7b3bb639e7e2647a1eb96de22d9c8209ce3718d7, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -293,7 +319,8 @@ execution_steps:
   - "Relieve config/ci_rca_taxonomy.yaml and scripts/checks/ci_guards/_manifest.py first (both NEAR_CAP; see their scope rows), each relief its own commit with no behaviour change"
   - "scripts/checks/ci_guards/validate_schedule_register.py, its manifest Entry, its taxonomy row and the mirror test, written test-first (red before green)"
   - "Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)"
-  - "Report: what was implemented, verification results, the dec id, and post-merge steps 7 and 8 owed"
+  - "Squash-merge body carries the trailer Resolves: rec-5970 (git-ops.yaml Resolves trailer)"
+  - "Report: what was implemented, verification results, the dec id, and post-merge steps 7, 8 and 11 owed"
 rollback: >-
   Revert the squash commit: the register keeps its eventbridge fields, so the dispatcher runs as before; the next deploy
   ships the reverted register. The Decision reverts with it (Decision 177 keeps the number).
