@@ -23,7 +23,19 @@ docs/contracts/executor-personas.yaml, one row each, each kind project with a nu
 cloud defaults in {in_session, actions}; and a project_file home carrying a gates key while a gates row's
 this_repository.current_home is null is a finding (no reader reads it yet), as is one that does not parse;
 (m) exactly one gates.verdict_app.app_id row, kind project with a null variable, defaults.local equal to
-defaults.cloud, each null or a positive integer (never a bool).
+defaults.cloud, each null or a positive integer (never a bool); (n) the files key, as tests/checks/contracts/
+test__manifest.py names it; (o) a project or machine row whose homes name project_file or clone_file carries a type
+(string, integer, boolean, list, mapping or a strict {enum}) and any other row carries none, and a list or mapping row
+carries no variable; (p) every non-null default of a typed row is a value of its type, decided by
+scripts.settings.schema.value_matches; (q) layers, when present, is {use, by}: use a non-empty proper subsequence of
+precedence.project_and_machine in order, including every file layer the row's homes name, only on a project or machine
+row, and by a non-empty list of otl clause ids matching decision-entry.yaml id_grammar.pattern (read from the check
+root, fail closed) whose Decision exists and is not 224, since only another Decision narrows cl.3's precedence
+(Decision 276 cl.7; the match moves onto the shared id parser with rec-5823, Decision 294 cl.7; the check proves the
+Decision exists, not that it authorises the narrowing, which scout and critique judge); (r) the settings file at
+files.project_file validates with scripts.settings.schema (a parse error or non-mapping top level is one finding),
+each ports.<id> names a port of ports.yaml and each ports.<id>.adapter one of its adapters; a missing file is no
+finding here (the path resolver's marker guards it) and files.local_root is never read.
 """
 
 from __future__ import annotations
@@ -38,6 +50,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 from scripts.checks import _common, registry
 from scripts.checks.contracts._path_roles import check_path_roles
 from scripts.checks.contracts.validate_ports_contract import _dec_numbers, _resolves, _roadmap_criteria
+from scripts.settings.schema import parse_text, schema_from_contract, validate_document, value_matches
 
 _CONTRACT_BASENAME = "project-configuration.yaml"
 _CHECK_LABEL = "Project configuration contract"
@@ -79,9 +92,41 @@ class Defaults(_Strict):
     cloud: Any
 
 
+_ROW_TYPES = ("string", "integer", "boolean", "list", "mapping")
+
+
+class EnumType(_Strict):
+    enum: list[str]
+
+    @model_validator(mode="after")
+    def _shape(self) -> "EnumType":
+        if not self.enum or len(set(self.enum)) != len(self.enum):
+            raise ValueError("enum needs a non-empty list of unique strings")
+        return self
+
+
+class Layers(_Strict):
+    use: list[str]
+    by: list[str]
+
+
+class SettingsFileSpec(_Strict):
+    version_key: str
+    versions: list[int]
+    clone_file_unknown_keys: Literal["warn", "error"]
+
+    @model_validator(mode="after")
+    def _shape(self) -> "SettingsFileSpec":
+        if not self.versions or any(isinstance(v, bool) or v < 1 for v in self.versions):
+            raise ValueError("versions needs a non-empty list of positive integers")
+        return self
+
+
 class Setting(_Strict):
     id: str
     kind: str
+    type: str | EnumType | None = None
+    layers: Layers | None = None
     basis: str
     applies_when: dict[str, str] | Literal["always"]
     homes: dict[str, Any]
@@ -97,6 +142,8 @@ class Setting(_Strict):
     def _shape(self) -> "Setting":
         if not self.basis.strip():
             raise ValueError(f"setting {self.id}: basis is blank")
+        if isinstance(self.type, str) and self.type not in _ROW_TYPES:
+            raise ValueError(f"setting {self.id}: type {self.type!r} is not one of {_ROW_TYPES} or an enum")
         return self
 
 
@@ -110,6 +157,7 @@ class ProjectConfigurationBody(_Strict):
     precedence: dict[str, list[str]]
     clouds: list[str]
     files: Files
+    settings_file: SettingsFileSpec
     not_configuration: dict[str, str]
     semantics: dict[str, str]
     settings: list[Setting]
@@ -357,7 +405,107 @@ def _check_verdict_app_row(body: ProjectConfigurationBody) -> list[str]:
     return out
 
 
-def _rule_findings(body: ProjectConfigurationBody, root: Path) -> list[str]:
+def _file_homes(body: ProjectConfigurationBody, row: Setting) -> set[str]:
+    return {h for s in ("local", "ci", "cloud") for h in _homes_for(body, row, s)} & _TRACKED_OR_IN_TREE_HOMES
+
+
+def _row_type(row: Setting) -> Any:
+    return row.type.model_dump() if isinstance(row.type, EnumType) else row.type
+
+
+def _check_types(body: ProjectConfigurationBody) -> list[str]:
+    out: list[str] = []
+    for row in body.settings:
+        typed = row.kind in ("project", "machine") and bool(_file_homes(body, row))
+        if typed and row.type is None:
+            out.append(f"setting {row.id}: a project or machine row with a file home needs a type")
+        if not typed and row.type is not None:
+            out.append(f"setting {row.id}: carries a type but is not a project or machine row with a file home")
+        if typed and row.type in ("list", "mapping") and row.variable is not None:
+            out.append(f"setting {row.id}: a {row.type} row takes no variable; the loader reads no env value for it")
+    return out
+
+
+def _check_defaults(body: ProjectConfigurationBody) -> list[str]:
+    return [
+        f"setting {row.id}: defaults.{where} is not a value of the row's type"
+        for row in body.settings
+        if row.type is not None
+        for where, value in (("local", row.defaults.local), ("cloud", row.defaults.cloud))
+        if value is not None and not value_matches(_row_type(row), value)
+    ]
+
+
+def _id_pattern(contracts: Path) -> tuple[re.Pattern[str] | None, str | None]:
+    try:
+        data = yaml.safe_load((contracts / "decision-entry.yaml").read_text(encoding="utf-8"))
+        return re.compile(data["id_grammar"]["pattern"]), None
+    except (OSError, yaml.YAMLError, KeyError, TypeError, re.error) as exc:
+        return None, f"decision-entry.yaml id_grammar.pattern cannot be used for rule (q): {type(exc).__name__}"
+
+
+def _by_finding(row_id: str, ref: str, pattern: re.Pattern[str], decs: set[int]) -> str | None:
+    match = pattern.match(ref)
+    prefix = f"setting {row_id}: layers.by entry {ref!r}"
+    if match is None:
+        return f"{prefix} does not match id_grammar.pattern"
+    if match.group("issuer") != "otl" or match.group("clause") is None:
+        return f"{prefix} must be an otl clause id (otl-NNN#cN)"
+    number = int(match.group("number"))
+    if number == 224:
+        return f"{prefix} cites Decision 224, which sets the precedence; another Decision must narrow it"
+    return None if number in decs else f"{prefix} names no existing Decision"
+
+
+def _check_layers(body: ProjectConfigurationBody, contracts: Path, decs: set[int]) -> list[str]:
+    rows = [r for r in body.settings if r.layers is not None]
+    if not rows:
+        return []
+    pattern, problem = _id_pattern(contracts)
+    out = [problem] if problem else []
+    prec = body.precedence["project_and_machine"]
+    for row in rows:
+        layers = row.layers
+        assert layers is not None
+        head = f"setting {row.id}: layers"
+        if row.kind not in ("project", "machine"):
+            out.append(f"{head} apply only to a project or machine row")
+        idx = [prec.index(u) for u in layers.use if u in prec]
+        if not layers.use or len(idx) != len(layers.use) or idx != sorted(set(idx)) or len(layers.use) >= len(prec):
+            out.append(f"{head}.use must be a non-empty proper subsequence of precedence.project_and_machine, in order")
+        if omitted := sorted(_file_homes(body, row) - set(layers.use)):
+            out.append(f"{head}.use omits {omitted}, a file home the row names")
+        if not layers.by:
+            out.append(f"{head}.by must be a non-empty list of otl clause ids")
+        out += [f for ref in layers.by if pattern and (f := _by_finding(row.id, ref, pattern, decs))]
+    return out
+
+
+def _check_settings_file(body: ProjectConfigurationBody, root: Path) -> list[str]:
+    rel = body.files.project_file
+    path = root / rel
+    if not path.is_file():
+        return []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return [f"{rel}: cannot be read ({type(exc).__name__})"]
+    data, parse_findings = parse_text(text, rel)
+    if parse_findings:
+        return parse_findings
+    findings, _ = validate_document(data, "project_file", schema_from_contract(body.model_dump()))
+    out = [f"{rel}: {f}" for f in findings]
+    ports = _ports_map(root)
+    declared = data.get("ports") if isinstance(data, dict) else None
+    for pid, value in declared.items() if isinstance(declared, dict) else ():
+        if pid not in ports:
+            out.append(f"{rel}: ports.{pid} is not a port of docs/contracts/ports.yaml")
+        elif isinstance(value, dict) and isinstance(value.get("adapter"), str) and value["adapter"] not in ports[pid]:
+            out.append(f"{rel}: ports.{pid}.adapter is not an adapter of port {pid}")
+    return out
+
+
+def _rule_findings(body: ProjectConfigurationBody, root: Path, contracts: Path) -> list[str]:
     items, decs = _roadmap_criteria(root), _dec_numbers(root)
     return [
         *_check_homes(body),
@@ -371,6 +519,10 @@ def _rule_findings(body: ProjectConfigurationBody, root: Path) -> list[str]:
         *_check_gate_rows(body, root),
         *_check_verdict_app_row(body),
         *_check_files(body, root),
+        *_check_types(body),
+        *_check_defaults(body),
+        *_check_layers(body, contracts, decs),
+        *_check_settings_file(body, root),
         *check_path_roles(root),
     ]
 
@@ -383,7 +535,7 @@ def validate_project_configuration(failed: list[str], root: Path | None = None) 
     path = base / "docs" / "contracts" / _CONTRACT_BASENAME
     try:
         body = ProjectConfigurationBody.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
-        findings = _rule_findings(body, base)
+        findings = _rule_findings(body, base, path.parent)
     except (OSError, yaml.YAMLError, ValidationError, KeyError, TypeError, ValueError) as exc:
         failed.append(_CHECK_LABEL)
         print(f"  FAIL: {path}: {exc}")

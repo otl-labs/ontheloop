@@ -21,6 +21,7 @@ contract:
     check: validate_project_configuration
 
 amendment_log:
+  - {date: "2026-12-03", semantic_break: false, change_class: field_add, summary: "PLAN-settings-schema-and-loader (rec-5581, rec-5133): settings_file, row type and layers, read by scripts/settings; two prose defaults move to basis."}
   - {date: "2026-12-02", semantic_break: false, change_class: prose_improvement, summary: "PLAN-structural-assumptions-split (rec-5274): header comment names docs/contracts/structural-assumptions.yaml."}
   - {date: "2026-12-01", semantic_break: true, change_class: field_add, summary: "PLAN-settings-file-rename (rec-4673, rec-5793, Decision 295): the settings file is ontheloop/project.yaml and each clone's root ontheloop/.local/; ontheloop/platform.yaml is retired."}
   - {date: "2026-11-30", semantic_break: false, change_class: field_add, summary: "PLAN-plan-critic-dual-run (rec-5762): gates.plan_critic.advisory_runs basis reads a plan pull request, draft or ready, and readers gains scripts/personas/dual_run/pairing.py (the advisory_disabled skip); no value, default or enforcement change."}
@@ -88,6 +89,8 @@ clouds: [aws]
 
 files: {project_file: ontheloop/project.yaml, local_root: ontheloop/.local/, retired: [ontheloop/platform.yaml]}
 
+settings_file: {version_key: schema_version, versions: [1], clone_file_unknown_keys: warn}
+
 not_configuration:
   runtime_state: "Catalog, logs, transcripts and run state under files.local_root (Decision 211 clause 5)."
   supplied_fact: "A value CI or a vendor runtime sets on its own, such as GITHUB_SHA or AWS_LAMBDA_FUNCTION_NAME."
@@ -96,8 +99,11 @@ not_configuration:
 
 semantics:
   files: "Where the tracked settings file and each clone's per-clone root sit, relative to the repository root, and the retired paths that must not exist; checks and the path resolver read them here, never a literal."
+  settings_file: "The format version of the tracked settings file and each clone file: version_key must be present, an integer in versions; a clone file's unknown keys warn or error per clone_file_unknown_keys, a tracked file's never pass (scripts/settings)."
   id: "The setting's dotted key in the project_file home, or in the clone_file home for a machine row; <port> stands for every port id in docs/contracts/ports.yaml."
   kind: "One key of kinds."
+  type: "project and machine rows with a file home: string, integer, boolean, list or mapping, or {enum: [...]} for a closed set of strings; scripts/settings checks a set value against it, and a non-null default is a value of it."
+  layers: "Optional {use, by} on a project or machine row: use is an ordered proper subsequence of precedence.project_and_machine naming the sources the loader reads, by cites the otl id_grammar clause ids that authorise the narrowing. It narrows sources, never the git ref: the merge gate still reads these rows at origin/main (Decision 264 cl.4)."
   basis: "The Decision, criterion or file that makes it a setting."
   applies_when: "always, {port, adapter} (both declared in docs/contracts/ports.yaml) or {cloud} (one of clouds): the setting is required only when that selection is made (Decision 224 clause 4)."
   homes: "The home on each substrate (local, ci, cloud): one home or a list, drawn from kind_homes for the row's kind; null where that substrate does not use the setting."
@@ -105,13 +111,14 @@ semantics:
   exports: "Vendor variables the harness exports from the resolved value for child tools; never read as input (Decision 224 clause 3)."
   readers: "Repository paths that read the setting today, or the owning item that will build the reader."
   set_by: "init (otl init asks for or derives it) or user (the user sets it)."
-  defaults: "{local, cloud}: the built-in default on each, or null when there is none or otl init must ask. Always null for secret and private rows."
+  defaults: "{local, cloud}: the built-in default on each, a value of the row's type, or null when there is none or otl init must ask. Always null for secret and private rows."
   this_repository: "null when this repository does not use the setting; otherwise {current_home, note, status, owning_item}. current_home is the repository path that holds it today, the parameter name for a secret or private row this repository keeps in the secrets port's store, or null with a note saying where it lives instead. status open -- held outside its home, owning_item moves it; resolved -- held in its home; accepted -- a stated exception, owning_item names the Decision that holds it."
   enforcement: "The registered check that guards the row, or advisory."
 
 settings:
   - id: clouds.aws.region
     kind: project
+    type: string
     basis: "Decision 202 clause 4; rec-4067"
     applies_when: {cloud: aws}
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -124,6 +131,7 @@ settings:
     enforcement: validate_project_region
   - id: clouds.aws.profile
     kind: machine
+    type: string
     basis: "scripts/aws_profile.py"
     applies_when: {cloud: aws}
     homes: {local: clone_file, ci: null, cloud: null}
@@ -148,18 +156,20 @@ settings:
     enforcement: advisory
   - id: ports.<port>.adapter
     kind: project
-    basis: "Decision 212 clause 8"
+    type: string
+    basis: "Decision 212 clause 8; built-in default (prose, not a value): the port's local adapter; where ports.yaml registers none, its supported default (verdict_plane and change_surface: Decision 212 clause 6; run_persona: litellm, Decision 206 clause 8)"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
     variable: null
     exports: []
     readers: ["T4.24:c14"]
     set_by: init
-    defaults: {local: "the port's local adapter; where ports.yaml registers none, its supported default (verdict_plane and change_surface: Decision 212 clause 6; run_persona: litellm, Decision 206 clause 8)", cloud: null}
+    defaults: {local: null, cloud: null}
     this_repository: {current_home: null, note: "no bundle file; the AWS adapters are wired in code", status: open, owning_item: "T4.24:c16"}
     enforcement: advisory
   - id: project.ref
     kind: project
+    type: string
     basis: "Decision 200 clause 1; docs/contracts/project-id.yaml"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -172,7 +182,8 @@ settings:
     enforcement: advisory
   - id: project.telemetry_capture.ci_workflows
     kind: project
-    basis: "Decision 224 clause 6; PLAN-telemetry-claude-p-capture-adapter (the CI capture allow-list: ci_repository, the ci_workflows entries {workflow, agent, content_policy} and the pending ci_uncaptured exemptions; no entry carries a project_ref, whose one home is project.ref)"
+    type: mapping
+    basis: "Decision 224 clause 6; PLAN-telemetry-claude-p-capture-adapter (the value is the block of ci_repository, ci_workflows and ci_uncaptured: the CI capture allow-list: ci_repository, the ci_workflows entries {workflow, agent, content_policy} and the pending ci_uncaptured exemptions; no entry carries a project_ref, whose one home is project.ref)"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
     variable: null
@@ -184,6 +195,7 @@ settings:
     enforcement: validate_claude_p_retry_wrapper
   - id: ports.ops_verbs.in_process.tenant
     kind: project
+    type: string
     basis: "Decision 200 clause 1 (the local adapter's configured tenant constant)"
     applies_when: {port: ops_verbs, adapter: in_process}
     homes: {local: project_file, ci: project_file, cloud: null}
@@ -196,6 +208,7 @@ settings:
     enforcement: advisory
   - id: ports.ops_verbs.function_url.transport
     kind: machine
+    type: {enum: [function_url, execute_api]}
     basis: "PLAN-agent-proxy-signed-access (the agent proxy signs only amazonaws.com hosts)"
     applies_when: {port: ops_verbs, adapter: function_url}
     homes: {local: clone_file, ci: null, cloud: null}
@@ -208,19 +221,21 @@ settings:
     enforcement: advisory
   - id: ports.catalog.local_file.path
     kind: machine
-    basis: "T4.24 c2; T4.23 c2"
+    type: string
+    basis: "T4.24 c2; T4.23 c2; built-in default (prose, not a value): under files.local_root (Decision 211 clause 5)"
     applies_when: {port: catalog, adapter: local_file}
     homes: {local: clone_file, ci: null, cloud: null}
     variable: null
     exports: []
     readers: ["T4.23:c2"]
     set_by: init
-    defaults: {local: "under files.local_root (Decision 211 clause 5)", cloud: null}
+    defaults: {local: null, cloud: null}
     this_repository: null
     enforcement: advisory
   - id: ports.run_persona.litellm.model
     kind: project
-    basis: "Decision 173 clause 2; Decision 206 clause 3"
+    type: mapping
+    basis: "Decision 173 clause 2; Decision 206 clause 3; the value is a mapping of tier role to provider and model"
     applies_when: {port: run_persona, adapter: litellm}
     homes: {local: project_file, ci: project_file, cloud: project_file}
     variable: null
@@ -280,6 +295,7 @@ settings:
     enforcement: advisory
   - id: ports.verdict_plane.github_actions.concurrent_job_cap
     kind: project
+    type: integer
     basis: "rec-5022; Decision 224 clauses 1 and 6: the adopter sets it by choosing a GitHub plan, so it is not a value CI sets on its own; docs/contracts/actions-capacity.yaml cap"
     applies_when: {port: verdict_plane, adapter: github_actions}
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -316,6 +332,7 @@ settings:
     enforcement: validate_secret_parameter_grants
   - id: ports.scheduling.eventbridge.dispatch_app.client_id
     kind: project
+    type: string
     basis: "rec-4233; Decision 267 clause 2: the App's client id, an OAuth client identifier that is not a credential and signs nothing"
     applies_when: {port: scheduling, adapter: eventbridge}
     homes: {cloud: project_file}
@@ -328,6 +345,7 @@ settings:
     enforcement: advisory
   - id: ports.scheduling.eventbridge.dispatch_app.bot_login
     kind: project
+    type: string
     basis: "rec-4233; Decision 267 clauses 3 and 6: the App's bot login, shown on every run it starts in this public repository"
     applies_when: {port: scheduling, adapter: eventbridge}
     homes: {cloud: project_file}
@@ -340,6 +358,8 @@ settings:
     enforcement: advisory
   - id: gates.code_reviewer.verdict_source
     kind: project
+    type: {enum: [in_session, actions]}
+    layers: {use: [project_file, built_in_default], by: [otl-264#c4, otl-264#c5]}
     basis: "T4.32 c5 and T4.28 c6; Decision 229 clause 4 (the per-persona flag); Decision 264 clauses 4-5 (the merge gate's persona leg and outage fallback); the id is c5's, outside Decision 224 clause 2's placements until T4.24 c16 places it"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -352,6 +372,7 @@ settings:
     enforcement: validate_project_configuration
   - id: gates.code_reviewer.advisory_runs
     kind: project
+    type: {enum: [enabled, disabled]}
     basis: "PLAN-code-reviewer-add (rec-5696, rec-5708) and the 2026-11-26 consult's kill switch; the quoted string enabled or disabled switches the advisory code_reviewer runs the verdict chain starts after CI completes; an unquoted on or off, any other value or unequal local and cloud defaults reads as a bad value and drops the run"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -364,6 +385,7 @@ settings:
     enforcement: advisory
   - id: gates.decision_scout.advisory_runs
     kind: project
+    type: {enum: [enabled, disabled]}
     basis: "PLAN-decision-scout-add (rec-5749) and the 2026-11-26 consult's kill switch; the quoted string enabled or disabled switches the advisory decision_scout runs the verdict chain starts on a plan pull request; an unquoted on or off, any other value or unequal local and cloud defaults reads as a bad value and drops the run"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -376,6 +398,7 @@ settings:
     enforcement: advisory
   - id: gates.plan_critic.advisory_runs
     kind: project
+    type: {enum: [enabled, disabled]}
     basis: "PLAN-plan-critic-add (rec-5750) and the 2026-11-26 consult's kill switch; the quoted string enabled or disabled switches the advisory plan_critic runs the verdict chain starts on a plan pull request, draft or ready; an unquoted on or off, any other value or unequal local and cloud defaults reads as a bad value and drops the run"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -388,6 +411,8 @@ settings:
     enforcement: advisory
   - id: gates.decision_scout.verdict_source
     kind: project
+    type: {enum: [in_session, actions]}
+    layers: {use: [project_file, built_in_default], by: [otl-264#c4, otl-264#c5]}
     basis: "T4.32 c5 and T4.30 c5; Decision 229 clause 4 (the per-persona flag); Decision 264 clauses 4-5 (the merge gate's persona leg and outage fallback); the id is c5's, outside Decision 224 clause 2's placements until T4.24 c16 places it"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -400,6 +425,8 @@ settings:
     enforcement: validate_project_configuration
   - id: gates.plan_critic.verdict_source
     kind: project
+    type: {enum: [in_session, actions]}
+    layers: {use: [project_file, built_in_default], by: [otl-264#c4, otl-264#c5]}
     basis: "T4.32 c5 and T4.29 c5; Decision 229 clause 4 (the per-persona flag); Decision 264 clauses 4-5 (the merge gate's persona leg and outage fallback); the id is c5's, outside Decision 224 clause 2's placements until T4.24 c16 places it"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -412,6 +439,8 @@ settings:
     enforcement: validate_project_configuration
   - id: gates.verdict_app.app_id
     kind: project
+    type: integer
+    layers: {use: [project_file, built_in_default], by: [otl-271#c1, otl-271#c3]}
     basis: "Decision 271 clauses 1-3 (the merge gate counts a persona check only from this GitHub App) and T4.2 c9 (the verdict identity); an App id is public, so the kind is project, not private"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -424,6 +453,7 @@ settings:
     enforcement: validate_project_configuration
   - id: project.capability_class.members
     kind: project
+    type: mapping
     basis: "rec-5646; operator decision cards 2026-11-25 21:36 and 21:37 UTC; Decision 224 cl.6; under project because no single adapter reads it (the run_persona litellm resolver and the consult skill both do), until T4.24 c16 places it"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
@@ -436,6 +466,7 @@ settings:
     enforcement: validate_inference_provider_registry
   - id: project.capability_class.classes
     kind: project
+    type: mapping
     basis: "rec-5646; operator decision cards 2026-11-25 21:36 and 21:37 UTC; Decision 224 cl.6; under project because no single adapter reads it (the run_persona litellm resolver and the consult skill both do), until T4.24 c16 places it"
     applies_when: always
     homes: {local: project_file, ci: project_file, cloud: project_file}
