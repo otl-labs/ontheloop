@@ -168,6 +168,14 @@ class TestRoadmapArchiveGlobs:
         assert not any(fnmatch("scripts/roadmap/plan_audit.py", glob) for glob in self._globs(name))
 
 
+class TestStructuralAssumptionsGlob:
+    """The sibling contract is evaluated by validate_ports_contract, so a diff touching only it selects the gate."""
+
+    def test_a_sibling_only_diff_matches_the_ports_gate(self) -> None:
+        entry = next(e for e in _manifest.ENTRIES if e.name == "validate_ports_contract")
+        assert any(fnmatch("docs/contracts/structural-assumptions.yaml", glob) for glob in entry.pre_globs or ())
+
+
 class TestGithubOrgTransferPromotedUngated:
     """The org-transfer evaluator reads the contract plus both trust files (and, once the literal sweep
     extends it, every tracked file), so it is ungated like validate_portal_drift."""
@@ -250,3 +258,15 @@ class TestProjectConfigurationRuleLInputs:
         globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
         for path in [files["project_file"], *files["retired"]]:
             assert any(fnmatch(path, glob) for glob in globs), path
+
+
+class TestPathRolesGlob:
+    """The role table and the inputs of its classification rule select validate_project_configuration in the fast tier."""
+
+    @pytest.mark.parametrize(
+        "path",
+        ["docs/contracts/path-roles.yaml", "docs/contracts/release-classification.yaml", "docs/decisions-index.json"],
+    )
+    def test_a_table_only_diff_matches_the_project_configuration_gate(self, path: str) -> None:
+        globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
+        assert any(fnmatch(path, glob) for glob in globs)

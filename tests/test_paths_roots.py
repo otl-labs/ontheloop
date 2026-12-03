@@ -13,7 +13,6 @@ import pytest
 import scripts.paths as paths_pkg
 from scripts.paths import (
     ENV_VAR,
-    LEGACY_LAYOUT_MARKER,
     ProjectRootNotFound,
     current,
     resolve,
@@ -24,14 +23,6 @@ from tests.fixtures.project_root import fixture_project as fixture_project  # no
 from tests.fixtures.project_root import make_fixture_project, project_file_rel
 
 REPO = Path(__file__).resolve().parents[1]
-
-
-def _legacy(tmp_path: Path, name: str) -> Path:
-    root = tmp_path / name
-    marker = root / LEGACY_LAYOUT_MARKER
-    marker.parent.mkdir(parents=True)
-    marker.write_text("x: 1\n", encoding="utf-8")
-    return root
 
 
 def test_argument_beats_env_beats_walk_up(tmp_path: Path) -> None:
@@ -70,7 +61,7 @@ def test_no_marker_fails_loudly(tmp_path: Path) -> None:
     with pytest.raises(ProjectRootNotFound) as err:
         resolve(env={}, cwd=start, release_root=REPO)
     text = str(err.value)
-    assert str(start.resolve()) in text and project_file_rel() in text and LEGACY_LAYOUT_MARKER in text
+    assert str(start.resolve()) in text and project_file_rel() in text and ENV_VAR in text
 
 
 def test_explicit_root_without_marker_fails(tmp_path: Path) -> None:
@@ -80,17 +71,22 @@ def test_explicit_root_without_marker_fails(tmp_path: Path) -> None:
         resolve(env={ENV_VAR: str(tmp_path)})
 
 
-def test_settings_marker_beats_legacy_marker(tmp_path: Path) -> None:
-    both = make_fixture_project(tmp_path / "both")
-    legacy = both / LEGACY_LAYOUT_MARKER
-    legacy.parent.mkdir(parents=True)
-    legacy.write_text("x: 1\n", encoding="utf-8")
-    assert resolve(env={}, cwd=both).source == "marker"
-    outer = _legacy(tmp_path, "outer")
+def test_source_contract_alone_is_not_a_project(tmp_path: Path) -> None:
+    only = tmp_path / "only"
+    contract = only / roots.CONTRACT_REL
+    contract.parent.mkdir(parents=True)
+    contract.write_text("x: 1\n", encoding="utf-8")
+    with pytest.raises(ProjectRootNotFound):
+        resolve(env={}, cwd=only, release_root=REPO)
+    with pytest.raises(ProjectRootNotFound):
+        resolve(only, env={}, release_root=REPO)
+
+
+def test_nearest_settings_file_wins(tmp_path: Path) -> None:
+    outer = make_fixture_project(tmp_path / "outer")
     inner = make_fixture_project(outer / "inner")
     assert resolve(env={}, cwd=inner).project_root == inner.resolve()
-    only = _legacy(tmp_path, "only")
-    assert resolve(env={}, cwd=only).source == "legacy_layout"
+    assert resolve(env={}, cwd=outer).project_root == outer.resolve()
 
 
 def test_marker_inside_python_package_is_skipped(tmp_path: Path) -> None:
@@ -124,11 +120,27 @@ def test_runtime_root_follows_files_local_root(tmp_path: Path) -> None:
     assert got.runtime_root == project.resolve() / ".state" and got.release_root == release
 
 
-def test_real_tree_resolves_legacy_layout() -> None:
-    top = resolve(cwd=REPO)
-    assert top.project_root == REPO and top.source == "legacy_layout"
-    assert resolve(cwd=REPO / "scripts" / "checks").project_root == REPO
-    assert top.runtime_root == REPO / roots._files(REPO).local_root
+def test_project_accessor_reads_tracked_ontheloop_root() -> None:
+    files = roots._files(REPO)
+    top = resolve(env={}, cwd=REPO)
+    assert top.project_root == REPO and top.source == "marker"
+    assert top.project_file == REPO / files.project_file and top.project_file.is_file()
+    assert top.instance_root == top.project_file.parent == REPO / "ontheloop"
+    assert top.runtime_root == REPO / files.local_root and top.runtime_root.parent == top.instance_root
+    assert resolve(env={}, cwd=REPO / "scripts" / "checks").project_root == REPO
+
+
+def test_instance_root_follows_files_project_file(tmp_path: Path) -> None:
+    release = tmp_path / "rel"
+    contract = release / roots.CONTRACT_REL
+    contract.parent.mkdir(parents=True)
+    contract.write_text("files: {project_file: proj/settings.yaml, local_root: .state/}\n", encoding="utf-8")
+    project = tmp_path / "p"
+    (project / "proj").mkdir(parents=True)
+    (project / "proj" / "settings.yaml").write_text("a: 1\n", encoding="utf-8")
+    got = resolve(project, env={}, release_root=release)
+    assert got.project_file == project.resolve() / "proj" / "settings.yaml"
+    assert got.instance_root == project.resolve() / "proj"
 
 
 def test_use_project_nests_and_restores(tmp_path: Path) -> None:
@@ -166,10 +178,14 @@ def test_imports_nothing_first_party() -> None:
     assert not [m for m in mods if m.split(".")[0] in {"scripts", "src", "tests"}]
     assert set(paths_pkg.__all__) == {
         "ENV_VAR",
-        "LEGACY_LAYOUT_MARKER",
+        "PathRoleError",
         "ProjectPaths",
         "ProjectRootNotFound",
+        "Role",
+        "UnknownRole",
         "current",
         "resolve",
+        "role",
+        "role_table",
         "use_project",
     }

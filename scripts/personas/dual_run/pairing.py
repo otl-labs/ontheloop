@@ -11,6 +11,7 @@ import yaml
 
 from scripts.personas.dual_run.judge import Finding, HeadFacts, HeadResult, PrFacts, Review, judge
 from scripts.personas.dual_run.registration import REF, Git, Row, show
+from src.persona_hosts.image_pin import PIN_PATH
 
 AUDIT_PREFIX = "docs/audit-prompts/"
 _REF = re.compile(r"litellm:gha:(\d+)/(\d+)")
@@ -32,7 +33,9 @@ def _ref_key(review: Review) -> tuple[int, int]:
 def no_in_session_lane(pr: PrFacts, ctx: Context) -> bool:
     if not any(pr.branch.startswith(p) for p in ctx.branch_prefixes):
         return True
-    return bool(pr.changed_paths) and all(p.startswith(AUDIT_PREFIX) for p in pr.changed_paths)
+    if not pr.changed_paths:
+        return False
+    return all(p.startswith(AUDIT_PREFIX) for p in pr.changed_paths) or all(p == PIN_PATH for p in pr.changed_paths)
 
 
 def require_clean(row: Row) -> bool:

@@ -8,7 +8,9 @@ a finding that names the defect, modelled on tests/checks/contracts/test_validat
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
@@ -21,9 +23,12 @@ from scripts.session.merge_checks import verdict_app_id
 
 _REPO = Path(__file__).resolve().parents[3]
 _CONTRACT = "docs/contracts/project-configuration.yaml"
+_ROLES = "docs/contracts/path-roles.yaml"
 _COPIED = (
     _CONTRACT,
     "docs/contracts/ports.yaml",
+    "docs/contracts/path-roles.yaml",
+    "docs/contracts/release-classification.yaml",
     "docs/contracts/executor-personas.yaml",
     "docs/contracts/inference-provider.yaml",
     "docs/ROADMAP-PLATFORM.yaml",
@@ -61,6 +66,14 @@ def root(tmp_path: Path) -> Path:
         shutil.copy(src, tmp_path / rel)
     for rel in _TOUCHED:
         _touch(tmp_path, rel)
+    files = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["files"]
+    (tmp_path / files["project_file"]).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / files["project_file"]).write_text("project: {}\n", encoding="utf-8")
+    for row in yaml.safe_load((_REPO / _ROLES).read_text(encoding="utf-8"))["roles"].values():
+        if row["path"].endswith("/"):
+            (tmp_path / row["path"]).mkdir(parents=True, exist_ok=True)
+        else:
+            _touch(tmp_path, row["path"])
     return tmp_path
 
 
@@ -312,6 +325,20 @@ def test_real_contract_passes_rule_l(root: Path) -> None:
     assert failed == []
 
 
+def test_role_table_finding_fails_the_check(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _seed_every_reader(root)
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert failed == []
+    path = root / _ROLES
+    body = yaml.safe_load(path.read_text(encoding="utf-8"))
+    names = list(body["roles"])
+    names[-1], names[-2] = names[-2], names[-1]
+    body["roles"] = {n: body["roles"][n] for n in names}
+    path.write_text(yaml.safe_dump(body, sort_keys=False), encoding="utf-8")
+    _expect_failure(root, capsys, "path-roles: roles are not sorted by name")
+
+
 def test_rejects_missing_gates_row(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _mutate(root, lambda d: d["settings"].remove(_gates_row(d, "plan_critic")))
     _expect_failure(root, capsys, "gates.plan_critic.verdict_source row is missing")
@@ -508,4 +535,39 @@ def test_clone_file_lives_under_ontheloop_local() -> None:
     hooks = yaml.safe_load((_REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"))["repos"]
     hook = next(h for r in hooks for h in r.get("hooks", []) if h["id"] == "block-rendered-maps")
     assert hook["files"] == grammar["never_commit_regex"]
-    assert "/ontheloop/.local/" in (_REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    local_hook = next(h for r in hooks for h in r.get("hooks", []) if h["id"] == "block-local-state")
+    bare = files["local_root"].rstrip("/")
+    assert local_hook["language"] == "system" and local_hook["always_run"] is True and local_hook["pass_filenames"] is False
+    assert f'":(icase){bare}"' in local_hook["entry"]
+    folder, _, leaf = bare.rpartition("/")
+    assert f"/{leaf}" in (_REPO / folder / ".gitignore").read_text(encoding="utf-8").splitlines()
+    root_lines = (_REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert not [x for x in root_lines if not x.startswith("#") and x.lstrip("/").startswith(bare)]
+    for probe in (files["local_root"] + "probe", bare):
+        done = subprocess.run(
+            ["git", "check-ignore", "-v", "--no-index", probe], cwd=_REPO, capture_output=True, text=True, encoding="utf-8"
+        )
+        assert done.returncode == 0 and done.stdout.startswith(f"{folder}/.gitignore:"), done.stdout + done.stderr
+
+
+def test_local_state_hook_reads_the_index(tmp_path: Path) -> None:
+    hooks = yaml.safe_load((_REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"))["repos"]
+    entry = shlex.split(next(h for r in hooks for h in r.get("hooks", []) if h["id"] == "block-local-state")["entry"])
+
+    def hook_rc(name: str, mode: str, path: str) -> int:
+        repo = tmp_path / name
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        if mode:
+            blob = subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"], cwd=repo, input="x", capture_output=True, text=True, check=True
+            ).stdout.strip()
+            subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}"], cwd=repo, check=True)
+        return subprocess.run(entry, cwd=repo, capture_output=True, text=True).returncode
+
+    assert hook_rc("dangling", "120000", "ontheloop/.local") != 0
+    assert hook_rc("gitlink", "160000", "ontheloop/.local") != 0
+    assert hook_rc("file", "100644", "ontheloop/.local/config.yaml") != 0
+    assert hook_rc("case", "100644", "ontheloop/.LOCAL/p") != 0
+    assert hook_rc("near", "100644", "ontheloop/.localfoo/q") == 0
+    assert hook_rc("settings", "100644", "ontheloop/project.yaml") == 0
+    assert hook_rc("empty", "", "") == 0

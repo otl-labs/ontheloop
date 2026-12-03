@@ -48,7 +48,7 @@ You are a Lead Software Developer writing production-quality Python. Primary dev
 - **Lambda deploy channel (Decision 125/126):** the DuckLake Lambdas' code is decoupled from `terraform/personal` infra apply as of #544 (see `environment-taxonomy.yaml` (conformance) and `docs/contracts/build-lambda.yaml`'s `deploy_channels`) and deploy through a governed code-deploy CD channel; `bin/venv-python -m scripts.build_lambda --ducklake-only --deploy` is break-glass-only, never the routine default. See `docs/contracts/deploy-paths.yaml` for the authoritative channel status. Heuristic: when a production action (e.g. a Lambda code deploy) is auto-denied or has no obvious in-session path, check `docs/contracts/deploy-paths.yaml` first, then grep `.github/workflows/` for a governed CD path before falling back to a local permission grant.
 - Windows subprocess: pass `encoding='utf-8', errors='replace'` with `text=True`. Use `sys.executable` - not the string `'python'` or `'pip'`.
 - Scope boundary (LOCATION touched-files + CONTENT never-weaken invariants, evaluator `validate_scope_boundary`) is `docs/contracts/implement-scope-boundary.yaml` (Decision 59); out-of-scope bugs become recommendations via `scripts/ops_data_portal.py`, not inline fixes.
-- Executor/adapter/port code: record cross-port couplings and repo-structure assumptions in `docs/contracts/ports.yaml` (Decision 212).
+- Port code: record couplings in `docs/contracts/ports.yaml` and repo assumptions in `docs/contracts/structural-assumptions.yaml`.
 
 ## SLOC governance -- decompose by default, don't raise (Decision 128, amends Decision 102)
 - The 500-SLOC-per-file limit (`config/sloc_budgets.yaml`, `validate_sloc_limits`) is load-bearing (rationale: Decision 128) -- a raise is never a frictionless edit.
@@ -152,7 +152,7 @@ fires, only its committer-email half (`%ce != noreply@anthropic.com`) is real. N
 - Manual confirmation: if `validate.py` appears to skip tests, run `pytest` directly to confirm.
 
 ## Instruction architecture
-The layered contract (Layer 1 universal rules through Layer 5 executor prompts) is at
+The layered contract (Layer 1 universal rules through Layer 7 project guidance) is at
 `docs/contracts/instruction-architecture.yaml` -- see it for the full layer table.
 
 The `.github/prompts/scheduled/` and `.github/agents/schedule.yaml` surfaces are retained for

@@ -44,7 +44,7 @@ def test_envelope_declares_parser_version_11_after_10_and_before_dq_intents() ->
 
 def test_ports_sa02_names_the_persona_skills_mirror_and_logs_the_amendment() -> None:
     ports = _load("ports.yaml")
-    text = (CONTRACTS / "ports.yaml").read_text(encoding="utf-8")
+    text = (CONTRACTS / "structural-assumptions.yaml").read_text(encoding="utf-8")
     assert "PERSONA_SKILLS in src/turn_capture/persona_identity.py mirrors the verdict personas rows" in " ".join(text.split())
     assert any(PLAN in e["summary"] for e in ports["amendment_log"])
 

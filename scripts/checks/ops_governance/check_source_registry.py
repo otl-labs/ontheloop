@@ -25,8 +25,6 @@ SCANNED_PATHS: tuple[str, ...] = (
     "scripts/checks/_budget_recs.py",
     "scripts/ci_rca/probe_health.py",
     "scripts/preflight/ci_rca_gauges.py",
-    "scripts/executor/jsonl_store.py",
-    "scripts/executor/branch_lifecycle.py",
     "scripts/ducklake_smoke/lambda_ops_gates.py",
     "scripts/backlog_health/escalate.py",
     "scripts/telemetry_verify/alarms.py",

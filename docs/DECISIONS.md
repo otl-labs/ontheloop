@@ -6386,6 +6386,8 @@ conditions:
 
 > **Amended by Decision 295 (2026-12-01):** Clause 5's two folders become one: each clone's runtime state, including the per-clone `config.yaml`, lives in the ignored `ontheloop/.local/` inside the tracked `ontheloop/`, ignored through `ontheloop/.gitignore`; both paths are docs/contracts/project-configuration.yaml `files`, changed with the operator's approval (Decision 295 cl.2 and cl.4).
 
+> **Update (2026-12-02):** The structural assumptions themselves moved from docs/contracts/ports.yaml to docs/contracts/structural-assumptions.yaml `structural_assumptions` under Decision 275 cl.3's sibling-contract relief (rec-5274), still checked by validate_ports_contract; no clause changes.
+
 ---
 
 ## Decision 210: Data rules are enforced at the write boundary wherever the write can decide them; data-quality monitors own only what a write cannot (amends Decision 81 clauses 5 and 8) (Decided)

@@ -74,7 +74,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_presubmit_tool_pin_escalation",
         pre=True,
         # This check imports scripts.checks._scaffolding in full, so it inherits _scaffolding's
-        # OWN transitive closure (_pytest_diff/_terraform pull in scripts.executor/scripts.llm/
+        # OWN transitive closure (_pytest_diff/_terraform pull in scripts.llm/
         # scripts.verifiers/etc.) -- identical to validate_hermeticity_flags's Entry
         # (scripts/checks/verification/_manifest.py), the only other check importing the same
         # module. docs/contracts/presubmit-tool-pin-escalation.yaml is the runtime YAML read, not
@@ -97,7 +97,6 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/iam_tf/validate_terraform_try.py",
             "scripts/decisions_md.py",
             "scripts/aws_profile.py",
-            "scripts/executor/**",
             "src/schemas/**",
             "scripts/llm/**",
             "scripts/ops_data_portal.py",

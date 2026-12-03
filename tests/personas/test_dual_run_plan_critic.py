@@ -419,3 +419,71 @@ def test_a_head_whose_run_ended_before_the_next_push_is_not_cancelled_by_push() 
     pr, first = _push_pr(_next(250.0, ci=300.0))
     pr.heads[1].ci_runs[0]["created_at"] = None
     assert pairing.actions_loss(pr, first) == "cancelled_by_push"
+
+
+def _read_back(prs: list[PrFacts], row: Any, persona: str) -> dict[str, Any]:
+    outcomes = tool.pair_window(prs, ctx(row))
+    reg = registration.Registration(persona, row, "0" * 64, ())
+    return tool.read_back(
+        lambda *a: "", reg, outcomes, window={"from": "d", "to": "d"}, until=10_000.0, main_resets=[], judge_tree=None
+    )
+
+
+def _revise_flags(out: dict[str, Any]) -> dict[str, list[Any]]:
+    return {p["change_id"]: [h["in_session_revise"] for h in p["heads"]] for p in out["prs"]}
+
+
+def test_the_read_back_prints_the_n_rule_inputs() -> None:
+    block = (fnd("scope[a].purpose"),)
+
+    def both(sha: str, at: float, verdict: str, key: str) -> HeadFacts:
+        found = block if verdict == "REVISE" else ()
+        return head(sha, at, [rev(f"a-{sha}", verdict, found)], [rev(f"i-{sha}", verdict, found)], subject_key=key)
+
+    open_pr = plan_pr(4, [both("h4", 400.0, "REVISE", "k4")])
+    open_pr.state, open_pr.merged_at, open_pr.closed_at = "open", None, None
+    prs = [
+        plan_pr(1, [both("h1", 100.0, "REVISE", "k1")]),
+        plan_pr(2, [both("h2", 200.0, "PROCEED", "k2"), head("h2b", 210.0, subject_key="k2b")]),
+        plan_pr(3, [head("h3", 300.0, ins=[rev("i-h3", "REVISE", block)], subject_key="k3")]),
+        open_pr,
+        plan_pr(
+            5,
+            [head("h5a", 500.0, ins=[rev("i-h5a", "REVISE", block)], subject_key="k5a"), both("h5b", 510.0, "PROCEED", "k5b")],
+        ),
+    ]
+    out = _read_back(prs, ROW, PERSONA)
+    assert out["n_rule_inputs"] == {
+        "revise_prs": 1,
+        "paired_prs": 3,
+        "revise_pr_ids": ["1"],
+        "paired_pr_ids": ["1", "2", "5"],
+    }
+    assert _revise_flags(out) == {"1": [True], "2": [False, None], "3": [True], "4": [True], "5": [True, False]}
+
+    code_row = registration.parse_row(REG_TEXT, "code_reviewer")
+
+    def code_pr(number: int, h: HeadFacts, state: str = "closed") -> PrFacts:
+        pr = plan_pr(number, [h])
+        pr.changed_paths, pr.state = ("scripts/a.py",), state
+        if state == "open":
+            pr.merged_at = pr.closed_at = None
+        return pr
+
+    def code_head(sha: str, verdict: str) -> HeadFacts:
+        found = block if verdict == "REVISE" else ()
+        return head(sha, 100.0, [rev(f"a-{sha}", verdict, found)], [rev(f"i-{sha}", verdict, found)])
+
+    code = [
+        code_pr(11, code_head("c11", "REVISE")),
+        code_pr(12, code_head("c12", "PROCEED")),
+        code_pr(13, code_head("c13", "REVISE"), "open"),
+    ]
+    out = _read_back(code, code_row, "code_reviewer")
+    assert out["n_rule_inputs"] == {
+        "revise_prs": 1,
+        "paired_prs": 2,
+        "revise_pr_ids": ["11"],
+        "paired_pr_ids": ["11", "12"],
+    }
+    assert _revise_flags(out) == {"11": [True], "12": [False], "13": [True]}

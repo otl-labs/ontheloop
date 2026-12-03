@@ -36,10 +36,10 @@ Review the current branch's changes within the review scope built below, not the
 
 ## Review Process
 
-1. **Read the anchoring docs** - the plan file (via `bin/venv-python -m scripts.roadmap.find_plan`), `docs/PROJECT_CONTEXT.md`, and only the docs directly referenced by the changed files. Do not bulk-read the roadmaps or other large docs unless a changed file references them.
+1. **Read the anchoring docs** - the plan file, `docs/PROJECT_CONTEXT.md`, and only the docs directly referenced by the changed files. Do not bulk-read the roadmaps or other large docs unless a changed file references them.
 2. **Build the review file list**:
    a. Run `git diff --name-only origin/main` to get the list of changed files.
-   b. Read the plan file (via `bin/venv-python -m scripts.roadmap.find_plan`) and parse its Scope table for planned files.
+   b. Read the plan file and parse its Scope table for planned files.
    c. For each Python file in the changed + planned sets, run `bin/venv-python -m scripts.extract_imports <file>` to collect `src.*` direct imports.
    d. The review files are: **changed files + planned files + the files of the step (c) imports**, one level deep (e.g., `src.common.config` → `src/common/config.py`); test files only when `tests/` files are in the diff or the plan Scope. Report any issue in them.
    e. Skip whole directories (e.g. `src/data/handlers/`) unless files in them are review files.
@@ -212,7 +212,7 @@ Verdict: PROCEED | REVISE
 
 ---
 
-After producing the report, output all findings in the following structured format so the calling agent can file them using `scripts/ops_data_portal.py`:
+After producing the report, output all findings in the following structured format:
 
 ```
 CODE REVIEW FINDINGS - [YYYY-MM-DD]
@@ -227,9 +227,9 @@ FINDINGS:
 Last, output one line: `PERSONA_RESULT: ` and one JSON object, one findings item per finding above, in order:
 
 ```
-PERSONA_RESULT: {"verdict": "[PROCEED|REVISE]", "subject_sha": "[git rev-parse HEAD]", "subject_dirty": [true|false: uncommitted changes], "findings": [{"id": "[file]:[line]:[dimension]", "severity": "[Critical|High|Medium|Low]", "origin": "[mechanical|judgement]", "anchor": "[file]:[line]"}]}
+PERSONA_RESULT: {"verdict": "[PROCEED|REVISE]", "subject_sha": "[40-char sha]", "subject_dirty": [true|false], "findings": [{"id": "[file]:[line]:[dimension]", "severity": "[Critical|High|Medium|Low]", "origin": "[mechanical|judgement]", "anchor": "[file]:[line]"}]}
 ```
 
-dimension uses the code_reviewer contract's enum; origin is mechanical when a deterministic check could catch it.
+Before writing the line run `git rev-parse HEAD` and `git status --porcelain --untracked-files=no`: subject_sha is the 40-character sha printed, subject_dirty is true when the status printed any line; neither is ever null, a placeholder or left for the caller to fill. dimension uses the code_reviewer contract's enum; origin is mechanical when a deterministic check could catch it.
 
-Do not write or edit any file. Return the report to the caller and stop; the caller files each finding with `bin/venv-python -m scripts.ops_data_portal` (Decision 84).
+Edit no file; the caller files each finding (Decision 84).

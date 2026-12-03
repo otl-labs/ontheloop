@@ -171,7 +171,6 @@ ENTRIES: tuple[Entry, ...] = (
             "config/agent/data_quality/ops.yaml",
             "config/agent/data_quality/source_registry.yaml",
             "scripts/contract_rules.py",
-            "scripts/executor/jsonl_store.py",
             "src/schemas/rec.py",
             "src/common/ducklake_scd2_schema.py",
             "src/common/ducklake_write_rules.py",
@@ -315,6 +314,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "docs/contracts/ports.yaml",
+            "docs/contracts/structural-assumptions.yaml",
             "docs/contracts/inference-provider.yaml",
             "AGENTS.md",
             "docs/ROADMAP-PLATFORM.yaml",
@@ -338,6 +338,9 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "docs/contracts/project-configuration.yaml",
+            "docs/contracts/path-roles.yaml",
+            "docs/contracts/release-classification.yaml",
+            "docs/decisions-index.json",
             "docs/contracts/executor-personas.yaml",
             "ontheloop/*.yaml",
             "docs/contracts/ports.yaml",

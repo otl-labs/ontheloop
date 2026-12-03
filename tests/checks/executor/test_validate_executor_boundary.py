@@ -21,9 +21,9 @@ class TestValidateExecutorBoundary:
         "status": "open",
         "automatable": True,
         "risk": "low",
-        "file": "scripts/executor/plan.py",
-        "context": "Some context about the executor plan module.",
-        "acceptance": "`python -m pytest tests/test_executor_plan.py -x -q`",
+        "file": "scripts/llm/client.py",
+        "context": "Some context about the LLM client module.",
+        "acceptance": "`python -m pytest tests/test_llm_client.py -x -q`",
     }
 
     def _write_jsonl(self, tmp_path: Path, entries: list[dict]) -> Path:
@@ -40,7 +40,7 @@ class TestValidateExecutorBoundary:
         import copy
 
         rec = copy.deepcopy(self._VALID_REC)
-        # file matches "scripts/executor/" pattern, automatable:True, status:open
+        # file matches the "scripts/llm/client.py" pattern, automatable:True, status:open
         self._write_jsonl(tmp_path, [rec])
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
@@ -99,23 +99,6 @@ class TestValidateExecutorBoundary:
         assert "Decision 215" in declaration.reason
         assert "rec-4236" in declaration.reason
 
-    def test_executor_boundary_matches_new_prompt_path(self, tmp_path: Path) -> None:
-        """config/agent/executor/prompts/*.prompt.md is recognised as a boundary file.
-
-        Regression guard for T-1.7 config split: the YAML boundary_patterns must list
-        the new path so open recs targeting executor prompts are still flagged.
-        """
-        import copy
-
-        rec = copy.deepcopy(self._VALID_REC)
-        rec["file"] = "config/agent/executor/prompts/planning.prompt.md"
-        rec["acceptance"] = "`grep -q planning config/agent/executor/prompts/planning.prompt.md`"
-        self._write_jsonl(tmp_path, [rec])
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_executor_boundary(failed)
-        assert "Executor boundary validation" in failed
-
     def test_boundary_pattern_in_acceptance_only_not_flagged(self, tmp_path: Path) -> None:
         """A boundary pattern in the acceptance command but NOT the file is not a violation.
 
@@ -164,7 +147,7 @@ class TestLineLevelTolerance:
             "id": "rec-002",
             "status": "open",
             "automatable": True,
-            "file": "scripts/executor/plan.py",
+            "file": "scripts/llm/client.py",
         }
         log_dir = tmp_path / "logs"
         log_dir.mkdir(parents=True)
