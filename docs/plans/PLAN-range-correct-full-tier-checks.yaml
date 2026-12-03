@@ -49,15 +49,17 @@ scope:
   - scripts.checks.verification._graduation_git
 - file: scripts/checks/_range_leg_runner.py
   action: Create
-  purpose: 'Stdlib-only leg runner, run as a script from a temp copy: imports the worktree''s scripts.checks.registry lazily, runs
-    each named check under registry.outcome_scope, catches each check''s exception as a label ''raised: <type>: <msg>'' and continues,
+  purpose: 'Stdlib-only leg runner, run as a script from a temp copy (main(argv) also callable in-process, so tests reach its per-file
+    coverage): imports the worktree''s scripts.checks.registry lazily; a name absent from that registry''s full_sequence() is written
+    as a skip declaration ''not registered at <sha8>'' without resolving it; runs each other named check under registry.outcome_scope, catches each check''s exception as a label ''raised: <type>: <msg>'' and continues,
     and writes one JSON object {check: {failed, declaration, failure_detail}} to the path it is given. A registry missing resolve/full_sequence/outcome_scope/pop_declaration/pop_failure_detail
     writes one setup error.'
 - file: scripts/checks/validation_result.py
   action: Modify
   purpose: 'dispatch_recording passes fn through _range_legs.wrap(name, fn) before calling it, loading _range_legs by module string
     (importlib.import_module, as the manifests load checks) and only when FULL_TIER_PREV is set (unset: no load, dispatch byte-identical);
-    nothing else changes. No static import edge from this shipped module to the repository_only leg modules (Decision 292 cl.5;
+    if that load fails (ImportError, e.g. a pinned build without the repository_only module), every dispatched check gets a
+    ''[range legs] load failed'' label, never an uncaught abort; nothing else changes. No static import edge from this shipped module to the repository_only leg modules (Decision 292 cl.5;
     rec-5814''s planned shipped-imports-repository_only rule). The four pre_globs widenings below stay, since the closure lint
     cannot see a module-string load.'
 - file: docs/contracts/release-classification.yaml
@@ -77,7 +79,9 @@ scope:
     validate_weakening_dispositions, validate_handoff_full_tier, validate_tier_a_amendment_guard, validate_delegated_key_changes,
     validate_mechanical_conflicts, validate_range_legs] (validate_mechanical_conflicts by the enforced rule: its closure imports
     scripts.session.rebase_resolve, which references resolve_declared_plans; critique r3 CENSUS-02; the build re-runs the census,
-    since closures grow); union: every other diff-aware full-tier check (transitive census), basis: no false red on the 56 windows
+    since closures grow); dynamic_loads: the non-literal loads the census cannot resolve, each with its target or none and a basis;
+    union (validate_test_coverage named with a basis: it reaches get_status_aware_diff through a file-path load of scripts/test_coverage_checker.py,
+    critique r4 5C-DYN-01, and judges coverage of the range''s changed files at head, no plan read and no pairing): every other diff-aware full-tier check (transitive census), basis: no false red on the 56 windows
     of 2026-12-03, false greens unmeasured; per-name basis on each per_commit entry. Rule, split by enforcement: enforced - a check
     whose import closure reaches plan_paths_from_changed, resolve_declared_plans or _implementation_merge is per_commit, and per_commit
     never shrinks against the base ref; judged - a check that pairs files or entries across the diff or ratchets base against head
@@ -96,7 +100,12 @@ scope:
     stays as is): block present and well-formed (mapping; per_commit and union lists of unique strings; residuals a non-empty list
     with unique ids and an owning rec each; anything else fails), every name a full-tier check, lists disjoint. Transitive census
     at name level: for each full-tier check, walk its module''s import closure with validate_pre_glob_closure''s _closure_view/_closure_modules
-    (honouring _PRUNED_EDGES) and flag a module, other than the defining scripts/checks/_common.py, whose AST references push_context_base,
+    (honouring _PRUNED_EDGES), extended by dynamic loads: in each closure module, importlib.import_module with a string-literal
+    target, or importlib.util.spec_from_file_location whose path is a string literal or a join of string literals onto _common.ROOT
+    (directly or through a local assigned once), adds the target module and its closure; any other dynamic load must be named
+    in range_legs.dynamic_loads (module, target or none, basis; e.g. registry.py''s manifest dispatch, each check being its own
+    census root), else the census fails naming it. Flag a module, other than the defining scripts/checks/_common.py and the leg
+    harness itself (_range_legs.py, _range_leg_runner.py, which dispatch checks rather than judge a diff), whose AST references push_context_base,
     status_diff_base, get_changed_files or get_status_aware_diff (attribute, bare name or aliased import) - such a check is in
     one list - or plan_paths_from_changed, resolve_declared_plans or _implementation_merge - such a check is per_commit. Never-shrink:
     every per_commit name at the base ref (push_context_base or origin/main) stays per_commit unless the check left the full tier;
@@ -119,9 +128,10 @@ scope:
   purpose: 'CLI for rec-5501''s build and this plan''s VP: --window P..H (repeatable; P and H any git revisions, resolved with git rev-parse), --newest N (repeatable; the newest N first-parent
     merges ending at HEAD), --windows-file PATH (one ''head prev'' per line). Each window runs like production: per_commit checks
     through the per-commit legs (each commit''s own code), union checks in one runner subprocess at the window head with FULL_TIER_PREV=prev
-    (the head''s code); --union runs every classified check in that one head subprocess (legs off). Prints one line per red: RESIDUAL
-    dependencies_newer_than_commit when uv.lock or pyproject.toml changed between the leg commit and the window head, else RED;
-    exits 0 only when no RED line printed.'
+    (the head''s code); --union runs every classified check in that one head subprocess (legs off). Prints one line per failure
+    label, ''<KIND> <prev8>..<head8> <check> <label>'' (a leg label keeps its ''[range leg <sha8>]'' prefix): KIND is RESIDUAL
+    (dependencies_newer_than_commit) when uv.lock or pyproject.toml differs between the judged commit and the environment the
+    replay runs in (the current checkout''s lock), else RED; exits 0 only when no RED line printed.'
 - file: tests/checks/test__range_legs.py
   action: Create
   purpose: 'range_pairs and the legs on synthetic git repos: one-commit range unchanged; three-commit legs with prefixed labels;
@@ -136,7 +146,8 @@ scope:
   purpose: 'Census guard: unclassified direct, helper-mediated and aliased-import callers fail; _common.py''s own references are
     not counted; a plan reader in union fails; overlap, unknown name, malformed block, missing residuals and missing residual owner
     fail; never-shrink fails on a dropped name and on a malformed base block, passes with a NOTE when the base has no block, fails
-    on an unresolvable base; the live contract passes; an edit to a .py file outside scripts/checks (scripts/session/rebase_resolve.py)
+    on an unresolvable base; the live contract passes; a check reaching get_status_aware_diff through a spec_from_file_location
+    target (validate_test_coverage''s shape) must be classified, and an undeclared non-literal dynamic load fails; an edit to a .py file outside scripts/checks (scripts/session/rebase_resolve.py)
     selects validate_range_legs under --pre; the three leg modules classify repository_only and add no gated repository-path
     literal.'
 - file: tests/checks/verification/validate_scope_boundary/test_range_legs.py
@@ -196,6 +207,7 @@ verification_plan:
     tests/checks/deps/test_validate_range_legs.py::test_plan_reading_check_in_union_fails tests/checks/deps/test_validate_range_legs.py::test_per_commit_shrink_against_base_fails
     tests/checks/deps/test_validate_range_legs.py::test_transitive_caller_must_be_classified tests/checks/deps/test_validate_range_legs.py::test_live_contract_classifies_every_diff_aware_check
     tests/checks/deps/test_validate_range_legs.py::test_edit_outside_checks_selects_census tests/checks/deps/test_validate_range_legs.py::test_leg_modules_repository_only_and_counter_clean
+    tests/checks/deps/test_validate_range_legs.py::test_dynamic_load_reaching_diff_base_must_be_classified
     tests/ci/test_range_replay.py::test_union_red_legs_green_on_synthetic_window tests/ci/test_range_replay.py::test_residual_attributed_red_exits_zero
     tests/checks/ci_guards/test_validate_full_tier_range.py tests/checks/verification/test__manifest.py tests/checks/deps/test__manifest.py
     -q
@@ -208,13 +220,18 @@ verification_plan:
   phase: pre-deploy
   action: Real-range replay, red before (union) and green after (legs).
   command: bash -c 'set -o pipefail; bin/venv-python -m scripts.ci.range_replay --union --window 00d8b02c..7b3bb639 --window 7177bcf1..21c70f9a
-    | tee /tmp/union.out; echo "union=$?"; n=$(grep -cE "^RED .*validate_scope_boundary" /tmp/union.out); echo "scope_reds=$n"; bin/venv-python -m scripts.ci.range_replay
-    --window 00d8b02c..7b3bb639 --window 7177bcf1..21c70f9a | tee /tmp/legs.out; l=$?; echo "legs=$l"; m=$(grep -cE "^(RED|RESIDUAL)" /tmp/legs.out); echo "legs_reds=$m"; [ "$n" -ge 2 ] && [
-    "$l" -eq 0 ] && [ "$m" -eq 0 ]'
-  expected: union=1, scope_reds at least 2 (a validate_scope_boundary RED in each window), legs=0, legs_reds=0, and exit status
-    0.
-  fix_if: 'union=0 or no scope-boundary RED (the replay is not exercising the range); a crash shows as a nonzero status with pipefail;
-    a legs RED or RESIDUAL line: compare with that commit''s single-merge verdict.'
+    | tee /tmp/union.out; u=$?; echo "union=$u"; a=$(grep -cE "^RED 00d8b02c\.\.7b3bb639 validate_scope_boundary " /tmp/union.out);
+    b=$(grep -cE "^RED 7177bcf1\.\.21c70f9a (validate_file_location_roots|validate_vp_replay) " /tmp/union.out); echo "w1_scope=$a
+    w2_ratchet_or_replay=$b"; bin/venv-python -m scripts.ci.range_replay --window 00d8b02c..7b3bb639 --window 7177bcf1..21c70f9a
+    | tee /tmp/legs.out; l=$?; echo "legs=$l"; m=$(grep -cE "^(RED|RESIDUAL)" /tmp/legs.out); echo "legs_reds=$m"; [ "$u" -eq 1
+    ] && [ "$a" -ge 1 ] && [ "$b" -ge 1 ] && [ "$l" -eq 0 ] && [ "$m" -eq 0 ]'
+  expected: 'union=1; w1_scope at least 1 (validate_scope_boundary reds the two-merge window in union, probe k2_0); w2_ratchet_or_replay
+    at least 1 (validate_file_location_roots or validate_vp_replay reds the four-merge window in union, probe k4_14: a later ratchet
+    and a head replay); legs=0, legs_reds=0, exit status 0.'
+  fix_if: 'union=0 or a zero window count (the replay is not exercising the range); a crash shows as a nonzero status with pipefail;
+    a legs RED or RESIDUAL line: compare with that commit''s single-merge verdict; a union-check RED that also reproduces in the
+    window head''s own single-merge run (head^..head) is INHERITED from main at that head (e.g. rec-5936), not a leg defect: list
+    it in the build report and rerun the step excluding only that line.'
   hermetic: false
   graduation: not-applicable
 - step: 4
@@ -226,7 +243,8 @@ verification_plan:
   expected: sweep=0, reds=0 and exit status 0; any RESIDUAL line names dependencies_newer_than_commit and is listed in the build
     report.
   fix_if: 'A RED line: replay that window''s commit singly with its own code (the probe''s harness) to separate a real single-commit
-    red from a leg defect.'
+    red from a leg defect; a union-check RED that also reproduces in the window head''s single-merge run is INHERITED (as step
+    3), listed in the build report, not a leg defect.'
   hermetic: false
   graduation: not-applicable
 - step: 5
@@ -290,7 +308,8 @@ test_obligations:
   test_selector: tests/checks/test__range_legs.py::test_dispatch_recording_routes_through_range_legs
   red_green_expectation: red before, green after
 - source: scripts/ci/range_replay.py
-  behavior: union reds and legs greens a synthetic multi-merge window; residual-attributed reds exit 0
+  behavior: union reds and legs greens a synthetic multi-merge window; residual-attributed reds exit 0 (tests call main(argv) in-process
+    for per-file coverage)
   verification_step: 2
   test_selector: tests/ci/test_range_replay.py::test_union_red_legs_green_on_synthetic_window
   red_green_expectation: red before (module absent), green after
@@ -597,6 +616,54 @@ gate_rounds:
   round: 5
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:6bcc6ae52fb14222d49f11fb109f1f8da1dea7565033ebb7e0e6cbcd743a8fef
+- gate: plan-critique
+  round: 4
+  verdict: REVISE
+  blocking: 2
+  nits: 5
+  findings:
+  - id: 12c:R4-VP3-01
+    severity: blocking
+    origin: mechanical
+    anchor: verification_plan[step=3].command
+    subject: window counts against probe evidence
+    disposition: fixed
+  - id: 5c:R4-5C-DYN-01
+    severity: blocking
+    origin: judgement
+    anchor: scope[scripts/checks/deps/validate_range_legs.py].purpose
+    subject: dynamic loads unexamined
+    disposition: fixed
+  - id: 10:R4-UNION-01
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=3,4,5]
+    subject: inherited head-state reds
+    disposition: applied-wording
+  - id: 10:R4-RESID-ENV-01
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/ci/range_replay.py].purpose
+    subject: residual compares the wrong lock
+    disposition: applied-wording
+  - id: 5c:R4-RUNNER-SKIP-01
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/checks/_range_leg_runner.py].purpose
+    subject: runner-side skip unstated
+    disposition: applied-wording
+  - id: 12c-1:R4-COV-01
+    severity: nit
+    origin: judgement
+    anchor: test_obligations[source=scripts/checks/_range_leg_runner.py]
+    subject: subprocess-only coverage
+    disposition: applied-wording
+  - id: 10:R4-IMPORT-01
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/checks/validation_result.py].purpose
+    subject: load failure outcome
+    disposition: applied-wording
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
