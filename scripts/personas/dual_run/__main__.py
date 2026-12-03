@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.ci.push_scope import confined_to_plans
+from scripts.paths import current
 from scripts.persona_contracts import findings_read
 from scripts.persona_contracts.findings import FindingRow
 from scripts.persona_contracts.findings_read import Get, ReadError, _paged
@@ -25,9 +26,6 @@ from scripts.personas import resolve_pr
 from scripts.personas.dual_run import count, pairing, plan_pairing, records, registration
 from scripts.personas.dual_run.judge import Finding, HeadFacts, PrFacts, Review
 from scripts.personas.dual_run.registration import REF, Git, GitError, RegistrationError, make_git, tree_hash
-
-ROOT = Path(__file__).resolve().parents[3]
-
 
 CI_WORKFLOW = "ci.yml"
 UPDATE_BRANCH_MESSAGE = "Merge branch"
@@ -366,8 +364,9 @@ def _show_at(git: Git, repo: str) -> plan_pairing.ShowAt:
     return at
 
 
-def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Path = ROOT) -> dict[str, object]:
+def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Path | None = None) -> dict[str, object]:
     findings_read._days(day_from, day_to)
+    root = root if root is not None else current().project_root
     git = make_git(root)
     reg = registration.load_registration(git, persona)
     repo = os.environ.get("GITHUB_REPOSITORY", findings_read.DEFAULT_REPO)
