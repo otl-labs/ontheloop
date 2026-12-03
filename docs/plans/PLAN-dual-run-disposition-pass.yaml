@@ -57,7 +57,16 @@ scope:
       phrasing style is not a lane tell. Claims are relabelled C1..Cn in an order shuffled with
       --seed and written as <dir>/packets/<persona>/<input>.json holding only input id, plan path, head sha and per claim
       {claim_id, anchor, claimed_severity, title}; <dir>/key-<persona>.json maps each claim to lane, original finding id,
-      run ref and the items it decides (one key per persona, so a second run never overwrites the first).
+      run ref and the items it decides (one key per persona, so a second run never overwrites the first). Decisive
+      claims of break and divergent_high items (the read-back prints only the subject verdict, not which claims
+      differ): packets rebuilds the item's PR facts through the read-back's own loaders in
+      scripts.personas.dual_run.__main__ (pr_facts and the findings loaders read_back calls, imported, never copied;
+      plan_blob in-session inheritance applied as pairing.pair_pr applies it), then for the item's head runs
+      judge.judge(pairing.in_session_side(head), pairing.actions_review(head), row) and takes unmatched_in_session.
+      The decisive claims are the in-session claims whose subject (pairing._subject) equals one of those findings'
+      subjects; the key lists them per item. A decisive finding with no claim (its title line missing) makes the item
+      unjudgeable_claim; a recomputed outcome that differs from the item's kind makes it outcome_mismatch; an empty
+      unmatched_in_session (a break whose in-session blocking findings all matched) makes it no_decisive_claim.
   - file: scripts/personas/disposition/screen.py
     action: Create
     purpose: >-
@@ -82,9 +91,10 @@ scope:
       of the read-back -> name_collision (measured on the backlog: 18 plan_critic items on 8 heads, 13 of them on 3
       colliding names; upstream fix rec-5996); kind outside break, divergent_high, actions_only_high and under_graded
       (unstable) -> unhandled_kind; a decisive claim left out of the packets -> unjudgeable_claim; no decisive claim ->
-      no_decisive_claim. Decisive claims: actions_only_high, the Actions claim named by the subject; under_graded, the
-      in-session claim named by the subject; break and divergent_high (subject verdict), the in-session blocking claims
-      the read-back lists as unmatched (judge.py unmatched_ref).
+      no_decisive_claim; packets' recomputed outcome differing from the kind -> outcome_mismatch. Decisive claims:
+      actions_only_high, the Actions claim named by the subject; under_graded, the in-session claim named by the
+      subject; break and divergent_high (subject verdict), the claims packets' key lists for the item (judge.judge's
+      unmatched_in_session, recomputed by packets).
       Step 2, mark per decisive claim: the judge's holds/not/either/cannot plus severity (the row's blocking or nit
       severities) give one of five marks, holds_blocking, holds_nit, not, either, cannot; an operator mark on a sampled
       claim replaces it (matters -> holds_blocking, a claim that holds and touches his cost, taste or acceptable risk
@@ -119,8 +129,10 @@ scope:
       subject_mismatch -> subject_mismatch/wrong_anchor; (ii) any actions_miss -> actions_miss with the cause of the
       first such cell in claim-id order; (iii) any both_defensible -> both_defensible with the first such cell's cause;
       (iv) else in_session_false_alarm with the first such cell's cause. subject_mismatch cells count only in (i).
-      Step 7, cause override: an actions_miss result whose cause-giving claim has needs_outside_repo true reads cause
-      input_asymmetry when the row's cause_class vocabulary lists it, else out_of_reach. cite_gap is a judge cause
+      Step 7, cause override: an actions_miss result from an actions_miss/J cell (the Actions lane missed the issue
+      outright, not a nit grading of it) whose cause-giving claim has needs_outside_repo true reads cause
+      input_asymmetry when the row's cause_class vocabulary lists it, else out_of_reach; actions_miss/severity_grading
+      cells keep severity_grading. cite_gap is a judge cause
       mark (the claim concerns a missing or wrong Decision or contract citation), never derived: plan_critic heads
       carry no cite_difference (pairing.py sets it from both reviews' cites, which only scout reviews carry; 0 of the
       backlog's plan_critic heads print one), so there is nothing to derive it from (consult Q5 adapted).
@@ -137,8 +149,8 @@ scope:
       mark, disposed_on today and registration_sha256 the read-back JSON's own registration_sha256 (the registration
       the item was found under; refused when the read-back lacks it); it never rewrites an existing file. coverage
       lists every read-back item as recorded, undecided (masked_subject, name_collision, unhandled_kind,
-      unjudgeable_claim, no_decisive_claim or cannot_determine), excluded, open or already_recorded, and prints
-      "unaccounted <n>" and "new_files <n>" (git diff --name-only --diff-filter=A origin/main...HEAD under
+      unjudgeable_claim, no_decisive_claim, outcome_mismatch or cannot_determine), excluded, open or already_recorded,
+      and prints "unaccounted <n>", one "undecided <reason> <n>" line per reason, and "new_files <n>" (git diff --name-only --diff-filter=A origin/main...HEAD under
       audits/dual-run/<persona>/). report writes <dir>/REPORT.md: gate source and figures, the Fable and repeat
       agreement, erring_lane by area (cost, taste, risk, technical) and by impact (approach, local) per persona, the
       undecided list, and the two blindness residuals (cards never read gate_rounds or finding-naming context rows;
@@ -180,7 +192,9 @@ scope:
       test_unhandled_kind_reads_undecided, test_cells_key_set_is_complete (CELLS holds exactly the 50 (kind, grouping,
       mark) keys of derive's grid), test_cannot_guard_precedes_grouping (a grouped cannot claim reads cannot_determine),
       test_aggregation_precedence (each of the four steps for break and divergent_high),
-      test_registration_sha_comes_from_the_readback, test_tells_flag_critique_id_shapes,
+      test_registration_sha_comes_from_the_readback, test_decisive_claims_match_judge_unmatched_in_session (break and
+      divergent_high fixtures: the decisive set equals judge.judge's unmatched_in_session, and a matched in-session
+      blocking claim the judge did not group with its Actions match is not decisive), test_cause_override_spares_severity_cells, test_tells_flag_critique_id_shapes,
       test_sample_leans_to_cost_taste_risk, test_sample_keeps_code_reviewer_floor, test_gate_falls_back_to_llm_repeat
       (fewer than 10 matters or not marks, judge against repeat on the derived class, 0.80 threshold),
       test_dir_inside_checkout_is_refused, test_committed_records_parse (every
@@ -235,7 +249,8 @@ verification_plan:
     expected: prints tells 0
     fix_if: a hit is listed; fix the packet builder or rewrite that card, re-run tells, and judge nothing until it prints tells 0
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: reads transient pass-directory state on the shared network mount, outside the repository; it cannot run as a CI regression guard
   - step: 4
     phase: pre-deploy
     action: The gate passes before records are written.
@@ -243,7 +258,8 @@ verification_plan:
     expected: prints the gate source (operator or llm_repeat), the judged count, the agreement and PASS
     fix_if: FAIL; write no record, stop, and report the figures to the coordinator and this plan's planner (stop trip 2)
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: reads transient pass-directory state on the shared network mount, outside the repository; it cannot run as a CI regression guard
   - step: 5
     phase: pre-deploy
     action: Every backlog item is accounted for, per persona.
@@ -251,14 +267,14 @@ verification_plan:
       for p in plan_critic code_reviewer; do bin/venv-python -m scripts.personas.disposition coverage
       --dir /mnt/project-files/dual-run-disposition-pass/run --persona "$p"
       --readback "/mnt/project-files/dual-run-disposition-pass/run/readback-$p.json"; done
-    expected: each persona prints unaccounted 0, and its recorded count equals the new_files count it prints
-    fix_if: an item is unaccounted; re-run records for it or list it as undecided with its reason
+    expected: each persona prints unaccounted 0 and undecided outcome_mismatch 0, its recorded count equals the new_files count it prints, and any no_decisive_claim item is a break (divergent_high has at least one unmatched in-session claim by judge.py's definition) and is listed in the PR body
+    fix_if: an item is unaccounted, re-run records for it or list it as undecided with its reason; an outcome_mismatch above 0, or a divergent_high item reading no_decisive_claim, means packets' recomputation disagrees with the read-back, so write no further record, stop and report to this plan's planner for an amendment
     hermetic: false
     graduation: not-applicable
   - step: 6
     phase: pre-deploy
     action: No pass material is tracked in the repository.
-    command: git diff --name-only origin/main...HEAD | grep -vE '^(scripts/personas/disposition/|scripts/personas/dual_run/(records|__main__)\.py|tests/personas/test_(dual_run_strengths|disposition)\.py|docs/contracts/release-classification\.yaml|docs/plans/PLAN-dual-run-disposition-pass\.yaml|config/agent/verification_registry/entries/dual-run-disposition-pass-units\.yaml|audits/dual-run/(plan_critic|code_reviewer)/[0-9a-f]{12}-[0-9a-f]{12}\.yaml)$' | wc -l
+    command: git diff --name-only origin/main...HEAD | grep -vE '^(scripts/personas/disposition/[a-z_]+\.py|scripts/personas/dual_run/(records|__main__)\.py|tests/personas/test_(dual_run_strengths|disposition)\.py|docs/contracts/release-classification\.yaml|docs/plans/PLAN-dual-run-disposition-pass\.yaml|config/agent/verification_registry/entries/dual-run-disposition-pass-units\.yaml|audits/dual-run/(plan_critic|code_reviewer)/[0-9a-f]{12}-[0-9a-f]{12}\.yaml)$' | wc -l
     expected: prints 0
     fix_if: a packet, card, key, text or other file is tracked; remove it from the branch
     hermetic: false
@@ -301,6 +317,21 @@ test_obligations:
     behavior: packets hold no lane tell; the shuffle is seeded and the key round-trips
     verification_step: 1
     test_selector: tests/personas/test_disposition.py::test_packets_carry_no_lane_tell
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/disposition/packets.py
+    behavior: break and divergent_high decisive claims equal judge.judge's unmatched_in_session for the head
+    verification_step: 1
+    test_selector: tests/personas/test_disposition.py::test_decisive_claims_match_judge_unmatched_in_session
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/disposition/derive.py
+    behavior: records refuses without a PASS gate.json
+    verification_step: 1
+    test_selector: tests/personas/test_disposition.py::test_records_refuse_without_a_passing_gate
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/disposition/derive.py
+    behavior: coverage accounts every item as recorded, undecided with its reason, excluded, open or already_recorded
+    verification_step: 1
+    test_selector: tests/personas/test_disposition.py::test_no_record_for_open_excluded_recorded_or_undecided_items
     red_green_expectation: red before (module absent), green after
   - source: scripts/personas/disposition/screen.py
     behavior: tells finds lane tokens in every field and lane words only outside verbatim quotes
@@ -364,7 +395,7 @@ context:
   - "Backlog: /mnt/project-files/persona-telemetry-analysis/evidence/readback-{plan_critic,code_reviewer}-1130-1203.json (135 and 7 undisposed items). Design consult: /mnt/project-files/dual-run-disposition-pass/advisor-brief/ADVICE.md (adopted: per-claim judging, derived erring_lane, script outside the reset tree, merged-or-closed only; adapted: the operator gate replaces the consult's Fable tie-break, and Fable reads the sample for the report only)."
   - "Overlaps: PLAN-code-reviewer-calibration (rec-5753) records PR 2610 and PR 2639, hence the excludes; PLAN-dual-run-repository-only (rec-5959, Decision Growth) edits release-classification.yaml and dual_run/__main__.py; rec-5993's plan (scout alignment) edits dual_run; whichever builds second rebases."
   - "red_overlap 2026-12-03 19:10 UTC: blocked by rec-5936 (slo_breached, product_regression, no shared paths). Deferral: this plan touches none of its paths and does not repair it; the 'Investigate CI red rec-5944' thread is working on that red (same cause suspected, inferred)."
-  - "Convergence escalation 2026-12-03: critique r3's DDP3-01 was a further blocking finding on the derive.py row (the escalation was due at r2, DDP2-01, and was missed). The convergence consult handed back without a ruling because its brief disclosed the planner's lean; its advice (enumerated grid, universal cannot guard, separate aggregation list, completeness node) is adopted. Operator chose one more round with the full grid (2026-12-03 19:45 UTC)."
+  - "Convergence escalation 2026-12-03: critique r3's DDP3-01 was a further blocking finding on the derive.py row (the escalation was due at r2, DDP2-01, and was missed). The convergence consult handed back without a ruling because its brief disclosed the planner's lean; its advice (enumerated grid, universal cannot guard, separate aggregation list, completeness node) is adopted. Operator chose one more round with the full grid (2026-12-03 19:45 UTC). Critique r4 found a further blocking gap on the same row (DDP4-01, no source for break decisive claims); operator chose one more round (2026-12-03 20:08 UTC)."
   - "Frame (critique r1 Q2): code and append-only records ship in one PR by the operator's one-plan sign-off; a records PR after a tool PR was considered and not taken."
   - "Gotcha: subjects are the read-back's own (pairing.py _subject: a finding id, else file:line; verdict for break and divergent_high); record_name hashes the subject exactly as printed. Actions titles exist only in the check text lines; results artifacts have expired (1-day retention)."
   - "Gotcha: plan_critic rows are calibrating, so the build is a different session from every backlog plan's author; reading those PRs' check runs is allowed for building packets only, and nothing read there goes to the card writer or judge except through packets. The build PR is itself under the code_reviewer dual-run (implement.md Dual-run head review): the build session never reads packet, key, card or text contents itself and never puts them in its head-review subagent's prompt (DDP2-07)."
@@ -422,6 +453,21 @@ gate_rounds:
       - {id: DDP3-04, severity: nit, origin: judgement, anchor: "execution_steps[2]", subject: "card writer elides critique-id citations as [finding-ref]; tells scans the id shape; residual in REPORT.md; ids dropped from plan rows", disposition: fixed}
       - {id: DDP3-05, severity: nit, origin: judgement, anchor: "test_obligations[3]", subject: "named nodes and obligations for the code_reviewer sample floor and the llm_repeat gate branch", disposition: fixed}
       - {id: DDP3-06, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "registration_sha256 taken from the read-back JSON, refused when absent", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator
+    category_consistency: []
+    findings:
+      - {id: DDP4-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "break and divergent_high decisive claims had no source; packets recomputes judge.judge unmatched_in_session through the read-back's loaders, tested; outcome_mismatch reason", disposition: fixed}
+      - {id: DDP4-02, severity: nit, origin: judgement, anchor: "verification_plan[3].graduation", subject: "VP3 and VP4 waive with a reason (transient pass-dir state)", disposition: fixed}
+      - {id: DDP4-03, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "cause override limited to actions_miss/J cells, tested", disposition: fixed}
+      - {id: DDP4-04, severity: nit, origin: mechanical, anchor: "verification_plan[6].command", subject: "VP6 allowlist admits only .py files under the package", disposition: fixed}
+      - {id: DDP4-05, severity: nit, origin: judgement, anchor: "test_obligations", subject: "obligations for the gate refusal and coverage accounting", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
