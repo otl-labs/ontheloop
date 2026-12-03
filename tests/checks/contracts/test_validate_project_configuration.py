@@ -31,6 +31,7 @@ _COPIED = (
     "docs/contracts/release-classification.yaml",
     "docs/contracts/executor-personas.yaml",
     "docs/contracts/inference-provider.yaml",
+    "docs/contracts/decision-entry.yaml",
     "docs/ROADMAP-PLATFORM.yaml",
     "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
     "docs/DECISIONS.md",
@@ -68,7 +69,7 @@ def root(tmp_path: Path) -> Path:
         _touch(tmp_path, rel)
     files = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["files"]
     (tmp_path / files["project_file"]).parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / files["project_file"]).write_text("project: {}\n", encoding="utf-8")
+    (tmp_path / files["project_file"]).write_text("schema_version: 1\n", encoding="utf-8")
     for row in yaml.safe_load((_REPO / _ROLES).read_text(encoding="utf-8"))["roles"].values():
         if row["path"].endswith("/"):
             (tmp_path / row["path"]).mkdir(parents=True, exist_ok=True)
@@ -386,7 +387,7 @@ def test_rejects_unparseable_project_file(root: Path, capsys: pytest.CaptureFixt
 
 
 def test_project_file_without_a_gates_key_passes(root: Path) -> None:
-    _project_file(root).write_text("other: 1\n", encoding="utf-8")
+    _project_file(root).write_text("schema_version: 1\nproject: {ref: demo}\n", encoding="utf-8")
     _seed_every_reader(root)
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
@@ -571,3 +572,93 @@ def test_local_state_hook_reads_the_index(tmp_path: Path) -> None:
     assert hook_rc("near", "100644", "ontheloop/.localfoo/q") == 0
     assert hook_rc("settings", "100644", "ontheloop/project.yaml") == 0
     assert hook_rc("empty", "", "") == 0
+
+
+def _failure_text(root: Path, capsys: pytest.CaptureFixture[str]) -> str:
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    out = capsys.readouterr().out
+    assert failed == ["Project configuration contract"], out
+    return out
+
+
+def test_rows_carry_a_type_by_kind(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, lambda d: _row(d, "clouds.aws.region").pop("type"))
+    _expect_failure(root, capsys, "setting clouds.aws.region: a project or machine row with a file home needs a type")
+    _mutate(root, lambda d: _row(d, "clouds.aws.region").update(type="string"))
+    _mutate(root, lambda d: _row(d, "ports.change_surface.github.token").update(type="string"))
+    _expect_failure(root, capsys, "ports.change_surface.github.token: carries a type")
+    _mutate(root, lambda d: _row(d, "ports.change_surface.github.token").pop("type"))
+    _mutate(root, lambda d: _row(d, "project.capability_class.members").update(variable="OTL_MEMBERS"))
+    _expect_failure(root, capsys, "a mapping row takes no variable")
+    _mutate(root, lambda d: _row(d, "project.capability_class.members").update(variable=None))
+    cases = [
+        ({"enum": []}, "enum needs a non-empty list of unique strings"),
+        ({"enum": ["a", "a"]}, "enum needs a non-empty list of unique strings"),
+        ({"enum": ["a"], "extra": 1}, "Extra inputs are not permitted"),
+        ("float", "is not one of"),
+    ]
+    for bad, needle in cases:
+        _mutate(root, lambda d, bad=bad: _row(d, "gates.plan_critic.advisory_runs").update(type=bad))
+        _expect_failure(root, capsys, needle)
+
+
+def test_defaults_conform_to_type(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, lambda d: _row(d, "gates.verdict_app.app_id")["defaults"].update(local="5817535", cloud="5817535"))
+    _expect_failure(root, capsys, "gates.verdict_app.app_id: defaults.local is not a value of the row's type")
+    _mutate(root, lambda d: _row(d, "gates.verdict_app.app_id")["defaults"].update(local=True, cloud=True))
+    _expect_failure(root, capsys, "gates.verdict_app.app_id: defaults.local is not a value of the row's type")
+    _mutate(root, lambda d: _row(d, "gates.verdict_app.app_id")["defaults"].update(local=5817535, cloud=5817535))
+    _mutate(root, lambda d: _row(d, "gates.plan_critic.advisory_runs")["defaults"].update(local="maybe", cloud="maybe"))
+    _expect_failure(root, capsys, "gates.plan_critic.advisory_runs: defaults.local is not a value of the row's type")
+
+
+def _set_layers(row_id: str, **layers: Any) -> Callable[[dict[str, Any]], None]:
+    def apply(d: dict[str, Any]) -> None:
+        row = _row(d, row_id)
+        row["layers"] = {**row.get("layers", {}), **layers}
+
+    return apply
+
+
+_GATE = "gates.plan_critic.verdict_source"
+
+
+@pytest.mark.parametrize(
+    ("layers", "needle"),
+    [
+        ({"use": ["nonsense", "built_in_default"]}, "layers.use must be a non-empty proper subsequence"),
+        ({"use": ["built_in_default", "project_file"]}, "layers.use must be a non-empty proper subsequence"),
+        ({"use": ["project_file", "project_file"]}, "layers.use must be a non-empty proper subsequence"),
+        ({"use": []}, "layers.use must be a non-empty proper subsequence"),
+        (
+            {"use": ["flag", "override_variable", "clone_file", "project_file", "built_in_default"]},
+            "layers.use must be a non-empty proper subsequence",
+        ),
+        ({"use": ["built_in_default"]}, "layers.use omits ['project_file'], a file home the row names"),
+        ({"by": []}, "layers.by must be a non-empty list"),
+        ({"by": ["Decision 264 cl.4"]}, "does not match id_grammar.pattern"),
+        ({"by": ["dec-264#c4"]}, "must be an otl clause id"),
+        ({"by": ["otl-264"]}, "must be an otl clause id"),
+        ({"by": ["otl-224#c3"]}, "cites Decision 224"),
+        ({"by": ["otl-999#c1"]}, "names no existing Decision"),
+        ({"extra": 1}, "extra"),
+    ],
+)
+def test_layers_are_an_ordered_subset_of_precedence(
+    root: Path, capsys: pytest.CaptureFixture[str], layers: dict[str, Any], needle: str
+) -> None:
+    _mutate(root, _set_layers(_GATE, **layers))
+    assert needle in _failure_text(root, capsys)
+
+
+def test_layers_on_a_secret_row_and_a_missing_grammar_fail(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(
+        root, lambda d: _row(d, "ports.change_surface.github.token").update(layers={"use": ["flag"], "by": ["otl-264#c4"]})
+    )
+    assert "layers apply only to a project or machine row" in _failure_text(root, capsys)
+    _mutate(root, lambda d: _row(d, "ports.change_surface.github.token").pop("layers"))
+    (root / "docs/contracts/decision-entry.yaml").unlink()
+    assert "id_grammar.pattern cannot be used for rule (q)" in _failure_text(root, capsys)
+    (root / "docs/contracts/decision-entry.yaml").write_text("id_grammar: {}\n", encoding="utf-8")
+    assert "id_grammar.pattern cannot be used for rule (q)" in _failure_text(root, capsys)

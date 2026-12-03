@@ -345,6 +345,8 @@ ENTRIES: tuple[Entry, ...] = (
             "ontheloop/*.yaml",
             "docs/contracts/ports.yaml",
             "scripts/CLAUDE.md",
+            "scripts/settings/**",
+            "docs/contracts/decision-entry.yaml",
             "docs/ROADMAP-PLATFORM.yaml",
             "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
             "docs/DECISIONS.md",
