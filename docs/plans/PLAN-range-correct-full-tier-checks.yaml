@@ -29,9 +29,13 @@ scope:
   action: Create
   purpose: 'range_pairs(root): in push context with FULL_TIER_PREV set, the (parent, commit) pairs of the first-parent commits
     after push_context_base(root) up to HEAD, oldest first (the one resolver, Decision 159; None when the variable is unset or
-    the range holds one commit). Leg run (once per process, on the first per_commit dispatch): for each pair, a detached worktree
-    of the commit (_graduation_git''s add/teardown helpers, .venv symlinked; ''/.venv'' ensured in the common info/exclude and
-    an empty `git status --porcelain` asserted, else a setup failure), then ONE subprocess per commit: sys.executable on a temp
+    the range holds one commit). Leg run (once per process, on the first per_commit dispatch): for each pair, a leg tree of the
+    commit made by `git clone --shared --no-checkout` of the run root (objects shared, refs private), whose refs/remotes/origin/main
+    and origin/HEAD are set to the leg commit before a detached checkout of it, so a check that reads origin/main (validate_verification_registry,
+    validate_verifier_same_pr_guard, validate_delegated_key_changes) sees the leg commit as an unbatched run of that commit sees
+    its own tip, never the batch head (critique r8 ORIGIN-MAIN-01; the shared repository''s refs are never touched); .venv symlinked
+    with _graduation_git''s helper, ''/.venv'' in the leg tree''s info/exclude and an empty `git status --porcelain` asserted,
+    else a setup failure; the leg tree is removed after its leg. Then ONE subprocess per commit: sys.executable on a temp
     copy of _range_leg_runner.py, cwd and OTL_PROJECT_ROOT the worktree, PYTHONPATH the worktree (with <worktree>/packages/ontheloop-py/src first when present, so modules moved under Decision 292 cl.5 also
     run the commit''s own code), GITHUB_EVENT_NAME=push, FULL_TIER_PREV=parent,
     running the head''s per_commit names with that commit''s own check code (a name the leg''s registry does not resolve, or that
@@ -43,7 +47,8 @@ scope:
     a printed NOTE naming any skipped leg, skipped only when every leg skipped. Fail closed: with FULL_TIER_PREV set, an unreadable
     or malformed range_legs block appends a label to every dispatched check (never defaults to union); a leg''s worktree, subprocess
     or JSON failure (including a leg JSON that parses but lacks a dispatched name or carries ill-typed fields, and a leg subprocess
-    past its timeout of 900 s) appends ''[range leg <sha8>] setup failed: <reason>'' to every affected per_commit check and later
+    past its timeout of 900 s, or past the whole leg run''s deadline of 60 min, which keeps the legs inside main-validate''s
+    90 min job timeout so a hang gives an attributed red rather than a job timeout; critique r8 LEG-DEADLINE-01) appends ''[range leg <sha8>] setup failed: <reason>'' to every affected per_commit check and later
     legs still run, never an empty (green) result; never
     a silent skip or an aborted tier. A push_context_base RuntimeError (prev and last-green both unusable) propagates and aborts
     the tier red, as today.'
@@ -94,7 +99,8 @@ scope:
   action: Modify
   purpose: 'New range_legs block (enforced_by: validate_range_legs): per_commit [validate_scope_boundary, validate_vp_replay, validate_verifier_same_pr_guard,
     validate_file_location_roots, validate_graduation_completeness, validate_merge_step, validate_verification_registry, validate_approval_routing,
-    validate_weakening_dispositions, validate_handoff_full_tier, validate_tier_a_amendment_guard, validate_delegated_key_changes,
+    validate_weakening_dispositions (its own first-parent _judge_range goes dormant under legs, each leg holding one commit; it
+    stays live for the --pre union of rec-5997), validate_handoff_full_tier, validate_tier_a_amendment_guard, validate_delegated_key_changes,
     validate_mechanical_conflicts, validate_range_legs] (validate_mechanical_conflicts by the enforced rule: its closure imports
     scripts.session.rebase_resolve, which references resolve_declared_plans; critique r3 CENSUS-02; the build re-runs the census,
     since closures grow); dynamic_loads: the non-literal loads the census cannot resolve, each with its target or none and a basis;
@@ -155,7 +161,8 @@ scope:
   purpose: 'CLI for rec-5501''s build and this plan''s VP: --window P..H (repeatable; P and H any git revisions, resolved with git rev-parse), --newest N (repeatable; the newest N first-parent
     merges ending at HEAD), --windows-file PATH (one ''head prev'' per line). Each window runs like production: per_commit checks
     through the per-commit legs (each commit''s own code), union checks in one runner subprocess at the window head with FULL_TIER_PREV=prev
-    (the head''s code); --union runs every classified check in that one head subprocess (legs off). Prints one line per failure
+    (the head''s code, in a leg tree whose origin/main is the window head, so replays never depend on today''s tip); --union
+    runs every classified check in that one head subprocess (legs off). Prints one line per failure
     label, ''<KIND> <prev8>..<head8> <check> <label>'' (a leg label keeps its ''[range leg <sha8>]'' prefix): KIND is RESIDUAL
     (dependencies_newer_than_commit) when uv.lock or pyproject.toml differs between the judged commit and the environment the
     replay runs in (the current checkout''s lock), else RED; exits 0 only when no RED line printed.'
@@ -167,7 +174,9 @@ scope:
     range_legs, worktree add failure, runner crash, unreadable JSON, JSON missing a dispatched name or ill-typed, a leg subprocess
     timeout, a check raising); a fresh leg worktree has a clean status
     with .venv symlinked; dispatch_recording routes through an injected wrap and is unchanged when none is injected. Also: a three-commit
-    range whose last commit adds a per_commit check keeps the earlier legs green, with a ''not registered at <sha8>'' skip note.'
+    range whose last commit adds a per_commit check keeps the earlier legs green, with a ''not registered at <sha8>'' skip note;
+    a three-commit range whose last commit modifies a registry shard gives the earlier legs'' validate_verification_registry
+    the verdicts of their single-commit runs, and each leg tree''s origin/main resolves to its leg commit.'
 - file: tests/checks/test__range_leg_runner.py
   action: Create
   purpose: 'Mirror test of the runner (validate_test_coverage maps scripts/checks/_range_leg_runner.py here and measures per-file
@@ -246,7 +255,7 @@ verification_plan:
     tests/checks/test__range_legs.py::test_leg_restores_env_and_project_after_raise tests/validate/test_tiers.py::test_only_full_tier_enables_range_legs
     tests/checks/test__range_legs.py::test_declaration_composes_over_legs
     tests/checks/test__range_leg_runner.py::test_runner_uses_commit_code_and_continues_after_raise tests/checks/test__range_legs.py::test_fail_closed_on_malformed_contract_and_leg_setup
-    tests/checks/test__range_legs.py::test_check_added_later_in_batch_is_skipped_on_earlier_legs tests/checks/deps/test_validate_range_legs.py::test_unclassified_diff_aware_check_fails
+    tests/checks/test__range_legs.py::test_check_added_later_in_batch_is_skipped_on_earlier_legs tests/checks/test__range_legs.py::test_leg_sees_origin_main_as_its_commit tests/checks/deps/test_validate_range_legs.py::test_unclassified_diff_aware_check_fails
     tests/checks/deps/test_validate_range_legs.py::test_plan_reading_check_in_union_fails tests/checks/deps/test_validate_range_legs.py::test_per_commit_shrink_against_base_fails
     tests/checks/deps/test_validate_range_legs.py::test_transitive_caller_must_be_classified tests/checks/deps/test_validate_range_legs.py::test_live_contract_classifies_every_diff_aware_check
     tests/checks/deps/test_validate_range_legs.py::test_edit_outside_checks_selects_census tests/checks/deps/test_validate_range_legs.py::test_leg_modules_repository_only_and_counter_clean
@@ -450,7 +459,7 @@ context:
   its own). rec-5593 must treat range_legs as a plane that runs from a working tree (Decision 296 cl.3, scout r4 NOTE). Once cl.3 binds, a pinned
   build without the leg harness would hit the fail-closed load path and red every batched run, so before the pin binds rec-5593
   must ship or inject the harness, or exempt range legs as a working-tree plane (scout r6 NOTE).'
-- 'Leg worktrees: one per commit per process, .venv symlinked for vp_replay''s bin/venv-python; the symlink shows as an untracked
+- 'Leg trees (shared clones, refs private; origin/main pinned to the leg commit): one per commit per process, .venv symlinked for vp_replay''s bin/venv-python; the symlink shows as an untracked
   ''.venv'' to get_status_aware_diff (reproduced: validate_scope_boundary reds on it), hence the ''/.venv'' exclude and the clean-status
   assertion.'
 - 'Overlaps (unbuilt plans, whichever builds second rebases): PLAN-post-merge-proof (Agents in GitHub, rec-5854) edits full-tier-range.yaml
@@ -466,8 +475,7 @@ context:
   applies unchanged.'
 - 'Known residual cost risk: leg time grows with batch size; VP step 5 bounds eight merges at 600 s inside main-validate''s 90
   min timeout. Plans-only commits get per_commit legs their unbatched push skipped; those checks also run in --pre, so verdicts
-  are expected equal (inferred). The ''/.venv'' line written to the common .git/info/exclude persists in a local clone that runs
-  range_replay; it only ignores an already-ignored path.'
+  are expected equal (inferred). The ''/.venv'' exclude lives in each leg tree''s own info/exclude and goes with the tree.'
 gate_rounds:
 - gate: decision-scout
   round: 1
@@ -869,6 +877,30 @@ gate_rounds:
   round: 7
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:6c44dddd1ad72ee84137676278b55f0fd31663640100bb9947625e6e2339c4fe
+- gate: plan-critique
+  round: 8
+  verdict: REVISE
+  blocking: 1
+  nits: 2
+  findings:
+  - id: 5c:R8-ORIGIN-MAIN-01
+    severity: blocking
+    origin: judgement
+    anchor: scope[scripts/checks/_range_legs.py].purpose
+    subject: origin/main shared across leg worktrees
+    disposition: fixed
+  - id: 10:R8-LEG-DEADLINE-01
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/checks/_range_legs.py].purpose
+    subject: leg run deadline
+    disposition: applied-wording
+  - id: Q2:R8-WEAKEN-RESOLVER-01
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/checks/_range_legs.py].purpose
+    subject: weakening_dispositions own range walk
+    disposition: applied-wording
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
