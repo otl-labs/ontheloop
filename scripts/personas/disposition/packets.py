@@ -335,6 +335,21 @@ class InSessionTexts:
         return text
 
 
+def _retrying_fetch_row(original: Callable[..., Any], failures: list[str]) -> Callable[..., Any]:
+    """telemetry_content.fetch_row with five attempts per row (rec-5913); a row that never reads returns no text."""
+
+    def fetch(reader: Any, session_id: str, producer: str, event_id: str, parser_version: int) -> Any:
+        for attempt in range(5):
+            try:
+                return original(reader, session_id, producer, event_id, parser_version)
+            except Exception:  # noqa: BLE001 -- a flaky reader or proxy, retried; the failure count is reported
+                time.sleep(5 * (attempt + 1))
+        failures.append(session_id)
+        return "", {}
+
+    return fetch
+
+
 def fetch_phase(
     directory: Path, persona: str, readback: Path, excludes: set[str], seed: str, profile: str | None
 ) -> dict[str, Any]:
@@ -347,14 +362,22 @@ def fetch_phase(
     doc = json.loads(readback.read_text(encoding="utf-8"))
     if not isinstance(doc.get("registration_sha256"), str):
         raise PacketError("readback_lacks_registration")
-    for attempt in range(4):
-        try:
-            win = tool.window_facts(persona, doc["window"]["day_from"], doc["window"]["day_to"], profile)
-            break
-        except (ConnectionError, TimeoutError, http.client.HTTPException) as exc:  # a dropped proxy connection, not a result
-            if attempt == 3:
-                raise PacketError("network_unavailable") from exc
-            _time.sleep(10 * (attempt + 1))
+    import scripts.telemetry_content as content_reader
+
+    failures: list[str] = []
+    original = content_reader.fetch_row
+    content_reader.fetch_row = _retrying_fetch_row(original, failures)
+    try:
+        for attempt in range(4):
+            try:
+                win = tool.window_facts(persona, doc["window"]["day_from"], doc["window"]["day_to"], profile)
+                break
+            except (OSError, TimeoutError, http.client.HTTPException) as exc:  # a dropped proxy connection, not a result
+                if attempt == 3:
+                    raise PacketError("network_unavailable") from exc
+                _time.sleep(10 * (attempt + 1))
+    finally:
+        content_reader.fetch_row = original
     recorded = records.load_records(
         win.git, persona, until=_time.time(), epoch_time=win.reg.records_epoch_time, disposition=win.reg.row.disposition
     ).names
@@ -373,6 +396,7 @@ def fetch_phase(
 
     fetch = build_fetch(persona, win.prs, win.ctx, doc["undisposed"], title_of, recorded, excludes, doc["registration_sha256"])
     raw = assign_tokens(fetch, seed)
+    fetch["fetch_failures"] = len(failures)
     (directory / f"fetch-{persona}.json").write_text(json.dumps(fetch, indent=1, sort_keys=True), encoding="utf-8")
     (directory / f"raw-titles-{persona}.json").write_text(json.dumps(raw, indent=1, sort_keys=True), encoding="utf-8")
     return fetch

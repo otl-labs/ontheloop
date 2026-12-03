@@ -61,7 +61,7 @@ def execute(args: argparse.Namespace, directory: Path, root: Path) -> int:
         else:
             fetch = json.loads((directory / f"fetch-{args.persona}.json").read_text(encoding="utf-8"))
             titles = json.loads((directory / "titles.json").read_text(encoding="utf-8"))
-            d.write_packets(fetch, titles, args.seed, directory)
+            d.write_packets(fetch, titles.get(args.persona, titles), args.seed, directory)
     elif args.command == "tells":
         hits = d.tells(directory)
         print(f"tells {len(hits)}")

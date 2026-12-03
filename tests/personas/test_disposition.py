@@ -536,3 +536,35 @@ def test_fetch_retries_a_dropped_connection_then_fails_typed(tmp_path: Path, mon
     with pytest.raises(packets.PacketError, match="network_unavailable"):
         packets.fetch_phase(tmp_path, "code_reviewer", readback, set(), "s", None)
     assert len(calls) == 4
+
+
+def test_cli_write_phase_reads_titles_by_persona_and_refuses_gaps(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fetch = fetch_of([break_pr()], [item()])
+    raw = packets.assign_tokens(fetch, "s")
+    (tmp_path / "fetch-code_reviewer.json").write_text(json.dumps(fetch))
+    (tmp_path / "titles.json").write_text(json.dumps({"plan_critic": {}, "code_reviewer": dict.fromkeys(raw, "plain")}))
+    args = ["packets", "--dir", str(tmp_path), "--persona", "code_reviewer", "--phase", "write", "--seed", "s"]
+    assert cli.main(args) == 0 and (tmp_path / "key-code_reviewer.json").exists()
+    (tmp_path / "key-code_reviewer.json").unlink()
+    (tmp_path / "titles.json").write_text(json.dumps({"code_reviewer": {}}))
+    assert cli.main(args) == 1
+    assert "missing_normalised_title" in capsys.readouterr().err and not (tmp_path / "key-code_reviewer.json").exists()
+
+
+def test_retrying_fetch_row_retries_then_reports_a_failed_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    seen: list[int] = []
+
+    def flaky(*_a: Any) -> Any:
+        seen.append(1)
+        if len(seen) < 3:
+            raise OSError("proxy")
+        return "text", {"ok": 1}
+
+    failures: list[str] = []
+    assert packets._retrying_fetch_row(flaky, failures)(None, "s1", "p", "e", 1) == ("text", {"ok": 1}) and failures == []
+
+    def dead(*_a: Any) -> Any:
+        raise OSError("proxy")
+
+    assert packets._retrying_fetch_row(dead, failures)(None, "s2", "p", "e", 1) == ("", {}) and failures == ["s2"]
