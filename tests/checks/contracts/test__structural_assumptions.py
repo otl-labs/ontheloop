@@ -42,6 +42,10 @@ def _padded_row(number: int, size: int = ROW_MAX_BYTES) -> dict[str, str]:
     return row
 
 
+def _next_free_number() -> int:
+    return max(int(r["id"][3:]) for r in load_structural_assumptions()) + 1
+
+
 def _write(root: Path, data: dict[str, Any]) -> Path:
     path = root / _SIBLING
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -91,8 +95,9 @@ def test_new_rows_grow_only_the_sibling(root: Path) -> None:
 
 
 def test_row_over_limit_fails(root: Path) -> None:
-    findings = _mutated(root, lambda d: d["structural_assumptions"].append(_padded_row(18, ROW_MAX_BYTES + 1)))
-    assert len(findings) == 1 and "SA-18" in findings[0] and "801" in findings[0] and "800" in findings[0]
+    n = _next_free_number()
+    findings = _mutated(root, lambda d: d["structural_assumptions"].append(_padded_row(n, ROW_MAX_BYTES + 1)))
+    assert len(findings) == 1 and f"SA-{n:02d}" in findings[0] and "801" in findings[0] and "800" in findings[0]
 
 
 def test_moved_row_held_to_its_ceiling(root: Path) -> None:
@@ -136,11 +141,13 @@ def test_max_bytes_above_the_pin_fails(root: Path) -> None:
 
 
 def test_max_bytes_above_the_pin_does_not_loosen_rows(root: Path) -> None:
+    n = _next_free_number()
+
     def fn(d: dict[str, Any]) -> None:
         d["row_limit"] = {"max_bytes": 900}
-        d["structural_assumptions"].append(_padded_row(18, 850))
+        d["structural_assumptions"].append(_padded_row(n, 850))
 
-    assert any("SA-18" in f and "850" in f for f in _mutated(root, fn))
+    assert any(f"SA-{n:02d}" in f and "850" in f for f in _mutated(root, fn))
 
 
 def test_row_limit_missing_fails(root: Path) -> None:
@@ -193,11 +200,12 @@ def test_moved_rows_sit_at_or_below_their_ceilings() -> None:
 
 
 def test_bad_id_and_blank_assumption_are_schema_errors(root: Path) -> None:
-    bad_id = _padded_row(18) | {"id": "bad"}
+    n = _next_free_number()
+    bad_id = _padded_row(n) | {"id": "bad"}
     with pytest.raises(ValueError, match="must match SA-NN"):
         _mutated(root, lambda d: d["structural_assumptions"].append(bad_id))
     with pytest.raises(ValueError, match="blank assumption"):
-        _mutated(root, lambda d: d["structural_assumptions"].append(_padded_row(18) | {"assumption": " "}))
+        _mutated(root, lambda d: d["structural_assumptions"].append(_padded_row(n) | {"assumption": " "}))
 
 
 def test_unreadable_file_raises(tmp_path: Path) -> None:
