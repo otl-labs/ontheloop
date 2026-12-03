@@ -1,0 +1,299 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: scheduling-port-adapter-choice
+intent: >-
+  Make the scheduling port's adapter a project setting, so an adopter chooses GitHub's best-effort cron (github_cron, the
+  default, no cloud needed) or the AWS clock (eventbridge, this repository) over one adapter-neutral schedule register
+  whose every row's cron is held equal to its workflow's on.schedule (full coverage of the 17 unregistered workflows is
+  rec-5971's).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-scheduling-port-adapter-choice.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5970, child P of rec-5113 (split 2026-12-03, Decision 247). No tier_item
+  is targeted and no exit criterion closes, so closes_criteria is empty; T4.24 c4 (local_cron) stays open.
+cites: [dec:205, dec:212, dec:224, dec:267, dec:276, dec:279, dec:295]
+scope:
+  - file: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
+    action: Modify
+    purpose: >-
+      The scheduling port's adapter-neutral register (new Decision cl.1). Each row gains `cron`, the five-field UTC
+      string equal to its workflow's on.schedule entry (terraform-drift "17 * * * *", convergence-health "37 * * * *",
+      main-canary "0 */3 * * *"); the header comment says the register is the port's input under every adapter and
+      that aws_cron, skip_window_seconds and alarm_* are eventbridge-adapter fields. Path, app, key_parameter, every
+      existing value and the schedules order stay as they are: the handler (workflow_dispatcher_handler.py
+      load_register) ignores unknown row keys, so no handler change.
+  - file: docs/contracts/ports.yaml
+    action: Modify
+    purpose: >-
+      scheduling.adapters gains {id: github_cron, tier: supported, status: implemented, location: .github/workflows/}
+      ahead of eventbridge; PC-11 is reworded (same row id, status accepted): both the github_cron adapter (on.schedule)
+      and the eventbridge adapter (workflow_dispatch through the App) presume verdict_plane's github_actions adapter
+      runs the register's workflows, the register is the port's declarative input, ports.scheduling.adapter picks the
+      adapter, and owning_item becomes the new Decision's dec id. One amendment_log row (newest first).
+  - file: docs/contracts/project-configuration.yaml
+    action: Modify
+    purpose: >-
+      New settings row ports.scheduling.adapter placed immediately before the generic ports.<port>.adapter row
+      (scripts.settings.schema row_for_path returns the first matching row; scripts/settings is Decision Growth's and
+      is not edited): kind project, type {enum: [github_cron, eventbridge]}, basis the new Decision cl.2 and Decision
+      224 cl.4, applies_when always, homes project_file on local, ci and cloud, variable null, exports [], readers
+      [scripts/checks/ci_guards/validate_schedule_register.py, rec-5972, rec-5973, rec-5974], set_by init, defaults
+      {local: github_cron, cloud: github_cron}, this_repository {current_home: ontheloop/project.yaml, note naming the
+      repository variable SCHEDULING_ADAPTER that rec-5974 has Terraform write from it (GitHub-side gating, Decision 224
+      cl.5), status resolved, owning_item the new Decision's dec id}, enforcement validate_schedule_register. One
+      amendment_log row (newest first). Headroom is 41 effective lines: the row is about 13.
+  - file: ontheloop/project.yaml
+    action: Modify
+    purpose: >-
+      Adds ports: {scheduling: {adapter: eventbridge}} with a one-line comment beside the value giving the workload
+      reason (GitHub's cron ran the hourly workflows 8 to 17 times of ~184 from 2026-11-26 to 12-03; Decision 267's
+      clock missed none in 16 days), per the scout's NS.3 note.
+  - file: scripts/checks/ci_guards/validate_schedule_register.py
+    action: Create
+    purpose: >-
+      Registered, filesystem-only check (no network, no git). R1: each register row's workflow exists under
+      .github/workflows/, declares workflow_dispatch and has exactly one on.schedule entry whose cron string equals the
+      row's cron. R2: each row's aws_cron equals render_aws_cron(cron). R3: ports.scheduling.adapter, resolved by
+      scripts.settings.load(root), is an adapter of ports.yaml's scheduling port with status implemented. R4: a row
+      with liveness_floor equal to tight (rec-5126's field; absent is the shared floor) fails unless R3's adapter is
+      eventbridge. render_aws_cron accepts only fields made of digits, *, */n and n-m and a single day-of-week number:
+      POSIX "M H D Mo W" becomes "cron(M H D Mo ? *)" when W is *, else "cron(M H ? Mo NAME *)" with D required to be *
+      and W mapped 0 or 7 to SUN through 6 to SAT (names, never AWS's 1-based numbers); */n becomes 0/n; anything else
+      is a finding naming the row. Calls registry.examined(rows, unit="register rows") (Decision 170).
+  - file: scripts/checks/ci_guards/_manifest.py
+    action: Modify
+    purpose: >-
+      Entry(name="validate_schedule_register", module="scripts.checks.ci_guards.validate_schedule_register",
+      attr="validate_schedule_register", pre=True, pre_globs=(".github/workflows/**",
+      "config/lambda/scheduled_workflow_dispatcher/**", "docs/contracts/ports.yaml",
+      "docs/contracts/project-configuration.yaml", "ontheloop/project.yaml",
+      "scripts/checks/ci_guards/validate_schedule_register.py", *CHECKS_TOP_GLOBS), full_segment="full_after_lint").
+      NEAR_CAP (498 of 500 SLOC on 2026-12-03): relieve first, measured against main at build time -- drop magic
+      trailing commas so ruff format joins short Entry(...) arguments within 127 columns, never a budget raise; if that
+      frees too little, decompose into a facade per Decision 128 and stop to amend this plan's scope first.
+    new_imports: [scripts.checks.ci_guards.validate_schedule_register]
+  - file: config/ci_rca_taxonomy.yaml
+    action: Modify
+    purpose: >-
+      function_to_category row validate_schedule_register: code_regression. NEAR_CAP (500 of 500 effective lines on
+      2026-12-03): relieve first as PLAN-personal-detail-commit-guards did -- rewrite block-style workflows entries as
+      one-line flow mappings, asserting yaml.safe_load equal before and after, until the row fits; measure with
+      scripts.checks.structural._classify.effective_lines against main at build time.
+  - file: tests/checks/ci_guards/test_validate_schedule_register.py
+    action: Create
+    purpose: >-
+      Mirror test (Decision 131). test_every_on_schedule_matches_its_register_row (the live tree passes; a tmp tree whose
+      row cron differs from the workflow's on.schedule fails R1 naming the row); a missing workflow, a workflow without
+      workflow_dispatch and one with two crons each fail R1; test_aws_cron_renders_from_cron (table: "17 * * * *" ->
+      "cron(17 * * * ? *)", "0 */3 * * *" -> "cron(0 0/3 * * ? *)", "43 */24 * * *" -> "cron(43 0/24 * * ? *)", "0 10 *
+      * 1" -> "cron(0 10 ? * MON *)", "0 6 4 * *" -> "cron(0 6 4 * ? *)", an unsupported "0 6 L * *" is a finding) and a
+      row whose aws_cron differs fails R2; an unknown or pending adapter (local_cron) fails R3;
+      test_tight_floor_needs_eventbridge (tight under github_cron fails R4, under eventbridge passes, absent passes);
+      test_scheduling_adapter_resolves_to_its_own_row (scripts.settings.load on the live tree gives eventbridge, and on
+      a tmp project whose ontheloop/project.yaml holds only schema_version gives github_cron, the specific row's
+      default rather than the generic row's).
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      New Decision prepended exactly as docs/plans/approved/scheduling-port-adapter-choice.yaml's decision-entry block
+      (gated wording, Decision 246/279; the operator approves the run after critique PROCEED). {{N}} and {{DATE}} are
+      filled at build per the sidecar machinery; the dec id it lands as is the one ports.yaml PC-11 and the settings row
+      name.
+  - file: docs/plans/approved/scheduling-port-adapter-choice.yaml
+    action: Create
+    purpose: The approved-text sidecar carrying the Decision wording; lands with the plan.
+bundled_recommendations: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - bin/venv-python -m pytest "tests/checks/ci_guards/test_validate_schedule_register.py::test_every_on_schedule_matches_its_register_row" -q passes on the tree, and the test's tmp-tree case fails when a row's cron differs from its workflow's on.schedule
+  - validate_schedule_register returns no findings on the tree and declares three register rows examined
+  - scripts.settings resolves ports.scheduling.adapter to eventbridge in this repository and to github_cron when the settings file sets nothing
+  - validate_ports_contract and validate_project_configuration pass with the github_cron adapter, reworded PC-11 and the new setting row
+  - rec-5970's acceptance is re-pointed at the mirror test path and passes
+  - the first data-pipeline deploy covering the merge reports the dispatcher smoke with the three schedules
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: run the acceptance node, which checks the live tree and the red tmp-tree case
+    command: bin/venv-python -m pytest "tests/checks/ci_guards/test_validate_schedule_register.py::test_every_on_schedule_matches_its_register_row" -q
+    expected: the node passes (red before the module exists, green after)
+    fix_if: any failure or skip; fix the check or the register, never loosen a test (Decision 235)
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: schedule-register-rows-match-on-schedule
+  - step: 9
+    phase: pre-deploy
+    action: run the mirror test's other contract nodes (adapter resolution, rendering, floor gate)
+    command: >-
+      bin/venv-python -m pytest "tests/checks/ci_guards/test_validate_schedule_register.py::test_scheduling_adapter_resolves_to_its_own_row"
+      "tests/checks/ci_guards/test_validate_schedule_register.py::test_aws_cron_renders_from_cron"
+      "tests/checks/ci_guards/test_validate_schedule_register.py::test_tight_floor_needs_eventbridge" -q
+    expected: the three nodes pass
+    fix_if: any failure; fix the row order, the rendering or R4, never the test
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: the fast tier's pytest_diff runs the whole mirror file on every change to its inputs; step 1 graduates the acceptance node
+  - step: 2
+    phase: pre-deploy
+    action: run the registered check on the tree and print its findings and examined count
+    command: >-
+      bin/venv-python -c "from scripts.checks import registry; from scripts.checks.ci_guards.validate_schedule_register
+      import validate_schedule_register as v; f = v(); print('FINDINGS', len(f)); print(f)"
+    expected: no findings on the tree
+    expected_literals: ["FINDINGS 0"]
+    fix_if: a finding names a row; reconcile the row with its workflow, never the workflow with the row (no workflow file is in scope)
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: duplicates step 1's graduated node, which runs the same function on the live tree
+  - step: 3
+    phase: pre-deploy
+    action: resolve the setting through the settings loader, on the tree and on an empty project
+    command: >-
+      bin/venv-python -c "import tempfile, pathlib; from scripts.settings import load; print('REPO', load().get('ports.scheduling.adapter').value);
+      d = pathlib.Path(tempfile.mkdtemp()); (d / 'ontheloop').mkdir(); (d / 'ontheloop/project.yaml').write_text('schema_version: 1\n');
+      print('EMPTY', load(d).get('ports.scheduling.adapter').value)"
+    expected: this repository resolves eventbridge; an empty project resolves the default github_cron
+    expected_literals: ["REPO eventbridge", "EMPTY github_cron"]
+    fix_if: EMPTY prints anything else (the generic row matched first) or the call raises; move the specific row ahead of the generic one
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: duplicates test_scheduling_adapter_resolves_to_its_own_row in the mirror test, which the fast tier runs
+  - step: 4
+    phase: pre-deploy
+    action: run the contract checks the new rows touch
+    command: >-
+      bin/venv-python -m pytest tests/checks/contracts -q -k "ports_contract or project_configuration" &&
+      bin/venv-python -m pytest tests/verify_ci_workflow/test_dispatch_bot_guard.py tests/data/handlers/test_workflow_dispatcher_handler.py tests/checks/iam_tf/test_scheduled_workflow_dispatch.py -q &&
+      bin/venv-python -m pytest tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py -q &&
+      bin/venv-python -c "from scripts.checks.ci_guards._manifest import ENTRIES as e; print([x.name for x in e if x.name == 'validate_schedule_register'])"
+    expected: all pass; the handler, guard and stack tests are unchanged by the new cron key; the taxonomy test accepts the new row; the manifest prints the entry name
+    fix_if: a contract finding names the new rows; fix the row shape
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: confirm the handler still loads the edited register
+    command: >-
+      bin/venv-python -c "from src.data.handlers.workflow_dispatcher_handler import load_register as l; r = l();
+      print('LOADED', sorted(r['schedules'])); print('CRON', all('cron' in x for x in r['schedules'].values()))"
+    expected: the three schedules load and each carries cron
+    expected_literals: ["LOADED ['convergence-health', 'main-canary', 'terraform-drift']", "CRON True"]
+    fix_if: load_register raises; the register edit broke a field the handler validates
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: tests/data/handlers/test_workflow_dispatcher_handler.py already guards load_register on the bundled register
+  - step: 6
+    phase: pre-deploy
+    action: re-point rec-5970's acceptance at the mirror test, and read it back
+    command: >-
+      bin/venv-python -m scripts.ops_data_portal --update-rec rec-5970 --acceptance
+      'bin/venv-python -m pytest "tests/checks/ci_guards/test_validate_schedule_register.py::test_every_on_schedule_matches_its_register_row" -q'
+      && PYTHONPATH=. bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids as f;
+      print(f(make_reader(profile='agent_platform'), ['rec-5970'])[0][0]['acceptance'])"
+    expected: the read-back acceptance names tests/checks/ci_guards/test_validate_schedule_register.py::test_every_on_schedule_matches_its_register_row
+    fix_if: the writer refuses; FAIL loudly and re-run after restoring connectivity (Decision 84 I-4)
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: read the newest deploy-prod-lambdas run on main and confirm it covers the merge and its dispatcher smoke passed
+    command: >-
+      gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?branch=main&status=success&per_page=5"
+      --jq '.workflow_runs[] | "\(.id) \(.head_sha)"' && git merge-base --is-ancestor <merge sha> <newest run head_sha> && echo COVERS
+      && gh run view <newest run id> --log | grep -E "OK workflow-dispatcher smoke"
+    expected: a successful run whose head contains the merge commit (deploys take the newest covered commit, Decision 249/254) prints COVERS and logs the line OK workflow-dispatcher smoke
+    fix_if: no covering run within a day, or the smoke fails; RCA, never a local deploy (Decision 55, 283)
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the governed deploy runs only after the merge's main CI is green
+    after_merge_due_days: 2
+  - step: 8
+    phase: post-deploy
+    action: confirm the AWS clock still starts the loops after the deploy
+    command: >-
+      gh api "repos/otl-labs/ontheloop/actions/workflows/convergence-health.yml/runs?event=workflow_dispatch&per_page=5"
+      --jq '.workflow_runs[] | "\(.created_at) \(.actor.login)"' | grep -c "otl-workflow-dispatcher\[bot\]"
+    expected: at least one bot dispatch created after the deploy run in step 7 finished
+    fix_if: none within three hours of the deploy; read the Lambda's log group and RCA (Decision 55)
+    hermetic: false
+    after_merge: true
+    after_merge_reason: needs the deployed register and the next hourly rule tick
+    after_merge_due_days: 2
+test_obligations:
+  - source: scripts/checks/ci_guards/validate_schedule_register.py
+    behavior: every register row's cron equals its workflow's on.schedule and renders to its aws_cron; the adapter is implemented; a tight floor needs eventbridge
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_schedule_register.py::test_every_on_schedule_matches_its_register_row
+    red_green_expectation: red before (module absent), green after
+  - source: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
+    behavior: each row carries an adapter-neutral cron equal to its workflow's on.schedule
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_validate_schedule_register.py::test_every_on_schedule_matches_its_register_row
+    red_green_expectation: red before (rows have no cron), green after
+  - source: docs/contracts/project-configuration.yaml
+    behavior: ports.scheduling.adapter resolves through its own row with default github_cron
+    verification_step: 9
+    test_selector: tests/checks/ci_guards/test_validate_schedule_register.py::test_scheduling_adapter_resolves_to_its_own_row
+    red_green_expectation: red before (key unknown), green after
+  - source: ontheloop/project.yaml
+    behavior: this repository chooses eventbridge
+    verification_step: 9
+    test_selector: tests/checks/ci_guards/test_validate_schedule_register.py::test_scheduling_adapter_resolves_to_its_own_row
+    red_green_expectation: red before (no setting), green after (the live tree resolves eventbridge)
+  - source: docs/contracts/ports.yaml
+    behavior: the scheduling port lists github_cron as an implemented adapter that the check accepts
+    verification_step: 9
+    test_selector: tests/checks/ci_guards/test_validate_schedule_register.py::test_tight_floor_needs_eventbridge
+    red_green_expectation: red before (github_cron unknown to ports.yaml), green after
+  - source: scripts/checks/ci_guards/_manifest.py
+    behavior: the check is registered in the fast tier
+    verification_step: 4
+    command: bin/venv-python -c "from scripts.checks.ci_guards._manifest import ENTRIES as e; print([x.name for x in e if x.name == 'validate_schedule_register'])"
+    waiver_reason: registration is enforced by the manifest and mirror-test checks themselves
+  - source: config/ci_rca_taxonomy.yaml
+    behavior: ci-rca classifies the new check
+    verification_step: 4
+    waiver_reason: validate_ci_rca_taxonomy fails a registered check without a row; no behaviour of its own
+    command: bin/venv-python -m pytest tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py -q
+constraints:
+  - No edit to any workflow, the dispatcher handler, terraform, the liveness sensor or the bot guard test; children rec-5971..5974 own them
+  - No extra parallel jobs (operator standing rule); the check runs inside the existing fast tier
+  - Never edit scripts/settings (Decision Growth's, rec-5581); order the settings rows instead
+  - The Decision text lands only as the approved sidecar's words; any change re-runs the wording approval (Decision 246)
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 245 of 245; Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11; Serves: NS.1 4/5. CITE: 267, 212, 224, 295, 205, 279, 276."
+  - "Scout flags resolved (operator saw them 2026-12-03 16:3xZ before 'write the plan'): 267 WARN -> the check covers rows-to-workflows only, every-workflow coverage is rec-5971's, and the Decision names 267 cl.1's fallback sentence and cl.3/cl.6; 212 WARN -> PC-11 widened to github_cron; 224 NOTE -> variable null, repository variable SCHEDULING_ADAPTER is GitHub-side gating written by Terraform in rec-5974; NS.3 NOTE -> reason beside the value."
+  - "Split of rec-5113 (umbrella); siblings rec-5971 A, rec-5972 B, rec-5973 C, rec-5974 D; depends on rec-5126 (the liveness_floor field, PLAN in the liveness-floor thread). Agreed with that thread: rec-5126 stays adapter-blind and R4 here gates it."
+  - "Operator direction 2026-12-03 16:21Z: the scheduler is a port; adopters choose GitHub's best-effort cron or AWS by config. 'write the plan' 16:39Z."
+  - "Register edit is Lambda-packaged (compute_affected_artifacts -> data-pipeline, decoupled_build_pipeline): it ships through deploy-prod-lambdas.yml after main is green; the handler ignores the new key (workflow_dispatcher_handler.py load_register)."
+  - "aws_cron day-of-week: AWS numbers are 1-based from SUN, so the rendering uses names. Today's three rows have no day-of-week."
+  - "Size (plan_obligations 2026-12-03): project-configuration.yaml headroom 41 effective lines, ports.yaml 144, ci_guards/_manifest.py 2 SLOC and ci_rca_taxonomy.yaml 0 (both NEAR_CAP, relief rows in scope). Unbuilt plans also scoping these files rebase second (PLAN-agent-proxy-signed-access, PLAN-telemetry-capture-hook-labels, PLAN-scheduled-workflow-dispatch)."
+  - "Red-overlap (red_overlap 2026-12-03 ~16:55Z, verdict blocked, slo_breached, shared none): deferred. rec-5944 -- Benjamin 16:40Z: another project is investigating and ongoing threads may defer it. rec-5936 -- past SLO, shares no file; another project's repair. This plan touches neither red's files."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:13adcbb636ba33fcad436ba6855d615efcc99a2755c6d037d5a85bb56c6ead60"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections (267, 212, 224, 276, 279, 295)
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - rec-5126 merged (this rec depends on it); if not, stop and tell the coordinator
+execution_steps:
+  - "Confirm rec-5126 is closed or its build merged (liveness_floor field exists or is still absent; R4 tolerates both)"
+  - "docs/DECISIONS.md: apply the sidecar's decision-entry block exactly; note the dec id it lands as"
+  - "config/lambda/scheduled_workflow_dispatcher/schedules.yaml: add cron to each row and reword the header comment as the scope row says"
+  - "docs/contracts/ports.yaml: github_cron adapter, PC-11 rewording with the new dec id, amendment_log row"
+  - "docs/contracts/project-configuration.yaml: ports.scheduling.adapter row before ports.<port>.adapter, amendment_log row"
+  - "ontheloop/project.yaml: ports.scheduling.adapter eventbridge with the reason comment"
+  - "Relieve config/ci_rca_taxonomy.yaml and scripts/checks/ci_guards/_manifest.py first (both NEAR_CAP; see their scope rows), each relief its own commit with no behaviour change"
+  - "scripts/checks/ci_guards/validate_schedule_register.py, its manifest Entry, its taxonomy row and the mirror test, written test-first (red before green)"
+  - "Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)"
+  - "Report: what was implemented, verification results, the dec id, and post-merge steps 7 and 8 owed"
+rollback: >-
+  Revert the squash commit: the register keeps its eventbridge fields, so the dispatcher runs as before; the next deploy
+  ships the reverted register. The Decision reverts with it (Decision 177 keeps the number).
