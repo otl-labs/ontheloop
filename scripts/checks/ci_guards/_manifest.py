@@ -15,6 +15,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_full_tier_range",
         pre=True,
         pre_globs=(
+            "scripts/history_scrub/commit_map.py",
             "scripts/checks/ci_guards/validate_full_tier_range.py",
             "docs/contracts/full-tier-range.yaml",
             *CHECKS_TOP_GLOBS,

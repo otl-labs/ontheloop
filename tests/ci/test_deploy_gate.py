@@ -16,6 +16,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from scripts.ci import deploy_gate as dg
+from tests.fixtures import rewritten_repo as rr
+from tests.fixtures.rewritten_repo import FakeApi
 
 PATHSPECS = ("src/w",)
 
@@ -45,41 +47,6 @@ class Repo:
 @pytest.fixture
 def repo(tmp_path: Path) -> Repo:
     return Repo(tmp_path / "r")
-
-
-class FakeApi:
-    def __init__(self) -> None:
-        self.runs: dict[str, list[dict[str, Any]]] = {}
-        self.jobs: dict[int, list[dict[str, Any]]] = {}
-        self.fail = False
-        self.paths: list[str] = []
-        self._id = 100
-
-    def add(
-        self,
-        sha: str,
-        conclusion: str = "success",
-        step: str = dg.FULL_TIER_STEP,
-        step_conclusion: str = "success",
-        job_conclusion: str = "success",
-        updated: str = "2026-01-01T00:00:00Z",
-    ) -> None:
-        self._id += 1
-        self.runs.setdefault(sha, []).append(
-            {"id": self._id, "head_sha": sha, "conclusion": conclusion, "updated_at": updated}
-        )
-        steps = [{"name": step, "conclusion": step_conclusion}] if step else []
-        self.jobs[self._id] = [{"name": dg.FULL_TIER_JOB, "conclusion": job_conclusion, "steps": steps}]
-
-    def get(self, path: str) -> dict[str, Any]:
-        self.paths.append(path)
-        if self.fail:
-            raise dg.GateError("boom")
-        if "/jobs" in path:
-            return {"jobs": self.jobs[int(path.split("/")[2])]}
-        sha = path.split("head_sha=")[1].split("&")[0]
-        assert "event=push" in path and "branch=main" in path
-        return {"workflow_runs": self.runs.get(sha, [])}
 
 
 def gate_repo(repo: Repo) -> list[str]:
@@ -632,3 +599,37 @@ def test_registry_record_imports_nothing_from_deploy_gate() -> None:
     names = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
     names += [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
     assert not [n for n in names if "deploy_gate" in n]
+
+
+@pytest.fixture
+def rewritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> rr.Rewritten:
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out.txt"))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    return rr.build(tmp_path / "rw")
+
+
+def test_newest_green_finds_a_run_recorded_against_the_old_sha(tmp_path: Path) -> None:
+    built = rr.build(tmp_path / "rw")
+    api, other = rr.CiRuns(), rr.CiRuns()
+    api.green(built.old[-1], built.tree(built.new[-1]))
+    other.green(built.old[-1], built.tree(built.old[0]))
+    assert dg.newest_green_sha(api, dg.Git(str(built.root))) == built.new[-1]
+    assert dg.newest_green_sha(other, dg.Git(str(built.root))) is None
+
+
+def test_records_naming_old_shas_decide_as_their_rewritten_commits(rewritten: rr.Rewritten, tmp_path: Path) -> None:
+    assert rr.gate(rewritten, tmp_path, rewritten.old[-1])[:2] == rr.gate(rewritten, tmp_path, rewritten.new[-1])[:2]
+    assert rr.gate(rewritten, tmp_path, rewritten.old[-1])[:2] == (0, "already_deployed")
+    assert rr.gate(rewritten, tmp_path, rewritten.old[1])[:2] == (0, "source_changed")
+
+
+def test_record_sha_output_is_the_translated_commit(rewritten: rr.Rewritten, tmp_path: Path) -> None:
+    assert f"record_sha={rewritten.new[-1]}" in rr.gate(rewritten, tmp_path, rewritten.old[-1])[2]
+
+
+def test_a_commit_map_error_fails_the_gate_closed(rewritten: rr.Rewritten, tmp_path: Path, capsys: Any) -> None:
+    rr.publish(rewritten, {rewritten.new[1]: rewritten.head})
+    assert rr.gate(rewritten, tmp_path, rewritten.old[-1])[0] == 2
+    assert "commit map unusable" in capsys.readouterr().err
+    with pytest.raises(dg.GateError, match="commit map unusable"):
+        dg._translated(dg.Git(str(rewritten.root)), {"fn": rewritten.old[1]})

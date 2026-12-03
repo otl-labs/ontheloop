@@ -19,6 +19,7 @@ import yaml
 from scripts.checks.decisions import entry_measure as measure
 from scripts.checks.decisions.envelope_rules import dotted_value, split_delegated_key
 from scripts.decisions_md import extract_superseded_by, is_compacted_stub, iter_decision_sections
+from scripts.history_scrub import commit_map
 
 pytestmark = pytest.mark.unit
 
@@ -290,15 +291,14 @@ def test_red_cause_note_pins_derive_red_cause() -> None:
 
 def test_accounting_equals_the_victim_clauses() -> None:
     assert set(ACCOUNTING) == EXPECTED_CLAUSES
+    base = commit_map.load(_REPO).new_for(BASE_SHA)
     reachable = (
-        subprocess.run(
-            ["git", "cat-file", "-e", f"{BASE_SHA}^{{commit}}"], cwd=_REPO, capture_output=True, check=False
-        ).returncode
+        subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"], cwd=_REPO, capture_output=True, check=False).returncode
         == 0
     )
     if reachable:
         shown = subprocess.run(
-            ["git", "show", f"{BASE_SHA}:docs/DECISIONS.md"], cwd=_REPO, capture_output=True, check=True
+            ["git", "show", f"{base}:docs/DECISIONS.md"], cwd=_REPO, capture_output=True, check=True
         ).stdout.decode("utf-8")
         assert derive_clauses(shown) == EXPECTED_CLAUSES
 

@@ -125,19 +125,46 @@ def newest_green_sha(
     settled_before: Optional[datetime] = None,
     ref: str = "origin/main",
 ) -> Optional[str]:
-    """The newest first-parent commit of `ref` whose CI push run passed the main-validate full-tier step."""
+    """The newest first-parent commit of `ref` whose CI push run passed the main-validate full-tier step; a run
+    recorded against the commit's pre-rewrite SHA counts only on an equal head_commit.tree_id."""
     shas = git.out("rev-list", "--first-parent", "-n", str(limit), ref).split()
+    mapping = _commit_map(git)
     for sha in shas:
-        query = urllib.parse.urlencode({"head_sha": sha, "event": "push", "branch": "main"})
-        runs = api.get(f"actions/workflows/ci.yml/runs?{query}").get("workflow_runs", [])
-        for run in runs:
-            if run.get("head_sha") != sha or run.get("conclusion") != "success":
-                continue
-            if settled_before is not None and _parse_time(run["updated_at"]) > settled_before:
-                continue
-            if _full_tier_passed(api, run):
-                return sha
+        for alias in _guarded(mapping.aliases, sha):
+            query = urllib.parse.urlencode({"head_sha": alias, "event": "push", "branch": "main"})
+            runs = api.get(f"actions/workflows/ci.yml/runs?{query}").get("workflow_runs", [])
+            for run in runs:
+                if run.get("head_sha") != alias or run.get("conclusion") != "success":
+                    continue
+                if alias != sha and (run.get("head_commit") or {}).get("tree_id") != git.out("rev-parse", f"{sha}^{{tree}}"):
+                    continue
+                if settled_before is not None and _parse_time(run["updated_at"]) > settled_before:
+                    continue
+                if _full_tier_passed(api, run):
+                    return sha
     return None
+
+
+def _commit_map(git: Git) -> Any:
+    # Imported here, not at the top: the module's import closure stays stdlib-only for the runner's system python3.
+    from scripts.history_scrub import commit_map  # noqa: PLC0415
+
+    return commit_map.CommitMap(git.cwd or ".")
+
+
+def _guarded(lookup: Callable[[str], Any], sha: str) -> Any:
+    from scripts.history_scrub.commit_map import CommitMapError  # noqa: PLC0415
+
+    try:
+        return lookup(sha)
+    except CommitMapError as exc:
+        raise GateError(f"commit map unusable: {exc}") from exc
+
+
+def _translated(git: Git, records: dict[str, Optional[str]]) -> dict[str, Optional[str]]:
+    """Records naming pre-rewrite SHAs read as their rewritten commits (sound: the rewrite changed no deploy input)."""
+    mapping = _commit_map(git)
+    return {fn: _guarded(mapping.new_for, sha) if sha else sha for fn, sha in records.items()}
 
 
 def _resolvable(git: Git, sha: Optional[str]) -> bool:
@@ -300,7 +327,7 @@ def resolve(
         is_image = channel == "persona_image"
         required = _image_required(required_paths) if is_image else ()
         skip = _image_skip(git, sha, required) if is_image else None
-        records: dict[str, Optional[str]] = {} if skip else {fn: reader(channel, fn) for fn in functions}
+        records: dict[str, Optional[str]] = {} if skip else _translated(git, {fn: reader(channel, fn) for fn in functions})
         record_sha = record_code_sha256 = ""
         if len(functions) == 1 and records.get(functions[0]):
             record_sha = str(records[functions[0]])

@@ -12,6 +12,9 @@ from pathlib import Path
 
 import pytest
 
+from scripts.history_scrub import commit_map
+from tests.fixtures import rewritten_repo as rr
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "ci" / "telemetry_content_deploy.sh"
 CONFIG_REL = "src/lambdas/ducklake_telemetry_content_reader/deploy_config.json"
 ZIP_BYTES = b"zip-bytes"
@@ -251,3 +254,43 @@ def test_summary_of_a_first_deploy_needs_its_range_start(tmp_path: Path, env: di
 
 def test_unknown_subcommand_names_a_step(tmp_path: Path, env: dict[str, str]) -> None:
     assert_failed_naming(run(tmp_path, env, "nope"), "usage")
+
+
+def _rewritten_summary(tmp_path: Path, env: dict[str, str], rows: dict[str, str] | None) -> subprocess.CompletedProcess[str]:
+    built = rr.build(tmp_path / "rw")
+    if rows is None:
+        (built.root / commit_map.MAP_PATH).write_text("# not the banner\n", encoding="utf-8")
+        rr.git(built.root, "commit", "-qam", "bad map")
+        rr.git(built.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    else:
+        rr.publish(built, dict.fromkeys(rows, built.new[0]))
+    (built.root / CONFIG_REL).parent.mkdir(parents=True)
+    (built.root / CONFIG_REL).write_text(json.dumps(CONFIG), encoding="utf-8")
+    (built.root / "paths.txt").write_text("src\n", encoding="utf-8")
+    env.update(
+        {
+            "PROTECTIVE_PATHS_FILE": "paths.txt",
+            "BUNDLE_PATHS_FILE": "paths.txt",
+            "GATE_SHA": "HEAD",
+            "HEAD_SHA": built.head,
+            "RECORD_SHA": "",
+            "RUN_URL": "https://example.invalid/run/1",
+            "GITHUB_STEP_SUMMARY": str(built.root / "summary.md"),
+        }
+    )
+    return run(built.root, env, "summary")
+
+
+def test_first_base_resolves_through_the_commit_map(tmp_path: Path, env: dict[str, str]) -> None:
+    result = _rewritten_summary(tmp_path, env, {"ddb28a40" + "0" * 32: ""})
+    assert result.returncode == 0, result.stdout + result.stderr
+    text = (tmp_path / "rw" / "summary.md").read_text(encoding="utf-8")
+    first = rr.git(tmp_path / "rw", "rev-list", "--max-parents=0", "HEAD")
+    assert f"the range starts at {first}." in text and "ddb28a40" not in text
+    assert "tip" in text[text.index("### Every bundled commit going out") :]
+
+
+def test_a_failing_translation_fails_the_summary_loudly(tmp_path: Path, env: dict[str, str]) -> None:
+    result = _rewritten_summary(tmp_path, env, None)
+    assert_failed_naming(result, "translate-range-start")
+    assert not (tmp_path / "rw" / "summary.md").exists()

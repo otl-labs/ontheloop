@@ -14,6 +14,8 @@ import subprocess
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
+from scripts.history_scrub.commit_map import CommitMap
+
 CONVERGENCE_BUCKET = "agent-platform-data-lake"
 CONVERGENCE_KEY = "convergence/personal/sandbox.json"
 
@@ -125,10 +127,12 @@ def count_unapplied_tf_commits(
 ) -> int:
     """Count merged terraform/personal/** commits since commit_sha via git log.
 
-    Returns 0 on any error (record SHA may predate the current clone depth).
+    The record's commit_sha reads through the commit map at origin/main first (a pre-rewrite SHA otherwise misses and
+    silently counts 0). Returns 0 on any other error (record SHA may predate the current clone depth).
     """
     if not commit_sha:
         return 0
+    commit_sha = CommitMap(".").new_for(commit_sha)
 
     def _default_runner(cmd: list[str]) -> str:
         result = subprocess.run(

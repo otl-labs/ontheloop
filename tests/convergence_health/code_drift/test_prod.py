@@ -10,6 +10,7 @@ Free of live AWS/git dependencies: the S3 client, git runner, and portal caller 
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -21,8 +22,10 @@ from unittest.mock import MagicMock, patch
 # deliberately excluded from requirements-fast.txt; the full tier runs this file. See
 # scripts/checks/_scaffolding.py::partition_changed_tests_by_collectability.
 import boto3  # noqa: F401
+import pytest
 
 from scripts.convergence_health import detect_prod_code_drift
+from tests.fixtures import rewritten_repo as rw
 
 from .conftest import GitRunnerStub, _FakeDeployRecordsS3, _RecordingS3
 
@@ -351,6 +354,22 @@ class TestReachabilityOracle:
             raise AssertionError("expected RuntimeError for a shallow clone")
         except RuntimeError as exc:
             assert "shallow" in str(exc)
+
+
+def test_record_sha_resolves_through_the_commit_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deploy record written before a history rewrite names the old SHA; it is fresh exactly when its rewritten
+    commit is (the stub knows only the rewritten SHA, as git does once the old objects are gone)."""
+    built = rw.build(tmp_path / "rewritten")
+    monkeypatch.chdir(built.root)
+    latest = "d024e63f" * 5
+    stub = GitRunnerStub(head_latest=latest, reachable={built.new[-1]: latest})
+    result = detect_prod_code_drift(
+        git_runner=stub,
+        s3_client=_FakeDeployRecordsS3(default_sha=built.old[-1]),
+        portal_caller=lambda a, f: "rec-x",
+        open_recs=[],
+    )
+    assert result == {"action": "none", "rec_id": None}
 
 
 class TestSettledGreenTarget:

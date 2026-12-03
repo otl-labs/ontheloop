@@ -2,6 +2,95 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 297: How scheduled loops start is a project setting -- GitHub's best-effort cron by default, the AWS clock where a project chooses it -- over one schedule register every workflow's schedule matches (amends Decision 267 clauses 1, 3 and 6) (Decided)
+
+```yaml
+number: 297
+status: Decided
+decided_date: "2026-12-03"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 2 sets what every adopter gets by default and clause 4 changes when a workflow's GitHub cron
+    runs; undone, Decision 267's AWS clock stays wired in as the only way to start a loop on time and adopters
+    have no choice.
+amends: [267]
+serves: [NS.1, NS.3]
+plan: scheduling-port-adapter-choice
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decision 267 clauses 1, 3 and 6 are a ratified direction entry and change only by an entry (Decision 276
+    cl.7); a dated note on 267 (amendment_forms, considered) cannot add an adopter-facing default; ports.yaml and
+    project-configuration.yaml (considered) hold the adapter rows and the setting, not the rule that every
+    workflow keeps its schedule and stands down under the AWS clock.
+```
+
+**Status:** Decided
+**Date:** 2026-12-03
+**Warehouse ID:** dec-297 (per Decision 84 backfill)
+
+**Problem:** GitHub's cron is best effort: from 2026-11-26 to 12-03 the hourly workflows left on it ran 8 to 17
+times of about 184, while Decision 267's AWS clock missed no tick in 16 days. That clock is wired in as this
+repository's only way to start a loop on time, so an adopter without AWS has no supported choice, and moving the
+remaining loops onto it (rec-5113) would leave two sources of schedule truth, the workflow files and the register.
+
+**Intent:** An adopter chooses by one setting how its scheduled loops start, and each schedule is declared once.
+
+**Decision:**
+1. **Register.** config/lambda/scheduled_workflow_dispatcher/schedules.yaml is the scheduling port's declarative
+   input under every adapter: one row per scheduled workflow, an adapter-neutral cron and each adapter's fields
+   beside it. A workflow's on.schedule equals its row's cron, checked by validate_schedule_register. Decision 267
+   cl.1's rules become the eventbridge adapter's rendering of the rows.
+2. **Choice.** The setting ports.scheduling.adapter in the project settings file names one of the scheduling
+   port's implemented adapters (docs/contracts/ports.yaml). github_cron, rendered as each workflow's on.schedule,
+   is the built-in default while the local_cron adapter is pending, as Decision 224 cl.4's supported default, and
+   needs no cloud; eventbridge is Decision 267's clock. This repository chooses eventbridge.
+3. **GitHub side.** Actions jobs read the choice from a repository variable that Terraform writes from the setting
+   (Decision 283) and a check holds equal to it. The variable is GitHub-side gating, never the setting's home
+   (Decision 224 cl.5); unset, it reads as github_cron.
+4. **Schedules stay.** Every scheduled workflow keeps its on.schedule under both adapters. Under eventbridge its
+   schedule-triggered jobs stand down, except the watchdog that hosts the liveness sensor, which also keeps
+   GitHub's clock. This replaces Decision 267 cl.1's "keeps its on.schedule as the fallback" when rec-5974 lands;
+   until then the fallback stands.
+5. **Rows.** Under eventbridge every row is a rule and an allowlist entry (Decision 267 cl.3, unchanged in
+   substance). rec-5113's children add the remaining scheduled workflows as rows after rec-5126 lands, which
+   replaces Decision 267 cl.6's "only then does rec-5113 add rows". A row's tight liveness floor (rec-5126) is
+   allowed only under eventbridge.
+6. **Coupling.** Both adapters presume verdict_plane's github_actions adapter runs the workflows; ports.yaml
+   records it as accepted coupling PC-11 (Decision 212 cl.3), held by this entry.
+
+**Options considered:** eventbridge for every project (rejected: an adopter would need AWS and a GitHub App to run
+a loop); removing on.schedule under eventbridge (rejected: switching back would need an edit to every workflow,
+and the watchdog needs a clock of its own); a repository variable as the setting's home (rejected: Decision 224
+cl.5); an EventBridge-only register with cadence read from the workflows (rejected: two sources of schedule
+truth).
+
+**Coverage (Decision 181 cl.2):** cl.1, cl.2 and cl.5's floor gate -- validate_schedule_register; cl.2's setting and
+cl.6 -- validate_project_configuration and validate_ports_contract; cl.3 and cl.4 -- rec-5974's acceptance; cl.5's
+rows -- rec-5971's and rec-5972's acceptances.
+
+```yaml reversal-conditions
+decision: 297
+review_by: 2027-06-03
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: local-adapter-lands
+    kind: manual
+    description: "T4.24 c4 implements local_cron: re-decide clause 2's default against Decision 224 cl.4's local-adapter default."
+  - id: variable-drift
+    kind: manual
+    description: "The repository variable disagrees with the setting on a convergence-health tick: re-decide clause 3."
+  - id: github-cron-reliable
+    kind: manual
+    description: "GitHub's cron runs every hourly scheduled workflow within one period for 30 days: re-decide whether eventbridge is still needed here."
+```
+
+**Related:** Decisions 205, 212, 224, 250, 267 (amended), 276, 279, 283, 295; rec-5113, rec-5126, rec-5971,
+rec-5972, rec-5973, rec-5974, rec-4234.
+
+---
+
 ## Decision 296: The released-version rule binds per plane -- the cloud executor from its first autonomous run through the promotion train, this repository's shipped checks and hooks on a pinned build before any release, and only the operator merges a pin; Tier B's release work joins the MVP (amends Decision 185 clause 3 and Decision 196 clause 8) (Decided)
 
 ```yaml
@@ -2520,6 +2609,8 @@ conditions:
 
 > **Update (2026-11-30, PLAN-persona-placement-rerun, rec-5812):** Clause 5's accepted residual also covers another holder of repository-wide Actions write: the GITHUB_TOKEN of the one keyless job in .github/workflows/persona-placement-rerun.yml (terraform-apply-sandbox.yml's apply-sandbox and gated-apply jobs already hold it, outside this clause, to dispatch ci-rca.yml). It re-runs a failed persona-verdict.yml run's failed jobs only when every one stopped at its first egress self-check on an AWS placement (rec-5455) before its credential step, the pull request's head is unchanged and the run is below attempt 3. It holds no secret, Environment or id-token and runs only main's code. The same ticks hold it: off_register_run also counts as a breach, naming github-actions[bot], a re-run that bot started of any workflow but persona-verdict.yml, its re-run of persona-verdict.yml past attempt 3, and a dispatch by it of any workflow but ci-rca.yml (terraform-apply-sandbox.yml's existing fallback); its re-run of persona-verdict.yml below that cap but outside the signature, its dispatch of ci-rca.yml from any job and its re-run of a run created before the tick's three-hour window are not seen. Reversal: harden-runner filtering the default-route interface (step-security/harden-runner#721) ends the need and the job is removed. Any job holding Actions write acts as github-actions[bot], so a breach naming that bot does not show which job acted: the operator answers it by disabling persona-placement-rerun.yml and, at the operator's call, any other workflow whose job holds Actions write (today terraform-apply-sandbox.yml), not by deleting the App key, which the integrity-breach reversal condition keeps for a breach naming the dispatcher App; the disabled_workflow findings that follow are that answer, not new breaches; and the breach re-decides this paragraph with clause 5, as any other condition above does.
 
+> **Amended by Decision 297 (2026-12-03):** The register is the scheduling port's input under every adapter, and ports.scheduling.adapter in the project settings file picks github_cron (the default while the local_cron adapter is pending) or eventbridge; this repository chooses eventbridge. Clause 1's rules are the eventbridge adapter's rendering of the rows, and its "keeps its on.schedule as the fallback" gives way, when rec-5974 lands, to schedule-triggered jobs standing down under eventbridge except the watchdog; clause 3's allowlist is the register; clause 6's rows come from rec-5113's children after rec-5126 (Decision 297 cl.1, cl.2, cl.4 and cl.5).
+
 ---
 
 ## Decision 266: The 6-hourly merge_ops pass compacts each ops current table in place before merging, under a declared per-table verb, a proof that aborts the pass on mismatch, and a live-file ceiling (amends Decisions 88, 188, 191 and 192) (Decided)
@@ -3504,6 +3595,8 @@ conditions:
 > **Amended by Decision 256 (2026-11-13):** Clause 5's "SIT agent roles" reads as SIT's agent identities, held per Decision 256 cl.1; because the proxy signs by host and the accounts share the region's hosts, agent access to SIT needs its own environment. Clause 7's "an ADMIN-session agent applies it" reads "the operator applies it from an agent-prepared CloudShell block (Decision 256 cl.3)".
 
 > **Update (2026-11-20):** Clause 7's admin tier for terraform/organization runs as Decision 256 cl.3 directs: the operator pastes agent-prepared blocks into AWS CloudShell in the management account, the one-time seed as root and every later sitting signed in with MFA as the console-only IAM user org-admin-operator, switched in the console to role OrganizationAdmin; the apply comes only after deploy-paths.yaml pre_merge_live_plan, one sitting at a time and never beside another admin apply. No agent environment and no CI role holds a management-account identity. Outside Terraform those blocks run only the seed's IAM creates (the operator user, its group agent-platform-org-admin-operators with the group's inline policy and the user's membership, and the OrganizationAdmin role with its inline policy), the state bucket's create-bucket, the PROD invitation and an emergency detach-policy. The operator alone signs up an account, creates the tfvars parameter in the console, seeds the user, group and role as root, sets the user's password and MFA, accepts the invitation in PROD as the break-glass user, and removes or closes an account (deploy-paths.yaml admin_out_of_band.organization_provisioning; procedure in terraform/organization/CLAUDE.md; PLAN-sit-organization).
+
+> **Update (2026-12-03, PLAN-sit-tfvars-write-decision, rec-5975):** The 2026-11-20 Update's list of out-of-Terraform acts gains one: writing the value of the organization tfvars parameter /secret/agent-platform-terraform-organization-tfvars, an ssm put-parameter of that one SecureString under the aws/ssm key (Decision 237 cl.4), in a block the operator pastes as OrganizationAdmin, whose grant (Sid TfvarsWrite) names that parameter's ARN alone (Decision 237 cl.2). It covers every later edit of that value, not only the SIT account's e-mail. The block takes a new value at a prompt that does not echo it and prints names, counts and the parameter Version, never the value, which the operator still sets out of band (Decision 237 cl.3). Creating the parameter stays the operator's console act.
 
 ---
 
