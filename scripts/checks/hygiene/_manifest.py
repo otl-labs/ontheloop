@@ -169,6 +169,8 @@ ENTRIES: tuple[Entry, ...] = (
             ".claude/hooks/*.py",
             "packages/ontheloop-py/src/*.py",
             "tests/*.py",
+            "docs/contracts/release-classification.yaml",
+            "docs/contracts/structural-assumptions.yaml",
         ),
         full_segment="full_after_lint",
     ),

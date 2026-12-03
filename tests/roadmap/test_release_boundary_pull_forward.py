@@ -53,6 +53,7 @@ _MET = {
     "rec-5569": "persona-guidance-slots",
     "rec-5570": "instruction-surface-boundary",
     "rec-5571": "vendor-sdk-import-freeze",
+    "rec-5573": "unmediated-repo-paths",
 }
 
 
