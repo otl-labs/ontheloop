@@ -39,8 +39,9 @@ scope:
   - file: scripts/roadmap/find_plan.py
     action: Modify
     purpose: >-
-      ROOT is deleted. Each call reads root = current().project_root once: a relative candidate joins onto it, git
-      runs with cwd = root, and the branch plan and legacy PLAN.md join onto role("plans") (the yaml, md and legacy
+      ROOT is deleted. current().project_root is read only when needed (a relative candidate or the branch lookup), so
+      an absolute explicit path still returns without a project: a relative candidate joins onto it, git runs with
+      cwd = root, and the branch plan and legacy PLAN.md join onto role("plans") (the yaml, md and legacy
       names unchanged). The "agent/" branch prefix is a branch namespace (git-ops.yaml agent_branch_prefixes), not a
       path, and stays; c17's "branch prefix through the resolver" is met by the git branch read now running at the
       resolved root. Because it now imports scripts.paths it runs only as python -m scripts.roadmap.find_plan (a run
@@ -69,7 +70,12 @@ scope:
     purpose: >-
       run_metrics invokes plan_audit as [_common.PYTHON, "-m", "scripts.roadmap.plan_audit"] (the cwd _common._run
       already uses), not by file path, so plan_audit needs no sys.path insert. One line; nothing else in the file
-      changes.
+      changes. This is a stated behaviour change, not a neutral one: the by-path run has failed at import since #541
+      (plan_audit.py:21 imports scripts.s3_log_store above the insert), so run_metrics has reported
+      plan_audit_exit_nonzero ever since; the -m form revives it (claude/* branches print "Skipping audit" and exit 0,
+      so the metrics STATUS flips from failed to done; agent/<slug> branches with a plan append to
+      logs/.plan-audit-log.jsonl, which .gitignore does not cover and postflight --auto's git add . would stage). The
+      build adds a context note to rec-5958 naming that un-ignored log.
     new_imports: []
   - file: scripts/roadmap/plan_document.py
     action: Modify
@@ -97,7 +103,9 @@ scope:
       joins the same rel strings onto root, so the show()-copied tree and load_tree read one set of names; the roadmap
       archive is reached inside load_tree through platform_roadmap's sibling derivation, so the byte-identity node
       also pins that derivation's name equal to role_rel("roadmap_archive"). The
-      sidecar path is Path(root) / role_rel("plans") / "approved" / f"{slug}.yaml". Values stay byte-identical, so
+      sidecar path is Path(root) / approved_words.sidecar_rel(slug) (the module already imports approved_words, the
+      one sidecar-path source, which rec-5950 migrates); approval_routing keeps its inline role_rel form because
+      approved_words imports pydantic and the notice-digest job installs only PyYAML. Values stay byte-identical, so
       no recorded scout_input_fingerprint moves.
     new_imports: [scripts.paths]
   - file: scripts/roadmap/plan_fork_lines.py
@@ -105,7 +113,9 @@ scope:
     purpose: >-
       CONTRACT stays a module constant, now contract_rel("overseer-dispatch.yaml") (pure, so import-safe; its
       importer validate_plan_fork_lines keeps working). The pointer reads at lines 297, 319 and 321 build their keys
-      from contract_rel(name) and role_rel("plans") + f"PLAN-{slug}.yaml". DECISIONS_INDEX becomes decisions_index_rel() ->
+      from contract_rel(name) and role_rel("plans") + f"PLAN-{slug}.yaml". The module docstring's "Pure: no git and no
+      direct filesystem access" sentence is amended: the engine still reads files only through read(rel), but
+      decisions_index_rel() and the plan keys resolve the active project's role table. DECISIONS_INDEX becomes decisions_index_rel() ->
       role_rel("decisions_index") at call time (a role read cannot run at import). main's root is
       current().project_root.
     new_imports: [scripts.paths]
@@ -120,7 +130,8 @@ scope:
     purpose: >-
       _BASELINE and _SHARD_DIR are deleted. The baseline reads ctx.root / role_rel("check_accounting_baseline") and the
       scope comparison uses the same string; shards glob ctx.root / role_rel("verification_registry") / "entries",
-      and a shard's rel is role_rel("verification_registry") + "entries/" + name (byte-identical).
+      and a shard's rel is role_rel("verification_registry") + "entries/" + name (byte-identical). The class D match
+      at line 103 uses f"{CONTRACTS_REL}/*.yaml".
     new_imports: [scripts.paths]
   - file: scripts/roadmap/plan_lint/headroom.py
     action: Modify
@@ -146,8 +157,10 @@ scope:
       role(name) at call time, whatever root a caller passes, because scripts/personas/plan_input.py passes the PR
       head tree as data_root and its invariant is that every rule document is read at the trusted checkout; only the
       data reads (the drafted headings and the sidecar) take the caller's root, whose default is
-      current().project_root. _ENTRY_CONTRACT and _KIND_CONTRACT become contract names; _DECISIONS, _DECISIONS_MD and
-      _EXEMPTIONS become role reads (decisions, decisions_archive, decision_options_exemptions) at call time.
+      current().project_root. _ENTRY_CONTRACT and _KIND_CONTRACT become contract names read through contract().
+      _DECISIONS feeds _existing_headings(root), a data read: it joins root / role_rel("decisions") and
+      root / role_rel("decisions_archive"). _DECISIONS_MD is compared with block.file (line 260), a repository-relative
+      key: it becomes role_rel("decisions"). Only _EXEMPTIONS is a trusted role("decision_options_exemptions") read.
     new_imports: [scripts.paths]
   - file: scripts/roadmap/scope_projection.py
     action: Modify
@@ -215,7 +228,9 @@ scope:
     action: Modify
     purpose: >-
       Each monkeypatch of pdd.ROOT becomes use_project over a fixture project holding the same files; the _EXEMPTIONS
-      patch writes the listing at role_rel("decision_options_exemptions") under the fixture instead. Graduated shards decision-delegated-key-rules, plan-decision-drafts-report and serves-claim-verification-pins are kept unchanged (every node they name keeps its name).
+      patch writes the listing at role_rel("decision_options_exemptions") under the fixture instead. The two
+      _ENTRY_CONTRACT monkeypatches (lines 371 and 377) become use_project over a fixture whose decision-entry.yaml is
+      absent (371) or unparseable (377), since a path given to contract() would raise BadContractName. Graduated shards decision-delegated-key-rules, plan-decision-drafts-report and serves-claim-verification-pins are kept unchanged (every node they name keeps its name).
     new_imports: []
   - file: tests/test_plan_fingerprint.py
     action: Modify
@@ -450,7 +465,7 @@ test_obligations:
     test_selector: tests/checks/contracts/test__path_roles.py
     waiver_reason: Data rows under existing rules; the role-rule suite (step 2) and the live validate_project_configuration run (step 3) check them, and no rule is added.
 constraints:
-  - Behaviour-neutral in this repository - every resolved path, git argument and compared key equals today's value.
+  - Behaviour-neutral in this repository - every resolved path, git argument and compared key equals today's value; the one stated exception is plan_audit running again in postflight (housekeeping row).
   - No logs/ path moves (rec-5958 owns that); no role for logs/.
   - Role reads run at call time, never at import; contract_rel constants are allowed at import (pure).
   - The approved-text and wording-check modules are rec-5950's; this plan does not edit them.
@@ -461,7 +476,7 @@ context:
   - "Sites measured on main 7bcab8fc: 43 gated literals and 9 roots (find_plan 22, plan_audit 23, plan_decision_drafts 33, plan_document 562, plan_fingerprint 85, plan_fork_lines 377, plan_lint/__init__ 19, read_set_report 174, scope_projection 31)."
   - "Zero lock: plan_lint/ reaches zero here and locks; scripts/roadmap/ reaches zero only with rec-5950, which carries the T4.40 c17 flip."
   - "Shared files: path-roles.yaml (every migration plan adds sorted rows; whichever builds second rebases). housekeeping.py is a postflight file another migration child may edit; one line here. .claude/commands/implement.md is a shared workflow file; two invocation lines here. The unbuilt PLAN-history-rewrite-readiness.yaml also scopes tests/test_read_set_report.py."
-  - "Build notes: tests/test_syspath_hygiene.py keeps plan_audit in its list (now a guard against re-adding a deleted insert; its docstring's guarded/deleted counts go stale and may be corrected in passing only if the file is otherwise touched). The census does not see f-string paths (rec-5928); plan_document line 464 is the one named residue."
+  - "Build notes: tests/test_syspath_hygiene.py keeps plan_audit in its list (now a guard against re-adding a deleted insert; its docstring's guarded/deleted counts go stale and may be corrected in passing only if the file is otherwise touched). The census does not see f-string paths (rec-5928); the named residue is plan_document line 464, approval_routing's _PLAN regex (line 21) and plan_fork_lines' pointer regex (line 43): format patterns, not reads."
   - "Selection breadth: breadth_waived (27 scope paths, 287 tests selected, predicted test half 277-1059 s within the 1059 s allowance; the roadmap tooling is imported widely)."
   - "Red overlap (scripts.ci_rca.red_overlap, 06:40Z): blocked only by rec-5936's SLO breach (shares no file) and rec-5944 disjoint; deferred as for the seam and accessor plans (rec-5936 is not ours; coordinator kept the deferral 03:06Z under the autonomy ruling)."
   - "Related recs (recs_related): rec-5846 (ours, plan_obligations lazy ROOT typing) stays separate since the lazy ROOT reads _common.ROOT; rec-5806 and rec-5869 (Agents in GitHub) change fingerprint coverage and due-days logic, which this plan leaves alone; rec-3590/3964/2815 (find_plan branch prefix) are untouched (the prefix stays)."
@@ -498,3 +513,16 @@ gate_rounds:
       - {id: "5b:unbuilt-overlap", severity: nit, origin: mechanical, anchor: "context[5]", subject: "history-rewrite plan overlap unnamed", disposition: fixed}
       - {id: "10:archive-name-parity", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_fingerprint.py].purpose", subject: "archive name reached through platform_roadmap derivation", disposition: fixed}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:a0fb1a478836f3b43daed8c93bd31bbec77d33409e01e2d3d18f88d2df0f0575"}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    findings:
+      - {id: "12h:housekeeping-revives-plan-audit", severity: nit, origin: judgement, anchor: "scope[scripts/postflight/housekeeping.py].purpose", subject: "by-path plan_audit already broken; -m revives it and its un-ignored log", disposition: applied-wording}
+      - {id: "6:pdd-decisions-read-kind", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_decision_drafts.py].purpose", subject: "_DECISIONS and _DECISIONS_MD read kinds ambiguous", disposition: applied-wording}
+      - {id: "8:entry-contract-patches", severity: nit, origin: mechanical, anchor: "scope[tests/test_plan_decision_drafts.py].purpose", subject: "_ENTRY_CONTRACT path patches break under contract()", disposition: applied-wording}
+      - {id: "8:unnamed-residue-literals", severity: nit, origin: mechanical, anchor: "context[7]", subject: "three more quoted comparisons unnamed", disposition: applied-wording}
+      - {id: "10:fork-lines-purity-docstring", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_fork_lines.py].purpose", subject: "module docstring purity claim goes stale", disposition: applied-wording}
+      - {id: "10:find-plan-absolute-needs-project", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/find_plan.py].purpose", subject: "absolute explicit path would need a project", disposition: applied-wording}
+      - {id: "12g:sidecar-rel-reuse", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_fingerprint.py].purpose", subject: "sidecar path rebuilt inline instead of approved_words.sidecar_rel", disposition: applied-wording}
