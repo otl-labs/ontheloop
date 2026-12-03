@@ -8,15 +8,16 @@ intent: >-
   them is built (rec-5941): one accessor for contract files, so ~100 docs/contracts reads move behind a single seam
   rec-5589 later splits into schema and rows; a role-table rule refusing two roles that name one target, so parallel
   migrations cannot mint two names for it; and a lock derived from the diff base: a directory whose modules hold zero
-  module-location roots and zero gated repository paths at the base must hold zero at head, so a migrated package
-  cannot regress, even by a move that nets out across the diff. Bundles the path role list hardening
+  module-location roots (or zero gated repository paths) at the base must hold zero of that kind at head, and so must
+  a new subdirectory under it, so a migrated package cannot regress, even by a move that nets out across the diff. Bundles the path role list hardening
   (rec-5930) that the same files carry.
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-resolver-migration-seam.yaml
 phase: >-
-  T4.40 (in_progress; the release-boundary pull-forward, Decision 296 cl.8). Groundwork for c17-c20 (rec-5574..5577),
-  which each migration closes; this plan closes no criterion.
+  ad_hoc_rec (soft-warn exception category: rec-5941, Medium, filed 2026-12-03 while planning rec-5574..5577;
+  groundwork for T4.40 c17-c20, which each migration closes; no T4.40 criterion names it, so the Tier Item Freshness
+  Gate is skipped and closes_criteria is empty).
 closes_criteria: []
 cites: [dec:211, dec:292, dec:296]
 amends: []
@@ -34,8 +35,9 @@ scope:
     action: Modify
     purpose: >-
       ROLES_REL keeps its name and value but is derived from roots.CONTRACTS_REL like CONTRACT_REL. parse_roles refuses
-      (PathRoleError naming both role names) two roles whose root and path are equal once a trailing / is stripped, so
-      one target has one name. rec-5930: load_roles gains cache_clear passthrough as a public reset_cache() (in-process
+      (PathRoleError naming both role names) two roles whose resolved root field (roots[role.root], so two roots keys
+      aliasing one ProjectPaths field cannot hide a duplicate) and path are equal once a trailing / is stripped, so one
+      target has one name. rec-5930: load_roles gains cache_clear passthrough as a public reset_cache() (in-process
       edits re-read; tests call it); _bad_path also refuses a path whose first segment ends in ":" (a drive letter such
       as C:/x); role() resolves the root through an explicit mapping from the four DIRECTORY_ROOTS names to ProjectPaths
       attributes instead of getattr over the field name. _bad_path is renamed bad_path (public, reused by
@@ -46,7 +48,9 @@ scope:
     purpose: >-
       The contract seam. contract(name, paths=None) -> paths.project_root / CONTRACTS_REL / name: a contract's rows,
       the default for every read of this repository's instance data. contract_schema(name, paths=None) ->
-      paths.release_root / CONTRACTS_REL / name: a contract's schema half, the shipped part (Decision 292 cl.7).
+      importlib.resources.abc.Traversable, today paths.release_root / CONTRACTS_REL / name (a Path): a contract's schema
+      half, the shipped part (Decision 292 cl.7); typed Traversable now so callers use only read_text, joinpath,
+      is_file and iterdir and a wheel's package-data read later changes only this module.
       contracts_dir(paths=None) -> paths.project_root / CONTRACTS_REL, for code that lists or globs the contracts. paths
       defaults to scripts.paths.current(). name is a relative file path under the contracts directory (personas/x.yaml
       allowed); roles.bad_path refuses it, and so does a trailing /, as BadContractName(PathRoleError) naming the
@@ -65,7 +69,8 @@ scope:
     action: Modify
     purpose: >-
       semantics.roles gains two sentences: no two roles may share a root and path (enforced: parse_roles refuses
-      it); and, advisory (no check), a role is named for its target's file stem or directory name in snake_case unless
+      it, and validate_project_configuration refuses two non-release roles over one repository-relative path); and,
+      advisory (no check), a role is named for its target's file stem or directory name in snake_case unless
       that name is taken, so two migrations adding one target converge on one row. semantics gains no key. contract_version 1 -> 2; one amendment_log row
       (accepted_values_narrow, semantic_break false, naming this plan and rec-5941). No role row changes.
   - file: scripts/checks/contracts/release_table.py
@@ -74,27 +79,35 @@ scope:
     new_imports: []
   - file: scripts/checks/contracts/_path_roles.py
     action: Modify
-    purpose: rec-5930 -- calls release_table.describe instead of release_table._describe. No rule change.
+    purpose: >-
+      rec-5930 -- calls release_table.describe instead of release_table._describe. rec-5941 -- one new finding: two
+      non-release roles whose repository-relative path (_repo_rel, trailing / stripped) is equal, such as an instance
+      role x and a project role ontheloop/x, name one target twice (parse_roles cannot see across roots). Release roles
+      are left out: a release and a project role over one path are schema and rows, legitimately distinct.
     new_imports: []
   - file: scripts/checks/hygiene/_zero_lock.py
     action: Create
     purpose: >-
       The zero lock, derived from the diff base (Decision 187 cl.1's shape: no roster). check_zero_dirs(tree, base,
-      pairs, failed, *, roots_of, gated_of) -> int, called by validate_file_location_roots with its own counters
+      pairs, failed, *, roots_of, gated_of) -> None, called by validate_file_location_roots with its own counters
       injected (roots_of(text) -> list of root lines, root_sites' first list; gated_of(module_rel, text, side) -> list
       of gated (line, literal) for a shipping module and [] otherwise, the same per-module count rec-5573's diff total
       uses, each side with its own tracked set and head's table and rows), so this module imports neither and no import
-      cycle forms. A directory is the parent directory of a core-tree .py file (non-recursive, so
-      scripts/checks/contracts/ and scripts/checks/ are separate). For each directory holding a changed, added, deleted,
-      renamed or untracked core-tree .py on either side: the base total is the sum over the .py files directly in it at
-      the base (git ls-tree base) of roots and gated sites, reading the base blob for a changed or deleted file and the
-      head file for an unchanged one; the head total likewise over the head listing. A directory with at least one .py
-      at the base, a base total of 0 and a head total above 0 is one finding naming the directory, each head site
-      (file:line), and the remedy (a path role, scripts.paths.contract, or for package data importlib.resources). A new
-      directory is not locked (the per-diff counters govern it); a directory whose last .py is deleted passes. A git
-      read that fails for any reason but absence is a finding, never a silent 0 (rec-5832's lesson). Returns the
-      directories examined. Classified repository_only (it enforces this repository's ratchet).
-    new_imports: []
+      cycle forms. It does its own git reads through scripts.checks._common.run (never the host's _git, so the host's
+      tests that patch _git keep their finding counts). A directory is the parent directory of a core-tree .py file
+      (non-recursive, so scripts/checks/contracts/ and scripts/checks/ are separate); EXEMPT modules are skipped. Each
+      counter is locked on its own: for each directory holding a changed, added, deleted, renamed or untracked
+      core-tree .py on either side, its base roots total and base gated total are summed over the .py files directly in
+      it at the base (git ls-tree base), reading the base blob for a changed or deleted file and the head file for an
+      unchanged one, and its head totals likewise over the head listing; a module that does not parse on either side
+      drops from both totals of that directory (as _repo_paths drops a pair). A directory absent at the base takes the
+      base totals of its nearest ancestor directory present at the base within the same tree, so a new subdirectory
+      of a zero directory is locked. A counter whose base total is 0 and whose head total is above 0 is one finding
+      naming the directory, the counter, each head site (file:line) and the remedy (a path role,
+      scripts.paths.contract, or for package data importlib.resources). A directory whose last .py is deleted passes. A
+      git read that fails for any reason but absence is a finding, never a silent 0 (rec-5832's lesson). Classified
+      repository_only (it enforces this repository's ratchet).
+    new_imports: [scripts.checks._common]
   - file: scripts/checks/hygiene/_repo_paths.py
     action: Modify
     purpose: >-
@@ -108,8 +121,8 @@ scope:
       After the existing counters, when a base resolves, calls _zero_lock.check_zero_dirs with the diff's pairs (the
       same changed set the first counter uses, deletions and renames included) and injects roots_of and gated_of. With no
       base the lock is skipped with the existing skip. registry.examined is unchanged (same unit, same modules). The
-      docstring gains a lock paragraph and its blind spots (a regression through an unparseable side, which the first
-      counter already reports).
+      docstring gains a lock paragraph and its blind spots (a module unparseable on either side drops from its
+      directory's totals; a directory with no zero ancestor at the base is not locked).
     new_imports: [scripts.checks.hygiene._zero_lock]
   - file: docs/contracts/release-classification.yaml
     action: Modify
@@ -126,20 +139,28 @@ scope:
       contract_schema joins onto release_root and contract onto project_root. One parametrised
       test_bad_contract_name_refused over absolute, .., empty segment, backslash, drive letter, trailing / and empty
       name (BadContractName). test_imports_only_stdlib_yaml_and_paths (AST of the module).
-      test_facade_exports_contract.
+      test_facade_exports_contract. test_contract_schema_is_traversable (the result offers read_text, joinpath, is_file
+      and iterdir). test_resolver_quotes_one_contracts_location (an AST walk of scripts/paths/*.py, docstrings
+      excluded, finds exactly one str constant equal to docs/contracts or starting docs/contracts/: CONTRACTS_REL).
   - file: tests/test_paths_roles.py
     action: Modify
     purpose: >-
-      test_malformed_table_refused gains two cases: two roles with one root and path, and two that differ only by a
-      trailing /. rec-5930 nodes: test_cache_reset_rereads_table (edit a tmp table after a load, reset_cache, the new
+      test_duplicate_target_refused (parametrised: two roles with one root key and path; two differing only by a
+      trailing /; two whose different roots keys alias one ProjectPaths field). rec-5930 nodes: test_cache_reset_rereads_table (edit a tmp table after a load, reset_cache, the new
       row resolves) and test_drive_letter_path_refused. test_roles_rel_unchanged pins ROLES_REL ==
       "docs/contracts/path-roles.yaml".
   - file: tests/test_paths_roots.py
     action: Modify
     purpose: >-
       test_contract_rel_unchanged pins roots.CONTRACT_REL == "docs/contracts/project-configuration.yaml" and
-      roots.CONTRACTS_REL == "docs/contracts". Graduated shard tracked-ontheloop-root is kept unchanged (every node it
+      roots.CONTRACTS_REL == "docs/contracts". test_imports_nothing_first_party's exact __all__ set gains
+      BadContractName, CONTRACTS_REL, contract, contract_schema and contracts_dir. Graduated shard tracked-ontheloop-root is kept unchanged (every node it
       names keeps its name).
+  - file: tests/checks/contracts/test__path_roles.py
+    action: Modify
+    purpose: >-
+      test_instance_and_project_role_on_one_target_refused (an instance role x and a project role ontheloop/x: one
+      finding naming both) and test_release_and_project_role_on_one_path_pass (no finding).
   - file: tests/checks/hygiene/test__zero_lock.py
     action: Create
     purpose: >-
@@ -147,8 +168,12 @@ scope:
       test__repo_paths.py (a minimal release-classification.yaml: scripts/ core_engine, docs/ repository_only), driven
       through validate_file_location_roots. test_offsetting_move_into_zero_directory_fails (a gated literal moved from
       a module in a non-zero directory into a module of a zero directory: the per-diff totals are equal, the lock
-      fails naming the directory). test_root_added_to_zero_directory_fails. test_nonzero_directory_is_not_locked
-      (a directory that held a site at the base may keep it). test_new_directory_is_not_locked.
+      fails naming the directory). test_root_moved_into_zero_directory_fails (a git mv of a root-bearing module from
+      a non-zero directory into a zero one: the per-file counter keeps the renamed file's base count, the lock fails).
+      test_counters_lock_independently (a directory with one root and no gated site at the base fails on a new gated
+      site moved in). test_nonzero_directory_is_not_locked (a directory that held a site at the base may keep it).
+      test_new_subdirectory_of_zero_directory_is_locked. test_new_directory_without_zero_ancestor_is_not_locked.
+      test_exempt_module_is_skipped. test_unparseable_module_drops_from_totals.
       test_deleting_last_module_passes. test_subdirectory_is_its_own_directory. test_no_base_skips_the_lock.
       test_base_read_failure_is_a_finding. test_lock_is_classified_repository_only (release_table on the live tree).
 bundled_recommendations: [rec-5941, rec-5930]
@@ -156,8 +181,8 @@ followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - scripts.paths.contract and contract_schema resolve a contract file under the project and release roots, and refuse a malformed name.
-  - The role table refuses two roles naming one root and path.
-  - A directory holding zero module-location roots and zero gated repository paths at the diff base fails validate_file_location_roots if it holds any at head, including by a move that nets out across the diff.
+  - The role table refuses two roles naming one target, whatever roots key or root they spell it with.
+  - A directory holding zero module-location roots (or zero gated repository paths) at the diff base, or a new subdirectory under it, fails validate_file_location_roots if it holds any of that kind at head, including by a move that nets out across the diff.
   - rec-5930's cache reset, drive-letter refusal and public describe are in place.
   - The resolver quotes one contracts location (CONTRACTS_REL); CONTRACT_REL and ROLES_REL keep their values.
 verification_plan:
@@ -167,9 +192,12 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest tests/test_paths_contracts.py::test_contract_resolves_under_fixture_project_root
       tests/checks/hygiene/test__zero_lock.py::test_offsetting_move_into_zero_directory_fails
-      tests/checks/hygiene/test__zero_lock.py::test_root_added_to_zero_directory_fails
+      tests/checks/hygiene/test__zero_lock.py::test_root_moved_into_zero_directory_fails
+      tests/checks/hygiene/test__zero_lock.py::test_new_subdirectory_of_zero_directory_is_locked
+      tests/test_paths_roles.py::test_duplicate_target_refused
+      tests/checks/contracts/test__path_roles.py::test_instance_and_project_role_on_one_target_refused
       tests/test_paths_roles.py::test_cache_reset_rereads_table tests/test_paths_roles.py::test_drive_letter_path_refused -q
-    expected: All five pass.
+    expected: All eight pass.
     fix_if: A failure - fix the seam or the lock, never the assertion.
     hermetic: true
     graduation: graduate
@@ -189,12 +217,12 @@ verification_plan:
     graduation_waiver_reason: The fast tier runs these modules on change through the paths, hygiene and contracts pre_globs.
   - step: 3
     phase: pre-deploy
-    action: Prove the live check passes and the resolver's gated contracts literals fell from two to one.
+    action: Prove the live check passes on this repository and the resolver quotes one contracts location.
     command: >-
       bin/venv-python -c "from scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v;
-      f = []; v(f); assert not f, f; print('LIVE_CHECK_OK')" && test "$(grep -c 'docs/contracts' scripts/paths/roots.py
-      scripts/paths/roles.py scripts/paths/contracts.py | awk -F: '{s+=$2} END {print s}')" -le 3
-    expected: LIVE_CHECK_OK and at most three docs/contracts mentions across the three modules (the literal plus docstrings).
+      f = []; v(f); assert not f, f; print('LIVE_CHECK_OK')" && bin/venv-python -m pytest
+      tests/test_paths_contracts.py::test_resolver_quotes_one_contracts_location -q
+    expected: LIVE_CHECK_OK and the node passes.
     fix_if: A finding on the live tree - a literal this change added; derive it from CONTRACTS_REL, never widen the gate.
     hermetic: false
     graduation: waive
@@ -238,9 +266,9 @@ test_obligations:
     test_selector: tests/test_paths_contracts.py::test_contract_resolves_under_fixture_project_root
     red_green_expectation: red before (module absent), green after
   - source: scripts/paths/roles.py
-    behavior: The table cache resets on request; a drive-letter path and a duplicate target are refused.
+    behavior: A duplicate target is refused whatever roots key spells it; the cache resets; a drive-letter path is refused.
     verification_step: 1
-    test_selector: tests/test_paths_roles.py::test_cache_reset_rereads_table
+    test_selector: tests/test_paths_roles.py::test_duplicate_target_refused
     red_green_expectation: red before (no reset), green after
   - source: scripts/paths/roots.py
     behavior: CONTRACT_REL keeps its value while derived from CONTRACTS_REL.
@@ -263,10 +291,10 @@ test_obligations:
     test_selector: tests/checks/contracts/test_release_table.py
     waiver_reason: A rename with identical output; the existing release_table and _path_roles suites exercise every caller.
   - source: scripts/checks/contracts/_path_roles.py
-    behavior: The classification finding text is unchanged.
-    verification_step: 2
-    test_selector: tests/checks/contracts/test__path_roles.py
-    waiver_reason: A call-site rename only; the existing classification finding tests pin the text.
+    behavior: Two non-release roles over one repository-relative path are one finding.
+    verification_step: 1
+    test_selector: tests/checks/contracts/test__path_roles.py::test_instance_and_project_role_on_one_target_refused
+    red_green_expectation: red before (no cross-root rule), green after
   - source: scripts/checks/hygiene/_zero_lock.py
     behavior: A directory at zero at the base stays at zero, even across an offsetting move.
     verification_step: 1
@@ -280,8 +308,8 @@ test_obligations:
   - source: scripts/checks/hygiene/validate_file_location_roots.py
     behavior: The registered check runs the zero lock when a base resolves.
     verification_step: 1
-    test_selector: tests/checks/hygiene/test__zero_lock.py::test_root_added_to_zero_directory_fails
-    red_green_expectation: red before (only a per-file rise fails), green after
+    test_selector: tests/checks/hygiene/test__zero_lock.py::test_root_moved_into_zero_directory_fails
+    red_green_expectation: red before (the renamed file keeps its base count, so no rise fails), green after
   - source: docs/contracts/release-classification.yaml
     behavior: The lock helper is classified repository_only.
     verification_step: 2
@@ -305,6 +333,23 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f47a389723f6370b914c1570aac53a1c0814e418495c4bda79730d45da017b3a"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:72fdf93d97b160439e939ed3b59b168841c5f315e07d3700fb2600ccac3a87f7"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 9
+    findings:
+      - {id: "5c:roles-uniqueness-alias", severity: blocking, origin: judgement, anchor: "scope[scripts/paths/roles.py].purpose", subject: "aliased roots keys and instance-vs-project spellings pass the uniqueness rule", disposition: fixed}
+      - {id: "5c:zero-lock-new-subdirectory", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/hygiene/_zero_lock.py].purpose", subject: "a move into a new subdirectory of a zero directory escapes the lock", disposition: fixed}
+      - {id: "5c:zero-lock-unspecified-inputs", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/_zero_lock.py].purpose", subject: "EXEMPT, unparseable side and own git reads unspecified", disposition: fixed}
+      - {id: "12c-1:VP1.test_root_added_to_zero_directory_fails", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/hygiene/validate_file_location_roots.py]", subject: "node already caught by the per-file counter", disposition: fixed}
+      - {id: "12c-1:test_obligations.roles-and-contracts", severity: nit, origin: judgement, anchor: "test_obligations[scripts/paths/roles.py]", subject: "duplicate-target and bad-name refusals unlinked", disposition: fixed}
+      - {id: "scope:tests/test_paths_roots.py.all-pin", severity: nit, origin: mechanical, anchor: "scope[tests/test_paths_roots.py].purpose", subject: "exact __all__ pin not updated", disposition: fixed}
+      - {id: "VP3:grep-proxy", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "grep count depends on docstrings", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "in_progress phase with empty closes_criteria", disposition: fixed}
+      - {id: "design:contract-schema-return-type", severity: nit, origin: judgement, anchor: "scope[scripts/paths/contracts.py].purpose", subject: "contract_schema typed Path, not Traversable", disposition: fixed}
+      - {id: "lock:combined-zero", severity: nit, origin: judgement, anchor: "intent", subject: "combined zero leaves one counter unlocked", disposition: fixed}
+      - {id: "scope:_zero_lock.new_imports", severity: nit, origin: mechanical, anchor: "scope[scripts/checks/hygiene/_zero_lock.py].new_imports", subject: "git reads but no import declared; unused return value", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - scripts/checks/hygiene/_repo_paths.py exists on origin/main (rec-5573 built)
