@@ -30,8 +30,10 @@ scope:
     action: Create
     purpose: >-
       CLI `bin/venv-python -m scripts.personas.disposition <subcommand> --dir <pass dir>` with subcommands packets,
-      tells, sample, gate, records, coverage and report (behaviour in packets.py and derive.py). --dir must resolve
-      outside the repository checkout (refused otherwise, exit 2), because packets, cards, keys, texts and marks hold
+      tells, sample, gate, records, coverage and report (behaviour in packets.py, screen.py and derive.py). --dir must
+      resolve (Path.resolve, symlinks followed) outside the repository checkout, the checkout root read through
+      scripts.paths (current().project_root, never Path(__file__).parents[N], which validate_file_location_roots
+      counts; DDP2-04), refused otherwise with exit 2, because packets, cards, keys, texts and marks hold
       finding text (public repository, Decision 290). Exit 0 on success, 1 on a typed error line.
   - file: scripts/personas/disposition/packets.py
     action: Create
@@ -44,28 +46,39 @@ scope:
       persona-verdict/<persona> whose findings line carries the item's actions_run_ref (anchor, severity from the JSON
       line; title from the matching "- <id>: <title>" line); in-session from the run's final text read through
       findings_read's masked content path (scripts.telemetry_content.fetch_row, Decision 239; each fetch retried up to 3
-      times, rec-5913), cached under <dir>/texts/, the raw title being the finding's first line in that text. Every raw
+      times, rec-5913), cached under <dir>/texts/; the raw title is the rest of the first line of that text containing
+      the finding's id (DDP2-09). Anchors of both lanes pass through findings_record's own clean rule (SAFE, else the
+      literal [redacted]), so an anchor's shape cannot tell the lane (DDP2-02). A claim with anchor [redacted] or no
+      title (an Actions id redacted upstream has no "- <id>:" line; an in-session id with no matching line) is left out
+      of every packet in both lanes alike, and an item whose decisive claim was left out reads undecided with reason
+      unjudgeable_claim. Every raw
       title of both lanes is then rewritten by one normaliser (read from <dir>/titles.json, written by a Haiku 5.5
       subagent shown only the raw title and its anchor, never the lane) as one plain sentence of at most 20 words, so
       phrasing style is not a lane tell (DDP1 strategic risk 4). Claims are relabelled C1..Cn in an order shuffled with
       --seed and written as <dir>/packets/<persona>/<input>.json holding only input id, plan path, head sha and per claim
       {claim_id, anchor, claimed_severity, title}; <dir>/key-<persona>.json maps each claim to lane, original finding id,
       run ref and the items it decides (one key per persona, so a second run never overwrites the first, DDP1-05).
-      tells: scans every packet file whole, and in every card file the card writer's own fields (gloss, for, against,
+  - file: scripts/personas/disposition/screen.py
+    action: Create
+    purpose: >-
+      Split from packets.py so neither nears 500 SLOC (Decision 128, DDP2-08). tells: scans every packet file whole, and in every card file the card writer's own fields (gloss, for, against,
       area, impact), for lane words (actions, in_session, in-session, deepseek, claude, opus, sonnet, haiku, fable,
       served_model, lane); it scans every field, verbatim quotes and check output included, for lane-identifying tokens
       only (run-ref prefixes litellm: and toolu_, the kind names actions_only_high, divergent_high, under_graded, and
-      every original finding id in the key), so a verbatim repository quote that names a persona cannot trip it
-      (DDP1-02). It prints "tells <n>" plus each hit with file and field. sample: picks --n claims (default 20) for the operator from
-      the cards: at least half carrying area cost, taste or risk when that many exist, then decisive claims of break
-      items, then the rest, shuffled with --seed, written to <dir>/sample.json.
+      every original finding id in the key, the strings [redacted] and [REDACTED:, and any packet anchor outside
+      findings_record's SAFE charset; DDP2-02), so a verbatim repository quote that names a persona cannot trip it
+      (DDP1-02). It prints "tells <n>" plus each hit with file and field. sample: picks --n claims (default 20) for the
+      operator from the cards of both personas: at least 3 code_reviewer claims when that many exist (DDP2-03), at least
+      half carrying area cost, taste or risk when that many exist, then decisive claims of break items, then the rest,
+      shuffled with --seed, written to <dir>/sample.json.
   - file: scripts/personas/disposition/derive.py
     action: Create
     purpose: >-
       Pure un-blinding and record logic. Before the table, an item whose subject is [redacted], or whose record_name is
       shared by two or more items of the read-back, gets no record and reads undecided with reason masked_subject or
       name_collision (measured on the backlog: 18 plan_critic items on 8 heads, 13 of them on 3 colliding names; upstream
-      fix rec-5996). decide(item, key, marks, groups, persona_row) returns erring_lane and cause_class by this table, or
+      fix rec-5996). An item of a kind outside break, divergent_high, actions_only_high and under_graded (unstable) reads
+      undecided with reason unhandled_kind (DDP2-05). decide(item, key, marks, groups, persona_row) returns erring_lane and cause_class by this table, or
       None (no record). Decisive claims: actions_only_high, the Actions claim named by the
       subject; under_graded, the in-session claim named by the subject; break and divergent_high (subject verdict), the
       in-session blocking claims with no matching Actions blocking claim. Judge marks per claim: holds, not, either,
@@ -88,16 +101,23 @@ scope:
       it, else out_of_reach. cite_gap is a judge cause mark (the claim concerns a missing or wrong Decision or contract
       citation), not derived: plan_critic heads carry no cite_difference (pairing.py sets it from both reviews' cites,
       which only scout reviews carry; 0 of the backlog's plan_critic heads print one), so there is nothing to derive it
-      from (DDP1-08, consult Q5 adapted). An operator mark on a sampled claim replaces the judge's holds and not (matters -> holds,
-      not -> not); technical and cannot leave the judge's mark. gate(...) returns the gate source and result: operator
-      when the operator marked at least 10 sample claims matters or not (judge holds-agreement over those claims, PASS at
-      0.80 or more), else llm_repeat (the first judge against the same-model repeat over the sample, PASS at 0.80 or
-      more), and writes <dir>/gate.json. records(...) refuses (exit 1, no file written) unless <dir>/gate.json holds
+      from (DDP1-08, consult Q5 adapted). An operator mark on a sampled claim replaces both the judge's holds mark and
+      its severity (DDP2-01): matters -> holds at a blocking severity (a claim that holds and touches his cost, taste or
+      acceptable risk is one he would have a plan revised for); not -> not; technical and cannot leave the judge's
+      marks. gate(...) returns the gate source and result, pooled over both personas and printed per persona too:
+      operator when the operator marked at least 10 sample claims matters or not, the agreement measured on the derived
+      class (blocking: holds at a blocking severity; clear: not, or holds at a nit severity), operator matters against
+      judge blocking and operator not against judge clear, a judge either or cannot counting as disagreement; PASS at
+      0.80 or more. Else llm_repeat: the first judge against the same-model repeat over the sample on the same derived
+      class, PASS at 0.80 or more. It prints the judge-vs-repeat severity agreement beside either gate and writes
+      <dir>/gate.json. records(...) refuses (exit 1, no file written) unless <dir>/gate.json holds
       PASS (DDP1-04), then writes one record per decided item at records.record_name, validated through records.Record
       and records.vocabularies(row disposition), with deterministic_candidate and check_sketch (at most 200 characters,
-      no finding text) from the decisive claim's judge mark, disposed_on today and registration_sha256 the sha256 of
+      no finding text: records refuses a sketch sharing a run of 6 or more words with the claim's raw or normalised
+      title, DDP2-06) from the decisive claim's judge mark, disposed_on today and registration_sha256 the sha256 of
       origin/main's docs/contracts/persona-dual-run.yaml; it never rewrites an existing file. coverage lists every
-      read-back item as recorded, undecided, excluded, open or already_recorded and prints "unaccounted <n>". report
+      read-back item as recorded, undecided (masked_subject, name_collision, unjudgeable_claim, unhandled_kind or
+      cannot_determine), excluded, open or already_recorded and prints "unaccounted <n>". report
       writes <dir>/REPORT.md: gate source and figures, the Fable and repeat agreement, erring_lane by area (cost,
       taste, risk, technical) and by impact (approach, local) per persona, and the undecided list.
   - file: scripts/personas/dual_run/records.py
@@ -129,10 +149,12 @@ scope:
     purpose: >-
       Nodes: test_packets_carry_no_lane_tell, test_seeded_shuffle_and_key_round_trip, test_decide_table (parametrised over
       every branch of derive's table, asserting erring_lane and cause_class), test_input_asymmetry_only_where_the_row_lists_it,
-      test_operator_marks_replace_judge_holds, test_gate_counts_only_operator_judged_claims,
+      test_operator_marks_replace_judge_holds_and_severity, test_gate_counts_only_operator_judged_claims,
       test_records_validate_against_row_vocabularies, test_no_record_for_open_excluded_recorded_or_undecided_items,
       test_masked_or_colliding_subjects_get_no_record, test_records_refuse_without_a_passing_gate,
-      test_tells_ignore_persona_words_in_verbatim_quotes,
+      test_tells_ignore_persona_words_in_verbatim_quotes, test_anchors_share_one_clean_rule_and_titleless_claims_drop
+      (an unsafe in-session anchor and a redacted Actions anchor read alike), test_check_sketch_refuses_title_text,
+      test_unhandled_kind_reads_undecided,
       test_sample_leans_to_cost_taste_risk, test_dir_inside_checkout_is_refused, test_committed_records_parse (every
       audits/dual-run/{plan_critic,code_reviewer}/*.yaml parses, is in its row's vocabulary and carries its name).
   - file: audits/dual-run/plan_critic/
@@ -252,6 +274,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/personas/test_disposition.py::test_packets_carry_no_lane_tell
     red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/disposition/screen.py
+    behavior: tells finds lane tokens in every field and lane words only outside verbatim quotes; the sample keeps the persona floor
+    verification_step: 1
+    test_selector: tests/personas/test_disposition.py::test_tells_ignore_persona_words_in_verbatim_quotes
+    red_green_expectation: red before (module absent), green after
   - source: scripts/personas/disposition/derive.py
     behavior: every branch of the erring_lane and cause_class table
     verification_step: 1
@@ -287,7 +314,8 @@ constraints:
   - Every touched file stays under 500 SLOC; no budget is raised. Existing test assertions are kept (Decision 235). Never hand-edit .secrets.baseline.
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Decision-scout r2 FLAGS_FOUND (fp v1:393c8e29...): CITE 229, 239; no contradiction; SPIRIT NOTE 231 (the llm_repeat fallback and technical-only claims keep LLM marks ungated). Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5. r1 (earlier draft, fp v1:6c1ce36f...) FLAGS_FOUND with SPIRIT WARN 231, resolved by the operator's blind-mark gate."
+  - "Decision-scout r3 FLAGS_FOUND (fp v1:ccc34d82...): CITE 229, 239; no contradiction; SPIRIT NOTE 231 (accepted residual below; nothing since r2 widens it). Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5. r2 (fp v1:393c8e29...) and r1 (earlier draft, fp v1:6c1ce36f..., SPIRIT WARN 231, resolved by the operator's blind-mark gate) FLAGS_FOUND."
+  - "Settled with notice (critique r2 DDP2-01): the operator's 'matters' mark is read as holds at a blocking severity, since a claim that holds and touches his cost, taste or acceptable risk is one he would revise a plan for; the gate compares that derived class. Told to the operator in the thread."
   - "Accepted residual (Decision 231 cl.1-2, operator 2026-12-03): llm_repeat-gated passes and claims the operator marks technical keep the LLM judge's mark; the PR body and REPORT.md name the gate source and the count of LLM-only decided items, and no persona edit cites these records without the report's gate source beside them."
   - "Operator sign-off 2026-12-03 18:58 UTC ('write the plan', 'I agree to your recommendations'): LLM judge plus the operator's blind marks on about 20 sample claims; evidence cards with verbatim quotes and command-checked facts, for and against; his mark is matters (cost, taste or acceptable risk) / technical, not my call / doesn't hold / can't tell; technical-only fallback is llm_repeat, labelled; a trial he may stop, after which the pass finishes llm_repeat-gated and labelled."
   - "Backlog: /mnt/project-files/persona-telemetry-analysis/evidence/readback-{plan_critic,code_reviewer}-1130-1203.json (135 and 7 undisposed items). Design consult: /mnt/project-files/dual-run-disposition-pass/advisor-brief/ADVICE.md (adopted: per-claim judging, derived erring_lane, script outside the reset tree, merged-or-closed only; adapted: the operator gate replaces the consult's Fable tie-break, and Fable reads the sample for the report only)."
@@ -295,7 +323,7 @@ context:
   - "red_overlap 2026-12-03 19:10 UTC: blocked by rec-5936 (slo_breached, product_regression, no shared paths). Deferral: this plan touches none of its paths and does not repair it; the 'Investigate CI red rec-5944' thread is working on that red (same cause suspected, inferred)."
   - "Frame (critique r1 Q2): code and append-only records ship in one PR by the operator's one-plan sign-off; a records PR after a tool PR was considered and not taken."
   - "Gotcha: subjects are the read-back's own (pairing.py _subject: a finding id, else file:line; verdict for break and divergent_high); record_name hashes the subject exactly as printed. Actions titles exist only in the check text lines; results artifacts have expired (1-day retention)."
-  - "Gotcha: plan_critic rows are calibrating, so the build is a different session from every backlog plan's author; reading those PRs' check runs is allowed for building packets only, and nothing read there goes to the card writer or judge except through packets."
+  - "Gotcha: plan_critic rows are calibrating, so the build is a different session from every backlog plan's author; reading those PRs' check runs is allowed for building packets only, and nothing read there goes to the card writer or judge except through packets. The build PR is itself under the code_reviewer dual-run (implement.md Dual-run head review): the build session never reads packet, key, card or text contents itself and never puts them in its head-review subagent's prompt (DDP2-07)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6c1ce36f2526e1143ce124cd1a3873c10f66b04d064007c7f232271a06c5431c"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:393c8e2929b56cac8fb82e2bd059881f3946f1a67dc44a1cfec1570b8e133356"}
@@ -317,6 +345,23 @@ gate_rounds:
       - {id: DDP1-09, severity: nit, origin: judgement, anchor: "constraints[1]", subject: "card writer and judge skip gate_rounds and finding-naming context rows; residual named in REPORT.md", disposition: fixed}
       - {id: DDP1-10, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "branch (a) on the grouped in-session claim's severity", disposition: fixed}
       - {id: DDP1-11, severity: nit, origin: judgement, anchor: "execution_steps[4]", subject: "marks read back through ArtifactData, else a one-letter-per-card thread reply", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 7
+    category_consistency: []
+    findings:
+      - {id: DDP2-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "the operator gate measured holds only while severity decides most records; matters now sets holds at a blocking severity and the gate compares the derived class (either and cannot disagree)", disposition: fixed}
+      - {id: DDP2-02, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "anchor shapes told the lane; both lanes' anchors pass findings_record's clean rule, titleless or [redacted] claims drop alike, tells scans those shapes", disposition: fixed}
+      - {id: DDP2-03, severity: nit, origin: judgement, anchor: "execution_steps[3]", subject: "sample keeps at least 3 code_reviewer claims; gate pooled and printed per persona", disposition: fixed}
+      - {id: DDP2-04, severity: nit, origin: mechanical, anchor: "scope[scripts/personas/disposition/__main__.py].purpose", subject: "checkout root through scripts.paths", disposition: fixed}
+      - {id: DDP2-05, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "unhandled_kind reads undecided, tested", disposition: fixed}
+      - {id: DDP2-06, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "check_sketch refused when it shares 6 or more words with the title, tested", disposition: fixed}
+      - {id: DDP2-07, severity: nit, origin: judgement, anchor: "context[9]", subject: "build session never reads pass contents nor passes them to its head-review subagent", disposition: fixed}
+      - {id: DDP2-08, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py]", subject: "tells and sample split into screen.py (new scope row)", disposition: fixed}
+      - {id: DDP2-09, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "in-session title located by the finding id's first line; no match drops the claim", disposition: fixed}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ccc34d820d658cabecc5128e9539ea4e9901ac5b653220acc0ed486f5cf793a5"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
