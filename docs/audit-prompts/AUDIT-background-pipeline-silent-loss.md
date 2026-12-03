@@ -40,7 +40,12 @@ Definitions used below: an OWNING ITEM is an open rec, roadmap tier item or Deci
 the same pipeline and the same defect (Section 13 says how to search). It COVERS a defect when its
 acceptance or criterion, once met, would remove the defect.
 
-Adjudicate EVERY candidate K1-K20 into exactly one of:
+Adjudicate EVERY candidate K1-K20 into exactly one of the rows below; apply the FIRST row that matches.
+- CONFIRMED-defect whose cause is GitHub's cron delivery and that the scheduler move (rec-5113,
+  rec-5971) would remove: if it should change that rec's order or acceptance -> a `findings[]` entry,
+  `classification: planned-insufficient`, `prior_coverage: extends:rec-5113`,
+  `migration: fixed-by-migration`, `rec_draft: null`; otherwise -> a `migration_inputs[]` entry
+  (Section 14), which is outside the counting invariant.
 - CONFIRMED-defect, no owning item -> a `findings[]` entry, `classification: novel`,
   `prior_coverage: new`.
 - CONFIRMED-defect, an owning item exists but does NOT cover it -> a `findings[]` entry,
@@ -48,16 +53,11 @@ Adjudicate EVERY candidate K1-K20 into exactly one of:
 - CONFIRMED-defect, an owning item that is an OPEN REC covers it, but the rec's `priority` is lower than
   the priority this finding's severity maps to (critical -> Critical, high -> High, medium -> Medium,
   low -> Low) -> a `findings[]` entry, `classification: planned-unbuilt`,
-  `prior_coverage: underprioritised:<rec id>`, whose `proposed_change` is to re-prioritise or re-sequence
-  that rec (no new work).
+  `prior_coverage: underprioritised:<rec id>`, `change_type: reprioritise`, `proposed_change` naming the
+  new priority, `acceptance` copied from that rec, and `rec_draft: null` (no new work).
 - CONFIRMED-defect, an owning item covers it and is not underprioritised by the rule above (a covering
-  tier item or Decision always counts as adequate) -> a `rejected_candidates[]` row naming the item,
-  built or not.
-- CONFIRMED-defect whose cause is GitHub's cron delivery and that the scheduler move (rec-5113,
-  rec-5971) would remove -> a `findings[]` entry with `migration: fixed-by-migration`,
-  `prior_coverage: extends:rec-5113` (classification `planned-insufficient` if it should change that
-  rec's order or acceptance, else `planned-unbuilt`) and `rec_draft: null`: it is ordering input to that
-  work, not a new rec.
+  tier item or Decision always counts as adequate) -> a `rejected_candidates[]` row naming the item in
+  `decision_or_item_id`, built or not (`compensating_control` and `control_property_match` are `""`).
 - not-a-defect -> a `rejected_candidates[]` row naming the compensating control (with
   `control_property_match`, Section 14) or the reason the loss is impossible, loud or self-healing
   (then `compensating_control`, `control_property_match` and `decision_or_item_id` are `""`).
@@ -68,8 +68,9 @@ retention (C1, C2, C6, C7). Give those premises at least the attention you give 
 Several candidates may collapse into one finding when they share a root cause and a fix; list every
 merged candidate id in that finding's `candidate_ids`. A candidate that holds several separate claims
 may be split into sub-ids in listed order (K4a, K4b, ...); then place each sub-id instead of the parent.
-Every K-id (or each of its sub-ids) appears in exactly one finding's `candidate_ids` or one
-`rejected_candidates[].candidate`. You are expected to find defects that are not in this list; record
+Every K-id (or each of its sub-ids) appears in exactly one finding's `candidate_ids`, one
+`rejected_candidates[].candidate` or one `migration_inputs[].candidate_ids`. A surface with no surviving
+finding is a valid, expected outcome; so is a run with no finding outside the candidate list. You are expected to find defects that are not in this list; record
 them with `candidate_ids: []`.
 
 Candidates (neutral statements of observed behaviour; anchors in Section 10):
@@ -124,6 +125,11 @@ Candidates (neutral statements of observed behaviour; anchors in Section 10):
 - "skipped" has two meanings. Decision 250 clause 2 sanctions `skipped` as the non-pass outcome of a
   check whose denominator is EMPTY (`scripts/telemetry_verify/session_presence.py:272`). That is not
   the same as items skipped INSIDE a run that had items. Judge only the second as candidate loss.
+- "dispatcher" names three things: the scheduled-workflow dispatcher Lambda (S3, in scope), the
+  sensor-liveness cadence helper `scripts/convergence_health/sensor_liveness_dispatch.py`, and a disabled
+  `scheduled_agent_dispatcher` rule in `terraform/personal/prod_lambdas.tf` (out of scope).
+- "verdict" names S1's acceptance and junit verdicts (rec closure evidence) and S5's persona verdicts
+  (LLM review results); they are unrelated.
 - "deferred" has two meanings: `telemetry_send.py`'s `deferred` counter (context only) and
   `TRAILER-RANGE DEFERRED`, which holds junit-routed recs for a later covering run in S1.
 - `ci-rca.yml` shows thousands of `skipped` runs: GitHub creates one run per completed watched
@@ -191,9 +197,13 @@ codeql, cost-reconciliation, decision-census, dedup-probe, dependabot-stranded, 
 feedback-loop, ghas-probe, terraform-drift, terraform-apply-sandbox, persona-image-publish,
 deploy-ducklake-lambdas, deploy-prod-lambdas, deploy-telemetry-content. Also the AWS EventBridge-scheduled
 Lambdas declared in `terraform/personal/` (`ducklake_maintenance*.tf`, `ducklake_catalog_dr.tf`) and
-`terraform/bootstrap/platform_security_heartbeat_canary.tf` (a rule that is declared disabled is out).
-Admit at most 4 extra surfaces; if more qualify, admit the 4 with the most consequential lost unit and
-list the rest in `question_answers` Q8.
+`terraform/bootstrap/platform_security_heartbeat_canary.tf` (a rule that is declared disabled is out), and
+the event-driven AWS consumer `aws_s3_bucket_notification.data_lake_prod_triggers`
+(`terraform/personal/prod_lambdas.tf:292`), which invokes the findings-processor Lambda on S3 object
+creation. Push-triggered consumers such as `rec-autoclose.yml` are already in S1. Record each exclusion
+in `meta.contract_notes` with the prefix `scope:`; list qualifying surfaces beyond the cap of 4 as one Q8
+`answers[]` entry whose `question` is "Which further pipelines qualify under the scope rule?".
+Admit at most 4 extra surfaces; if more qualify, admit the 4 with the most consequential lost unit.
 
 Out of scope (one line each): the persona telemetry send pipeline (context only); review-process rules
 for planning, critique and code review (a separate workstream started on 2026-12-03 after the same
@@ -212,10 +222,10 @@ Vocabulary:
   exactly that ground (for example its `ci-rca-watchdog` row at line 271). A red on a workflow nobody
   reads, a log line, `::warning`, `::notice`, an `::error` annotation on a green run, step-summary text
   or a counter in green output is NOT loud.
-- pipeline SLA: the latency in the pipeline's arrival declaration
-  (`docs/contracts/data-modeling-standard.yaml` `arrival_expectations`) when one exists; otherwise 24
-  hours for an event-triggered pipeline and max(2 x intended trigger period, 24 hours) for a scheduled
-  one (the same floor the sensor-liveness sweep uses).
+- pipeline SLA: when an `arrival_expectations` entry in `docs/contracts/data-modeling-standard.yaml`
+  names the pipeline as its enforcing check, that entry's latency; otherwise 24 hours for an
+  event-triggered pipeline and max(2 x intended trigger period, 24 hours) for a scheduled one (the same
+  floor the sensor-liveness sweep uses). A pipeline with several triggers uses its shortest period.
 - independent count: a denominator produced outside the pipeline (for example GitHub's own run listing,
   git history on main, a proxy log) against which the pipeline's output can be reconciled.
 - substrate: the trigger mechanism (GitHub cron, `workflow_run` event, push event, AWS EventBridge rule,
@@ -234,7 +244,8 @@ Run these first. NEVER abort on a failure -- take the named degraded path.
 example `setup-2: preflight failed: <error class>`).
 
 0. Hook canary (repo rule, AGENTS.md; applies only when you are a top-level interactive session, not a
-   subagent, CI job or scheduled agent): if your opening context has no `[hook_canary]` line from this
+   subagent, CI job or scheduled agent; if you cannot tell, apply it): if your opening context has no
+   `[hook_canary]` line from this
    repo's hooks, say "repo hooks not loaded" as your first status, write nothing, and end the turn.
    This is the one sanctioned stop in this prompt.
 1. Record your current branch first: `git branch --show-current` (call it HARNESS_BRANCH; Section 16
@@ -293,10 +304,12 @@ Aggregation rule: where a question has `per_surface` or `per_guard` values, its 
 WORST value present, in the enum's listed order from worst to best (Q1-Q5 below list worst first;
 `n/a` is ignored unless every value is `n/a`).
 - Q1 Loss paths. Per surface: does every drop, defer, cap, skip, cancel and expiry path end loud? Verdict
-  (worst first): `silent` (at least one consequential silent path) | `partially-silent` (silent paths
-  exist but each is self-healing or bounded within headroom) | `loud` | `n/a` (no unit of work).
+  (worst first): `silent` (the surface has at least one finding of class C1-C7) | `partially-silent` (no
+  such finding, but at least one silent path was rejected as self-healing or beyond 10x headroom) |
+  `loud` | `n/a` (no unit of work).
 - Q2 External figures. Per surface: are its timing and volume premises measured and still holding
-  against current Actions history? Verdict (worst first): `assumed-broken` (never measured, and wrong) |
+  against current Actions history? Rate the surface by its worst premise; a premise you could not check
+  (API unavailable) is `assumed-holds` with the finding or note marked HYPOTHESIS. Verdict (worst first): `assumed-broken` (never measured, and wrong) |
   `measured-broken` (measured once, now stale and wrong) | `assumed-holds` | `measured-holds` | `n/a`
   (no external timing or volume premise).
 - Q3 Conservation. Per surface: does it reconcile against an independent count with a red on a gap?
@@ -305,8 +318,10 @@ WORST value present, in the enum's listed order from worst to best (Q1-Q5 below 
   (`deploy_gate.py` with `last_green.py`), the approved-text lookup, the `merge_gate.py` hook, the persona
   route's existing-verdict check (`route.py`), the trailer-range covering check (`trailer_range.py`), the
   dispatcher's skip window, the dual-run validity ceilings, plus any guard in a surface you admit. Also
-  answer whether any machine check notices when a prose run or push hold was skipped. Verdict per guard
-  (worst first): `undocumented-fail-open` | `documented-fail-open` | `fail-closed`.
+  answer, in Q4's `prose`, whether any machine check notices when a prose run or push hold was skipped.
+  Verdict per guard (worst first): `undocumented-fail-open` | `documented-fail-open` (the fail-open is
+  named, with its reason, in a Decision clause, a `docs/contracts/` row, or a code comment that cites a
+  Decision or rec) | `fail-closed` | `n/a`.
 - Q5 Watched. Per surface: is its own non-run or failure loud on a different substrate? Verdict (worst
   first): `unwatched` | `partial` | `watched` | `n/a` (an interactive hook or procedure with no trigger
   of its own).
@@ -321,12 +336,16 @@ WORST value present, in the enum's listed order from worst to best (Q1-Q5 below 
   (`scripts/personas/telemetry_send.py` imports their column sets). Read those three tables'
   `arrival_expectations` entries and say why none of them caught the persona telemetry gap; then say
   whether a lighter declaration should extend to non-table pipelines, or per-pipeline reconciliation is
-  enough. Verdict: `insufficient` | `partial` | `sufficient`.
+  enough. The verdict rates the CURRENT arrival-expectation regime as a defence against silent loss in
+  background pipelines: `insufficient` (it would miss this class in most in-scope surfaces) | `partial`
+  (it would catch it in some) | `sufficient` (it would catch it in most).
 - Q8 Questions the requester did not think to ask. Answer these seeds AND add at least two of your own:
   (a) Does an alarm get seen? A rec filed into the open rec backlog (the preflight report's
   `open_recommendations`; 2,593 open on 2026-12-03 if preflight fails), the CI RCA watchdog's labelled
   issue, and the CloudWatch alarm actions in `terraform/personal/scheduled_workflow_dispatch.tf`: is any
-  of them itself a silent sink?
+  of them itself a silent sink? (Answer here only; keep Section 4's definition of loud when judging
+  findings.) (f) Per surface, how long would a loss of one unit, and a loss of most units, go unseen
+  under today's signals? Record it in `per_surface_assessment.time_to_detect`.
   (b) Does the CI RCA inactivity sweep's auto-close of quiet ci_rca recs lose live problems? (c) Is there
   one place that lists every background pipeline with its expected volume and cadence, and should there
   be? (d) Which surfaces would a doubling of persona-verdict volume push past a cap first? (e) Which
@@ -354,15 +373,18 @@ a cell.
   happens if that hop's artifact is missing, its API read fails, or its run is cancelled or never
   starts, and whether any later hop or other job turns that red.
 - DD-B (Q1, Q5) Trace one red main run of a watched workflow into CI RCA: trigger condition, dedup,
-  agent, fallback, mark, and the watchdog. Then trace a `main-canary.yml` run that ends `cancelled` at its
-  `timeout-minutes` (Section 11 gives a sample run id) through the same path.
+  agent, fallback, mark, and the watchdog. Then trace a `main-canary.yml` run that ended `cancelled`
+  (Section 11 gives a sample run id; determine whether it was a timeout or a concurrency cancel)
+  through the same path.
 - DD-C (Q1, VD6) For each finding, apply the counterfactual to the tests named in Section 10: would the
   test still pass if the loss path went silent? Record the answer in the finding's
   `compensating_controls_considered`.
 - DD-D (Q2, Q6) Cadence: for every scheduled surface, compare the worst measured gap between delivered
   runs (Section 11 gives it per workflow; do not re-measure it) with the lifetime of whatever the surface
   reads (artifact `retention-days`, listing windows, lookback hours). Name each pair where the worst gap
-  exceeds the source lifetime or the surface's SLA.
+  exceeds the source lifetime or the surface's SLA. For a scheduled surface Section 11 gives no gap for,
+  use its intended period, write "gap not measured" in the rubric note, and mark dependent findings
+  HYPOTHESIS unless you measure it within the Section 11 budget.
 
 ## 10. GROUNDING MAP
 
@@ -483,7 +505,8 @@ Composer measurements (dated 2026-12-03, window 2026-11-26 17:42Z to 2026-12-03 
 
 Your own pass (skip it when `meta.api_unavailable`): at most 40 GitHub API calls and at most 5 job-log
 downloads in total -- do NOT exceed. Each HTTP request counts once (each page of a paginated read is one
-call); git commands and rec reader calls do not count. Section 11's per-workflow gaps are not to be
+call; a GitHub MCP tool call counts the same); job-log downloads count only against their own cap of 5;
+git commands, rec reader calls and the Section 16 push and PR call do not count. Section 11's per-workflow gaps are not to be
 re-measured (DD-D); any other composer figure is re-measured only when a finding's severity rests on it. Prefer `total_count` reads with `per_page=1`. A filtered run
 listing (`head_sha`, `event`, `created`, `status`) can lag GitHub's index by 10 or more minutes, so
 keep window edges at least one hour old. Spend the budget on: (1) one in/out count per surface where an
@@ -537,7 +560,8 @@ Each finding sets `prior_coverage` exactly as Section 2 assigns it: `new`, `exte
 
 DO NOT FLAG (deliberate constraints; you may assess how they are implemented, never whether they should
 exist):
-- GitHub's best-effort cron delivery itself (owned by rec-5113/rec-5971). A consequential loss it
+- GitHub's best-effort cron delivery itself (Decision 267 moved three hourly loops to an AWS clock;
+  rec-5113/rec-5971 own moving the rest). A consequential loss it
   causes is still recorded, as Section 2's `fixed-by-migration` row says; set `migration` on every
   finding.
 - Arrival checks are never merge gates, required checks or part of the fast or full tier (Decision 250
@@ -560,18 +584,21 @@ audit:
          methodology_version: 1, scope_surfaces: [S1, S2, S3, S4, S5, S6, S7, <admitted S8..>],
          degraded_dedup: false, api_unavailable: false, contract_notes: "", stale_anchors: []}
   admitted_surfaces: [{id: S8, pipeline: "", reason: ""}]
+  migration_inputs:      # cron-caused losses the scheduler move removes (Section 2); not findings
+    - {candidate_ids: [], surface: "", lost_unit: "", evidence: "file:line", note: ""}
   question_answers:
-    - {q: Q1, verdict: silent|partially-silent|loud, per_surface: {S1: <enum>, ...}, basis: [<ids>], prose: ""}
-    - {q: Q2, verdict: assumed-broken|measured-broken|assumed-holds|measured-holds, per_surface: {S1: <enum>, ...}, basis: [], prose: ""}
+    - {q: Q1, verdict: silent|partially-silent|loud|n/a, per_surface: {S1: <enum>, ...}, basis: [<ids>], prose: ""}
+    - {q: Q2, verdict: assumed-broken|measured-broken|assumed-holds|measured-holds|n/a, per_surface: {S1: <enum>, ...}, basis: [], prose: ""}
     - {q: Q3, verdict: absent|partial|enforced|n/a, per_surface: {S1: <enum>, ...}, basis: [], prose: ""}
-    - {q: Q4, verdict: undocumented-fail-open|documented-fail-open|fail-closed,
+    - {q: Q4, verdict: undocumented-fail-open|documented-fail-open|fail-closed|n/a,
        per_guard: [{guard: "", verdict: <enum>, evidence: ""}], basis: [], prose: ""}
-    - {q: Q5, verdict: unwatched|partial|watched, per_surface: {S1: <enum>, ...}, basis: [], prose: ""}
-    - {q: Q6, verdict: most-survive|about-half|most-fixed, basis: [], prose: ""}
+    - {q: Q5, verdict: unwatched|partial|watched|n/a, per_surface: {S1: <enum>, ...}, basis: [], prose: ""}
+    - {q: Q6, verdict: most-survive|about-half|most-fixed|n/a, basis: [], prose: ""}
     - {q: Q7, verdict: insufficient|partial|sufficient, basis: [], prose: ""}
     - {q: Q8, answers: [{question: "", answer: "", basis: []}]}
   per_surface_assessment:
-    - {surface: S1, maturity: frontier|strong|solid|nascent, strengths: "", top_gaps: [<finding ids>]}
+    - {surface: S1, maturity: frontier|strong|solid|nascent, strengths: "", top_gaps: [<finding ids>],
+       time_to_detect: {one_unit: "", most_units: ""}}
   rubric_ratings:
     - {surface: S1, dimension: VD1, rating: strong|adequate|weak|absent|n/a, evidence: "file:line, or n/a", note: ""}
   findings:
@@ -579,7 +606,7 @@ audit:
       surface: S1            # or shared, with affected_surfaces
       affected_surfaces: []
       candidate_ids: [K1]
-      defect_class: C1|C2|C3|C4|C5|C6|C7|C8
+      defect_class: C1|C2|C3|C4|C5|C6|C7|C8   # the class the proposed change addresses; name others in gap
       question: Q1           # primary question
       dimension: VD1
       title: ""
@@ -590,7 +617,7 @@ audit:
       ideal_behavior: ""
       gap: ""
       compensating_controls_considered: ""
-      change_type: add|rescope|enforce|unify|persist|clarify|retune_gate
+      change_type: add|rescope|enforce|unify|persist|clarify|retune_gate|reprioritise
       proposed_change: ""
       acceptance: ""         # tests/<path>.py::test_<name>: a NEW test the fix would add; argue in one clause why it fails today (you write no tests)
       severity: critical|high|medium|low
@@ -620,6 +647,11 @@ overlap loss (a cancelled or queued-over run whose unit nothing re-derives); C6 
 figure; C7 trigger non-delivery (the cron or `workflow_run` never fires, or the watcher shares the
 watched's substrate); C8 fail-open guard.
 
+change_type meanings: add (a new check, alarm or reconciliation); rescope (change what an existing job
+covers); enforce (turn a counted or logged path red); unify (merge duplicate paths); persist (keep or
+carry a unit or cursor so it is not lost); clarify (document an accepted residual); retune_gate (change a
+cap, window, timeout or threshold); reprioritise (change an owning rec's priority or order, Section 2).
+
 Invariants:
 - COUNTING INVARIANT: `findings[]` is the SOLE enumerated list. `total_findings = len(findings) =
   novel_count + planned_insufficient_count + planned_unbuilt_count`. Candidates fully covered at an
@@ -641,15 +673,18 @@ Invariants:
   line in the surface's `strengths`). The headroom tiers apply to volume- and timing-driven paths; for a
   path triggered by an API or git failure, judge likelihood from the observed failure rate if you have one
   and say so in `severity_rationale`.
-- Every id in `top_improvements`, `highest_leverage_change`, `basis` and `top_gaps` exists in `findings[]`.
+- Every id in `top_improvements`, `highest_leverage_change`, `basis` and `top_gaps` exists in `findings[]`;
+  with zero findings they are `[]` and `highest_leverage_change: null`.
+- Degraded dedup (Section 5 step 3) overrides the CONFIRMED rule: every finding is HYPOTHESIS and
+  `dedup_hit_count` is `null`.
 - `rec_draft.context` is plain prose of at most 120 words: the problem, the evidence (anchor and any
   observed count), the fix direction. No account ids, hostnames, ARNs or secrets.
 
 Write the companion `audits/background-pipeline-silent-loss-<sha>.md`, at most 1500 words: the outcome
 in two sentences, then the findings ranked by severity with one line each, the answers to Q1-Q8 in one
 or two sentences each, what survives or worsens with the scheduler move, and a "could not verify"
-section that states every `meta` flag set to true, every `stale_anchors` entry and every HYPOTHESIS
-finding.
+section that states every `meta` flag set to true, every `stale_anchors` entry, every
+`meta.contract_notes` entry and every HYPOTHESIS finding.
 
 ## 15. SEVERITY + MATURITY
 
@@ -719,7 +754,8 @@ framing does not foreclose it.
   NOT file or update a recommendation; do NOT dispatch or re-run a workflow, invoke a Lambda, apply
   Terraform, or read or set secret values. Make no AWS calls of your own: the only AWS traffic allowed
   is what Section 5's preflight makes itself and the rec reader commands of Sections 5 and 13. GitHub
-  access is read-only GETs within the Section 11 budget.
+  access is read-only GETs within the Section 11 budget, plus the branch push and the one PR creation
+  call of Section 16.
 - Never write an AWS account id, ARN, ExternalId, credential, secret value or internal hostname in either
   deliverable (public repository; Decision 290 clause 2).
 - Precision over volume. Fewer than about 6 surviving findings is a valid result -- state it plainly; do
