@@ -28,20 +28,22 @@ DEFECT UNTIL YOU TRACE IT. A run that merely confirms the candidates below has f
 your best findings may be ones no candidate names.
 
 "The programme depends on it" means: the owning item, criterion or rec carries work that a plan or cutover in your
-`build_sequence` needs, or it is listed in your `prerequisites`. T4.23, T4.3, T4.5 c8 and recs tagged `t4-23` or
-`decision-197` are the usual cases; downstream consumers of the store (T4.24, T4.33, T4.35, T4.37) are not, unless your
-sequence needs them. Classify provisionally in method phase P7; finalise after P8, once the sequence exists.
+`build_sequence` needs, or it is listed in your `prerequisites` with a verdict other than `not-needed`. T4.23, T4.24
+(Decision 197 cl.8: "T4.23/T4.24 carry the forward work"), T4.5 c8 and recs tagged `t4-23` or `decision-197` are the
+usual cases; T4.3 is one if your `t4_3_disposition` keeps or rescopes it; T4.33, T4.35 and T4.37 consume the store and
+are not, unless your sequence needs them. Classify provisionally in method phase P7; finalise once Q8's sequence exists
+and before you assign severity (P8 order).
 
 | Outcome | Where it goes | classification |
 |---|---|---|
-| CONFIRMED defect or gap, no owning item or rec | `findings[]` | `novel` |
+| Real defect or gap, no owning item or rec | `findings[]` | `novel` |
 | Real, and an owning roadmap item, criterion or rec exists but its remedy is insufficient | `findings[]` | `planned-insufficient` |
 | Real, owned, remedy sufficient on paper but unbuilt, and the programme depends on it | `findings[]` | `planned-unbuilt` |
 | Real but fully covered by an owning item whose remedy is sufficient, and the programme does not depend on it | `rejected_candidates[]` | (name the item) |
 | Not a defect (a deliberate constraint, or a control already covers it) | `rejected_candidates[]` | (name the control or Decision) |
-| Context input: a fact, not a defect hypothesis, that you consumed in an answer | `rejected_candidates[]` | `why_dismissed: "context input -- consumed by Qn"`; control fields `n/a` |
+| Context input (ONLY C09, C10, C19, C24 and C27): a fact you traced and consumed in an answer, with no defect found | `rejected_candidates[]` | `why_dismissed: "context input -- consumed by Qn: <what the trace showed>"`; control fields `n/a` |
 
-Each candidate C01-C27 is either CONFIRMED -- it feeds one or more findings (list it in each finding's
+Each candidate C01-C27 is either REAL -- it feeds one or more findings (list it in each finding's
 `candidate_ids`; each finding carries its own classification) -- or DISMISSED in exactly one `rejected_candidates[]`
 entry. Never both (the candidate-coverage rule, checked in Section 16). An observation of your own is classified by the
 same table; when the table sends it to `rejected_candidates[]`, give it an id `NC-<short-kebab-slug>`.
@@ -109,13 +111,14 @@ Candidates (neutral phrasing; anchors in Section 10):
   criterion-shape audit left that consult open for the evidence table, while Decision 197's 2026-09-26 amendment
   (`docs/DECISIONS.md:7411`) records the step-8 question "closed for this routing run".
 - C27 Both stores operate today: recs are filed, read and auto-closed through the portal and `rec-autoclose.yml`
-  (1,772 closed); tier items are edited by plans under `validate_platform_roadmap`, with eligibility computed by
-  `scripts/platform_roadmap_state.py` (104 complete); `/orient` and `/plan` read both.
+  (1,772 recs closed in total, by every route); tier items are edited by plans under `validate_platform_roadmap`, with
+  eligibility computed by `scripts/platform_roadmap_state.py` (104 complete).
 
 ## 3. READ FIRST -- DISAMBIGUATION TRAPS
 
 - T1 "Work item" names three things: (a) a row of Decision 197's target model (in scope, unbuilt); (b) the generic word
-  the coordinator contract and Decision 229 use for "the thing a worker is given -- a rec today"; (c) a `pwi-` item in
+  for what a worker is given -- Decision 229's "one operator-chosen work item (a rec today)" and `coordinator.yaml`'s
+  "doing one work item"; (c) a `pwi-` item in
   the CD.45 pilot fixture. Say which you mean every time.
 - T2 "Coordinator" names two things: (a) the interim, repo-less coordinator of `docs/contracts/coordinator.yaml`, a
   long-running Claude-projects session that dispatches worker sessions -- the DELIVERY VEHICLE for this programme (S5);
@@ -130,7 +133,8 @@ Candidates (neutral phrasing; anchors in Section 10):
 - T5 "Priority" names four things: the rec `priority` field (Critical/High/Medium/Low); `ops_priority_queue.rank`; the
   "priority" Decision 241 cl.1 assigns to the engine; and roadmap ordering, which has no priority field (tiers and
   `depends_on` only).
-- T6 "Queue": the `ops_priority_queue` table (S6); "the work-item queue" in Decisions 229 and 241; and the "Queue" line
+- T6 "Queue": the `ops_priority_queue` table (S6); the queue the loop picks from (Decision 229's "rec queue" and
+  "autonomous queue consumer", Decision 241's "never the whole queue", `north-star.yaml`'s "the work-item queue"); and the "Queue" line
   of the coordinator's memory seed. Name which.
 - T7 "T4.23": its title says local adapter; its criteria carry the whole model as forward work (C06). Do not infer scope
   from the title.
@@ -160,8 +164,9 @@ Candidates (neutral phrasing; anchors in Section 10):
   Decision 197's reversal condition `executor-needs-tier-items-pre-mvp` means (b).
 - T16 Two "clause 8 Sequencing" clauses: Decision 197 cl.8 sequences the work-item migration (post-MVP); Decision 196
   cl.8 sequences the decision tiers' release work. Decision 296 cl.8 amends Decision 196 cl.8 only, moving Tier B's id
-  prefixes, "membership edges" (decision-tier membership, not `work_item_edges`), snapshot and `otl init` specification
-  into the MVP. It is a precedent for the instrument, not a change to Decision 197.
+  prefixes, "membership edges" (Tier B membership, which T4.40 c21 generates from enforces and why edges,
+  `docs/ROADMAP-PLATFORM.yaml:8667`; not `work_item_edges`), snapshot and `otl init` specification into the MVP. It
+  does not change Decision 197.
 
 ## 4. SCOPE
 
@@ -172,7 +177,7 @@ Candidates (neutral phrasing; anchors in Section 10):
 | S1 | Design corpus | designed, unbuilt | Decision 197 and its annotations; Decision 241 cl.1, 4, 5, 7; Decision 247 cl.3-5; CD.45; `PLAN-work-graph-edge-model.yaml`; the criterion-shape audit (`audits/criterion-shape-forks-9d25d918.{yaml,md}`) |
 | S2 | Rec log as built | built | `docs/contracts/ops_recommendations.yaml`; `scripts/ops_data_portal.py` and `scripts/ops_portal/`; `src/lambdas/ducklake_writer/`, `src/lambdas/ducklake_reader/`, `src/common/ducklake_named_reads.py`; `.github/workflows/rec-autoclose.yml`; ci-rca filing; `scripts/recs_related/` |
 | S3 | Roadmap as built | built | `docs/ROADMAP-PLATFORM.yaml` and its archive; `scripts/roadmap/platform_roadmap.py`, `scripts/platform_roadmap_models.py`, `scripts/platform_roadmap_state.py`; `scripts/checks/roadmap/`; `docs/contracts/tier-item-lifecycle.yaml`, `docs/contracts/exit-criteria-ledger.yaml`; its consumers |
-| S4 | Target store forward work | designed, unbuilt | T4.23 (all criteria; c5, c6, c8-c16, c20 and c21 carry the work-item model, c1-c4 and c7 the local adapter it rides); `docs/contracts/ports.yaml` `work_item_storage`; T4.3 c4; T4.5 c8; T4.24, T4.33, T4.35, T4.37; recs tagged `t4-23` or `decision-197`; `docs/work-item-pilot/telemetry-feedback-loop.yaml` and `scripts/checks/roadmap/validate_work_item_pilot.py` |
+| S4 | Target store forward work | designed, unbuilt | T4.23 (all criteria: c5, c6, c8-c14, c16, c20 and c21 carry the work-item model; c1-c4 the ops-data local adapter it rides; c7 the content_blobs local adapter; c15 a cross-port coupling audit of every AWS adapter); `docs/contracts/ports.yaml` `work_item_storage`; T4.3 c4; T4.5 c8; T4.24, T4.33, T4.35, T4.37; recs tagged `t4-23` or `decision-197`; `docs/work-item-pilot/telemetry-feedback-loop.yaml` and `scripts/checks/roadmap/validate_work_item_pilot.py` |
 | S5 | Delivery vehicle | built, contract draft | `docs/contracts/coordinator.yaml`; `docs/contracts/coordinator-harness-claude-projects.yaml`; `scripts/session/coordinator_copy.py`; the `/plan` -> `/implement` workflow it dispatches |
 | S6 | Priority queue and pick surface | built, dormant | `ops_priority_queue` (`config/lambda/ducklake/field_semantics.yaml`), the `priority_queue_current` verb, `.github/prompts/scheduled/rec-curator.prompt.md`, `scripts/s3_log_store.py`, `scripts/preflight/priority_queue.py`, T4.3, the `pick_rec` criteria of T4.1 |
 
@@ -217,7 +222,9 @@ Candidates (neutral phrasing; anchors in Section 10):
   operator gate.
 - Extension (Q7's `move-to-extension`): a per-kind extension block on a work item, as the CD.45 pilot's `extension`
   block does (Decision 197 cl.4) -- never a column.
-- Near-cap: a file within 10% of its limit in `config/sloc_budgets.yaml` or `config/structural_size_budgets.yaml`.
+- Near-cap: a file within 10% of its size limit -- its entry in `config/sloc_budgets.yaml` or
+  `config/structural_size_budgets.yaml`, or the 500-SLOC default for an unregistered file. "Budget" in Q8 means these
+  size limits.
 - `change_type`: add (a new mechanism or artefact) | rescope (change an item's or Decision's scope) | enforce (make an
   existing rule a check) | unify (merge duplicate surfaces) | persist (store a fact that is today ephemeral) | clarify
   (wording) | retune_gate (change a threshold or gate).
@@ -351,7 +358,8 @@ it was written. Check at least: Decisions 200, 205, 210, 212, 215, 221, 229, 232
 279, 284, 292, 294, 295, 296; CD.45; `PLAN-work-graph-edge-model.yaml`; the criterion-shape audit; and the dated
 annotations under Decision 197 itself. Per-entry verdict: `holds | holds-with-amendment | superseded-in-effect |
 needs-re-decision` (record in `design_currency`). Overall verdict: `current` (every entry holds) |
-`current-with-amendments` (no entry is needs-re-decision) | `needs-re-decision` (at least one entry is).
+`current-with-amendments` (every entry is holds or holds-with-amendment) | `needs-re-decision` (at least one entry is
+needs-re-decision or superseded-in-effect).
 
 **Q2 BEST PRACTICE.** Is the target design (S1 plus S4, plus your Q5 answer) still best practice for an agent-first work
 tracking system as of December 2026? Rate each external-checklist property `met | partial | missed` with evidence in
@@ -398,12 +406,13 @@ items), `design` (contracts, data-model walks, consults), `technical` (writer/re
 Terraform/IAM touch points, conformance suites), `data` (id mapping, criteria pinning, field re-derivation inputs),
 `harness` (coordinator contract and profile currency), `portfolio` (R2's gate; overlap with other workspaces). Record each
 in `prerequisites` with verdict `blocking-before-start | blocking-before-cutover | parallel | not-needed`, and a `due_by`
-date where a recorded deadline applies (for example CD.45's 2027-01-31 review). A prerequisite has a PLANNABLE owner when
-its owner is an existing item, criterion or rec, or is `new` and the prerequisite appears as a plan in `build_sequence`
-(governance plans included) or an entry in `build_sequence.pre_gate_decisions` (name its `PG-` id as the owner). "Start"
-means the first build plan
-(Section 4, Vocabulary). Overall verdict, first match wins: `not-ready` (some blocking
-prerequisite has no plannable owner) | `ready-now` (no blocking-before-start prerequisite other than R2's gate) |
+date where a recorded deadline applies (for example CD.45's 2027-01-31 review). Each prerequisite names what DELIVERS it
+in `delivered_by`: an existing item, criterion or rec id, a `WP-` plan in `build_sequence` (governance plans included),
+or a `PG-` entry in `build_sequence.pre_gate_decisions`. A prerequisite is UNDELIVERABLE when no such route can deliver
+it within the programme's reach -- it needs a party no workspace or operator decision can supply, a capability that does
+not exist, or an operator decision you advise against -- and you then set `delivered_by: []` and say why. "Start" means
+the first build plan (Section 4, Vocabulary). Overall verdict, first match wins: `not-ready` (some blocking prerequisite
+is undeliverable) | `ready-now` (no blocking-before-start prerequisite other than R2's gate) |
 `ready-after-named-prerequisites` (otherwise).
 
 **Q4 PULL-FORWARD SHAPE AND TIMING.** Given Decision 93's MVP boundary, the critical path recorded in
@@ -445,9 +454,9 @@ tier-item `effort`, `strategic`, `files_in_scope`, `related_decisions`, `start_e
 field verdict: `rederive-deterministic | rederive-judgment | retire | move-to-extension | keep`. State the rule, its
 inputs, the owner (existing item or rec, or "new"), and timing `before-migration | at-migration | after-migration`.
 Record in `field_currency`. Overall verdict on whether the fields have sound routes into the work-item model:
-`sufficient` (every assessed field is `keep` or `rederive-deterministic`, and none is retired without a replacement) |
-`partial` (some field needs `rederive-judgment`, `retire` or `move-to-extension`, each with a named owner) |
-`insufficient` (some field has no sound route).
+`sufficient` (every assessed field is `keep`, `rederive-deterministic`, or `retire` with a named replacement for every
+reader) | `partial` (some field needs `rederive-judgment` or `move-to-extension`, each with an owner: an existing item or
+rec, or a `WP-` plan in your sequence) | `insufficient` (some field has no sound route).
 
 **Q8 BUILD SEQUENCE.** Turn Q3-Q7 into an ordered, plannable sequence for the coordinated project: phases containing
 single-outcome plans (Decision 247: IMPLEMENTATION or REPORT-ONLY; one verifiable, revertible outcome each), with
@@ -468,7 +477,9 @@ programme as written? Verdict: `fit-as-written | fit-with-adaptations | unfit`. 
 workstream list (the memory seed's Workstreams line, expanded); list each contract adaptation (each one is also a
 finding; an adaptation to a gated key -- `approval-routing.yaml` gates `coordinator.yaml`'s `lifecycle`, `routing`,
 `standing_authorisation`, `always_ask`, `approvals` and `halts` -- names that gate); give the cross-workspace protocol the programme needs with the
-four other workspaces (Agents in GitHub stays a party after R2's gate for whatever surfaces it still holds), including
+four other workspaces -- Agents in GitHub (a party after R2's gate for whatever surfaces it still holds), CI Reform,
+Decision Growth and Feedback Loop; Property Transfer and Cost Optimisation are out unless you find live work of theirs --
+including
 the retired log's conventions the contract does not carry; and say how the programme
 tracks its own work while the rec log it uses is migrated underneath it.
 
@@ -514,7 +525,8 @@ evidence (file:line, item id or empirical sample id).
   answer.
 - DD-B Consumer census and cutover (feeds Q6, Q8). Classify the census files (Section 5 step 5) into readers vs writers
   and by switch kind (read path, write path, vocabulary only, test fixture). You may classify by sampling: read at most
-  15 files in full; classify the rest by `git grep -n` context lines. Produce the cutover order from it.
+  15 files in full; classify the rest of the Python, `.claude/` and workflow subsets by `git grep -n` context lines
+  (documentation hits are vocabulary-only and need no per-file classification). Produce the cutover order from it.
 - DD-C Programme on the coordinator (feeds Q9). Walk one plan from your sequence through `coordinator.yaml`'s lifecycle
   (intake to close_out) and its halts, liveness and cross_workspace rules; list every friction where the contract
   assumes a per-plan scope, a rec-only world or a single workspace.
@@ -694,10 +706,11 @@ Source: the retired coordinator log, public issue #1963 (title "Coordinator log"
   T4.40 in_progress. Open recs touch `docs/ROADMAP-PLATFORM.yaml` (rec-5916), `docs/contracts/ports.yaml` (rec-5817),
   `scripts/paths/` (rec-5908), `scripts/decisions_md.py` (rec-5823), `validate.py` (rec-5820),
   `config/agent/executor/capabilities.yaml` (rec-5919).
-- CI Reform (`ws-ci-reform`; 2 open tagged recs). Remit inferred from its claims: the SIT account and AWS Organization,
-  CI and schedule plumbing (rec-5113) (#issuecomment-6930596571), and the full-tier batching builds it took over
-  (#issuecomment-7064376785). Roadmap: T2.57 (SIT tier) in_progress, T2.58 (promotion train) not_started, T1.13
-  in_progress.
+- CI Reform (`ws-ci-reform`; 2 open tagged recs). Remit inferred from its claims: the SIT decision and restore work,
+  Decisions 252 and 253 (#issuecomment-6801158621); ownership of the dedup-probe workflow and rec-4913/rec-4914
+  (#issuecomment-6930596571); the full-tier batching builds it took over (#issuecomment-7064376785); and schedule
+  consolidation (rec-5113, by its `ws-ci-reform` tag). Roadmap: T2.57 (SIT tier) in_progress, T2.58 (promotion train)
+  not_started, T1.13 in_progress.
 - Feedback Loop (no rec carries `ws-feedback-loop`). Remit: "finish the remaining telemetry prerequisites, then build
   the telemetry feedback loop (roadmap T3.3, T3.4)" (#issuecomment-6800974875). Slowed at the operator's request
   (#issuecomment-7105570111). T3.3 and T3.4 not_started. The CD.45 pilot fixture's subject is this loop's design.
@@ -775,12 +788,14 @@ files) or `observed` (from a sample below). At equal severity, observed findings
   `git log --diff-filter=A --format= --name-only -- 'docs/plans/PLAN-*.yaml'` newest first, skip any plan with no
   implementation merge (defined below), and stop at 10 matched plans or after examining 40 files. For each, compare plan-declared edges (`bundled_recommendations`,
   `followon_recs`, any `closes_criteria`) with the `Resolves:` trailers of its IMPLEMENTATION merge: for
-  `PLAN-<slug>.yaml`, list `git log origin/main --format='%h %s' -F --grep="<slug>"` and take the newest commit whose
-  subject contains `<slug>` and does not start with `plan(` (a subject starting `plan(` is the plan merge, which writes
-  no edges per Decision 197's 2026-09-28 update); read its body with `git log -1 --format=%B <sha>`. IF
-  `git rev-parse --is-shallow-repository` prints `true`, run `git fetch --deepen=500 origin main` once first. Prefer a
-  subject whose parenthesised scope is exactly `<slug>` over one where `<slug>` is a prefix of a longer slug. Record how
-  many files you examined and skipped. Counterfactual: "if only the merge trailer were recorded, which declared edge would be lost?" -- the
+  `PLAN-<slug>.yaml`, list `git log origin/main --reverse --format='%h %s' -F --grep="(<slug>"` (oldest first). The
+  plan merge is the first commit whose subject starts with `plan(`; the implementation merge is the FIRST later commit
+  whose subject does not start with `plan(` (later follow-up commits are not it). Count only subjects whose
+  parenthesised scope names exactly `<slug>`, alone or in a comma list, not a longer slug it prefixes. The plan merge
+  writes no edges (Decision 197's 2026-09-28 update). Read the implementation merge's body with
+  `git log -1 --format=%B <sha>`. IF `git rev-parse --is-shallow-repository` prints `true`, run
+  `git fetch --deepen=500 origin main` once first. Skip a plan file that no longer exists at the base. Record how many
+  files you examined and skipped. Counterfactual: "if only the merge trailer were recorded, which declared edge would be lost?" -- the
   `merge-authored-edges-lossy` test.
 - E4 Field recomputation -- for the open recs in E1 (at most 15), call the derivation functions read-only:
   `bin/venv-python -c "from scripts.ops_portal.risk_scoring import compute_risk, compute_automatable; print(compute_risk('<file>','<effort>'), compute_automatable('<file>','<effort>'))"`
@@ -808,14 +823,17 @@ Before filing any finding, search the ownership surfaces: the roadmap (tier item
 the Section 5 step 4 projection or `grep -n`), `docs/DECISIONS.md` (`grep -n "^## Decision"` and term searches), and the
 recs (`scripts.recs_related` with your terms; `recs_by_tag` for `t4-23`, `decision-197`, and any tag you find). Record
 `dedup_search_terms` and `dedup_hit_count` (owning hits only) on the finding. A hit means a sufficiency judgment
-(`planned-insufficient` / `planned-unbuilt`) or a `rejected_candidates` entry, never a fresh discovery. A finding with no
-recorded negative search is `confidence: HYPOTHESIS`. Prior audits that own nearby ground: `audits/criterion-shape-forks-9d25d918`,
+(`planned-insufficient` / `planned-unbuilt`) or a `rejected_candidates` entry, never a fresh discovery. A `novel`
+finding with no recorded negative search is `confidence: HYPOTHESIS`; for a `planned-*` finding the recorded owning hit
+is its dedup record. Prior audits that own nearby ground: `audits/criterion-shape-forks-9d25d918`,
 `audits/release-boundary-79f93f087`, `audits/platform-roadmap-mvp-triage-7d57a0d`, `audits/executor-roadmap-review-7d57a0d`,
 `audits/loop-spec-adoption-4d8bac4a`, `audits/planning-workflow-scaling-369a963a`.
 
-Deliberate constraints -- DO NOT FLAG as defects. You may recommend re-deciding one, with evidence, in a finding of
-`change_type: rescope`, classification `novel`, whose `roadmap_crossref.note` begins "re-decision recommendation" and
-names the Decision and the evidence; the constraint itself is never "the defect":
+Deliberate constraints -- DO NOT FLAG as defects. You may recommend re-deciding one of the Decision-backed constraints
+below, with evidence, in a finding of `change_type: rescope`, classification `novel`, whose `roadmap_crossref.note`
+begins "re-decision recommendation" and names the Decision and the evidence; the constraint itself is never "the
+defect", and such findings are left out of maturity counts (Section 15). Operator rulings R1-R6 are binding for this
+audit and are never the subject of a finding:
 
 - A plan is never a work item; plans live in git (Decision 197 cl.3, Decision 87 cl.6, Decision 205).
 - Taxonomy (tiers, V-tiers, `source: ci_rca`) is never a column (Decision 197 cl.4).
@@ -831,7 +849,6 @@ names the Decision and the evidence; the constraint itself is never "the defect"
 - STRATEGIC plans are shelved (Decision 247).
 - Gated wording is approved on GitHub (Decisions 246, 279).
 - Agents never run `terraform apply`; deploys take the governed channel (Decision 283).
-- Operator rulings R1-R6.
 
 ## 14. OUTPUT
 
@@ -875,12 +892,13 @@ audit:
   prerequisites:                           # K04 -- Q3's system of record
     - {id: REQ-01, title: "", kind: governance|design|technical|data|harness|portfolio,
        verdict: blocking-before-start|blocking-before-cutover|parallel|not-needed,
-       owner: "<item/criterion/rec id, or new>", due_by: "<YYYY-MM-DD or null>", evidence: "", unblocks: [<WP ids>],
-       effort: XS|S|M|L, finding_ids: []}
+       owner: "<item/criterion/rec id, or new>", delivered_by: [<item/criterion/rec, WP or PG ids; [] if undeliverable>],
+       due_by: "<YYYY-MM-DD or null>", evidence: "", unblocks: [<WP ids that need it>], effort: XS|S|M|L, finding_ids: []}
   queue_design:                            # K05 -- Q5's system of record
     verdict: <Q5 enum>
     tables: [{table: "", grain: "one row per ___", merge_key: "", write_mode: SCD2|append_only|derived_read,
-              partition: "", needs_step8_consult: false}]   # every table or named read the choice keeps or adds
+              partition: "", needs_step8_consult: false}]   # every table or named read the choice keeps or adds;
+                                           # derived_read marks a named read with no stored rows (not a data-modeling write mode)
     judgment_inputs: ""
     ops_priority_queue_fate: [{column: "", fate: keep|move|retire|derive, note: ""}]
     priority_across_kinds: ""
@@ -893,7 +911,9 @@ audit:
   migration_plan:                          # K06 -- Q6's system of record
     verdict: <Q6 enum>
     populations:
-      - {population: open_recs|terminal_recs|live_tier_items|archived_tier_items|exit_criteria|plan_verification_steps|candidate_decisions|open_questions_known_gaps|pilot_fixture|rec_dependencies|plan_edges|priority_queue,
+      - {population: open_recs|terminal_recs|live_tier_items|archived_tier_items|exit_criteria|plan_verification_steps|tier_item_edges|candidate_decisions|open_questions_known_gaps|roadmap_other_sections|pilot_fixture|rec_dependencies|plan_edges|priority_queue|other,
+         # tier_item_edges: depends_on and start_edges; roadmap_other_sections: cross_tier_gates, foundation_already_shipped,
+         # document.agent_instructions and any other top-level section; other: name it in approach
          approach: "", id_mapping: "", reconciliation_check: "", rollback: ""}
     rename_strategy: ""
     consumer_cutover: [{order: 1, consumer_class: "", files_or_census: "", switch: read|write|vocabulary|fixture, gate: ""}]
@@ -911,8 +931,9 @@ audit:
       worker_sessions_estimate: 0
       calendar_weeks_estimate: 0
       token_cost_note: ""
-      operator_load_per_week: ""
+      operator_load_per_week: ""           # decision prompts and approvals per week, and estimated operator hours
       checkpoints: [{after_phase: PH1, go_no_go_criteria: ""}]
+      stop_rule: ""                        # the observable that stops or pauses the programme
     phases:                                # PH1 is the first phase after the gate; phases run to the Decision 197 end state
       - id: PH1
         title: ""
@@ -920,20 +941,20 @@ audit:
         mvp_scope: pre-mvp|post-mvp
         gate_in: ""                        # the condition that opens this phase
         exit_evidence: ""                  # the observable that closes the phase
-        plans:                             # post-MVP phases: id, title, outcome, depends_on, size only
+        plans:                             # post-MVP phases: id, title, outcome, depends_on, size, finding_ids, prerequisite_ids only
           - {id: WP-01, title: "", plan_class: governance|build, plan_type: IMPLEMENTATION|REPORT-ONLY, outcome: "",
              depends_on: [], parallel_with: [], files_owned: [], workspace_overlap: [{workspace: "", files: [], resolution: ""}],
              operator_gates: [], verification: "", rollback: "",
              worker: planning|build|fix,   # the worker whose session produces the outcome (coordinator.yaml roles)
              size: XS|S|M,                 # an L-sized plan is split before it enters the sequence
-             could_start_earlier: false, finding_ids: [], prerequisite_ids: [<REQ ids>]}
+             could_start_earlier: false, finding_ids: [], prerequisite_ids: [<REQ ids this plan delivers>]}
     open_forks: [{fork: "", options: [], recommendation: "", decided_by: operator|advisor|planner}]
   coordinator_kit:                         # K09 -- Q9's system of record
     goal: ""                               # filled from coordinator.yaml templates.goal
     standing_instructions: ""              # filled from templates.standing_instructions (target under 4 KB)
     memory_seed: ""                        # filled from templates.memory_seed; write "the operator", never a personal name
     day_one: []                            # from the contract and the harness profile, adapted
-    workstreams: [{name: "", phases: [], owner_role: ""}]
+    workstreams: [{name: "", phases: [], owner_role: coordinator|planning_worker|build_worker|fix_worker}]
     contract_adaptations: [{key: "", change: "", why: "", gated: false, finding_id: ""}]   # gated: approval-routing.yaml gates the key
     cross_workspace_protocol: [""]         # one rule per string
     self_tracking_during_migration: ""
@@ -942,7 +963,7 @@ audit:
   rubric_ratings:                          # K11 -- 6 surfaces x 9 dimensions = 54 entries
     - {surface: S1, dimension: VD1, rating: strong|adequate|weak|absent|n/a, evidence: "", note: ""}
   empirical_samples:                       # K12
-    - {id: E1-rec-161, kind: E1|E2|E3|E4|E5, subject: "", observation: "", counterfactual_result: ""}   # id: <kind>-<subject id>, e.g. E2-T4.23, E3-<plan slug>, E5-queue
+    - {id: E1-rec-161, kind: E1|E2|E3|E4|E5, subject: "", observation: "", counterfactual_result: ""}   # id: <kind>-<subject id>, e.g. E2-T4.23, E3-<plan slug>, E5-queue, E5-ci-rca
   findings:                                # K13
     - id: WIS-01
       surface: S1|S2|S3|S4|S5|S6|shared
@@ -979,7 +1000,8 @@ audit:
     highest_leverage_change: WIS-NN        # null only if findings is empty
     verdicts: {Q1: "", Q2: "", Q3: "", Q4: "", Q5: "", Q6: "", Q7: "", Q8: "", Q9: ""}
     maturity: {S1: "", S2: "", S3: "", S4: "", S5: "", S6: ""}
-    degraded: []                           # every degraded path taken, one line each; empty if none
+    degraded: []                           # one line per IF-path of this prompt you took, each starting with a token:
+                                           # the meta flag name, "stale_anchors", a sample id, or "setup:<step>"; empty if none
 ```
 
 Invariants (state them nowhere else; obey them here):
@@ -995,14 +1017,17 @@ Invariants (state them nowhere else; obey them here):
 - `control_property_match` is REQUIRED whenever a compensating control is the reason for a dismissal: name the
   property the control exercises, where it operates (mechanism or file:line), and why it would FAIL if the defect were
   real.
-- CONFIRMED requires the behaviour traced to file:line or an observed sample; anything less is HYPOTHESIS.
+- Confidence: a finding is CONFIRMED when the behaviour or state it rests on is traced to file:line or an observed
+  sample (and, if `novel`, its negative dedup search is recorded); anything less is HYPOTHESIS. `queue_design` is
+  CONFIRMED when every fact it rests on is traced that way.
 - Candidate coverage: every C01-C27 appears either in at least one finding's `candidate_ids` or in exactly one
   `rejected_candidates` entry, never both.
 - No plan in `build_sequence` precedes R2's gate. `could_start_earlier: true` is information only.
   `pre_gate_decisions` holds operator decisions, never plans.
 - Degraded paths are read from one place: every `meta` flag that is true (`degraded_dedup`, `degraded_rec_reads`,
-  `web_unavailable`), a non-empty `stale_anchors`, and every skipped sample has a matching line in `summary.degraded`;
-  the PR lede (Section 16 step 5) reads `summary.degraded`.
+  `web_unavailable`) has a `summary.degraded` line starting with its name; a non-empty `stale_anchors` has one starting
+  `stale_anchors`; every skipped sample is an `empirical_samples` entry whose `observation` starts `skipped:` and has a
+  line starting with its sample id. The PR lede (Section 16 step 5) reads `summary.degraded`.
 
 ### 14.2 The report (`audits/work-item-system-build-plan-<sha>.md`)
 
@@ -1016,7 +1041,8 @@ no session ids, rec and item numbers each with a short explanation.
 
 Assign severity AFTER judgment, by defect class, never inherited from this prompt's framing:
 
-- critical: following the design or the sequence as recorded would lose, duplicate or silently corrupt work-item data
+- critical: following the recorded design (S1, S4), or your own `build_sequence` if it were adopted, would lose,
+  duplicate or silently corrupt work-item data
   or its history; or would let a consumer pick, rank or admit work from an unverified or diverged store (a
   wrong-but-trusted selection); or would proceed past a human gate (an `always_ask` item, gated wording per
   `docs/contracts/approval-routing.yaml`, or R2's gate) without it.
@@ -1034,7 +1060,7 @@ property AND would fail if the defect were real (apply the counterfactual to the
 the break does neither.
 
 Maturity: compute LAST, per surface, top-down, first match wins. Count the findings whose `surface` is that surface,
-plus every `shared` finding whose `surfaces_affected` lists it.
+plus every `shared` finding whose `surfaces_affected` lists it, excluding re-decision recommendations (Section 13).
 - frontier: 0 critical and 0 high findings; and for S1, S4 and S6 additionally no X01-X14 property rated `missed`.
 - strong: 0 critical and at most 1 high.
 - solid: at most 1 critical.
@@ -1058,8 +1084,10 @@ foreclose it.
    (`bin/venv-python -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" audits/work-item-system-build-plan-<sha>.yaml`);
    K01-K15 are present in order; the counting invariant, candidate coverage and degraded-path invariant hold (check them with a short
    `bin/venv-python -c` over the parsed file); `wc -w` on the `.md` is at most 1,500. Fix any failure inside your two
-   files. `validate --pre` is optional and advisory; record any unrelated failure in `meta.contract_notes`, never fix
-   it.
+   files. IF `bin/venv-python` cannot start, push anyway after checking the YAML's structure by eye, and add a
+   `setup:pre-push-checks-unrun` line to `summary.degraded`. `validate --pre` is optional and advisory; record any
+   unrelated failure in `meta.contract_notes`, never fix it. Harness-instructed commit trailers and PR footers are
+   allowed; the confidentiality rule in Section 17 binds the two deliverables' content.
 3. `git add` exactly the two deliverables; `git commit -m "audit: work-item system build plan"`, appending any
    attribution trailer lines your harness instructs. Use the session's configured identity and signing; do not
    override the author, do not disable or force signing, do not amend. IF a pre-commit hook rejects the commit, fix the
