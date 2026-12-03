@@ -214,7 +214,12 @@ def reasons(result: dict[str, Any]) -> set[str]:
 def test_registered_digest_is_a_sha256_and_a_mismatched_key_is_refused(
     env: Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert re.fullmatch(r"[0-9a-f]{64}", seeds.REGISTERED[PERSONA])
+    shipped = re.search(
+        r'^REGISTERED: dict\[str, str\] = \{\s*"code_reviewer": "([0-9a-f]{64})"', Path(seeds.__file__).read_text(), re.M
+    )
+    assert shipped is not None
+    assert seeds.main(["digest", "--key", str(env.key) + ".gone"], git=env.git()) == 1
+    assert "key_malformed" in capsys.readouterr().err
     sheet, found = env.sheet(("s1", env.head)), env.findings(*both(env.head, [], []))
     monkeypatch.setitem(seeds.REGISTERED, PERSONA, "1" * 64)
     args = ["score", "--persona", PERSONA, "--key", str(env.key), "--patches", str(env.patches)]

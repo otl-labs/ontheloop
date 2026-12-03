@@ -332,7 +332,10 @@ def main(argv: list[str] | None = None, git: Git | None = None) -> int:
     git = git or registration.make_git(ROOT)
     try:
         if args.verb == "digest":
-            print(file_sha256(Path(args.key)))
+            try:
+                print(file_sha256(Path(args.key)))
+            except OSError:
+                raise ScoreError("key_malformed") from None
         elif args.verb == "anchors":
             bad = unresolved_defects(git, load_key(Path(args.key)), args.seed_id, args.rev)
             for line in bad:
