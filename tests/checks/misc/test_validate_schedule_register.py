@@ -201,3 +201,27 @@ def test_scheduling_adapter_resolves_to_its_own_row(tmp_path: Path) -> None:
 def test_live_register_rows_have_cron() -> None:
     rows = yaml.safe_load((_REPO / _REGISTER).read_text(encoding="utf-8"))["schedules"]
     assert all("cron" in row for row in rows.values())
+
+
+@pytest.mark.parametrize("on_key", ["on: workflow_dispatch\n", "on: [workflow_dispatch, push]\n"])
+def test_scalar_and_list_on_forms_are_read(tmp_path: Path, capsys: pytest.CaptureFixture[str], on_key: str) -> None:
+    assert "0 on.schedule entries" in _output(_tree(tmp_path, workflow=on_key), capsys)
+
+
+def test_missing_ports_contract_is_a_finding(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _tree(tmp_path)
+    (root / "docs/contracts/ports.yaml").unlink()
+    assert _run(root) == ["Schedule register"]
+    assert "FAIL" in capsys.readouterr().out
+
+
+def test_adapter_not_marked_implemented_is_a_finding(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _tree(tmp_path)
+    ports_file = root / "docs/contracts/ports.yaml"
+    ports = yaml.safe_load(ports_file.read_text(encoding="utf-8"))
+    for port in ports["ports"]:
+        if port["id"] == "scheduling":
+            for adapter in port["adapters"]:
+                adapter["status"] = "pending"
+    ports_file.write_text(yaml.safe_dump(ports), encoding="utf-8")
+    assert "is not an implemented adapter" in _output(root, capsys)
