@@ -1,0 +1,230 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: range-correct-full-tier-checks
+intent: Once main-validate runs batched (rec-5501) and exports FULL_TIER_PREV, the diff-aware full-tier checks that judge one merge
+  at a time must still give each merge in a batch the verdict it would get alone, so batching saves job slots without reddening
+  main on multi-merge batches or hiding a merge's own defect behind another merge's diff.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-range-correct-full-tier-checks.yaml
+phase: rec-4874 (ad_hoc_rec; no tier_item names it). Prerequisite of rec-5501 (batched main-validate vehicle, part A of rec-5107's
+  split). Closes no exit criterion.
+cites:
+- dec:148
+- dec:159
+- dec:170
+- dec:235
+- dec:254
+- dec:59
+amends: []
+introduces: []
+scope:
+- file: scripts/checks/_range_legs.py
+  action: Create
+  purpose: 'range_pairs(root): in push context with FULL_TIER_PREV set, the (parent, commit) pairs of the first-parent commits
+    after push_context_base(root) up to HEAD, oldest first (the one resolver, Decision 159; None when the variable is unset or
+    the range holds one commit). wrap(name, fn): for a check the contract lists per_commit and a range of two or more commits,
+    run fn once per pair in a git worktree of the commit (one worktree per commit per process, created with verification/_graduation_git.git_worktree''s
+    helpers and removed at exit), under scripts.paths.use_project(worktree) and FULL_TIER_PREV=parent for that leg only, prefixing
+    each appended label with the commit''s short sha, and declare one outcome through registry''s one derivation (Decision 170):
+    examined summed over legs, skipped only when every leg skipped.'
+  new_imports:
+  - scripts.checks.verification._graduation_git
+  - scripts.paths
+- file: scripts/checks/validation_result.py
+  action: Modify
+  purpose: dispatch_recording passes fn through _range_legs.wrap(name, fn) before calling it; nothing else changes.
+  new_imports:
+  - scripts.checks._range_legs
+- file: docs/contracts/full-tier-range.yaml
+  action: Modify
+  purpose: 'New range_legs block: the classification rule (a diff-aware full-tier check that reads which plans the diff holds or
+    declares - plan_paths_from_changed, resolve_declared_plans, _implementation_merge - pairs files across the diff, or ratchets
+    base against head is per_commit; any other diff-aware check is union); per_commit [validate_scope_boundary, validate_vp_replay,
+    validate_verifier_same_pr_guard, validate_file_location_roots, validate_graduation_completeness, validate_merge_step, validate_verification_registry,
+    validate_approval_routing, validate_weakening_dispositions, validate_handoff_full_tier]; union (the rest of the 2026-12-03
+    census, basis: no false red on 56 real windows; false greens unmeasured); the leg rule (worktree of the commit, base its first
+    parent, the run''s check code (Decision 296: the pinned build once rec-5593 binds)); residuals [check_code_newer_than_commit;
+    dependencies_newer_than_commit (uv.lock or pyproject.toml changed between the leg commit and the head, so the leg runs with
+    the head''s installed environment); union_false_green_unmeasured (owning rec rec-5992)]; each leg gets its own validate_vp_replay
+    budget, as an unbatched run would; amendment_log row.'
+- file: scripts/checks/ci_guards/validate_full_tier_range.py
+  action: Modify
+  purpose: 'Derive-and-assert: every per_commit and union name is a full-tier check; the lists are disjoint; every full-tier check
+    module calling a base primitive (push_context_base, status_diff_base, get_changed_files, get_status_aware_diff) is in one list;
+    every one that also calls plan_paths_from_changed or resolve_declared_plans or imports _implementation_merge is in per_commit;
+    residual ids are unique. Never-shrink: every per_commit name at the base ref (push_context_base or origin/main) stays per_commit
+    unless the check left the full tier; a deliberate demotion is a Decision 235 change that must amend this evaluator in its own
+    reviewed plan (Decision 187 spirit: the protected set is read at the base ref, not trusted from the diff).'
+- file: scripts/checks/verification/_manifest.py
+  action: Modify
+  purpose: Add scripts/checks/_range_legs.py to the pre_globs of validate_differential_gate_baseline, validate_graduated_rerun_plan_readers,
+    validate_hermeticity_flags and validate_verification_registry (they reach validation_result.py).
+- file: scripts/checks/deps/_manifest.py
+  action: Modify
+  purpose: Add scripts/checks/_range_legs.py and scripts/checks/verification/_graduation_git.py to validate_presubmit_tool_pin_escalation's
+    pre_globs.
+- file: scripts/ci/range_replay.py
+  action: Create
+  purpose: 'CLI for rec-5501''s build and this plan''s VP: --window P..H (repeatable) and --newest N (repeatable; the newest N
+    first-parent merges ending at HEAD); each window runs every contract-classified check in a scratch worktree of its head with
+    GITHUB_EVENT_NAME=push and FULL_TIER_PREV=prev from the current HEAD''s code through validation_result.dispatch_recording;
+    --union turns legs off. Prints one line per red (RESIDUAL <id> when a declared residual mechanically attributes it, e.g. the
+    check''s module changed between the leg commit and the window head; else RED) and exits 0 only when no RED line printed.'
+- file: tests/checks/test__range_legs.py
+  action: Create
+  purpose: 'range_pairs and wrap on synthetic git repos (one-commit range unchanged, three-commit legs, label prefix, declaration
+    composition, env and project restored after a leg raises). Also: dispatch_recording routes through wrap, and with FULL_TIER_PREV
+    unset the dispatch is unchanged (no worktree, no prefix).'
+- file: tests/checks/ci_guards/test_validate_full_tier_range_census.py
+  action: Create
+  purpose: 'Census guard cases: unclassified diff-aware check fails, a plan-reading check in union fails, overlap fails, unknown
+    name fails, live contract passes.'
+- file: tests/checks/verification/validate_scope_boundary/test_range_legs.py
+  action: Create
+  purpose: 'A synthetic three-merge range (plan PR, build of another plan, unrelated edit) reds the union run and matches the per-merge
+    verdicts under legs; a build touching another plan''s scope reds under legs (the union run hides it). Also: a plan PR and its
+    build in one window resolve the build per commit (the flip is seen at the build''s own commit); vp_replay''s budget is per
+    leg.'
+- file: tests/ci/test_range_replay.py
+  action: Create
+  purpose: Window parsing, --newest, union vs legs exit codes and residual attribution on synthetic repos.
+bundled_recommendations: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- With FULL_TIER_PREV unset, every check dispatches exactly as before (no worktree, no label prefix).
+- With FULL_TIER_PREV naming a multi-merge range, each per_commit check runs once per first-parent commit against its parent, and
+  its verdict equals the union of the per-merge verdicts.
+- bin/venv-python -m scripts.ci.range_replay --window 00d8b02c..7b3bb639 --window 7177bcf1..21c70f9a exits 1 with --union and 0
+  without.
+- validate_full_tier_range fails when a full-tier check that calls a base primitive is in neither list.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: Acceptance test - multi-merge range matches per-merge verdicts.
+  command: bin/venv-python -m pytest tests/checks/verification/validate_scope_boundary/test_range_legs.py::test_multi_merge_range_matches_per_merge_verdicts
+    -q
+  expected: The node passes (1 passed).
+  fix_if: A union-run or leg verdict differs from the per-merge verdict.
+  hermetic: true
+  graduation: graduate
+  graduation_check_id: range-legs-per-merge-verdicts
+- step: 2
+  phase: pre-deploy
+  action: Leg mechanics and census guard.
+  command: bin/venv-python -m pytest tests/checks/test__range_legs.py tests/checks/ci_guards/test_validate_full_tier_range_census.py
+    tests/checks/ci_guards/test_validate_full_tier_range.py tests/ci/test_range_replay.py -q
+  expected: All tests pass.
+  fix_if: Any failure.
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: The nodes run in every full tier; a registry row would only duplicate them.
+- step: 3
+  phase: pre-deploy
+  action: Real-range replay, red before (union) and green after (legs).
+  command: bin/venv-python -m scripts.ci.range_replay --union --window 00d8b02c..7b3bb639 --window 7177bcf1..21c70f9a; echo "union=$?";
+    bin/venv-python -m scripts.ci.range_replay --window 00d8b02c..7b3bb639 --window 7177bcf1..21c70f9a; echo "legs=$?"
+  expected: union=1 and legs=0.
+  fix_if: A legs run is red (compare with the single-commit verdict) or a union run is green (the replay is not exercising the
+    range).
+  hermetic: false
+  graduation: not-applicable
+- step: 4
+  phase: pre-deploy
+  action: Sweep all 56 two- and four-merge windows of the 2026-12-03 probe through the legs.
+  command: bin/venv-python -m scripts.ci.range_replay $(awk '$3 ~ /^k[24]_/ {print "--window " $2 ".." $1}' /mnt/project-files/range-correct-checks/jobs.txt);
+    echo "sweep=$?"
+  expected: sweep=0 (no RED line; RESIDUAL lines allowed).
+  fix_if: A RED line - replay that window singly per commit to separate a real single-commit red from a leg defect.
+  hermetic: false
+  graduation: not-applicable
+- step: 5
+  phase: pre-deploy
+  action: Leg cost on the four-merge window stays small.
+  command: /usr/bin/time -f %e bin/venv-python -m scripts.ci.range_replay --window 7177bcf1..21c70f9a 2>&1 | tail -1
+  expected: Under 120 seconds wall clock for all classified checks on the four-merge window.
+  fix_if: 'Over 120 s: profile the worktree cache and per-leg no-op paths before merge.'
+  hermetic: false
+  graduation: not-applicable
+- step: 6
+  phase: pre-deploy
+  action: Full validate (handoff gate).
+  command: bin/venv-python -m scripts.validate
+  expected: Exit 0.
+  fix_if: Any failure on a scope file.
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+- source: scripts/checks/_range_legs.py
+  behavior: per_commit checks run once per first-parent commit against its parent; FULL_TIER_PREV unset is unchanged
+  verification_step: 1
+  test_selector: tests/checks/verification/validate_scope_boundary/test_range_legs.py::test_multi_merge_range_matches_per_merge_verdicts
+  red_green_expectation: red before (module absent), green after
+- source: scripts/checks/validation_result.py
+  behavior: dispatch_recording routes through wrap
+  verification_step: 2
+  test_selector: tests/checks/test__range_legs.py::test_dispatch_recording_routes_through_range_legs
+  red_green_expectation: red before, green after
+- source: scripts/checks/ci_guards/validate_full_tier_range.py
+  behavior: unclassified diff-aware full-tier check fails
+  verification_step: 2
+  test_selector: tests/checks/ci_guards/test_validate_full_tier_range_census.py::test_unclassified_diff_aware_check_fails
+  red_green_expectation: red before, green after
+- source: scripts/ci/range_replay.py
+  behavior: union reds and legs greens a synthetic multi-merge window; residual-attributed reds exit 0
+  verification_step: 2
+  test_selector: tests/ci/test_range_replay.py::test_union_red_legs_green_on_synthetic_window
+  red_green_expectation: red before (module absent), green after
+constraints:
+- No extra job and no job-slot cost; legs run inside the existing full-tier step (operator rule, job slots are the CI currency).
+- No change to persona workflows or lane definitions (calibration windows).
+- No change to implement-scope-boundary.yaml (gated invariants) or to any check module's own logic.
+- Dormant until rec-5501 exports FULL_TIER_PREV; today's main-validate is byte-identical.
+- No rescue agents or workaround loops (Decision 55).
+context:
+- rec-5987 (primary, High, ws-ci-reform). rec-5501 (batched main-validate vehicle) depends on it and its build reuses scripts/ci/range_replay.py
+  (interface agreed with that planning thread 2026-12-03).
+- 'Evidence: /mnt/project-files/range-correct-checks/ (56-window probe, critique r2 PC-SCB-01 of PLAN-batched-main-validate-vehicle,
+  blind consult ADVICE.md).'
+- 'Operator fork settled 2026-12-03: validate_vp_replay runs per build commit (blind Fable consult on Benjamin''s request; batch
+  head would be a Decision 235 weakening). Per-leg replay budget.'
+- 'Decided with notice: every plan-reading check is per_commit (scout r1 NOTE 254); per_commit never shrinks against the base ref
+  (scout r2 NOTE 187); range mode lives in the contract, not on Entry (Decision 169, one dispatch path kept).'
+- 'Residual owner: union_false_green_unmeasured -> rec-5992 (depends on rec-5987).'
+- 'Decision-scout r2 FLAGS_FOUND (SPIRIT NOTE dec:187, folded in). CITE dec:254, dec:159, dec:170, dec:148, dec:235, dec:59. RELATED
+  132, 181, 169, 187, 296, 142, 244, 226, 281, 249, 55. Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT:
+  0; RELATED: 2. Serves: mission 3/5.'
+- 'Decision 142: the short-sha label prefix splits a detail-free check''s log-tail fingerprint per commit; failed_checks and failed_check_attributions
+  keep their v2 shape.'
+- 'Decision 296: legs use the run''s check code; once rec-5593 binds the pinned build, that is the pin.'
+- 'Shared worktrees: one per commit per process via _graduation_git''s add/teardown helpers (.venv symlinked); registry dispatch
+  is sequential, so the per-leg FULL_TIER_PREV and use_project scoping is safe.'
+- docs/plans/PLAN-post-merge-proof.yaml (unbuilt, Agents in GitHub, rec-5854) also edits full-tier-range.yaml (trailer_census.binding,
+  a different block); whichever builds second rebases.
+- 'Related-work check (scripts.ci_rca.red_overlap, 2026-12-03 ~17:50Z): blocked (slo_breached) by rec-5936 (Main Canary red, validate_graduated_rerun,
+  Critical, 15.4 h) and rec-5944 (graduated record backlog-health-package-suite red in rerun, Critical, 14.8 h), shared paths none.
+  Deferral rationale: neither red''s file or failing nodes are in this scope, both are owned elsewhere (operator 2026-12-03 16:40Z:
+  threads may defer rec-5944), and this plan is not their repair. The build re-runs red_overlap before it starts (Decision 226).'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:f7960f3e0a90235cd1ae227f410d578850fb286d6999830d4c792ec076fde3b1
+- gate: decision-scout
+  round: 2
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:ec886a6918af196aebaf06288c331da638c9fac5a6dc522142f782a3cecd7191
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Create scripts/checks/_range_legs.py, hook validation_result.dispatch_recording, extend the contract and evaluator, add tests.
+- Execute Verification Plan.
+- 'Report: what was implemented, verification results'
