@@ -195,7 +195,7 @@ def path_sites(text: str, tracked: Index | Iterable[str], table: release_table.T
                     break
                 run.append(op.value.strip("/"))  # type: ignore[attr-defined]
             if run:
-                add(node.lineno, "/".join(p for p in run if p), True, manifest)
+                add(getattr(node, "lineno", 0), "/".join(p for p in run if p), True, manifest)
             for op in ops:
                 if not _is_str(op):
                     visit(op, manifest)

@@ -373,3 +373,72 @@ def test_pre_globs_cover_counter_inputs() -> None:
 
 def test_live_census_runs() -> None:
     assert rp.census(_REPO)
+
+
+class _Done:
+    def __init__(self, returncode: int = 0, stdout: bytes = b"", stderr: bytes = b"boom") -> None:
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+def _fake_git(monkeypatch: pytest.MonkeyPatch, answers: dict[str, _Done]) -> None:
+    real = rp._git
+
+    def fake(cwd: Path, *args: str):  # type: ignore[no-untyped-def]
+        return answers.get(args[0], _Done(0, b"", b"")) if args[0] in answers else real(cwd, *args)
+
+    monkeypatch.setattr(rp, "_git", fake)
+
+
+def test_unclassified_and_directory_entry_helpers() -> None:
+    assert rp._ships(None) is False
+    assert rp._entry_excuses(".claude/", ".claude") and rp._entry_excuses(".claude/", ".claude/settings.json")
+    assert not rp._entry_excuses(".claude/", ".claudex") and not rp._entry_excuses("AGENTS.md", "CLAUDE.md")
+
+
+def test_absent_files_read_as_empty(tmp_path: Path) -> None:
+    assert rp._load_rows(tmp_path) == []
+    assert rp.census(tmp_path) == {}
+
+
+def test_census_lines_report_a_malformed_classification(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {CLS_PATH: "directories: [unclosed\n"}, {"README.md": "y\n"})
+    assert rp.census_lines(root)[0].startswith("repository paths: unavailable")
+
+
+def test_package_module_classified_away_is_skipped(tmp_path: Path) -> None:
+    pkg = "packages/ontheloop-py/src/ontheloop/skip.py"
+    cls = CLS.replace("files:\n", f"files:\n  {pkg}: repository_only\n")
+    root = _repo(tmp_path, {CLS_PATH: cls, pkg: 'X = "docs/a.md"\n'}, {"README.md": "y\n"})
+    assert _mine(_run(root)) == []
+
+
+def test_renamed_module_nets_out(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/a.py": 'X = "docs/a.md"\n'}, {"scripts/a.py": None, "scripts/b.py": 'X = "docs/a.md"\n'})
+    _git(root, "mv", "scripts/b.py", "scripts/c.py")
+    assert _mine(_run(root)) == []
+
+
+def test_copy_status_is_read_as_an_added_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {}, {"scripts/c.py": 'X = "docs/a.md"\n'})
+    _fake_git(monkeypatch, {"diff": _Done(0, b"C100\0scripts/a.py\0scripts/c.py\0", b"")})
+    failed: list[str] = []
+    rp.check_repo_paths(root, "origin/main", failed)
+    assert any("rose from 0 to 1" in f for f in failed)
+
+
+@pytest.mark.parametrize("failing", ["diff", "ls-files", "ls-tree"])
+def test_git_failures_are_findings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str) -> None:
+    root = _repo(tmp_path, {}, {"scripts/c.py": "X = 1\n"})
+    answers = {"diff": _Done(0, b"", b""), "ls-files": _Done(0, b"", b""), "ls-tree": _Done(0, b"", b"")}
+    answers[failing] = _Done(1)
+    real = rp._git
+
+    def fake(cwd: Path, *args: str):  # type: ignore[no-untyped-def]
+        if args[0] == failing and (failing != "ls-files" or "--others" in args):
+            return answers[failing]
+        return real(cwd, *args)
+
+    monkeypatch.setattr(rp, "_git", fake)
+    failed: list[str] = []
+    assert rp.check_repo_paths(root, "origin/main", failed) >= 0
+    assert any("failed: boom" in f for f in failed)
