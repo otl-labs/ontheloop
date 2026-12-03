@@ -1,0 +1,206 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: resolver-relative-accessor
+intent: >-
+  Give the resolver migrations one shared way to hand a role's or contract's location to git (rec-5954):
+  scripts.paths.role_rel(name) and contract_rel(name) return the path relative to the project root as a POSIX string,
+  so pathspecs after --, ref:path reads, ls-tree arguments and comparisons with git output stop quoting repository
+  paths without each migration inventing its own relative_to dialect. Git runs with cwd at the project root, and the
+  assumption that the project root is the git top level is recorded as a structural-assumptions row.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-resolver-relative-accessor.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-5954, Medium, filed 2026-12-03 while planning rec-5576 and rec-5948;
+  a precursor every migration child of rec-5574..5577 depends on; no T4.40 criterion names it, so the Tier Item
+  Freshness Gate is skipped and closes_criteria is empty).
+closes_criteria: []
+cites: [dec:211, dec:292]
+amends: []
+introduces: []
+scope:
+  - file: scripts/paths/roles.py
+    action: Modify
+    purpose: >-
+      Adds role_rel(name, paths=None) -> str, pure (no subprocess, no filesystem read beyond the cached role table
+      that role() already loads): the role's location relative to the active project root, forward slashes, a
+      directory role keeping its trailing / (plans -> "docs/plans/"). A project-root role returns its table path. An
+      instance-root role returns the instance root's path relative to the project root joined to its table path
+      (today "ontheloop/<path>"), computed with PurePath.relative_to and as_posix, so no os.sep reaches the result. A
+      role whose root field is runtime_root or release_root raises PathRoleError naming the role, its root and the
+      reason (a runtime role has no tree path; a release role is not under an adopter's project root); an instance
+      root that is not under the project root raises the same way. An unknown name raises UnknownRole exactly as
+      role() does. The docstring says the result is for git arguments and git output comparisons with git run at cwd =
+      project root (SA-19), never for filesystem reads (role() serves those).
+    new_imports: []
+  - file: scripts/paths/contracts.py
+    action: Modify
+    purpose: >-
+      Adds contract_rel(name) -> str: PurePosixPath(CONTRACTS_REL, name).as_posix() after the same name refusal
+      contract() applies (BadContractName for absolute, .., empty segment, backslash, drive or drive-relative first
+      segment, trailing / and empty name), so a contract's repository-relative identifier comes from one place. No
+      paths argument: the contracts location is fixed relative to the project root until an override row exists
+      (rec-5581).
+    new_imports: []
+  - file: scripts/paths/__init__.py
+    action: Modify
+    purpose: The facade re-exports role_rel and contract_rel.
+    new_imports: []
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      One row, SA-19, under the 800-byte row limit: shipped code hands scripts.paths.role_rel and contract_rel results
+      to git with cwd = the project root, assuming the project root is the git top level (pathspecs after -- are
+      cwd-relative, but ref:path reads and diff output are top-level-relative, so a project root below the top level
+      would misdirect them); an adopter whose project root is a subdirectory needs a git helper that derives the
+      prefix (git rev-parse --show-prefix) first. location scripts/paths/roles.py, status open, owning_item
+      "T4.40:c31". No paths field (it excuses nothing). One amendment_log row naming this plan and rec-5954.
+  - file: tests/test_paths_roles.py
+    action: Modify
+    purpose: >-
+      test_role_rel_is_project_relative_posix (parametrised over a tmp role table loaded through a release root
+      passed to resolve(..., release_root=): a project file role returns its path; a project directory role keeps
+      its trailing /; an instance role returns "ontheloop/<path>"; every result has no backslash and equals
+      PurePosixPath(result).as_posix() plus any trailing /). test_role_rel_refuses_roles_outside_project_root
+      (parametrised: a runtime role and a release role each raise PathRoleError naming the role and its root).
+      test_role_rel_unknown_role_raises (UnknownRole). test_role_rel_live_plans_role (on the live table,
+      role_rel("plans") == "docs/plans/"). Graduated shard path-role-list is kept unchanged (every node it names keeps
+      its name).
+  - file: tests/test_paths_contracts.py
+    action: Modify
+    purpose: >-
+      test_contract_rel_is_contracts_relative (contract_rel("ports.yaml") == "docs/contracts/ports.yaml" and a nested
+      name "personas/plan_critic.yaml" keeps its segments) and test_contract_rel_refuses_bad_names (the same
+      parametrised malformed names as test_bad_contract_name_refused raise BadContractName).
+  - file: tests/test_paths_roots.py
+    action: Modify
+    purpose: >-
+      test_imports_nothing_first_party's exact __all__ set gains contract_rel and role_rel. Graduated shard
+      tracked-ontheloop-root is kept unchanged (every node it names keeps its name).
+bundled_recommendations: [rec-5954]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - role_rel returns a project or instance role's location relative to the project root with forward slashes and a directory role's trailing /, and refuses runtime and release roles.
+  - contract_rel returns docs/contracts/<name> and refuses the names contract() refuses.
+  - The facade exports both, and SA-19 records the project-root-equals-git-top-level assumption.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance nodes; each must fail on origin/main and pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest tests/test_paths_roles.py::test_role_rel_is_project_relative_posix
+      tests/test_paths_roles.py::test_role_rel_refuses_roles_outside_project_root
+      tests/test_paths_contracts.py::test_contract_rel_is_contracts_relative
+      tests/test_paths_contracts.py::test_contract_rel_refuses_bad_names -q
+    expected: All four pass.
+    fix_if: A failure - fix the accessor, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: resolver-relative-accessor
+  - step: 2
+    phase: pre-deploy
+    action: Run every touched suite and the structural-assumptions checks.
+    command: >-
+      bin/venv-python -m pytest tests/test_paths_roles.py tests/test_paths_contracts.py tests/test_paths_roots.py
+      tests/checks/contracts/test_validate_ports_contract.py tests/checks/hygiene/test__repo_paths.py -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier runs these suites on change through the paths and contracts pre_globs.
+  - step: 3
+    phase: pre-deploy
+    action: Prove the live ports and file-location checks pass with SA-19 in place.
+    command: >-
+      bin/venv-python -c "from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as p;
+      from scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v; f = []; p(f);
+      v(f); assert not f, f; print('LIVE_CHECKS_OK')"
+    expected: LIVE_CHECKS_OK.
+    fix_if: A finding - fix the SA-19 row shape or the accessor; never relax a check.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Both checks run in the fast tier on every PR, which is the live proof.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 5
+    phase: pre-deploy
+    action: Run the full tier before hand-off (tracked background run, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and the full tier runs post-merge on main.
+  - step: 6
+    phase: post-deploy
+    action: Prove the merge closed rec-5954.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5954']); assert len(rows) == 1 and
+      rows[0]['status'] == 'closed', rows; print('REC_CLOSED')"
+    expected: REC_CLOSED.
+    fix_if: The rec open - close it through ops_data_portal update_rec with the merge sha.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The Resolves trailer closes the rec only when the squash commit lands on main.
+    after_merge_due_days: 2
+test_obligations:
+  - source: scripts/paths/roles.py
+    behavior: role_rel returns a project-relative POSIX path and keeps a directory role's trailing /.
+    verification_step: 1
+    test_selector: tests/test_paths_roles.py::test_role_rel_is_project_relative_posix
+    red_green_expectation: red before (role_rel absent), green after
+  - source: scripts/paths/roles.py
+    behavior: role_rel refuses runtime and release roles.
+    verification_step: 1
+    test_selector: tests/test_paths_roles.py::test_role_rel_refuses_roles_outside_project_root
+    red_green_expectation: red before (role_rel absent), green after
+  - source: scripts/paths/contracts.py
+    behavior: contract_rel returns docs/contracts/<name> and refuses malformed names.
+    verification_step: 1
+    test_selector: tests/test_paths_contracts.py::test_contract_rel_is_contracts_relative
+    red_green_expectation: red before (contract_rel absent), green after
+  - source: scripts/paths/__init__.py
+    behavior: The facade exports role_rel and contract_rel.
+    verification_step: 2
+    test_selector: tests/test_paths_roots.py::test_imports_nothing_first_party
+    red_green_expectation: red before (the exact __all__ pin lacks both names once the test is updated), green after
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: SA-19 passes the row grammar and byte limit.
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_ports_contract.py
+    waiver_reason: A data row under existing rules; the live validate_ports_contract run (step 3) and its suite pin the grammar and the byte limit, and no new rule is added.
+constraints:
+  - No new check, no role row change, no caller migrated here; each migration child adopts the accessor in its own plan.
+  - The accessor is pure; it never runs git and never reads the filesystem beyond role()'s cached table.
+context:
+  - "Decision-scout round 1: NO_FLAGS. CITE dec:211, dec:292. Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5. Re-scout if the rec-5941 build changes the facade (Decision 288)."
+  - "Settled on a blind Fable consult (decision-growth/release-boundary/resolver-migrations/rec-5576/advisor-brief/ADVICE.md section 6): one shared accessor, not per-plan relative_to; the cheaper sound option (no git-prefix helper; the equality recorded as SA-19). Coordinator triage chose a precursor rec over amending the rec-5941 seam mid-build."
+  - "Builds after the rec-5941 seam build merges (scripts/paths/contracts.py, CONTRACTS_REL and the public bad_path exist only then); the seam build is running."
+  - "Consumers (each depends on rec-5954): rec-5948 and rec-5950 (rec-5574's children), and the rec-5576 and rec-5577 children; rec-5575's children will too."
+  - "Shared design: decision-growth/release-boundary/resolver-migrations/DESIGN.md."
+  - "Selection breadth: breadth_waived (scripts/paths is imported widely; 240 tests selected, predicted test half 203-772 s within the 1110 s allowance)."
+  - "Red overlap (scripts.ci_rca.red_overlap, 06:10Z): blocked on rec-5936 (rule undeterminable, age 3.7 h, shares no file) and rec-5944 disjoint; deferred as for the seam plan (rec-5936 predates our merges and is not ours; coordinator kept the deferral 03:06Z under the autonomy ruling)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:a86a2844974c951c73794291eb827f469cd996df8c92d403c5186db1ae7007a0"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - scripts/paths/contracts.py exists on origin/main (rec-5941 built)
+  - docs/PROJECT_CONTEXT.md read
+execution_steps:
+  - Add role_rel to roles.py and contract_rel to contracts.py; export both from the facade.
+  - Add SA-19 and its amendment_log row.
+  - Add the tests; run VP 1-5.
+  - "Squash-merge with Resolves: rec-5954 in the commit body; VP 6 after merge."
+rollback: Revert the squash commit; no caller uses the accessor until a migration lands.
