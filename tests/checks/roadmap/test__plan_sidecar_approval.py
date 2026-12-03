@@ -11,6 +11,7 @@ from scripts.checks.roadmap import _plan_sidecar_approval as module
 from scripts.roadmap import approved_text_github, approved_words, review_page
 from scripts.roadmap import approved_text_provenance as prov
 from tests.fixtures import merge_step_repos as fx
+from tests.fixtures import rewritten_repo as rr
 
 SLUG = "demo"
 BLOCK = {"id": "b1", "file": "doc.md", "before": "beta gamma", "after": "BETA GAMMA"}
@@ -44,7 +45,7 @@ def repo(tmp_path, monkeypatch) -> Path:
 def _lookup(monkeypatch, verdict: prov.Verdict) -> list[str]:
     seen: list[str] = []
 
-    def fake(slug, approved, root, deadline, repo=None):
+    def fake(slug, approved, root, deadline, repo=None, translate=None):
         seen.append(approved)
         return verdict
 
@@ -146,3 +147,17 @@ class TestApprovalFindings:
         fx.write_sidecar(repo, SLUG, [EDITED])
         failures, advisories = _findings(repo)
         assert failures == [] and advisories[0].startswith(f"{kind} (advisory): PLAN-demo.yaml")
+
+
+def test_sidecar_provenance_passes_the_commit_map_translation(tmp_path, monkeypatch):
+    sidecar_text = fx.sidecar_text(SLUG, [BLOCK])
+    steps = (
+        rr.Step("init", {"README.md": "hello\n", "settings.txt": "account={token}\n"}),
+        rr.Step("sidecar", {approved_words.sidecar_rel(SLUG): sidecar_text}),
+    )
+    built = rr.build(tmp_path / "rewritten", steps)
+    monkeypatch.setattr(prov, "GRANDFATHER_REF", built.new[0])
+    title = approved_text_github.run_title(SLUG, _digest(BLOCK))
+    monkeypatch.setattr(approved_text_github, "http_get", rr.approval_http(built.old[1], title))
+    verdict, mode, info = module.sidecar_provenance(SLUG, built.root, False, prov.Deadline(30))
+    assert (verdict.kind, mode, info) == (prov.APPROVED, "enforce", None) and "run 9 approver operator" in verdict.detail

@@ -12,6 +12,7 @@ import yaml
 
 from scripts.ci import persona_image_pin as pin
 from scripts.ci import registry_record as rr
+from tests.fixtures import rewritten_repo as rw
 
 ROOT = Path(__file__).resolve().parents[2]
 D1, D2 = "sha256:" + "1" * 64, "sha256:" + "2" * 64
@@ -293,3 +294,18 @@ def _walk(node: Any) -> Any:
 def test_codeowners_names_the_pin_script() -> None:
     lines = (ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
     assert any(ln.split()[:1] == ["/scripts/ci/persona_image_pin.py"] for ln in lines if ln and not ln.startswith("#"))
+
+
+def test_previous_pin_source_commit_resolves_through_the_commit_map(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    steps = (
+        rw.Step("c1", {"f.txt": "{token}\n"}),
+        rw.Step("c2", {"f.txt": "2\n"}),
+        rw.Step("base", {pin.PIN_PATH: lambda shas: pin_text(D1, shas[1])}),
+    )
+    built = rw.build(tmp_path / "rewritten", steps)
+    (built.root / pin.PIN_PATH).write_text(pin_text(D2, built.new[2]), encoding="utf-8")
+    seams = {"run": Gh(), "reader": Reader(built.old[2]), "env": ENV}
+    assert pin.main(["verify", "--base", built.head], root=built.root, **seams) == 0, capsys.readouterr().err
+    assert capsys.readouterr().out.strip() == f"PERSONA-IMAGE-PIN verified digest={D2} source_commit={built.new[2]}"

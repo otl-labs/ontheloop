@@ -31,6 +31,7 @@ from typing import Any
 import yaml
 
 from scripts.ducklake_smoke import core
+from scripts.history_scrub.commit_map import CommitMap
 from scripts.telemetry_capture import transport
 from scripts.telemetry_capture.state import DEFAULT_CATALOG, paired_catalog
 from scripts.telemetry_verify.alarms import raise_alarms
@@ -368,8 +369,10 @@ def file_alarms(findings: dict[str, int], *, portal: Callable[..., Any] | None =
 
 
 def _git_unchanged(sha: str, paths: list[str]) -> bool:
+    """The deploy record's source_git_sha (read through the commit map at origin/main) differs from HEAD on no path."""
     if not sha:
         return False
+    sha = CommitMap(ROOT).new_for(sha)
     done = subprocess.run(["git", "diff", "--quiet", sha, "HEAD", "--", *paths], cwd=ROOT, capture_output=True)
     return done.returncode == 0
 
