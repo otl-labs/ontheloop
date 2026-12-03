@@ -1,0 +1,118 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-telemetry-aged-out
+intent: >-
+  Make the persona telemetry sweep spend its read budget on the runs nearest artifact expiry and go red when a run ages
+  past artifact retention without being inspected, so verdict persona telemetry (T4.32) can no longer lose most of its rows
+  silently, as it did on 2026-12-02 (4,361 calls made, 1,145 recorded).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-telemetry-aged-out.yaml
+phase: T4.32 (repair of rec-5551's sweep, PLAN-persona-telemetry-send; rec-5984). Closes no criterion; soft-warn category ad_hoc_rec.
+cites:
+- dec:250
+- dec:290
+- dec:55
+amends: []
+introduces: []
+scope:
+- file: scripts/personas/telemetry_send.py
+  action: Modify
+  purpose: >-
+    run_sweep walks unhandled runs oldest first (ascending created_at) instead of newest first, so a capped sweep reads the
+    runs whose artifacts expire soonest. Sweep.one gains an aged_out branch after the handled, baselined and admit/foreign checks (admit costs no GET; a
+    foreign run must never red as aged_out) and before the GET_CAP/budget deferral: a run with now - created >= RETENTION + MARGIN (its results artifact must be gone)
+    costs no GET, counts aged_out, appends the line "aged_out run=<id> attempt=<n>" and is recorded in the cursor so it reds
+    once. aged_out joins COUNTERS (summary field) and run_sweep's red sum. Runs younger than that keep today's path
+    (deferred when the cap or budget is spent; visited otherwise, where lost() still splits no_artifact/expired_unseen).
+    Code constants only: no new user-set setting, because docs/contracts/project-configuration.yaml is copied into the
+    persona image and a change there stales the image pin and restarts calibration windows.
+  new_imports: []
+- file: tests/personas/test_telemetry_send.py
+  action: Modify
+  purpose: >-
+    Add test_run_deferred_past_retention_is_red (a run created RETENTION + MARGIN ago, unhandled, after the cap is spent:
+    exit 1, aged_out=1 in the summary, its aged_out line printed, no GET for it, recorded in the cursor; a second sweep with
+    that cursor stays green) and test_capped_sweep_visits_runs_nearest_expiry_first (GET_CAP set low with three young runs
+    with artifacts: the oldest is sent and the newest deferred). Uses the existing fakes; never weakens an existing assertion.
+  new_imports: []
+- file: tests/personas/telemetry_send_fakes.py
+  action: Modify
+  purpose: >-
+    SLOC relief only if the new tests push test_telemetry_send.py past its 500 budget (468 at planning, measured against
+    main at build time): move shared run-row and cursor builders here unchanged.
+  new_imports: []
+bundled_recommendations:
+- rec-5984
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- rec-5984's nodes test_run_deferred_past_retention_is_red and test_capped_sweep_visits_runs_nearest_expiry_first pass and
+  fail on origin/main's telemetry_send.py.
+- A run that ages past RETENTION + MARGIN unhandled reds the sweep once, prints its id, and is not re-counted next sweep.
+- .github/workflows/persona-telemetry-send.yml, .github/workflows/persona-verdict.yml, docker/persona/** and
+  docs/contracts/project-configuration.yaml are unchanged against origin/main.
+- After merge, a persona-telemetry-send run on main prints aged_out= in its summary line.
+- rec-5984 reads back closed.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: Run rec-5984's acceptance nodes
+  command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_run_deferred_past_retention_is_red tests/personas/test_telemetry_send.py::test_capped_sweep_visits_runs_nearest_expiry_first -q
+  expected: both pass
+  fix_if: either fails
+  hermetic: true
+- step: 2
+  phase: pre-deploy
+  action: Run the whole sweep test file
+  command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py -q
+  expected: all pass
+  fix_if: any existing test fails
+  hermetic: true
+- step: 3
+  phase: post-deploy
+  action: Read the first scheduled or dispatched sweep on main after merge
+  command: gh api repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?per_page=1 --jq '.workflow_runs[0].id'
+  expected: that run's send step log carries a PERSONA_TELEMETRY_SEND summary with an aged_out= field
+  fix_if: the field is missing
+  after_merge: true
+  after_merge_reason: needs a sweep run on main's new code
+  after_merge_due_days: 3
+test_obligations:
+- source: scripts/personas/telemetry_send.py
+  behavior: a run aging past retention unhandled reds once; a capped sweep reads the runs nearest expiry first
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send.py::test_run_deferred_past_retention_is_red
+  red_green_expectation: red before, green after
+constraints:
+- No edit to persona-verdict.yml, persona-telemetry-send.yml, the persona image inputs or lane definitions (calibration windows of rec-5753, rec-5805).
+- Counts, fixed tokens and Actions run ids and attempts only in output, as the existing expired_unseen lines (Decision 290 cl.2).
+- No rescue agents or workaround loops (Decision 55).
+context:
+- "Evidence: /mnt/project-files/persona-telemetry-gap/RCA.md (2026-12-02: 4,361 proxy calls, 1,145 recorded; sweeps 46812080066 deferred=213, 47041761957 deferred=418)."
+- "Cadence (hourly cron firing ~1/day) is CI Reform's rec-5971; this plan makes loss loud at any cadence. rec-5985 (cancelled runs) is held for calibration."
+- "Expected after merge: the first sweep reds once with the backlog of runs already past retention (true loss); ci-rca files on it."
+- "Unbuilt-plan overlap reported by plan_obligations: PLAN-persona-telemetry-send.yaml (built as rec-5551; whichever builds second rebases)."
+- 'Related-work check (scripts.ci_rca.red_overlap, 2026-12-03 17:3x UTC): blocked (slo_breached) by rec-5936 (Main Canary
+  red, validate_graduated_rerun, Critical, 15.1 h) and rec-5944 (graduated record backlog-health-package-suite red in rerun,
+  Critical, 14.6 h), shared paths none. Deferral rationale: graduated-rerun reds that touch no scope file, and this plan
+  is not their repair (rec-5944 is planned in its own thread). The build re-runs red_overlap, and its handoff still needs a green full tier (validation_result --verify-head).'
+- "Same file, open recs not bundled: rec-5853 (GET_CAP overshoot), rec-5796 (no_artifact aging)."
+- "Decision-scout r1 NO_FLAGS; CITE dec:250 (cl.2 never passes with nothing judged, cl.4 alarm watched by ci-rca), dec:290 (cl.2 log line). Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
+- "Adds no arrival declaration: persona-run arrival stays with telemetry_agents' residual expectation (data-modeling-standard.yaml, owner rec-4951); the provider-neutral call-count check is rec-5986."
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:6b444f914c20914756fb707222ebdc34ae1599fbb3826645c3bfb3df29c76648'}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- scripts/personas/telemetry_send.py -- oldest-first order, aged_out branch, counter and red sum as scope[0]
+- tests/personas/test_telemetry_send.py -- the two acceptance nodes as scope[1]
+- Execute Verification Plan -- run each step; loop until pass
+- 'Report: what was implemented, verification results'
