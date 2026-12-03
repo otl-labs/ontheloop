@@ -211,3 +211,24 @@ def test_bad_id_and_blank_assumption_are_schema_errors(root: Path) -> None:
 def test_unreadable_file_raises(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         _findings(tmp_path)
+
+
+def _with_paths(paths: Any) -> Callable[[dict[str, Any]], None]:
+    return lambda d: d["structural_assumptions"][0].update(paths=paths)
+
+
+def test_row_paths_accepted(root: Path) -> None:
+    assert not any("paths" in f for f in _mutated(root, _with_paths(["AGENTS.md", ".claude/"])))
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [["/abs"], ["a/../b"], ["has space"], ["a/*.py"], ["a\\b"], [""], ["AGENTS.md", "AGENTS.md"]],
+)
+def test_row_paths_refused(root: Path, paths: list[str]) -> None:
+    with pytest.raises(ValueError, match="SA-01"):
+        _mutated(root, _with_paths(paths))
+
+
+def test_live_semantics_cover_paths() -> None:
+    assert "paths" in _sibling_data()["semantics"]
