@@ -1,9 +1,10 @@
-# bootstrap-pr-plan: the read-only identity of terraform-bootstrap-plan.yml (Decision 279 cl.2, PLAN-bootstrap-trusted-pr-plan).
+# bootstrap-pr-plan: the read-only identity of terraform-bootstrap-plan.yml (PLAN-bootstrap-trusted-pr-plan). The Decision that
+# plan lands names this role as a boundary-free exclusion under Decision 285 cl.3.
 #
 # One trust statement, StringEquals only: the tf-trusted-plan Environment subjects and that workflow's job_workflow_ref at
-# main. No permissions boundary, on purpose (Decision 270 pattern; see bootstrap_ci_apply.tf): its ceiling is the explicit
-# Deny policy below. It shares bootstrap-plan-reads with the two CI roles so the refresh reads cannot drift, and adds only
-# the Access Analyzer checks and the hashicorp/aws provider mirror prefix. It never holds a write.
+# main. No permissions boundary, on purpose (Decision 285 cl.3, a named exclusion; see bootstrap_ci_apply.tf): its ceiling is
+# the explicit Deny policy below. It shares bootstrap-plan-reads with the two CI roles so the refresh reads cannot drift,
+# and adds only the Access Analyzer checks and the hashicorp/aws provider mirror prefix. It never holds a write.
 # Changes here apply only by the operator's CloudShell apply (deploy-paths.yaml admin_out_of_band).
 
 locals {

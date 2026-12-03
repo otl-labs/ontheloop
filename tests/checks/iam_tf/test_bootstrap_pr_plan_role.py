@@ -80,7 +80,7 @@ def _role_problems(new: str) -> list[str]:
         return [*problems, "the file must declare exactly the role bootstrap_pr_plan"]
     body = roles[0][1]
     if "permissions_boundary" in body:
-        problems.append("the role must carry no permissions_boundary (Decision 270 pattern)")
+        problems.append("the role must carry no permissions_boundary (Decision 285 cl.3 named exclusion)")
     if not re.search(r'name\s*=\s*"bootstrap-[a-z-]+"', body):
         problems.append("the role name must start bootstrap-")
     trust = re.search(r"assume_role_policy\s*=\s*jsonencode\(", body)
