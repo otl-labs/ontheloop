@@ -131,7 +131,7 @@ def _kind(row: Row | None) -> str:
     return row.bucket if row.kind == "bucket" and row.bucket else row.kind
 
 
-def _describe(path: str, row: Row | None) -> str:
+def describe(path: str, row: Row | None) -> str:
     if row is None:
         return f"{path} unclassified"
     if row.kind == "split":
@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     table = load()
     if args.path is not None:
-        print(_describe(args.path, table.resolve(args.path)))
+        print(describe(args.path, table.resolve(args.path)))
         return 0
     for path in tracked_paths():
         if _kind(table.resolve(path)) == args.kind:

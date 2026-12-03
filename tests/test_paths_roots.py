@@ -177,15 +177,25 @@ def test_imports_nothing_first_party() -> None:
     mods |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert not [m for m in mods if m.split(".")[0] in {"scripts", "src", "tests"}]
     assert set(paths_pkg.__all__) == {
+        "BadContractName",
+        "CONTRACTS_REL",
         "ENV_VAR",
         "PathRoleError",
         "ProjectPaths",
         "ProjectRootNotFound",
         "Role",
         "UnknownRole",
+        "contract",
+        "contract_schema",
+        "contracts_dir",
         "current",
         "resolve",
         "role",
         "role_table",
         "use_project",
     }
+
+
+def test_contract_rel_unchanged() -> None:
+    assert roots.CONTRACT_REL == "docs/contracts/project-configuration.yaml"
+    assert roots.CONTRACTS_REL == "docs/contracts"

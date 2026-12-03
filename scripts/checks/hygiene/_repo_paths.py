@@ -13,7 +13,7 @@ import ast
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 import yaml
 
@@ -369,6 +369,31 @@ def _ratchet(root: Path, base: str, head: Index, rows: Sequence[AssumptionRow], 
             f"{head_total} ({'; '.join(where)}); {REMEDY}"
         )
     return scanned
+
+
+def gated_counter(root: Path, base: str) -> Callable[[str, str, str], list[tuple[int, str]] | None]:
+    """The per-module gated count the diff total uses: gated_of(module, text, side) -> [(line, literal)].
+
+    side is "base" or "head" (each with its own tracked set; head's table and rows); [] for a module that does not ship
+    or when nothing classifies; None when the text does not parse.
+    """
+    try:
+        loaded = _load(root)
+    except _LOAD_ERRORS:
+        loaded = None
+    tree = _git(root, "ls-tree", "-r", "--name-only", "-z", base) if loaded is not None else None
+    if loaded is None or tree is None or tree.returncode != 0:
+        return lambda _module, _text, _side: []
+    table, rows, head = loaded
+    old = Index((p for p in _text(tree.stdout).split("\0") if p), table)
+
+    def gated_of(module: str, text: str, side: str) -> list[tuple[int, str]] | None:
+        if not _shipping_module(table, module):
+            return []
+        found = path_sites(text, head if side == "head" else old, table)
+        return None if found is None else [(s.line, s.literal) for s in _gated(module, found, rows)]
+
+    return gated_of
 
 
 def check_repo_paths(root: Path, base: str | None, failed: list[str]) -> int:

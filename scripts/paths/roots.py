@@ -12,8 +12,8 @@ ontheloop unchanged (Decision 292 cl.5).
 use_project is a ContextVar override: a thread started inside the block does not inherit it, so a test that spawns
 threads or a pool passes the project root explicitly or sets OTL_PROJECT_ROOT instead.
 
-Move-time change: in a wheel there is no release_root/docs/contracts, so the files key is read as package data
-(Decision 292 cl.7), not from release_root/docs/contracts.
+Move-time change: in a wheel there is no release_root / CONTRACTS_REL, so the files key is read as package data
+(Decision 292 cl.7), not from release_root / CONTRACTS_REL.
 """
 
 from __future__ import annotations
@@ -29,7 +29,8 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 ENV_VAR = "OTL_PROJECT_ROOT"
-CONTRACT_REL = "docs/contracts/project-configuration.yaml"
+CONTRACTS_REL = "docs/contracts"
+CONTRACT_REL = PurePosixPath(CONTRACTS_REL, "project-configuration.yaml").as_posix()
 _RELEASE_ROOT = Path(__file__).resolve().parents[2]
 _override: contextvars.ContextVar[Path | None] = contextvars.ContextVar("otl_project_root_override", default=None)
 
