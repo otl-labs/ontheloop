@@ -10,7 +10,7 @@ intent: >-
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-persona-call-reconcile.yaml
-phase: ad_hoc_rec gap check (rec-5986) beside rec-5984's sweep repair for persona telemetry (T4.32); closes no roadmap criterion.
+phase: ad_hoc_rec gap check (rec-5986) beside rec-5984's sweep repair for persona telemetry (T4.32); closes no roadmap criterion (exception, not an omission - T4.32's open c1 foundation and c4 scout fingerprint do not cover a gap check).
 closes_criteria: []
 cites:
 - dec:250
@@ -25,23 +25,32 @@ scope:
     CLI `python -m scripts.personas.telemetry_reconcile --repo OWNER/NAME [--day YYYY-MM-DD] [--junit-xml PATH]`, GH_TOKEN from the
     environment; --day defaults to the UTC date two days before now (one 1-day artifact retention plus a sweep). Calls
     side: list persona-verdict.yml runs created on that day (REST runs listing with created=DAY, per_page=100, at most
-    PAGE_CAP pages), list each run's jobs with filter=all, keep jobs named in keyed_run.JOB_ROLES (run, run-fallback)
+    PAGE_CAP=10 pages), list the jobs (filter=all) of each run whose conclusion is not skipped, keep jobs named in keyed_run.JOB_ROLES (run, run-fallback)
     that started, dedupe by job id (a re-run attempt lists the earlier attempt's copied jobs again), fetch each kept
     job's log through telemetry_send's _fetch_redirect and _fetch_body (no Authorization header on the blob host,
     LOG_CAP bytes), and count lines matching `egress-proxy POST <path> 2xx` (the line egress_proxy.py writes for every
     upstream answer, whatever the provider's chat path). Telemetry side: one model_usage_rollup read for that day through
-    the telemetry reader, summing model_call_count over rows whose branch is null and whose workflow is a persona skill
-    name (src/turn_capture/persona_identity.PERSONA_SKILLS values; a host persona run's root carries the persona agent as
-    its workflow, sessions.py). Verdict: gap_pct = 100 * |proxy - telemetry| / proxy; red when gap_pct > GAP_THRESHOLD_PCT
-    (15, above the ~8% cancelled runs still lose until rec-5985); skipped when proxy_calls is 0 (Decision 250 cl.2: an
-    empty denominator reports skipped, never passes); unreadable when the listing is incomplete, a GET fails, the GET cap
-    or LOG_CAP is exceeded, or the reader errors. Prints one line `PERSONA_CALLS status=<ok|red|skipped|unreadable>
+    the telemetry reader, summing model_call_count over rows whose branch is null and whose workflow is the registry_key
+    of a keyed persona (execute.keyed_personas and execute.registry_key over docs/contracts/executor-personas.yaml: the
+    same set the run and run-fallback jobs launch, so the fixture canary-persona counts on both sides; a host persona
+    run's root carries that key as its workflow, sessions.py). Known residual: a local-twin persona run
+    (persona_hosts/local_container, host_run.LocalRun) also writes null-branch rows under a persona key, and the rollup
+    carries no field that tells it apart; such rows can only raise the telemetry side (hide a loss, never false-red), and
+    on 2026-12-02 there were none (telemetry 1,145 = the finished routes of the 27 runs the sweep reached, RCA.md). Verdict: gap_pct = 100 * |proxy - telemetry| / proxy; red when gap_pct > GAP_THRESHOLD_PCT
+    (15, above the ~8% cancelled runs still lose until rec-5985); skipped only when no run or run-fallback job started that
+    day (Decision 250 cl.2: an empty denominator reports skipped, never passes); unreadable when started jobs yield zero
+    matched proxy lines (the signature of a drifted log format, not an empty day), the listing is incomplete, a GET fails
+    or answers a redirect with no Location, GET_CAP (600: about 3 listing pages, ~300 jobs listings and ~160 logs on a
+    ~290-run day, inside GitHub's per-repository GITHUB_TOKEN budget of 1,000 an hour, which persona-verdict and
+    persona-telemetry-send share) or LOG_CAP (50 MB per log) is exceeded, or the reader errors. Prints one line `PERSONA_CALLS status=<ok|red|skipped|unreadable>
     day=<date> runs=<n> jobs=<n> proxy_calls=<n> telemetry_calls=<n> gap_pct=<n.n> threshold_pct=15`; exits 1 on red or
     unreadable, 0 on ok or skipped. With --junit-xml it attributes itself to its own module (Decision 250 cl.4): two
     testcases persona_calls_gap and persona_calls_unreadable with file=scripts/personas/telemetry_reconcile.py (failure on
-    red or unreadable, skipped on skipped), appended to the root element of an existing file (the arrival step's suite in
-    the same pytest-junit artifact ci-rca downloads; fingerprint.py reads root.iter("testcase")) or written as a new
-    testsuite when the file is absent or unparsable.
+    red or unreadable with the fixed types PersonaCallGap and PersonaCallsUnreadable, so a standing gap stays one ci-rca
+    fingerprint chain rather than a new chain a day; skipped on skipped), appended to the root element of an existing file
+    (the arrival step's suite in the same pytest-junit artifact ci-rca downloads; fingerprint.py reads
+    root.iter("testcase")) with the root's tests count raised by 2, or written as a new testsuite when the file is absent
+    or unparsable.
     Counts only: no run ids, URLs or hosts (Decision 290 cl.2). Code constants only (GAP_THRESHOLD_PCT, PAGE_CAP,
     GET_CAP, LOG_CAP); GitHub and reader access are injectable for tests.
   new_imports: []
@@ -51,11 +60,14 @@ scope:
     Hermetic tests with injected fake GitHub and reader. Acceptance nodes: test_call_gap_over_threshold_fails (proxy 100,
     telemetry 26: status=red, exit 1, counts on the line) and test_rerun_attempt_copies_are_counted_once (a job listed
     under two attempts with one id is fetched and counted once; a re-run job with a new id counts). Also: a gap at or under
-    15% is ok and exits 0; zero proxy calls is skipped and exits 0; a failed listing page, a failed log GET and a reader
+    15% is ok and exits 0; a day with no started run or run-fallback job is skipped and exits 0; started jobs with zero
+    matched proxy lines are unreadable and exit 1; a failed listing page, a failed log GET and a reader
     error are each unreadable and exit 1; non-2xx proxy lines and other log lines do not count; rows with a branch or a
-    non-persona workflow do not count; the default day is two UTC days back; the printed line carries no run id;
-    --junit-xml appends both testcases with the module file attribute to an existing arrival-shaped testsuite, keeps its
-    arrival testcases, and creates the file when absent.
+    non-persona workflow do not count, and a canary-persona row (keyed fixture persona) does count; the proxy line pattern
+    matches the literal egress_proxy.py writes (the test reads that module's source for
+    `egress-proxy POST {proxy.chat_path} {status}`, so a format change breaks it); the default day is two UTC days back; the printed line carries no run id;
+    --junit-xml appends both testcases with the module file attribute and fixed failure types to an existing
+    arrival-shaped testsuite, keeps its arrival testcases, raises its tests count by 2, and creates the file when absent.
   new_imports: []
 - file: .github/workflows/telemetry-arrival.yml
   action: Modify
@@ -89,8 +101,10 @@ infrastructure_dependencies: []
 acceptance_criteria:
 - rec-5986's nodes test_call_gap_over_threshold_fails and test_rerun_attempt_copies_are_counted_once pass, and fail on the
   merge base with the new test file copied in (VP 7).
-- Run in session against 2026-12-02 (the RCA day), the check prints status=red with gap_pct over 50 (VP 3).
-- The check prints counts only and is an alarm ci-rca watches, never a required check.
+- Run in session against 2026-12-02 (the RCA day), the check prints status=red with proxy_calls within 3% of 4,361 and
+  telemetry_calls between 1,145 and 1,200 (VP 3).
+- The check prints counts only (VP 2, the no-run-id case) and is an alarm ci-rca watches, never a required check (VP 2,
+  tests/test_telemetry_arrival_workflow.py::test_ci_rca_watches_the_workflow_by_name).
 - .github/workflows/persona-verdict.yml, .github/workflows/persona-telemetry-send.yml, docker/persona/** and
   docs/contracts/project-configuration.yaml are unchanged against the merge base (VP 4).
 - After merge, a scheduled or dispatched telemetry-arrival run on main prints one PERSONA_CALLS line (VP 5).
@@ -114,15 +128,15 @@ verification_plan:
   command: bin/venv-python -m pytest tests/personas/test_telemetry_reconcile.py tests/test_telemetry_arrival_workflow.py -q
   expected: exit 0, no failures or errors
   fix_if: a test fails; fix the code or workflow, apply only the declared permissions change, never loosen an assertion
-  hermetic: true
+  hermetic: false
   graduation: waive
   graduation_waiver_reason: both files run in the full tier and in any fast-tier selection touching their sources; not a single standing check
 - step: 3
   phase: pre-deploy
   action: Live check against the RCA day reproduces the known gap
   command: GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.telemetry_reconcile --repo otl-labs/ontheloop --day 2026-12-02; echo rc=$?
-  expected: one line PERSONA_CALLS status=red day=2026-12-02 with proxy_calls within 3% of 4,361 and gap_pct over 50, then rc=1
-  fix_if: status is unreadable (fix the fetch or reader path), or proxy_calls is far from 4,361 (fix job selection or the line match against /mnt/project-files/persona-telemetry-gap/analyse.py)
+  expected: one line PERSONA_CALLS status=red day=2026-12-02 with proxy_calls within 3% of 4,361 and telemetry_calls between 1,145 and 1,200 (1,145 re-measured 2026-12-03 19:08 UTC with scripts.telemetry_usage models; no canary-persona rows that day), then rc=1
+  fix_if: status is unreadable (fix the fetch or reader path; gh supplies the raw token the module's urllib path needs, since its job-log redirects cannot go through an MCP call), proxy_calls is far from 4,361 (fix job selection or the line match against /mnt/project-files/persona-telemetry-gap/analyse.py), or telemetry_calls is outside the range (fix the keyed-persona filter)
   hermetic: false
   graduation: not-applicable
 - step: 4
@@ -136,8 +150,8 @@ verification_plan:
 - step: 5
   phase: post-deploy
   action: Read the newest non-workflow_run telemetry-arrival run on main after merge and match the reconcile line
-  command: RID=$(gh api "repos/otl-labs/ontheloop/actions/workflows/telemetry-arrival.yml/runs?branch=main&status=completed&per_page=20" --jq '[.workflow_runs[] | select(.event != "workflow_run")][0].id') && gh api "repos/otl-labs/ontheloop/actions/runs/$RID" --jq .head_sha && JID=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID/jobs" --jq '.jobs[0].id') && gh api "repos/otl-labs/ontheloop/actions/jobs/$JID/logs" | grep -E 'PERSONA_CALLS status=(ok|red|skipped|unreadable) day='
-  expected: the printed head_sha is the merge commit or a later main commit, then one PERSONA_CALLS line; status=ok once rec-5984's build is live
+  command: git fetch origin main --quiet && RID=$(gh api "repos/otl-labs/ontheloop/actions/workflows/telemetry-arrival.yml/runs?branch=main&status=completed&per_page=20" --jq '[.workflow_runs[] | select(.event != "workflow_run")][0].id') && HS=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID" --jq .head_sha) && git merge-base --is-ancestor "$(git log origin/main -1 --format=%H --grep='persona-call-reconcile')" "$HS" && JID=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID/jobs" --jq '.jobs[0].id') && gh api "repos/otl-labs/ontheloop/actions/jobs/$JID/logs" | grep -E 'PERSONA_CALLS status=(ok|red|skipped|unreadable) day='
+  expected: the ancestry check passes (the run's head is the build's merge commit or later), then one PERSONA_CALLS line; status=ok once rec-5984's build is live
   fix_if: no line matches; check the step's if and that the run used main's new workflow; a red is a real gap for ci-rca, not a fix target here
   after_merge: true
   after_merge_reason: needs a scheduled or dispatched run on main's new workflow
@@ -154,8 +168,8 @@ verification_plan:
 - step: 7
   phase: pre-deploy
   action: Red-before proof - the two acceptance nodes fail on the merge base
-  command: R=$PWD; D=$(mktemp -d); git worktree add -q --detach "$D" "$(git merge-base origin/main HEAD)" && cp tests/personas/test_telemetry_reconcile.py "$D/tests/personas/" && cd "$D" && "$R/.venv/bin/python" -m pytest tests/personas/test_telemetry_reconcile.py::test_call_gap_over_threshold_fails tests/personas/test_telemetry_reconcile.py::test_rerun_attempt_copies_are_counted_once -q; rc=$?; cd "$R"; git worktree remove --force "$D"; test "$rc" -ne 0 && echo red-before
-  expected: pytest fails (the module does not exist on the merge base), then prints red-before
+  command: R=$PWD; D=$(mktemp -d); git worktree add -q --detach "$D" "$(git merge-base origin/main HEAD)" && cp tests/personas/test_telemetry_reconcile.py "$D/tests/personas/" && cd "$D" && OUT=$("$R/.venv/bin/python" -m pytest tests/personas/test_telemetry_reconcile.py::test_call_gap_over_threshold_fails tests/personas/test_telemetry_reconcile.py::test_rerun_attempt_copies_are_counted_once -q 2>&1); rc=$?; cd "$R"; git worktree remove --force "$D"; echo "$OUT" | grep -q "scripts.personas.telemetry_reconcile" && test "$rc" -ne 0 && echo red-before
+  expected: pytest ran and failed naming the missing scripts.personas.telemetry_reconcile module (an import or collection error on the merge base), then prints red-before; a setup failure before pytest prints nothing
   fix_if: the nodes pass on the merge base; the test is not exercising the new module
   hermetic: false
   graduation: not-applicable
@@ -180,9 +194,20 @@ test_obligations:
   verification_step: 1
   test_selector: tests/personas/test_telemetry_reconcile.py::test_rerun_attempt_copies_are_counted_once
   red_green_expectation: red before, green after
+- source: .github/workflows/telemetry-arrival.yml
+  behavior: the reconcile step runs after the arrival step, off the CI trigger, with its junit path and token env; the job gains actions read
+  verification_step: 2
+  test_selector: tests/test_telemetry_arrival_workflow.py::test_the_reconcile_step_runs_off_the_ci_trigger_only
+  red_green_expectation: red before, green after
+- source: config/composite_action_body_baseline.yaml
+  behavior: registers the new step's inline body row
+  verification_step: 8
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  waiver_reason: a registration row the existing R3 guard (validate_composite_action_shell_bodies, run in VP 8's full tier) already enforces both ways; a new test would restate that guard
 constraints:
 - No edit to persona-verdict.yml, persona-telemetry-send.yml, the persona image inputs or lane definitions (calibration windows of rec-5753, rec-5805).
-- No edit to scripts/personas/telemetry_send.py (rec-5984's scope); import its fetch helpers only.
+- "No edit to scripts/personas/telemetry_send.py (rec-5984's scope); import its _fetch_redirect and _fetch_body only. That
+  is a declared coupling on private names - the new module's import fails, and its tests with it, if rec-5984 renames them."
 - Counts and fixed tokens only in output (Decision 290 cl.2). An alarm, never a gate (Decision 250 cl.4).
 - No rescue agents or workaround loops (Decision 55).
 - No provider usage API (DeepSeek has none); the egress proxy log is the provider-neutral count.
@@ -202,6 +227,24 @@ context:
   red_overlap, and its handoff still needs a green full tier (validation_result --verify-head).'
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:1e8a19ddfe72343d0fc3fb4992c93d1f4b2d9bb82892b7663fee262e05c72f24'}
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 3
+  nits: 8
+  category_consistency: []
+  findings:
+  - {id: PC-POP, severity: blocking, origin: judgement, anchor: 'scope[0].purpose', subject: telemetry side filter must match the keyed persona set incl canary-persona; local-twin residual measured, disposition: fixed}
+  - {id: PC-VP3, severity: blocking, origin: judgement, anchor: 'verification_plan[step=3]', subject: bound telemetry_calls near the re-measured 1145, disposition: fixed}
+  - {id: PC-DEC250-SKIP, severity: blocking, origin: judgement, anchor: 'scope[0].purpose', subject: started jobs with zero matched lines are unreadable not skipped; test pins the proxy line literal, disposition: fixed}
+  - {id: PC-GETCAP, severity: nit, origin: judgement, anchor: 'scope[0].purpose', subject: state GET_CAP and the shared per-repository token budget; skip listing jobs of skipped runs, disposition: fixed}
+  - {id: PC-VP7, severity: nit, origin: mechanical, anchor: 'verification_plan[step=7]', subject: red-before requires pytest output naming the missing module, disposition: fixed}
+  - {id: PC-VP5, severity: nit, origin: judgement, anchor: 'verification_plan[step=5]', subject: assert the run head descends from the build merge, disposition: fixed}
+  - {id: PC-JUNIT, severity: nit, origin: judgement, anchor: 'scope[0].purpose', subject: raise the suite tests count; fixed failure types keep one fingerprint chain, disposition: fixed}
+  - {id: PC-PRIV, severity: nit, origin: judgement, anchor: 'constraints[1]', subject: declare the private-name coupling with telemetry_send, disposition: fixed}
+  - {id: PC-AC3, severity: nit, origin: judgement, anchor: 'acceptance_criteria[2]', subject: map AC3 to VP 2 nodes, disposition: fixed}
+  - {id: PC-12L, severity: nit, origin: mechanical, anchor: phase, subject: state the closes-no-criterion exception, disposition: fixed}
+  - {id: PC-GH, severity: nit, origin: judgement, anchor: 'verification_plan[step=3]', subject: say why VP 3 needs a raw gh token, disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - rec-5984 reads back closed (fetch_recs_by_ids); otherwise stop, the build is not yet eligible
