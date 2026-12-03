@@ -36,10 +36,10 @@ scope:
     action: Modify
     purpose: >-
       One row, next free SA id at build time, under the 800-byte row limit, location
-      scripts/roadmap/approved_text_github.py, status open, owning_item "T4.40:c17", paths
+      scripts/roadmap/approved_text_github.py, status open, owning_item "T4.40:c38", paths
       [".github/workflows/approved-text-approval.yml"]: the approval lookup matches workflow runs by the path GitHub
       reports for the approval workflow, so an adopter's approval workflow keeps that file path until the reusable
-      gate workflows (rec-5595) name it (DESIGN row 13). One amendment_log row.
+      gate workflows (rec-5595, T4.40 c38, the row's owner) name it (DESIGN row 13). One amendment_log row.
     new_imports: []
   - file: scripts/paths/interpreter.py
     action: Create
@@ -62,8 +62,12 @@ scope:
       f"PLAN-{slug}.yaml", the one plan-name source for this family. All resolve at call time and stay byte-identical
       ("docs/plans/approved/x.yaml", "docs/plans/PLAN-x.yaml"); external callers (scripts/personas, scripts/session,
       scripts/checks) keep calling sidecar_rel(slug) unchanged, and a caller holding trusted ProjectPaths may pass them
-      (DESIGN row 23). scripts.paths needs only the stdlib and PyYAML, which the approval workflow's render and wake
-      jobs install.
+      (DESIGN row 23). New precondition, stated in both docstrings: with no paths, the caller needs a resolvable project
+      (OTL_PROJECT_ROOT, or a project marker at or above the working directory); every production caller runs at a
+      checkout or under the pinned variable, and the one synthetic-repo test that reaches it is migrated below.
+      scripts.paths needs only the stdlib and PyYAML, which the approval workflow's render and wake jobs install, and
+      its modules are code-owned once rec-5955 builds (the closure ownership pin, VP 2). The module docstring's
+      "Imports only the standard library, yaml, pydantic and review_page" line gains scripts.paths.
     new_imports: [scripts.paths]
   - file: scripts/roadmap/approved_text.py
     action: Modify
@@ -82,8 +86,8 @@ scope:
   - file: scripts/roadmap/approved_text_github.py
     action: Modify
     purpose: >-
-      ROOT is deleted; --root defaults to None and is resolved to current().project_root after argparse (the wake job
-      runs at the checkout). WORKFLOW_PATH stays, excused by the new structural-assumptions row;
+      ROOT is deleted; --root defaults to None and only _cmd_check resolves it to current().project_root (the wake and
+      approvals commands never read root, so the wake job gains no resolution path). WORKFLOW_PATH stays, excused by the new structural-assumptions row;
       tests/test_approved_text_approval_workflow.py keeps pinning it to the workflow file.
     new_imports: [scripts.paths]
   - file: scripts/roadmap/plan_wording_check.py
@@ -151,7 +155,9 @@ scope:
       (fixture_project holding a valid sidecar at docs/plans/approved/x.yaml, cwd moved to an unrelated tmp directory:
       approved_text.load_sidecar("x") reads the fixture's sidecar, and approved_text.main(["record", "--slug", "x"])
       prints its digest). test_names_are_byte_identical (sidecar_dir(), sidecar_rel("x"), plan_rel("x"),
-      baseline_rel(), plan_wording_check._companions() and _decisions() equal the literal values on main today).
+      baseline_rel(), plan_wording_check._companions() and _decisions() equal the literal values on main today, and
+      approved_text_provenance.grandfather's plan probe, with _plan_declared_at patched to record its argument, asks
+      for "docs/plans/PLAN-x.yaml").
       test_a_skipped_baseline_prints_a_note (plan_wording_check.run on a scratch tree with no baseline at HEAD and a
       stub runner: the rendered output carries the note line and the gate_rounds row is the one printed without it).
       test_default_runner_sets_the_interpreter_env (a real child of plan_wording_check.default_runner prints
@@ -192,14 +198,16 @@ scope:
   - file: tests/test_wording_check_pending.py
     action: Modify
     purpose: >-
-      The runner gains the environment argument; the argv assertion (line 176) expects [sys.executable, ...]. Graduated
+      The Recorder gains the environment argument and its recorded tuple (unpacked at line 175) gains it too; the argv
+      assertion (line 176) expects [sys.executable, ...]. Graduated
       shards wording-check-modified-evaluator and wording-check-modified-evaluator-stand-in are kept unchanged (every
       node they name keeps its name).
     new_imports: []
   - file: tests/test_wording_check_clone.py
     action: Modify
     purpose: >-
-      _Runner.__call__ gains the environment argument; assertions unchanged. Graduated shards
+      _Runner.__call__ gains the environment argument; the two wcc.ROOT monkeypatches (lines 404 and 415) become the
+      fixture_project fixture holding the same .venv; assertions unchanged. Graduated shards
       wording-check-clone-mirrors-the-tree-index and wording-check-rehearses-on-a-plan-pr-clone are kept unchanged
       (every node they name keeps its name).
     new_imports: []
@@ -223,14 +231,37 @@ scope:
       no --root runs its git reads at the fixture root; the network call is patched as the file's other tests do).
       Graduated shard approved-text-github-adapter is kept unchanged (every node it names keeps its name).
     new_imports: []
+  - file: tests/test_session_rebase_resolve.py
+    action: Modify
+    purpose: >-
+      Its tests run in synthetic repositories (tests/fixtures/merge_step_repos) with no project marker, and
+      test_old_number_in_a_declared_plans_sidecar_is_not_clean reaches sidecar_rel through
+      rebase_resolve._approved_text_messages. A module autouse fixture runs each test under use_project over the real
+      checkout's project root (the DESIGN row 24 shape), so the role table is this repository's; assertions unchanged.
+      Graduated shard rebase-resolve-tests is kept unchanged (every node it names keeps its name).
+    new_imports: []
+  - file: bin/venv-python
+    action: Modify
+    purpose: >-
+      Header comment only: OTL_VENV_PYTHON is "set by the CI-parity re-exec in scripts/checks/deps/fast_tier_env.py and
+      by scripts/paths/interpreter.py's child_env for the children shipped code spawns", replacing "set only by the
+      CI-parity re-exec" (scout SPIRIT 148; the dated Decision 148 note is rec-5967). No behaviour changes.
+    new_imports: []
 bundled_recommendations: [rec-5950, rec-5574]
 followon_recs: []
-infrastructure_dependencies: []
+infrastructure_dependencies:
+  - >-
+    LAMBDA-DEPLOY DEFERRED (CD.16 / Decision 79), per-artifact reasoned disposition: compute_affected_artifacts(<this
+    plan's scope>) returns {'data-pipeline': ['docs/ROADMAP-PLATFORM.yaml']} because the roadmap is a packaged asset of
+    the active data-pipeline artifact. No build, deploy or smoke test: the edit is one criterion's status flip with no
+    packaged code, its runtime reader (src/data/handlers/scheduled_agent_handler.py) runs only from the scheduled-agent
+    dispatcher, provisioned disabled, and deploy-prod-lambdas.yml does not path-trigger on the roadmap, so the asset
+    refreshes at the next deploy a watched path starts. Precedent: PLAN-loop-candidate-decisions.
 acceptance_criteria:
-  - scripts/roadmap/ holds zero module-location roots and zero gated repository paths, and T4.40 c17 is met.
-  - Spawned Python runs as the parent's interpreter with OTL_VENV_PYTHON pinned in the child, never through bin/venv-python argv or an env binary.
-  - A tree with no secrets baseline reports a visible skip, and a baseline with no detect-secrets hook fails naming the hook.
-  - Every sidecar, plan, budget, index and baseline name stays byte-identical in this repository.
+  - T4.40 c17 - scripts/roadmap/ holds zero module-location roots and zero gated repository paths, and c17 is met.
+  - Plan-specific (no criterion) - spawned Python runs as the parent's interpreter with OTL_VENV_PYTHON pinned in the child, never through bin/venv-python argv or an env binary.
+  - Plan-specific (no criterion) - a tree with no secrets baseline reports a visible skip, and a baseline with no detect-secrets hook fails naming the hook.
+  - Plan-specific (no criterion) - every sidecar, plan, budget, index and baseline name stays byte-identical in this repository.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -262,7 +293,8 @@ verification_plan:
       tests/test_wording_check_baseline.py tests/test_wording_check_clone.py tests/test_wording_check_pending.py
       tests/test_paths_interpreter.py tests/test_paths_roots.py tests/test_venv_python.py tests/roadmap
       tests/checks/roadmap tests/checks/verification/test_validate_merge_step.py tests/test_session_merge_step.py
-      tests/personas/test_plan_input.py tests/personas/test_scout_input.py tests/checks/contracts/test__path_roles.py -q
+      tests/personas/test_plan_input.py tests/personas/test_scout_input.py tests/checks/contracts/test__path_roles.py
+      tests/test_session_rebase_resolve.py tests/checks/roadmap/test__plan_sidecar_approval.py -q
     expected: All pass.
     fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
     hermetic: false
@@ -366,10 +398,10 @@ test_obligations:
     test_selector: tests/test_approved_text_github.py::test_root_defaults_to_the_project_root
     red_green_expectation: red before (the default is this checkout), green after
   - source: scripts/roadmap/approved_text_provenance.py
-    behavior: No gated path remains.
+    behavior: The grandfather probe reads the plan name from the plans role.
     verification_step: 1
-    test_selector: tests/roadmap/test_approved_text_resolver.py::test_approved_text_family_holds_zero_sites
-    red_green_expectation: red before, green after
+    test_selector: tests/roadmap/test_approved_text_resolver.py::test_names_are_byte_identical
+    red_green_expectation: red before (plan_rel absent), green after
   - source: scripts/roadmap/wording_check_clone.py
     behavior: No module-location root or gated path remains.
     verification_step: 1
@@ -385,6 +417,16 @@ test_obligations:
     verification_step: 1
     test_selector: tests/roadmap/test_approved_text_resolver.py::test_approved_text_family_holds_zero_sites
     waiver_reason: Data row under existing rules; test_approved_text_family_holds_zero_sites (step 1) fails without it, the live validate_ports_contract and stale-entry checks (step 3) bound it, and no rule is added.
+  - source: tests/test_session_rebase_resolve.py
+    behavior: Synthetic-repo tests run under the real project's role table.
+    verification_step: 2
+    test_selector: tests/test_session_rebase_resolve.py
+    waiver_reason: Test-harness change only; the file's own nodes (step 2) are the check, and no rule is added.
+  - source: bin/venv-python
+    behavior: Header comment names every OTL_VENV_PYTHON setter.
+    verification_step: 2
+    test_selector: tests/test_venv_python.py
+    waiver_reason: Comment-only edit; no behaviour to test, and rec-5967's acceptance greps the old wording's absence.
   - source: docs/contracts/path-roles.yaml
     behavior: The two roles pass the role rules (uniqueness, classification, existence).
     verification_step: 2
@@ -401,9 +443,10 @@ constraints:
   - Role reads run at call time, never at import.
   - The plan-tooling modules are rec-5948's; this plan does not edit them.
 context:
-  - "Decision-scout round 1: FLAGS_FOUND. CITE dec:211, dec:292, dec:296, dec:246 (the sidecar and approval-workflow names its clauses 1 and 3 read stay byte-identical). CONTRADICT none. SPIRIT 148 NOTE (OTL_VENV_PYTHON's stated only setter is fast_tier_env's re-exec; child_env becomes another, and consolidation_inventory/_probe.py already is one; under CI parity the value is unchanged because the parent is that interpreter) -- routed to rec-5967 (dated Decision 148 note and the bin/venv-python header refresh; DECISIONS.md is always-ask). Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 4/5."
+  - "Decision-scout round 1: FLAGS_FOUND. CITE dec:211, dec:292, dec:296, dec:246 (the sidecar and approval-workflow names its clauses 1 and 3 read stay byte-identical). CONTRADICT none. SPIRIT 148 NOTE (OTL_VENV_PYTHON's stated only setter is fast_tier_env's re-exec; child_env becomes another, and consolidation_inventory/_probe.py already is one; under CI parity the value is unchanged because the parent is that interpreter) -- the dated Decision 148 note routed to rec-5967 (DECISIONS.md is always-ask); the bin/venv-python header refresh is in scope (critique PCR-N6). Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 4/5."
   - "Design: decision-growth/release-boundary/resolver-migrations/DESIGN.md rows 10, 12, 13, 14, 15, 23 and advisor-brief ADVICE-2.md (blind Fable consult, Benjamin's autonomy ruling 2 Dec 23:00Z). The helper lives at scripts/paths/interpreter.py, the place rec-5575 and rec-5576 children reuse for their own bin/venv-python argv (the DESIGN row 10 note names it)."
-  - "Builds after rec-5941 (seam: CONTRACTS_REL, uniqueness, zero lock), rec-5954 (role_rel) and rec-5948 (plan tooling; prose_budgets role; its zero for the rest of scripts/roadmap/) merge; rec-5950's dependencies name all three."
+  - "Builds after rec-5941 (seam: CONTRACTS_REL, uniqueness, zero lock), rec-5954 (role_rel), rec-5948 (plan tooling; prose_budgets role; its zero for the rest of scripts/roadmap/) and rec-5955 (hooks; its approved sidecar makes /scripts/paths/__init__.py, roots.py, roles.py and contracts.py code-owned) build; rec-5950's dependencies name all four. The approval workflow's render and wake closures (approved_words, approved_text_provenance, approved_text_github) must be code-owned (tests/test_approved_text_approval_workflow.py TestCodeowners, VP 2): importing scripts.paths there is safe only after rec-5955; scripts/paths/interpreter.py stays outside both closures (only the wording-check modules import it)."
+  - "Decision 246 cl.4: approved_words.py, approved_text_provenance.py, approved_text_github.py, bin/venv-python and their code-owned tests are CODEOWNERS paths, so the build PR waits for the operator's word on its final diff."
   - "Sites measured on main 5e17fbb0: 15 gated literals and 4 roots (approved_text 61, approved_text_github 32, plan_wording_check 26, wording_check_clone 20). The f-string names (approved_text 244, approved_text_provenance 83, wording_check_clone 25-26, plan_wording_check 291) are not census sites (rec-5928) but move to the role too."
   - "Zero lock: scripts/roadmap/ reaches zero here and locks (rec-5941's lock reads the base)."
   - "Residue outside scope: .github/workflows/approved-text-approval.yml's own git show of docs/plans/approved/$SLUG.yaml is workflow text, rec-5595's (reusable gate workflows). platform_roadmap and roadmap_archive are repository_only."
@@ -417,6 +460,7 @@ pre_implementation_checklist:
   - Branch confirmed not on main
   - scripts/paths/contracts.py exists on origin/main (rec-5941 built)
   - scripts.paths.role_rel exists on origin/main (rec-5954 built)
+  - .github/CODEOWNERS on origin/main names /scripts/paths/__init__.py, roots.py, roles.py and contracts.py (rec-5955 built)
   - the prose_budgets role exists in docs/contracts/path-roles.yaml on origin/main (rec-5948 built)
   - docs/PROJECT_CONTEXT.md read
 execution_steps:
@@ -424,9 +468,25 @@ execution_steps:
   - Create scripts/paths/interpreter.py and its mirror test.
   - Migrate each module per its scope row; delete each Path(__file__) root.
   - Migrate the test fakes and patches and write the acceptance tests.
+  - Refresh the bin/venv-python header comment and migrate tests/test_session_rebase_resolve.py.
   - Walk T4.40 c17 to met and add the _MET row.
   - Run VP 1-5.
   - "Squash-merge with Resolves: rec-5950, rec-5574 in the commit body; VP 6 after merge."
 rollback: Revert the squash commit; the roles and the assumption row are additive and no reader outside scope depends on the removed constants.
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:81f047f1d4894d219c9d95274302494a875c8004980c3ddcca4cd7a3d2564e69"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 7
+    findings:
+      - {id: "PCR-01:scope.approved_words.new_imports", severity: blocking, origin: judgement, anchor: "scope[scripts/roadmap/approved_words.py].new_imports", subject: "scripts.paths joins the code-owned approval workflow closure without a CODEOWNERS line", disposition: fixed}
+      - {id: "PCR-02:scope.approved_words.purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/roadmap/approved_words.py].purpose", subject: "sidecar_rel needs a project; a synthetic-repo rebase_resolve test fails", disposition: fixed}
+      - {id: "PCR-N1:scope.test_wording_check_clone", severity: nit, origin: mechanical, anchor: "scope[tests/test_wording_check_clone.py]", subject: "wcc.ROOT patches and the pending Recorder tuple unnamed", disposition: fixed}
+      - {id: "PCR-N2:scope.structural_assumptions", severity: nit, origin: judgement, anchor: "scope[docs/contracts/structural-assumptions.yaml]", subject: "row owned by the criterion this PR closes", disposition: fixed}
+      - {id: "PCR-N3:infrastructure_dependencies", severity: nit, origin: mechanical, anchor: "infrastructure_dependencies", subject: "data-pipeline deferral unstated", disposition: fixed}
+      - {id: "PCR-N4:acceptance_criteria", severity: nit, origin: judgement, anchor: "acceptance_criteria", subject: "criteria beyond c17 not marked plan-specific", disposition: fixed}
+      - {id: "PCR-N5:scope.approved_text_github", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/approved_text_github.py]", subject: "wake gains a needless resolution path; stale import docstring", disposition: fixed}
+      - {id: "PCR-N6:context.spirit148", severity: nit, origin: judgement, anchor: "context[0]", subject: "bin/venv-python header can be fixed in scope", disposition: fixed}
+      - {id: "PCR-N7:test_obligations.provenance", severity: nit, origin: judgement, anchor: "test_obligations[source=scripts/roadmap/approved_text_provenance.py]", subject: "zero-sites node cannot see an f-string change", disposition: fixed}
