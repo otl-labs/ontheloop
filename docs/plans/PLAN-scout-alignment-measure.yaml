@@ -30,8 +30,9 @@ scope:
       a finding; cite_retention (in-session cites the Actions lane also cites, over in-session cites, a floor test since
       the head plan's cites already carry them); actions_novel_cites (Actions cites absent from the head plan's cites);
       uptake_coverage (in-session alignment targets named in the PR's final plan outside gate_rounds and cites, the share
-      the Actions lane covered at that input). missed_noted_share is a starting value; rec-5809 re-reads it before n is
-      set." missed_tracked, break_rule, not_a_break, verdicts and every other key are unchanged. One terse amendment_log
+      the Actions lane covered at that input). Unlike missed_tracked, which matches Actions findings only, missed_noted
+      also credits an Actions cite, so a WARN the Actions lane only cites is missed_tracked but not missed_noted.
+      missed_noted_share is a starting value; rec-5809 re-reads it before n is set." missed_tracked, break_rule, not_a_break, verdicts and every other key are unchanged. One terse amendment_log
       row (Decision 282: date, semantic_break false, change_class field_add, summary at most 160 chars naming
       PLAN-scout-alignment-measure and rec-5993; the row is calibrating with n unset, so nothing resets).
   - file: scripts/personas/dual_run/registration.py
@@ -50,11 +51,14 @@ scope:
       Pure alignment judgement, no I/O. covered(target, actions) is true when any Actions finding of any severity has the
       same decision_anchor target, or the target is dec:N and dec:N is an Actions cite. judge_alignment(in_session,
       actions, row, plan_cites, final_plan_text) returns a dict: noted (count of distinct in-session targets of
-      alignment_severities findings), missed_noted (those not covered), cites_in (count of in-session cites), cites_kept
-      (in-session cites also in Actions cites), novel_cites (Actions cites absent from plan_cites), taken_up (noted targets
-      named in final_plan_text) and taken_up_covered (taken_up targets covered). A target is named when dec:N matches
-      the word-bounded token "dec:N" or "Decision N", and roadmap:<item> the word-bounded item id; NS and mission targets
-      are never named. window_alignment(paired_details) sums them into missed_noted_share (inputs with missed_noted > 0
+      alignment_severities findings; a finding whose decision_anchor is None or empty is excluded, never a missed
+      target), missed_noted (those not covered), cites_in (count of in-session cites), cites_kept (in-session cites also
+      in Actions cites), novel_cites (Actions cites whose decision number is absent from plan_cites; every cite compares on
+      its decision number, so a clause suffix dec:N#x never reads as novel), taken_up (noted targets named in
+      final_plan_text; None, and the input left out of the uptake denominator, when final_plan_text is None) and
+      taken_up_covered (taken_up targets covered). A target is named when dec:N matches the word-bounded token "dec:N" or
+      "Decision N" (never a longer number), and roadmap:<item> the word-bounded item id; NS and mission targets are never
+      named. window_alignment(paired_details) sums them into missed_noted_share (inputs with missed_noted > 0
       over paired inputs), missed_noted_share_noted (the same over inputs with noted > 0), cite_retention,
       actions_novel_cites (total and inputs with any), uptake_coverage (taken_up_covered over taken_up), and the
       denominators; a share with a zero denominator is None.
@@ -62,10 +66,12 @@ scope:
     action: Modify
     purpose: >-
       enrich, only when row.alignment_severities is non-empty: sets each head's plan_cites from
-      plan_edges.extract_edges(plan, tree.roadmap) cites (Decision 288's single extractor, no second cite parser; an
-      extractor error leaves it empty) on heads that pass the fingerprint check, and sets pr.final_plan_text from the plan
-      at the PR's last head (latest committed_at) with gate_rounds and cites removed, dumped with yaml.safe_dump (None
-      when unreadable).
+      plan_edges.extract_edges(plan, tree.edge_map).decision_numbers rendered dec:N (Decision 288's single extractor, the
+      edge map plan_fingerprint.projection passes; no second cite parser; a plan_edges.PlanEdgesError leaves it empty) on
+      heads that pass the fingerprint check, and sets pr.final_plan_text from the plan at the PR's last head (latest
+      committed_at) with gate_rounds, cites and every context item whose text starts with "Decision-scout" (the scout
+      verdict, CITE list and flag dispositions the planning skill makes the planner transcribe) removed, dumped with
+      yaml.safe_dump (None when unreadable or not a mapping).
   - file: scripts/personas/dual_run/pairing.py
     action: Modify
     purpose: >-
@@ -98,6 +104,11 @@ scope:
       word-bounded dec:22 not matching dec:229). test_other_rows_read_back_unchanged: the committed code_reviewer and
       plan_critic rows have empty alignment_severities, and their pair_head detail, count_window ceilings and read_back
       output carry no alignment or missed_noted_share key over a fixture that populates them on the scout row.
+      test_enrich_sets_plan_cites_and_final_plan_text: plan_pairing.enrich on a two-head scout PR with the real
+      plan_fingerprint.load_tree(ROOT) (as tests/personas/test_dual_run_plan.py does) sets each fingerprint-passing head's
+      plan_cites to the plan's cites, a stale_scout head's to (); final_plan_text comes from the later head and parses
+      with no gate_rounds or cites key and no context item starting "Decision-scout"; an unreadable last-head plan gives
+      None; the committed plan_critic row leaves both fields at their defaults.
 bundled_recommendations: [rec-5993]
 followon_recs: []
 infrastructure_dependencies: []
@@ -115,11 +126,12 @@ verification_plan:
       tests/personas/test_dual_run_scout_alignment.py::test_scout_alignment_shares_in_read_back
       tests/personas/test_dual_run_scout_alignment.py::test_alignment_targets_cover_by_any_severity_or_cite
       tests/personas/test_dual_run_scout_alignment.py::test_other_rows_read_back_unchanged
+      tests/personas/test_dual_run_scout_alignment.py::test_enrich_sets_plan_cites_and_final_plan_text
       -q
     expected: exit 0, every node passes
     fix_if: a node fails or is missing; fix the module or create the node, never the assertion
     hermetic: true
-    expected_literals: ["3 passed"]
+    expected_literals: ["4 passed"]
     graduation: graduate
     graduation_check_id: scout-alignment-measure-units
   - step: 2
@@ -141,7 +153,8 @@ verification_plan:
     expected: exit 0 and a verified head
     fix_if: a failure; fix forward on the branch, never skip a check
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: graduate refuses scripts.validate (docs/contracts/vp-red-before.yaml)
   - step: 4
     phase: post-deploy
     action: rec-5993 reads back closed after the squash merge's Resolves trailer.
@@ -177,12 +190,12 @@ test_obligations:
   - source: scripts/personas/dual_run/plan_pairing.py
     behavior: head plan cites and the final plan text reach the judgement
     verification_step: 1
-    test_selector: tests/personas/test_dual_run_scout_alignment.py::test_scout_alignment_shares_in_read_back
+    test_selector: tests/personas/test_dual_run_scout_alignment.py::test_enrich_sets_plan_cites_and_final_plan_text
     red_green_expectation: red before (no plan_cites or final_plan_text), green after
   - source: scripts/personas/dual_run/judge.py
     behavior: HeadFacts and PrFacts carry the plan cites and final plan text
     verification_step: 1
-    test_selector: tests/personas/test_dual_run_scout_alignment.py::test_scout_alignment_shares_in_read_back
+    test_selector: tests/personas/test_dual_run_scout_alignment.py::test_enrich_sets_plan_cites_and_final_plan_text
     red_green_expectation: red before (fields absent), green after
   - source: scripts/personas/dual_run/registration.py
     behavior: alignment_severities parses on the scout row and defaults empty elsewhere
@@ -205,7 +218,7 @@ context:
   - "Evidence: operator ruling 2026-12-03 in rec-5993; /mnt/project-files/persona-telemetry-analysis/REPORT.md section 2 (84 paired scout heads, 100% verdict agreement, no in-session BLOCK; cite sets differ on 64; missed_tracked 13%)."
   - "Blind Fable consult 2026-12-03: /mnt/project-files/scout-alignment-measure/advisor-brief/ADVICE.md (cite echo is total on live pairs, so live recall is only retention and true recall comes from seeds; severity-blind coverage crediting cites; uptake against the final plan, cites excluded; one ceiling 0.30 as a starting value; opt-in by a row field)."
   - "BLOCK half: rec-5808 (scout seed bank) owns planted bad plans; this plan's writer adds an alignment stratum to rec-5808's context (seeds with must-cite and must-note Decisions withheld from the seed's cites). No second bank."
-  - "Stated limits: Actions-only items cannot be taken up while the planner is blind (plan.md Dual-run blindness), so Actions precision is unmeasured live; uptake is a token-presence proxy."
+  - "Stated limits: Actions-only items cannot be taken up while the planner is blind (plan.md Dual-run blindness), so Actions precision is unmeasured live; uptake is a token-presence proxy (a target the plan names in any other field for its own reasons still reads taken up)."
   - "Calibration windows: the code_reviewer and plan_critic calibration plans read a dual_run tree change as read-only (it does not move D0); their output must stay key-identical (step 1 third node). Overlap: rec-5994 (strengths table) edits __main__.py and count.py; PLAN-dual-run-repository-only edits __main__.py; whichever builds second rebases."
   - "Owning planner: thread 'Plan scout alignment measures rec-5993'."
   - 'Related-work check (scripts.ci_rca.red_overlap, 2026-12-03 18:4x UTC): blocked (slo_breached) by rec-5936 (Main Canary
@@ -217,6 +230,20 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:03bec3b7cf04ff604b5ef0565bbfd7d3ebbd10d99f2129dc2c5845a9beaa1c89"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:f0e352c196004780361b630a573c96189ecd41fb28397ec8618e1c7b38d11f3c"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: SAM1-01, severity: blocking, origin: judgement, anchor: "test_obligations[source=scripts/personas/dual_run/plan_pairing.py]", subject: "no node drives plan_pairing.enrich, so plan_cites and final_plan_text could be silently wrong", disposition: fixed}
+      - {id: SAM1-02, severity: nit, origin: mechanical, anchor: "scope[file=scripts/personas/dual_run/plan_pairing.py].purpose", subject: "extract_edges takes the edge map, not Tree.roadmap (AttributeError, re-measured)", disposition: fixed}
+      - {id: SAM1-03, severity: nit, origin: judgement, anchor: "scope[file=scripts/personas/dual_run/alignment.py].purpose", subject: "uptake counted the transcribed scout-verdict context item", disposition: fixed}
+      - {id: SAM1-04, severity: nit, origin: judgement, anchor: "scope[file=scripts/personas/dual_run/alignment.py].purpose", subject: "None final plan and None anchor outcomes unspecified", disposition: fixed}
+      - {id: SAM1-05, severity: nit, origin: judgement, anchor: "scope[file=docs/contracts/persona-dual-run.yaml].purpose", subject: "ceilings_rule must state missed_noted credits cites and missed_tracked does not", disposition: fixed}
+      - {id: SAM1-06, severity: nit, origin: mechanical, anchor: "scope[file=scripts/personas/dual_run/alignment.py].purpose", subject: "compare cites on decision number so a clause suffix is not novel", disposition: fixed}
+      - {id: SAM1-07, severity: nit, origin: mechanical, anchor: "verification_plan[step=3].graduation", subject: "full-tier step graduation is waive, not not-applicable", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -225,7 +252,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - "Tests first, red: the three nodes in tests/personas/test_dual_run_scout_alignment.py."
+  - "Tests first, red: the four nodes in tests/personas/test_dual_run_scout_alignment.py."
   - "scripts/personas/dual_run/registration.py: Row.alignment_severities, default empty."
   - "docs/contracts/persona-dual-run.yaml: decision_scout alignment_severities, missed_noted_share ceiling, ceilings_rule text, one terse amendment_log row."
   - "scripts/personas/dual_run/judge.py: HeadFacts.plan_cites, PrFacts.final_plan_text."
