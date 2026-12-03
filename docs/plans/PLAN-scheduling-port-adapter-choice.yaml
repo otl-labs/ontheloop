@@ -93,8 +93,8 @@ scope:
     action: Modify
     purpose: >-
       function_to_category row validate_schedule_register: code_regression. NEAR_CAP (500 of 500 effective lines on
-      2026-12-03): relieve first as PLAN-personal-detail-commit-guards did -- rewrite block-style workflows entries as
-      one-line flow mappings, asserting yaml.safe_load equal before and after, until the row fits; measure with
+      2026-12-03): relieve first by rewriting block-style workflows entries (for example Main Canary) as one-line flow
+      mappings, asserting yaml.safe_load equal before and after, until the row fits; measure with
       scripts.checks.structural._classify.effective_lines against main at build time.
   - file: tests/checks/misc/test_validate_schedule_register.py
     action: Create
@@ -116,9 +116,10 @@ scope:
       test_live_settings_file_validates pins the live ontheloop/project.yaml to the exact text "schema_version: 1\n",
       which any setting breaks (critique r2 F1). Delete that one assertion; the test keeps validate_project_configuration
       passing on the live file, and the mirror test's test_scheduling_adapter_resolves_to_its_own_row holds the live value.
-      The file is Decision Growth's (rec-5581, #2726): the edit waits on the operator's answer in the planning thread.
+      The file is Decision Growth's (rec-5581, #2726): the operator said yes to deleting this one assertion in the
+      planning thread on 2026-12-03 17:28Z (decision card "Yes, drop the pin").
       validate_weakening_candidates lists the deleted assertion; record its disposition as planned-change citing this
-      plan's settings-file test obligation (Decision 235; scout r6).
+      plan's test_obligations[5] (Decision 235; scout r6).
   - file: docs/DECISIONS.md
     action: Modify
     purpose: >-
@@ -228,13 +229,16 @@ verification_plan:
     graduation: not-applicable
   - step: 7
     phase: post-deploy
-    action: read the newest deploy-prod-lambdas run on main and confirm it covers the merge and its dispatcher smoke passed
+    action: find the oldest deploy-prod-lambdas run on main that covers the merge and ran its smoke, and confirm the dispatcher smoke passed
     command: >-
-      git fetch -q origin main && MERGE_SHA=$(git log origin/main -1 --format=%H --grep='scheduling-port-adapter-choice'); RUN=$(gh api
-      "repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?branch=main&status=success&per_page=1"
-      --jq '.workflow_runs[0] | "\(.id) \(.head_sha)"'); git merge-base --is-ancestor "$MERGE_SHA"
-      "${RUN#* }" && echo COVERS && gh run view "${RUN% *}" --log | grep -E "OK workflow-dispatcher smoke"
-    expected: a successful run whose head contains the merge commit (deploys take the newest covered commit, Decision 249/254) prints COVERS and logs the line OK workflow-dispatcher smoke
+      git fetch -q origin main && MERGE_SHA=$(git log origin/main -1 --format=%H --grep='scheduling-port-adapter-choice'); RUN=;
+      for R in $(gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?branch=main&status=success&per_page=100"
+      --jq '.workflow_runs | reverse | .[] | "\(.id),\(.head_sha)"'); do git merge-base --is-ancestor "$MERGE_SHA" "${R#*,}" || continue;
+      gh api "repos/otl-labs/ontheloop/actions/runs/${R%,*}/jobs" --jq '.jobs[] | select(.name | test("smoke")) | .conclusion' | grep -q success
+      && RUN=${R%,*} && break; done; test -n "$RUN" && echo COVERS && gh run view "$RUN" --log | grep -E "OK workflow-dispatcher smoke"
+    expected: >-
+      the oldest successful run whose head contains the merge commit and whose smoke job succeeded (a gate-skipped run
+      also ends success, Decision 249, so it is passed over) prints COVERS and logs the line OK workflow-dispatcher smoke
     fix_if: >-
       the smoke fails, or no covering run within a day while main is green; RCA, never a local deploy (Decision 55, 283).
       A red main pauses code deploys (Decision 249 cl.3), so while one is open the step waits rather than fails.
@@ -246,10 +250,16 @@ verification_plan:
     phase: post-deploy
     action: confirm the AWS clock still starts the loops after the deploy
     command: >-
-      DEPLOYED=$(gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?branch=main&status=success&per_page=1"
-      --jq '.workflow_runs[0].updated_at'); gh api "repos/otl-labs/ontheloop/actions/workflows/convergence-health.yml/runs?event=workflow_dispatch&per_page=10"
+      git fetch -q origin main && MERGE_SHA=$(git log origin/main -1 --format=%H --grep='scheduling-port-adapter-choice'); RUN=;
+      for R in $(gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?branch=main&status=success&per_page=100"
+      --jq '.workflow_runs | reverse | .[] | "\(.id),\(.head_sha)"'); do git merge-base --is-ancestor "$MERGE_SHA" "${R#*,}" || continue;
+      gh api "repos/otl-labs/ontheloop/actions/runs/${R%,*}/jobs" --jq '.jobs[] | select(.name | test("smoke")) | .conclusion' | grep -q success
+      && RUN=${R%,*} && break; done;
+      DEPLOYED=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN" --jq .updated_at); gh api
+      "repos/otl-labs/ontheloop/actions/workflows/convergence-health.yml/runs?event=workflow_dispatch&per_page=10"
       --jq ".workflow_runs[] | select(.actor.login == \"otl-workflow-dispatcher[bot]\" and .created_at > \"$DEPLOYED\") | .id" | head -1
-    expected: at least one bot dispatch created after the deploy run in step 7 finished
+      | grep -q . && echo DISPATCHED_AFTER_DEPLOY
+    expected: at least one bot dispatch created after step 7's deploy run finished; an empty result fails
     fix_if: none within three hours of the deploy; read the Lambda's log group and RCA (Decision 55)
     hermetic: false
     after_merge: true
@@ -320,7 +330,7 @@ constraints:
   - No edit to any workflow, the dispatcher handler, terraform, the liveness sensor or the bot guard test; children rec-5971..5974 own them
   - No extra parallel jobs (operator standing rule); the check runs inside the existing fast tier
   - Never edit scripts/settings (Decision Growth's, rec-5581); order the settings rows instead
-  - The settings-file test edit is one deleted assertion and nothing else in that Decision Growth file, and only on the operator's yes
+  - The settings-file test edit is one deleted assertion and nothing else in that Decision Growth file (operator's yes, 2026-12-03 17:28Z)
   - tests/checks/iam_tf/test_scheduled_workflow_dispatch.py's cron assertion stays; it holds the Terraform literals to the register, which R1 and R2 do not read
   - The Decision text lands only as the approved sidecar's words; any change re-runs the wording approval (Decision 246)
   - No rescue agents or workaround loops (Decision 55)
@@ -379,12 +389,24 @@ gate_rounds:
       - {id: N5, severity: nit, origin: judgement, anchor: "scope[scripts/checks/misc/validate_schedule_register.py].purpose", subject: "malformed inputs and a null workflow_dispatch have stated outcomes and tests", disposition: fixed}
       - {id: N6, severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "no three-row moment claims; PC-11 location moves to the register", disposition: fixed}
   - {gate: decision-scout, round: 6, verdict: NO_FLAGS, scout_input_fingerprint: "v1:271a1c77d3864cb0fe125ba762646d65d0e8bc5e93e96b5e06ef1ebf52a4a093"}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    category_consistency: [{entry: 'How scheduled loops start is a project setting -- GitHub''s best-effort cron by default, the AWS clock where a project chooses it -- over one schedule register every workflow''s schedule matches (amends Decision 267 clauses 1, 3 and 6) (Decided)', verdict: PASS}]
+    findings:
+      - {id: N1, severity: nit, origin: judgement, anchor: "pre_implementation_checklist", subject: "the operator's yes on the settings-test edit is a checklist stop", disposition: applied-wording}
+      - {id: N2, severity: nit, origin: mechanical, anchor: "scope[tests/checks/contracts/test_validate_project_configuration_settings_file.py].purpose", subject: "the weakening disposition cites test_obligations[5]", disposition: applied-wording}
+      - {id: N3, severity: nit, origin: judgement, anchor: "verification_plan[step=7].command", subject: "steps 7-8 pick the oldest covering run whose smoke succeeded; step 8 fails on an empty result", disposition: applied-wording}
+      - {id: N4, severity: nit, origin: judgement, anchor: "scope[config/ci_rca_taxonomy.yaml].purpose", subject: "relief described directly, not by an unbuilt plan's precedent", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections (267, 212, 224, 276, 279, 295)
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
+  - The operator's yes to deleting the settings-file exact-text pin is recorded (scope row; given 2026-12-03 17:28Z); if it is withdrawn, stop and tell the coordinator (re-plan)
   - rec-5126 merged (this rec depends on it), and its merged register field is liveness_floor with tight as its only value; if not merged, stop and tell the coordinator; if the field differs, stop and amend R4
 execution_steps:
   - "Confirm rec-5126's build is merged (pre_implementation_checklist); if not, stop and tell the coordinator"
