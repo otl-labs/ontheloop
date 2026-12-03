@@ -31,7 +31,9 @@ scope:
       resolution, no settings read and no filesystem access, so code that reads only shipped files works where no
       project exists (the persona image). resolve() is unchanged. Its docstring carries the module's move-time note
       (in a wheel there is no release_root/docs/contracts) and says shipped contract files are read through
-      contract_schema, never by joining onto release_root().
+      contract_schema, never by joining onto release_root(), and that the public name is redefined or retired at the
+      package move (Decision 292 cl.7). Implementers must not call release_root() inside roots._files, resolve or
+      roles.load_roles, whose release_root parameters shadow it.
     new_imports: []
   - file: scripts/paths/roles.py
     action: Modify
@@ -44,7 +46,9 @@ scope:
       keeps its trailing / as well (a PurePath join drops it, so it is re-appended). A
       role whose root field is runtime_root or release_root raises PathRoleError naming the role, its root and the
       reason (a runtime role has no tree path; a release role is not under an adopter's project root); an instance
-      root that is not under the project root raises the same way. An unknown name raises UnknownRole exactly as
+      root that is not under the project root raises the same way, decided on normalised paths (os.path.normpath of
+      both, or a .. among the relative parts), because PurePath.relative_to is lexical and returns "../x" for a
+      files.project_file of "../outside/settings.yaml" instead of refusing it. An unknown name raises UnknownRole exactly as
       role() does. The docstring says the result is for git arguments and git output comparisons with git run at cwd =
       project root (SA-19), never for filesystem reads (role() serves those).
     new_imports: []
@@ -82,7 +86,8 @@ scope:
       its trailing /; an instance role returns "ontheloop/<path>"; an instance directory role returns "ontheloop/<dir>/"; every result has no backslash and equals
       PurePosixPath(result).as_posix() plus any trailing /). test_role_rel_refuses_roles_outside_project_root
       (parametrised: a runtime role, a release role, and an instance role whose instance root is outside the project
-      root each raise PathRoleError naming the role and its root).
+      root each raise PathRoleError naming the role and its root; the outside case is built through a tmp release root
+      whose files.project_file is "../outside/settings.yaml", not a hand-built ProjectPaths).
       test_role_rel_unknown_role_raises (UnknownRole). test_role_rel_live_plans_role (on the live table,
       role_rel("plans") == "docs/plans/"). test_sa19_ties_the_relative_accessors (after the SA-18 precedent in
       tests/checks/contracts/test_gate_config_assumption.py: exactly one SA-19 row in the live
@@ -103,8 +108,9 @@ scope:
     action: Modify
     purpose: >-
       test_imports_nothing_first_party's exact __all__ set gains contract_rel, release_root and role_rel.
-      test_release_root_needs_no_project (release_root() equals resolve().release_root in this checkout, and returns
-      without raising with cwd at a tmp directory holding no settings file and OTL_PROJECT_ROOT unset). Graduated shard
+      test_release_root_needs_no_project (release_root() equals resolve(env={}, cwd=<repository root>).release_root,
+      and with scripts.paths.roots.resolve and roots._files monkeypatched to raise, release_root() still returns it,
+      so no project resolution and no settings read is asserted directly). Graduated shard
       tracked-ontheloop-root is kept unchanged (every node it names keeps its name).
 bundled_recommendations: [rec-5954]
 followon_recs: []
@@ -112,7 +118,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - role_rel returns a project or instance role's location relative to the project root with forward slashes and a directory role's trailing /, and refuses runtime and release roles.
   - contract_rel returns docs/contracts/<name> and refuses the names contract() refuses.
-  - The facade exports both, and SA-19 records the project-root-equals-git-top-level assumption.
+  - The facade exports role_rel, contract_rel and release_root, and SA-19 records the project-root-equals-git-top-level assumption.
   - release_root() and contract_schema(name) work where no project resolves.
 verification_plan:
   - step: 1
@@ -199,9 +205,14 @@ test_obligations:
     test_selector: tests/test_paths_roles.py::test_role_rel_refuses_roles_outside_project_root
     red_green_expectation: red before (role_rel absent), green after
   - source: scripts/paths/contracts.py
-    behavior: contract_rel returns docs/contracts/<name> and refuses malformed names.
+    behavior: contract_rel returns docs/contracts/<name>.
     verification_step: 1
     test_selector: tests/test_paths_contracts.py::test_contract_rel_is_contracts_relative
+    red_green_expectation: red before (contract_rel absent), green after
+  - source: scripts/paths/contracts.py
+    behavior: contract_rel refuses the names contract() refuses.
+    verification_step: 1
+    test_selector: tests/test_paths_contracts.py::test_contract_rel_refuses_bad_names
     red_green_expectation: red before (contract_rel absent), green after
   - source: scripts/paths/roots.py
     behavior: release_root() returns the release root with no project.
@@ -217,7 +228,7 @@ test_obligations:
     behavior: The facade exports role_rel, contract_rel and release_root.
     verification_step: 2
     test_selector: tests/test_paths_roots.py::test_imports_nothing_first_party
-    red_green_expectation: red before (the exact __all__ pin lacks both names once the test is updated), green after
+    red_green_expectation: red before (the exact __all__ pin lacks the three names once the test is updated), green after
   - source: docs/contracts/structural-assumptions.yaml
     behavior: SA-19 exists once, names the accessors and its owner, and role_rel's docstring cites it.
     verification_step: 1
@@ -249,12 +260,23 @@ gate_rounds:
       - {id: "12c-1:tests/test_paths_roles.py", severity: nit, origin: judgement, anchor: "scope[tests/test_paths_roles.py].purpose", subject: "no instance directory role or outside-instance-root case", disposition: applied-wording}
       - {id: "5b:new_imports", severity: nit, origin: mechanical, anchor: "scope[scripts/paths/contracts.py].new_imports", subject: "PurePosixPath import undeclared", disposition: applied-wording}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:f1cc214e519eae09f8584ee98c80ccd128933f69c37df6d5285f25c098142d53"}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    findings:
+      - {id: "10:role_rel-outside-root", severity: nit, origin: judgement, anchor: "scope[scripts/paths/roles.py].purpose", subject: "relative_to is lexical and does not refuse a .. escape", disposition: applied-wording}
+      - {id: "11:facade-three-names", severity: nit, origin: mechanical, anchor: "acceptance_criteria[2]", subject: "rows still describe a two-name export", disposition: applied-wording}
+      - {id: "12c-1:test_release_root_needs_no_project", severity: nit, origin: judgement, anchor: "scope[tests/test_paths_roots.py].purpose", subject: "test depends on ambient cwd and does not patch resolve", disposition: applied-wording}
+      - {id: "12g:release_root-public", severity: nit, origin: judgement, anchor: "scope[scripts/paths/__init__.py].purpose", subject: "public release_root has no docs/contracts in a wheel", disposition: applied-wording}
+      - {id: "12c-1:contract_rel-refusal-unlinked", severity: nit, origin: judgement, anchor: "test_obligations[scripts/paths/contracts.py]", subject: "refusal node not linked to an obligation", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - scripts/paths/contracts.py exists on origin/main (rec-5941 built)
   - docs/PROJECT_CONTEXT.md read
 execution_steps:
-  - Add role_rel to roles.py and contract_rel to contracts.py; export both from the facade.
+  - Add role_rel to roles.py, contract_rel to contracts.py and release_root() to roots.py; make contract_schema's default read through release_root(); export the three from the facade.
   - Add SA-19 and its amendment_log row.
   - Add the tests; run VP 1-5.
   - "Squash-merge with Resolves: rec-5954 in the commit body; VP 6 after merge."
