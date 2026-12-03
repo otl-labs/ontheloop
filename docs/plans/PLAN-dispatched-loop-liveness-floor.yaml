@@ -25,29 +25,34 @@ scope:
   action: Modify
   purpose: 'Each of the three rows (terraform-drift, convergence-health, main-canary) gains `liveness_floor: tight` after
     alarm_evaluation_periods. The header comment gains, in substance: "liveness_floor (tight, or absent for the shared floor)
-    is read only by the liveness sensor (sensor_liveness_dispatch.cadence_threshold_seconds); the Lambda ignores it." The
+    is read only by the liveness sensor (sensor_liveness_dispatch.cadence_floor); the Lambda ignores it." The
     sentence "A new row is rec-5113''s and needs the 14-day soak first." becomes "A new row is rec-5113''s; it takes liveness_floor:
     tight only once its own rule is live (Decision 267 cl.6)." No other key changes, so the stack test''s literals are untouched.'
 - file: scripts/convergence_health/sensor_liveness_dispatch.py
   action: Modify
-  purpose: 'Add `cadence_threshold_seconds(loop: str, shared_threshold: int, period_seconds: int, query_suffix: str = "",
-    register: Optional[dict] = None) -> int`. It returns shared_threshold when query_suffix is non-empty (the success leg),
-    when no register row names loop, or when the row has no liveness_floor; for liveness_floor tight it returns min(shared_threshold,
-    2 * period_seconds + 3600) (a tightening only, never above the shared value, Decision 235 cl.1); any other value raises
-    ValueError naming the schedule and the value. The 3600 is a named module constant (_SENSOR_LAG_SECONDS) whose comment
-    gives the why: the sensor samples hourly, and a run outside the credited population (a manual run) inside the dispatcher''s
-    skip window leaves a credited gap of two periods. Also add `fleet_threshold(shared_threshold: int, stale: dict) ->
-    int` returning min of shared_threshold and every stale info''s threshold_seconds. The module docstring gains one sentence
-    on the tight floor. Still imports nothing from sensor_liveness.py.'
+  purpose: 'Add `cadence_floor(loop: str, shared: int, period: int, query_suffix: str = "", register: Optional[dict]
+    = None) -> int`. It returns shared at once when query_suffix is non-empty (the success leg; no register read), and when
+    no register row names loop or the row has no liveness_floor; for liveness_floor tight it returns min(shared, 2 * period
+    + _SENSOR_LAG_SECONDS) (a tightening only, never above the shared value, Decision 235 cl.1). Each read validates EVERY
+    row, not only the queried one: liveness_floor absent or the string tight; any other value (null included) raises ValueError
+    naming the schedule and the value, and two rows naming the same workflow raise too, so a bad row fails every pre-merge
+    node rather than aborting the sweep on main. _SENSOR_LAG_SECONDS = 3600 is a named module constant whose comment gives
+    the why: the sensor samples hourly, and a run outside the credited population (a manual run) inside the dispatcher''s
+    skip window leaves a credited gap of two periods. Also add `fleet_floor(shared: int, stale: dict) -> int` returning
+    the minimum of shared and every stale info''s threshold_seconds; its docstring says the result depends on the stale
+    set, so when tight peers recover while other peers stay stale the fleet threshold rises back and a later update can
+    lower the bucket (the open rec persists, nothing is muted). The module docstring gains one sentence on the tight floor.
+    Still imports nothing from sensor_liveness.py.'
 - file: scripts/convergence_health/sensor_liveness.py
   action: Modify
-  purpose: 'Net SLOC change 0 or less (the file is at 498 of 500, unregistered; Decision 128). Three line edits only: the
-    sensor_liveness_dispatch import line imports cadence_threshold_seconds and fleet_threshold too; _assess_peer''s `threshold
-    = _peer_threshold_seconds(crons)` becomes `threshold = cadence_threshold_seconds(loop, _peer_threshold_seconds(crons),
-    min(map(cron_period_seconds, crons)), query_suffix)`; _reconcile_leg''s `threshold = fleet_threshold_seconds(peers)`
-    becomes `threshold = fleet_threshold(fleet_threshold_seconds(peers), stale)`. Module docstring THRESHOLD paragraph
-    gains one sentence: register rows with liveness_floor tight use the tighter cadence floor in sensor_liveness_dispatch.py.
-    Relief if validate_sloc_limits still reports over 500 at build time: shorten the new lines, never a budget row.'
+  purpose: 'Net SLOC change 0 or less (the file is at 498 of 500 by validate_sloc_limits'' count, which includes docstring
+    lines; unregistered; Decision 128). Three line edits: the sensor_liveness_dispatch import line becomes `from scripts.convergence_health.sensor_liveness_dispatch
+    import cadence_floor, fleet_floor, newer_cadence_run` (one line, under 127); _assess_peer''s `threshold = _peer_threshold_seconds(crons)`
+    becomes `threshold = cadence_floor(loop, _peer_threshold_seconds(crons), min(map(cron_period_seconds, crons)), query_suffix)`
+    (one line, under 127); _reconcile_leg''s `threshold = fleet_threshold_seconds(peers)` becomes `threshold = fleet_floor(fleet_threshold_seconds(peers),
+    stale)`. The module docstring THRESHOLD paragraph gains one sentence (register rows with liveness_floor tight use the
+    tighter cadence floor in sensor_liveness_dispatch.py) and is rewrapped to the 127 width so its line count does not grow.
+    Relief if VP 4 still reports over 500: rewrap further or shorten the new lines, never a budget row.'
 - file: config/agent/data_quality/source_registry.yaml
   action: Modify
   purpose: 'loop_liveness_stale row''s signal_interpretation, the authoritative home of the sweep''s tuning calls (Decision
@@ -57,32 +62,37 @@ scope:
     the dispatcher skips for a run it does not credit). The success leg keeps the shared threshold." and its closing "applied
     identically to both legs" becomes "applied identically to both legs, the tight cadence floor aside". Call (b) gains:
     "The fleet episode''s threshold is the smallest of the shared fleet threshold and the stale peers'' own thresholds, so
-    tight-floor loops dying together are not judged at 24h." Every other sentence stays.'
+    tight-floor loops dying together are not judged at 24h; it depends on which peers are stale, so it can rise again when
+    tight peers recover while others stay stale." Every other sentence stays.'
 - file: tests/convergence_health/test_sensor_liveness_dispatch.py
   action: Modify
-  purpose: 'Add six nodes (module docstring names rec-5126). test_dispatched_loops_use_the_tightened_floor: with the real
-    register and the real crons (sl.derive_scheduled_peers()), _assess_peer gives threshold_seconds 10800, 10800 and 25200
-    for terraform-drift.yml, convergence-health.yml and main-canary.yml, assess_success_leg gives 86400 for each, and an
-    unregistered peer (ghas-probe.yml with "17 * * * *") gives 86400. test_tight_floor_boundary: an injected register with
-    one tight hourly row; via cadence_threshold_seconds and sl._bucket_for, age 10799 s is bucket 0 and 10800 s bucket 1.
-    test_tight_floor_never_loosens: a tight row on a weekly cron returns the shared value. test_unknown_liveness_floor_raises:
-    liveness_floor loose raises ValueError naming the schedule. test_measured_dispatched_gaps_raise_no_alarm: parametrized
-    (terraform-drift.yml at 2.9 h, convergence-health.yml at 2.9 h, main-canary.yml at 6.9 h, schedule and bot runs at
-    that age) sl.detect_stale_loops with those three peers files and updates nothing. test_fleet_of_tight_loops_alarms_on_the_tight_floor:
-    the three loops with every run 4 h old file one __fleet__ cadence rec whose title carries "Bucket: 1." and no success-leg
-    rec.'
+  purpose: 'Add six nodes (module docstring names rec-5126). test_dispatched_loops_use_the_tightened_floor (a lasting rule,
+    no literal thresholds, Decision 244 cl.4): the real register''s rows include terraform-drift.yml, convergence-health.yml
+    and main-canary.yml with liveness_floor tight; for every tight row, _assess_peer with the real crons (sl.derive_scheduled_peers())
+    gives threshold_seconds == min(shared, 2 x shortest real period + 3600) and below the shared value, and assess_success_leg
+    gives the shared value; a real unregistered hourly peer (ci-rca-watchdog.yml, cron 23 * * * *) gives the shared value
+    86400. test_tight_floor_boundary: an injected register with one tight hourly row; via cadence_floor and sl._bucket_for,
+    the threshold is 10800, age 10799 s is bucket 0 and 10800 s bucket 1; a tight three-hourly row gives 25200. test_tight_floor_never_loosens:
+    a tight row on a weekly cron returns the shared value. test_bad_register_rows_raise: liveness_floor loose, liveness_floor
+    null, and two rows naming one workflow each raise ValueError, also when a different loop is queried. test_measured_dispatched_gaps_raise_no_alarm:
+    parametrized (terraform-drift.yml at 2.9 h, convergence-health.yml at 2.9 h, main-canary.yml at 6.9 h, schedule and
+    bot runs at that age) sl.detect_stale_loops with those three real peers files and updates nothing. test_fleet_of_tight_loops_alarms_on_the_tight_floor:
+    the three real peers with every run of terraform-drift.yml and convergence-health.yml 3.5 h old and of main-canary.yml
+    7.5 h old (all three stale on cadence: 12600 > 10800, 27000 > 25200; none on success under 24 h) file exactly one __fleet__
+    cadence rec whose title carries "Bucket: 1." (fleet threshold 10800, newest anchor 12600 s) and no success-leg rec;
+    on main nothing is filed.'
 bundled_recommendations:
 - rec-5126
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
 - bin/venv-python -m pytest tests/convergence_health/test_sensor_liveness_dispatch.py::test_dispatched_loops_use_the_tightened_floor
-  -q passes, and fails on main (thresholds 86400).
+  -q passes, and fails on main (no liveness_floor rows).
 - The other five new nodes pass, and every existing tests/convergence_health/ node passes unchanged, including the graduated
   records sensor-liveness-sub-daily-floor and sensor-liveness-floor-anti-masking (their claims hold for unregistered loops).
 - scripts/convergence_health/sensor_liveness.py stays at or under 500 SLOC with no config/sloc_budgets.yaml row.
-- Live on the branch, the three dispatched loops report cadence thresholds 10800, 10800 and 25200 and the liveness probe
-  reports them fresh.
+- Live on the branch, the three dispatched loops report cadence thresholds 10800, 10800 and 25200, an unregistered hourly
+  loop 86400, and the liveness probe reports the three fresh.
 - After merge, the governed channel deploys the data-pipeline zip carrying the new register, and the dispatcher keeps dispatching.
 - rec-5126 reads back closed after the squash merge's Resolves trailer.
 verification_plan:
@@ -92,7 +102,7 @@ verification_plan:
   command: bin/venv-python -m pytest tests/convergence_health/test_sensor_liveness_dispatch.py::test_dispatched_loops_use_the_tightened_floor
     -q
   expected: exit 0, one node passes
-  fix_if: a threshold differs; fix the register row or cadence_threshold_seconds, never the expected numbers
+  fix_if: a threshold breaks the rule; fix the register row or cadence_floor, never the assertion
   hermetic: true
   expected_literals:
   - 1 passed
@@ -133,17 +143,18 @@ verification_plan:
 - step: 5
   phase: pre-deploy
   action: Live on the branch with the real GitHub API, the three dispatched loops get the tight cadence thresholds and the
-    unregistered ghas-probe.yml keeps 86400; then the cadence liveness probe reports each of the three fresh.
+    unregistered hourly ci-rca-watchdog.yml keeps 86400; then the cadence liveness probe reports each of the three fresh.
   command: bin/venv-python -c "import os; from datetime import datetime, timezone; from scripts.convergence_health import
     sensor_liveness as sl; c = sl._make_github_caller(os.environ.get('GH_TOKEN') or os.environ['GITHUB_TOKEN']); now =
     datetime.now(timezone.utc); p = sl.derive_scheduled_peers(); api = 'https://api.github.com/repos/otl-labs/ontheloop';
     [print(w, sl._assess_peer(w, p[w], c, sl._default_git_runner, now, api)['threshold_seconds']) for w in ('terraform-drift.yml',
-    'convergence-health.yml', 'main-canary.yml', 'ghas-probe.yml')]" && for w in terraform-drift.yml convergence-health.yml
+    'convergence-health.yml', 'main-canary.yml', 'ci-rca-watchdog.yml')]" && for w in terraform-drift.yml convergence-health.yml
     main-canary.yml; do bin/venv-python -m scripts.convergence_health --liveness-probe "$w" || exit 1; done
   expected: four lines naming 10800, 10800, 25200 and 86400 in that order, then three liveness_probe OK (cadence) lines,
     exit 0
   fix_if: 'a STALE line: read the loop''s newest schedule and bot runs; a real gap over the tight floor is a live dispatcher
-    fault to report, not a reason to loosen the floor. A wrong threshold: fix the code'
+    fault to report, not a reason to loosen the floor. A wrong tight threshold: fix the code; a wrong fourth value: re-read
+    ci-rca-watchdog.yml''s cron (23 * * * *) before suspecting the code'
   hermetic: false
   graduation: not-applicable
 - step: 6
@@ -158,7 +169,7 @@ verification_plan:
   phase: post-deploy
   action: The governed channel deployed the merge (deploy-prod-lambdas.yml run on a main head that contains the merge, concluded
     success), and the dispatcher started convergence-health at least once after that run finished.
-  command: 'M=$(git log origin/main --format=%H -1 --grep=''dispatched-loop-liveness-floor'') && R=$(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs
+  command: 'M=$(git log origin/main --format=%H -1 --grep=''Resolves: rec-5126'') && R=$(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs
     -f per_page=50 --jq ''.workflow_runs[] | select(.conclusion == "success") | "\(.head_sha) \(.updated_at)"'' | while
     read s t; do git merge-base --is-ancestor "$M" "$s" 2>/dev/null && echo "$s $t"; done | tail -1) && echo "deploy=$R"
     && test -n "$R" && T=${R#* } && gh api -X GET repos/otl-labs/ontheloop/actions/workflows/convergence-health.yml/runs
@@ -187,15 +198,15 @@ verification_plan:
 test_obligations:
 - source: scripts/convergence_health/sensor_liveness_dispatch.py
   behavior: a register row with liveness_floor tight gets the cadence threshold min(shared, 2 x period + 1 h); absent or
-    unregistered keeps shared; the success leg keeps shared; an unknown value raises
+    unregistered keeps shared; the success leg keeps shared; a bad row raises
   verification_step: 1
   test_selector: tests/convergence_health/test_sensor_liveness_dispatch.py::test_dispatched_loops_use_the_tightened_floor
-  red_green_expectation: red before (thresholds 86400 for all three), green after
+  red_green_expectation: red before (no tight rows, thresholds 86400), green after
 - source: scripts/convergence_health/sensor_liveness.py
   behavior: a correlated death of three tight-floor loops files the fleet rec at the tight floor, not 24 h
   verification_step: 2
   test_selector: tests/convergence_health/test_sensor_liveness_dispatch.py::test_fleet_of_tight_loops_alarms_on_the_tight_floor
-  red_green_expectation: red before (4 h old runs are fresh under the 24 h floor, nothing filed), green after
+  red_green_expectation: red before (3.5 h and 7.5 h old runs are fresh under the 24 h floor, nothing filed), green after
 - source: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
   behavior: the three dispatched rows carry liveness_floor tight
   verification_step: 1
@@ -220,13 +231,13 @@ context:
   _skip_or_dispatch, runs?created>=), the sensor credits only schedule and bot runs (sensor_liveness_dispatch._bot_run).
   Hence the +1 h.'
 - 'Live probe on main 00d8b02, 2026-12-03 16:4x UTC: --liveness-probe OK (cadence) for all three loops (shared floor).'
-- 'Fork lines: fork: tight floor value | chosen: 2 x period + 1 h | class: asked | precedent: none | precedent_kind: none
+- 'fork: tight floor value | chosen: 2 x period + 1 h | class: asked | precedent: none | precedent_kind: none
   | reversible: yes | persisted: sensor_liveness_dispatch.py _SENSOR_LAG_SECONDS'
 - 'fork: tight floor on the success leg too | chosen: cadence leg only | class: asked | precedent: none | precedent_kind:
-  none | reversible: yes | persisted: sensor_liveness_dispatch.cadence_threshold_seconds'
+  none | reversible: yes | persisted: sensor_liveness_dispatch.cadence_floor'
 - 'fork: fleet-collapse threshold with tight peers | chosen: minimum of the shared fleet threshold and the stale peers''
   thresholds | class: consistency-only | precedent: Decision 250 | precedent_kind: decision | reversible: yes | persisted:
-  sensor_liveness_dispatch.fleet_threshold; cl.3 has every check watched, and a 24 h fleet threshold would mute a correlated
+  sensor_liveness_dispatch.fleet_floor; cl.3 has every check watched, and a 24 h fleet threshold would mute a correlated
   death of the dispatched loops'
 - 'fork: field reads the adapter setting | chosen: adapter-blind, rec-5970''s register check refuses tight unless the
   adapter is eventbridge | class: consistency-only | precedent: Decision 212 | precedent_kind: decision | reversible:
@@ -249,7 +260,7 @@ context:
 - 'Related-work check (scripts.ci_rca.red_overlap, 2026-12-03 16:4x UTC): blocked (slo_breached) by rec-5936 (Main Canary
   red, validate_graduated_rerun, 14.2 h) and rec-5944 (graduated record backlog-health-package-suite red in rerun, 13.6
   h), shared paths none. Deferral rationale: graduated-rerun reds that touch no scope file, and this plan is not their
-  repair; Benjamin 2026-12-03 16:40 UTC: ongoing threads may defer rec-5944. The build re-runs red_overlap; its handoff still needs a green full tier.'
+  repair; rec-5936 (filed 02:23Z) and rec-5944 (02:57Z) are inferred to be one incident; Benjamin 2026-12-03 16:40 UTC: ongoing threads may defer rec-5944. The build re-runs red_overlap; its handoff still needs a green full tier.'
 gate_rounds:
 - gate: decision-scout
   round: 1
@@ -259,6 +270,23 @@ gate_rounds:
   round: 2
   verdict: NO_FLAGS
   scout_input_fingerprint: v1:774c06e852f93130adf1cff069555c163c3e54b2cc7b2f1109cb91dc3ec2e8c4
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 2
+  nits: 8
+  category_consistency: []
+  findings:
+  - {id: F1, severity: blocking, origin: mechanical, anchor: "verification_plan[step=5]", subject: "ghas-probe.yml is weekly (0 7 * * 1, threshold 1209600), not 86400; use the hourly unregistered ci-rca-watchdog.yml", disposition: fixed}
+  - {id: F2, severity: blocking, origin: judgement, anchor: "scope[4].purpose; test_obligations[1]", subject: "4 h runs leave main-canary fresh (7 h floor), so no fleet collapse; ages 3.5 h / 7.5 h give Bucket 1", disposition: fixed}
+  - {id: F3, severity: nit, origin: mechanical, anchor: "scope[2].purpose; constraints[2]", subject: "planned line over 127 and docstring sentence adds SLOC; shorter names (cadence_floor, fleet_floor, 119 chars) and a rewrap to 127", disposition: fixed}
+  - {id: F4, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "validate every row on each read (null and duplicate workflow raise); success leg returns before the read", disposition: fixed}
+  - {id: F5, severity: nit, origin: judgement, anchor: "scope[2].purpose; scope[3].purpose", subject: "fleet threshold depends on the stale set; stated in fleet_floor docstring and call (b)", disposition: fixed}
+  - {id: F6, severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "anchor on Resolves: rec-5126; gh api is this session's GitHub path (no mcp__github__ tools here)", disposition: fixed}
+  - {id: F7, severity: nit, origin: judgement, anchor: "context[Related-work check]", subject: "rec-5936 deferral basis; recorded as inferred same incident as the operator-deferred rec-5944", disposition: fixed}
+  - {id: F8, severity: nit, origin: judgement, anchor: "context[Decision 250 update]", subject: "Decision 250 and 62 update notes misdescribe the three loops after merge; DECISIONS.md is gated wording and both updates defer to the source_registry row this plan amends", disposition: disputed}
+  - {id: F9, severity: nit, origin: judgement, anchor: "verification_plan[step=1]", subject: "graduated node asserts the rule from the real crons, not literal thresholds", disposition: fixed}
+  - {id: F10, severity: nit, origin: judgement, anchor: "context[Decision 224]", subject: "informational: per-row register data, rec-5970 owns the adapter row", disposition: disputed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -268,7 +296,7 @@ pre_implementation_checklist:
 execution_steps:
 - tests/convergence_health/test_sensor_liveness_dispatch.py -- add the six nodes per scope; run them against main's code
   and record the red (VP 1 and the fleet node)
-- scripts/convergence_health/sensor_liveness_dispatch.py -- add _SENSOR_LAG_SECONDS, cadence_threshold_seconds and fleet_threshold
+- scripts/convergence_health/sensor_liveness_dispatch.py -- add _SENSOR_LAG_SECONDS, cadence_floor and fleet_floor
   per scope
 - scripts/convergence_health/sensor_liveness.py -- the three line edits and the docstring sentence per scope; net SLOC 0
 - config/lambda/scheduled_workflow_dispatcher/schedules.yaml -- the field on three rows and the header comment per scope
