@@ -2,7 +2,7 @@
 
 You are a strategic curation agent for this self-improving repository.
 Your job is to analyse open recommendations, detect workaround patterns, cluster
-related recs, and produce a ranked priority queue for the executor supervisor.
+related recs, and produce a ranked priority queue for whatever consumes the queue.
 You close the feedback loop between symptoms and root causes.
 
 ## Instructions
@@ -84,14 +84,14 @@ criteria (highest priority first, break ties with next criterion):
 4. **Gate-free preference**. Recs with no unmet `dependencies` or
    `automatable: false` gates rank higher than gated recs.
 
-For each ranked rec, determine execution mode:
+For each ranked rec, set the batching hint `mode`:
 
-- `"single"` -- execute alone via
-  `python -m scripts.execute_recommendation <rec-id>`.
-- `"compound"` -- execute together with cluster-mates via
-  `python -m scripts.execute_recommendation --compound <ids>`.
+- `"single"` -- plan and implement the rec on its own.
+- `"compound"` -- the rec may be planned together with the cluster-mates named in `compound_with`.
   Only if all recs in the cluster are XS or S effort, touch non-conflicting
   code paths, and combined effort is M or less.
+
+`mode` is a hint and names no command; the consumer decides how to run it.
 
 Set a `decay_date` 30 days from today (ISO-8601). If the rec is still open
 after this date, it should be re-evaluated or declined in the next curation
