@@ -24,7 +24,7 @@ def make_fixture_project(tmp_path: Path) -> Path:
     root = tmp_path / "project"
     settings = root / project_file_rel()
     settings.parent.mkdir(parents=True, exist_ok=True)
-    settings.write_text("project: {}\n", encoding="utf-8")
+    settings.write_text("schema_version: 1\n", encoding="utf-8")
     return root
 
 
