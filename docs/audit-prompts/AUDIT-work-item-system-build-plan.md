@@ -234,7 +234,7 @@ Candidates (neutral phrasing; anchors in Section 10):
 
 - Building, filing or editing anything other than the two deliverables.
 - Decisions as a store: Decision 196's tiers and `ops_decisions` stay a separate record; decisions are not work items.
-- Telemetry tables, the persona machinery and product repositories, except where they touch S1-S6.
+- Telemetry tables, the persona machinery and adopter product repositories, except where they touch S1-S6.
 - Designing Terraform, IAM or Lambda changes in detail: name them as prerequisites or plan contents only.
 - Re-litigating the criterion-shape audit's settled verdicts: you assess their currency (Q1) and consume them.
 - `docs/ROADMAP-SEMANTO.yaml`.
@@ -368,8 +368,8 @@ tracking system as of December 2026? Rate each external-checklist property `met 
 entirely unbuilt design can rate `met` throughout. Rating rule: `met` = the design specifies the property and names its
 mechanism; `partial` = specified incompletely (mechanism unnamed, or left to an open fork), or met only through a
 property-matched compensating control you argue in the evidence; `missed` = absent or contradicted. The checklist is
-external practice as the composer enumerated it: if a row restates a choice rather than a practice, or is wrong for an
-agent-first open-core product, set `contested: true` with your argument and still rate it (a contested row counts
+external practice as the composer enumerated it: if a row restates a choice rather than a practice, or is wrong for On
+The Loop as an agent-first open core, set `contested: true` with your argument and still rate it (a contested row counts
 toward the verdict by its rating). List practices or tools that emerged or changed after 2026-09-20 in
 `emerging_practices`. In the prose, say whether
 adopting an existing tracker for part of the mechanism would serve better than building it, given Decision 197 cl.1
@@ -560,8 +560,8 @@ it (Section 4, Trust nothing). Facts carry no verdicts.
 - `docs/DECISIONS.md:3829` Decision 247. `:3871` cl.3 decomposition into child work items "Until the work-item store
   (T4.23) and plan_agent (T4.31) exist, a planning session files child recs or atomic IMPLEMENTATION plans instead";
   `:3877` cl.4 inherited approval.
-- `docs/DECISIONS.md:13272` Decision 93; `:13294` "No live platform item (status == not_started or in_progress) may
-  depend_on a deferred_post_mvp item."
+- `docs/DECISIONS.md:13272` Decision 93; `:13294` forbids any live item of this repository's roadmap (status
+  `not_started` or `in_progress`) to `depend_on` a `deferred_post_mvp` item.
 - `docs/DECISIONS.md:5` Decision 296 (2026-12-01); `:64` cl.8 "Tier B in the MVP".
 - `docs/DECISIONS.md:13498` Decision 87 cl.6 "Plans and recs remain distinct grains".
 - Other headers to check in Q1: 84 (`:13592`), 200 (`:7209`), 205 (`:6730`), 210 (`:6393`), 212 (`:6271`), 215
