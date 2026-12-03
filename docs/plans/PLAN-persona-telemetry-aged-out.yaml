@@ -89,16 +89,16 @@ verification_plan:
   action: Run the whole sweep test file
   command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py -q
   expected: exit 0, no failures or errors
-  fix_if: an existing test fails other than the declared order inversion
+  fix_if: an existing test fails other than the declared order and fixture changes; fix telemetry_send.py, or apply the declared test change, never loosen an assertion
   hermetic: false
   graduation: waive
   graduation_waiver_reason: the whole file is already in the fast tier on every PR; not a single standing check
 - step: 3
   phase: pre-deploy
   action: The verdict workflow, the send workflow, the persona image inputs and the settings file are untouched
-  command: git fetch origin main --quiet && git diff --quiet origin/main -- .github/workflows/persona-telemetry-send.yml .github/workflows/persona-verdict.yml docker/persona docs/contracts/project-configuration.yaml && echo unchanged
+  command: git fetch origin main --quiet && git diff --quiet "$(git merge-base origin/main HEAD)" HEAD -- .github/workflows/persona-telemetry-send.yml .github/workflows/persona-verdict.yml docker/persona docs/contracts/project-configuration.yaml && echo unchanged
   expected: prints unchanged
-  fix_if: a diff appears; revert it
+  fix_if: a diff appears; drop this branch's own edit to that path (never revert a commit already on main)
   hermetic: false
   graduation: not-applicable
 - step: 4
@@ -106,7 +106,7 @@ verification_plan:
   action: Read the newest persona-telemetry-send run on main after merge and match its summary
   command: RID=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&status=completed&per_page=1" --jq '.workflow_runs[0] | .id') && gh api "repos/otl-labs/ontheloop/actions/runs/$RID" --jq .head_sha && JID=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID/jobs" --jq '.jobs[0].id') && gh api "repos/otl-labs/ontheloop/actions/jobs/$JID/logs" | grep -E 'PERSONA_TELEMETRY_SEND runs=.* aged_out='
   expected: the printed head_sha is the merge commit or a later main commit, then one summary line with an aged_out= field
-  fix_if: no line matches
+  fix_if: no line matches; check the run used main's new telemetry_send.py and that summary() lists aged_out in COUNTERS
   after_merge: true
   after_merge_reason: needs a sweep run on main's new code
   after_merge_due_days: 3
@@ -150,6 +150,7 @@ context:
 - "Operator card 2026-12-03 17:43Z (option B, wait for the CI Reform scheduler): at today's ~1 sweep/day, ~100 runs fit a 200-GET sweep against ~290 runs/day, so this change would red every day (critique r1 RED-01) and halt rule 1 would block unrelated planning. The build therefore waits until persona-telemetry-send fires hourly (rec-5971, rec-5972; ~12 runs/hour, well inside GET_CAP). Decision 267 cl.6 lets a register row land only after a 14-day no-missed-tick soak, so the build date follows that gate."
 - "Expected after merge at hourly cadence: the first sweep may red once for runs already past retention; aged_out counts runs not inspected in time, including runs that never uploaded, so it overstates rows lost (rec-5986 measures the call gap)."
 - "Build notes from the advisory Actions plan_critic on 76fa5887 (its blocking implementation_declared finding is fixed in 98d8f0f8): assert the two admit-before-cap side effects; keep the module docstring's red list true (aged_out is a loss); VP 4 also prints the aged_out count; the 72 h listing nears PAGE_CAP x PAGE_SIZE (runs=906 of 1000), out of scope."
+- "Build notes from the advisory Actions plan_critic on cb8075ad (its two blocking findings, VP 3 diff base and the hourly-firing eligibility check, are fixed): telemetry_send.py has 45 SLOC headroom; past 500 it decomposes into a scripts/personas/telemetry_send/ facade package (Decision 128), never a raise. A lost cursor baselines older runs with a warning, which stays out of scope. AC 1's red-before leg runs in the implement leg's VP replay of hermetic step 1 once the build sets implementation_declared."
 - "Unbuilt-plan overlap reported by plan_obligations: PLAN-persona-telemetry-send.yaml (built as rec-5551; whichever builds second rebases)."
 - 'Related-work check (scripts.ci_rca.red_overlap, 2026-12-03 17:3x UTC): blocked (slo_breached) by rec-5936 (Main Canary
   red, validate_graduated_rerun, Critical, 15.1 h) and rec-5944 (graduated record backlog-health-package-suite red in rerun,
@@ -348,7 +349,7 @@ gate_rounds:
     disposition: build-note
 pre_implementation_checklist:
 - Branch confirmed not on main
-- rec-5971 and rec-5972 read back closed (fetch_recs_by_ids); otherwise stop, the build is not yet eligible
+- rec-5971 and rec-5972 read back closed (fetch_recs_by_ids), and persona-telemetry-send ran at least 20 times on main in the last 24 h (gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?created=>=<now-24h>&per_page=100" --jq .total_count); otherwise stop, the build is not yet eligible
 - docs/PROJECT_CONTEXT.md read
 - only the plan-cited decision sections
 - All files in scope located and readable
