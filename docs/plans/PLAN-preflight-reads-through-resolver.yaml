@@ -70,14 +70,15 @@ scope:
     new_imports: [scripts.paths]
   - file: scripts/preflight/aws_infra.py
     action: Modify
-    purpose: The git call's cwd reads current().project_root at call time.
+    purpose: check_credentials's `aws sts get-caller-identity` subprocess cwd (line 36) reads current().project_root at call time.
     new_imports: [scripts.paths]
   - file: scripts/session/preflight.py
     action: Modify
     purpose: >-
       The facade drops the six deleted names from its _common re-export block. PREFLIGHT_REPORT (an import-time join on
       _common.ROOT) becomes report_path(paths=None) -> current().project_root / "logs" / ".preflight-report.json",
-      called by main() at write and print time; the wrong-venv hint reads current().project_root; the live-state call
+      bound once in main() (report = report_path()) and used for both the write and the printed path, so they cannot
+      differ; the wrong-venv hint reads current().project_root; the live-state call
       passes role("roadmap"). The usage docstring is unchanged.
     new_imports: [scripts.paths]
   - file: docs/contracts/path-roles.yaml
@@ -134,7 +135,14 @@ scope:
     purpose: The 2 receiver-form patches of PRIORITY_QUEUE_FILE and 4 of session_preflight.PREFLIGHT_REPORT move to the fixture project.
   - file: tests/session/preflight/test_ci_rca_signals_deferrals.py
     action: Modify
-    purpose: The 3 reads of _common.ROOT and 1 PREFLIGHT_REPORT patch move to the fixture project (plans under role("plans")).
+    purpose: >-
+      The PREFLIGHT_REPORT patch goes. TestOrientDeferralSurfacingContract._read (the real .claude/commands/orient.md
+      and .claude/skills/orient/SKILL.md; graduated orient-ci-rca-triage-rendering-single-home) and
+      TestPytestProbeGuardClauseIsRunnable's pytest cwd need the real checkout, so they use a test-local
+      _CHECKOUT = Path(__file__).resolve().parents[3], as test_dependabot.py does. test_default_plans_dir_resolves_to_the_repo_corpus
+      stops reading the real corpus: it plants a PLAN-*.yaml naming rec-3292 with a defer line under role("plans") in
+      the fixture project, chdirs to a directory outside both trees, and asserts the default-dir count is >= 1 (an
+      empty fixture would make it pass vacuously).
   - file: tests/session/preflight/test_main_branches.py
     action: Modify
     purpose: The 7 PREFLIGHT_REPORT patches go; each test reads the report at report_path() under the fixture project.
@@ -180,8 +188,21 @@ scope:
       FROZEN_EXPORTS drops the six deleted _common names and PREFLIGHT_REPORT and gains report_path (facade-resident);
       every other name stays pinned, so the pin is narrowed only by the names this plan deletes. _MOVED_SYMBOLS also
       subtracts report_path (facade-resident, like PREFLIGHT_REPORT before it). _base_stub_specs and
-      _DIRECT_VALUE_ATTRS drop the PREFLIGHT_REPORT row; the main() wiring test runs inside fixture_project and reads
-      the report at report_path().
+      _DIRECT_VALUE_ATTRS drop the PREFLIGHT_REPORT row; the main() wiring test runs inside fixture_project with OTL_PROJECT_ROOT
+      set to the same root (monkeypatch.setenv; main()'s Phase A/B workers do not see the use_project ContextVar) and
+      reads the report at report_path().
+  - file: config/agent/verification_registry/entries/preflight-prior-deferrals-census-fidelity.yaml
+    action: Modify
+    purpose: >-
+      The graduated command's `from scripts.preflight import _common; plans=_common.ROOT/'docs'/'plans'` becomes
+      `from scripts.paths import role; plans=role('plans')`; every other token of the command, and so its assertion,
+      is unchanged (validate_graduated_rerun reruns it in the full tier, and the deleted ROOT would raise there).
+  - file: docs/contracts/log-storage.yaml
+    action: Modify
+    purpose: >-
+      routing.note's "session_preflight.py (PRIORITY_QUEUE_FILE)" becomes "scripts/preflight/priority_queue.py (a
+      call-time logs/ join)", since this plan deletes the named constant; prose only. One amendment_log row naming this
+      plan and rec-5953.
   - file: tests/test_session_preflight_cache_serving.py
     action: Modify
     purpose: >-
@@ -244,14 +265,16 @@ verification_plan:
     command: >-
       bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots && bin/venv-python -c "from
       scripts.checks.contracts.validate_ports_contract import validate_ports_contract as v; f = []; v(f); assert not f, f"
-      && ! grep -rnE "preflight[._a-z]*_common\.(ROOT|TERRAFORM_DIR|ROADMAP_FILE|ROADMAP_PLATFORM_PATH|DECISIONS_FILE|PRIORITY_QUEUE_FILE)\b|PREFLIGHT_REPORT"
+      && ! grep -rnE --include='*.py' --exclude=test_preflight_reads_through_resolver.py "preflight[._a-z]*_common\.(ROOT|TERRAFORM_DIR|ROADMAP_FILE|ROADMAP_PLATFORM_PATH|DECISIONS_FILE|PRIORITY_QUEUE_FILE)\b|PREFLIGHT_REPORT"
       scripts/preflight scripts/session/preflight.py tests/session/preflight tests/test_session_preflight_decomposition.py
       tests/platform_roadmap_state tests/test_prose_context.py tests/checks/prose tests/fixtures/session_preflight_module.py
       tests/test_session_preflight_cache_serving.py
       && ! git grep -nE "\"(ROOT|TERRAFORM_DIR|ROADMAP_FILE|ROADMAP_PLATFORM_PATH|DECISIONS_FILE|PRIORITY_QUEUE_FILE|PREFLIGHT_REPORT)\""
       -- $(git grep -lE "scripts\.preflight(\._common| import _common)|scripts\.session\.preflight|session_preflight" -- tests
       ':!tests/checks/_common' ':!tests/checks/hygiene/test_validate_file_location_roots.py'
-      ':!tests/session/preflight/test_preflight_reads_through_resolver.py')
+      ':!tests/session/preflight/test_preflight_reads_through_resolver.py' ':!tests/test_session_postflight_decomposition.py')
+      && ! git grep -nE "_common\.ROOT" -- $(git grep -lE "scripts\.preflight" -- config/agent/verification_registry/entries
+      ':!config/agent/verification_registry/entries/deprecated')
       && echo STALE_SWEEP_OK
     expected: The roots check exits 0, the ports contract check reports nothing, and STALE_SWEEP_OK prints.
     fix_if: A finding or a stale reference (dotted or receiver form, e.g. patch.object(preflight_common, "ROOT", ...)) - migrate it; never widen a gate or an excuse beyond the module file.
@@ -272,7 +295,8 @@ verification_plan:
       preflight.py:441, and read_priority_queue exits 1 when a reader verb fails with credentials ok): record the exit
       line and its cause in the hand-off.
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: A live, non-hermetic run of the real preflight against this checkout's reader, git and venv; the hermetic report_path and fixture-project nodes in step 1 graduate the same behaviour.
   - step: 5
     phase: pre-deploy
     action: Run the fast tier.
@@ -402,6 +426,22 @@ gate_rounds:
       - {id: PRR1-08, severity: nit, origin: mechanical, anchor: "verification_plan[3]", subject: "the stale sweep misses receiver-form patches", disposition: fixed}
       - {id: PRR1-09, severity: nit, origin: judgement, anchor: closes_criteria, subject: "empty on in_progress T4.40; justified for a partial child", disposition: applied-wording}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c23a3e89c125df774afdcfd9d8f9c82c0d72c29ce7fc7ff4de09825c202d682c"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 3
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: PRR2-01, severity: blocking, origin: mechanical, anchor: scope, subject: "graduated record preflight-prior-deferrals-census-fidelity reads scripts.preflight._common.ROOT; out of scope, full-tier graduated rerun goes red", disposition: fixed}
+      - {id: PRR2-02, severity: blocking, origin: mechanical, anchor: "verification_plan[3]", subject: "stale sweep matches the plan's own new test and test_session_postflight_decomposition.py's postflight ROOT pin; cannot pass", disposition: fixed}
+      - {id: PRR2-03, severity: blocking, origin: judgement, anchor: "scope[tests/session/preflight/test_ci_rca_signals_deferrals.py]", subject: "orient-contract and pytest-probe reads need the checkout; default-plans test goes vacuous on the empty fixture", disposition: fixed}
+      - {id: PRR2-04, severity: nit, origin: judgement, anchor: "scope[tests/test_session_preflight_decomposition.py]", subject: "main() wiring test should also set OTL_PROJECT_ROOT for worker threads", disposition: fixed}
+      - {id: PRR2-05, severity: nit, origin: judgement, anchor: "scope[scripts/preflight/aws_infra.py]", subject: "the cwd is aws sts's in check_credentials, not a git call", disposition: fixed}
+      - {id: PRR2-06, severity: nit, origin: mechanical, anchor: context, subject: "log-storage.yaml:135 names deleted PRIORITY_QUEUE_FILE", disposition: fixed}
+      - {id: PRR2-07, severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "not-applicable on a command_output_matches shape; waive with reason", disposition: fixed}
+      - {id: PRR2-08, severity: nit, origin: judgement, anchor: "scope[scripts/session/preflight.py]", subject: "bind report_path() once in main()", disposition: fixed}
+      - {id: PRR2-09, severity: nit, origin: judgement, anchor: closes_criteria, subject: "empty on in_progress T4.40; carried from PRR1-09", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - rec-5941 and rec-5954 builds merged on origin/main (scripts/paths/contracts.py and role_rel exist)
