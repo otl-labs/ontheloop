@@ -12,13 +12,14 @@ import yaml
 
 from scripts.checks import _common
 from scripts.checks.verification import proof_file
+from scripts.paths.roles import role_table
 
 RESULTS = ("PASS", "FAIL", "UNPROVEN")
 _TOP_KEYS = {"plan", "implementation_merge", "rows"}
 _ROW_KEYS = {"step", "result", "sha", "evidence_url", "at", "rec"}
 _AT_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _REC_RE = re.compile(r"rec-[0-9]+")
-_CONTRACT = "docs/contracts/post-merge-proof.yaml"
+_CONTRACT = role_table()["post_merge_proof_contract"].path
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:

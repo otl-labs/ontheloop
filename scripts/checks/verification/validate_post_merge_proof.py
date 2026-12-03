@@ -19,11 +19,13 @@ from scripts.checks import _common, registry
 from scripts.checks.verification import post_merge_proof as pmp
 from scripts.checks.verification import proof_file
 from scripts.checks.verification.validate_merge_step import _committed_trailer_union
+from scripts.paths.roles import role_table
 
 _UNSET: Any = object()
-_ROADMAP = "docs/ROADMAP-PLATFORM.yaml"
-_CONTRACT = "docs/contracts/post-merge-proof.yaml"
-_PROOF_DIR = "docs/plans/proof/"
+_ROADMAP = role_table()["roadmap"].path
+_CONTRACT = pmp._CONTRACT
+_PLANS = role_table()["plans"].path
+_PROOF_DIR = f"{_PLANS}proof/"
 _DONE = ("met", "rehomed")
 
 
@@ -156,7 +158,7 @@ def _anchor(root: Path) -> str | None:
 
 def _declared_gated(root: Path) -> list[tuple[str, dict[str, Any]]]:
     found = []
-    for path in sorted((root / "docs" / "plans").glob("PLAN-*.yaml")):
+    for path in sorted((root / _PLANS).glob("PLAN-*.yaml")):
         text = path.read_text(encoding="utf-8")
         if "after_merge_due_days" not in text:
             continue
@@ -244,9 +246,9 @@ def validate_post_merge_proof(
             errors += [f"{plan_path}: {m}" for m in pmp.gated_set_change(before, now)]
             if (root / proof_file.proof_rel(slug)).exists():
                 slugs.add(slug)
-    for deleted in _deleted(root, diff_base, "docs/plans/"):
+    for deleted in _deleted(root, diff_base, _PLANS):
         slug = Path(deleted).stem.removeprefix("PLAN-")
-        if deleted.startswith("docs/plans/PLAN-") and _gated_declared_at(root, diff_base, slug):
+        if deleted.startswith(f"{_PLANS}PLAN-") and _gated_declared_at(root, diff_base, slug):
             errors.append(f"{deleted}: a declared proof-gated plan is never deleted")
     shapes: list[re.Pattern[str]] = []
     if slugs:
@@ -263,7 +265,7 @@ def validate_post_merge_proof(
             for slug in sorted({s for s in map(proof_file.slug_of, proofs) if s}):
                 errors += _pull_request_legs(slug, root, diff_base, changed_files)
     count = 0
-    if any(p in (_ROADMAP,) or p.startswith("docs/plans/") for p in changed_files):
+    if any(p in (_ROADMAP,) or p.startswith(_PLANS) for p in changed_files):
         done_errors, count = _done_invariant(root, diff_base)
         errors += done_errors
     for error in errors:
