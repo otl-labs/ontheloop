@@ -36,8 +36,9 @@ scope:
     purpose: >-
       ROLES_REL keeps its name and value but is derived from roots.CONTRACTS_REL like CONTRACT_REL. parse_roles refuses
       (PathRoleError naming both role names) two roles whose resolved root field (roots[role.root], so two roots keys
-      aliasing one ProjectPaths field cannot hide a duplicate) and path are equal once a trailing / is stripped, so one
-      target has one name. rec-5930: load_roles gains cache_clear passthrough as a public reset_cache() (in-process
+      aliasing one ProjectPaths field cannot hide a duplicate) and path are equal once a trailing / is stripped and both
+      are casefolded (docs/Plans/ and docs/plans/ are one target on a case-insensitive filesystem), so one target has
+      one name. rec-5930: load_roles gains cache_clear passthrough as a public reset_cache() (in-process
       edits re-read; tests call it); _bad_path also refuses a path whose first segment contains ":" anywhere (a drive
       letter such as C:/x, and a drive-relative form such as D:x.yaml, which on Windows escapes the joined root); role() resolves the root through an explicit mapping from the four DIRECTORY_ROOTS names to ProjectPaths
       attributes instead of getattr over the field name. _bad_path is renamed bad_path (public, reused by
@@ -81,7 +82,7 @@ scope:
     action: Modify
     purpose: >-
       rec-5930 -- calls release_table.describe instead of release_table._describe. rec-5941 -- one new finding: two
-      non-release roles whose repository-relative path (_repo_rel, trailing / stripped) is equal, such as an instance
+      non-release roles whose repository-relative path (_repo_rel, trailing / stripped, casefolded) is equal, such as an instance
       role x and a project role ontheloop/x, name one target twice (parse_roles cannot see across roots). Release roles
       are left out: a release and a project role over one path are schema and rows, legitimately distinct.
     new_imports: []
@@ -100,7 +101,8 @@ scope:
       its own: for each directory holding a file of the host's pairs (changed, added, renamed or untracked core-tree
       .py; deletions are not passed, since a deleted file can only lower its directory's totals) on either side, its base roots total and base gated total are summed over the .py files directly in
       it at the base (git ls-tree base), reading the base blob for a changed or deleted file and the head file for an
-      unchanged one, and its head totals likewise over the head listing; a module that does not parse on either side
+      unchanged one, and its head totals likewise over the head listing (tracked files plus untracked files git does not ignore,
+      the same set the host's pairs draw on); a module that does not parse on either side
       drops from both totals of that directory (as _repo_paths drops a pair). A directory with no core-tree .py directly in it at
       the base takes the base totals of its nearest ancestor that holds a core-tree .py directly at the base, within
       the same tree, so a new subdirectory of a zero directory is locked; with no such ancestor the directory is not
@@ -124,10 +126,24 @@ scope:
       pairs (deletions excluded, as _changed drops status D; renames included) and injects roots_of and gated_of. With no
       base the lock is skipped with the existing skip. registry.examined is unchanged (same unit, same modules). The
       docstring gains a lock paragraph and its blind spots (a module unparseable on either side drops from its
-      directory's totals; a directory with no ancestor holding a .py at the base is not locked; a module moved
+      directory's totals; a directory with no ancestor holding a .py at the base is not locked; a diff whose only file in a
+      directory is EXEMPT does not select that directory, since the host's pairs drop EXEMPT paths; a module moved
       into a new subpackage under any directory that was zero at the base fails until its sites are mediated, with no
       marker route).
     new_imports: [scripts.checks.hygiene._zero_lock]
+  - file: tests/checks/hygiene/test__repo_paths.py
+    action: Modify
+    purpose: >-
+      Conditional (created by the rec-5573 build): the lock now runs in the same check, so a node whose fixture puts
+      a gated site into a module of a directory whose gated total was zero at the base also gets the lock's finding.
+      Each such node either counts the lock finding in its expected findings or moves its fixture's destination into
+      a non-zero directory; no assertion is removed or weakened. Untouched if no node is affected.
+  - file: tests/checks/hygiene/test_validate_file_location_roots.py
+    action: Modify
+    purpose: >-
+      Conditional, under the same rule as test__repo_paths.py, for any node (rec-5573's included) whose fixture puts a
+      root or gated site into a directory that was zero at the base. The host's own nodes on main keep their counts
+      under the lock's rules (checked by the round-3 critique); untouched if no node is affected.
   - file: docs/contracts/release-classification.yaml
     action: Modify
     purpose: >-
@@ -150,7 +166,7 @@ scope:
     action: Modify
     purpose: >-
       test_duplicate_target_refused (parametrised: two roles with one root key and path; two differing only by a
-      trailing /; two whose different roots keys alias one ProjectPaths field). rec-5930 nodes: test_cache_reset_rereads_table (edit a tmp table after a load, reset_cache, the new
+      trailing /; two whose different roots keys alias one ProjectPaths field; two differing only by case). rec-5930 nodes: test_cache_reset_rereads_table (edit a tmp table after a load, reset_cache, the new
       row resolves) and test_drive_letter_path_refused (parametrised: C:/x and the drive-relative D:x). test_roles_rel_unchanged pins ROLES_REL ==
       "docs/contracts/path-roles.yaml".
   - file: tests/test_paths_roots.py
@@ -176,7 +192,9 @@ scope:
       a non-zero directory into a zero one: the per-file counter keeps the renamed file's base count, the lock fails).
       test_counters_lock_independently (a directory with one root and no gated site at the base fails on a new gated
       site moved in). test_nonzero_directory_is_not_locked (a directory that held a site at the base may keep it).
-      test_new_subdirectory_of_zero_directory_is_locked. test_new_directory_without_zero_ancestor_is_not_locked.
+      test_new_subdirectory_of_zero_directory_is_locked (a git mv of a root-bearing module from a non-zero directory
+      into a new subdirectory of a zero directory: the per-file counter keeps the base count, the lock fails naming
+      the subdirectory). test_new_directory_without_zero_ancestor_is_not_locked.
       test_exempt_module_is_skipped. test_unparseable_module_drops_from_totals.
       test_deleting_last_module_passes. test_subdirectory_is_its_own_directory. test_no_base_skips_the_lock.
       test_base_read_failure_is_a_finding. test_lock_is_classified_repository_only (release_table on the live tree).
@@ -330,7 +348,7 @@ constraints:
   - Existing counters' behaviour and examined counts unchanged.
   - No stored baseline and no roster; the lock derives its directories from the diff base.
 context:
-  - "Decision-scout round 3: NO_FLAGS. CITE 211, 292, 296. CONTRADICT none. SPIRIT none. Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 3/5."
+  - "Decision-scout round 4: NO_FLAGS. CITE 211, 292, 296. CONTRADICT none. SPIRIT none. Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 3/5."
   - "Red overlap (scripts.ci_rca.red_overlap, main 5a125d49, 2026-12-03 03:4xZ): blocked on rec-5936 (rule 3 undeterminable: a fallback filing whose RCA agent failed) and clear on rec-5944 (disjoint). Deferred: rec-5936 is the fallback filing for the same failing check, validate_graduated_rerun on the main canary, that rec-5944 diagnoses (the graduated record backlog-health-package-suite, scripts/backlog_health/); this plan touches no backlog_health file and no verification-registry record."
   - "Shared design for rec-5574..5577 (blind Fable consult; reconciliation DESIGN.md and advisor-brief/ADVICE.md under decision-growth/release-boundary/resolver-migrations/ in the project folder): family roles plus single-segment joins, contracts through one accessor (docs/contracts/ is exact_only, so a directory role is refused; PLAN-path-role-list gives it no role until rec-5589), call-time resolution with constants deleted, hooks on CLAUDE_PROJECT_DIR, a zero lock per migrated package."
   - "Builds after the rec-5573 census build (PLAN-unmediated-repo-paths): the lock reuses its per-module gated count. If the merged _repo_paths.py cannot expose that count by a rename or extraction, the build reports a plan defect rather than reshaping it."
@@ -373,6 +391,18 @@ gate_rounds:
       - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "criterion contradicts the release-vs-project allowance", disposition: fixed}
       - {id: "12c-1:test_obligations[scripts/paths/contracts.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/paths/contracts.py]", subject: "malformed-name refusal unlinked", disposition: fixed}
       - {id: "12c-1:test_obligations[scripts/paths/roles.py].red_green_expectation", severity: nit, origin: judgement, anchor: "test_obligations[scripts/paths/roles.py]", subject: "red-before text names the wrong cause", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: "SC-1:scope.test__repo_paths", severity: blocking, origin: judgement, anchor: "scope / verification_plan[2]", subject: "rec-5573's tests run the lock but are not in scope", disposition: fixed}
+      - {id: "ZL-1:zero-lock-exempt-directory-selection", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/_zero_lock.py].purpose", subject: "EXEMPT-only diff does not select its directory", disposition: fixed}
+      - {id: "ZL-2:zero-lock-head-listing-untracked", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/_zero_lock.py].purpose", subject: "head listing undefined for untracked files", disposition: fixed}
+      - {id: "TO-1:test_new_subdirectory_of_zero_directory_is_locked", severity: nit, origin: judgement, anchor: "scope[tests/checks/hygiene/test__zero_lock.py].purpose", subject: "node does not say how the site arrives", disposition: fixed}
+      - {id: "CF-1:roles-uniqueness-case-fold", severity: nit, origin: judgement, anchor: "scope[scripts/paths/roles.py].purpose", subject: "case variants name one target twice", disposition: fixed}
+  - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:10fc66692269a60af63e6e9175b2cb148524aaac016165218fedf76ea787a8d4"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - scripts/checks/hygiene/_repo_paths.py exists on origin/main (rec-5573 built)
