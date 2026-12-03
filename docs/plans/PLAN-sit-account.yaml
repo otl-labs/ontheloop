@@ -1,0 +1,547 @@
+schema_version: 6
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: sit-account
+intent: >-
+  Create the empty SIT member account in the Organization's SIT OU, under the baseline SCP and with no root
+  credentials (rec-5064), so SIT can be bootstrapped (rec-5027). The step after the applied Organization foundation
+  (rec-5026). It is irreversible: an AWS account can only be closed, with a 90-day suspension.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-sit-account.yaml
+phase: >-
+  T2.57 c11 ("rec-5064: the SIT account exists in the SIT OU under the baseline, with no root credentials."), open on
+  main since the rec-5026 build (#2296). It needs post-deploy evidence, so it flips in PR 3 after step 8's read-back.
+closes_criteria: [T2.57:c11]
+cites: [dec:252, dec:256, dec:283, dec:248, dec:237, dec:290, dec:202, dec:247, dec:136]
+scope:
+  # ------------------------------------------------------------ PR 1: the grant (reversible)
+  - file: terraform/organization/policies/organization_admin.json.tftpl
+    action: Modify
+    purpose: >-
+      PR 1, four changes to OrganizationAdminOps and nothing else. (a) A new Sid AccountCreate allowing only
+      organizations:CreateAccount on Resource "*" (it takes no resource ARN). DescribeCreateAccountStatus is already
+      covered by OrgRead's organizations:Describe*, and the provider's CreateAccount tags need organizations:TagResource,
+      which OrgManage already has. A Sid of its own lets rec-5065's PR remove it as an in-place policy update
+      through SelfRole's iam:PutRolePolicy (the operator's card cmsg_01DE2cGfmCsT1URMgE9SxkYhFEModu1omCrKgquuna6gcr). OrganizationAdmin has no iam:DeleteRolePolicy, so it cannot delete a
+      separate inline policy. (b) organizations:MoveAccount joins OrgManage (Resource "*"). The provider moves a created
+      account from the root to parent_id, and rec-5065 then needs no MoveAccount of its own. (c) A new Sid RootAudit
+      allowing only sts:AssumeRoot on Resource "*", with Condition StringEquals sts:TaskPolicyArn
+      arn:aws:iam::aws:policy/root-task/IAMAuditRootUserCredentials (the operator's card
+      cmsg_01DE2cGfmCsT1URMgE9SxkYhUamneiMzhqXQLUpNPaKF3q). It holds no account id, so it lands before the account
+      exists. (d) A new Sid TfvarsWrite allowing only ssm:PutParameter on exactly
+      arn:aws:ssm:${region}:${account_id}:parameter/secret/agent-platform-terraform-organization-tfvars, TfvarsRead's
+      one ARN (Decision 237 cl.2). OrganizationAdmin can only read that parameter today, so step 4 has no way to add
+      sit_account_email without a root sign-in. It is permanent: rec-5065's PROD e-mail and any later tfvars edit use it
+      too. No cloudtrail write verb (test_cloudtrail_write_grant_scoped.py reads every template). Measured with the
+      grant test's stand-ins: 5,710 characters today, 6,203 with all four, against the 7,000 and 10,240 caps.
+  - file: tests/checks/iam_tf/test_organization_admin_grant.py
+    action: Modify
+    purpose: >-
+      PR 1: sid_set_problems pins AccountCreate as exactly {organizations:CreateAccount}, RootAudit as exactly
+      {sts:AssumeRoot} and TfvarsWrite as exactly {ssm:PutParameter}. grant_problems checks TfvarsWrite's Resource
+      is the one literal parameter ARN, as it does for TfvarsRead, with red cases for a widened Resource (a trailing *)
+      and ssm:PutParameter added to any other Sid. A new predicate checks three things: RootAudit's Condition is exactly that StringEquals
+      sts:TaskPolicyArn on the IAMAuditRootUserCredentials ARN; organizations:MoveAccount is in OrgManage; and
+      CreateAccount appears in no Sid but AccountCreate. It has a red case for each: the condition dropped, a second
+      task policy, MoveAccount dropped and CreateAccount added to OrgManage. sid_set_problems gets red cases for a
+      widened AccountCreate (organizations:CloseAccount added), a widened RootAudit (sts:AssumeRole added) and a
+      widened TfvarsWrite (ssm:DeleteParameter added). The
+      existing operator-only, Delete-verb and size checks run unchanged over the larger policy.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      PR 1: Decision 252 gains the sidecar's dated Update, after its 2026-11-20 Update: the out-of-Terraform acts of the
+      operator-pasted terraform/organization blocks gain the tfvars value write through TfvarsWrite, for this and every
+      later edit of that value (the operator's card answer 2026-12-03). Exactly the sidecar's words; nothing else in the
+      file changes.
+  - file: docs/plans/approved/sit-account.yaml
+    action: Create
+    purpose: >-
+      Approved-text sidecar for the Decision 252 Update (Decision 246 approval run). Committed with the plan, never
+      edited by the build.
+  # ------------------------------------------------------------ PR 2: SIT is created (irreversible)
+  - file: terraform/organization/variables.tf
+    action: Modify
+    purpose: >-
+      PR 2: sit_account_email, sensitive, no default. A validation block requires a lowercase address (condition
+      var.sit_account_email == lower(var.sit_account_email)): the e-mail is ForceNew
+      under prevent_destroy, so a case mismatch with AWS's stored value must never plan a replace. Its value lives only
+      in the tfvars SecureString, which the operator's step 4 block writes through TfvarsWrite (Decision 237).
+  - file: terraform/organization/accounts.tf
+    action: Modify
+    purpose: >-
+      PR 2: aws_organizations_account sit, with these attributes:
+      - name "SIT", email var.sit_account_email, parent_id aws_organizations_organizational_unit.sit.id.
+      - role_name OrganizationAccountAccessRole, kept for rec-5027 to narrow or remove.
+      - iam_user_access_to_billing DENY (card cmsg_01DE2cGfmCsT1URMgE9SxkYhSz5wQkp53y8Axfbr7c9Wed).
+      - close_on_deletion false.
+      - depends_on [aws_organizations_policy_attachment.baseline_sit, aws_iam_organizations_features.this]: the
+        account is never created before the baseline is on the OU or before centralized root access is on (the
+        foundation's parallel-create defect, rec-5465).
+      - lifecycle prevent_destroy and ignore_changes [role_name, iam_user_access_to_billing]: provider v5.100.0
+        reads neither back and both are ForceNew, so an edit or an import can never plan a replace.
+      The existing comment line naming rec-5064 is replaced by the block.
+  - file: tests/checks/iam_tf/test_organization_baseline.py
+    action: Modify
+    purpose: >-
+      PR 2: rec-5064's acceptance node test_sit_account_in_sit_ou_without_close_on_deletion, through a new
+      account_problems predicate. It checks every attribute above: the parent reference, close_on_deletion false,
+      prevent_destroy, billing DENY, the role name, ignore_changes exactly those two, both depends_on entries, email
+      from var.sit_account_email, and sit_account_email sensitive with no default and carrying the lowercase validation
+      (its condition compares the value with lower(var.sit_account_email)). It has red cases for the lowercase validation
+      dropped, sensitive = true dropped, billing DENY changed to ALLOW, the parent changed to the root,
+      close_on_deletion true, prevent_destroy dropped, each depends_on entry dropped and the
+      ignore_changes widened. The name-family check also covers the account: _NAME_ATTRS gains
+      aws_organizations_account name and _FIXED_NAMES gains "SIT", with a red case for an account name outside both.
+  # ------------------------------------------------------------ PR 3: bookkeeping
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: >-
+      PR 3, only after step 9 posted step 8's read-back: T2.57 c11 flips met (met_by sit-account) in the bookkeeping
+      walk, on that posted post-deploy evidence. PR 3 declares the plan and carries 'Resolves: rec-5064', so the rec
+      closes only once SIT is proven, never at PR 2's merge.
+bundled_recommendations: [rec-5064]
+followon_recs: []
+infrastructure_dependencies:
+  - "terraform/organization applied (rec-5026, merge ae53954b, step 7 read-back on PR 2296): the Organization with centralized root access, the sit OU with the baseline SCP attached, OrganizationAdmin and its CloudShell lane."
+  - "Two operator sittings of terraform/organization in AWS CloudShell, as org-admin-operator switched to role OrganizationAdmin (Decision 256 cl.3, Decision 252 cl.7 and its 2026-11-20 Update), one each for PR 1 and PR 2, each after its pre-merge plan block. One at a time project-wide. PR 3 has no apply."
+  - "The SIT root e-mail: a company mailbox never used for any AWS account and receiving mail. After PR 1's apply and before PR 2's pre-merge block, the operator's step 4 block appends it to the SecureString /secret/agent-platform-terraform-organization-tfvars as sit_account_email = \"...\" (exactly one new parameter Version), typed twice at a prompt that does not echo it. The act is on Decision 252's list through this plan's Update."
+  - "Running cost: $0 a month (an empty account; IAM, Organizations, SSM standard parameters and root sessions cost nothing). Every sitting fires the foundation's role-switch alarm, and PR 1's apply also fires the policy-change alarm, by design. PR 2's sitting, step 4's PutParameter and step 8's AssumeRoot fire no alarm of their own; each sits inside an alarmed role switch."
+acceptance_criteria:
+  - "rec-5064's acceptance node tests/checks/iam_tf/test_organization_baseline.py::test_sit_account_in_sit_ou_without_close_on_deletion passes, with every other case in the three organization test files (step 1)."
+  - "docs/DECISIONS.md carries exactly the approved Decision 252 Update: scripts.roadmap.approved_text verify --slug sit-account exits 0 on PR 1's head and on PR 3's (step 11)."
+  - "After PR 1's apply (step 7): OPS_NEW_SIDS reads AccountCreate RootAudit TfvarsWrite, MOVE_ACCOUNT True, ROOT_AUDIT_TASK the IAMAuditRootUserCredentials ARN, SIT_ACCOUNTS 0 and ORG_PLAN_EXIT 0."
+  - "After PR 2's apply (steps 7 and 8): SIT_ACCOUNTS 1 and ORG_PLAN_EXIT 0. Step 8 then reads STATE ACTIVE, PARENT_OU sit, OU_POLICIES FullAWSAccess baseline, ACCOUNT_POLICIES FullAWSAccess, ROOT_FEATURES RootCredentialsManagement RootSessions, and ROOT_LOGIN_PROFILE 0, ROOT_ACCESS_KEYS 0 and ROOT_SIGNING_CERTS 0, with ROOT_PASSWORD 0 (or None only when ROOT_LOGIN_PROFILE reads 0)."
+  - "PR 2's step 7 block is posted only after the operator's own words naming the SIT account's creation, and step 9's comment on PR 2 quotes that message's id."
+  - "rec-5064 reads closed by PR 3's Resolves trailer, and T2.57 c11 reads met; both happen only after step 9 has posted step 8's lines."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: >-
+      The three organization text suites (rec-5064's acceptance node first; the PR 2 cases are red until PR 2 lands)
+      plus the guards that sweep every root: the trail-write grant scan, the session-user ban, lock coherence and
+      readonly, and the admin-root gate's own tests.
+    command: bin/venv-python -m pytest tests/checks/iam_tf/test_organization_baseline.py tests/checks/iam_tf/test_organization_admin_grant.py tests/checks/iam_tf/test_organization_alarms.py tests/checks/iam_tf/test_cloudtrail_write_grant_scoped.py tests/checks/iam_tf/test_agent_session_user.py tests/checks/iam_tf/test_validate_terraform_lock_coherence.py tests/validate/test_terraform_lock_readonly.py tests/checks/verification/test_validate_admin_root_premerge_gate.py -q
+    expected: exit 0 on each PR's head.
+    fix_if: a case fails on the real tree -- fix the HCL or template, never the assertion (Decision 235); a node needing more than the scope rows is a plan defect
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: waive
+    graduation_waiver_reason: The graduated shard organization-baseline is kept unchanged (its node is the whole test_organization_baseline.py, so the new acceptance node runs inside it in both tiers); the admin-grant file and the sweep guards are standing suites in both tiers.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Credential-free init, validate and fmt of the root, then the fast tier in the edit loop. Before each PR's handoff,
+      the full tier runs backgrounded with a 2 h limit from the top-level session, read with validation_result
+      --verify-head. Not hermetic: the pr-validate runner has no terraform binary.
+    command: >-
+      TF_CLI_CONFIG_FILE=$HOME/.terraform-mirror.tfrc terraform -chdir=terraform/organization init -backend=false -input=false -lockfile=readonly > /dev/null && terraform -chdir=terraform/organization validate -no-color && terraform fmt -check -recursive terraform/organization &&
+      bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: >-
+      exit 0; validate prints "Success! The configuration is valid."; fmt lists nothing; the fast tier passes; the
+      full tier passes and --verify-head exits 0 for HEAD.
+    fix_if: validate names an attribute -- fix the HCL; init refuses the lock -- the change needs no provider change, so read why rather than update the lock
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The terraform-validate job runs init, validate and fmt on every _TERRAFORM_ROOTS member in CI.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      PR 1 and PR 2 do not declare the plan, so CI's scope check does not run on them. Run validate_scope_boundary
+      through its plan_paths seam on each of their branches.
+    command: >-
+      bin/venv-python -c "from scripts.checks.verification.validate_scope_boundary import validate_scope_boundary as v; f=[]; v(f, plan_paths=['docs/plans/PLAN-sit-account.yaml']); print('SCOPE_FAILS', len(f)); raise SystemExit(1 if f else 0)"
+    expected: SCOPE_FAILS 0 and exit 0.
+    fix_if: a touched path is outside scope -- drop it from that PR, or it is a plan defect (amendment)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It binds this plan's path and the two non-declaring branches only; validate_scope_boundary is already a standing check for declaring PRs, which PR 3 is.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      OPERATOR STEP for PR 2, after step 9 posted PR 1's step 7 lines (TfvarsWrite is live) and before PR 2's step 5
+      block. The act is on Decision 252's list of out-of-Terraform acts through this plan's Update. The operator first
+      confirms in words (always_ask) that the SIT mailbox is a company mailbox never used for any AWS account, and that
+      it receives mail. The build announces the sitting in the thread (the role switch; terraform/organization/CLAUDE.md),
+      writes config/aws-region's value in (BLOCK_NOT_FILLED otherwise) and posts this block, pasted into CloudShell in
+      the OrganizationAdmin role session. It checks the identity, then reads the tfvars value and its Version in one call
+      (TFVARS_VERSION_BEFORE, KEYS_BEFORE, a count of key lines). If sit_account_email is already a key it prints
+      SIT_EMAIL_ALREADY_SET and writes nothing. Otherwise it asks for the address twice at a prompt that does not echo
+      it (read -rs, so it reaches neither the screen nor the shell history), refuses a mismatch (SIT_EMAIL_MISMATCH) and
+      anything but one lowercase address of 6 to 64 letters, digits and ._+-@ (SIT_EMAIL_REJECTED), and appends
+      sit_account_email = "<address>" to the old value in a file only the operator can read (TFVARS_TOO_LARGE at 4,096
+      bytes, the standard tier's limit). It writes that file back as a SecureString under the aws/ssm key (Decision 237
+      cl.4) with put-parameter --overwrite (TFVARS_WRITE_FAILED otherwise), requires the returned Version to be exactly
+      one above the one it read (TFVARS_VERSION_SKEW otherwise: SSM has no compare-and-swap, so a skew means another
+      write raced it), and reads that Version back, printing READBACK_MATCH only when it equals the file and starts
+      with the old value byte for byte. It ends by printing TFVARS_VERSION, KEYS_AFTER and SIT_EMAIL_KEY from one read,
+      never the value. An EXIT trap deletes the files; errors go to ${TMPDIR:-/tmp}/sit-email.err, read in CloudShell
+      only. The paste is the direction.
+    command: >-
+      ( set -o pipefail; umask 077; export LC_ALL=C; R=__REGION__; case "$R" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac; unset AWS_PROFILE; export AWS_REGION="$R" AWS_DEFAULT_REGION="$R";
+      N=/secret/agent-platform-terraform-organization-tfvars; W="${TMPDIR:-/tmp}/sit-email"; L="${TMPDIR:-/tmp}/sit-email.err"; rm -rf "$W"; mkdir -p "$W"; : > "$L"; trap 'rm -rf "$W"' EXIT;
+      printf 'caller-arn check: '; case "$(aws sts get-caller-identity --query Arn --output text 2>> "$L")" in *:assumed-role/OrganizationAdmin/*) echo ADMIN_CHAIN_OK ;; *) echo ADMIN_CHAIN_ABSENT; exit 1 ;; esac;
+      V0=$(aws ssm get-parameter --name $N --with-decryption --output json 2>> "$L" | python3 -c "import json,sys; p=json.load(sys.stdin)['Parameter']; open(sys.argv[1], 'w').write(p['Value']); print(p['Version'])" "$W/old.tfvars" 2>> "$L") && test -s "$W/old.tfvars" || { echo TFVARS_READ_FAILED; exit 1; };
+      echo "TFVARS_VERSION_BEFORE $V0"; echo "KEYS_BEFORE $(grep -c '^[[:space:]]*[a-z_][a-z0-9_]*[[:space:]]*=' "$W/old.tfvars")";
+      if grep -q '^[[:space:]]*sit_account_email[[:space:]]*=' "$W/old.tfvars"; then echo SIT_EMAIL_ALREADY_SET; else
+      read -rs -p 'SIT root e-mail (not shown): ' E; echo; read -rs -p 'Again (not shown): ' E2; echo; [ "$E" = "$E2" ] || { unset E E2; echo SIT_EMAIL_MISMATCH; exit 1; }; unset E2;
+      case "$E" in ''|*[!a-z0-9._+@-]*|*@*@*) unset E; echo SIT_EMAIL_REJECTED; exit 1 ;; ?*@?*.?*) ;; *) unset E; echo SIT_EMAIL_REJECTED; exit 1 ;; esac; [ ${#E} -ge 6 ] && [ ${#E} -le 64 ] || { unset E; echo SIT_EMAIL_REJECTED; exit 1; };
+      { cat "$W/old.tfvars"; [ -z "$(tail -c1 "$W/old.tfvars")" ] || echo; printf 'sit_account_email = "%s"\n' "$E"; } > "$W/new.tfvars"; unset E;
+      [ "$(wc -c < "$W/new.tfvars")" -lt 4096 ] || { echo TFVARS_TOO_LARGE; exit 1; };
+      V1=$(aws ssm put-parameter --name $N --type SecureString --key-id alias/aws/ssm --overwrite --value "file://$W/new.tfvars" --query Version --output text 2>> "$L") || { echo TFVARS_WRITE_FAILED; exit 1; }; [ "$V1" = "$((V0 + 1))" ] || { echo "TFVARS_VERSION_SKEW $V0 $V1"; exit 1; };
+      aws ssm get-parameter --name "$N:$V1" --with-decryption --output json 2>> "$L" | python3 -c "import json,sys; v=json.load(sys.stdin)['Parameter']['Value']; n=open(sys.argv[1]).read(); o=open(sys.argv[2]).read(); print('READBACK_MATCH' if v == n and v.startswith(o) else 'READBACK_MISMATCH')" "$W/new.tfvars" "$W/old.tfvars" 2>> "$L"; echo SIT_EMAIL_WRITTEN; fi;
+      aws ssm get-parameter --name $N --with-decryption --output json 2>> "$L" | python3 -c "import json,sys,re; p=json.load(sys.stdin)['Parameter']; v=p['Value']; print('TFVARS_VERSION', p['Version']); print('KEYS_AFTER', len(re.findall(r'(?m)^[ \t]*[a-z_][a-z0-9_]*[ \t]*=', v))); print('SIT_EMAIL_KEY', len(re.findall(r'(?m)^[ \t]*sit_account_email[ \t]*=', v)))" 2>> "$L" )
+    expected: >-
+      The operator's words for the mailbox, then caller-arn check: ADMIN_CHAIN_OK, TFVARS_VERSION_BEFORE <v>,
+      KEYS_BEFORE <k>, READBACK_MATCH, SIT_EMAIL_WRITTEN, TFVARS_VERSION <v+1>, KEYS_AFTER <k+1> and SIT_EMAIL_KEY 1;
+      on a re-paste after a write, SIT_EMAIL_ALREADY_SET with TFVARS_VERSION equal to TFVARS_VERSION_BEFORE and
+      KEYS_AFTER equal to KEYS_BEFORE. Step 5 for PR 2 then prints the same SIT_EMAIL_KEY and TFVARS_VERSION. The
+      operator sends the lines to the build thread.
+    fix_if: >-
+      BLOCK_NOT_FILLED -- the build re-posts it filled; ADMIN_CHAIN_ABSENT -- switch role and reopen CloudShell in the
+      role; SIT_EMAIL_MISMATCH or SIT_EMAIL_REJECTED -- nothing was written: re-paste and type the address in lowercase
+      twice; TFVARS_TOO_LARGE -- nothing was written: STOP, report (the advanced tier is a plan amendment);
+      TFVARS_READ_FAILED or TFVARS_WRITE_FAILED -- read ${TMPDIR:-/tmp}/sit-email.err in CloudShell: an AccessDenied on
+      ssm or kms is a grant defect (STOP, report). A write may have landed before a failed response, so the operator
+      re-pastes once: SIT_EMAIL_ALREADY_SET with SIT_EMAIL_KEY 1 then means it landed, and the earlier Version is
+      read back by step 5; TFVARS_VERSION_SKEW or READBACK_MISMATCH -- STOP, report: another write raced this one or
+      the stored value is not the file, and the build has the operator compare the two Versions' key counts in the
+      parameter history before anything else; KEYS_AFTER not KEYS_BEFORE plus one after a write, or SIT_EMAIL_KEY 2 or
+      more -- STOP, the file was clobbered or the key duplicated; SIT_EMAIL_ALREADY_SET on the first paste -- STOP,
+      report: a key the operator did not write is there, and this block never prints or replaces it
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      OPERATOR STEP, PRE-MERGE GATE (ADMIN) and ENVIRONMENT CHECK (deploy-paths.yaml pre_merge_live_plan) for PR 1 and
+      for PR 2, at each PR's CI-green head. The operator pastes one block into CloudShell in the OrganizationAdmin role
+      session. It is the foundation's step 5 block without the state-bucket and metric-filter parts. The build announces
+      the sitting in the thread first (the role switch; terraform/organization/CLAUDE.md) and writes the head sha in
+      (BLOCK_NOT_FILLED otherwise). In order, it:
+      - checks the identity and prints caller-arn check: ADMIN_CHAIN_OK only for an assumed-role/OrganizationAdmin/ session;
+      - fetches the head into ${TMPDIR:-/tmp} and installs config/terraform-version's terraform, checked against
+        HashiCorp's SHA256SUMS;
+      - reads the tfvars at their current Version and prints TFVARS_VERSION, SIT_EMAIL_KEY (a count, never the value),
+        SIT_ACCOUNTS (how many accounts are named SIT) and ROOT_TREE;
+      - inits with -lockfile=readonly and prints AWS_PROVIDER;
+      - plans with -lock=false to a saved file and prints COUNTS by action and type, CHANGED (the attribute names of each
+        update), ADDED_SIDS and REMOVED_SIDS (the Sid names an inline policy update adds or drops, names only) and
+        PLAN_DIGEST (sha256 of the sorted action and address lines);
+      - prints EXIT and HEAD.
+      An EXIT trap deletes the clone, tfvars and plan. Terraform errors go to ${TMPDIR:-/tmp}/sit-pre-tf.err, read in
+      CloudShell only. The paste is the direction (Decision 283 cl.3, Decision 256 cl.3).
+    command: >-
+      ( set -o pipefail; H=__PR_HEAD_SHA__; case "$H" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac; W="${TMPDIR:-/tmp}/sit-pre"; L="${TMPDIR:-/tmp}/sit-pre-tf.err";
+      rm -rf "$W"; mkdir -p "$W/bin" "$W/plugins"; : > "$L"; trap 'rm -rf "$W"' EXIT; unset AWS_PROFILE;
+      printf 'caller-arn check: '; case "$(aws sts get-caller-identity --query Arn --output text 2>> "$L")" in *:assumed-role/OrganizationAdmin/*) echo ADMIN_CHAIN_OK ;; *) echo ADMIN_CHAIN_ABSENT; exit 1 ;; esac;
+      { git init -q "$W/repo" && git -C "$W/repo" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git "$H" && git -C "$W/repo" checkout -q --detach FETCH_HEAD; } 2>> "$L" || { echo CLONE_FAILED; exit 1; };
+      R=$(tr -d '[:space:]' < "$W/repo/config/aws-region"); export AWS_REGION="$R" AWS_DEFAULT_REGION="$R" TF_DATA_DIR="$W/tfdata" TF_PLUGIN_CACHE_DIR="$W/plugins" CHECKPOINT_DISABLE=1;
+      V=$(tr -d '[:space:]' < "$W/repo/config/terraform-version"); case "$(uname -m)" in x86_64) P=linux_amd64 ;; aarch64) P=linux_arm64 ;; *) echo UNSUPPORTED_ARCH; exit 1 ;; esac; Z="terraform_${V}_${P}.zip";
+      { curl -fsSL -o "$W/$Z" "https://releases.hashicorp.com/terraform/$V/$Z" && curl -fsSL -o "$W/sums" "https://releases.hashicorp.com/terraform/$V/terraform_${V}_SHA256SUMS" &&
+      ( cd "$W" && grep " $Z\$" sums | sha256sum -c --quiet - ) && unzip -qo "$W/$Z" -d "$W/bin"; } >> "$L" 2>&1 || { echo TERRAFORM_INSTALL_FAILED; exit 1; }; export PATH="$W/bin:$PATH"; echo "TF_VERSION $V";
+      N=/secret/agent-platform-terraform-organization-tfvars; aws ssm get-parameter --name $N --with-decryption --output json 2>> "$L" | python3 -c "import json,sys; p=json.load(sys.stdin)['Parameter']; open(sys.argv[1], 'w').write(p['Value'] + '\n'); print('TFVARS_VERSION', p['Version'])" "$W/vars.tfvars" 2>> "$L"; test -s "$W/vars.tfvars" || { echo TFVARS_ABSENT; exit 1; };
+      echo "SIT_EMAIL_KEY $(grep -c '^[[:space:]]*sit_account_email[[:space:]]*=' "$W/vars.tfvars")"; echo "SIT_ACCOUNTS $(aws organizations list-accounts --query "length(Accounts[?Name=='SIT'])" --output text 2>> "$L")";
+      echo "ROOT_TREE $(git -C "$W/repo" rev-parse HEAD:terraform/organization)"; O="$W/repo/terraform/organization";
+      terraform -chdir="$O" init -input=false -lockfile=readonly -backend-config="region=$R" > /dev/null 2>> "$L" || { echo INIT_FAILED; exit 1; };
+      terraform -chdir="$O" version -json | python3 -c "import json,sys; print('AWS_PROVIDER', json.load(sys.stdin)['provider_selections'].get('registry.terraform.io/hashicorp/aws'))";
+      terraform -chdir="$O" plan -input=false -no-color -lock=false -detailed-exitcode -var-file="$W/vars.tfvars" -out="$W/p.bin" > /dev/null 2>> "$L"; rc=$?;
+      terraform -chdir="$O" show -json "$W/p.bin" > "$W/p.json" 2>> "$L"; python3 -c "import json,sys,collections,hashlib; rc=[r for r in json.load(open(sys.argv[1])).get('resource_changes', []) if r['change']['actions'] != ['no-op'] or r['change'].get('importing')]; k=lambda r: ('import ' if r['change'].get('importing') else '') + '+'.join(r['change']['actions']); d=lambda ch: sorted(x for x in set(ch.get('before') or {}) | set(ch.get('after') or {}) if (ch.get('before') or {}).get(x) != (ch.get('after') or {}).get(x)); print('COUNTS', dict(sorted(collections.Counter(k(r) + ' ' + r['type'] for r in rc).items()))); print('CHANGED', [(r['address'], d(r['change'])) for r in rc if 'update' in r['change']['actions']]); sids=lambda v: {x.get('Sid') for x in json.loads(v)['Statement']} if v else set(); pol=[(sids((r['change'].get('before') or {}).get('policy')), sids((r['change'].get('after') or {}).get('policy'))) for r in rc if r['type'] == 'aws_iam_role_policy' and 'update' in r['change']['actions']]; print('ADDED_SIDS', sorted(set().union(*[a - b for b, a in pol]))); print('REMOVED_SIDS', sorted(set().union(*[b - a for b, a in pol]))); print('PLAN_DIGEST', hashlib.sha256('\n'.join(sorted(k(r) + ' ' + r['address'] for r in rc)).encode()).hexdigest())" "$W/p.json" 2>> "$L";
+      echo "EXIT $rc"; echo "HEAD $H" )
+    expected: >-
+      caller-arn check: ADMIN_CHAIN_OK, TF_VERSION <config/terraform-version>, TFVARS_VERSION <n>, SIT_ACCOUNTS 0,
+      ROOT_TREE <hash>, AWS_PROVIDER 5.100.0 (the committed lock), PLAN_DIGEST <hex>, EXIT 2 and HEAD <head sha>. PR 1: COUNTS
+      {'update aws_iam_role_policy': 1}, CHANGED [('aws_iam_role_policy.organization_admin_ops', ['policy'])],
+      ADDED_SIDS ['AccountCreate', 'RootAudit', 'TfvarsWrite'] and REMOVED_SIDS [] (SIT_EMAIL_KEY is not gated for PR 1). PR 2:
+      SIT_EMAIL_KEY 1, TFVARS_VERSION equal to step 4's TFVARS_VERSION, COUNTS {'create aws_organizations_account': 1}, CHANGED [], ADDED_SIDS [] and REMOVED_SIDS
+      []. Nothing to destroy or
+      replace in either. The operator sends the printed lines to the build thread.
+    fix_if: >-
+      BLOCK_NOT_FILLED -- the build re-posts it filled; ADMIN_CHAIN_ABSENT -- switch role and reopen CloudShell in the
+      role; PR 2's TFVARS_VERSION not step 4's -- STOP, the tfvars changed after step 4: report, never re-paste step 4 over it; SIT_ACCOUNTS not 0 -- an account named SIT already exists outside state: STOP, the import recovery in
+      context, never a second create; AWS_PROVIDER not 5.100.0 -- STOP, the lock moved: re-read account.go at that
+      version before PR 2; any other address, a destroy or a replace -- STOP and report; INIT_FAILED, EXIT 1 or any
+      *_FAILED / TFVARS_ABSENT -- read ${TMPDIR:-/tmp}/sit-pre-tf.err in CloudShell, fix and re-paste; a new head re-runs
+      this step
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: >-
+      The build session, after the operator has sent step 5's lines. It checks them against step 5's expected lines,
+      confirms the counts against the PR head's diff, and posts a counts-only comment on the PR with the head sha:
+      COUNTS, CHANGED, ADDED_SIDS, REMOVED_SIDS, SIT_ACCOUNTS, EXIT and the four pins (PLAN_DIGEST, ROOT_TREE, TFVARS_VERSION, TF_VERSION),
+      labelled operator-reported from the operator's CloudShell. No AWS credential is used.
+    command: >-
+      mcp__github__pull_request_read(method="get", owner="otl-labs", repo="ontheloop", pullNumber=<PR>) -> head sha equals
+      the HEAD line (after a TREE_MISMATCH re-run of step 5 at the merge sha, HEAD equals that merge sha instead); then mcp__github__add_issue_comment on the PR with the lines above
+    expected: Every line matches step 5's expected, compared with whitespace collapsed (text output joins lists with tabs); HEAD equals the PR's current head sha; the comment carries names, counts, hashes and shas only.
+    fix_if: a line differs -- do not post success; report the exact line to the operator; HEAD differs from the current head (or from the merge sha on a TREE_MISMATCH re-run) -- step 5 is re-posted for the right sha
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: >-
+      OPERATOR STEP after each merge: one block pasted into CloudShell in the OrganizationAdmin role session. It is the
+      foundation's step 7 block, with a read-back for this plan. Before posting it the build:
+      - announces the sitting in the thread (the role switch, and for PR 1 the policy write and its alarm;
+        terraform/organization/CLAUDE.md);
+      - writes in the merge sha and step 6's four pins;
+      - checks locally that git rev-parse <merge sha>:terraform/organization equals ROOT_TREE;
+      - for PR 2, posts it only after the operator's own words naming the SIT account's creation (an approve line or a
+        paste of an earlier block does not cover it).
+      In CloudShell the block repeats step 5's identity check, fetch and install. It refuses a different root tree
+      (TREE_MISMATCH), terraform version (TF_VERSION_CHANGED) or tfvars Version (TFVARS_VERSION_CHANGED), and reads
+      the tfvars at exactly that Version. It refuses to go on (SIT_PRESENT_BEFORE_APPLY) unless no account is named SIT
+      and no account creation is running, which holds for PR 1 and PR 2 and stops a re-paste after a timed-out create;
+      the recovery blocks, which expect SIT to exist, carry no such guard. It inits with -lockfile=readonly and plans with the state lock to a saved
+      file. It applies that file only when the plan exit is 2 and its PLAN_DIGEST equals step 6's, then re-plans and
+      reads back OPS_NEW_SIDS, MOVE_ACCOUNT, ROOT_AUDIT_TASK, SIT_ACCOUNTS and CREATE_IN_PROGRESS (a count of account creations still running). Otherwise it prints APPLY_SKIPPED with
+      COUNTS. Errors go to ${TMPDIR:-/tmp}/sit-merge-tf.err, read in CloudShell only. No approve line is asked; the paste
+      is the direction.
+    command: >-
+      ( set -o pipefail; M=__MERGE_SHA__; XD=__PLAN_DIGEST__; XT=__ROOT_TREE__; XV=__TFVARS_VERSION__; XF=__TF_VERSION__; case "$M$XD$XT$XV$XF" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac;
+      W="${TMPDIR:-/tmp}/sit-merge"; L="${TMPDIR:-/tmp}/sit-merge-tf.err"; rm -rf "$W"; mkdir -p "$W/bin" "$W/plugins"; : > "$L"; trap 'rm -rf "$W"' EXIT; unset AWS_PROFILE;
+      printf 'caller-arn check: '; case "$(aws sts get-caller-identity --query Arn --output text 2>> "$L")" in *:assumed-role/OrganizationAdmin/*) echo ADMIN_CHAIN_OK ;; *) echo ADMIN_CHAIN_ABSENT; exit 1 ;; esac;
+      { git init -q "$W/repo" && git -C "$W/repo" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git "$M" && git -C "$W/repo" checkout -q --detach FETCH_HEAD; } 2>> "$L" || { echo CLONE_FAILED; exit 1; };
+      [ "$(git -C "$W/repo" rev-parse HEAD:terraform/organization)" = "$XT" ] || { echo TREE_MISMATCH; exit 1; };
+      R=$(tr -d '[:space:]' < "$W/repo/config/aws-region"); export AWS_REGION="$R" AWS_DEFAULT_REGION="$R" TF_DATA_DIR="$W/tfdata" TF_PLUGIN_CACHE_DIR="$W/plugins" CHECKPOINT_DISABLE=1;
+      V=$(tr -d '[:space:]' < "$W/repo/config/terraform-version"); [ "$V" = "$XF" ] || { echo TF_VERSION_CHANGED; exit 1; }; case "$(uname -m)" in x86_64) P=linux_amd64 ;; aarch64) P=linux_arm64 ;; *) echo UNSUPPORTED_ARCH; exit 1 ;; esac; Z="terraform_${V}_${P}.zip";
+      { curl -fsSL -o "$W/$Z" "https://releases.hashicorp.com/terraform/$V/$Z" && curl -fsSL -o "$W/sums" "https://releases.hashicorp.com/terraform/$V/terraform_${V}_SHA256SUMS" &&
+      ( cd "$W" && grep " $Z\$" sums | sha256sum -c --quiet - ) && unzip -qo "$W/$Z" -d "$W/bin"; } >> "$L" 2>&1 || { echo TERRAFORM_INSTALL_FAILED; exit 1; }; export PATH="$W/bin:$PATH";
+      N=/secret/agent-platform-terraform-organization-tfvars; [ "$(aws ssm get-parameter --name $N --query Parameter.Version --output text 2>> "$L")" = "$XV" ] || { echo TFVARS_VERSION_CHANGED; exit 1; };
+      aws ssm get-parameter --name "$N:$XV" --with-decryption --query Parameter.Value --output text > "$W/vars.tfvars" 2>> "$L" && test -s "$W/vars.tfvars" || { echo TFVARS_ABSENT; exit 1; }; O="$W/repo/terraform/organization";
+      PRE=$(aws organizations list-accounts --query "length(Accounts[?Name=='SIT'])" --output text 2>> "$L") || { echo SIT_READ_FAILED; exit 1; }; IP=$(aws organizations list-create-account-status --states IN_PROGRESS --query 'length(CreateAccountStatuses)' --output text 2>> "$L") || { echo CREATE_STATUS_READ_FAILED; exit 1; }; [ "$PRE" = 0 ] && [ "$IP" = 0 ] || { echo "SIT_PRESENT_BEFORE_APPLY $PRE $IP"; exit 1; };
+      terraform -chdir="$O" init -input=false -lockfile=readonly -backend-config="region=$R" > /dev/null 2>> "$L" || { echo INIT_FAILED; exit 1; };
+      terraform -chdir="$O" plan -input=false -no-color -detailed-exitcode -var-file="$W/vars.tfvars" -out="$W/merge.bin" > /dev/null 2>> "$L"; rc=$?; echo "MERGE_PLAN_EXIT $rc";
+      D=$(terraform -chdir="$O" show -json "$W/merge.bin" 2>> "$L" | python3 -c "import json,sys,hashlib; rc=[r for r in json.load(sys.stdin).get('resource_changes', []) if r['change']['actions'] != ['no-op'] or r['change'].get('importing')]; k=lambda r: ('import ' if r['change'].get('importing') else '') + '+'.join(r['change']['actions']); print(hashlib.sha256('\n'.join(sorted(k(r) + ' ' + r['address'] for r in rc)).encode()).hexdigest())" 2>> "$L");
+      if [ "$rc" = 2 ] && [ "$D" = "$XD" ]; then terraform -chdir="$O" apply -input=false -no-color "$W/merge.bin" 2>> "$L" | grep -E '^Apply complete!'; echo "APPLY_EXIT $?";
+      terraform -chdir="$O" plan -input=false -no-color -detailed-exitcode -var-file="$W/vars.tfvars" > /dev/null 2>> "$L"; echo "ORG_PLAN_EXIT $?";
+      { Q="aws iam get-role-policy --role-name OrganizationAdmin --policy-name OrganizationAdminOps --output text --query";
+      echo "OPS_NEW_SIDS $($Q "PolicyDocument.Statement[?Sid=='AccountCreate' || Sid=='RootAudit' || Sid=='TfvarsWrite'].Sid")"; echo "MOVE_ACCOUNT $($Q "contains(PolicyDocument.Statement[?Sid=='OrgManage'].Action[], 'organizations:MoveAccount')")";
+      echo "ROOT_AUDIT_TASK $($Q "PolicyDocument.Statement[?Sid=='RootAudit'].Condition.StringEquals.\"sts:TaskPolicyArn\"")"; echo "SIT_ACCOUNTS $(aws organizations list-accounts --query "length(Accounts[?Name=='SIT'])" --output text)"; echo "CREATE_IN_PROGRESS $(aws organizations list-create-account-status --states IN_PROGRESS --query 'length(CreateAccountStatuses)' --output text)"; } 2>> "$L";
+      else echo APPLY_SKIPPED; [ "$rc" = 2 ] && terraform -chdir="$O" show -json "$W/merge.bin" 2>> "$L" | python3 -c "import json,sys,collections; rc=json.load(sys.stdin).get('resource_changes', []); print('COUNTS', dict(sorted(collections.Counter(('import ' if r['change'].get('importing') else '') + '+'.join(r['change']['actions']) + ' ' + r['type'] for r in rc if r['change']['actions'] != ['no-op'] or r['change'].get('importing')).items())))" 2>> "$L"; fi; echo "MERGE_SHA $M" )
+    expected: >-
+      caller-arn check: ADMIN_CHAIN_OK, MERGE_PLAN_EXIT 2, "Apply complete!" with step 5's counts, APPLY_EXIT 0,
+      ORG_PLAN_EXIT 0, OPS_NEW_SIDS AccountCreate RootAudit TfvarsWrite (any order), MOVE_ACCOUNT True, ROOT_AUDIT_TASK
+      arn:aws:iam::aws:policy/root-task/IAMAuditRootUserCredentials and MERGE_SHA <merge sha>. SIT_ACCOUNTS is 0 after
+      PR 1 and 1 after PR 2; CREATE_IN_PROGRESS 0. The operator sends the lines to the build thread.
+    fix_if: >-
+      BLOCK_NOT_FILLED -- the build re-posts it filled; SIT_READ_FAILED or CREATE_STATUS_READ_FAILED -- nothing was
+      planned: read ${TMPDIR:-/tmp}/sit-merge-tf.err in CloudShell, fix and re-paste; SIT_PRESENT_BEFORE_APPLY -- nothing
+      was planned or applied:
+      STOP, an account named SIT exists or a create is running, so read step 8's block and take the matching recovery,
+      never a create; TREE_MISMATCH, TF_VERSION_CHANGED or TFVARS_VERSION_CHANGED --
+      nothing was planned: step 5 re-runs at the merge sha and the build re-posts this block with the new pins;
+      APPLY_SKIPPED -- nothing was applied: send COUNTS too, the build reports the difference as a plan defect, never a
+      second paste; APPLY_EXIT not 0 on PR 1 -- STOP, read ${TMPDIR:-/tmp}/sit-merge-tf.err in CloudShell and report
+      (PR 2 does not start); APPLY_EXIT not 0 on PR 2 with SIT_ACCOUNTS 0, CREATE_IN_PROGRESS 0 and a FailureReason
+      in the err file (for example EMAIL_ALREADY_EXISTS or an account limit) -- CreateAccount failed and created
+      nothing: STOP and report, the operator decides; APPLY_EXIT not 0 on PR 2 with CREATE_IN_PROGRESS above 0 or a
+      timeout in the err file -- the create may still finish outside state: STOP and report, and the operator decides.
+      They may re-paste step 8's read-only block until it reads STATE ACTIVE, or SIT_ABSENT with CREATE_IN_PROGRESS 0;
+      recovery (2) runs only on their direction if the account exists. Step 7 is never re-pasted to retry a create
+      without the operator's fresh words naming it; any other PR 2 combination -- STOP and report; APPLY_EXIT not 0 on PR 2 after the account exists (a move failure leaves it tainted in state, or it
+      is missing from state) -- STOP, the operator reads ${TMPDIR:-/tmp}/sit-merge-tf.err in CloudShell only, and only
+      the matching recovery in context runs on the operator's direction; ORG_PLAN_EXIT 2 after an apply -- STOP and
+      report; never apply a plan that replaces or destroys aws_organizations_account.sit
+    hermetic: false
+    graduation: not-applicable
+  - step: 8
+    phase: post-deploy
+    action: >-
+      OPERATOR STEP after PR 2's step 7. A read-only block pasted into CloudShell in the OrganizationAdmin role session,
+      after the build announces the sitting in the thread (the role switch; terraform/organization/CLAUDE.md); the build
+      writes config/aws-region's value in (BLOCK_NOT_FILLED otherwise). It reads SIT's id by name into a
+      shell variable that is never printed, then reads from the management account:
+      - STATE (the Account State field; Status is retired);
+      - PARENT_OU (the parent's name) and OU_POLICIES;
+      - ACCOUNT_POLICIES (the SCPs on the account itself);
+      - ROOT_FEATURES.
+      It then opens a 900-second root session into SIT with sts assume-root and the IAMAuditRootUserCredentials task
+      policy, through the project region's STS endpoint (AssumeRoot refuses the global one). With those credentials,
+      exported only inside the block's subshell, get-account-summary prints ROOT_PASSWORD, ROOT_ACCESS_KEYS,
+      ROOT_SIGNING_CERTS and ROOT_MFA (AccountPasswordPresent, AccountAccessKeysPresent,
+      AccountSigningCertificatesPresent, AccountMFAEnabled), and get-login-profile prints ROOT_LOGIN_PROFILE 0 on
+      NoSuchEntity (no root password), a second read of the password that does not rest on the summary key.
+      This is Decision 252 cl.7's read-back, not an out-of-Terraform act; the baseline's DenyRootUser exempts
+      aws:AssumedRoot sessions. Errors go to ${TMPDIR:-/tmp}/sit-audit.err, read in CloudShell only. It may be re-pasted.
+    command: >-
+      ( set -o pipefail; R=__REGION__; case "$R" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac; export AWS_REGION="$R" AWS_DEFAULT_REGION="$R"; L="${TMPDIR:-/tmp}/sit-audit.err"; : > "$L"; unset AWS_PROFILE;
+      printf 'caller-arn check: '; case "$(aws sts get-caller-identity --query Arn --output text 2>> "$L")" in *:assumed-role/OrganizationAdmin/*) echo ADMIN_CHAIN_OK ;; *) echo ADMIN_CHAIN_ABSENT; exit 1 ;; esac;
+      echo "CREATE_IN_PROGRESS $(aws organizations list-create-account-status --states IN_PROGRESS --query 'length(CreateAccountStatuses)' --output text 2>> "$L")";
+      A=$(aws organizations list-accounts --query "Accounts[?Name=='SIT'].Id" --output text 2>> "$L") || { echo SIT_READ_FAILED; exit 1; }; case "$A" in [0-9]*) ;; *) echo SIT_ABSENT; exit 1 ;; esac; case "$A" in *[!0-9]*) echo SIT_NOT_UNIQUE; exit 1 ;; esac;
+      echo "STATE $(aws organizations describe-account --account-id "$A" --query Account.State --output text 2>> "$L")";
+      read -r PT PI <<< "$(aws organizations list-parents --child-id "$A" --query 'Parents[0].[Type,Id]' --output text 2>> "$L")";
+      if [ "$PT" = ORGANIZATIONAL_UNIT ]; then echo "PARENT_OU $(aws organizations describe-organizational-unit --organizational-unit-id "$PI" --query OrganizationalUnit.Name --output text 2>> "$L")"; echo "OU_POLICIES $(aws organizations list-policies-for-target --target-id "$PI" --filter SERVICE_CONTROL_POLICY --query 'sort(Policies[].Name)' --output text 2>> "$L")"; else echo "PARENT_OU $PT"; fi;
+      echo "ACCOUNT_POLICIES $(aws organizations list-policies-for-target --target-id "$A" --filter SERVICE_CONTROL_POLICY --query 'sort(Policies[].Name)' --output text 2>> "$L")"; echo "ROOT_FEATURES $(aws iam list-organizations-features --query 'sort(EnabledFeatures)' --output text 2>> "$L")";
+      read -r K S T <<< "$(aws sts assume-root --region "$R" --target-principal "$A" --task-policy-arn arn=arn:aws:iam::aws:policy/root-task/IAMAuditRootUserCredentials --duration-seconds 900 --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text 2>> "$L")"; test -n "$T" || { echo ASSUME_ROOT_FAILED; exit 1; };
+      export AWS_ACCESS_KEY_ID="$K" AWS_SECRET_ACCESS_KEY="$S" AWS_SESSION_TOKEN="$T"; unset K S T A PI;
+      aws iam get-account-summary --query 'SummaryMap.[AccountPasswordPresent,AccountAccessKeysPresent,AccountSigningCertificatesPresent,AccountMFAEnabled]' --output text 2>> "$L" | awk '{print "ROOT_PASSWORD " $1; print "ROOT_ACCESS_KEYS " $2; print "ROOT_SIGNING_CERTS " $3; print "ROOT_MFA " $4}';
+      if aws iam get-login-profile > /dev/null 2> "${TMPDIR:-/tmp}/sit-lp.err"; then echo "ROOT_LOGIN_PROFILE 1"; elif grep -q NoSuchEntity "${TMPDIR:-/tmp}/sit-lp.err"; then echo "ROOT_LOGIN_PROFILE 0"; else cat "${TMPDIR:-/tmp}/sit-lp.err" >> "$L"; echo "ROOT_LOGIN_PROFILE error"; fi )
+    expected: >-
+      caller-arn check: ADMIN_CHAIN_OK, CREATE_IN_PROGRESS 0, STATE ACTIVE, PARENT_OU sit, OU_POLICIES FullAWSAccess baseline,
+      ACCOUNT_POLICIES FullAWSAccess, ROOT_FEATURES RootCredentialsManagement RootSessions, ROOT_PASSWORD 0,
+      ROOT_ACCESS_KEYS 0, ROOT_SIGNING_CERTS 0, ROOT_MFA 0, ROOT_LOGIN_PROFILE 0. ROOT_MFA is reported but is not a pass condition: a root
+      with no password cannot hold an MFA device, so the three credential lines decide. The operator sends the lines
+      to the build thread.
+    fix_if: >-
+      BLOCK_NOT_FILLED -- the build re-posts it filled; SIT_READ_FAILED -- read ${TMPDIR:-/tmp}/sit-audit.err in
+      CloudShell, fix and re-paste; SIT_ABSENT -- step 7 did not create it: read step 7's lines;
+      SIT_NOT_UNIQUE -- STOP, two accounts named SIT; STATE PENDING_ACTIVATION -- not a failure, re-paste later and
+      report if it is not ACTIVE within the hour; PARENT_OU ROOT -- step 7's ORG_PLAN_EXIT decides: 1 (prevent_destroy
+      refusing a tainted replace) means the account is in state, recovery (1); 2 (a fresh create planned) means it is
+      not, recovery (2); ASSUME_ROOT_FAILED --
+      read ${TMPDIR:-/tmp}/sit-audit.err in CloudShell: a region or RootSessions fault is fixed and re-pasted, an
+      AccessDenied is a grant defect (STOP, report); ROOT_PASSWORD, ROOT_ACCESS_KEYS or ROOT_SIGNING_CERTS 1 -- STOP,
+      report to the operator (root credentials exist, so centralized root access was not in force at creation); any
+      ROOT_PASSWORD None with ROOT_LOGIN_PROFILE 0 -- the summary omits the key and the login-profile read proves no
+      root password, so report both and pass; ROOT_LOGIN_PROFILE 1 or error -- STOP, report; any other root line, or STATE,
+      reading None, empty or missing -- STOP, report which (fail closed, never read as 0 or
+      ACTIVE; an old CLI without the Account State member prints None: update the CLI in CloudShell and re-paste)
+    hermetic: false
+    graduation: not-applicable
+  - step: 9
+    phase: post-deploy
+    action: >-
+      The build session, after the operator has sent each merged PR's step 7 lines (and, for PR 2, step 8's). It checks
+      them against those steps' expected lines and posts a counts-only comment on the merged PR naming the merge sha,
+      labelled operator-reported from the operator's CloudShell. PR 2's comment also quotes the message id of the
+      operator's words naming the creation. No AWS credential is used. PR 2 starts only after PR 1's comment; PR 3
+      starts only after PR 2's.
+    command: >-
+      mcp__github__add_issue_comment on the merged PR with the merge sha and the lines of step 7 (and step 8 for PR 2)
+    expected: Every line matches, compared with whitespace collapsed (text output joins lists with tabs; a list's order is as stated, except OPS_NEW_SIDS, compared as a set because the read follows the template's statement order); the comment carries names, states, counts and shas only.
+    fix_if: a line differs -- do not post success; report the line to the operator; the next PR does not start
+    hermetic: false
+    graduation: not-applicable
+  - step: 10
+    phase: post-deploy
+    action: rec-5064 closed by PR 3's squash Resolves trailer, read back from the build session.
+    command: bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids; rows, _ = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5064']); print(rows[0]['id'], rows[0]['status'])"
+    expected: rec-5064 closed
+    fix_if: still open after the closure job ran -- read ci.yml's closure job log; never close by hand
+    hermetic: false
+    graduation: not-applicable
+  - step: 11
+    phase: pre-deploy
+    action: DECISIONS.md carries exactly the approved Decision 252 Update (PR 1, and PR 3 by the landed rule).
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug sit-account
+    expected: exit 0
+    fix_if: 'a block differs: apply the sidecar block exactly; never edit the sidecar'
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: validate_merge_step already enforces it on every declaring build PR
+test_obligations:
+  - source: terraform/organization/accounts.tf
+    behavior: SIT in the sit OU, close_on_deletion false, prevent_destroy, billing DENY, the two ignore_changes, the two depends_on entries, a name inside the name family
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_organization_baseline.py::test_sit_account_in_sit_ou_without_close_on_deletion
+    red_green_expectation: red before PR 2 (no account resource), green after
+  - source: terraform/organization/variables.tf
+    behavior: sit_account_email sensitive with no default, with the lowercase validation (red when either is dropped)
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_organization_baseline.py::test_sit_account_in_sit_ou_without_close_on_deletion
+    red_green_expectation: red before PR 2
+  - source: terraform/organization/policies/organization_admin.json.tftpl
+    behavior: AccountCreate exactly CreateAccount, MoveAccount in OrgManage, RootAudit exactly sts:AssumeRoot under the one task-policy condition, TfvarsWrite exactly ssm:PutParameter on the one parameter ARN; operator-only verbs still absent; under the size caps
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_organization_admin_grant.py
+    red_green_expectation: the AccountCreate, RootAudit, TfvarsWrite and MoveAccount cases red before PR 1
+  - source: tests/checks/iam_tf/test_organization_admin_grant.py
+    behavior: the new pinned sets and their red cases
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_organization_admin_grant.py
+    red_green_expectation: red against main's template, green after PR 1
+  - source: tests/checks/iam_tf/test_organization_baseline.py
+    behavior: the acceptance node, the account in the name family and their red cases
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_organization_baseline.py
+    red_green_expectation: red against main's accounts.tf, green after PR 2
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: T2.57 c11 met
+    verification_step: 2
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: Roadmap bookkeeping validated by the roadmap schema checks in both tiers; a status flip has no executable behaviour.
+  - source: docs/DECISIONS.md
+    behavior: Decision 252 carries the approved Update
+    verification_step: 11
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug sit-account
+    waiver_reason: approved wording verified by approved_text and validate_merge_step; no behaviour of its own
+constraints:
+  - "One admin act at a time across the project: no organization sitting beside any other admin apply, and PR 2 only after step 9 posted PR 1's step 7 lines."
+  - "PR 2's step 7 block is posted only after the operator's own words naming the SIT account's creation (irreversible). An approve line or the paste of an earlier block does not cover it."
+  - "No agent session holds or uses a management-account credential (Decision 256 cl.3). Every AWS call is in a block the operator pastes; the build session reads only GitHub and the rec warehouse."
+  - "Never print or commit an account id, e-mail, credential or a rendered policy (Decision 290 cl.2, Decision 239). Blocks print names, states, counts, booleans, hashes and shas only. SIT's id and the root-session credentials live in shell variables inside one subshell, and error files are read in CloudShell only."
+  - "Never apply a plan that replaces or destroys aws_organizations_account.sit. Closing or removing an account is the operator's alone, and OrganizationAdmin holds no CloseAccount or RemoveAccountFromOrganization."
+  - "No rescue agents or workaround loops (Decision 55); a block that prints an unexpected line stops, and is never re-pasted without a fresh read of the cause."
+  - "docs/DECISIONS.md changes by exactly the sidecar's block, in PR 1; any other wording change goes back to the plan owner."
+context:
+  - "Operator: SIT has no root credentials, by centralized root access (card cmsg_01DE2cGfmCsT1URMgE9SxkYhGjmFNyLPNZDnQXMmt9FRmq, 2026-11-11 13:01Z); plain Organizations (2026-11-09, Decision 252 cl.2). Benjamin chose on cards: remove the account-create grant in the PROD-joining PR (cmsg_01DE2cGfmCsT1URMgE9SxkYhFEModu1omCrKgquuna6gcr, 2026-11-11 15:38Z); SIT billing access DENY (cmsg_01DE2cGfmCsT1URMgE9SxkYhSz5wQkp53y8Axfbr7c9Wed, 2026-11-11 15:38Z); the read-only root audit session rather than AssumeRole into SIT's OrganizationAccountAccessRole (cmsg_01DE2cGfmCsT1URMgE9SxkYhUamneiMzhqXQLUpNPaKF3q, 2026-11-21 14:47Z). He then said 'write the plan' (cmsg_01DE2cGfmCsT1URMgE9SxkYhWoaoqQgvZ7J84o1VxSTmLA, 2026-11-21 14:47Z) after /mnt/project-files/sit-account-create/PRESENTATION-2.md. His 2026-11-11 'write the plan' bound the earlier management-environment draft, which Decision 256 cl.3 superseded. On 2026-12-03 16:07Z he answered critique r8's escalation on card cmsg_01DE2cGfmCsT1URMgE9SxkYhKbdysa1rxzZobC6UmbqfWq: the write grant plus a Decision 252 Update (over the grant with a console edit, or a root sign-in each time), and confirmed in words that the plan continues (cmsg_01DE2cGfmCsT1URMgE9SxkYhCBb5iDHPSNB5ckMeE8JLhB)."
+  - "Foundation: rec-5026 applied at merge ae53954b; step 7 read-back on PR 2296 (comment 7045186168); T2.57 c4 met (#2310). The first paste applied everything except the baseline SCP, because aws_organizations_policy.baseline raced the Organization. The remainder applied on a second paste, and rec-5465 adds that depends_on. This plan's account carries explicit depends_on for the same reason."
+  - "Decision-scout r3 NO_FLAGS on the written plan (/mnt/project-files/sit-account-create/SCOUT-r3.md). Decisions triaged: 228 of 228. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.9 3/5. CITE: Decision 252 cl.2, cl.7 with its 2026-11-20 Update, cl.8; 256 cl.3; 126 cl.1; 248 cl.6; 237 cl.2-3; 101; 202 cl.2 and cl.4; 247 cl.3; 136. r2 (SCOUT-r2.md, on the presented approach) had two NOTE flags, both resolved by this text: assume-root is named cl.7's read-back in step 8 and on the card, and the sequencing line orders the build against rec-5465. r1 (SCOUT-r1.md) flags were all resolved by the foundation."
+  - "Advisor (blind Fable consult 2026-11-11, /mnt/project-files/sit-account-create/ADVICE.md). Still adopted: grant first in its own PR, then the account; no quota pre-check (over quota CreateAccount creates nothing); two named recoveries; ignore_changes on the attributes that reads never return. Superseded by Decision 256 cl.3: the agent-run helper in scripts/aws_identity.py and its proxy STS client. The read-back is now an operator block, and no repo code changes outside terraform/organization and its tests."
+  - "Advisor r2 (blind Fable consult 2026-12-03, /mnt/project-files/sit-account-create/ADVICE-r2.md) on the tfvars write: the write grant, with the Update worded for every later edit of the value so rec-5065 needs no further Update. Adopted into step 4: value and Version in one read, the new Version must be exactly one above it (SSM has no compare-and-swap), the old value preserved byte for byte, the address typed twice, a 6-64 length guard, --key-id alias/aws/ssm passed explicitly and no kms grant (the AWS-managed key is not access-controlled); step 5 pins step 4's Version for PR 2. Not adopted: a key-generic block (rec-5065 writes its own) and an ssm:Overwrite condition (its behaviour unverified). Step 4 was stub-tested in this session against a fake aws CLI: write, re-paste, mismatch, uppercase, short, Version skew and a value with no trailing newline."
+  - "Provider fact (hashicorp/aws v5.100.0, the committed lock; internal/service/organizations/account.go read 2026-11-21). CreateAccount, with default_tags as account tags, is followed by DescribeCreateAccountStatus polling (create timeout 10 min), d.SetId, then ListParents and MoveAccount when parent_id differs. So SIT sits seconds in the root under FullAWSAccess, with no credentials and no workload, and a failed move leaves the account tainted in state. Only FinalizingOrganizationException is retried, never AccessDenied, which is why the grant is applied and read back first. email, role_name and iam_user_access_to_billing are ForceNew; name is updated in place through account:PutAccountName, which is not granted. The read still sets the computed status from the retired Account Status (an empty value, no diff)."
+  - "AWS facts (docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user-privileged-task.html and STS API_AssumeRoot, read 2026-11-21). AssumeRoot must go to a regional STS endpoint; TargetPrincipal takes the member account id; the session lasts at most 900 seconds. The IAMAuditRootUserCredentials task policy denies everything but ListAccessKeys, ListSigningCertificates, GetLoginProfile, ListMFADevices, GetAccountSummary, GetUser and GetAccessKeyLastUsed, all but GetAccountSummary only on the root resource. Root credentials of an account created under RootCredentialsManagement are asserted by step 8's read, not assumed."
+  - "PR shape: three PRs under one plan. PR 1 (grant and grant tests; reversible) and PR 2 (variable, account, acceptance node; irreversible) do not declare the plan, and step 3 is their scope check. PR 3 (bookkeeping only, after step 9 posted step 8's lines) declares it, flips c11 and carries 'Resolves: rec-5064'. It is one plan rather than an atomic grant plan, because the grant has no purpose without the account (the advisor's two-PR answer; the foundation's rec-5066 uses the same non-declaring seam). If PR 2's apply fails, rec-5064 and c11 stay open and PR 3 waits for the recovery and a passing step 8. Operator pastes: steps 5 and 7 for each of PR 1 and PR 2, step 4 and step 8 once each."
+  - "Approvals at build start: none -- no agent session runs an admin step or holds an admin profile here (Decision 256 cl.3), so the hook asks no admin-credential, secret-read or tf-state-change line in any session of this build. The operator's paste of each CloudShell block (steps 5, 7 and 8) is the direction for it (Decision 283 cl.3; the rec-5026 precedent). In the build session: the final-diff word on PR 1 and PR 2 (IAM text) and step 10's rec read, which needs no approval."
+  - "Asked at the step, not at build start: the operator's step 4 mailbox words and their paste of step 4's write block; their own words naming the SIT account's creation before PR 2's step 7 block is posted; the final-diff word on PR 1 and PR 2."
+  - "V3 resolution: the posted step 6 evidence (the operator's step 5 block at each PR's current head) substitutes for pre-merge post-deploy evidence. The behavioural acceptance is steps 7 and 8 after merge, posted counts-only by step 9 on each merged PR. PR 3 has no terraform diff and carries no step 5 evidence; its V3 evidence is step 8's lines posted on PR 2."
+  - "LAMBDA-DEPLOY DEFERRED (Decision 79): compute_affected_artifacts(scope) = {'data-pipeline': ['docs/ROADMAP-PLATFORM.yaml']}, a packaged asset of the active artifact. No build, deploy or smoke test is owed: the change is c11's status only, and the asset refreshes with the next governed deploy (rec-2910 over-inclusion). Precedent: PLAN-sit-organization, PLAN-sit-decision."
+  - "Wording (Decision 279): docs/DECISIONS.md is in the gated set, so the Decision 252 Update is in the sidecar docs/plans/approved/sit-account.yaml, checked by plan_wording_check (gate_rounds) and approved by the operator in a Decision 246 approval run. It lands in PR 1 beside the grant it names; PR 3, the declaring PR, passes approved_text verify because the block has landed. No other scope file is gated. Decision 275's contract byte caps do not apply: no docs/contracts file is in scope."
+  - "Shared files (plan_obligations 2026-12-03): docs/DECISIONS.md and docs/ROADMAP-PLATFORM.yaml are also scoped by unbuilt plans; whichever builds second rebases and re-runs step 11 and the fast tier. ROADMAP-PLATFORM.yaml reads NEAR_CAP against its line budget: PR 3 changes one criterion status and adds no line, so no relief step; the build re-runs plan_obligations on main and stops for an amendment if PR 3 would add lines."
+  - "Sequencing. rec-5465 (the baseline policy's depends_on, open with no PR on 2026-11-21) also edits test_organization_baseline.py and terraform/organization. The build checks it at start: if its PR is open, this build waits for it to merge and for any sitting it needs; if it lands between this build's step 5 and step 7, TREE_MISMATCH stops step 7, and step 5 re-runs on the new tree. rec-5466 (OrganizationAdmin can widen its own grant) may remove SelfRole's iam:PutRolePolicy. Both PR 1's apply and rec-5065's removal of AccountCreate rely on that verb, so if it is gone before PR 1 applies, STOP for an amendment."
+  - "Recoveries, here and not in terraform/organization/CLAUDE.md (that file is gated, Decision 279, and the procedure is one-shot). (1) A failed move leaves the account tainted in state. On the operator's direction the build posts a filled block that runs terraform untaint aws_organizations_account.sit in the role session with step 7's identity check, fetch and pins; then step 5 and step 7 apply only a plan with exactly one in-place parent_id update. (2) An account created but not saved to state, where a re-apply would fail on the duplicate e-mail. A further non-declaring PR inside the variables.tf and accounts.tf scope rows adds var.sit_account_id (sensitive, no default) and an import block whose id is that variable, with its own steps 1-3 and a red/green case in test_organization_baseline.py (the import id is var.sit_account_id, the variable is sensitive, no literal id). In its step 5 and step 7 blocks the operator's shell sets TF_VAR_sit_account_id from organizations list-accounts by name, never a literal, and the expected plan is 1 import, plus the in-place parent_id update if the move had not run. Those blocks keep plan stdout at /dev/null and apply stdout behind the ^Apply complete! grep, as steps 5 and 7 do, because terraform prints an import's id ('Preparing import... [id=...]') even when the variable is sensitive. Anything wider is a plan amendment. Never apply a replace or destroy of the account; a later removal from state is a removed block with destroy = false."
+  - "Carried (update_rec 2026-11-21 ~14:58Z, each read back): rec-5064's scope now names RootAudit instead of AssumeRole into OrganizationAccountAccessRole, with AccountCreate and MoveAccount in OrganizationAdminOps; rec-5065's carried note changes to an in-place removal of Sid AccountCreate through PutRolePolicy (no iam:DeleteRolePolicy needed; MoveAccount already granted); rec-5027's items (5) and (7) are superseded (no agent session reaches the management account, and OrganizationAdmin gets no AssumeRole into SIT here, so rec-5027 brings its own path into SIT and still narrows or removes OrganizationAccountAccessRole)."
+  - "Residual: SIT's activity is on no Terraform-owned trail until rec-5059's organisation trail; until then only SIT's 90-day Event history. RootAudit's Resource '*' lets OrganizationAdmin audit any member's root (PROD too once rec-5065 joins it); it is read-only by the task policy. TfvarsWrite lets OrganizationAdmin overwrite the organization tfvars; every later plan still reads them at a pinned Version, and parameter history keeps each earlier Version."
+  - "Related-work check (scripts.ci_rca.red_overlap, 2026-12-03 16:3x UTC): blocked (slo_breached) by rec-5936 (Main Canary red, validate_graduated_rerun, Critical, 13.8 h) and rec-5944 (graduated record backlog-health-package-suite red in rerun, Critical, 13.3 h), shared paths none. Deferral rationale: graduated-rerun reds that touch no scope file, and this plan is not their repair. The build re-runs red_overlap before it starts and waits for any red that blocks it (Decision 226); each PR handoff still needs a green full tier (validation_result --verify-head)."
+  - "Critique r4 (REVISE, 2 blocking, 8 nits; the first round on the rewrite), dispositions: B1 the OU_POLICIES literal follows sort()'s order (FullAWSAccess baseline) in step 8 and AC3; B2 step 4 is a read-only block printing TFVARS_VERSION and SIT_EMAIL_KEY; N1 PR 1's SIT_EMAIL_KEY is not gated; N2 step 7 names PR 1's apply failure and PR 2's create failure; N3 disputed: step 2's literal chain is what validate_handoff_full_tier reads, and its action and expected say the full tier runs backgrounded (the foundation's precedent); N4 accepted, five criteria on one c11 (the foundation's c4 shape); N5 two widening red cases; N6 related-work line refreshed; N7 step 5 prints ADDED_SIDS and REMOVED_SIDS; N8 the recovery blocks keep the import id off stdout. Rounds r1-r3 were on the superseded management-environment draft."
+  - "Critique r5 (REVISE, 2 blocking, 6 nits), dispositions: B1 the lowercase e-mail validation is asserted with a red case and named in the variables.tf obligation; B2 step 7 reads CREATE_IN_PROGRESS and PR 2's create failure splits into failed (nothing created), still running or timed out (wait, then recovery (2)) and other (STOP); N1 step 4 checks the role session first; N2 steps 6 and 9 compare with whitespace collapsed; N3 STATE None or empty fails closed; N4 carried as accepted (r4 N4); N5 PLAN_DIGEST in step 5's expected; N6 the import recovery PR carries its own red/green case."
+  - "Critique r6 (PROCEED, 0 blocking, 5 nits), folded: N1 step 8 also reads get-login-profile (ROOT_LOGIN_PROFILE), so a missing summary key has a forward path; N2 step 7 refuses with SIT_PRESENT_BEFORE_APPLY unless no account is named SIT and no create is running; N3 step 8's PARENT_OU ROOT branch picks the recovery from step 7's ORG_PLAN_EXIT; N4 step 4 sets pipefail and fails closed on an empty read; N5 carried (five criteria on one c11)."
+  - "Critique r7 (REVISE, 1 blocking, 6 nits), dispositions: B1 OrganizationAdmin could only read the tfvars, so the console edit in step 4 was impossible without root; PR 1 adds Sid TfvarsWrite (ssm:PutParameter on the one parameter ARN) and step 4 is now the operator's write block with a no-echo prompt. That card was withdrawn after r8; the operator answered r8's card (Operator line). N1 steps 7 and 8 fail closed (SIT_READ_FAILED, CREATE_STATUS_READ_FAILED) when a read fails; N2 a timed-out create stops for the operator, and step 7 is never re-pasted to retry a create; N3 the alarm claim is per sitting and each sitting is announced in the thread first; N4 red cases for sensitive dropped and billing ALLOW; N5 carried (five criteria on one c11); N6 step 6 compares HEAD with the merge sha after a TREE_MISMATCH re-run."
+  - "Critique r8 (REVISE, 1 blocking, 5 nits; escalated, a cited Decision), dispositions: B1 a put-parameter block was not on Decision 252's 2026-11-20 Update list of out-of-Terraform acts; the operator chose the write grant plus a dated Update (sidecar, PR 1 scope rows, step 11). N1 step 4 cites Decision 237 cl.4 and writes under alias/aws/ssm; N2 step 4's fix_if says a re-paste after TFVARS_WRITE_FAILED reading SIT_EMAIL_ALREADY_SET means the write landed; N3 step 9 compares OPS_NEW_SIDS as a set; N4 the roadmap NEAR_CAP row carried (plan_obligations relief at build time); N5 billing dropped from the variables.tf obligation. Main moved 373 commits before this round's fixes: cites follow the consolidations (126 to 283, 101 to 290)."
+  - "Out of scope: PROD joining (rec-5065), PROD's baseline (rec-5066), the organisation trail (rec-5059), SIT bootstrap and SIT's alternate contacts (rec-5027), the baseline policy's depends_on (rec-5465), OrganizationAdmin's self-widening and MFA age (rec-5466, rec-5467)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND}
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 8, nits: 12}
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 4, nits: 11}
+  - {gate: plan-critique, round: 3, verdict: PROCEED, blocking: 0, nits: 10}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:b054dceff5f18d60616f43e400fb8b0adcab96d2d3d4c3d5aefb89e5921165a3'}
+  - {gate: plan-critique, round: 4, verdict: REVISE, blocking: 2, nits: 8}
+  - {gate: plan-critique, round: 5, verdict: REVISE, blocking: 2, nits: 6}
+  - {gate: plan-critique, round: 6, verdict: PROCEED, blocking: 0, nits: 5}
+  - {gate: plan-critique, round: 7, verdict: REVISE, blocking: 1, nits: 6}
+  - {gate: plan-critique, round: 8, verdict: REVISE, blocking: 1, nits: 5, escalated: true, escalation_choice: one more round, escalation_decider: operator}
+  - {gate: wording-check, round: 1, verdict: PASS, digest: e49c7a86fff99e96929eef8be8492c612eed5a711e61f61404b3a215bede6e92, base: 00d8b02c3c88fce12cd56f0e0992ea3d00053c16, selection: complete}  # pragma: allowlist secret
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Decisions 237, 248, 252 (with its 2026-11-20 Update and this plan's Update), 256, 283 and 290 sections read
+  - rec-5465's PR state checked (sequencing line); no other admin sitting in flight
+  - All files in scope located and readable
+execution_steps:
+  - "PR 1: the template, the grant test and the Decision 252 Update applied exactly from the sidecar. Steps 1-3 and 11; open PR 1; at CI green the build posts step 5's block and runs step 6 on the operator's lines; merge on code review PROCEED, green CI, the operator's final-diff word and step 6's comment; then step 7's block and step 9."
+  - "PR 2: variables, accounts and the baseline test. Steps 1-3; step 4 (the operator's words and write block); at CI green step 5 and step 6; merge on the same gates; then, after the operator's own words naming the creation, step 7; then step 8 and step 9."
+  - "PR 3 (bookkeeping): only after step 9 posted step 8's lines; set implementation_declared: true in this plan and flip T2.57 c11 in the bookkeeping walk on that evidence; step 11 (the Update landed in PR 1); 'Resolves: rec-5064' in the squash body; then step 10."
+  - >-
+    CLOSURE, for each of the three PRs, each outcome reported separately: readiness, parent-validator evidence, postflight
+    evidence and the real push and PR outcome (implement skill Commit Flows; docs/contracts/git-ops.yaml
+    handoff_sequence): bin/venv-python -m scripts.session.github_readiness; the full tier backgrounded with a 2 h limit
+    from the top-level session, then bin/venv-python -m scripts.checks.validation_result --verify-head; git fetch origin
+    main && git rebase origin/main; write /tmp/implementation-retrospective.json with the ten
+    scripts.session.postflight_evidence.CATEGORIES keys and run bin/venv-python -m scripts.session.postflight --evidence
+    /tmp/implementation-retrospective.json; push (git push -u origin HEAD as its own call); open the PR and report it as
+    opened only with the returned PR number; subscribe to it.
+  - "Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)"
+  - "Report: what was implemented, verification results, each CLOSURE outcome on its own line, never inferred from a prior step."
+rollback: >-
+  PR 1 is reversible: a revert PR with its own steps 5 and 7, whose plan is one in-place update of OrganizationAdminOps
+  (the four additions leave); Decision 252's Update then stays as a record and is narrowed by a later dated Update. After PR 2, SIT exists and only the operator can close it, with a 90-day
+  suspension. prevent_destroy and close_on_deletion false stop a revert from attempting that, and removal from state
+  is a removed block with destroy = false. Undoing billing DENY means replacing it in the console: it needs a root
+  password created through a root session (IAMCreateRootUserPassword) and a temporary detach of the sit OU's
+  baseline so the root can sign in. Both are the operator's alone.
