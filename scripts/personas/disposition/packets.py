@@ -353,6 +353,32 @@ def _retrying_fetch_row(original: Callable[..., Any], failures: list[str]) -> Ca
     return fetch
 
 
+def _cached_in_session(original: Callable[..., Any], cache: Path, failures: list[str]) -> Callable[..., Any]:
+    """read_in_session_subjects one day at a time, each day's rows pickled so a restart resumes (all personas share a day)."""
+    import pickle
+
+    from scripts.persona_contracts import findings_read
+
+    def read(named: Any, content: Any, day_from: str, day_to: str) -> Any:
+        rows: list[Any] = []
+        subjects: dict[str, str] = {}
+        for day in findings_read._days(day_from, day_to):
+            path = cache / f"insession-{day}.pkl"
+            if path.exists():
+                got = pickle.loads(path.read_bytes())  # noqa: S301 -- written by this function under the pass dir
+            else:
+                before = len(failures)
+                got = original(named, content, day, day)
+                if len(failures) == before:
+                    cache.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(pickle.dumps(got))
+            rows += got[0]
+            subjects.update(got[1])
+        return rows, subjects
+
+    return read
+
+
 def fetch_phase(
     directory: Path, persona: str, readback: Path, excludes: set[str], seed: str, profile: str | None
 ) -> dict[str, Any]:
@@ -366,10 +392,12 @@ def fetch_phase(
     if not isinstance(doc.get("registration_sha256"), str):
         raise PacketError("readback_lacks_registration")
     import scripts.telemetry_content as content_reader
+    from scripts.persona_contracts import findings_read as reader
 
     failures: list[str] = []
-    original = content_reader.fetch_row
+    original, original_read = content_reader.fetch_row, reader.read_in_session_subjects
     content_reader.fetch_row = _retrying_fetch_row(original, failures)
+    reader.read_in_session_subjects = _cached_in_session(original_read, directory / "cache", failures)
     try:
         for attempt in range(4):
             try:
@@ -381,6 +409,7 @@ def fetch_phase(
                 _time.sleep(10 * (attempt + 1))
     finally:
         content_reader.fetch_row = original
+        reader.read_in_session_subjects = original_read
     recorded = records.load_records(
         win.git, persona, until=_time.time(), epoch_time=win.reg.records_epoch_time, disposition=win.reg.row.disposition
     ).names

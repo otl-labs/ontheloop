@@ -582,3 +582,21 @@ def test_in_session_title_skips_json_lines_and_matches_on_boundaries() -> None:
     assert packets.title_from_text(text, "x.py:1:ab", "in_session") == "the longer id's line"
     assert packets.title_from_text(text, "x.py:1:a", "in_session") == "the prefix line for the shorter id"
     assert packets.title_from_text('{"id": "q"}', "q", "in_session") is None
+
+
+def test_in_session_reads_are_cached_per_day_and_skip_failed_days(tmp_path: Path) -> None:
+    calls: list[str] = []
+    failures: list[str] = []
+
+    def original(_n: Any, _c: Any, day: str, _to: str) -> Any:
+        calls.append(day)
+        if day == "2026-12-02":
+            failures.append("s")
+        return [f"row-{day}"], {f"run-{day}": "fp"}
+
+    read = packets._cached_in_session(original, tmp_path, failures)
+    rows, subjects = read(None, None, "2026-12-01", "2026-12-02")
+    assert rows == ["row-2026-12-01", "row-2026-12-02"] and set(subjects) == {"run-2026-12-01", "run-2026-12-02"}
+    assert sorted(p.name for p in tmp_path.glob("*.pkl")) == ["insession-2026-12-01.pkl"]
+    read(None, None, "2026-12-01", "2026-12-02")
+    assert calls == ["2026-12-01", "2026-12-02", "2026-12-02"]
