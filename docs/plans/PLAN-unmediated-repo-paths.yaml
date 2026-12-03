@@ -1,0 +1,390 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: unmediated-repo-paths
+intent: >-
+  Fail a shipping module that adds a quoted repository path which is neither named through the resolver's role list
+  nor excused by a structural-assumption row (rec-5573; release-boundary audit RB-02, slice NEW-5). The existing
+  file-location ratchet gains a third counter: repository-path literals in shipping modules, classified by what they
+  point at, gated unless the target is engine code (a .py file that ships), never allowed to rise across a diff and held at zero inside the
+  ontheloop package. Structural-assumption rows gain a structured paths field that excuses a literal at a location
+  an adopter cannot reconfigure. Closes T4.40 c13.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-unmediated-repo-paths.yaml
+phase: >-
+  T4.40 (in_progress; the release-boundary pull-forward, Decision 296 cl.8). Closes c13, rec-5573's own criterion. The
+  otl init specification's source (the role list plus the rows, formerly T4.24 c9's rewording in rec-5573's title) is
+  T4.40 c31, carried by rec-5588; this plan does not touch c9 or c31.
+closes_criteria: [T4.40:c13]
+cites: [dec:211, dec:292, dec:296]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/hygiene/_repo_paths.py
+    action: Create
+    purpose: >-
+      The repository-path scanner and its ratchet, called by validate_file_location_roots. Classified repository_only
+      (it reads this repository's release classification and structural assumptions, Decision 211 cl.2).
+      Shipping module: a tracked .py file under validate_file_location_roots.TREES whose own row in
+      release_table.load(root / "docs/contracts/release-classification.yaml") is a core_engine or optional_profile
+      bucket row or a candidate row whose candidate is either. path_sites(text, tracked, table) -> list[Site], Site
+      (line, literal, form, bucket), pure AST, no regex over source text: (1) a str constant; (2) a join chain: the
+      maximal leading run of string constants of a / chain after its first operand, or of the arguments of
+      os.path.join, Path, PurePath or joinpath from the first (os.path.join's first argument included), stopping at the
+      first non-constant, joined with / and counted once for the outermost chain (ROOT / "docs" / name / "x.yaml"
+      yields docs). A literal is a repository path when, after stripping a
+      leading ./ and a trailing /, it has no whitespace, no {, no ://, no .. segment, does not start with /, and
+      equals a tracked file or a directory prefix of one (tracked = release_table.tracked_paths(root)); a single
+      segment counts only as a join chain of two or more segments or as a tracked top-level file name containing a
+      dot. Never counted: docstrings, f-strings (with every constant inside them, a
+      join inside a FormattedValue included), and constants under a raise, an assert, or a print, warning, error,
+      info, debug, exception or critical call (messages, not reads). form: path; glob (a wildcard * ? or [ in it,
+      classified by its literal leading directory); manifest (any constant under a pre_globs= keyword: this
+      repository's layout kept as data in a domain manifest). bucket: the target's release_table.resolve kind
+      (bucket name, split, candidate:<bucket> or unclassified; a directory is looked up with its trailing /). A target ships as code only
+      when it is a tracked .py file whose row is a core_engine or optional_profile bucket, a candidate row whose
+      candidate is either, or a split with either part, or a directory holding such a tracked .py file (a .py file is
+      importable from the package; any other file reached by a repository-relative path is absent from an installed
+      package whatever its bucket, so content reads move to importlib.resources or a path role). Gated (unless excused): a form-path target that does not ship as code, that is every non-code file or directory whatever its bucket or split parts
+      (docs/DECISIONS.md, docs/contracts/glossary.yaml, docs/contracts/), every repository_only, init_scaffold or
+      release_schema_defaults target, and an unclassified one. Excused:
+      some structural-assumptions.yaml row has a paths entry equal to the literal (an entry ending in / covers the
+      directory itself, written with or without its trailing /, and every literal under it) and the module is the row's
+      location or under it segment-bounded (location.rstrip("/") + "/" is a prefix of the module path, so scripts/llm
+      never covers scripts/llm_x.py and scripts/personas/ covers scripts/personas/x.py). EXTERNAL_PATHS, pinned here in code (this module is repository_only, so it is never
+      scanned): the locations a tool outside the loop dictates and an adopter cannot reconfigure (.github/,
+      .claude/, .gitignore, .gitattributes, .pre-commit-config.yaml, pyproject.toml, AGENTS.md, CLAUDE.md); the list
+      grows only by a reviewed code change (Decision 181's no-weakening intent). Reported, never gated: targets that ship
+      as code, every glob and every manifest literal.
+      check_repo_paths(root, base, failed) -> int (base None when unresolved; returns the shipping modules scanned) adds one finding each: (a) the diff's gated total rose: over the diff's
+      shipping .py files under TREES (added, modified, renamed, copied, deleted and untracked, so a move or split
+      nets out), the head total exceeds the base total, using head's table and rows for both sides (so a diff that only reclassifies a
+      target or a module never fires the ratchet) and each side's own tracked set (git ls-tree at the base, so a
+      renamed target whose literal moves with it nets out); the
+      finding lists each gated head site in the diff as file:line literal (bucket) and the remedy (name it through
+      scripts.paths.role and add the role to docs/contracts/path-roles.yaml; for a location an adopter cannot
+      reconfigure, a structural-assumptions.yaml row whose paths names it; a release_schema_defaults target is a
+      release role; a core_engine or optional_profile non-code target is package data read through
+      importlib.resources, Decision 292 cl.7); (b) a shipping module under packages/ontheloop-py/src/ontheloop/ has any gated site (absolute,
+      whole tree, every run, run before and independent of base resolution, so a run with no base or a failed diff
+      still checks it); (c) a row's paths entry excuses no literal in any shipping module under its location
+      (stale exemption: remove it). A git show of a base path that fails for any reason but absence at the base is a
+      finding, never a silent 0 (rec-5832's lesson); (d) a row's paths entry outside EXTERNAL_PATHS (inside means equal to a member or under a
+      member ending in /, so .claude/settings.json may be named on its own) (a contract edit
+      alone can never excuse ordinary content such as docs/, config/ or scripts/: that is a path role); (e) a row
+      with paths whose location is not a repository path (a dec or roadmap id): paths needs a path location. A
+      module side that does not parse drops that pair from both totals (the first counter already reports an
+      unparseable head file). An absent release-classification.yaml means no module is
+      shipping and the counter examines nothing, returning before it reads structural-assumptions.yaml (an absent rows
+      file with a classification present is read as no rows) (validate_release_classification already requires the file here);
+      an unreadable or malformed classification or structural-assumptions file is one labelled finding
+      (repository paths: <reason>). census(root) -> dict[(form, bucket), int] over every shipping module, gated and
+      excused counted apart.
+    new_imports: [scripts.checks.contracts.release_table, scripts.checks.contracts._structural_assumptions]
+  - file: scripts/checks/hygiene/validate_file_location_roots.py
+    action: Modify
+    purpose: >-
+      validate_file_location_roots resolves the base inside its existing try, then calls
+      _repo_paths.check_repo_paths(tree, base_or_None, failed) -> int (the shipping modules it scanned) before its
+      no-base and diff-failure early returns: with no base it runs only package-zero (b) and (c)-(e); the one final
+      registry call stays last-write-wins: on the no-base path it stays skipped (test_no_base_is_skipped unchanged)
+      and the package scan's count is printed in the skip reason; otherwise registry.examined adds the shipping modules the counter scanned (the diff's and the
+      package's), same unit source_files, so a run where nothing is shipping (an absent classification) adds 0 and
+      reads as such (Decision 170). The
+      docstring gains a third-counter paragraph naming _repo_paths and its blind spots (paths passed through
+      variables or built by f-strings or format, constants concatenated with +, a literal in a message sink, a target
+      reclassified without a .py change, a module reclassified to non-shipping in the same diff dropping out of both
+      totals, a non-code file inside a directory that also holds shipping .py gated as a file literal but reported as
+      a directory join, split module rows such as scripts/validate.py never scanned, a wildcard spelling of a single
+      file reported as a glob, and a tracked-set-only change such as a new docs file matching an existing literal not
+      selecting the check under --pre, so (b) and (c) can first fire on the full tier), owned by rec-5928. validate_file_location_roots calls check_repo_paths before its no-base and
+      diff-failure early returns, so the package-zero finding (b) runs every time. --census also prints one line per (form, bucket) count and a total line
+      "repository paths gated=<n> excused=<n>", derived each run, never stored (the recorded count is this output, so it can only fall under the
+      ratchet).
+    new_imports: [scripts.checks.hygiene._repo_paths]
+  - file: scripts/checks/contracts/_structural_assumptions.py
+    action: Modify
+    purpose: >-
+      StructuralAssumption gains paths: list[str] | None = None. Each entry is a non-empty repository-relative path
+      (no leading /, no whitespace, no .. segment, no wildcard, no backslash), unique within the row; anything else
+      is refused with the row id. Shape only: which locations may be excused is the counter's rule (EXTERNAL_PATHS in
+      the repository_only _repo_paths.py), so this shipping module quotes no repository path. Rows and moved-row
+      ceilings unchanged.
+    new_imports: []
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      semantics gains paths: the repository paths a row excuses in the repository-path counter of
+      validate_file_location_roots, exact or a directory ending in /, for modules at or under the row's location;
+      only locations an adopter cannot reconfigure (the code-pinned EXTERNAL_PATHS in _repo_paths.py; anything
+      configurable is a path role); an entry that excuses nothing fails as stale. The header comment names the
+      second reader (scripts/checks/hygiene/_repo_paths.py, through _structural_assumptions.py; Decision 168).
+      contract_version 1 -> 2, one terse amendment_log row naming this plan and rec-5573 (Decision 282 cl.4). No row
+      gains paths in this plan (a moved row's shrink-only ceiling would refuse growth anyway).
+  - file: scripts/checks/hygiene/_manifest.py
+    action: Modify
+    purpose: >-
+      validate_file_location_roots' pre_globs gain docs/contracts/release-classification.yaml and
+      docs/contracts/structural-assumptions.yaml (the counter's inputs: a classification change can make a module
+      shipping, a row change can excuse or go stale).
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      files row scripts/checks/hygiene/_repo_paths.py: repository_only (it enforces this repository's layout and
+      imports the repository_only release_table). One amendment_log row naming this plan and rec-5573.
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: Bookkeeping walk only -- T4.40 c13 open -> met, met_by unmediated-repo-paths.
+  - file: tests/roadmap/test_release_boundary_pull_forward.py
+    action: Modify
+    purpose: >-
+      _MET gains "rec-5573": "unmediated-repo-paths", so test_closed_slices_are_recorded_met pins c13 met with this
+      plan's slug.
+  - file: tests/checks/hygiene/test__repo_paths.py
+    action: Create
+    purpose: >-
+      Mirror test of _repo_paths.py, on synthetic two-commit repos under tmp_path (the helper shape of
+      test_validate_file_location_roots.py) carrying a minimal release-classification.yaml (scripts/ core_engine,
+      docs/ repository_only, config/defaults.yaml release_schema_defaults) and structural-assumptions.yaml.
+      test_planted_quoted_contract_path_in_core_module_fails (acceptance): a branch adding X =
+      "docs/contracts/foo.yaml" to a core module fails validate_file_location_roots with that file:line and the role
+      remedy. Named nodes: test_join_chain_counts_once, test_message_docstring_and_fstring_do_not_count,
+      test_glob_and_pre_globs_are_reported_not_gated, test_core_engine_code_target_is_reported_not_gated
+      (a scripts/ .py target: reported),
+      test_release_default_target_is_gated, test_move_between_modules_nets_out, test_repository_only_module_is_not_scanned,
+      test_row_paths_excuses_literal_under_location, test_row_paths_does_not_excuse_outside_location,
+      test_stale_row_paths_entry_fails, test_package_module_must_hold_zero, test_absent_classification_examines_nothing,
+      test_malformed_classification_is_one_finding, test_base_read_failure_is_a_finding, test_census_counts_by_form_and_bucket,
+      test_split_all_gated_parts_is_gated (a [release_schema_defaults, repository_only] split row: gated),
+      test_split_with_profile_part_on_content_is_gated (a .md split row [release_schema_defaults, optional_profile,
+      repository_only]: gated; a .py split row with a core_engine part: reported),
+      test_core_engine_content_target_is_gated (a core_engine .yaml target: gated), test_content_directory_join_is_gated
+      (a "docs" / "contracts" / name join under an exact_only docs/contracts/ holding only .yaml, one of them in a
+      split with an optional_profile part: gated), test_join_chain_stops_at_first_non_constant (ROOT / "docs" / name /
+      "x.yaml" counts docs only), test_row_location_is_segment_bounded (scripts/llm and a slash-ended scripts/personas/),
+      test_code_directory_join_is_reported (ROOT / "scripts" / "checks" / name: reported),
+      test_repository_only_py_target_is_gated, test_renamed_target_nets_out, test_package_zero_runs_without_a_base,
+      test_reclassification_alone_never_fires (head's table on both sides), test_scanner_is_classified_repository_only
+      (release_table.load(root / "docs/contracts/release-classification.yaml").resolve of
+      scripts/checks/hygiene/_repo_paths.py is the repository_only bucket on the live tree), test_row_paths_outside_external_list_fails (docs/x.md refused;
+      .claude/settings.json accepted),
+      test_row_paths_on_non_path_location_fails, test_unparseable_side_drops_the_pair,
+      test_examined_counts_scanned_modules (registry.pop_declaration().count grows by the scanned shipping modules,
+      and by 0 with no classification), test_pre_globs_cover_counter_inputs (some validate_file_location_roots pre_glob
+      in scripts/checks/hygiene/_manifest.py fnmatches each of docs/contracts/release-classification.yaml and
+      docs/contracts/structural-assumptions.yaml),
+      and test_live_census_runs (census on the repository root returns a non-empty table without raising).
+  - file: tests/checks/contracts/test__structural_assumptions.py
+    action: Modify
+    purpose: >-
+      test_row_paths_accepted (a row with paths parses); one parametrised test_row_paths_refused over absolute,
+      .. segment, whitespace, wildcard, backslash, empty and duplicate entries; test_live_semantics_cover_paths (the
+      live contract's semantics has a paths entry).
+bundled_recommendations: [rec-5573]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A shipping module that adds a quoted repository path to repository-only, scaffold or release-default content
+    fails validate_file_location_roots unless a structural-assumption row's paths excuses it.
+  - Globs, manifest data and targets that ship as engine code (.py) are counted and reported, never gated; non-code
+    content is gated whatever its bucket.
+  - No module in the ontheloop package holds a gated repository path.
+  - T4.40 c13 is met with met_by unmediated-repo-paths.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance node and the three loud-failure nodes; each must fail on origin/main and pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest tests/checks/hygiene/test__repo_paths.py::test_planted_quoted_contract_path_in_core_module_fails
+      tests/checks/hygiene/test__repo_paths.py::test_stale_row_paths_entry_fails
+      tests/checks/hygiene/test__repo_paths.py::test_package_module_must_hold_zero
+      tests/checks/hygiene/test__repo_paths.py::test_package_zero_runs_without_a_base -q
+    expected: All four pass.
+    fix_if: A failure - fix the scanner or the wiring, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: unmediated-repo-paths
+  - step: 2
+    phase: pre-deploy
+    action: Run every touched suite.
+    command: >-
+      bin/venv-python -m pytest tests/checks/hygiene/test__repo_paths.py tests/checks/hygiene/test_validate_file_location_roots.py
+      tests/checks/hygiene/test__manifest.py tests/checks/contracts/test__structural_assumptions.py
+      tests/roadmap/test_release_boundary_pull_forward.py -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier runs these modules on change through the hygiene, contracts and roadmap pre_globs.
+  - step: 3
+    phase: pre-deploy
+    action: Print the live census and prove the live check passes on this repository.
+    command: >-
+      bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots --census | grep -q "repository paths gated=" &&
+      bin/venv-python -c "from scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v;
+      f = []; v(f); assert not f, f; print('LIVE_CHECK_OK')"
+    expected: LIVE_CHECK_OK.
+    fix_if: A finding on the live tree - a literal this change added; name it through a role or a row, never widen the gate's exemptions.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: validate_file_location_roots runs in the fast tier and test_live_census_runs pins the census.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 5
+    phase: pre-deploy
+    action: Run the full tier before hand-off (tracked background run, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and the full tier runs post-merge on main.
+  - step: 6
+    phase: post-deploy
+    action: Prove the merge closed rec-5573.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5573']); assert len(rows) == 1 and
+      rows[0]['status'] == 'closed', rows; print('REC_CLOSED')"
+    expected: REC_CLOSED.
+    fix_if: The rec open - close it through ops_data_portal update_rec with the merge sha.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The Resolves trailer closes the rec only when the squash commit lands on main.
+    after_merge_due_days: 2
+test_obligations:
+  - source: scripts/checks/hygiene/_repo_paths.py
+    behavior: A gated literal added to a shipping module fails; reported forms never fail; moves net out.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_planted_quoted_contract_path_in_core_module_fails
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/checks/hygiene/validate_file_location_roots.py
+    behavior: The registered check runs the repository-path counter.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_package_zero_runs_without_a_base
+    red_green_expectation: red before (the check never scans literals), green after
+  - source: scripts/checks/contracts/_structural_assumptions.py
+    behavior: A row's paths field is parsed and malformed entries are refused.
+    verification_step: 2
+    test_selector: tests/checks/contracts/test__structural_assumptions.py::test_row_paths_accepted
+    red_green_expectation: red before (extra field refused), green after
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: The semantics cover the paths field.
+    verification_step: 2
+    test_selector: tests/checks/contracts/test__structural_assumptions.py::test_live_semantics_cover_paths
+    red_green_expectation: red before (no paths entry), green after
+  - source: scripts/checks/hygiene/_manifest.py
+    behavior: A classification or row change selects validate_file_location_roots in the fast tier.
+    verification_step: 2
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_pre_globs_cover_counter_inputs
+    red_green_expectation: red before (neither yaml input globbed), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: The scanner is classified repository_only.
+    verification_step: 2
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_scanner_is_classified_repository_only
+    red_green_expectation: red before (the module inherits core_engine from scripts/checks/), green after
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: T4.40 c13 is met by this plan.
+    verification_step: 2
+    test_selector: tests/roadmap/test_release_boundary_pull_forward.py::test_closed_slices_are_recorded_met
+    red_green_expectation: red before (c13 open), green after
+constraints:
+  - Never register a new check name (config/ci_rca_taxonomy.yaml has no line headroom; rec-5275).
+  - No stored baseline count; the census is derived each run.
+  - Never match a literal against row prose; only the structured paths field excuses.
+  - Existing counters' behaviour unchanged; their examined contribution unchanged.
+context:
+  - "Decision-scout round 3 (after critique round 2's gating rule): NO_FLAGS. CITE 211, 292, 296. CONTRADICT none. SPIRIT none. Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 4/5."
+  - "Decision-scout round 2: FLAGS_FOUND. CITE 211, 292, 296. CONTRADICT none. SPIRIT 181 NOTE (reported-only classes need an owner before c13 walks to met) -- addressed by the ownership line below. Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 4/5."
+  - "Reported, never gated, and who owns each (Decision 181 declare-your-coverage): targets that ship as code (.py targets: core_engine 68, a split with a code part 8, candidate 3; engine globs 43) are the engine naming its own source, made package-relative (importlib.resources) or role-mediated by the package migrations rec-5574..5577 (T4.40 c17-c20) before each move (Decision 292 cl.5), the contracts and decisions domains first under rec-5575 (c18); manifest pre_globs (585) are this repository's layout kept as data in the check domains, also rec-5575's; the indirect forms are rec-5928's. Re-measured with these rules on main a3d9374e: gated 501 (repository_only 352, all-gated splits 57, non-code splits with a shipping part 48 (docs/DECISIONS.md, glossary.yaml), non-code directories 41 (docs/contracts/ joins), release_schema_defaults 2, core_engine non-code 1), 0 in the ontheloop package; the gated content sites are rec-5575's (contracts and decisions domains) to move to path roles or importlib.resources, shrinking the gated total. The build adds a context note on rec-5575 naming its share."
+  - "Lambda: compute_affected_artifacts maps docs/ROADMAP-PLATFORM.yaml to data-pipeline (active) as a data-only asset; no build, deploy or smoke test is owed (Decision 79, CD.16)."
+  - "Decision-scout round 1: FLAGS_FOUND. CITE 211, 292, 296. CONTRADICT 296 WARN (init specification is T4.40 c31 work; c13 is this rec's criterion) -- fixed: phase T4.40, closes T4.40:c13, c9 rewording dropped. SPIRIT 181 NOTE (paths as an ungated exemption) -- fixed: entries limited to a code-pinned list of externally dictated locations. SPIRIT 170 NOTE (vacuous run indistinguishable) -- fixed: examined counts the scanned shipping modules. Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 4/5."
+  - "Builds after rec-5908 (PLAN-path-role-list, merged 2ea3f91e): the remedy text names scripts.paths.role and docs/contracts/path-roles.yaml, which its build creates."
+  - "Measured on main 2ea3f91e with a prototype of this scanner (569 shipping modules, 232 with sites, 1.8 s for the whole tree); the gated total starts at 501 under critique round 2's rule (see the ownership line) and the ratchet only lets it fall."
+  - "Blind advice (fresh Fable, facts-only brief): /mnt/project-files/decision-growth/release-boundary/rec-5573/advisor-brief/ADVICE.md in the project folder; adopted: role list first, sibling module on the existing ratchet, gate by target bucket, globs and manifests reported apart, no stored baseline, zero inside the package, structured paths field with stale failure."
+  - "rec-5573's acceptance was moved at planning (read back 2026-12-02 23:05Z) to tests/checks/hygiene/test__repo_paths.py::test_planted_quoted_contract_path_in_core_module_fails; its file field (validate_ports_contract.py) is derived and cannot change (rec-3047)."
+  - "rec-5573's title also asks to reword T4.24 c9's source; Decision 296 cl.8 moved the init specification to T4.40, whose c31 (rec-5588) already holds that source, so this plan leaves c9 alone and the build adds a context note on rec-5573 saying so."
+  - "tests/roadmap/test_release_boundary_pull_forward.py's _MET is also edited by every other T4.40 slice build; whichever builds second rebases."
+  - "Unbuilt plans sharing scope files (whichever builds second rebases): PLAN-gate-config-assumption (structural-assumptions.yaml SA-18, its test file, ROADMAP); PLAN-path-role-list (release-classification.yaml; this build waits for it anyway); PLAN-history-rewrite-cutover and PLAN-personal-detail-commit-guards (hygiene _manifest.py); several ROADMAP-PLATFORM.yaml edits. A contract_version bump that collides takes the next number."
+  - "Related open recs on the host file, all ws-decision-growth: rec-5832 (roots precision), rec-5847 (patch-site edges); this plan leaves both counters as they are. rec-5915 (offered to ws-agents-in-github) may add rows with paths later. rec-4191 depends on rec-5573: after merge, a context note says its remaining scope is what a path role cannot express."
+  - "Breadth: selection_budget over the scope predicts a CI test half of 243.9-930.2 s, outcome breadth_waived (no --all-files escalation); declared here so the waiver is expected."
+  - "Overrides: an adopter's role path is a settings row (rec-5581); this plan reads no setting."
+  - "Build note (R3-N6): scripts/paths/roots.py's CONTRACT_REL and rec-5908's ROLES_REL quote split [release_schema_defaults, repository_only] contracts, so they are gated sites and package-zero will refuse scripts.paths' move into ontheloop until both read through importlib.resources (Decision 292 cl.7); after merge the build adds a context note on rec-5574 naming both literals."
+  - "Build note (R3-N7): the prototype scanner was about 110 lines; _repo_paths.py is expected near 350 SLOC and test__repo_paths.py near 450. If either passes 500, decompose per Decision 128 and raise it as a plan amendment through the coordinator, never a budget raise."
+  - "Critique round 2 (R2-F1) gating rule, from a fresh Fable consult on industry practice: shipping means importable code; any non-code target reached by a repository-relative path is gated whatever its bucket (a structural predicate, no list upkeep). Gating every path-role target as well was declined: all six seed roles are non-code, so it adds nothing today, and it would couple the counter to a moving table whose row edits would reclassify old literals."
+  - "Build note (R2-N2): scripts/checks/contracts/validate_release_classification.py's docstring (l.4-6) names rec-5573 as that check's path-read leg; the leg lives in validate_file_location_roots. The file is out of scope: the build adds a context note on rec-5575 to correct the pointer when it next edits that check."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4d6816d58050b1f7d0fcd98d94ec32771377f7733aa4eee0c8a9dee9ec834daf"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:320e4c5cf65b8b29618aee4d8279edc07b5cc63dfd0e577f170088ff6ea04950"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 9
+    findings:
+      - {id: "F1:scope[2].purpose", severity: blocking, origin: judgement, anchor: "scope[2].purpose", subject: "EXTERNAL_PATHS literals in a shipping module trip the plan's own gate", disposition: fixed}
+      - {id: "F2:scope[0].purpose", severity: blocking, origin: judgement, anchor: "scope[0].purpose", subject: "all-gated split rows and exact_only directories left ungated with a wrong owner", disposition: fixed}
+      - {id: "F3:test_obligations[4]", severity: blocking, origin: mechanical, anchor: "test_obligations[4]", subject: "pre_globs edit has no test that fails without it", disposition: fixed}
+      - {id: "F4:test_obligations[2]", severity: nit, origin: mechanical, anchor: "test_obligations[2]", subject: "refused selector green before", disposition: fixed}
+      - {id: "F5:test_obligations[3]", severity: nit, origin: mechanical, anchor: "test_obligations[3]", subject: "waiver overstates the semantics check", disposition: fixed}
+      - {id: "F6:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "examined contribution unasserted", disposition: fixed}
+      - {id: "F7:context", severity: nit, origin: mechanical, anchor: "context", subject: "Lambda data-only line missing", disposition: fixed}
+      - {id: "F8:pre_implementation_checklist", severity: nit, origin: judgement, anchor: "pre_implementation_checklist", subject: "rec-5908 wait not encoded", disposition: fixed}
+      - {id: "F9:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "unparseable side, non-path location and directory-slash matching unspecified", disposition: fixed}
+      - {id: "F10:verification_plan[3]", severity: nit, origin: mechanical, anchor: "verification_plan.step3", subject: "live step marked hermetic", disposition: fixed}
+      - {id: "F11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "non-shipping wording vs gated release defaults", disposition: fixed}
+      - {id: "F12:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "blind spots without an owning rec", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    findings:
+      - {id: "R2-F1:scope[0].purpose", severity: blocking, origin: judgement, anchor: "scope[0].purpose", subject: "optional_profile part of non-code content counted as shipping code", disposition: fixed}
+      - {id: "R2-N1:test_obligations[5]", severity: nit, origin: judgement, anchor: "test_obligations[5]", subject: "classification waiver cites a check that would not fail", disposition: fixed}
+      - {id: "R2-N2:scope[1].purpose", severity: nit, origin: mechanical, anchor: "scope[1].purpose", subject: "release-classification docstring names rec-5573 as its leg", disposition: build-note}
+      - {id: "R2-N3:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "join chain broken by a non-constant; f-string inner constants", disposition: fixed}
+      - {id: "R2-N4:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "package-zero skipped on the host's early returns", disposition: fixed}
+      - {id: "R2-N5:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "row location prefix not segment-bounded", disposition: fixed}
+      - {id: "R2-N6:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "module reclassified away missing from blind spots", disposition: fixed}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:379ca9a8e58b88def2a30202504762597073d3aa4776b75ded942cbaf0f99db3"}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    findings:
+      - {id: "R3-N1:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "call order and declaration on early returns", disposition: applied-wording}
+      - {id: "R3-N2:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "absent classification short-circuits before rows", disposition: applied-wording}
+      - {id: "R3-N3:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "gated list wording; reported-directory and repository_only .py tests", disposition: applied-wording}
+      - {id: "R3-N4:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "slash-ended locations; inside EXTERNAL_PATHS undefined", disposition: applied-wording}
+      - {id: "R3-N5:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "blind spots: split modules, single-file globs, target rename, post-merge triggers", disposition: applied-wording}
+      - {id: "R3-N6:context", severity: nit, origin: judgement, anchor: "context", subject: "importlib.resources remedy; resolver's own literals", disposition: build-note}
+      - {id: "R3-N7:scope[0]", severity: nit, origin: mechanical, anchor: "scope[0]", subject: "no size estimate for the Create rows", disposition: build-note}
+      - {id: "R3-N8:test_obligations[1]", severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "obligation selector not through the host", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - scripts/paths/roles.py and docs/contracts/path-roles.yaml exist on origin/main (rec-5908 built)
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Create scripts/checks/hygiene/_repo_paths.py and call it from validate_file_location_roots; extend --census.
+  - Add the paths field to _structural_assumptions.py and its semantics entry; bump the contract.
+  - Add the classification row, the pre_globs, the c13 walk and the _MET row.
+  - Write tests/checks/hygiene/test__repo_paths.py and the structural-assumptions cases.
+  - 'The squash commit body carries "Resolves: rec-5573"; after merge add context notes on rec-4191 (remaining scope is what a path role cannot express), rec-5575 (its reported share) and rec-5573 (T4.24 c9 left to T4.40 c31).'
+  - Execute Verification Plan -- run each step; loop until pass (Decision 55).
+  - 'Report: what was implemented, verification results'
+rollback: Revert the squash commit; the counter only gates new literals, so nothing else depends on it.
