@@ -1,0 +1,321 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-host-onto-resolver
+intent: >-
+  Move the llm tier resolver and the persona host adapter onto the path resolver (rec-5961, third child of rec-5951;
+  carries rec-5951's and rec-5577's acceptance). Both read the engine's own shipped contracts (inference-provider.yaml
+  and the settings registry in project-configuration.yaml), so both read them release-side through
+  scripts.paths.contract_schema, which needs no project once rec-5954 lands. The persona image gains a copy of
+  scripts/paths/ so tier_selection reads the same way inside the container (whose release root is /app) as on the host;
+  the adapter's allow-list of host variables forwarded into the container then follows the same release copy the image
+  bakes, never project content. The persona image pin (config/persona_image.yaml) becomes the project role
+  persona_image, read from the root the caller passes. Same behaviour in this repository.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-host-onto-resolver.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-5961, Low, filed 2026-12-03 as the third child of rec-5951's split; a
+  slice of T4.40 c20, which rec-5951's last child closes; no T4.40 criterion names it, so the Tier Item Freshness Gate
+  is skipped and closes_criteria is empty).
+closes_criteria: []
+cites: [dec:292, dec:296, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/llm/tier_selection.py
+    action: Modify
+    purpose: >-
+      _ROOT is deleted. _INFERENCE_PROVIDER = contract_rel("inference-provider.yaml") and _PROJECT_CONFIGURATION =
+      contract_rel("project-configuration.yaml") at import (pure; same strings, tests/fixtures/litellm_capture.py keeps
+      using them). load(root=None): with root None it parses contract_schema(name).read_text() for both names (the
+      release copy; never calls current(), so it works in the image and with no project); with a root it reads root /
+      _INFERENCE_PROVIDER and root / _PROJECT_CONFIGURATION through _load_one (unchanged signature: a check calls it).
+      The docstring names the residue: capability_class rows and tier defaults are read from the release copy until
+      the settings overlay (SA-13, T4.24 c16) homes them; the image reads its baked copy at the pin's source_commit.
+    new_imports: [scripts.paths]
+  - file: src/persona_hosts/local_container/adapter.py
+    action: Modify
+    purpose: >-
+      _ROOT is deleted. _load(name) parses contract_schema(name).read_text(): _key_variables reads
+      "project-configuration.yaml" and _base_url_variables "inference-provider.yaml", the release copies the image
+      bakes, so project content never chooses a host variable forwarded into the container. Error text names the
+      contract.
+    new_imports: [scripts.paths]
+  - file: src/persona_hosts/image_pin.py
+    action: Modify
+    purpose: >-
+      PIN_PATH is deleted. pin_rel() returns role_rel("persona_image") at call time. load_pin(root) reads Path(root) /
+      pin_rel() (the trusted checkout keyed_run passes, the build root, a tmp tree in tests; the role is resolved from
+      the active project, which run.py pins in the verdict lane); error messages name pin_rel()'s value. ImagePin is
+      unchanged.
+    new_imports: [scripts.paths]
+  - file: scripts/ci/persona_image_pin.py
+    action: Modify
+    purpose: >-
+      The PIN_PATH import becomes image_pin.pin_rel() at each of its four call sites (git show base:<rel>, the tmp
+      write, the head read and the rewrite target), resolved at call time; no import-time resolution.
+    new_imports: []
+  - file: scripts/personas/dual_run/pairing.py
+    action: Modify
+    purpose: >-
+      The PIN_PATH import becomes image_pin.pin_rel() inside the pin-only predicate (call time). repository_only after
+      rec-5959; behaviour unchanged.
+    new_imports: []
+  - file: config/persona_image.yaml
+    action: Modify
+    purpose: >-
+      build.copy gains scripts/paths/ (directory entry, sorted after scripts/llm/tier_selection.py), so the image holds
+      the resolver tier_selection imports. digest and source_commit are untouched: the publish channel rebuilds after
+      merge and an agent opens the pin PR the operator merges.
+    new_imports: []
+  - file: docker/persona/Dockerfile
+    action: Modify
+    purpose: One COPY scripts/paths/ /app/scripts/paths/ line in build.copy order.
+    new_imports: []
+  - file: docker/persona/Dockerfile.dockerignore
+    action: Modify
+    purpose: One !scripts/paths/ allow line in build.copy order (__pycache__ stays excluded).
+    new_imports: []
+  - file: scripts/checks/ci_guards/_manifest.py
+    action: Modify
+    purpose: >-
+      validate_persona_github_agnosticism's pre_globs gain "scripts/paths/**", so a resolver edit that adds an import
+      the image does not copy is caught in the fast tier (test__manifest's closure test requires it once build.copy
+      names scripts/paths/).
+    new_imports: []
+  - file: docs/contracts/path-roles.yaml
+    action: Modify
+    purpose: >-
+      One project role, sorted, required true: persona_image (config/persona_image.yaml). One amendment_log row naming
+      this plan and rec-5961.
+    new_imports: []
+  - file: .importlinter
+    action: Modify
+    purpose: >-
+      GUARD CHANGE (operator-approved before the build; Decision 181 as amended by 235 cl.1): the contract
+      "src.persona_hosts imports nothing under scripts, ..." gains ignore_imports for exactly
+      src.persona_hosts.image_pin -> scripts.paths and src.persona_hosts.local_container.adapter -> scripts.paths, with
+      a comment naming the reason (scripts.paths is the core path resolver Decision 292 makes the one read seam; a host
+      still never imports the backend or any other scripts module). forbidden_modules is unchanged.
+    new_imports: []
+  - file: tests/persona_hosts/test_package_boundary.py
+    action: Modify
+    purpose: >-
+      test_no_import_of_scripts_or_backends_under_persona_hosts allows only the module scripts.paths (and names under
+      it imported from scripts.paths), only in image_pin.py and local_container/adapter.py; any other scripts import,
+      or scripts.paths from another file, still fails. test_importlinter_contract_forbids_backend_and_scripts also
+      asserts the contract's ignore_imports are exactly those two lines.
+    new_imports: []
+  - file: tests/persona_hosts/test_adapter_reads_through_resolver.py
+    action: Create
+    purpose: >-
+      test_settings_registry_read_from_release_root (acceptance): with the release root patched to a tmp tree whose
+      project-configuration.yaml has one api-key row with variable SENTINEL_KEY and whose inference-provider.yaml has a
+      tier default_model sentinel/x, and the ambient project a fixture_project holding different copies, the adapter's
+      _key_variables() is {"SENTINEL_KEY"} and _base_url_variables() is {"SENTINEL_API_BASE"}.
+      test_tier_selection_reads_release_root_without_project: with scripts.paths.roots.resolve patched to raise
+      ProjectRootNotFound and cwd a tmp directory with no settings file, tier_selection.load() returns the tmp release
+      copies (a capability_class sentinel row included), and load(tree) reads tree's copies.
+      test_image_copies_the_resolver: load_pin(<checkout>).copy holds scripts/paths/, the Dockerfile holds COPY
+      scripts/paths/ /app/scripts/paths/ and the dockerignore holds !scripts/paths/.
+      test_pin_path_is_the_persona_image_role: image_pin has no PIN_PATH, pin_rel() equals role_rel("persona_image")
+      equals "config/persona_image.yaml" in this repository, and load_pin(tree) reads tree/<that path>.
+      test_scope_modules_hold_no_root_or_gated_literal: validate_file_location_roots' root_sites and _repo_paths'
+      gated sites over tier_selection, adapter and image_pin are empty.
+    new_imports: [scripts.paths, scripts.llm.tier_selection, src.persona_hosts.local_container.adapter]
+  - file: tests/persona_hosts/local_container/test_adapter.py
+    action: Modify
+    purpose: The adapter._ROOT patch (line 120) becomes a patched release root holding the tmp registry.
+    new_imports: []
+  - file: tests/personas/test_dual_run_code_reviewer.py
+    action: Modify
+    purpose: The PIN_PATH import becomes image_pin.pin_rel() at call time.
+    new_imports: []
+bundled_recommendations: [rec-5961]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The adapter's forwarded-variable allow-list reads the release copy of the settings registry and tier models, never the project's.
+  - tier_selection.load() with no root reads the release copies and needs no resolvable project.
+  - The persona image copies scripts/paths/, and its pin path is the persona_image role.
+  - tier_selection, the adapter and image_pin hold no file-location root and no gated repository-path literal.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance node and the release-read, image-copy, pin-role, census and import-contract nodes; each must fail on origin/main and pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest
+      tests/persona_hosts/test_adapter_reads_through_resolver.py::test_settings_registry_read_from_release_root
+      tests/persona_hosts/test_adapter_reads_through_resolver.py::test_tier_selection_reads_release_root_without_project
+      tests/persona_hosts/test_adapter_reads_through_resolver.py::test_image_copies_the_resolver
+      tests/persona_hosts/test_adapter_reads_through_resolver.py::test_pin_path_is_the_persona_image_role
+      tests/persona_hosts/test_adapter_reads_through_resolver.py::test_scope_modules_hold_no_root_or_gated_literal
+      tests/persona_hosts/test_package_boundary.py::test_importlinter_contract_forbids_backend_and_scripts -q
+    expected: All pass.
+    fix_if: A failure - fix the module, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: persona-host-onto-resolver
+  - step: 2
+    phase: pre-deploy
+    action: Run every touched and dependent suite whole.
+    command: >-
+      bin/venv-python -m pytest tests/persona_hosts tests/test_llm_tier_selection.py tests/test_llm_litellm_transport.py
+      tests/test_llm_litellm_cold_start.py tests/ci/test_persona_image_pin.py tests/personas/test_dual_run_code_reviewer.py
+      tests/checks/ci_guards/test__manifest.py tests/checks/ci_guards/test_validate_persona_image_digest.py
+      tests/checks/ci_guards/test_validate_persona_github_agnosticism.py tests/checks/contracts/test__path_roles.py
+      tests/test_paths_roles.py tests/persona_contracts/test_canary_persona.py -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole-suite runs of the touched modules; the fast tier selects them on change.
+  - step: 3
+    phase: pre-deploy
+    action: Run the live image, roots and role checks.
+    command: >-
+      bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots && bin/venv-python -c "from
+      scripts.checks.ci_guards.validate_persona_image_digest import validate_persona_image_digest as v; f = []; v(f);
+      assert not f, f" && bin/venv-python -c "from scripts.checks.ci_guards.validate_persona_github_agnosticism import
+      validate_persona_github_agnosticism as v; f = []; v(f); assert not f, f" && bin/venv-python -c "from
+      scripts.checks.contracts.validate_project_configuration import validate_project_configuration as v; f = []; v(f);
+      assert not f, f" && bin/venv-python -c "from scripts.checks.deps.validate_import_contracts import
+      validate_import_contracts as v; f = []; v(f); assert not f, f"
+    expected: Each exits 0.
+    fix_if: A finding - a COPY, dockerignore or build.copy mismatch, an un-copied import, a root or literal left, or a role row shape; never relax a check.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These checks run in the fast tier on every PR that touches their inputs; step 1 pins the outcome.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 5
+    phase: pre-deploy
+    action: Run the full tier before hand-off (tracked background run, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and the full tier runs post-merge on main.
+  - step: 6
+    phase: post-deploy
+    action: Prove the merge closed rec-5961.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5961']); assert len(rows) == 1 and
+      rows[0]['status'] == 'closed', rows; print('REC_CLOSED')"
+    expected: REC_CLOSED.
+    fix_if: The rec open - close it through ops_data_portal update_rec with the merge sha.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The Resolves trailer closes the rec only when the squash commit lands on main.
+    after_merge_due_days: 2
+test_obligations:
+  - source: src/persona_hosts/local_container/adapter.py
+    behavior: The forwarded-variable allow-list comes from the release copy of both registries.
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_adapter_reads_through_resolver.py::test_settings_registry_read_from_release_root
+    red_green_expectation: red before (adapter reads its module-location root, the fixture's release root is ignored), green after
+  - source: scripts/llm/tier_selection.py
+    behavior: load() with no root reads the release copies and needs no resolvable project.
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_adapter_reads_through_resolver.py::test_tier_selection_reads_release_root_without_project
+    red_green_expectation: red before (load reads its module-location root, not the patched release root), green after
+  - source: config/persona_image.yaml
+    behavior: The image copies scripts/paths/.
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_adapter_reads_through_resolver.py::test_image_copies_the_resolver
+    red_green_expectation: red before (build.copy lacks scripts/paths/), green after
+  - source: docker/persona/Dockerfile
+    behavior: The image copies scripts/paths/.
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_adapter_reads_through_resolver.py::test_image_copies_the_resolver
+    red_green_expectation: red before (no COPY line), green after
+  - source: docker/persona/Dockerfile.dockerignore
+    behavior: The image copies scripts/paths/.
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_adapter_reads_through_resolver.py::test_image_copies_the_resolver
+    red_green_expectation: red before (no allow line), green after
+  - source: src/persona_hosts/image_pin.py
+    behavior: The pin path is the persona_image role, read at call time.
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_adapter_reads_through_resolver.py::test_pin_path_is_the_persona_image_role
+    red_green_expectation: red before (PIN_PATH constant, no pin_rel), green after
+  - source: docs/contracts/path-roles.yaml
+    behavior: The persona_image role resolves to the pin file.
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_adapter_reads_through_resolver.py::test_pin_path_is_the_persona_image_role
+    red_green_expectation: red before (no persona_image role), green after
+  - source: .importlinter
+    behavior: The persona host contract excuses exactly the two scripts.paths imports and still forbids every other scripts import.
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_package_boundary.py::test_importlinter_contract_forbids_backend_and_scripts
+    red_green_expectation: red before (no ignore_imports lines), green after
+  - source: scripts/ci/persona_image_pin.py
+    behavior: Reads and rewrites the pin at the role's path.
+    verification_step: 2
+    command: tests/ci/test_persona_image_pin.py
+    waiver_reason: An import swap to the call-time accessor; the existing suite drives every pin read and rewrite.
+  - source: scripts/personas/dual_run/pairing.py
+    behavior: Pin-only PRs still pair as before.
+    verification_step: 2
+    command: tests/personas/test_dual_run_code_reviewer.py
+    waiver_reason: An import swap to the call-time accessor; the existing pin-only pairing test covers it.
+  - source: scripts/checks/ci_guards/_manifest.py
+    behavior: The agnosticism check's pre_globs close over the image's copy list.
+    verification_step: 2
+    command: tests/checks/ci_guards/test__manifest.py
+    waiver_reason: test_persona_github_agnosticism_entry_closes_over_its_inputs fails without the glob once build.copy names scripts/paths/.
+constraints:
+  - Persona image digest and source_commit are never edited by the build; the pin PR is the publish channel's and the operator merges it (Decision 296 cl.4, cl.6).
+  - The persona_image role keeps the literal path config/persona_image.yaml in this repository; when rec-5581's role overrides land, an override must not move it (Decision 117 boundary_patterns, validate_persona_image_digest and validate_persona_verdict_egress check that literal).
+  - scripts/run_persona.py is unchanged; its sys.path root stays counted residue (no EXEMPT widening).
+  - Never register a new check name (config/ci_rca_taxonomy.yaml has no line headroom; rec-5275).
+  - Agents in GitHub area (T4.32; rec-5577 ownership note, operator ruling 2026-11-24) -- the build posts a #1963 pre-merge notice before editing src/persona_hosts/, the image inputs and scripts/ci/persona_image_pin.py.
+context:
+  - "Decision-scout verdict: NO_FLAGS (round 3, origin/main 7df983fb; dec:235 now cited, and the persona_image literal-path constraint was added; round 1 FLAGS_FOUND D181 WARN was cleared in round 2: the .importlinter exception is in scope, limited to two edges, held exact by a test, and gated on the operator's approval as Decision 235 cl.1/cl.5 requires, since the contract guards a Decision 117 boundary path). CITE: 292, 296, 235. CONTRADICT: None. SPIRIT: None. RELATED: 181, 117, 185, 293, 212, 173, 224, 205, 234, 280, 263, 283, 288. Decisions triaged: 246 of 246. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.1 3/5 -- The persona compute host adapter and the tier resolver read engine contracts from the release side instead of the repository layout, so the port's adapter runs from an installed release in any project."
+  - "Operator gate (Decision 235 cl.1, cl.5): the .importlinter exception and the narrowed boundary assertion need the operator's answer on the planning thread's card (2026-12-03 ~16:40Z; options: allow scripts.paths only (this plan), keep the boundary with residue, or inject a CLI argument). Unanswered at plan merge: the build waits. If the operator picks another option this plan is amended before the build. The build records a planned-change weakening disposition citing the .importlinter test obligation for the loosened test_package_boundary assertion."
+  - "Shape: blind consult rec-5961/advisor-brief/ADVICE.md (Q1 copy scripts/paths into the image; Q2 run_persona residue; Q3 project role; Q4 traps) under decision-growth/release-boundary/resolver-migrations/ in the project folder; DESIGN rows 27-28 amend row 22."
+  - "Depends on rec-5941 (contract_schema), rec-5954 (contract_schema with no project, contract_rel, role_rel, release_root), rec-5959 and rec-5960; builds after all four merge (rec-5960 edits keyed_run, which calls load_pin(root) unchanged here)."
+  - "Measured on main 00d8b02c: 3 shipping roots (tier_selection:23, adapter:25, run_persona:23) and 5 gated literals (tier_selection 2, adapter 2 split-bucket contract paths; image_pin 1 repository_only pin path); after: run_persona's root only (residue: the image entry point's sys.path bootstrap; packaging follow-up)."
+  - "Pin lag: until the operator merges the pin PR, the pinned image runs its baked tier_selection (self-consistent: _ROOT=/app). PR CI's persona-image conformance step builds the image from this branch's inputs, so a broken copy fails pre-merge."
+  - "Release root equals project root in this repository: each release read is tested with a differing-roots fixture (patch the release root the built rec-5954 reads at call time)."
+  - "validate_inference_provider_registry keeps calling tier_selection._load_one on target_dir copies (a project-tree read), unchanged."
+  - "rec-5962 reuses DESIGN row 28: its stdlib egress modules cannot call role(), so they keep a literal pinned equal to the persona_image role by a test."
+  - "Observed, out of scope: scripts.agent_sdk.mcp_server is not in build.copy though run_persona launches it (inferred: a warehouse_read persona would fail in the image; none uses it)."
+  - "selection_budget over the scope: breadth_waived (256 selected, census 1438)."
+  - "Red overlap (scripts.ci_rca.red_overlap --plan, main 00d8b02c, 2026-12-03 ~16:40Z): blocked on rec-5936 and rec-5944, slo_breached, no shared file. Deferred as the sibling plans did (Decision 226 cl.3): both are the main canary's validate_graduated_rerun red on backlog-health-package-suite; this plan touches no backlog_health file and no verification-registry record."
+  - "Overlapping open recs on these files (untagged, no branch recorded): rec-5089, 5657, 5662 (tier_selection); rec-5346, 5505, 5556 (adapter); rec-5315, 5317, 5444 (persona_image_pin); rec-5541 (_manifest). Whichever builds second rebases."
+  - "Graduated shards kept unchanged (every node they name keeps its id; only the adapter's registry patch moves): persona-image-twin-adapter, persona-verdict-fallback-run-units, reviewer-no-pair-heads-units, inference-tier-selection-real-tree."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fb269cd819101e518efadd7db1a5a532f5f2d31166b3b81a132e9136fb5bdaf2"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:b3edfa9e3d3d14769be783ec5dd15f76b7ea62ac7bd878e5d1da2772d18a193f"}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:499e0b68c2be7c6ac0a7e519f8a3d4bf6fef791a07d5fa268a6e3a9d8eadfd07"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections
+  - rec-5941, rec-5954, rec-5959 and rec-5960 builds merged (scripts.paths.contract_schema needing no project, contract_rel and role_rel on origin/main)
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - The #1963 pre-merge notice is posted before src/persona_hosts/ or an image input is edited
+  - The operator's approval of the .importlinter exception is recorded (thread card) before the build edits .importlinter
+execution_steps:
+  - Post the #1963 pre-merge notice (first line "Decision Growth | <UTC time>"), naming src/persona_hosts/, the persona image inputs (build.copy, Dockerfile, dockerignore), scripts/ci/persona_image_pin.py and the persona_image role.
+  - Add the persona_image role; move image_pin to pin_rel() and its two importers.
+  - Move tier_selection and the adapter to contract_schema; add scripts/paths/ to build.copy, the Dockerfile, the dockerignore and the agnosticism pre_globs.
+  - Write tests/persona_hosts/test_adapter_reads_through_resolver.py; move the adapter's registry patch and the PIN_PATH test import.
+  - 'The squash commit body carries "Resolves: rec-5961".'
+  - Execute Verification Plan -- run each step; loop until pass (Decision 55).
+  - 'Report: what was implemented, verification results, and that the publish channel and the operator pin PR follow'
+rollback: Revert the squash commit; tier_selection and the adapter return to their module-location roots, and the image copy list drops scripts/paths/ (the next publish rebuilds without it).
