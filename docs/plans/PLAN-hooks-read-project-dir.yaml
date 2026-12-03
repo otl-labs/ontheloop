@@ -56,7 +56,9 @@ scope:
       absolute path"), inserts the root at sys.path index 0 if absent, and runs the predicates inside
       scripts.paths.use_project(root) (a ProjectRootNotFound denies as unavailable). _CONFIG goes: every use reads
       scripts.paths.contract_rel("project-configuration.yaml") (rec-5954) at call time, for the git show reads and the
-      changed-file comparison alike, through one call site so the SA-18 test finds it.
+      changed-file comparison alike, through one call site so the SA-18 test finds it. The merge_checks.* return
+      annotations keep their name through `if TYPE_CHECKING: from scripts.session import merge_checks` (never run, so
+      not a module-level import for the constraint below).
     new_imports: [scripts.paths]
   - file: .claude/hooks/merge_gate.sh
     action: Modify
@@ -65,10 +67,13 @@ scope:
     action: Modify
     purpose: >-
       Delete CLAUDE_DIR, SETTINGS and HOOKS_FILE constants; settings and hooks.json paths become functions of a root
-      argument. `check` takes _project_dir() (missing: print a [plugin_hooks] WARNING naming CLAUDE_PROJECT_DIR, exit
-      0). `render` takes _project_dir(), else Path.cwd() (its registered generator line in mechanical-conflicts.yaml is
-      cwd-relative and stays unchanged), and exits 1 with a stderr line when <root>/.claude/settings.json is absent.
-      render(settings) and gated() are unchanged.
+      argument, in the two-step shape of today's constant (`claude = root / ".claude"`, then `claude / "settings.json"`
+      and `claude / "hooks" / "hooks.json"`; a one-expression join counts as a gated literal). `check` takes
+      _project_dir() (missing: a "[plugin_hooks] WARNING" line naming CLAUDE_PROJECT_DIR on stderr, exit 0). `render`
+      is a generator, not a hook: it takes Path.cwd() only (its mechanical-conflicts.yaml generator line and
+      rebase_resolve both run it with cwd at the tree to write, so an inherited CLAUDE_PROJECT_DIR must not redirect
+      it) and exits 1 with a stderr line when <cwd>/.claude/settings.json is absent. render(settings) and gated() are
+      unchanged.
   - file: .claude/hooks/protected_action_gate.py
     action: Modify
     purpose: >-
@@ -81,7 +86,10 @@ scope:
     new_imports: [scripts.paths]
   - file: .claude/hooks/protected_action_gate.sh
     action: Modify
-    purpose: Delete the $0 fallback; an empty or relative CLAUDE_PROJECT_DIR calls fail "CLAUDE_PROJECT_DIR unset" (coarse-keyword deny, else allow).
+    purpose: >-
+      Delete the $0 fallback; an empty or relative CLAUDE_PROJECT_DIR calls fail "CLAUDE_PROJECT_DIR unset"
+      (coarse-keyword deny, else allow). The check sits below the fail() definition, which today follows the ROOT
+      block.
   - file: .claude/hooks/rec_writer_tripwire.py
     action: Modify
     purpose: >-
@@ -110,7 +118,10 @@ scope:
       maps it to a refusal for a full-tier-looking launch); otherwise append the root to sys.path if absent.
   - file: .claude/hooks/validate_launch_guard.sh
     action: Modify
-    purpose: Delete the $0 fallback; an empty or relative CLAUDE_PROJECT_DIR calls fail "CLAUDE_PROJECT_DIR unset".
+    purpose: >-
+      Delete the $0 fallback; an empty or relative CLAUDE_PROJECT_DIR calls fail "CLAUDE_PROJECT_DIR unset". The check
+      sits below the scripts.validate case pre-filter and the fail() definition, both of which today follow the ROOT
+      block.
   - file: docs/contracts/protected-actions.yaml
     action: Modify
     purpose: >-
@@ -162,16 +173,19 @@ scope:
     purpose: >-
       The acceptance file. Static: test_hooks_hold_zero_roots (counter 1's root_sites over every .claude/hooks/*.py is
       zero and no `__file__` name appears in their ASTs); test_hooks_hold_zero_gated_literals (_repo_paths' unexcused
-      gated sites under .claude/hooks are zero); test_project_dir_reader_is_identical (every hook that names
-      CLAUDE_PROJECT_DIR does so only inside a _project_dir function whose ast.dump equals the others'). Behaviour, each
+      gated sites under .claude/hooks are zero); test_project_dir_reader_is_identical (every hook that reads
+      CLAUDE_PROJECT_DIR, by os.environ.get, os.environ[...] or os.getenv, does so only inside a _project_dir function
+      whose ast.dump equals the others'; messages and plugin_hooks' GATE string may name it). Behaviour, each
       as a subprocess with CLAUDE_PROJECT_DIR at a tmp fixture project, the process cwd at a second tmp dir and the
       payload cwd at a third, run with -I where the shim uses it: test_edit_scope_guard_reads_the_project_marker,
-      test_plugin_render_writes_the_project_hooks_file, test_protected_gate_reads_contract_from_project_dir_only (the
+      test_plugin_render_writes_the_cwd_hooks_file (render is the exception: cwd at the fixture tree, CLAUDE_PROJECT_DIR at another dir, and the cwd tree's hooks.json is written), test_protected_gate_reads_contract_from_project_dir_only (the
       payload-cwd repo's permissive contract is ignored), test_handoff_gate_passes_project_dir_as_base (in process,
       decide_pr records its base_worktree), test_merge_gate_binds_resolver_to_project_dir (in process, judge records
       scripts.paths.current().project_root). test_missing_project_dir_table: one parametrised table of hook, payload,
-      exit code and a stderr substring naming CLAUDE_PROJECT_DIR (blocking hooks through their shims; tripwire, both
-      log-turn hooks and plugin check exit 0; render from a non-root cwd exits 1; a relative value counts as missing).
+      exit code and a stderr substring naming CLAUDE_PROJECT_DIR (blocking hooks through their shims, and each blocking
+      adapter run directly with python -I: handoff exit 2, merge deny, protected exit 1, launch guard exit 1; tripwire,
+      both log-turn hooks and plugin check exit 0; render from a non-root cwd exits 1; a relative value counts as
+      missing).
       test_protected_gate_import_closure_is_listed: walking every import in protected_action_gate.py, and in each
       scripts/** module it reaches, through the AST gives a set of scripts files that is a subset of
       protected-actions.yaml gate.modules, so a later resolver module cannot slip outside the four lists.
@@ -196,7 +210,9 @@ scope:
     purpose: >-
       The "CLAUDE_PROJECT_DIR unset: shim falls back to its own on-disk location" case (lines 310-316) sends
       push_payload instead of non_push_payload (the shim's pre-filter allows a non-push before any root check) and
-      flips to a deny naming the variable (a deliberate behaviour change, stricter); every other case unchanged.
+      flips to a deny naming the variable (a deliberate behaviour change, stricter). An autouse fixture sets
+      CLAUDE_PROJECT_DIR to the repository root for the in-process _run_adapter cases (lines 89-98), whose Bash,
+      Monitor and MCP routes would otherwise hit the new deny; every other case unchanged.
   - file: tests/hooks/test_plugin_hooks.py
     action: Modify
     purpose: >-
@@ -234,8 +250,9 @@ scope:
   - file: tests/telemetry_capture/test_smoke.py
     action: Modify
     purpose: >-
-      run_smoke's in-process stop.main and end.main calls run with CLAUDE_PROJECT_DIR set to the repository root
-      (monkeypatch), reproducing the old REPO_ROOT default; test_hook_entry_runs_the_script_with_the_given_stdin_and_env
+      run_smoke's in-process stop.main and end.main calls, and the direct stop.main call in
+      test_smoke_fails_when_session_end_does_not_finalize (lines 296-311), run with CLAUDE_PROJECT_DIR set to the
+      repository root (monkeypatch), reproducing the old REPO_ROOT default; test_hook_entry_runs_the_script_with_the_given_stdin_and_env
       also asserts the child sees CLAUDE_PROJECT_DIR equal to smoke.REPO_ROOT when the given env lacks it.
   - file: tests/telemetry_capture/test_deferred_no_pin_surface.py
     action: Modify
@@ -263,7 +280,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - No .claude/hooks/*.py holds a module-location root or a `__file__` name, and none holds an unexcused gated repository-path literal.
   - Every hook that reads CLAUDE_PROJECT_DIR does so through one identical _project_dir function that accepts only an absolute path.
-  - Run from a foreign cwd with a third payload cwd, each tested hook acts on CLAUDE_PROJECT_DIR's project.
+  - Run from a foreign cwd with a third payload cwd, each tested hook acts on CLAUDE_PROJECT_DIR's project; plugin render (a generator) writes its cwd tree only.
   - With the variable missing or relative, blocking hooks refuse naming it and advisory hooks exit 0 naming it.
   - The protected gate reads its contract only from CLAUDE_PROJECT_DIR's origin/main; the bound wording in protected-actions.yaml, CODEOWNERS and capabilities.yaml matches the approved sidecar.
   - Every protected-action gate module, the four scripts/paths modules included, is in PROTECTED, code-owned and inside boundary_patterns.
@@ -386,9 +403,9 @@ test_obligations:
     test_selector: tests/hooks/test_hooks_read_project_dir.py::test_missing_project_dir_table
     red_green_expectation: red before (file absent; the shim falls back), green after
   - source: .claude/hooks/plugin_hooks.py
-    behavior: render writes the project's hooks.json from the project's settings; check warns without the variable.
+    behavior: render writes the cwd tree's hooks.json from its settings, whatever CLAUDE_PROJECT_DIR says; check warns without the variable.
     verification_step: 2
-    test_selector: tests/hooks/test_hooks_read_project_dir.py::test_plugin_render_writes_the_project_hooks_file
+    test_selector: tests/hooks/test_hooks_read_project_dir.py::test_plugin_render_writes_the_cwd_hooks_file
     red_green_expectation: red before (file absent; render writes beside the module), green after
   - source: .claude/hooks/protected_action_gate.py
     behavior: The contract is read from CLAUDE_PROJECT_DIR's origin/main only, never the payload cwd's.
@@ -466,7 +483,7 @@ constraints:
   - Never raise at import; every hook reads CLAUDE_PROJECT_DIR at call time.
   - The bound wording in docs/contracts/protected-actions.yaml and .github/CODEOWNERS is exactly the approved sidecar's; the build never edits the sidecar.
   - Keep each hook's sys.path position (merge_gate, handoff and both log-turn hooks insert at 0; the protected gate, tripwire and launch guard append) and every exit-code mapping of the four shims.
-  - No hook imports scripts.* at module level; no new __file__ use anywhere in .claude/hooks.
+  - No hook imports scripts.* at module level (an `if TYPE_CHECKING:` import, never executed, is the one allowed form); no new __file__ use anywhere in .claude/hooks.
   - Do not touch hook_canary.sh, .claude/settings.json or .claude/hooks/hooks.json (registration changes are rec-5957's).
 context:
   - "Decision-scout round 3: NO_FLAGS. CITE 117, 203, 245, 246, 279, 296. CONTRADICT none. SPIRIT none. RELATED 235 (the tamper rules and tripwire do less without the variable; named, operator-approved wording and final-diff review meet cl.1). Decisions triaged: 245 of 245. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.7 4/5."
@@ -476,6 +493,7 @@ context:
   - "Fork advice: blind Fable consult, decision-growth/release-boundary/resolver-migrations/rec-5955/advisor-brief/ADVICE.md in the project folder; dispositions in rec-5955/DESIGN.md beside it (all adopted; it supersedes the shared DESIGN.md row 4's 'no scripts.paths import' for the two gates, whose premise was that hooks import nothing from scripts.*)."
   - "Claude Code hooks docs (checked 2026-12-03): CLAUDE_PROJECT_DIR is exported to every command hook, settings or plugin, and stays at the session-start root in a worktree; hooks run in Claude's current directory. So a cwd walk can resolve another checkout: the hook binds the resolver itself."
   - "The engine is imported from CLAUDE_PROJECT_DIR (sys.path), not the hook's own location. That is identical in production for every registration that runs $CLAUDE_PROJECT_DIR/.claude/hooks/<hook>. edit_scope_guard and plugin check are registered cwd-relative (rec-5957), and in a worktree edit_scope_guard's marker and plugin render now target the session-start checkout. That is inert today, since nothing sets CLAUDE_ACTIVE_PLAN or .claude/active_plan. Tests that point the variable at a fixture repo must give it the engine (the two fixture rows)."
+  - "plugin render reads the cwd only (critique round 2 N5): it is a generator run by rebase_resolve and mechanical-conflicts with cwd at the tree to write; this narrows the consult's Q6 'variable else cwd', which assumed a hook context."
   - "Shared reader, identical in all nine hooks (the AST test pins it): def _project_dir() -> Path | None: value = os.environ.get('CLAUDE_PROJECT_DIR', ''); return Path(value) if value and os.path.isabs(value) else None. No shared module: under python -I a sibling import fails, and scripts.* is unimportable before sys.path holds the root."
   - "Measured on main 8d52235a: 10 roots in 9 hooks (edit_scope_guard:36, handoff_evidence_gate:18, merge_gate:35,99, plugin_hooks:25, protected_action_gate:20, rec_writer_tripwire:15, session_end_log_turn:20, stop_log_turn:22, validate_launch_guard:16); 2 gated literals (merge_gate:48, protected_action_gate:22)."
   - "Gated text: docs/plans/approved/hooks-read-project-dir.yaml binds protected-actions.yaml and CODEOWNERS (approval-routing.yaml gated.files) and capabilities.yaml boundary_patterns (gated.yaml_keys); the plan PR merges only after the operator approves its run. The four scripts/paths modules join gate.modules, CODEOWNERS, boundary_patterns and PROTECTED together because protected-actions.yaml fail_closed says every gate module is in all four (scout round 1, Decision 117 WARN)."
@@ -488,7 +506,7 @@ context:
   - "Out of scope, filed: rec-5957 (cwd-relative hook registrations in .claude/settings.json fail to start after a cd; inferred from the docs). session_start_aws.sh (repository_only) keeps its $0 fallback."
   - "Related open recs on the hook files, none bundled (different concerns): rec-4892, rec-4893, rec-5138, rec-5848 (merge_gate), rec-4775, rec-5038, rec-4118 (handoff gate), rec-4997 (protected gate), rec-3165 (edit_scope_guard), rec-5074 (plugin_hooks), rec-4352, rec-4414 (session_end), rec-5799 (validate_launch_guard; ws-agents-in-github: whichever builds second rebases)."
   - "Shared files with unbuilt plans (whichever builds second rebases): rec-5953's plan adds a structural-assumptions row and touches tests/session/; T4.40 rows and _MET are edited by every slice build; PLAN-telemetry-content-edit-hook (protected-actions.yaml, CODEOWNERS, test_hook_block_marker.py) and PLAN-telemetry-hook-block-markers (the shims, rec_writer_tripwire.py, test_hook_block_marker.py); several CODEOWNERS plans (bootstrap-ci-gated-apply, bootstrap-trusted-pr-plan, environment-gates-fail-closed, history-rewrite-cutover). PLAN-telemetry-capture-hook-labels also lists smoke.py and test_smoke.py (its rec-4939 is closed). If a landed edit moves a sidecar block's before words, the build stops and raises a plan amendment."
-  - "Registry shards kept, not edited (their nodes keep their claims; only fixtures or env setup change): handoff-gate-registered, handoff-gate-shim-fails-closed, plugin-gate-runs-hooks-from-the-located-checkout, protected-action-gate-hook, protected-action-launcher-hidden-command, rec-writer-session-tripwire, turn-capture-stop-witness."
+  - "Registry shards kept, not edited (their nodes keep their claims; only fixtures or env setup change): capture-deferral-warning-surface, turn-capture-hook-labels, turn-capture-witness-frontier, handoff-gate-registered, handoff-gate-shim-fails-closed, plugin-gate-runs-hooks-from-the-located-checkout, protected-action-gate-hook, protected-action-launcher-hidden-command, rec-writer-session-tripwire, turn-capture-stop-witness."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:dd3d6e2b1b6c9afb07b9ceb5f109fd3b3039708500eafc2150d6620660e4e2fa"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:905bc0726408c133c57724dbadb1ec827150869b1bf541dc17fdeee65636f778"}
@@ -513,6 +531,21 @@ gate_rounds:
       - {id: "5c:handoff.bash_push_order", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/handoff_evidence_gate.py]", subject: "push shape is decided after the scripts import", disposition: fixed}
   - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:91c7720184ae6f1d50164e3b9c4f04a990aa7fde4d92e57da816fc22b2e24cfc"}
   - {gate: wording-check, round: 2, verdict: PASS, digest: 09ca58c4d04a54405c580b58597feb88fecacc556cc75b470d44a42700d2673a, base: 3f2b9ff72a72f8a31cd1d6f6d866c81d2a3bfc84, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    findings:
+      - {id: "5b:context.registry-shards-kept", severity: blocking, origin: mechanical, anchor: "context[Registry shards kept]", subject: "three graduated telemetry shards neither in scope nor named kept", disposition: fixed}
+      - {id: "5:scope.test_handoff_evidence_gate.in_process", severity: nit, origin: mechanical, anchor: "scope[tests/hooks/test_handoff_evidence_gate.py]", subject: "in-process adapter cases need the variable set", disposition: fixed}
+      - {id: "5:scope.test_smoke.second_stop_call", severity: nit, origin: mechanical, anchor: "scope[tests/telemetry_capture/test_smoke.py]", subject: "direct stop.main call outside run_smoke unnamed", disposition: fixed}
+      - {id: "5:scope.plugin_hooks.literal_shape", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/plugin_hooks.py]", subject: "path shape that keeps the gated counter at zero unnamed", disposition: fixed}
+      - {id: "12c-1:test.project_dir_reader_identity_wording", severity: nit, origin: judgement, anchor: "scope[tests/hooks/test_hooks_read_project_dir.py]", subject: "identity test said names, not reads", disposition: fixed}
+      - {id: "5c:plugin_hooks.render_env_first", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/plugin_hooks.py]", subject: "render env-first redirects rebase_resolve's generator run", disposition: fixed}
+      - {id: "12c-1:test_obligations.adapter_missing_var", severity: nit, origin: judgement, anchor: "test_obligations[.claude/hooks/merge_gate.py]", subject: "adapters' own missing-variable branches unexercised", disposition: fixed}
+      - {id: "5:scope.merge_gate.annotation_import", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/merge_gate.py]", subject: "annotation import form unnamed against the module-level constraint", disposition: fixed}
+      - {id: "5:scope.shim_check_placement", severity: nit, origin: mechanical, anchor: "scope[.claude/hooks/validate_launch_guard.sh]", subject: "missing-variable check must follow fail() and the pre-filter", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
