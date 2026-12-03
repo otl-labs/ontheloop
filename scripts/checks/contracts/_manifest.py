@@ -338,6 +338,9 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "docs/contracts/project-configuration.yaml",
+            "docs/contracts/path-roles.yaml",
+            "docs/contracts/release-classification.yaml",
+            "docs/decisions-index.json",
             "docs/contracts/executor-personas.yaml",
             "ontheloop/*.yaml",
             "docs/contracts/ports.yaml",
