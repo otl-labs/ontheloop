@@ -662,3 +662,46 @@ def test_layers_on_a_secret_row_and_a_missing_grammar_fail(root: Path, capsys: p
     assert "id_grammar.pattern cannot be used for rule (q)" in _failure_text(root, capsys)
     (root / "docs/contracts/decision-entry.yaml").write_text("id_grammar: {}\n", encoding="utf-8")
     assert "id_grammar.pattern cannot be used for rule (q)" in _failure_text(root, capsys)
+
+
+def test_settings_file_spec_needs_versions(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, lambda d: d["settings_file"].update(versions=[]))
+    _expect_failure(root, capsys, "versions needs a non-empty list of positive integers")
+
+
+def test_rows_without_layers_pass_rule_q(root: Path) -> None:
+    def drop(d: dict[str, Any]) -> None:
+        [r.pop("layers", None) for r in d["settings"]]
+
+    _mutate(root, drop)
+    _seed_every_reader(root)
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert failed == []
+
+
+@pytest.mark.parametrize(
+    ("text", "needle"),
+    [
+        ("schema_version: 1\nports: {nosuchport: {adapter: x}}\n", "ports.nosuchport is not a port"),
+        ("schema_version: 1\nports: {verdict_plane: {adapter: nope}}\n", "ports.verdict_plane.adapter is not an adapter"),
+    ],
+)
+def test_settings_file_ports_are_cross_checked(root: Path, capsys: pytest.CaptureFixture[str], text: str, needle: str) -> None:
+    _project_file(root).write_text(text, encoding="utf-8")
+    _expect_failure(root, capsys, needle)
+
+
+def test_unreadable_settings_file_is_one_finding(
+    root: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _project_file(root)
+    real = Path.read_text
+
+    def read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == target:
+            raise PermissionError("denied")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    _expect_failure(root, capsys, "cannot be read (PermissionError)")
