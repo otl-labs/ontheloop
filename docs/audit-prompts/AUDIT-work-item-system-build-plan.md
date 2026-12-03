@@ -85,7 +85,7 @@ Candidates (neutral phrasing; anchors in Section 10):
 - C15 `coordinator.yaml` is `status: draft`; its lifecycle is per plan; it has no epic or programme key, and a workstream
   appears only as the goal template's subject, a halt gate (`halts.workstream_gates`) and a memory line; its
   `cross_workspace` section is marked makeshift; its harness profile's facts were last verified 2026-10-29 to
-  2026-11-06; the retired coordinator log carried conventions the contract does not.
+  2026-11-06; the retired coordinator log carried conventions the contract carries only in part or not at all.
 - C16 Decision 247 cl.3: until T4.23 and T4.31 exist, a planner files child recs or atomic plans instead of child work
   items.
 - C17 Decision 292 moves shipping code into `packages/ontheloop-py/` one package per change, and that package holds only
@@ -117,7 +117,7 @@ Candidates (neutral phrasing; anchors in Section 10):
 ## 3. READ FIRST -- DISAMBIGUATION TRAPS
 
 - T1 "Work item" names three things: (a) a row of Decision 197's target model (in scope, unbuilt); (b) the generic word
-  for what a worker is given -- Decision 229's "one operator-chosen work item (a rec today)" and `coordinator.yaml`'s
+  for what a worker is given -- Decision 229's "an operator-chosen work item (a rec today)" and `coordinator.yaml`'s
   "doing one work item"; (c) a `pwi-` item in
   the CD.45 pilot fixture. Say which you mean every time.
 - T2 "Coordinator" names two things: (a) the interim, repo-less coordinator of `docs/contracts/coordinator.yaml`, a
@@ -719,8 +719,12 @@ Source: the retired coordinator log, public issue #1963 (title "Coordinator log"
 - Conventions the log established that `coordinator.yaml` does not carry: one comment per entry with a "Project | UTC"
   header, append-only with corrections as new entries; `[verified]`/`[reported]`/`[inferred]` markers on claims;
   "whichever builds second rebases", generated files regenerated never hand-merged; "Only one merged-but-unapplied
-  bootstrap change at a time"; a red is claimed publicly and others do not start parallel fixes; post before merging an
-  edit to a Decision that other workspaces' plans cite (they need a re-scout).
+  bootstrap change at a time"; others do not start parallel fixes to a red another workspace has claimed; post before
+  merging an edit to a Decision that other workspaces' plans cite, because those plans need a re-scout.
+- Conventions the contract carries in part: claiming (a red included, since a ci_rca red is a rec) is a `ws-` tag
+  claim with a read-back (`cross_workspace.claim`, `coordinator.yaml:299`), a worker reads other workspaces' tags before
+  starting (`overlap`, `:311`), and "a build's pre-merge file-edit notice" goes to the notice channel
+  (`non_rec_notices`, `:315`); none of these names the no-parallel-fix rule or the Decision re-scout notice.
 
 ### 10.9 Release, packaging and infrastructure context
 
@@ -810,12 +814,15 @@ files) or `observed` (from a sample below). At equal severity, observed findings
 - P1 Read: Sections 1-4, then the S1 corpus (Decisions 197, 241, 247 in full; CD.45; the edge-model plan intent; the
   criterion-shape audit `.md`), then `coordinator.yaml` in full.
 - P2 Trace: S2, S3, S6 code paths named in Section 10; the census (Section 5 step 5).
-- P3 Deep-dives DD-A to DD-D.
+- P3 Deep-dives DD-A, DD-B and DD-D (DD-C runs in P8).
 - P4 Empirical pass E1-E5.
-- P5 Q1 (currency), then Q5 and Q7 (they shape the model), then Q2 (it rates your Q5 answer), then Q3, Q4, Q6.
+- P5 Q1 (currency), then Q5 and Q7 (they shape the model), then Q2 (it rates your Q5 answer), then a PROVISIONAL Q8
+  sequence (phases and plan ids only), then Q3, Q4 and Q6 against it (Q3's `delivered_by` and `unblocks`, Q4's
+  instrument).
 - P6 Rate the rubric.
 - P7 Dedup every finding (Section 13).
-- P8 Synthesize LAST: Q8 build sequence, Q9 coordinator kit, Q10, severity, maturity, summary, report.
+- P8 Synthesize LAST: finalise Q8's build sequence, run DD-C against it, update Q3's links, then Q9 coordinator kit,
+  Q10, final classification (Section 2), severity, maturity, summary, report.
 
 ## 13. DEDUP DISCIPLINE
 
