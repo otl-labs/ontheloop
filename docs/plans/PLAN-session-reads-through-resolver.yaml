@@ -1,0 +1,456 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: session-reads-through-resolver
+intent: >-
+  Move the session tools in scripts/session (rec-5952, the session child of rec-5576; scripts/session/preflight.py goes
+  with rec-5953) off their own file location: the merge, rebase, renumber, router, readiness, metrics, telemetry and
+  probe modules find the project through the path resolver at call time, so their contract, decision, plan, roadmap
+  and config reads follow the resolved project wherever the run starts. Every tracked module in scripts/session except
+  preflight.py then holds zero module-location roots and zero gated repository paths, and the zero lock keeps it there.
+  The location constants are deleted, and the tests that read or patched them move to the fixture project.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-session-reads-through-resolver.yaml
+phase: >-
+  T4.40 c19 (partial: one of four children of rec-5576; the hooks child rec-5955 builds last and flips c19, so
+  closes_criteria is empty here).
+closes_criteria: []
+cites: [dec:208, dec:211, dec:292, dec:295]
+amends: []
+introduces: []
+scope:
+  - file: scripts/session/merge_scout_inputs.py
+    action: Modify
+    purpose: >-
+      Delete ROOT, TREE_FILES and PLAN_PATH_RE. _judge resolves the project once, project = scripts.paths.resolve(root)
+      (never current(): the merge gate calls judge under python -I from an unrelated cwd), and derives plans_rel =
+      role_rel("plans", project) and tree = plan_fingerprint.tree_files(paths=project) (rec-5948's optional paths
+      argument; plan_fingerprint stays a lazy import, now in _judge after the no-plan return, so a code PR needs no
+      scripts/roadmap). Both are passed down to _plan_candidates (the git diff pathspec), _guard_conflicts and _compare;
+      no function below _judge reads the resolver. plan_path_re(plans_rel) -> re.Pattern compiles
+      rf"^{re.escape(plans_rel)}PLAN-([^/]+)\.yaml$" and _sidecar_rel(plan, name, plans_rel) returns
+      f"{plans_rel}approved/{slug}.yaml", so the pathspec, the plan rule and the sidecar path come from one value.
+      ProjectRootNotFound (a root without the settings file) falls into judge's existing catch-all and is UNAVAILABLE,
+      fail closed. --root defaults to None and resolves to current().project_root after argparse. Values are unchanged
+      in this repository.
+    new_imports: [scripts.paths]
+  - file: scripts/session/merge_overlap.py
+    action: Modify
+    purpose: >-
+      Delete ROOT; check's --root defaults to None and main() resolves it to current().project_root after argparse
+      (scripts.paths imported inside main(), so the module the merge gate copies into its fixture project and imports
+      for overlap() needs no resolver). overlap() keeps its explicit root argument.
+    new_imports: [scripts.paths]
+  - file: scripts/session/merge_step.py
+    action: Modify
+    purpose: Delete ROOT; every subcommand's --root defaults to None and main() resolves it to current().project_root after argparse.
+    new_imports: [scripts.paths]
+  - file: scripts/session/metrics.py
+    action: Modify
+    purpose: >-
+      Delete ROOT, METRICS_LOG and PREFLIGHT_REPORT. metrics_log_path() and preflight_report_path() return
+      current().project_root / "logs" / ".session-metrics-log.jsonl" and / "logs" / ".preflight-report.json" at call time
+      (logs/ is untracked state: a join, no role); the eight git and pytest cwds and the .coverage join read
+      current().project_root at call time. main() binds metrics_log_path() once and uses it for the append and the printed
+      name.
+    new_imports: [scripts.paths]
+  - file: scripts/session/telemetry_facts.py
+    action: Modify
+    purpose: >-
+      Delete ROOT. main(argv, root=None): root = root or current().project_root, and the lexicon is read at root /
+      contract_rel("telemetry-lexicon.yaml") (rec-5954), so an explicit root and the resolved project read one name.
+    new_imports: [scripts.paths]
+  - file: scripts/session/file_router.py
+    action: Modify
+    purpose: Delete _DEFAULT_ROUTER; --router defaults to None and main() reads contract("file-router.yaml") (rec-5941) when it is not given.
+    new_imports: [scripts.paths]
+  - file: scripts/session/github_readiness.py
+    action: Modify
+    purpose: >-
+      Delete ROOT. probe() binds root = current().project_root once and passes it as _run's cwd and the branch read's
+      cwd; bin/github-mcp-server and .mcp.json are joins on that root. .mcp.json stays a literal: Claude Code dictates
+      its location, excused by the structural-assumptions row below, never a role.
+    new_imports: [scripts.paths]
+  - file: scripts/session/workflow_dispatcher_probe.py
+    action: Modify
+    purpose: >-
+      Delete _REPO_ROOT. _region() reads role("aws_region") at call time; the child probe's subprocess cwd is
+      current().project_root. It stays shipping: it imports shipping dispatcher handlers and an AWS adopter has a region
+      (DESIGN.md Q2).
+    new_imports: [scripts.paths]
+  - file: scripts/session/coordinator_copy.py
+    action: Modify
+    purpose: >-
+      CONTRACT = contract_rel("coordinator.yaml") and PROFILE_GLOB = f"{CONTRACTS_REL}/coordinator-harness-*.yaml" (pure
+      string functions of a fixed name, no I/O, so module scope cannot raise); the ls-tree pathspec is
+      f"{CONTRACTS_REL}/". _git runs with cwd=current().project_root, so the ls-tree pathspec, which git reads relative to
+      the cwd, lists the profiles from any subdirectory (today it lists none there).
+    new_imports: [scripts.paths]
+  - file: scripts/session/decision_renumber.py
+    action: Modify
+    purpose: >-
+      Delete LIVE, ARCHIVE and CORPUS. _live() -> role_rel("decisions") and _corpus() -> (role_rel("decisions"),
+      role_rel("decisions_archive")) are read at call time by numbers_at, branch_added and renumber. role_rel reads the
+      active project (current()); the explicit root stays the git worktree, equal to the project root (SA-19, rec-5954).
+    new_imports: [scripts.paths]
+  - file: scripts/session/rebase_resolve.py
+    action: Modify
+    purpose: >-
+      CONTRACT = contract_rel("mechanical-conflicts.yaml") (a pure string, so validate_mechanical_conflicts's import of
+      CONTRACT is unchanged); _finish's decisions index entry is role_rel("decisions_index") at call time.
+    new_imports: [scripts.paths]
+  - file: scripts/session/handoff_evidence.py
+    action: Modify
+    purpose: >-
+      Delete GIT_OPS_PATH; _load_base_ref_yaml shows "origin/main:" + contract_rel("git-ops.yaml") at cwd, so the gate
+      still reads the base ref, never the worktree. main()'s _common.ROOT default is already call-time (rec-5564) and
+      stays.
+    new_imports: [scripts.paths]
+  - file: scripts/session/postflight.py
+    action: Modify
+    purpose: >-
+      Delete the sys.path bootstrap (_ROOT and the insert, the module's only root): run_close re-invokes the facade as
+      [PYTHON, "-m", "scripts.session.postflight", "--pre-commit-sanity"], whose cwd (_common._run's default) puts the
+      checkout on sys.path. The usage docstring names bin/venv-python -m scripts.session.postflight. The ROOT re-export
+      from scripts.postflight._common stays: that package is rec-5968.
+    new_imports: []
+  - file: scripts/checks/hygiene/_repo_paths.py
+    action: Modify
+    purpose: >-
+      EXTERNAL_PATHS gains ".mcp.json" (Claude Code reads it at the project root; an adopter cannot move it), so a
+      structural-assumptions row may name it (ADVICE.md section 1).
+    new_imports: []
+  - file: docs/contracts/path-roles.yaml
+    action: Modify
+    purpose: >-
+      One row, in sorted order: aws_region: {root: project, path: config/aws-region, required: true} (config/ is
+      repository_only, a legal project target). One amendment_log row naming this plan and rec-5952. Parallel migrations
+      add rows to this sorted table; whichever builds second rebases.
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      One row at the next free SA number at build time (parallel plans also add rows): the GitHub readiness probe assumes
+      Claude Code's project MCP file .mcp.json at the project root; location scripts/session/github_readiness.py (the
+      module file, so it excuses nothing else); paths [.mcp.json]; status accepted; owning_item "T4.40:c19". Within
+      max_bytes 800. One amendment_log row naming this plan and rec-5952.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One files row, in sorted order: scripts/session/deployment_approval_probe.py: repository_only (a one-off probe of
+      this repository's deployment-approval-probe Environment and workflow; DESIGN.md Q2). One amendment_log row naming
+      this plan and rec-5952. Not a split or candidate row, so pins are unchanged.
+  - file: tests/session/test_session_reads_through_resolver.py
+    action: Create
+    purpose: >-
+      test_session_modules_hold_zero_sites (acceptance): every tracked .py under scripts/session/ except preflight.py has
+      no module-location root (validate_file_location_roots.root_sites) and no gated repository path (the public
+      per-module gated count rec-5941 adds to _repo_paths.py, over the live table and structural-assumptions rows); the
+      counters get _CHECKOUT = Path(__file__).resolve().parents[2] explicitly. test_deleted_location_constants_absent:
+      none of file_router._DEFAULT_ROUTER, github_readiness.ROOT, merge_overlap.ROOT, merge_scout_inputs.ROOT /
+      TREE_FILES / PLAN_PATH_RE, merge_step.ROOT, metrics.ROOT / METRICS_LOG / PREFLIGHT_REPORT, telemetry_facts.ROOT,
+      workflow_dispatcher_probe._REPO_ROOT, decision_renumber.LIVE / ARCHIVE / CORPUS, handoff_evidence.GIT_OPS_PATH and
+      postflight._ROOT is an attribute. test_cli_root_defaults_follow_the_project: inside fixture_project, from a cwd
+      outside both trees, merge_overlap, merge_step and merge_scout_inputs main() hand their downstream call the fixture
+      root (overlap, cmd_premerge and run= are stubbed to record it). test_metrics_paths_follow_the_project:
+      metrics_log_path() and preflight_report_path() sit under the fixture root's logs/.
+      test_file_router_default_reads_the_project_router: a file-router.yaml planted under the fixture root with a route no
+      real router holds is what main([term]) prints. test_workflow_dispatcher_region_reads_the_role: a config/aws-region
+      planted under the fixture root is what _region() returns.
+  - file: tests/test_session_merge_scout_inputs.py
+    action: Modify
+    purpose: >-
+      test_tree_files_suffice_for_the_fingerprint compares the opened set with set(plan_fingerprint.tree_files()) instead
+      of msi.TREE_FILES. test_plan_path_rule_equals_the_barrier keeps its name and re-points the pin (DESIGN row 14):
+      msi.plan_path_re(role_rel("plans")).pattern == _common.PLAN_PATH_RE.pattern. New test_sidecar_rel_equals_approved_words:
+      msi._sidecar_rel on a slug equals approved_words.sidecar_rel(slug) on the live table. New
+      test_root_without_settings_is_unavailable: judge on a repo whose settings file is removed returns UNAVAILABLE naming
+      ProjectRootNotFound. New test_judge_resolves_the_root_not_the_cwd: from a cwd outside both trees with OTL_PROJECT_ROOT
+      unset, the cited-decision STALE case still judges STALE. Every existing node keeps its name (graduated shards
+      persona-verdict-main-rescout-acceptance and persona-verdict-main-rescout-units).
+  - file: tests/fixtures/merge_overlap_repos.py
+    action: Modify
+    purpose: >-
+      scout_make_repo commits the settings file at project_file_rel() (make_fixture_project's content) in the base
+      commit, so each scout repo is a project. install_project also copies every tracked scripts/paths/*.py,
+      docs/contracts/project-configuration.yaml and docs/contracts/path-roles.yaml and writes the settings file into the
+      fixture project, since its copied merge_scout_inputs.py resolves its root (merge_gate passes the fixture project).
+  - file: tests/test_plan_fingerprint.py
+    action: Modify
+    purpose: >-
+      test_tree_files_equal_the_merge_gate_literal keeps its name and re-points the pin (DESIGN row 14: there is no second
+      literal left to compare): merge_scout_inputs has no TREE_FILES, and on a scout fixture repo judge calls
+      plan_fingerprint.tree_files with paths whose project_root is that repo (a recording wrapper). Graduated shard
+      scout-input-fingerprint-completeness runs the file and is kept unchanged.
+  - file: tests/test_session_merge_overlap.py
+    action: Modify
+    purpose: test_cli_root_defaults_to_this_checkout becomes test_cli_root_defaults_to_the_project (inside fixture_project, main() hands overlap the fixture root); graduated shard merge-overlap-verdicts runs the whole file and is kept.
+  - file: tests/test_session_metrics.py
+    action: Modify
+    purpose: >-
+      The 11 patches of session_metrics.PREFLIGHT_REPORT and METRICS_LOG go: each test runs inside fixture_project, plants
+      its report (or none) at the fixture root's logs/.preflight-report.json and reads the log at metrics_log_path().
+  - file: tests/test_session_coordinator_copy.py
+    action: Modify
+    purpose: >-
+      The repo fixture writes the settings file at project_file_rel() before its first commit, so current() resolves the
+      chdir'd repo. New test_profiles_list_from_a_subdirectory: with a coordinator-harness-x.yaml committed and the cwd
+      a subdirectory of the repo, expected("main") holds both copies.
+  - file: tests/test_session_rebase_resolve.py
+    action: Modify
+    purpose: >-
+      The tmp repo fixtures write the settings file at project_file_rel() into their base commit, so role_rel resolves the
+      chdir'd repo; the realistic clone of the checkout already tracks it. Graduated shard rebase-resolve-tests runs the
+      file and is kept.
+  - file: tests/test_session_github_readiness.py
+    action: Modify
+    purpose: test_capabilities_are_independent_and_pr_write_unknown also asserts each mocked git call's cwd is the fixture project root (inside fixture_project); a cwd regression would otherwise pass under the mock.
+  - file: tests/test_session_postflight_decomposition.py
+    action: Modify
+    purpose: >-
+      TestSelfReinvocationBehavioural asserts the recorded argv is [PYTHON, "-m", "scripts.session.postflight",
+      "--pre-commit-sanity"] (selected by its "-m" and module name) and the docstring says so. New
+      test_facade_imports_without_a_path_bootstrap: a subprocess of sys.executable -m scripts.session.postflight --help
+      from the checkout root exits 0 with no _ROOT attribute on the facade. Every node in graduated shard
+      session-cli-retired-tombstone keeps its name.
+  - file: tests/checks/hygiene/test__repo_paths.py
+    action: Modify
+    purpose: >-
+      New test_mcp_json_row_is_a_legal_external_path: a structural-assumptions row naming .mcp.json yields no row-shape
+      finding, and fails without the EXTERNAL_PATHS entry.
+bundled_recommendations: [rec-5952]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Every tracked scripts/session module except preflight.py holds no module-location root and no gated repository path.
+  - The session location constants no longer exist; their tests use fixture_project or a planted settings file.
+  - Session CLI root defaults, metrics paths, the router default and the region read follow the fixture project from a cwd outside both trees.
+  - The merge gate's scout-input predicate resolves its root and fails closed on a root with no settings file.
+  - postflight re-invokes itself with -m and imports with no sys.path bootstrap.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance node and the resolution nodes; each must fail on origin/main and pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest
+      tests/session/test_session_reads_through_resolver.py::test_session_modules_hold_zero_sites
+      tests/session/test_session_reads_through_resolver.py::test_deleted_location_constants_absent
+      tests/session/test_session_reads_through_resolver.py::test_cli_root_defaults_follow_the_project
+      tests/session/test_session_reads_through_resolver.py::test_metrics_paths_follow_the_project
+      tests/session/test_session_reads_through_resolver.py::test_file_router_default_reads_the_project_router
+      tests/session/test_session_reads_through_resolver.py::test_workflow_dispatcher_region_reads_the_role
+      tests/test_session_merge_scout_inputs.py::test_root_without_settings_is_unavailable
+      tests/test_session_merge_scout_inputs.py::test_judge_resolves_the_root_not_the_cwd
+      tests/test_session_coordinator_copy.py::test_profiles_list_from_a_subdirectory
+      tests/test_session_postflight_decomposition.py::test_facade_imports_without_a_path_bootstrap
+      tests/checks/hygiene/test__repo_paths.py::test_mcp_json_row_is_a_legal_external_path -q
+    expected: All pass.
+    fix_if: A failure - fix the migration, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: session-reads-through-resolver
+  - step: 2
+    phase: pre-deploy
+    action: Run every touched suite and the merge gate suites that load the copied predicate.
+    command: >-
+      bin/venv-python -m pytest tests/session/test_session_reads_through_resolver.py tests/test_session_merge_scout_inputs.py
+      tests/test_plan_fingerprint.py tests/test_session_merge_overlap.py tests/test_session_merge_step.py
+      tests/test_session_metrics.py tests/test_session_telemetry_facts.py tests/test_session_file_router.py
+      tests/test_session_github_readiness.py tests/test_session_workflow_dispatcher_probe.py
+      tests/test_session_coordinator_copy.py tests/checks/contracts/test_coordinator_harness_profile.py
+      tests/test_session_decision_renumber.py tests/test_session_rebase_resolve.py tests/test_session_handoff_evidence.py
+      tests/test_session_postflight_decomposition.py tests/session/test_session_cli_retired.py
+      tests/test_session_deployment_approval_probe.py tests/hooks tests/checks/hygiene/test__repo_paths.py
+      tests/checks/hygiene/test_validate_file_location_roots.py tests/checks/contracts/test__path_roles.py
+      tests/checks/contracts/test__structural_assumptions.py -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier runs these modules on change through their pre_globs.
+  - step: 3
+    phase: pre-deploy
+    action: Prove the live checks pass and no stale reference to a deleted name is left.
+    command: >-
+      bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots
+      && bin/venv-python -m scripts.checks.contracts.validate_mechanical_conflicts
+      && ! git grep -nE "\b(msi|merge_scout_inputs|mo|merge_overlap|ms|merge_step|session_metrics|metrics|telemetry_facts|file_router|github_readiness|workflow_dispatcher_probe|decision_renumber|handoff_evidence|_postflight)\.(ROOT|_ROOT|_REPO_ROOT|_DEFAULT_ROUTER|TREE_FILES|PLAN_PATH_RE|METRICS_LOG|PREFLIGHT_REPORT|LIVE|ARCHIVE|CORPUS|GIT_OPS_PATH)\b|session_metrics\.(METRICS_LOG|PREFLIGHT_REPORT)"
+      -- scripts tests .claude ':!tests/session/test_session_reads_through_resolver.py'
+      && ! git grep -n "scripts/session/postflight.py\", \"--pre-commit-sanity" -- scripts tests
+      && echo STALE_SWEEP_OK
+    expected: Both checks exit 0 and STALE_SWEEP_OK prints.
+    fix_if: A finding or a stale reference - migrate it; never widen a gate or an excuse beyond the module file.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: validate_file_location_roots and validate_mechanical_conflicts run in the fast tier on every PR; the grep is a one-time retirement sweep.
+  - step: 4
+    phase: pre-deploy
+    action: Run the real CLIs from a subdirectory of the checkout.
+    command: >-
+      (cd docs && PYTHONPATH=.. ../bin/venv-python -m scripts.session.file_router merge gate | tail -1
+      && PYTHONPATH=.. ../bin/venv-python -m scripts.session.merge_overlap check --head HEAD | head -1
+      && PYTHONPATH=.. ../bin/venv-python -m scripts.session.merge_scout_inputs --head-ref HEAD --base-ref origin/main | head -1
+      && PYTHONPATH=.. ../bin/venv-python -m scripts.session.coordinator_copy check /tmp/otl-cc-$$ ; echo "cc exit $?")
+      && test ! -e docs/logs && echo REAL_RUN_OK
+    expected: >-
+      A route count line, a MERGE-OVERLAP line, a MERGE-SCOUT-INPUTS line and REAL_RUN_OK; coordinator_copy check exits 2
+      (missing copies in an empty directory) naming coordinator.yaml and each harness profile.
+    fix_if: A ProjectRootNotFound, a missing profile, or a docs/logs directory - a resolution is cwd-relative somewhere; find and migrate it.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A live, non-hermetic run against this checkout's git refs; the hermetic fixture-project nodes in step 1 graduate the same behaviour.
+  - step: 5
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; a fix outside scope is a plan defect. A test-half budget breach goes back to the planning thread, never --ignore-budget.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 6
+    phase: pre-deploy
+    action: Run the full tier before hand-off (tracked background run, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and the full tier runs post-merge on main.
+  - step: 7
+    phase: post-deploy
+    action: Prove the merge closed rec-5952.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5952']); assert len(rows) == 1 and
+      rows[0]['status'] == 'closed', rows; print('REC_CLOSED')"
+    expected: REC_CLOSED.
+    fix_if: The rec open - close it through ops_data_portal update_rec with the merge sha.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The Resolves trailer closes the rec only when the squash commit lands on main.
+    after_merge_due_days: 2
+test_obligations:
+  - source: scripts/session/merge_scout_inputs.py
+    behavior: The scout-input predicate resolves its project from its root argument and fails closed on a root with no settings file.
+    verification_step: 1
+    test_selector: tests/test_session_merge_scout_inputs.py::test_root_without_settings_is_unavailable
+    red_green_expectation: red before (judge never resolves the root, so the case judges CLEAR or STALE), green after
+  - source: scripts/session/merge_overlap.py
+    behavior: The check CLI's root default follows the resolved project.
+    verification_step: 1
+    test_selector: tests/session/test_session_reads_through_resolver.py::test_cli_root_defaults_follow_the_project
+    red_green_expectation: red before (the default is the module's own checkout), green after
+  - source: scripts/session/merge_step.py
+    behavior: Every subcommand's root default follows the resolved project.
+    verification_step: 1
+    test_selector: tests/session/test_session_reads_through_resolver.py::test_cli_root_defaults_follow_the_project
+    red_green_expectation: red before (the default is the module's own checkout), green after
+  - source: scripts/session/metrics.py
+    behavior: The metrics log and the preflight report it reads sit under the resolved project root.
+    verification_step: 1
+    test_selector: tests/session/test_session_reads_through_resolver.py::test_metrics_paths_follow_the_project
+    red_green_expectation: red before (metrics_log_path does not exist), green after
+  - source: scripts/session/telemetry_facts.py
+    behavior: The lexicon is read under the explicit or resolved root through contract_rel.
+    verification_step: 2
+    test_selector: tests/test_session_telemetry_facts.py
+    waiver_reason: The name is unchanged in this repository; the existing main() nodes read the lexicon through the new default, and the zero-sites node pins the literal's removal.
+  - source: scripts/session/file_router.py
+    behavior: The default router is the resolved project's file-router.yaml.
+    verification_step: 1
+    test_selector: tests/session/test_session_reads_through_resolver.py::test_file_router_default_reads_the_project_router
+    red_green_expectation: red before (the default reads the module's own checkout), green after
+  - source: scripts/session/github_readiness.py
+    behavior: Git probes run at the resolved project root.
+    verification_step: 2
+    test_selector: tests/test_session_github_readiness.py
+    waiver_reason: A mechanical cwd swap; the existing suite gains one assertion that each mocked git call receives cwd equal to the fixture root.
+  - source: scripts/session/workflow_dispatcher_probe.py
+    behavior: The region is read through the aws_region role.
+    verification_step: 1
+    test_selector: tests/session/test_session_reads_through_resolver.py::test_workflow_dispatcher_region_reads_the_role
+    red_green_expectation: red before (the role does not exist and the read is the module's checkout), green after
+  - source: scripts/session/coordinator_copy.py
+    behavior: Profiles are listed from the project root whatever the cwd.
+    verification_step: 1
+    test_selector: tests/test_session_coordinator_copy.py::test_profiles_list_from_a_subdirectory
+    red_green_expectation: red before (ls-tree's pathspec is read relative to the cwd subdirectory and lists no profile), green after
+  - source: scripts/session/decision_renumber.py
+    behavior: The decision corpus names come from the decisions roles at call time.
+    verification_step: 2
+    test_selector: tests/test_session_decision_renumber.py
+    waiver_reason: A name swap to the roles that hold the same paths; the existing suite exercises every reader, and the zero-sites node pins the literals' removal.
+  - source: scripts/session/rebase_resolve.py
+    behavior: The contract and the decisions index are named through contract_rel and role_rel.
+    verification_step: 2
+    test_selector: tests/test_session_rebase_resolve.py
+    waiver_reason: Values are unchanged; the existing suite (including the realistic clone run) covers both reads, and the zero-sites node pins the literals' removal.
+  - source: scripts/session/handoff_evidence.py
+    behavior: The base-ref git-ops read is named through contract_rel.
+    verification_step: 2
+    test_selector: tests/test_session_handoff_evidence.py
+    waiver_reason: The name is unchanged; the existing exempt-set nodes read origin/main's git-ops.yaml through it.
+  - source: scripts/session/postflight.py
+    behavior: The facade imports without a sys.path bootstrap and re-invokes itself with -m.
+    verification_step: 1
+    test_selector: tests/test_session_postflight_decomposition.py::test_facade_imports_without_a_path_bootstrap
+    red_green_expectation: red before (the facade has _ROOT), green after
+  - source: scripts/checks/hygiene/_repo_paths.py
+    behavior: .mcp.json is a legal external path for a structural-assumptions row.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test__repo_paths.py::test_mcp_json_row_is_a_legal_external_path
+    red_green_expectation: red before (the row-shape check refuses .mcp.json), green after
+  - source: docs/contracts/path-roles.yaml
+    behavior: The aws_region role passes the role rules on the live table.
+    verification_step: 1
+    test_selector: tests/session/test_session_reads_through_resolver.py::test_workflow_dispatcher_region_reads_the_role
+    red_green_expectation: red before (UnknownRole), green after
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: The new row excuses only github_readiness.py's .mcp.json and is not stale.
+    verification_step: 1
+    test_selector: tests/session/test_session_reads_through_resolver.py::test_session_modules_hold_zero_sites
+    red_green_expectation: red before (github_readiness.py's .mcp.json join is gated), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: deployment_approval_probe.py is repository_only, so its workflow literal is not a shipping site.
+    verification_step: 1
+    test_selector: tests/session/test_session_reads_through_resolver.py::test_session_modules_hold_zero_sites
+    red_green_expectation: red before (the probe ships and its .github workflow literal is gated), green after
+constraints:
+  - merge_scout_inputs resolves its project only from its root argument (scripts.paths.resolve(root)) and passes it down; it never calls current() below main(), because the merge gate runs it under python -I from an unrelated cwd.
+  - Where a local name shadows a resolver function, import the resolver module-qualified (from scripts import paths; paths.current(), paths.role_rel(...)) -- never rename the local to make room.
+  - Module-scope values may call only contract_rel or read CONTRACTS_REL (pure string functions of a fixed name); every role or root read happens at call time.
+  - Never register a new check name (config/ci_rca_taxonomy.yaml has no line headroom; rec-5275).
+  - No alias, PEP 562 shim or replacement constant for a deleted name; no test patches a resolver root.
+  - The structural-assumptions row's location is the module file, never a directory. No role for a logs/ path or a Claude Code location.
+context:
+  - "Tier Item Freshness Gate (T4.40 c19): open and not silently complete (census on main 27dee8df: scripts/session holds 9 module-location roots in file_router, github_readiness, merge_overlap, merge_scout_inputs, merge_step, metrics, postflight, telemetry_facts and workflow_dispatcher_probe, and 19 gated paths in coordinator_copy 2, decision_renumber 2, deployment_approval_probe 1, file_router 1, github_readiness 1, handoff_evidence 1, merge_scout_inputs 7, rebase_resolve 2, telemetry_facts 1, workflow_dispatcher_probe 1); files_in_scope empty; no sibling absorbs it; no gating CD."
+  - "Split of rec-5576 (Decision 247 cl.3): children rec-5952 this, rec-5953 preflight (#2719), rec-5955 hooks (flips c19, builds last) and rec-5968 (scripts/postflight, found by this plan's census; filed 2026-12-03 and added to rec-5576's dependencies, the hooks thread told). Forks: decision-growth/release-boundary/resolver-migrations/rec-5576/DESIGN.md and advisor-brief/ADVICE.md in the project folder (Q1 tool-dictated paths, Q2 probes, Q3 postflight bootstrap); DESIGN row 14 in resolver-migrations/DESIGN.md (re-point pins, never drop them)."
+  - "Builds after rec-5941 (seam: contract, contracts_dir, CONTRACTS_REL, the public per-module gated count, the zero lock), rec-5954 (role_rel, contract_rel, SA-19) and rec-5948 (plan_fingerprint.tree_files(paths=None), recorded as that build's note). If one landed with a different name, adapt the call, not the design; a missing capability is a plan defect."
+  - "Breadth: selection_budget on main 27dee8df predicts breadth_waived (243 tests, test half 203-770 s against 770 s). Declared here, one PR. A measured breach fails pr-validate (Decision 208): the build then reports to this planning thread, never --ignore-budget."
+  - "Zero lock (rec-5941): scripts/session/ is non-zero at this plan's base, so it locks from the next diff on; this plan takes it to zero."
+  - "Shared files (whichever builds second rebases): path-roles.yaml and structural-assumptions.yaml (rec-5953, rec-5954, rec-5948, rec-5949 and other migrations; take the next free SA number and keep rows sorted); release-classification.yaml; tests/fixtures/merge_overlap_repos.py (the hooks child rec-5955 edits merge_gate.py and may edit this fixture); tests/test_plan_fingerprint.py and scripts/checks/hygiene/_repo_paths.py (rec-5948 and rec-5941 edit them first, by dependency). Unbuilt plans: PLAN-dual-run-repository-only and PLAN-post-merge-proof (release-classification.yaml; the latter also merge_step.py), PLAN-scheduled-workflow-dispatch (workflow_dispatcher_probe.py). rec-5857 (ws-agents-in-github) is open on merge_step.py: a rebase, no shared lines here."
+  - "merge_scout_inputs's plan rule stays pinned equal to scripts/checks/_common.PLAN_PATH_RE (the pr-validate barrier's rule) on the live table; moving the barrier's literal onto the plans role belongs to the scripts/checks migration, not this plan. merge_step._plan_rel's f-string (the counter skips f-strings) shares that rule with scripts/checks/_common and implementation_merge and stays."
+  - "Out of scope: the scripts/postflight package (one root, logs constants, and housekeeping invoking scripts/session/metrics.py by file path, which fails today with ModuleNotFoundError) is rec-5968; the facade keeps re-exporting ROOT from it."
+  - "Behaviour change, stated: these CLIs now find the project from OTL_PROJECT_ROOT or the cwd walk (Decision 295 cl.3), so a run from outside any project fails loudly with ProjectRootNotFound where it used to read its own checkout; the merge gate's scout-input leg refuses (UNAVAILABLE) a root that holds no settings file."
+  - "Graduated shards kept (no node renamed or deleted; the plan edits fixtures and bodies only): decision-renumber-tests, decision-scout-dual-run-units, file-router-lookup-matches-all-terms, github-session-readiness-capabilities, handoff-exempt-set-from-base-ref, handoff-gate-admits-ccr-session-branch, handoff-gate-denies-unattested-push, handoff-real-contract-exempt-clause, late-closure-merge-step-session, merge-gate-deadline-under-cap, merge-gate-persona-check-origin, merge-gate-persona-leg, merge-gate-trailer-attribution, merge-overlap-gate-fails-closed, merge-overlap-verdicts, merge-step-verb-tests, persona-verdict-main-rescout-acceptance, persona-verdict-main-rescout-units, rebase-resolve-tests, scout-input-fingerprint-completeness, session-cli-retired-tombstone and telemetry-fact-index-golden and unmediated-repo-paths."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - rec-5941, rec-5954 and rec-5948 builds merged on origin/main (scripts/paths/contracts.py, role_rel, contract_rel and plan_fingerprint.tree_files(paths=...) exist)
+  - bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-session-reads-through-resolver.yaml is not blocked on the build head (else hold the build and tell the coordinator)
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Re-measure the census on the build head (the step 1 acceptance node, red) and the stale names (the step 3 grep without the negation).
+  - Migrate the thirteen scripts/session modules to call-time current()/role()/role_rel()/contract()/contract_rel(); delete the location constants and the postflight bootstrap.
+  - Add the aws_region role, the .mcp.json structural-assumptions row, the release-classification row and the EXTERNAL_PATHS entry, each with its amendment_log row where the contract has one.
+  - Move the fixtures and tests onto fixture_project or a planted settings file, and write the acceptance test file.
+  - 'The squash commit body carries "Resolves: rec-5952".'
+  - Execute Verification Plan -- run each step; loop until pass (Decision 55).
+  - 'Report: what was implemented, verification results'
+rollback: Revert the squash commit; the deleted constants, the bootstrap and their test references come back together.
