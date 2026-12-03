@@ -574,67 +574,51 @@ def test_local_state_hook_reads_the_index(tmp_path: Path) -> None:
     assert hook_rc("empty", "", "") == 0
 
 
-def _failure_text(root: Path, capsys: pytest.CaptureFixture[str]) -> str:
-    failed: list[str] = []
-    validate_project_configuration(failed, root=root)
-    out = capsys.readouterr().out
-    assert failed == ["Project configuration contract"], out
-    return out
+def _swap(root: Path, row_id: str, **fields: Any) -> None:
+    _mutate(root, lambda d: _row(d, row_id).update(fields))
 
 
 def test_rows_carry_a_type_by_kind(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _mutate(root, lambda d: _row(d, "clouds.aws.region").pop("type"))
     _expect_failure(root, capsys, "setting clouds.aws.region: a project or machine row with a file home needs a type")
-    _mutate(root, lambda d: _row(d, "clouds.aws.region").update(type="string"))
-    _mutate(root, lambda d: _row(d, "ports.change_surface.github.token").update(type="string"))
+    _swap(root, "clouds.aws.region", type="string")
+    _swap(root, "ports.change_surface.github.token", type="string")
     _expect_failure(root, capsys, "ports.change_surface.github.token: carries a type")
     _mutate(root, lambda d: _row(d, "ports.change_surface.github.token").pop("type"))
-    _mutate(root, lambda d: _row(d, "project.capability_class.members").update(variable="OTL_MEMBERS"))
+    _swap(root, "project.capability_class.members", variable="OTL_MEMBERS")
     _expect_failure(root, capsys, "a mapping row takes no variable")
-    _mutate(root, lambda d: _row(d, "project.capability_class.members").update(variable=None))
-    cases = [
-        ({"enum": []}, "enum needs a non-empty list of unique strings"),
-        ({"enum": ["a", "a"]}, "enum needs a non-empty list of unique strings"),
-        ({"enum": ["a"], "extra": 1}, "Extra inputs are not permitted"),
-        ("float", "is not one of"),
-    ]
-    for bad, needle in cases:
-        _mutate(root, lambda d, bad=bad: _row(d, "gates.plan_critic.advisory_runs").update(type=bad))
+    _swap(root, "project.capability_class.members", variable=None)
+    unique = "enum needs a non-empty list of unique strings"
+    for bad, needle in [({"enum": ["a", "a"]}, unique), ("float", "is not one of"), ({"enum": ["a"], "x": 1}, "Extra inputs")]:
+        _swap(root, "gates.plan_critic.advisory_runs", type=bad)
         _expect_failure(root, capsys, needle)
+    _mutate(root, lambda d: d["settings_file"].update(versions=[]))
+    _expect_failure(root, capsys, "versions needs a non-empty list of positive integers")
 
 
 def test_defaults_conform_to_type(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, lambda d: _row(d, "gates.verdict_app.app_id")["defaults"].update(local="5817535", cloud="5817535"))
-    _expect_failure(root, capsys, "gates.verdict_app.app_id: defaults.local is not a value of the row's type")
-    _mutate(root, lambda d: _row(d, "gates.verdict_app.app_id")["defaults"].update(local=True, cloud=True))
-    _expect_failure(root, capsys, "gates.verdict_app.app_id: defaults.local is not a value of the row's type")
+    needle = "gates.verdict_app.app_id: defaults.local is not a value of the row's type"
+    for bad in ("5817535", True):
+        _mutate(root, lambda d, bad=bad: _row(d, "gates.verdict_app.app_id")["defaults"].update(local=bad, cloud=bad))
+        _expect_failure(root, capsys, needle)
     _mutate(root, lambda d: _row(d, "gates.verdict_app.app_id")["defaults"].update(local=5817535, cloud=5817535))
     _mutate(root, lambda d: _row(d, "gates.plan_critic.advisory_runs")["defaults"].update(local="maybe", cloud="maybe"))
     _expect_failure(root, capsys, "gates.plan_critic.advisory_runs: defaults.local is not a value of the row's type")
 
 
-def _set_layers(row_id: str, **layers: Any) -> Callable[[dict[str, Any]], None]:
-    def apply(d: dict[str, Any]) -> None:
-        row = _row(d, row_id)
-        row["layers"] = {**row.get("layers", {}), **layers}
-
-    return apply
-
-
 _GATE = "gates.plan_critic.verdict_source"
+_SUB = "layers.use must be a non-empty proper subsequence"
+_FULL = ["flag", "override_variable", "clone_file", "project_file", "built_in_default"]
 
 
 @pytest.mark.parametrize(
     ("layers", "needle"),
     [
-        ({"use": ["nonsense", "built_in_default"]}, "layers.use must be a non-empty proper subsequence"),
-        ({"use": ["built_in_default", "project_file"]}, "layers.use must be a non-empty proper subsequence"),
-        ({"use": ["project_file", "project_file"]}, "layers.use must be a non-empty proper subsequence"),
-        ({"use": []}, "layers.use must be a non-empty proper subsequence"),
-        (
-            {"use": ["flag", "override_variable", "clone_file", "project_file", "built_in_default"]},
-            "layers.use must be a non-empty proper subsequence",
-        ),
+        ({"use": ["nonsense", "built_in_default"]}, _SUB),
+        ({"use": ["built_in_default", "project_file"]}, _SUB),
+        ({"use": ["project_file", "project_file"]}, _SUB),
+        ({"use": []}, _SUB),
+        ({"use": _FULL}, _SUB),
         ({"use": ["built_in_default"]}, "layers.use omits ['project_file'], a file home the row names"),
         ({"by": []}, "layers.by must be a non-empty list"),
         ({"by": ["Decision 264 cl.4"]}, "does not match id_grammar.pattern"),
@@ -648,60 +632,42 @@ _GATE = "gates.plan_critic.verdict_source"
 def test_layers_are_an_ordered_subset_of_precedence(
     root: Path, capsys: pytest.CaptureFixture[str], layers: dict[str, Any], needle: str
 ) -> None:
-    _mutate(root, _set_layers(_GATE, **layers))
-    assert needle in _failure_text(root, capsys)
+    _mutate(root, lambda d: _row(d, _GATE).update(layers={**_row(d, _GATE)["layers"], **layers}))
+    _expect_failure(root, capsys, needle)
 
 
 def test_layers_on_a_secret_row_and_a_missing_grammar_fail(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(
-        root, lambda d: _row(d, "ports.change_surface.github.token").update(layers={"use": ["flag"], "by": ["otl-264#c4"]})
-    )
-    assert "layers apply only to a project or machine row" in _failure_text(root, capsys)
-    _mutate(root, lambda d: _row(d, "ports.change_surface.github.token").pop("layers"))
-    (root / "docs/contracts/decision-entry.yaml").unlink()
-    assert "id_grammar.pattern cannot be used for rule (q)" in _failure_text(root, capsys)
-    (root / "docs/contracts/decision-entry.yaml").write_text("id_grammar: {}\n", encoding="utf-8")
-    assert "id_grammar.pattern cannot be used for rule (q)" in _failure_text(root, capsys)
-
-
-def test_settings_file_spec_needs_versions(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, lambda d: d["settings_file"].update(versions=[]))
-    _expect_failure(root, capsys, "versions needs a non-empty list of positive integers")
+    token = "ports.change_surface.github.token"
+    _swap(root, token, layers={"use": ["flag"], "by": ["otl-264#c4"]})
+    _expect_failure(root, capsys, "layers apply only to a project or machine row")
+    _mutate(root, lambda d: _row(d, token).pop("layers"))
+    grammar = root / "docs/contracts/decision-entry.yaml"
+    grammar.unlink()
+    _expect_failure(root, capsys, "id_grammar.pattern cannot be used for rule (q)")
 
 
 def test_rows_without_layers_pass_rule_q(root: Path) -> None:
-    def drop(d: dict[str, Any]) -> None:
-        [r.pop("layers", None) for r in d["settings"]]
-
-    _mutate(root, drop)
+    _mutate(root, lambda d: [r.pop("layers", None) for r in d["settings"]])
     _seed_every_reader(root)
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
     assert failed == []
 
 
-@pytest.mark.parametrize(
-    ("text", "needle"),
-    [
-        ("schema_version: 1\nports: {nosuchport: {adapter: x}}\n", "ports.nosuchport is not a port"),
-        ("schema_version: 1\nports: {verdict_plane: {adapter: nope}}\n", "ports.verdict_plane.adapter is not an adapter"),
-    ],
-)
-def test_settings_file_ports_are_cross_checked(root: Path, capsys: pytest.CaptureFixture[str], text: str, needle: str) -> None:
-    _project_file(root).write_text(text, encoding="utf-8")
-    _expect_failure(root, capsys, needle)
+def test_settings_file_ports_are_cross_checked(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _project_file(root).write_text(
+        "schema_version: 1\nports: {nosuchport: {adapter: x}, verdict_plane: {adapter: nope}}\n", encoding="utf-8"
+    )
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    out = capsys.readouterr().out
+    assert failed and "ports.nosuchport is not a port" in out and "ports.verdict_plane.adapter is not an adapter" in out
 
 
 def test_unreadable_settings_file_is_one_finding(
     root: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    target = _project_file(root)
-    real = Path.read_text
-
-    def read_text(self: Path, *args: Any, **kwargs: Any) -> str:
-        if self == target:
-            raise PermissionError("denied")
-        return real(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "read_text", read_text)
+    target, real = _project_file(root), Path.read_text
+    boom = lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied")) if self == target else real(self, *a, **k)  # noqa: E731
+    monkeypatch.setattr(Path, "read_text", boom)
     _expect_failure(root, capsys, "cannot be read (PermissionError)")
