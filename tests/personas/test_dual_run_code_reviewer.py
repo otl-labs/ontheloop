@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from scripts.personas.dual_run import count, pairing, registration
@@ -42,7 +43,6 @@ def test_implement_holds_the_merge_until_the_heads_advisory_run_completes() -> N
         "every push of a PR head",
         "ci.yml/runs",
         "persona-verdict.yml/runs",
-        "--paginate",
         "| .status'",
         "@{u}",
         ".created_at >=",
@@ -63,6 +63,26 @@ def test_implement_holds_the_merge_until_the_heads_advisory_run_completes() -> N
     assert "run hold" in paragraph.lower()
     assert "gh api" in step7 and "overrides the implement skill" in step7
     assert "not available on the web harness" not in step7
+
+
+def _gh_spans(text: str) -> list[str]:
+    return [s for s in re.findall(r"`([^`]*)`", text) if "actions/workflows/" in s]
+
+
+def test_run_hold_reads_unfiltered_run_listings() -> None:
+    body = IMPLEMENT_MD.split(count.HEADING, 1)[1].split("\n## ", 1)[0]
+    spans = _gh_spans(body)
+    assert len(spans) == 2
+    ci = next(s for s in spans if "ci.yml/runs" in s)
+    verdict = next(s for s in spans if "persona-verdict.yml/runs" in s)
+    for span in spans:
+        assert re.findall(r"-f \S+", span) == ["-f per_page=100"], span
+        assert "--paginate" not in span
+    for clause in ('.head_sha == "<head>"', '.event == "pull_request"', '.status == "completed"'):
+        assert clause in ci, clause
+    for clause in ('.display_title == "persona-verdict pull_request <head>"', '.created_at >= "<CI time>"'):
+        assert clause in verdict, clause
+    assert "rec-5909" in body
 
 
 def test_a_persona_image_pin_pr_reads_no_in_session_lane() -> None:
