@@ -436,9 +436,9 @@ def _check_defaults(body: ProjectConfigurationBody) -> list[str]:
     ]
 
 
-def _id_pattern(root: Path) -> tuple[re.Pattern[str] | None, str | None]:
+def _id_pattern(contracts: Path) -> tuple[re.Pattern[str] | None, str | None]:
     try:
-        data = yaml.safe_load((root / "docs" / "contracts" / "decision-entry.yaml").read_text(encoding="utf-8"))
+        data = yaml.safe_load((contracts / "decision-entry.yaml").read_text(encoding="utf-8"))
         return re.compile(data["id_grammar"]["pattern"]), None
     except (OSError, yaml.YAMLError, KeyError, TypeError, re.error) as exc:
         return None, f"decision-entry.yaml id_grammar.pattern cannot be used for rule (q): {type(exc).__name__}"
@@ -457,11 +457,11 @@ def _by_finding(row_id: str, ref: str, pattern: re.Pattern[str], decs: set[int])
     return None if number in decs else f"{prefix} names no existing Decision"
 
 
-def _check_layers(body: ProjectConfigurationBody, root: Path, decs: set[int]) -> list[str]:
+def _check_layers(body: ProjectConfigurationBody, contracts: Path, decs: set[int]) -> list[str]:
     rows = [r for r in body.settings if r.layers is not None]
     if not rows:
         return []
-    pattern, problem = _id_pattern(root)
+    pattern, problem = _id_pattern(contracts)
     out = [problem] if problem else []
     prec = body.precedence["project_and_machine"]
     for row in rows:
@@ -505,7 +505,7 @@ def _check_settings_file(body: ProjectConfigurationBody, root: Path) -> list[str
     return out
 
 
-def _rule_findings(body: ProjectConfigurationBody, root: Path) -> list[str]:
+def _rule_findings(body: ProjectConfigurationBody, root: Path, contracts: Path) -> list[str]:
     items, decs = _roadmap_criteria(root), _dec_numbers(root)
     return [
         *_check_homes(body),
@@ -521,7 +521,7 @@ def _rule_findings(body: ProjectConfigurationBody, root: Path) -> list[str]:
         *_check_files(body, root),
         *_check_types(body),
         *_check_defaults(body),
-        *_check_layers(body, root, decs),
+        *_check_layers(body, contracts, decs),
         *_check_settings_file(body, root),
         *check_path_roles(root),
     ]
@@ -535,7 +535,7 @@ def validate_project_configuration(failed: list[str], root: Path | None = None) 
     path = base / "docs" / "contracts" / _CONTRACT_BASENAME
     try:
         body = ProjectConfigurationBody.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
-        findings = _rule_findings(body, base)
+        findings = _rule_findings(body, base, path.parent)
     except (OSError, yaml.YAMLError, ValidationError, KeyError, TypeError, ValueError) as exc:
         failed.append(_CHECK_LABEL)
         print(f"  FAIL: {path}: {exc}")
