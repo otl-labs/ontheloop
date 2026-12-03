@@ -1,0 +1,161 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: recs-schema-oserror-test-isolation
+intent: >-
+  Return main's full tier and Main Canary to green by making one order-dependent test hermetic: the recs-schema OSError
+  test stops breaking every Path.read_text in the process and fails only the JSONL read it means to fail, so the
+  backlog-health-package-suite graduated record passes in isolation under every random seed.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-recs-schema-oserror-test-isolation.yaml
+phase: >-
+  ci_rca (soft-warn exception category) -- resolves rec-5944 (Critical, ci_rca red on main) and bundles rec-5936 (Main
+  Canary red on the same graduated record). No tier_item criterion claimed, so the Tier Item Freshness Gate is skipped.
+cites: [dec:181, dec:226, dec:244]
+amends: []
+introduces: []
+scope:
+  - file: tests/checks/ops_governance/test_validate_recommendations_schema.py
+    action: Modify
+    purpose: >-
+      test_fails_on_oserror_reading_jsonl replaces the global patch("pathlib.Path.read_text", side_effect=OSError) with a
+      path-specific patch that raises OSError only for the JSONL file under tmp_path and delegates every other read to the
+      real Path.read_text, so the lazy src.schemas import (pydantic plugin entry-point reads) runs unpatched.
+      The graduated shards recs-schema-absent-cache-declares-skipped and recs-schema-wrapper-appends-on-model-import-failure
+      are kept: their nodes are untouched. The backlog-health-package-suite shard is kept unchanged; it is the record this fixes.
+    new_imports: []
+bundled_recommendations: [rec-5944, rec-5936]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The node test_fails_on_oserror_reading_jsonl passes when run alone in a fresh process (it fails alone on main 7b3bb639).
+  - >-
+    The backlog-health-package-suite record command passes under seeds 324341524, 2401415099, 1374814438 and 1937014829
+    (each fails on main 7b3bb639) and under seeds 101-140 (12 of 40 fail on main).
+  - The test still asserts that an OSError on the JSONL read is reported as a failed check, not raised.
+  - rec-5944's acceptance (validate_graduated_rerun --check-id backlog-health-package-suite) prints passed true.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the fixed node alone in a fresh process, the order that reproduces the red deterministically
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/ops_governance/test_validate_recommendations_schema.py::TestValidateRecommendationsSchema::test_fails_on_oserror_reading_jsonl"
+      -q -p no:randomly
+    expected: one test passes; on main the same command fails with OSError disk error raised from the pydantic plugin loader
+    expected_literals: ["1 passed"]
+    fix_if: OSError escapes from src/schemas import -- the patch still reaches reads other than the JSONL path
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      Duplicates the graduated record backlog-health-package-suite, which already re-runs this node in an isolated child
+      pytest in the full tier; a test_selector record for the node would be resolved statically, not in isolation.
+  - step: 2
+    phase: pre-deploy
+    action: Run the graduated record's seven-file command under every seed known to fail on main plus a 40-seed sweep
+    command: >-
+      for s in 324341524 2401415099 1374814438 1937014829 $(seq 101 140); do bin/venv-python -m pytest
+      tests/test_backlog_health_census.py tests/test_backlog_health_escalate.py tests/test_backlog_health___main__.py
+      tests/test_backlog_health___init__.py tests/checks/ops_governance/test_validate_recommendations_schema.py
+      tests/checks/ops_governance/test_check_source_registry.py tests/test_coverage_checker/test_coverage_checker_map.py -q
+      --randomly-seed=$s >/dev/null 2>&1 || { echo "SEED_RED $s"; exit 1; }; done; echo ALL_SEEDS_GREEN
+    expected: every seed passes and the loop prints the all-green marker; on main it stops at the first seed with SEED_RED
+    expected_literals: ["ALL_SEEDS_GREEN"]
+    fix_if: any SEED_RED line -- rerun that seed with --tb=long and read the failing node
+    hermetic: true
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: Confirm the test still guards the check's OSError handling (the patched read raises and the check reports it)
+    command: >-
+      bin/venv-python -m pytest tests/checks/ops_governance/test_validate_recommendations_schema.py -q -p no:randomly &&
+      grep -c 'OSError("disk error")' tests/checks/ops_governance/test_validate_recommendations_schema.py
+    expected: the whole file passes and the disk-error side effect is still present in the test
+    expected_literals: ["passed"]
+    fix_if: the OSError injection was removed or the file has a failure
+    hermetic: true
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Run rec-5944's own acceptance command
+    command: >-
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id backlog-health-package-suite
+      --root . | grep -qF '"passed": true' && echo REC_5944_ACCEPTANCE_OK
+    expected: the graduated re-run of the record passes
+    expected_literals: ["REC_5944_ACCEPTANCE_OK"]
+    fix_if: passed false -- read the record output and compare with step 2
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      Re-runs the existing graduated record backlog-health-package-suite through its own re-run entry point; graduating it
+      again would duplicate that record.
+  - step: 5
+    phase: post-deploy
+    action: Read back closure of rec-5944 and rec-5936 after the squash merge's Resolves trailer runs the closure job
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader;
+      rows, _ = fetch_recs_by_ids(make_reader(), ['rec-5944', 'rec-5936']); print({r['id']: r['status'] for r in rows})"
+    expected: rec-5944 closed; rec-5936 closed once the next Main Canary run on main is green (its acceptance)
+    fix_if: >-
+      rec-5944 still open -- read the closure job run; rec-5936 open with a green canary -- re-run the closure, with a red
+      canary -- read that run for a different red
+    hermetic: false
+    after_merge: true
+    after_merge_reason: The Resolves trailer closure job and the next Main Canary run only exist after the merge to main.
+    after_merge_due_days: 2
+test_obligations:
+  - source: tests/checks/ops_governance/test_validate_recommendations_schema.py
+    behavior: >-
+      The OSError test injects the failure only into the JSONL read, so it passes in any order and in a fresh process
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_recommendations_schema.py::TestValidateRecommendationsSchema::test_fails_on_oserror_reading_jsonl
+    red_green_expectation: red before when run alone in a fresh process (OSError from the pydantic plugin loader), green after
+constraints:
+  - Test-only change; validate_recommendations_schema.py and the graduated registry entry stay unchanged.
+  - No pytest-randomly seed pin, xfail, skip or known_red.yaml listing to get green (AGENTS.md never-weaken).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - >-
+    Decision-scout r1 FLAGS_FOUND; CITE dec:244, dec:226, dec:181. WARN dec:132 (pre-deploy steps lacked graduation
+    dispositions) fixed: steps 1 and 4 waive, 2 and 3 not-applicable. NOTE dec:186 (escape-classified closure) fixed: both
+    recs carry escape_mode tier_misplaced, so the build stamps a pytest: closure artifact. Decisions triaged: 245 of 245.
+    Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.6 2/5.
+  - "red_overlap (2026-12-03): verdict clear -- repairs_this_red for rec-5944 and rec-5936."
+  - Track A tests-only corrective (Decision 226 cl.1-2); repair at the file the record guards (Decision 244 cl.5).
+  - "Root cause and bisect: /mnt/project-files/ci-red-rec-5944/RCA.md (shared store) and rec-5944 context."
+  - >-
+    Exposed by PR #2697 (7913c00f, rec-5868): it removed the tests/conftest.py import of scripts.executor.step_runner that
+    built a pydantic model at collection time; the global patch itself dates from PR #1119.
+  - rec-5936 failed the same record and check on Main Canary run 47011202535 at a3d9374 (after #2697).
+  - >-
+    Preventive half of rec-5944 (graduated re-run keeps pytest node ids; unwrap bash -c records) is out of scope: CI RCA
+    evidence machinery, not this red's fix.
+  - tests/checks/ops_governance/test_validate_warehouse_write_sources.py:107 uses the same global patch but passes alone
+    (no lazy pydantic import); not in scope.
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:63da730355f2906e3150ffed27362e30ada7c2b524bab59da924eebd76ad9835
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - >-
+    tests/checks/ops_governance/test_validate_recommendations_schema.py -- in test_fails_on_oserror_reading_jsonl, keep a
+    reference to the real Path.read_text and patch it (patch.object(Path, "read_text", autospec=True, side_effect=...)) with
+    a function that raises OSError("disk error") only when the path is the tmp_path JSONL file and otherwise returns the
+    real read; keep the assertion that the check appends "Recommendations schema validation".
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - >-
+    Before the merge, stamp the Decision 186 closure artifact on both escape-classified recs (escape_mode tier_misplaced):
+    bin/venv-python -m scripts.ops_data_portal --update-rec rec-5944 --closure-artifact
+    pytest:tests/checks/ops_governance/test_validate_recommendations_schema.py::TestValidateRecommendationsSchema::test_fails_on_oserror_reading_jsonl
+    and the same for rec-5936; read both back with recs_by_ids. The squash-merge body carries Resolves: rec-5944, rec-5936.
+  - "Report: what was implemented, verification results"
+rollback: Revert the single test-file commit; no runtime code or data changes.
