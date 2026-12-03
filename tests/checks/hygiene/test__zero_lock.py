@@ -130,7 +130,7 @@ def test_new_subdirectory_of_zero_directory_is_locked(tmp_path: Path) -> None:
 
 
 def test_new_directory_without_zero_ancestor_is_not_locked(tmp_path: Path) -> None:
-    root = _repo(tmp_path, {"scripts/cold/c.py": BULK, "other/pkg/n.py": SITE + BULK})
+    root = _repo(tmp_path, {"scripts/cold/c.py": BULK, "scripts/fresh/n.py": SITE + BULK})
     assert _locks(_run(root)) == []
 
 
@@ -179,6 +179,20 @@ def test_base_read_failure_is_a_finding(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(lock, "_git", failing)
     (finding,) = _locks(_run(root))
     assert "ls-tree" in finding and "boom" in finding
+
+
+def test_base_blob_read_failure_is_a_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {"scripts/hot/h.py": BULK, "scripts/zero/z.py": SITE})
+    real = lock._git
+
+    def failing(cwd: Path, *args: str):  # type: ignore[no-untyped-def]
+        if args[0] == "show":
+            return subprocess.CompletedProcess(args, 128, b"", b"nope")
+        return real(cwd, *args)
+
+    monkeypatch.setattr(lock, "_git", failing)
+    findings = _locks(_run(root))
+    assert findings and all("git show" in f and "nope" in f for f in findings)
 
 
 def test_lock_is_classified_repository_only() -> None:
