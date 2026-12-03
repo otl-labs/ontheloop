@@ -55,7 +55,8 @@ scope:
       r"PLAN-[^/]+\.yaml". The pure predicates take the value as a required keyword: plan_files(files, *, pattern),
       fixture_paths(files, unknown, *, prefix) (path_set keeps previous_filename), fallback_drill(files, unknown, *,
       prefix) and fixture_routes(files, unknown, root, *, prefix). route(..., root=None, prefix=None) resolves
-      paths = trusted_base.trusted_paths() once and uses paths.project_root and fixture_dir(paths) for any None.
+      paths = trusted_base.trusted_paths() once and uses paths.project_root and fixture_dir(paths) for any None, and
+      derives the plan_files pattern from plan_path(paths) itself (route() gains no pattern parameter).
       main resolves paths once and passes the same prefix and pattern to every call; its main_root keeps the
       GITHUB_WORKSPACE/main branch and replaces only the ROOT fallback with paths.project_root. SCOPE_CONTRACT,
       PERSONAS_CONTRACT and CONFIG become contract_rel(...) at import. CI_PATH and TRIGGER_PATH are unchanged (the new
@@ -89,7 +90,8 @@ scope:
     purpose: >-
       PROJECT_CONTEXT and ARCHIVE are deleted and read through trusted_base.rel("project_context" |
       "decisions_archive", paths) at call time; CONTRACT, SCOPE_BOUNDARY and DEPLOY_PATHS become contract_rel(...).
-      base = trusted_base.root(ctx.get("base_root")). TESTS_GUIDANCE (tests/CLAUDE.md) and MERGE_APPLIED
+      base = trusted_base.root(ctx.get("base_root")). _plan's f"docs/plans/PLAN-{slug}.yaml" (line 129) becomes
+      trusted_base.rel("plans", paths) + f"PLAN-{slug}.yaml" (same label in this repository). TESTS_GUIDANCE (tests/CLAUDE.md) and MERGE_APPLIED
       (terraform/personal/) stay: this repository's review rules in engine code, named residue owned by rec-5585. The
       pyproject.toml and .github/workflows config-file reads stay (the new structural-assumptions row).
     new_imports: [scripts.paths, scripts.personas.trusted_base]
@@ -122,12 +124,13 @@ scope:
       ROOT and CONFIG are deleted; main resolves role("persona_verdict_egress", trusted_base.trusted_paths()) before
       the existing try, so a role or trust error fails the job under its own name instead of reading as VENDOR-LIST
       fetch-failed; only the read itself stays inside the try (an OSError there is today's fetch-failed line).
+      test_egress_probe's test_role_error_is_not_fetch_failed asserts it.
     new_imports: [scripts.paths, scripts.personas.trusted_base]
   - file: scripts/personas/post_verdict.py
     action: Modify
     purpose: >-
-      main passes trusted_base.root() where it passed execute.ROOT. Every findings.restrict_result call passes the
-      root the calling function already holds (judge's root, post_all's root).
+      main passes trusted_base.root() where it passed execute.ROOT. The one findings.restrict_result call (line 236,
+      in outcome_of(root, ...)) passes the root outcome_of already takes.
     new_imports: [scripts.personas.trusted_base]
   - file: scripts/persona_contracts/schema.py
     action: Modify
@@ -231,7 +234,16 @@ scope:
     purpose: >-
       test_main_pins_project_root_to_main_checkout requests no_project_override, so current() inside the verb reads
       the OTL_PROJECT_ROOT run.main pinned, not the autouse checkout override; deleting run.py's pin line fails it
-      (VP 1 records that check).
+      (VP 1 records that check). test_stdlib_verbs_do_not_import_trusted_base: for every ALLOWED verb, the module set
+      _closure visits (it follows .py modules, so it reaches trusted_base.py when imported) excludes
+      scripts.personas.trusted_base; _closure itself stays package-blind (see context).
+    new_imports: []
+  - file: tests/test_paths_roles.py
+    action: Modify
+    purpose: >-
+      test_unknown_role_fails_loudly asserts the message lists ", ".join(sorted(role_table().roles)) for the fixture
+      project, not a literal six-name substring, so added roles (these two, rec-5949's) cannot break it. Skipped if a
+      dependency build already made it growth-safe.
     new_imports: []
   - file: tests/personas/test_trusted_base.py
     action: Create
@@ -253,7 +265,8 @@ scope:
       plan_input, scout_input, review_input, reference_hits, materialise and post_verdict finds no Path(__file__), no
       module-level ROOT binding, no attribute read named ROOT (execute.ROOT, materialise.execute.ROOT), no call to
       current, resolve, use_project or role_table, and no call to role, role_rel, contract or contracts_dir without a
-      paths argument. test_scope_gated_sites_are_the_named_residue: _repo_paths' gated repository-path sites
+      paths argument; the same walk over every .py under scripts/persona_contracts/ finds no Path(__file__) and no
+      module-level ROOT binding. test_scope_gated_sites_are_the_named_residue: _repo_paths' gated repository-path sites
       (_load, path_sites, _gated, excused) over every .py under scripts/persona_contracts/ and the chain modules above
       plus placement_rerun, resolve_pr and telemetry_send are exactly review_input's tests/CLAUDE.md and
       terraform/personal sites.
@@ -289,7 +302,10 @@ scope:
     new_imports: []
   - file: tests/personas/test_egress_probe.py
     action: Modify
-    purpose: The egress_control.CONFIG patch becomes a persona_verdict_egress file under fixture_project.
+    purpose: >-
+      The egress_control.CONFIG patch becomes a persona_verdict_egress file under fixture_project.
+      test_role_error_is_not_fetch_failed: a fixture project whose role table lacks persona_verdict_egress makes main
+      raise UnknownRole, with no VENDOR-LIST fetch-failed line on stdout.
     new_imports: []
   - file: tests/personas/test_scout_input.py
     action: Modify
@@ -305,7 +321,9 @@ scope:
     new_imports: []
   - file: tests/persona_contracts/test_findings_projection_v2.py
     action: Modify
-    purpose: The ROOT import becomes a test-local checkout root.
+    purpose: >-
+      The ROOT import becomes a test-local checkout root, and the five restrict_result calls (lines 55-66) pass it as
+      the now-required root.
     new_imports: []
   - file: tests/telemetry/test_persona_findings.py
     action: Modify
@@ -374,9 +392,10 @@ verification_plan:
     phase: pre-deploy
     action: Prove the census and roots counts for the migrated modules and the live roots check.
     command: >-
-      bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots && bin/venv-python -m
-      scripts.checks.contracts.validate_ports_contract && bin/venv-python -m
-      scripts.checks.contracts.validate_project_configuration
+      bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots && bin/venv-python -c "from
+      scripts.checks.contracts.validate_ports_contract import validate_ports_contract as v; f = []; v(f); assert not
+      f, f" && bin/venv-python -c "from scripts.checks.contracts.validate_project_configuration import
+      validate_project_configuration as v; f = []; v(f); assert not f, f"
     expected: Each exits 0.
     fix_if: A finding - a root or literal this change left or added, a stale SA paths entry, or a role row shape; never relax a check.
     hermetic: false
@@ -518,7 +537,7 @@ test_obligations:
   - source: docs/contracts/path-roles.yaml
     behavior: The two roles parse and pass the role rules.
     verification_step: 3
-    command: bin/venv-python -m scripts.checks.contracts.validate_project_configuration
+    command: validate_project_configuration as v
     waiver_reason: Data rows under existing rules; the role-rule suite and VP3's live check cover classification, uniqueness and existence.
   - source: docs/contracts/structural-assumptions.yaml
     behavior: The new row excuses the chain's workflow, settings and pyproject literals, none stale.
@@ -532,7 +551,7 @@ constraints:
   - Never register a new check name (config/ci_rca_taxonomy.yaml has no line headroom; rec-5275).
   - Agents in GitHub area (T4.32, rec-5577 ownership note, operator ruling 2026-11-24) -- the build posts a #1963 pre-merge notice before editing scripts/personas/ and scripts/session/workflow_dispatcher_probe.py.
 context:
-  - "Decision-scout verdict FLAGS_FOUND (rounds 1 and 2; round 2 re-scouted the critique round 1 fixes, classification unchanged). CITE: 292, 271, 296. CONTRADICT: 224 NOTE (the project.root settings row stays as it is: the chain refuses the walk-up default only as a consumer policy, run.py pins OTL_PROJECT_ROOT itself so no adopter sets it for the chain, and readers already names scripts/paths/roots.py, which the chain reads through). SPIRIT: none. RELATED: 205, 263, 295, 211, 212, 280, 288, 131, 128, 244, 247, 229, 117. Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 3/5."
+  - "Decision-scout verdict FLAGS_FOUND (rounds 1, 2 and 3; rounds 2 and 3 re-scouted the critique round 1 and round 2 fixes, classification unchanged). CITE: 292, 271, 296. CONTRADICT: 224 NOTE (the project.root settings row stays as it is: the chain refuses the walk-up default only as a consumer policy, run.py pins OTL_PROJECT_ROOT itself so no adopter sets it for the chain, and readers already names scripts/paths/roots.py, which the chain reads through). SPIRIT: none. RELATED: 205, 263, 295, 211, 212, 280, 288, 131, 128, 244, 247, 229, 117. Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 3/5."
   - "Shape: blind Fable consults rec-5951/advisor-brief/ADVICE.md (DESIGN Q18, Q20) and rec-5960/advisor-brief/ADVICE.md (this plan's forks) under decision-growth/release-boundary/resolver-migrations/ in the project folder."
   - "Depends on rec-5941 (contract, contracts_dir), rec-5954 (role_rel, contract_rel), rec-5949 (test_fixtures role) and rec-5959; builds after all four merge."
   - "selection_budget over the scope: breadth_waived (260 selected, census 1435). One plan: rec-5960 carries split-of-rec-5951 (Decision 247 cl.5)."
@@ -542,9 +561,11 @@ context:
   - "Red overlap (scripts.ci_rca.red_overlap over the scope, main f2467ee5, 2026-12-03 ~07:05Z): blocked on rec-5936 and rec-5944, both slo_breached with no shared file. Deferred, as PLAN-dual-run-repository-only and PLAN-resolver-migration-seam did: both are the main canary's validate_graduated_rerun red on backlog-health-package-suite (scripts/backlog_health/); this plan touches no backlog_health file and no verification-registry record."
   - "Overlapping open recs on these files (no branch recorded): AiG-tagged rec-5807, 5775, 5778, 5781, 5746, 5747, 5752, 5796, 5850, 5852, 5853; untagged rec-5545, 5610, 5611, 5678, 5694, 5701, 5702, 5704, 5722, 5730, 5731. Unbuilt plans sharing files: PLAN-persona-telemetry-send (test_findings_read.py), PLAN-scheduled-workflow-dispatch (workflow_dispatcher_probe.py and its test), the seam and rec-5954 (scripts/paths/roles.py). Whichever builds second rebases."
   - "Parallel role rows: PLAN-preflight-reads-through-resolver (rec-5953) also adds project_context; the uniqueness rule refuses a second name."
-  - "Graduated shards kept unchanged (every node they name keeps its id; only bodies change, under the autouse checkout_project): canary-guidance-evidence-units, code-reviewer-dual-run-units, decision-scout-add-units, decision-scout-dual-run-units, dual-run-calibration-reads-units, dual-run-read-bounds-units, persona-findings-actions-lane-units, persona-findings-code-review-block, persona-findings-contract-matches-row, persona-findings-every-skill-block, persona-findings-lists-cover-contracts, persona-findings-skill-block-in-step, persona-guidance-chain-fill, persona-guidance-chain-guards, persona-verdict-app-post-units, persona-verdict-egress-units, persona-verdict-fallback-run-units, persona-verdict-fixture-run-units, persona-verdict-scout-carry-units, plan-critic-add-kept-units, plan-critic-draft-route-units, plan-critic-read-tree-contract, decision-scout-add-route-units, merge-checks-persona-functions, merge-checks-verdict-app-pin, merge-checks-verdicts, persona-placement-rerun-integrity-read."
+  - "Graduated shards kept unchanged (every node they name keeps its id; only bodies change, under the autouse checkout_project): canary-guidance-evidence-units, code-reviewer-dual-run-units, decision-scout-add-units, decision-scout-dual-run-units, dual-run-calibration-reads-units, dual-run-read-bounds-units, persona-findings-actions-lane-units, persona-findings-code-review-block, persona-findings-contract-matches-row, persona-findings-every-skill-block, persona-findings-lists-cover-contracts, persona-findings-skill-block-in-step, persona-guidance-chain-fill, persona-guidance-chain-guards, persona-verdict-app-post-units, persona-verdict-egress-units, persona-verdict-fallback-run-units, persona-verdict-fixture-run-units, persona-verdict-scout-carry-units, plan-critic-add-kept-units, plan-critic-draft-route-units, plan-critic-read-tree-contract, decision-scout-add-route-units, merge-checks-persona-functions, merge-checks-verdict-app-pin, merge-checks-verdicts, persona-placement-rerun-integrity-read, path-role-list (its node test_role_resolves_under_fixture_project_root is not edited; only test_unknown_role_fails_loudly changes)."
   - "PLAN-settings-schema-and-loader merged at b5f5260a (#2726) and changed tests/fixtures/project_root.py; this plan's edit adds two fixtures beside it."
   - "keyed_run.py is at its 500 SLOC ceiling: edits net zero or fewer lines; a crossing is a plan defect (decompose, Decision 128), never a raise."
+  - "test_run._closure maps a module to <path>.py only, so it never follows a package (scripts.paths). Probed 2026-12-03: following packages surfaces networkx for materialise through a package __init__, a pre-existing gap outside this plan; the new test_stdlib_verbs_do_not_import_trusted_base checks the one module this plan adds instead."
+  - "Build note (critique r2 N4): VP1's pin-test mutation (delete run.py's OTL_PROJECT_ROOT line, see the node fail, restore) is run once by the build and its result recorded in the hand-off report."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:888adacb7b9c1a5c387a745540a8faf7c3803756b35fb9c5a5cdf4eed7bb1aa2"}
   - gate: plan-critique
@@ -566,6 +587,22 @@ gate_rounds:
       - {id: "c9:context[7]", severity: nit, origin: mechanical, anchor: "context[7]", subject: "PLAN-settings-schema-and-loader already merged", disposition: fixed}
       - {id: "c12c:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "builders node is a regression guard, red only by import", disposition: fixed}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:cb9c0e5d687c88a7d3a6d78ed1e9a37e2a825e91edfebc8991d09fd30d675133"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    findings:
+      - {id: "10:scope[docs/contracts/path-roles.yaml].purpose", severity: blocking, origin: judgement, anchor: "scope[docs/contracts/path-roles.yaml].purpose; verification_plan[2]", subject: "two new roles break test_paths_roles.py:29's live role-list substring; file outside scope, VP2 runs it", disposition: fixed}
+      - {id: "12c:verification_plan[3]", severity: nit, origin: mechanical, anchor: "verification_plan[3].command; test_obligations[docs/contracts/path-roles.yaml].command", subject: "-m on validate_ports_contract and validate_project_configuration has no __main__: exits 0 without running", disposition: fixed}
+      - {id: "12c-1:scope[scripts/personas/egress_control.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/egress_control.py].purpose", subject: "role/trust error outside the try has no test asserting it", disposition: fixed}
+      - {id: "c6:constraints[1]", severity: nit, origin: mechanical, anchor: "constraints[1]", subject: "test_run._closure does not follow the scripts.paths package; the stdlib-verb constraint is unenforced", disposition: fixed}
+      - {id: "12c:verification_plan[1].action", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "pin-test mutation check is prose, not in the command", disposition: build-note}
+      - {id: "10:scope[scripts/personas/review_input.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/review_input.py].purpose", subject: "review_input._plan f-string docs/plans/ stays a literal while the plans role is adopted elsewhere; unnamed residue", disposition: fixed}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "persona_contracts half of AC2 has no AST node", disposition: fixed}
+      - {id: "12c-1:scope[tests/persona_contracts/test_findings_projection_v2.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/persona_contracts/test_findings_projection_v2.py].purpose", subject: "restrict_result calls need the now-required root", disposition: fixed}
+      - {id: "c6:scope[scripts/personas/route.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/route.py].purpose", subject: "route() needs pattern for plan_files; restrict_result caller is outcome_of", disposition: fixed}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b38ef1a4e13ac36a1d81ab71c4e9c9baa056dedaa183e9f8d953e6c72127c1ef"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
