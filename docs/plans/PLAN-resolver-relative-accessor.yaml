@@ -8,7 +8,10 @@ intent: >-
   scripts.paths.role_rel(name) and contract_rel(name) return the path relative to the project root as a POSIX string,
   so pathspecs after --, ref:path reads, ls-tree arguments and comparisons with git output stop quoting repository
   paths without each migration inventing its own relative_to dialect. Git runs with cwd at the project root, and the
-  assumption that the project root is the git top level is recorded as a structural-assumptions row.
+  assumption that the project root is the git top level is recorded as a structural-assumptions row. The same change
+  lets a release-root read need no project: scripts.paths.release_root() returns the release root without resolving
+  one, and contract_schema(name) with no paths reads through it, so the persona image (which has no project) can
+  read a contract's schema half.
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-resolver-relative-accessor.yaml
@@ -21,6 +24,15 @@ cites: [dec:211, dec:292]
 amends: []
 introduces: []
 scope:
+  - file: scripts/paths/roots.py
+    action: Modify
+    purpose: >-
+      Adds release_root() -> Path: the release root (the module's existing _RELEASE_ROOT), with no project
+      resolution, no settings read and no filesystem access, so code that reads only shipped files works where no
+      project exists (the persona image). resolve() is unchanged. Its docstring carries the module's move-time note
+      (in a wheel there is no release_root/docs/contracts) and says shipped contract files are read through
+      contract_schema, never by joining onto release_root().
+    new_imports: []
   - file: scripts/paths/roles.py
     action: Modify
     purpose: >-
@@ -43,12 +55,14 @@ scope:
       contract() applies (BadContractName for absolute, .., empty segment, backslash, drive or drive-relative first
       segment, trailing / and empty name), so a contract's repository-relative identifier comes from one place. No
       paths argument: the contracts location is fixed relative to the project root until an override row exists
-      (rec-5581). It adds the stdlib import pathlib.PurePosixPath if the seam module lacks it (new_imports lists
+      (rec-5581). contract_schema(name, paths=None) changes its default: with paths None it joins onto
+      roots.release_root() and never calls current(), so it needs no resolvable project; an explicit paths still
+      joins onto paths.release_root. contract and contracts_dir keep defaulting to current(). It adds the stdlib import pathlib.PurePosixPath if the seam module lacks it (new_imports lists
       first-party modules only, and it adds none).
     new_imports: []
   - file: scripts/paths/__init__.py
     action: Modify
-    purpose: The facade re-exports role_rel and contract_rel.
+    purpose: The facade re-exports role_rel, contract_rel and release_root.
     new_imports: []
   - file: docs/contracts/structural-assumptions.yaml
     action: Modify
@@ -81,10 +95,16 @@ scope:
       test_contract_rel_is_contracts_relative (contract_rel("ports.yaml") == "docs/contracts/ports.yaml" and a nested
       name "personas/plan_critic.yaml" keeps its segments) and test_contract_rel_refuses_bad_names (the same
       parametrised malformed names as test_bad_contract_name_refused raise BadContractName).
+      test_contract_schema_needs_no_project (with scripts.paths.roots.resolve monkeypatched to raise
+      ProjectRootNotFound and cwd at a tmp directory holding no settings file, contract_schema("ports.yaml") equals
+      release_root() / "docs/contracts/ports.yaml" and contract("ports.yaml") raises ProjectRootNotFound).
+      Graduated test_contract_schema_reads_release_root keeps its name and its explicit-paths case.
   - file: tests/test_paths_roots.py
     action: Modify
     purpose: >-
-      test_imports_nothing_first_party's exact __all__ set gains contract_rel and role_rel. Graduated shard
+      test_imports_nothing_first_party's exact __all__ set gains contract_rel, release_root and role_rel.
+      test_release_root_needs_no_project (release_root() equals resolve().release_root in this checkout, and returns
+      without raising with cwd at a tmp directory holding no settings file and OTL_PROJECT_ROOT unset). Graduated shard
       tracked-ontheloop-root is kept unchanged (every node it names keeps its name).
 bundled_recommendations: [rec-5954]
 followon_recs: []
@@ -93,6 +113,7 @@ acceptance_criteria:
   - role_rel returns a project or instance role's location relative to the project root with forward slashes and a directory role's trailing /, and refuses runtime and release roles.
   - contract_rel returns docs/contracts/<name> and refuses the names contract() refuses.
   - The facade exports both, and SA-19 records the project-root-equals-git-top-level assumption.
+  - release_root() and contract_schema(name) work where no project resolves.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -102,8 +123,10 @@ verification_plan:
       tests/test_paths_roles.py::test_role_rel_refuses_roles_outside_project_root
       tests/test_paths_contracts.py::test_contract_rel_is_contracts_relative
       tests/test_paths_contracts.py::test_contract_rel_refuses_bad_names
-      tests/test_paths_roles.py::test_sa19_ties_the_relative_accessors -q
-    expected: All five pass.
+      tests/test_paths_roles.py::test_sa19_ties_the_relative_accessors
+      tests/test_paths_contracts.py::test_contract_schema_needs_no_project
+      tests/test_paths_roots.py::test_release_root_needs_no_project -q
+    expected: All seven pass.
     fix_if: A failure - fix the accessor, never the assertion.
     hermetic: true
     graduation: graduate
@@ -180,8 +203,18 @@ test_obligations:
     verification_step: 1
     test_selector: tests/test_paths_contracts.py::test_contract_rel_is_contracts_relative
     red_green_expectation: red before (contract_rel absent), green after
+  - source: scripts/paths/roots.py
+    behavior: release_root() returns the release root with no project.
+    verification_step: 1
+    test_selector: tests/test_paths_roots.py::test_release_root_needs_no_project
+    red_green_expectation: red before (release_root absent), green after
+  - source: scripts/paths/contracts.py
+    behavior: contract_schema with no paths needs no resolvable project.
+    verification_step: 1
+    test_selector: tests/test_paths_contracts.py::test_contract_schema_needs_no_project
+    red_green_expectation: red before (the default calls current(), which raises), green after
   - source: scripts/paths/__init__.py
-    behavior: The facade exports role_rel and contract_rel.
+    behavior: The facade exports role_rel, contract_rel and release_root.
     verification_step: 2
     test_selector: tests/test_paths_roots.py::test_imports_nothing_first_party
     red_green_expectation: red before (the exact __all__ pin lacks both names once the test is updated), green after
@@ -191,12 +224,13 @@ test_obligations:
     test_selector: tests/test_paths_roles.py::test_sa19_ties_the_relative_accessors
     red_green_expectation: red before (no SA-19 row), green after
 constraints:
-  - No new check, no role row change, no caller migrated here; each migration child adopts the accessor in its own plan.
+  - No new check, no role row change, no caller migrated here (the persona image adopts contract_schema in rec-5951's children); each migration child adopts the accessor in its own plan.
   - The accessor never runs git and reads nothing beyond what role() reads (current()'s marker walk when paths is None, plus the cached table).
 context:
-  - "Decision-scout round 1: NO_FLAGS. CITE dec:211, dec:292. Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5. Re-scout if the rec-5941 build changes the facade (Decision 288)."
+  - "Decision-scout round 2 (after the contract_schema change): NO_FLAGS. CITE dec:211, dec:292. Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5. Re-scout if the rec-5941 build changes the facade (Decision 288)."
   - "Settled on a blind Fable consult (decision-growth/release-boundary/resolver-migrations/rec-5576/advisor-brief/ADVICE.md section 6): one shared accessor, not per-plan relative_to; the cheaper sound option (no git-prefix helper; the equality recorded as SA-19). Coordinator triage chose a precursor rec over amending the rec-5941 seam mid-build."
   - "Builds after the rec-5941 seam build merges (scripts/paths/contracts.py, CONTRACTS_REL and the public bad_path exist only then); the seam build is running."
+  - "contract_schema default change: seam feedback from the rec-5951 planner (children rec-5959..5962), triaged here by the coordinator's request 06:15Z rather than amending the running seam build; the seam's own contract_schema test keeps passing because it passes paths explicitly."
   - "Consumers (each depends on rec-5954): rec-5948 and rec-5950 (rec-5574's children), and the rec-5576 and rec-5577 children; rec-5575's children will too."
   - "Shared design: decision-growth/release-boundary/resolver-migrations/DESIGN.md."
   - "Selection breadth: breadth_waived (scripts/paths is imported widely; 240 tests selected, predicted test half 203-772 s within the 1110 s allowance)."
@@ -214,6 +248,7 @@ gate_rounds:
       - {id: "10:constraints[1]", severity: nit, origin: judgement, anchor: "scope[scripts/paths/roles.py].purpose", subject: "purity claim ignores current()'s marker walk", disposition: applied-wording}
       - {id: "12c-1:tests/test_paths_roles.py", severity: nit, origin: judgement, anchor: "scope[tests/test_paths_roles.py].purpose", subject: "no instance directory role or outside-instance-root case", disposition: applied-wording}
       - {id: "5b:new_imports", severity: nit, origin: mechanical, anchor: "scope[scripts/paths/contracts.py].new_imports", subject: "PurePosixPath import undeclared", disposition: applied-wording}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:f1cc214e519eae09f8584ee98c80ccd128933f69c37df6d5285f25c098142d53"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - scripts/paths/contracts.py exists on origin/main (rec-5941 built)
