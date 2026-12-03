@@ -77,7 +77,7 @@ scope:
     purpose: >-
       The facade drops the six deleted names from its _common re-export block. PREFLIGHT_REPORT (an import-time join on
       _common.ROOT) becomes report_path(paths=None) -> current().project_root / "logs" / ".preflight-report.json",
-      bound once in main() (report = report_path()) and used for both the write and the printed path, so they cannot
+      bound once in main() as report_file = report_path() (main() already holds a report dict) and used for both the write and the printed path, so they cannot
       differ; the wrong-venv hint reads current().project_root; the live-state call
       passes role("roadmap"). The usage docstring is unchanged.
     new_imports: [scripts.paths]
@@ -120,7 +120,12 @@ scope:
       write in main() included). A test that needs a planted file writes it under that root.
   - file: tests/session/preflight/test_context_docs.py
     action: Modify
-    purpose: The 17 patches of _common.ROOT, ROADMAP_FILE and DECISIONS_FILE (and its two reads) plant files under the fixture project instead.
+    purpose: >-
+      The 17 patches of _common.ROOT, ROADMAP_FILE and DECISIONS_FILE plant files under the fixture project instead.
+      Two reads stay checkout-bound: TestEndstateStampRefResolves._repo_root (the real PROJECT_CONTEXT stamp line and
+      the git cwd for cat-file and show of the stamped commit) returns a test-local
+      _CHECKOUT = Path(__file__).resolve().parents[3]; test_open_decisions_count_parity_with_pre_consolidation_regex_on_live_file
+      copies _CHECKOUT's docs/DECISIONS.md under the fixture root, so its live-file claim keeps the live content.
   - file: tests/session/preflight/test_context_docs_data_quality.py
     action: Modify
     purpose: The 19 receiver-form patches of _common.ROOT plant files under the fixture project instead.
@@ -129,7 +134,9 @@ scope:
     purpose: The 12 receiver-form patches of _common.ROOT, ROADMAP_FILE and DECISIONS_FILE plant files under the fixture project instead.
   - file: tests/session/preflight/test_env_git.py
     action: Modify
-    purpose: The 6 patches of _common.ROOT use the fixture project root instead.
+    purpose: >-
+      The 6 patches of _common.ROOT use the fixture project root instead, and one test asserts that a mocked git call
+      receives cwd equal to the fixture root (a cwd regression would otherwise pass, since the suite mocks subprocess).
   - file: tests/session/preflight/test_priority_queue.py
     action: Modify
     purpose: The 2 receiver-form patches of PRIORITY_QUEUE_FILE and 4 of session_preflight.PREFLIGHT_REPORT move to the fixture project.
@@ -142,7 +149,11 @@ scope:
       _CHECKOUT = Path(__file__).resolve().parents[3], as test_dependabot.py does. test_default_plans_dir_resolves_to_the_repo_corpus
       stops reading the real corpus: it plants a PLAN-*.yaml naming rec-3292 with a defer line under role("plans") in
       the fixture project, chdirs to a directory outside both trees, and asserts the default-dir count is >= 1 (an
-      empty fixture would make it pass vacuously).
+      empty fixture would make it pass vacuously). New class TestPriorDeferralsCensusFidelity with one node,
+      test_live_corpus_census_fidelity, carries the retired record's assertion unchanged: the same KNOWN map of eight
+      slugs to owners, _scan_prior_deferrals({"rec-3292", "rec-3293"}, _CHECKOUT / "docs" / "plans"), and for both ids
+      present <= set(plan_slugs), count == len(plan_slugs), and the same lead-slug owner rule; it reads the checkout
+      explicitly, so the autouse fixture project does not touch it.
   - file: tests/session/preflight/test_main_branches.py
     action: Modify
     purpose: The 7 PREFLIGHT_REPORT patches go; each test reads the report at report_path() under the fixture project.
@@ -192,12 +203,18 @@ scope:
       set to the same root (monkeypatch.setenv; main()'s Phase A/B workers do not see the use_project ContextVar) and
       reads the report at report_path().
   - file: config/agent/verification_registry/entries/preflight-prior-deferrals-census-fidelity.yaml
-    action: Modify
+    action: Delete
     purpose: >-
-      The graduated command's `from scripts.preflight import _common; plans=_common.ROOT/'docs'/'plans'` becomes
-      `from scripts.paths import role; plans=role('plans')`; every other token of the command, and so its assertion,
-      is unchanged (validate_graduated_rerun reruns it in the full tier, and the deleted ROOT would raise there). A repair
-      with the claim unchanged (Decision 244 cl.5), not a weakening.
+      Retired by git mv into entries/deprecated/ (Decision 244 cl.5, Decision 176's retirement path): its command reads
+      scripts.preflight._common.ROOT, which this plan deletes, so validate_graduated_rerun would fail it in the full
+      tier; an in-place repair is refused, because any claim-preserving rewrite passes at origin/main and the
+      modified-record differential rejects it as tautological (verification-registry.yaml governance notes). Its claim
+      is not dropped: verification step 8 graduates a replacement node carrying the identical assertion. Retiring a
+      live record needs the operator's approval of this plan naming it (Decision 235 cl.1); the build waits on it
+      (pre_implementation_checklist).
+  - file: config/agent/verification_registry/entries/deprecated/preflight-prior-deferrals-census-fidelity.yaml
+    action: Create
+    purpose: The same record, moved by a 100% rename with content byte-identical.
   - file: docs/contracts/log-storage.yaml
     action: Modify
     purpose: >-
@@ -264,7 +281,7 @@ verification_plan:
     phase: pre-deploy
     action: Prove the live checks pass and no stale reference to a deleted name is left.
     command: >-
-      bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots && bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id preflight-prior-deferrals-census-fidelity --root . && bin/venv-python -c "from
+      bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots && bin/venv-python -c "from
       scripts.checks.contracts.validate_ports_contract import validate_ports_contract as v; f = []; v(f); assert not f, f"
       && ! grep -rnE --include='*.py' --exclude=test_preflight_reads_through_resolver.py "preflight[._a-z]*_common\.(ROOT|TERRAFORM_DIR|ROADMAP_FILE|ROADMAP_PLATFORM_PATH|DECISIONS_FILE|PRIORITY_QUEUE_FILE)\b|PREFLIGHT_REPORT"
       scripts/preflight scripts/session/preflight.py tests/session/preflight tests/test_session_preflight_decomposition.py
@@ -330,6 +347,17 @@ verification_plan:
     after_merge: true
     after_merge_reason: The Resolves trailer closes the rec only when the squash commit lands on main.
     after_merge_due_days: 2
+  - step: 8
+    phase: pre-deploy
+    action: Run the replacement census-fidelity node; it must fail on origin/main and pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest
+      tests/session/preflight/test_ci_rca_signals_deferrals.py::TestPriorDeferralsCensusFidelity::test_live_corpus_census_fidelity -q
+    expected: 1 passed.
+    fix_if: A failure - the node must match the retired record's assertion exactly; never loosen it to pass.
+    hermetic: false
+    graduation: graduate
+    graduation_check_id: preflight-prior-deferrals-census-fidelity-node
 test_obligations:
   - source: scripts/preflight/_common.py
     behavior: The root constant and its derived constants are gone, so no import-time root remains and a stale patch fails loudly.
@@ -345,7 +373,7 @@ test_obligations:
     behavior: Git and venv reads run at the resolved project root.
     verification_step: 2
     test_selector: tests/session/preflight/test_env_git.py
-    waiver_reason: A mechanical cwd swap; the existing env_git suite, moved onto the fixture project, exercises every call.
+    waiver_reason: A mechanical cwd swap; the existing env_git suite, moved onto the fixture project, exercises every call, and gains one assertion that a mocked git call receives cwd equal to the fixture root.
   - source: scripts/preflight/prose_context.py
     behavior: The prose measure reads the resolved project's CLAUDE.md, .claude locations and project context, and holds no gated path.
     verification_step: 1
@@ -367,7 +395,7 @@ test_obligations:
     test_selector: tests/session/preflight/test_ci_rca_signals_deferrals.py
     waiver_reason: A default swap to the role that names the same directory; the deferrals suite reaches the default branch.
   - source: scripts/preflight/aws_infra.py
-    behavior: The git call runs at the resolved project root.
+    behavior: check_credentials's aws sts get-caller-identity subprocess runs at the resolved project root.
     verification_step: 2
     test_selector: tests/session/preflight/test_aws_infra.py
     waiver_reason: A one-line cwd swap covered by the existing aws_infra suite.
@@ -387,16 +415,22 @@ test_obligations:
     test_selector: tests/session/preflight/test_preflight_reads_through_resolver.py::test_preflight_holds_zero_sites
     red_green_expectation: red before (prose_context.py's CLAUDE.md and .claude joins are gated), green after
   - source: config/agent/verification_registry/entries/preflight-prior-deferrals-census-fidelity.yaml
-    behavior: The graduated census-fidelity command reads the plans corpus through role("plans") and still exits 0.
-    verification_step: 3
-    command: bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id preflight-prior-deferrals-census-fidelity --root .
-    waiver_reason: The record is itself the test; step 3 reruns it alone (and the full tier in step 6 reruns every record), and the edit swaps only the plans-dir expression.
+    behavior: The census-fidelity claim survives the record's retirement in a graduated node.
+    verification_step: 8
+    test_selector: tests/session/preflight/test_ci_rca_signals_deferrals.py::TestPriorDeferralsCensusFidelity::test_live_corpus_census_fidelity
+    red_green_expectation: red at origin/main (the node does not exist), green after; step 8 graduates it as the replacement record
+  - source: config/agent/verification_registry/entries/deprecated/preflight-prior-deferrals-census-fidelity.yaml
+    behavior: The retired record is byte-identical to the live one it replaces (a 100% rename).
+    verification_step: 8
+    test_selector: tests/session/preflight/test_ci_rca_signals_deferrals.py::TestPriorDeferralsCensusFidelity::test_live_corpus_census_fidelity
+    waiver_reason: A pure rename into deprecated/, which validate_graduated_rerun does not run; the claim it held is the step 8 node.
   - source: docs/contracts/log-storage.yaml
     behavior: routing.note names the live priority-queue join instead of the deleted constant.
     verification_step: 2
     test_selector: tests/checks/contracts/test_validate_log_storage_registry.py
     waiver_reason: A prose-only note edit plus one amendment_log row; no evaluator reads routing.note, and the contract checks in the fast tier validate the file's shape.
 constraints:
+  - Where a local name shadows a resolver function, import the resolver module-qualified (from scripts import paths; paths.current(), paths.role(...)) -- prose_context.py:63 and env_git.py:234 bind a local `current`, and context_docs.py:398 has a parameter contracts_dir -- never rename the local to make room.
   - Never register a new check name (config/ci_rca_taxonomy.yaml has no line headroom; rec-5275).
   - No alias, PEP 562 shim or replacement constant for a deleted name; no test patches a resolver root (counter 2).
   - The structural-assumptions row's location is the module file, never a directory.
@@ -455,9 +489,23 @@ gate_rounds:
       - {id: PRR2-08, severity: nit, origin: judgement, anchor: "scope[scripts/session/preflight.py]", subject: "bind report_path() once in main()", disposition: fixed}
       - {id: PRR2-09, severity: nit, origin: judgement, anchor: closes_criteria, subject: "empty on in_progress T4.40; carried from PRR1-09", disposition: applied-wording}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5cfe515989a18fd0aaf100b7284e2cf5da04d66c499cf7870b4546bdaa8a7022"}  # plan_fingerprint --with-cites including the new dec:244 cite (the scout printed v1:77ee0c36... before the cite landed)
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: PRR3-01, severity: blocking, origin: judgement, anchor: "scope[config/agent/verification_registry/entries/preflight-prior-deferrals-census-fidelity.yaml]", subject: "claim-unchanged repair passes on origin/main; the modified-record differential refuses it as tautological; retire with Decision 235 cl.1 approval or name an operator-approved route", disposition: fixed}
+      - {id: PRR3-02, severity: blocking, origin: judgement, anchor: "scope[tests/session/preflight/test_context_docs.py]", subject: "TestEndstateStampRefResolves._repo_root and the live-DECISIONS parity read need the checkout (_CHECKOUT), not planted files", disposition: fixed}
+      - {id: PRR3-03, severity: nit, origin: judgement, anchor: "scope[scripts/preflight/prose_context.py]", subject: "local current (prose_context:63, env_git:234), param contracts_dir (context_docs:398) and main()'s report dict shadow the resolver names", disposition: fixed}
+      - {id: PRR3-04, severity: nit, origin: mechanical, anchor: "test_obligations[scripts/preflight/aws_infra.py]", subject: "behavior still says git call; it is the aws sts subprocess cwd", disposition: fixed}
+      - {id: PRR3-05, severity: nit, origin: judgement, anchor: "test_obligations[scripts/preflight/env_git.py]", subject: "waiver thin: no test asserts the git cwd; add one cwd == fixture-root assertion", disposition: fixed}
+      - {id: PRR3-06, severity: nit, origin: judgement, anchor: closes_criteria, subject: "empty on in_progress T4.40; carried from PRR2-09", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - rec-5941 and rec-5954 builds merged on origin/main (scripts/paths/contracts.py and role_rel exist)
+  - The operator's approval of retiring preflight-prior-deferrals-census-fidelity (claim moved to step 8's node) is recorded in this plan's context or the build thread (Decision 235 cl.1); without it, hold the build and ask through the coordinator
   - bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-preflight-reads-through-resolver.yaml is not blocked on the build head (else hold the build and tell the coordinator)
   - docs/PROJECT_CONTEXT.md read
   - Only the plan-cited decision sections
