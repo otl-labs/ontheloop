@@ -17,7 +17,8 @@ Q1-Q8 (Section 7), rate each surface on VD1-VD7 (Section 8), and adjudicate the 
 (Section 14), opened as one pull request (Section 16). The ONLY files you create or modify in the
 repository tree are those two deliverables; regenerating gitignored local caches per Section 5 is
 expected and does not breach this. You do not file or update recommendations: each finding carries a
-rec draft that the human's session files afterwards. You draft; the human disposes.
+rec draft (or `null` where Section 2 says so) that the human's session files afterwards. You draft; the
+human disposes.
 
 Background (why this audit exists): a sweep that sends LLM-persona telemetry
 (`scripts/personas/telemetry_send.py`, `.github/workflows/persona-telemetry-send.yml`) captured about 26%
@@ -44,14 +45,25 @@ Adjudicate EVERY candidate K1-K20 into exactly one of:
   `prior_coverage: new`.
 - CONFIRMED-defect, an owning item exists but does NOT cover it -> a `findings[]` entry,
   `classification: planned-insufficient`, `prior_coverage: extends:<item id>`.
-- CONFIRMED-defect, an owning item covers it, but the item's priority is lower than the priority this
-  finding's severity maps to (Section 15) -> a `findings[]` entry, `classification: planned-unbuilt`,
-  `prior_coverage: extends:<item id>`, whose `proposed_change` is to re-prioritise or re-sequence that item
-  (no new work).
-- CONFIRMED-defect, an owning item covers it at an adequate priority -> a `rejected_candidates[]` row
-  naming the item (built or not).
+- CONFIRMED-defect, an owning item that is an OPEN REC covers it, but the rec's `priority` is lower than
+  the priority this finding's severity maps to (critical -> Critical, high -> High, medium -> Medium,
+  low -> Low) -> a `findings[]` entry, `classification: planned-unbuilt`,
+  `prior_coverage: underprioritised:<rec id>`, whose `proposed_change` is to re-prioritise or re-sequence
+  that rec (no new work).
+- CONFIRMED-defect, an owning item covers it and is not underprioritised by the rule above (a covering
+  tier item or Decision always counts as adequate) -> a `rejected_candidates[]` row naming the item,
+  built or not.
+- CONFIRMED-defect whose cause is GitHub's cron delivery and that the scheduler move (rec-5113,
+  rec-5971) would remove -> a `findings[]` entry with `migration: fixed-by-migration`,
+  `prior_coverage: extends:rec-5113` (classification `planned-insufficient` if it should change that
+  rec's order or acceptance, else `planned-unbuilt`) and `rec_draft: null`: it is ordering input to that
+  work, not a new rec.
 - not-a-defect -> a `rejected_candidates[]` row naming the compensating control (with
-  `control_property_match`, Section 14) or the reason the loss is impossible, loud or self-healing.
+  `control_property_match`, Section 14) or the reason the loss is impossible, loud or self-healing
+  (then `compensating_control`, `control_property_match` and `decision_or_item_id` are `""`).
+
+Weighting: the incident's causes were a cap against real volume, sparse trigger delivery and short
+retention (C1, C2, C6, C7). Give those premises at least the attention you give exit-code handling.
 
 Several candidates may collapse into one finding when they share a root cause and a fix; list every
 merged candidate id in that finding's `candidate_ids`. A candidate that holds several separate claims
@@ -72,8 +84,8 @@ Candidates (neutral statements of observed behaviour; anchors in Section 10):
 - K5 (S2) The CI RCA job starts only for a watched run whose conclusion is `failure`; the watchdog lists
   only `status=failure` runs. A watched run that ends `cancelled` (including a job that hit its
   `timeout-minutes`) starts neither.
-- K6 (S2) The watchdog counts a red whose window holds only untitled CI RCA runs as `unlinkable`, with
-  no alarm.
+- K6 (S2) The watchdog counts a red as `unlinkable`, with no alarm, when no CI RCA run in its window
+  links to it and at least one run in that window has the untitled display title `CI RCA`.
 - K7 (S2) The CI RCA fallback logs and continues past a single failed filing.
 - K8 (S2, S3) `ci-rca-watchdog.yml` and `security-detector-liveness.yml` are hourly GitHub crons not
   dispatched by the AWS scheduler (Section 11 measurements).
@@ -192,12 +204,18 @@ behaviour from the Terraform and handler code only).
 Vocabulary:
 - unit of work: the smallest item a pipeline is meant to handle once (one run, one artifact, one rec,
   one tick).
-- loud: the loss turns a run red, raises an alarm (Section 3), or posts a fault comment, within the
-  pipeline's SLA. A log line, `::warning`, `::notice`, `::error` annotation on a green run, step-summary
-  text or a counter in green output is NOT loud.
-- pipeline SLA: the latency named in the pipeline's own contract or arrival declaration when one exists;
-  otherwise 24 hours for an event-triggered pipeline and max(2 x intended trigger period, 24 hours) for a
-  scheduled one (the same floor the sensor-liveness sweep uses).
+- loud: within the pipeline's SLA, the loss raises an alarm (Section 3), posts a fault comment, or turns
+  red a run that something reads: a run of a workflow CI RCA watches (Section 3), or a red that persists
+  until the sensor-liveness sweep files `loop_liveness_stale` (it files when a scheduled workflow has no
+  successful scheduled run within clamp(2 x period, 24 h, 45 d); a single red tick followed by a green
+  one files nothing). `config/ci_rca_taxonomy.yaml` excludes several scheduled workflows from CI RCA on
+  exactly that ground (for example its `ci-rca-watchdog` row at line 271). A red on a workflow nobody
+  reads, a log line, `::warning`, `::notice`, an `::error` annotation on a green run, step-summary text
+  or a counter in green output is NOT loud.
+- pipeline SLA: the latency in the pipeline's arrival declaration
+  (`docs/contracts/data-modeling-standard.yaml` `arrival_expectations`) when one exists; otherwise 24
+  hours for an event-triggered pipeline and max(2 x intended trigger period, 24 hours) for a scheduled
+  one (the same floor the sensor-liveness sweep uses).
 - independent count: a denominator produced outside the pipeline (for example GitHub's own run listing,
   git history on main, a proxy log) against which the pipeline's output can be reconciled.
 - substrate: the trigger mechanism (GitHub cron, `workflow_run` event, push event, AWS EventBridge rule,
@@ -225,9 +243,8 @@ example `setup-2: preflight failed: <error class>`).
    `git switch -c audit/background-pipeline-silent-loss-<sha> origin/main`. IF that branch exists
    locally or on the remote (`git ls-remote --heads origin <name>`), append `-r2` (then `-r3`, ...) to
    the branch name only. IF fetch fails: use `git rev-parse --short HEAD`, branch off `HEAD`, and record
-   "base is local HEAD" in `meta.contract_notes`. IF the switch itself fails: run `git status --short`;
-   if every listed path is untracked, retry once with `git switch -c ... origin/main`; otherwise end the
-   turn with a final message naming the error (a second sanctioned stop).
+   "base is local HEAD" in `meta.contract_notes`. IF the switch itself fails: end the turn with a
+   final message naming the error (a second sanctioned stop).
 2. `bin/venv-python -m scripts.session.preflight --roadmap-detail full` (writes gitignored
    `logs/.preflight-report.json`; recommendations have NO local cache in this repo). IF it fails: record
    the error in `meta.contract_notes` and continue.
@@ -277,10 +294,11 @@ WORST value present, in the enum's listed order from worst to best (Q1-Q5 below 
 `n/a` is ignored unless every value is `n/a`).
 - Q1 Loss paths. Per surface: does every drop, defer, cap, skip, cancel and expiry path end loud? Verdict
   (worst first): `silent` (at least one consequential silent path) | `partially-silent` (silent paths
-  exist but each is self-healing or bounded within headroom) | `loud`.
+  exist but each is self-healing or bounded within headroom) | `loud` | `n/a` (no unit of work).
 - Q2 External figures. Per surface: are its timing and volume premises measured and still holding
   against current Actions history? Verdict (worst first): `assumed-broken` (never measured, and wrong) |
-  `measured-broken` (measured once, now stale and wrong) | `assumed-holds` | `measured-holds`.
+  `measured-broken` (measured once, now stale and wrong) | `assumed-holds` | `measured-holds` | `n/a`
+  (no external timing or volume premise).
 - Q3 Conservation. Per surface: does it reconcile against an independent count with a red on a gap?
   Verdict (worst first): `absent` | `partial` | `enforced` | `n/a` (no countable input).
 - Q4 Fail-open guards. Does each guard fail closed when blind? The guards are: the deploy gate
@@ -290,13 +308,14 @@ WORST value present, in the enum's listed order from worst to best (Q1-Q5 below 
   answer whether any machine check notices when a prose run or push hold was skipped. Verdict per guard
   (worst first): `undocumented-fail-open` | `documented-fail-open` | `fail-closed`.
 - Q5 Watched. Per surface: is its own non-run or failure loud on a different substrate? Verdict (worst
-  first): `unwatched` | `partial` | `watched`.
+  first): `unwatched` | `partial` | `watched` | `n/a` (an interactive hook or procedure with no trigger
+  of its own).
 - Q6 The scheduler move. rec-5113 and rec-5971 move scheduled workflows onto the AWS EventBridge
   dispatcher. For every finding set `migration` to `survives`, `fixed-by-migration` or
   `worsened-by-migration` (the move widens it, for example by routing more workflows through a path the
   finding names). Verdict: `most-survive` (at least two thirds of findings are `survives` or
   `worsened-by-migration`) | `most-fixed` (at least two thirds are `fixed-by-migration`) | `about-half`
-  (otherwise). Name every `worsened-by-migration` finding in the prose.
+  (otherwise) | `n/a` (zero findings). Name every `worsened-by-migration` finding in the prose.
 - Q7 Decision 250 reach. Decision 250 requires arrival expectations for warehouse TABLES only. The persona
   telemetry sweep sends rows for `telemetry_sessions`, `telemetry_observations` and `telemetry_agents`
   (`scripts/personas/telemetry_send.py` imports their column sets). Read those three tables'
@@ -304,8 +323,10 @@ WORST value present, in the enum's listed order from worst to best (Q1-Q5 below 
   whether a lighter declaration should extend to non-table pipelines, or per-pipeline reconciliation is
   enough. Verdict: `insufficient` | `partial` | `sufficient`.
 - Q8 Questions the requester did not think to ask. Answer these seeds AND add at least two of your own:
-  (a) Does a rec filed by an alarm get seen, given the open rec backlog (the preflight report's
-  `open_recommendations`; 2,593 open on 2026-12-03 if preflight fails), or is filing itself a silent sink?
+  (a) Does an alarm get seen? A rec filed into the open rec backlog (the preflight report's
+  `open_recommendations`; 2,593 open on 2026-12-03 if preflight fails), the CI RCA watchdog's labelled
+  issue, and the CloudWatch alarm actions in `terraform/personal/scheduled_workflow_dispatch.tf`: is any
+  of them itself a silent sink?
   (b) Does the CI RCA inactivity sweep's auto-close of quiet ci_rca recs lose live problems? (c) Is there
   one place that lists every background pipeline with its expected volume and cadence, and should there
   be? (d) Which surfaces would a doubling of persona-verdict volume push past a cap first? (e) Which
@@ -420,7 +441,7 @@ S6 Gates and lookups
   `total_count` above the runs listed reads as unavailable and every denial exits 2).
 
 S7 Other loops
-- `scripts/convergence_health/approvals.py:109-111` returns `[]` when the read raises.
+- `scripts/convergence_health/approvals.py:108-110` returns `[]` when the read raises.
 - `scripts/ci/actions_capacity_gauge.py:453` `skipped_read_failed` action.
 - `scripts/convergence_health/budget_ingest.py:277-280` lossy-window message when `total_count` exceeds
   one page.
@@ -461,7 +482,9 @@ Composer measurements (dated 2026-12-03, window 2026-11-26 17:42Z to 2026-12-03 
   terraform-plan-trusted.yml.
 
 Your own pass (skip it when `meta.api_unavailable`): at most 40 GitHub API calls and at most 5 job-log
-downloads in total -- do NOT exceed. Prefer `total_count` reads with `per_page=1`. A filtered run
+downloads in total -- do NOT exceed. Each HTTP request counts once (each page of a paginated read is one
+call); git commands and rec reader calls do not count. Section 11's per-workflow gaps are not to be
+re-measured (DD-D); any other composer figure is re-measured only when a finding's severity rests on it. Prefer `total_count` reads with `per_page=1`. A filtered run
 listing (`head_sha`, `event`, `created`, `status`) can lag GitHub's index by 10 or more minutes, so
 keep window edges at least one hour old. Spend the budget on: (1) one in/out count per surface where an
 independent count exists (for example main reds of watched workflows vs CI RCA runs that ran the agent;
@@ -489,10 +512,12 @@ Before keeping any finding, search the ownership surfaces: open recs
 `docs/DECISIONS.md` headers. To read a rec in full use
 `bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; print(fetch_recs_by_ids(make_reader(), ['rec-NNNN']))"`
 with `PYTHONPATH=.` (at most 50 ids per call). Record `dedup_search_terms` and `dedup_hit_count` (owning
-hits only; raw totals in `roadmap_crossref.note`). A hit is an item whose acceptance or criterion would
-fix the defect, not merely a near match. A hit means `planned-insufficient`, `planned-unbuilt` or a
-`rejected_candidates` row, never a fresh discovery. A `novel` finding without a recorded negative search
-is HYPOTHESIS.
+hits only; raw totals in `roadmap_crossref.note`). A hit is an OWNING ITEM as Section 2 defines it (its
+scope names the same pipeline and defect), not merely a near match; Section 2 then decides, from whether
+it COVERS the defect and its priority, between `planned-insufficient`, `planned-unbuilt` and a
+`rejected_candidates` row. A hit is never a fresh discovery. A `novel` finding without a recorded
+negative search is HYPOTHESIS. IF the rec reader fails part-way: record it in `meta.contract_notes`, set
+`meta.degraded_dedup = true`, and treat the remaining findings as Section 5 step 3's degraded path.
 
 Prior coverage (verify each; do not re-file what is fully covered):
 - rec-5984, rec-5985, rec-5986: persona telemetry send loss, cancelled-run telemetry, daily
@@ -507,14 +532,14 @@ Prior coverage (verify each; do not re-file what is fully covered):
 - rec-4179: CI RCA when a watched run's failing jobs never got a runner (cancelled jobs).
 - rec-5989: sensor-liveness alarm that ci-rca-watchdog.yml has not succeeded within its threshold.
 
-Each finding sets `prior_coverage`: `new`, or `extends:<rec-id>` when an open rec owns the area but its
-acceptance would not fix this defect. A fully covered candidate is a `rejected_candidates` row, never a
-finding.
+Each finding sets `prior_coverage` exactly as Section 2 assigns it: `new`, `extends:<item id>` or
+`underprioritised:<rec id>`.
 
 DO NOT FLAG (deliberate constraints; you may assess how they are implemented, never whether they should
 exist):
-- GitHub's best-effort cron delivery itself (owned by rec-5113/rec-5971). Flag only consequences that
-  survive the move, and set `migration` on every finding.
+- GitHub's best-effort cron delivery itself (owned by rec-5113/rec-5971). A consequential loss it
+  causes is still recorded, as Section 2's `fixed-by-migration` row says; set `migration` on every
+  finding.
 - Arrival checks are never merge gates, required checks or part of the fast or full tier (Decision 250
   clause 4).
 - The PR-gate credentials chain in `ci.yml` fails open by design (comment at `ci.yml:484-494`;
@@ -567,18 +592,18 @@ audit:
       compensating_controls_considered: ""
       change_type: add|rescope|enforce|unify|persist|clarify|retune_gate
       proposed_change: ""
-      acceptance: ""         # tests/<path>.py::test_<name>: a NEW test the fix would add, failing today
+      acceptance: ""         # tests/<path>.py::test_<name>: a NEW test the fix would add; argue in one clause why it fails today (you write no tests)
       severity: critical|high|medium|low
       severity_rationale: ""
       confidence: CONFIRMED|HYPOTHESIS
       migration: survives|fixed-by-migration|worsened-by-migration
-      prior_coverage: new|extends:<rec-id>
+      prior_coverage: new|extends:<item id>|underprioritised:<rec id>
       roadmap_crossref: {classification: novel|planned-insufficient|planned-unbuilt, item_ids: [],
                          dedup_search_terms: [], dedup_hit_count: 0, note: ""}
       related_rec_ids: []    # nearest recs your searches returned, for ownership routing
       effort: XS|S|M|L       # XS < 1 h, S < half a day, M < 2 days, L longer
-      depends_on: []
-      rec_draft: {title: "", priority: Critical|High|Medium|Low, context: ""}   # priority = severity (critical->Critical ...)
+      depends_on: []         # finding ids only
+      rec_draft: {title: "", priority: Critical|High|Medium|Low, context: ""}   # priority = severity (critical->Critical ...); null per Section 2
   rejected_candidates:
     - {candidate: K2, why_dismissed: "", compensating_control: "", control_property_match: "",
        decision_or_item_id: ""}
@@ -597,8 +622,8 @@ watched's substrate); C8 fail-open guard.
 
 Invariants:
 - COUNTING INVARIANT: `findings[]` is the SOLE enumerated list. `total_findings = len(findings) =
-  novel_count + planned_insufficient_count + planned_unbuilt_count`. Fully covered candidates live in
-  `rejected_candidates`, never in findings. `rubric_ratings` and `question_answers` are systems of record
+  novel_count + planned_insufficient_count + planned_unbuilt_count`. Candidates fully covered at an
+  adequate priority (Section 2) live in `rejected_candidates`, never in findings. `rubric_ratings` and `question_answers` are systems of record
   referenced FROM findings, never re-counted. `top_improvements` and `highest_leverage_change` MUST be
   finding ids.
 - One finding per root cause and fix, not per call site: several call sites sharing one fix are one
@@ -613,7 +638,9 @@ Invariants:
   measured conditions or within about 3x of them may take any severity; a path that needs between about
   3x and 10x of measured conditions is a finding of at most `medium`; a path that needs more than about
   10x, or is self-healing, or is already loud, is a `rejected_candidates` row (or, if not a candidate, one
-  line in the surface's `strengths`).
+  line in the surface's `strengths`). The headroom tiers apply to volume- and timing-driven paths; for a
+  path triggered by an API or git failure, judge likelihood from the observed failure rate if you have one
+  and say so in `severity_rationale`.
 - Every id in `top_improvements`, `highest_leverage_change`, `basis` and `top_gaps` exists in `findings[]`.
 - `rec_draft.context` is plain prose of at most 120 words: the problem, the evidence (anchor and any
   observed count), the fix direction. No account ids, hostnames, ARNs or secrets.
@@ -643,7 +670,7 @@ Maturity, computed LAST per surface, top-down, first match wins. A finding count
 or when `surface` is `shared`, against every surface in `affected_surfaces`:
 - frontier = 0 critical and 0 high.
 - strong = 0 critical and <= 1 high.
-- solid = <= 1 critical.
+- solid = <= 1 critical and <= 3 high.
 - nascent = otherwise.
 The top tier remains reachable when you argued a property-matched compensating control; this prompt's
 framing does not foreclose it.
@@ -658,7 +685,9 @@ framing does not foreclose it.
    (`bin/venv-python -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" audits/background-pipeline-silent-loss-<sha>.yaml`),
    the counting invariant holds, every K-id (or sub-id) is placed exactly once (Section 2), every id
    referenced from `summary`, `basis` and `top_gaps` exists in `findings[]`, and `wc -w` on the `.md` is
-   at most 1500. Running `bin/venv-python -m scripts.validate --pre` is OPTIONAL and advisory; record an
+   at most 1500. IF any of these fails, fix it inside the two deliverables and re-check (at most 3
+   times); if it still fails, record the failing check in `meta.contract_notes` and continue. Running
+   `bin/venv-python -m scripts.validate --pre` is OPTIONAL and advisory; record an
    unrelated failure in `meta.contract_notes` and never fix it.
 3. `git add` exactly the two deliverables, then
    `git commit -m "audit: background pipelines silent loss"` (append any attribution trailer lines your
@@ -688,8 +717,9 @@ framing does not foreclose it.
   `audits/background-pipeline-silent-loss-<sha>.yaml` and `audits/background-pipeline-silent-loss-<sha>.md`.
   You do NOT edit workflows, scripts, tests, contracts, Decisions, the roadmap, skills or commands; do
   NOT file or update a recommendation; do NOT dispatch or re-run a workflow, invoke a Lambda, apply
-  Terraform, or read or set secret values. Make no AWS calls at all. GitHub access is read-only GETs
-  within the Section 11 budget; rec reads go through the reader commands in Section 13.
+  Terraform, or read or set secret values. Make no AWS calls of your own: the only AWS traffic allowed
+  is what Section 5's preflight makes itself and the rec reader commands of Sections 5 and 13. GitHub
+  access is read-only GETs within the Section 11 budget.
 - Never write an AWS account id, ARN, ExternalId, credential, secret value or internal hostname in either
   deliverable (public repository; Decision 290 clause 2).
 - Precision over volume. Fewer than about 6 surviving findings is a valid result -- state it plainly; do
