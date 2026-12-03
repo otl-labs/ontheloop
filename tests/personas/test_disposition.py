@@ -1,0 +1,538 @@
+"""The dual-run disposition pass: blind packets, derived un-blinding table, gate, records and screens (rec-5994)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from scripts.personas.disposition import __main__ as cli
+from scripts.personas.disposition import derive, packets, screen
+from scripts.personas.dual_run import pairing, records, registration
+from scripts.personas.dual_run.judge import Finding, HeadFacts, PrFacts, Review
+from scripts.personas.dual_run.judge import judge as judge_fn
+
+ROOT = Path(__file__).resolve().parents[2]
+REG_TEXT = (ROOT / registration.PATH).read_text(encoding="utf-8")
+CR = registration.parse_row(REG_TEXT, "code_reviewer")
+PC = registration.parse_row(REG_TEXT, "plan_critic")
+H1, H2, H3 = "1" * 40, "2" * 40, "3" * 40
+REG_SHA = "ab" * 32
+
+
+def fnd(fid: str, severity: str = "High", file: str = "a.py", line: int | None = 10) -> Finding:
+    return Finding(file, line, severity, fid)
+
+
+def rev(ref: str, verdict: str, findings: list[Finding], dirty: bool = False) -> Review:
+    return Review(run_ref=ref, verdict=verdict, findings=tuple(findings), parsed=True, dirty=dirty)
+
+
+def head(sha: str, at: float, ins: list[Review], act: list[Review]) -> HeadFacts:
+    return HeadFacts(sha=sha, committed_at=at, in_session=ins, actions=act, actions_created_at=at + 1)
+
+
+def pr(number: int, heads: list[HeadFacts], state: str = "closed") -> PrFacts:
+    return PrFacts(number, "claude/x", state, 500.0, 500.0, ("scripts/a.py",), heads)
+
+
+def ctx(row: Any = CR) -> pairing.Context:
+    return pairing.Context(row, ("claude/",), lambda _t: "enabled")
+
+
+def titles(missing: set[str] | None = None) -> packets.TitleOf:
+    def of(lane: str, _head: str, _ref: str, fid: str) -> str | None:
+        return None if fid in (missing or set()) else f"title of {fid}"
+
+    return of
+
+
+def break_pr(number: int = 1, sha: str = H1) -> PrFacts:
+    ins = rev("i1", "REVISE", [fnd("I1", line=10), fnd("I2", file="c.py", line=5)])
+    act = rev("litellm:gha:1/1", "PROCEED", [fnd("A1", file="a.py", line=12)])
+    return pr(number, [head(sha, 100.0, [ins], [act])])
+
+
+def item(kind: str = "break", subject: str = "verdict", sha: str = H1, change: str = "1") -> dict[str, str]:
+    return {"change_id": change, "head_sha": sha, "kind": kind, "subject": subject}
+
+
+def fetch_of(prs: list[PrFacts], items: list[dict[str, str]], **kw: Any) -> dict[str, Any]:
+    return packets.build_fetch(
+        "code_reviewer",
+        prs,
+        ctx(),
+        items,
+        kw.get("title_of", titles()),
+        kw.get("recorded", set()),
+        kw.get("excludes", set()),
+        REG_SHA,
+    )
+
+
+def statuses(fetch: dict[str, Any]) -> list[str]:
+    return [i["status"] for i in fetch["items"]]
+
+
+def test_decisive_claims_match_judge_unmatched_in_session() -> None:
+    prs = [break_pr()]
+    head_facts = prs[0].heads[0]
+    result = judge_fn(head_facts.in_session[0], head_facts.actions[0], CR)
+    assert [f.finding_id for f in result.unmatched_in_session] == ["I2"]
+    fetch = fetch_of(prs, [item()])
+    box = fetch["inputs"][fetch["items"][0]["input"]]
+    decisive = [box["claims"][k] for k in fetch["items"][0]["decisive"]]
+    assert [c["refs"][0][1] for c in decisive] == ["I2"]
+    assert statuses(fetch) == ["judge"]
+
+
+def test_anchors_share_one_clean_rule_and_titleless_claims_drop() -> None:
+    assert packets.clean_anchor("a.py:10") == "a.py:10" and packets.clean_anchor("has space") == "[redacted]"
+    assert packets.clean_anchor("x" * 300) == "[redacted]" and packets.clean_anchor(None) == "[redacted]"
+    ins = rev("i1", "REVISE", [fnd("I1", file="bad anchor!", line=1), fnd("I2", file="c.py", line=5)])
+    act = rev("litellm:gha:1/1", "PROCEED", [fnd("A1", file="ok.py", line=2), fnd("A2", file="d.py", line=3)])
+    fetch = fetch_of([pr(1, [head(H1, 100.0, [ins], [act])])], [item()], title_of=titles({"A1"}))
+    anchors = sorted(c["anchor"] for c in next(iter(fetch["inputs"].values()))["claims"])
+    assert anchors == ["c.py:5", "d.py:3"]
+    unsafe = fetch_of([pr(1, [head(H1, 100.0, [ins], [act])])], [item()])
+    assert "[redacted]" not in json.dumps(unsafe["inputs"]) and statuses(unsafe) == ["unjudgeable_claim"]
+
+
+def test_titleless_decisive_claim_reads_unjudgeable() -> None:
+    assert statuses(fetch_of([break_pr()], [item()], title_of=titles({"I2"}))) == ["unjudgeable_claim"]
+
+
+def test_title_from_text_reads_each_lane_its_own_way() -> None:
+    assert packets.title_from_text("x\n- F1: Missing guard\n", "F1", "actions") == "Missing guard"
+    assert packets.title_from_text("intro\n- F1: Missing guard\n", "F1", "in_session") == "Missing guard"
+    assert packets.title_from_text("nothing", "F1", "actions") is None and packets.title_from_text("t", "", "actions") is None
+
+
+def test_seeded_shuffle_and_key_round_trip(tmp_path: Path) -> None:
+    fetch = fetch_of([break_pr()], [item()])
+    raw = packets.assign_tokens(fetch, "s1")
+    names = {t: f"plain {t}" for t in raw}
+    key_a = packets.write_packets(json.loads(json.dumps(fetch)), names, "s1", tmp_path / "a")
+    key_b = packets.write_packets(json.loads(json.dumps(fetch)), names, "s1", tmp_path / "b")
+    assert key_a == key_b
+    box = next(iter(key_a["inputs"].values()))
+    packet = json.loads(next((tmp_path / "a" / "packets" / "code_reviewer").glob("*.json")).read_text())
+    assert [c["claim_id"] for c in packet["claims"]] == [f"C{n}" for n in range(1, len(box["claims"]) + 1)]
+    for claim in packet["claims"]:
+        assert set(claim) == {"claim_id", "anchor", "claimed_severity", "title"}
+        assert box["claims"][claim["claim_id"]]["anchor"] == claim["anchor"]
+    assert set(packet) == {"input", "plan_path", "head_sha", "claims"}
+    assert key_a["items"][0]["decisive"] == [cid for cid, c in box["claims"].items() if c["refs"][0][1] == "I2"]
+
+
+def test_write_refuses_missing_normalised_title(tmp_path: Path) -> None:
+    fetch = fetch_of([break_pr()], [item()])
+    raw = packets.assign_tokens(fetch, "s")
+    partial = dict.fromkeys(list(raw)[1:], "ok")
+    with pytest.raises(packets.PacketError):
+        packets.write_packets(fetch, partial, "s", tmp_path)
+    assert not (tmp_path / "packets").exists() and not list(tmp_path.glob("key-*"))
+
+
+def test_packets_carry_no_lane_tell(tmp_path: Path) -> None:
+    fetch = fetch_of([break_pr()], [item()])
+    raw = packets.assign_tokens(fetch, "s")
+    packets.write_packets(fetch, {t: f"plain sentence {t}" for t in raw}, "s", tmp_path)
+    assert screen.tells(tmp_path) == []
+    folder = tmp_path / "packets" / "code_reviewer"
+    path = next(folder.glob("*.json"))
+    doc = json.loads(path.read_text())
+    doc["claims"][0]["title"] = "the Actions lane said so"
+    doc["claims"][1]["anchor"] = "bad anchor"
+    path.write_text(json.dumps(doc))
+    hits = screen.tells(tmp_path)
+    assert any("lane_word" in h for h in hits) and any("unsafe_anchor" in h for h in hits)
+
+
+def _cards(tmp_path: Path, **fields: Any) -> None:
+    folder = tmp_path / "cards" / "code_reviewer"
+    folder.mkdir(parents=True)
+    card = {
+        "claim_id": "C1",
+        "quotes": [],
+        "checks": [],
+        "gloss": "",
+        "for": "",
+        "against": "",
+        "area": "cost",
+        "impact": "local",
+    }
+    card.update(fields)
+    (folder / "in1.json").write_text(json.dumps({"input": "in1", "cards": [card]}))
+    (tmp_path / "key-code_reviewer.json").write_text(
+        json.dumps(
+            {
+                "persona": "code_reviewer",
+                "inputs": {"in1": {"claims": {"C1": {"refs": [["litellm:x", "I7-wxyz"]]}}}},
+                "items": [],
+            }
+        )
+    )
+
+
+def test_tells_ignore_persona_words_in_verbatim_quotes(tmp_path: Path) -> None:
+    _cards(tmp_path, quotes=[{"source": "docs/x.yaml", "text": "the opus persona and the actions lane read this"}])
+    assert screen.tells(tmp_path) == []
+    (tmp_path / "cards" / "code_reviewer" / "in1.json").unlink()
+    _cards2 = {"gloss": "Opus would say this"}
+    shutil.rmtree(tmp_path / "cards")
+    _cards(tmp_path, **_cards2)
+    assert any("lane_word" in h for h in screen.tells(tmp_path))
+    shutil.rmtree(tmp_path / "cards")
+    _cards(tmp_path, quotes=[{"source": "s", "text": "run litellm:gha:1/2 here"}])
+    assert any("litellm:" in h for h in screen.tells(tmp_path))
+
+
+def test_tells_flag_critique_id_shapes(tmp_path: Path) -> None:
+    _cards(tmp_path, quotes=[{"source": "s", "text": "fixed (DDP3-01) earlier"}])
+    assert any("critique_id" in h for h in screen.tells(tmp_path))
+    shutil.rmtree(tmp_path / "cards")
+    _cards(tmp_path, checks=[{"command": "c", "output": "mentions I7-wxyz"}])
+    assert any("finding_id" in h for h in screen.tells(tmp_path))
+    shutil.rmtree(tmp_path / "cards")
+    _cards(tmp_path, gloss="shows [redacted] text")
+    assert any("[redacted]" in h for h in screen.tells(tmp_path))
+
+
+def _sample_pass(tmp_path: Path, cr_claims: int, pc_claims: int, cost_share: int) -> None:
+    for persona, count in (("code_reviewer", cr_claims), ("plan_critic", pc_claims)):
+        folder = tmp_path / "cards" / persona
+        folder.mkdir(parents=True)
+        cards = [
+            {"claim_id": f"C{n}", "area": "cost" if n % cost_share == 0 else "technical", "impact": "local"}
+            for n in range(1, count + 1)
+        ]
+        (folder / "in1.json").write_text(json.dumps({"input": "in1", "cards": cards}))
+        items = [{"kind": "break", "input": "in1", "decisive": ["C1"]}]
+        (tmp_path / f"key-{persona}.json").write_text(json.dumps({"persona": persona, "inputs": {}, "items": items}))
+
+
+def test_sample_keeps_code_reviewer_floor(tmp_path: Path) -> None:
+    _sample_pass(tmp_path, 4, 60, 2)
+    got = screen.sample(tmp_path, 20, "s")
+    assert len(got) == 20 and sum(e["persona"] == "code_reviewer" for e in got) >= 3
+    assert json.loads((tmp_path / "sample.json").read_text()) == got
+    assert screen.sample(tmp_path, 20, "s") == got
+
+
+def test_sample_leans_to_cost_taste_risk(tmp_path: Path) -> None:
+    _sample_pass(tmp_path, 2, 80, 5)
+    got = screen.sample(tmp_path, 20, "t")
+    cards = {
+        (p, c["claim_id"]): c
+        for p in ("code_reviewer", "plan_critic")
+        for c in json.loads((tmp_path / "cards" / p / "in1.json").read_text())["cards"]
+    }
+    assert sum(cards[(e["persona"], e["claim_id"])]["area"] == "cost" for e in got) >= 10
+
+
+JUDGED_ROWS = {
+    "holds_blocking": {"holds": "holds", "severity": "High"},
+    "holds_nit": {"holds": "holds", "severity": "Low"},
+    "not": {"holds": "not"},
+    "either": {"holds": "either"},
+    "cannot": {"holds": "cannot"},
+}
+EXPECTED = {
+    (
+        "actions_only_high",
+        "none",
+    ): "in_session_miss/J actions_false_alarm/severity_grading actions_false_alarm/J both_defensible/J",
+    ("actions_only_high", "in_session_blocking"): "subject_mismatch/wrong_anchor " * 4,
+    (
+        "actions_only_high",
+        "in_session_nit",
+    ): "in_session_miss/severity_grading actions_false_alarm/severity_grading actions_false_alarm/J both_defensible/J",
+    (
+        "under_graded",
+        "none",
+    ): "actions_miss/severity_grading in_session_false_alarm/severity_grading in_session_false_alarm/J both_defensible/J",
+    ("break", "none"): "actions_miss/J in_session_false_alarm/severity_grading in_session_false_alarm/J both_defensible/J",
+    ("break", "actions_blocking"): "subject_mismatch/wrong_anchor " * 4,
+    (
+        "break",
+        "actions_nit",
+    ): "actions_miss/severity_grading in_session_false_alarm/severity_grading in_session_false_alarm/J both_defensible/J",
+}
+EXPECTED.update({("divergent_high", g): v for (k, g), v in list(EXPECTED.items()) if k == "break"})
+MARK_ORDER = ["holds_blocking", "holds_nit", "not", "either"]
+
+
+def _decide(kind: str, grouping: str, mark: str, judged_extra: dict[str, Any] | None = None) -> derive.Decision:
+    lane = "in_session" if kind == "actions_only_high" else "actions"
+    claims = {
+        "C1": {"lane": "x", "severity": "High"},
+        "C2": {"lane": lane, "severity": "Low" if grouping.endswith("nit") else "High"},
+    }
+    groups = [["C1", "C2"]] if grouping != "none" else []
+    judged = {"C1": {**JUDGED_ROWS[mark], "cause": "test_gap", **(judged_extra or {})}}
+    item = {"kind": kind, "subject": "S", "status": "judge", "decisive": ["C1"], "collision": False}
+    return derive.decide(item, claims, judged, {}, groups, CR)
+
+
+@pytest.mark.parametrize(("kind", "grouping"), sorted(EXPECTED))
+def test_decide_table(kind: str, grouping: str) -> None:
+    for mark, cell in zip(MARK_ORDER, EXPECTED[(kind, grouping)].split(), strict=True):
+        want_lane, want_cause = cell.split("/")
+        got = _decide(kind, grouping, mark)
+        assert (got.erring_lane, got.cause_class) == (want_lane, "test_gap" if want_cause == "J" else want_cause), (
+            kind,
+            grouping,
+            mark,
+        )
+    assert _decide(kind, grouping, "cannot").reason == "cannot_determine"
+
+
+def test_cells_key_set_is_complete() -> None:
+    kinds = {"actions_only_high": ["none", "in_session_blocking", "in_session_nit"], "under_graded": ["none"]}
+    kinds |= {k: ["none", "actions_blocking", "actions_nit"] for k in ("break", "divergent_high")}
+    want = {(k, g, m) for k, groupings in kinds.items() for g in groupings for m in derive.MARKS}
+    assert set(derive.CELLS) == want
+
+
+def test_cannot_guard_precedes_grouping() -> None:
+    got = _decide("break", "actions_blocking", "cannot")
+    assert got.reason == "cannot_determine" and got.erring_lane is None
+
+
+def test_aggregation_precedence() -> None:
+    def run(marks: dict[str, str], groups: list[list[str]] | None = None) -> derive.Decision:
+        claims = {c: {"lane": "in_session", "severity": "High"} for c in marks} | {
+            "A": {"lane": "actions", "severity": "High"}
+        }
+        judged = {c: {**JUDGED_ROWS[m], "cause": "test_gap"} for c, m in marks.items()}
+        item = {"kind": "break", "subject": "verdict", "status": "judge", "decisive": list(marks), "collision": False}
+        return derive.decide(item, claims, judged, {}, groups or [], CR)
+
+    assert run({"C1": "not", "C2": "holds_blocking"}).erring_lane == "actions_miss"
+    assert run({"C1": "not", "C2": "either"}).erring_lane == "both_defensible"
+    assert run({"C1": "not", "C2": "holds_nit"}).erring_lane == "in_session_false_alarm"
+    assert run({"C1": "not", "C2": "holds_blocking"}).cause_claim == "C2"
+    mismatch = run({"C1": "holds_blocking", "C2": "holds_blocking"}, [["C1", "A"], ["C2", "A"]])
+    assert (mismatch.erring_lane, mismatch.cause_class) == ("subject_mismatch", "wrong_anchor")
+    mixed = run({"C1": "holds_blocking", "C2": "not"}, [["C1", "A"]])
+    assert mixed.erring_lane == "in_session_false_alarm"
+
+
+def test_cause_override_spares_severity_cells() -> None:
+    outside = _decide("break", "none", "holds_blocking", {"needs_outside_repo": True})
+    assert outside.cause_class == "out_of_reach"
+    spared = _decide("break", "actions_nit", "holds_blocking", {"needs_outside_repo": True})
+    assert (spared.erring_lane, spared.cause_class) == ("actions_miss", "severity_grading")
+    other = _decide("break", "none", "not", {"needs_outside_repo": True})
+    assert other.erring_lane == "in_session_false_alarm"
+
+
+def test_input_asymmetry_only_where_the_row_lists_it() -> None:
+    claims = {"C1": {"lane": "x", "severity": "blocking"}}
+    judged = {"C1": {"holds": "holds", "severity": "blocking", "cause": "test_gap", "needs_outside_repo": True}}
+    item = {"kind": "break", "subject": "verdict", "status": "judge", "decisive": ["C1"], "collision": False}
+    assert derive.decide(item, claims, judged, {}, [], PC).cause_class == "input_asymmetry"
+    judged["C1"]["severity"] = "High"
+    cr_item = derive.decide(item, {"C1": {"lane": "x", "severity": "High"}}, judged, {}, [], CR)
+    assert cr_item.cause_class == "out_of_reach"
+
+
+def test_operator_marks_replace_judge_holds_and_severity() -> None:
+    nit = {"holds": "holds", "severity": "Low"}
+    assert derive.mark_of(nit, "M", CR) == "holds_blocking" and derive.mark_of(nit, "N", CR) == "not"
+    assert derive.mark_of(nit, "T", CR) == "holds_nit" and derive.mark_of({"holds": "either"}, "C", CR) == "either"
+    assert derive.mark_of({"holds": "holds", "severity": "odd"}, None, CR) == "cannot"
+    assert derive.mark_of({"holds": "not"}, "M", CR) == "holds_blocking"
+    item = {"kind": "break", "subject": "verdict", "status": "judge", "decisive": ["C1"], "collision": False}
+    claims = {"C1": {"lane": "x", "severity": "High"}}
+    judged = {"C1": {"holds": "not", "cause": "test_gap"}}
+    assert derive.decide(item, claims, judged, {"C1": "M"}, [], CR).erring_lane == "actions_miss"
+
+
+def test_unhandled_kind_reads_undecided() -> None:
+    got = derive.decide({"kind": "unstable", "subject": "verdict", "status": "judge", "decisive": []}, {}, {}, {}, [], CR)
+    assert got.reason == "unhandled_kind"
+    fetch = fetch_of([break_pr()], [item(kind="unstable")])
+    assert statuses(fetch) == ["unhandled_kind"]
+
+
+def test_masked_or_colliding_subjects_get_no_record() -> None:
+    fetch = fetch_of([break_pr()], [item(subject="[redacted]"), item(subject="S"), item(subject="S")])
+    assert statuses(fetch) == ["masked_subject", "name_collision", "name_collision"]
+    for it in fetch["items"]:
+        assert derive.decide({**it, "decisive": []}, {}, {}, {}, [], CR).reason == it["status"]
+
+
+def _stage(tmp_path: Path, gate_result: str | None = "PASS", sketch: str = "assert the guard") -> tuple[Path, Path]:
+    prs = [break_pr(1, H1), break_pr(2, H2)]
+    prs[1].state = "open"
+    fetch = fetch_of(
+        prs,
+        [item(), item(change="2", sha=H2), item(change="3", sha=H3), item(subject="[redacted]"), item("break", "OLD")],
+        recorded={records.record_name(H1, "OLD")},
+        excludes={H3[:12]},
+    )
+    raw = packets.assign_tokens(fetch, "s")
+    work = tmp_path / "pass"
+    key = packets.write_packets(fetch, {t: f"plain {t}" for t in raw}, "s", work)
+    root = tmp_path / "repo"
+    (root / "docs/contracts").mkdir(parents=True)
+    shutil.copy(ROOT / registration.PATH, root / registration.PATH)
+    claims = {}
+    for input_id, box in key["inputs"].items():
+        claims = {
+            cid: {
+                "holds": "holds",
+                "severity": "High",
+                "cause": "test_gap",
+                "deterministic_candidate": True,
+                "check_sketch": sketch,
+            }
+            for cid in box["claims"]
+        }
+        (work / "judgements").mkdir(exist_ok=True)
+        (work / "judgements" / f"{input_id}.json").write_text(json.dumps({"input": input_id, "claims": claims, "groups": []}))
+    heads = [{"head_sha": H1, "actions_run_ref": "litellm:gha:1/1", "in_session_run_ref": "i1"}]
+    (work / "readback-code_reviewer.json").write_text(
+        json.dumps({"registration_sha256": REG_SHA, "prs": [{"change_id": "1", "heads": heads}], "undisposed": fetch["items"]})
+    )
+    if gate_result:
+        (work / "gate.json").write_text(json.dumps({"result": gate_result}))
+    return work, root
+
+
+def test_records_refuse_without_a_passing_gate(tmp_path: Path) -> None:
+    work, root = _stage(tmp_path, gate_result="FAIL")
+    with pytest.raises(ValueError, match="gate_not_passed"):
+        derive.write_records(work, "code_reviewer", root)
+    assert not (root / "audits").exists()
+    assert cli.main(["records", "--dir", str(work)]) == 1
+
+
+def test_records_validate_against_row_vocabularies(tmp_path: Path) -> None:
+    work, root = _stage(tmp_path)
+    names = derive.write_records(work, "code_reviewer", root, date(2026, 12, 4))
+    assert names == [records.record_name(H1, "verdict")]
+    doc = yaml.safe_load((root / "audits/dual-run/code_reviewer" / names[0]).read_text())
+    rec = records.Record.model_validate(doc)
+    assert records.in_vocabulary(rec, records.vocabularies(CR.disposition))
+    assert rec.in_session_run_ref == "i1" and rec.actions_run_ref == "litellm:gha:1/1" and rec.deterministic_candidate is True
+    with pytest.raises(ValueError, match="record_exists"):
+        derive.write_records(work, "code_reviewer", root)
+
+
+def test_registration_sha_comes_from_the_readback(tmp_path: Path) -> None:
+    work, root = _stage(tmp_path)
+    (name,) = derive.write_records(work, "code_reviewer", root)
+    assert yaml.safe_load((root / "audits/dual-run/code_reviewer" / name).read_text())["registration_sha256"] == REG_SHA
+    other, root2 = _stage(tmp_path / "two")
+    readback = json.loads((other / "readback-code_reviewer.json").read_text())
+    del readback["registration_sha256"]
+    (other / "readback-code_reviewer.json").write_text(json.dumps(readback))
+    with pytest.raises(ValueError, match="readback_lacks_registration"):
+        derive.write_records(other, "code_reviewer", root2)
+
+
+def test_no_record_for_open_excluded_recorded_or_undecided_items(tmp_path: Path) -> None:
+    work, root = _stage(tmp_path)
+    derive.write_records(work, "code_reviewer", root)
+    written = sorted(p.name for p in (root / "audits/dual-run/code_reviewer").glob("*.yaml"))
+    assert written == [records.record_name(H1, "verdict")]
+    out = derive.coverage(work, "code_reviewer", work / "readback-code_reviewer.json", root, 1)
+    assert out["counts"] == {"recorded": 1, "open": 1, "excluded": 1, "undecided masked_subject": 1, "already_recorded": 1}
+    assert out["unaccounted"] == 0 and out["new_files"] == 1
+
+
+def test_check_sketch_refuses_title_text(tmp_path: Path) -> None:
+    work, root = _stage(tmp_path, sketch="this check repeats plain t1 plain t2 plain t3 plain t4 plain t5 plain t6")
+    key = json.loads((work / "key-code_reviewer.json").read_text())
+    box = next(iter(key["inputs"].values()))
+    assert derive.shares_run("a b c d e f g", "x a b c d e f y") and not derive.shares_run("a b c d e", "a b c d e")
+    box["claims"] = {
+        cid: {**c, "raw_title": "this check repeats plain t1 plain t2 plain t3 plain t4"} for cid, c in box["claims"].items()
+    }
+    (work / "key-code_reviewer.json").write_text(json.dumps(key))
+    with pytest.raises(ValueError, match="sketch_shares_title"):
+        derive.write_records(work, "code_reviewer", root)
+
+
+def _gate_pass(tmp_path: Path, operator: dict[str, str], repeat_same: bool = True, count: int = 12) -> dict[str, Any]:
+    (tmp_path / "judgements").mkdir(parents=True)
+    (tmp_path / "judgements-repeat").mkdir()
+    root = tmp_path / "repo"
+    (root / "docs/contracts").mkdir(parents=True)
+    shutil.copy(ROOT / registration.PATH, root / registration.PATH)
+    sample = [{"persona": "code_reviewer", "input": "in1", "claim_id": f"C{n}"} for n in range(1, count + 1)]
+    holds = {"holds": "holds", "severity": "High"}
+    flip = holds if repeat_same else {"holds": "not"}
+    (tmp_path / "judgements" / "in1.json").write_text(json.dumps({"claims": {f"C{n}": holds for n in range(1, count + 1)}}))
+    (tmp_path / "judgements-repeat" / "in1.json").write_text(
+        json.dumps({"claims": {f"C{n}": flip for n in range(1, count + 1)}})
+    )
+    (tmp_path / "sample.json").write_text(json.dumps(sample))
+    (tmp_path / "marks.json").write_text(json.dumps({f"code_reviewer/in1/{k}": v for k, v in operator.items()}))
+    return derive.gate(tmp_path, root)
+
+
+def test_gate_counts_only_operator_judged_claims(tmp_path: Path) -> None:
+    marks = {f"C{n}": "M" for n in range(1, 11)} | {"C11": "T", "C12": "C"}
+    out = _gate_pass(tmp_path, marks)
+    assert out["source"] == "operator" and out["judged"] == 10 and out["agreement"] == 1.0 and out["result"] == "PASS"
+    low = _gate_pass(tmp_path / "b", {f"C{n}": "M" for n in range(1, 4)} | {f"C{n}": "N" for n in range(4, 12)})
+    assert low["source"] == "operator" and low["judged"] == 11 and low["result"] == "FAIL"
+    assert low["per_persona"]["code_reviewer"]["judged"] == 11 and low["per_persona"]["plan_critic"]["judged"] == 0
+
+
+def test_gate_falls_back_to_llm_repeat(tmp_path: Path) -> None:
+    few = _gate_pass(tmp_path, {f"C{n}": "M" for n in range(1, 10)} | {"C10": "T"})
+    assert (
+        few["source"] == "llm_repeat" and few["judged"] == 12 and few["result"] == "PASS" and few["severity_agreement"] == 1.0
+    )
+    split = _gate_pass(tmp_path / "x", {}, repeat_same=False)
+    assert split["source"] == "llm_repeat" and split["agreement"] == 0.0 and split["result"] == "FAIL"
+    assert json.loads((tmp_path / "x" / "gate.json").read_text())["result"] == "FAIL"
+
+
+def test_dir_inside_checkout_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["tells", "--dir", str(ROOT / "docs")]) == 2
+    assert "dir_inside_checkout" in capsys.readouterr().err
+    link = tmp_path / "link"
+    link.symlink_to(ROOT / "docs")
+    assert cli.main(["tells", "--dir", str(link)]) == 2
+    assert cli.main(["tells", "--dir", str(tmp_path)]) == 0
+    assert "tells 0" in capsys.readouterr().out
+
+
+def test_committed_records_parse() -> None:
+    for persona in ("plan_critic", "code_reviewer"):
+        vocab = records.vocabularies(registration.parse_row(REG_TEXT, persona).disposition)
+        for path in (ROOT / "audits/dual-run" / persona).glob("*.yaml"):
+            rec = records.Record.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+            assert rec.persona == persona and records.in_vocabulary(rec, vocab)
+            assert path.name == records.record_name(rec.head_sha, rec.subject)
+
+
+def test_fetch_retries_a_dropped_connection_then_fails_typed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.personas.dual_run import __main__ as tool
+
+    calls: list[int] = []
+
+    def drop(*_a: Any, **_k: Any) -> Any:
+        calls.append(1)
+        raise ConnectionError("dropped")
+
+    monkeypatch.setattr(tool, "window_facts", drop)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    readback = tmp_path / "rb.json"
+    readback.write_text(
+        json.dumps({"registration_sha256": REG_SHA, "window": {"day_from": "a", "day_to": "b"}, "undisposed": []})
+    )
+    with pytest.raises(packets.PacketError, match="network_unavailable"):
+        packets.fetch_phase(tmp_path, "code_reviewer", readback, set(), "s", None)
+    assert len(calls) == 4
