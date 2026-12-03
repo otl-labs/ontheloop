@@ -60,21 +60,27 @@ scope:
   action: Modify
   purpose: 'New enable_range_legs(wrap): stores an injected wrapper; dispatch_recording passes fn through it (wrap(name, fn)) before
     calling it, and only when one was injected (otherwise dispatch byte-identical). This shipped module never names the repository_only
-    leg modules, by import or by module string (Decision 292 cl.5; scout r6 NOTE); nothing else changes. The four pre_globs widenings
+    leg modules, by import or by module string (Decision 292 cl.5; scout r6 NOTE); clear() resets the injected wrapper and wrap
+    exposes a reset for its per-process leg cache, so in-process test runs cannot leak legs (critique r6 WRAP-LIFE-01); nothing
+    else changes. The four pre_globs widenings
     below stay for the semantic reach of the injected wrapper.'
 - file: scripts/validate.py
   action: Modify
   purpose: 'run_python_checks (the full tier), when FULL_TIER_PREV is set, imports scripts.checks._range_legs inside the function
-    and calls validation_result.enable_range_legs(_range_legs.wrap) once before iterating registry.full_sequence(); an ImportError
+    and calls validation_result.enable_range_legs(_range_legs.wrap) once before iterating registry.full_sequence(); an import failure
     appends one ''[range legs] load failed'' label and runs the tier without legs (fail closed, never an uncaught abort). The --pre
     path is unchanged, so the fast tier''s dispatch and budget stay as today (critique r5 PRE-LEGS-01, Decision 281 cl.3). validate.py
     is a split row (core_engine/repository_only, rec-5820): this call belongs to its repository_only half when rec-5820 splits
-    it, so rec-5814''s shipped-imports-repository_only rule meets no shipped edge.'
+    it, so rec-5814''s shipped-imports-repository_only rule meets no shipped edge. validate.py is NEAR_CAP (485/500 SLOC): the
+    edit stays within 10 SLOC, and if it would cross 500 the builder decomposes (Decision 128), never raises. Any exception
+    from the import (not only ImportError) is caught and recorded through validation_result.run_scaffold(''range_legs_load'',
+    ...) so it carries an attribution row (critique r6 LOADFAIL-01).'
 - file: tests/validate/test_tiers.py
   action: Modify
   purpose: 'Node test_only_full_tier_enables_range_legs: with FULL_TIER_PREV naming a multi-commit range, a --pre run never loads
     _range_legs and the full path injects its wrap once; an ImportError of _range_legs yields one ''[range legs] load failed''
-    label and a tier run without legs.'
+    label and a tier run without legs. Graduated shards pre-driver-pin-only-diff-lints-whole-tree and pre-tier-registry-isolation-guard
+    are kept unchanged: the node adds to the file and never edits TestPreModeDiffAware or TestPreModeRegistryIsolation.'
 - file: docs/contracts/release-classification.yaml
   action: Modify
   purpose: 'Rows classifying scripts/checks/_range_legs.py, scripts/checks/_range_leg_runner.py and scripts/checks/deps/validate_range_legs.py
@@ -107,7 +113,8 @@ scope:
 - file: scripts/checks/verification/_manifest.py
   action: Modify
   purpose: Add scripts/checks/_range_legs.py to the pre_globs of validate_differential_gate_baseline, validate_graduated_rerun_plan_readers,
-    validate_hermeticity_flags and validate_verification_registry (they reach validation_result.py).
+    validate_hermeticity_flags and validate_verification_registry, as deliberate recall, since they reach validation_result.py, whose
+    dispatch the injected wrapper now routes (no import edge after the r6 injection; selection only grows).
 - file: scripts/checks/deps/validate_range_legs.py
   action: Create
   purpose: 'Evaluator of full-tier-range.yaml range_legs (the contract''s range_legs.enforced_by names it; validate_full_tier_range
@@ -123,8 +130,9 @@ scope:
     census root), else the census fails naming it; a declared target is walked like a literal one. Reach by subprocess (a check spawning
     [sys.executable, -m, ...]) is not followed: a declared census limit, carried by residual union_false_green_unmeasured. Flag a module, other than the defining scripts/checks/_common.py and the leg
     harness itself (_range_legs.py, _range_leg_runner.py, which dispatch checks rather than judge a diff), whose AST references push_context_base,
-    status_diff_base, get_changed_files or get_status_aware_diff (attribute, bare name or aliased import) - such a check is in
-    one list - or plan_paths_from_changed, resolve_declared_plans or _implementation_merge - such a check is per_commit. Never-shrink:
+    status_diff_base, get_changed_files or get_status_aware_diff (attribute, bare name or aliased import), or that derives its own
+    base (a string literal HEAD~1, HEAD^ or @~1 in a git argv, or a read of GITHUB_EVENT_BEFORE; critique r6 OWNBASE-01) - such
+    a check is in one list - or plan_paths_from_changed, resolve_declared_plans or _implementation_merge - such a check is per_commit. Never-shrink:
     every per_commit name at the base ref (push_context_base or origin/main) stays per_commit unless the check left the full tier;
     a base ref without a range_legs block passes with a NOTE (the introducing change); a base block that is present but malformed,
     or an unresolvable base ref, fails. A deliberate demotion is a Decision 235 change that amends this check in its own reviewed
@@ -139,7 +147,7 @@ scope:
     gated as validate_pre_glob_closure is, because the census reads every module in every full-tier closure, including modules
     outside scripts/checks such as scripts/session/rebase_resolve.py; full_segment as validate_pre_glob_closure's), and add
     scripts/checks/_range_legs.py and scripts/checks/verification/_graduation_git.py to validate_presubmit_tool_pin_escalation's
-    pre_globs.
+    pre_globs (deliberate recall, as the verification widenings).
 - file: scripts/ci/range_replay.py
   action: Create
   purpose: 'CLI for rec-5501''s build and this plan''s VP: --window P..H (repeatable; P and H any git revisions, resolved with git rev-parse), --newest N (repeatable; the newest N first-parent
@@ -156,7 +164,7 @@ scope:
     composition incl. a mixed skipped/examined NOTE and concatenated failure_detail; fail-closed cases (malformed or unreadable
     range_legs, worktree add failure, runner crash, unreadable JSON, JSON missing a dispatched name or ill-typed, a leg subprocess
     timeout, a check raising); a fresh leg worktree has a clean status
-    with .venv symlinked; dispatch_recording routes through wrap and is unchanged with FULL_TIER_PREV unset. Also: a three-commit
+    with .venv symlinked; dispatch_recording routes through an injected wrap and is unchanged when none is injected. Also: a three-commit
     range whose last commit adds a per_commit check keeps the earlier legs green, with a ''not registered at <sha8>'' skip note.'
 - file: tests/checks/deps/test_validate_range_legs.py
   action: Create
@@ -164,9 +172,10 @@ scope:
     not counted; a plan reader in union fails; overlap, unknown name, malformed block, missing residuals and missing residual owner
     fail; never-shrink fails on a dropped name and on a malformed base block, passes with a NOTE when the base has no block, fails
     on an unresolvable base; the live contract passes; a check reaching get_status_aware_diff through a spec_from_file_location
-    target (validate_test_coverage''s shape) must be classified, and an undeclared non-literal dynamic load fails; an edit to a .py file outside scripts/checks (scripts/session/rebase_resolve.py)
+    target (validate_test_coverage''s shape) must be classified, a check whose closure runs git diff HEAD~1 HEAD (validate_vacuity_justified''s
+    shape) must be classified, and an undeclared non-literal dynamic load fails; an edit to a .py file outside scripts/checks (scripts/session/rebase_resolve.py)
     selects validate_range_legs under --pre; the three leg modules classify repository_only and add no gated repository-path
-    literal.'
+    literal, and validation_result.py names no leg module by import or by string.'
 - file: tests/checks/verification/validate_scope_boundary/test_range_legs.py
   action: Create
   purpose: 'A synthetic three-merge range (plan PR, build of another plan, unrelated edit) reds the union run and matches the per-merge
@@ -280,8 +289,11 @@ verification_plan:
     registry.resolve(\"validate_range_legs\")(f); assert not f, f" || exit 1; e=$(( $(date +%s) - s )); echo "census elapsed=$e
     limit=10"; [ "$e" -lt 10 ]'; echo "budget=$?"
   expected: Both replay lines rc=0 under their limits, the census line under 10 s, and budget=0.
-  fix_if: 'Census over 10 s: share one closure walk across checks. Over a replay limit: profile the per-commit worktree and subprocess
-    cost before merge. rc nonzero on the eight-merge window: a RED there is a real red on main or a leg defect; triage before claiming the bound.'
+  fix_if: 'Census over 10 s, or the last --pre run''s non-test half plus the census over its 270 s budget: share validate_pre_glob_closure''s
+    memoized graph. Over a replay limit: profile the per-commit worktree and subprocess cost before merge. rc nonzero on the eight-merge
+    window: a RED there is a real red on main or a leg defect; triage before claiming the bound; a union-check RED that reproduces
+    in the window head''s single-merge run (e.g. rec-5936) is INHERITED, as in step 3: list it and judge the timing from elapsed
+    alone.'
   hermetic: false
   graduation: not-applicable
 - step: 6
@@ -347,9 +359,9 @@ test_obligations:
   test_selector: tests/checks/deps/test_validate_range_legs.py::test_live_contract_classifies_every_diff_aware_check
   red_green_expectation: red before (no range_legs block and no test file), green after
 - source: scripts/checks/verification/_manifest.py
-  behavior: pre_globs widened to the new import closure
+  behavior: pre_globs widened for deliberate recall of the injected wrapper's reach
   verification_step: 2
-  waiver_reason: A pre_globs-only edit; validate_check_manifests and the --pre import-closure lint enforce it in every run, so
+  waiver_reason: A pre_globs-only widening (selection only grows); validate_check_manifests checks the grammar in every run, so
     a unit test would only restate the glob.
   test_selector: tests/checks/verification/test__manifest.py
 - source: scripts/checks/deps/_manifest.py
@@ -743,6 +755,66 @@ gate_rounds:
   round: 6
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:442beb778f052f26a9344577ab163415bc89af56d020c1e17a2cbc4a948fc9fd
+- gate: plan-critique
+  round: 6
+  verdict: REVISE
+  blocking: 2
+  nits: 7
+  findings:
+  - id: 5b:R6-SHARD-KEEP-01
+    severity: blocking
+    origin: mechanical
+    anchor: scope[tests/validate/test_tiers.py].purpose
+    subject: graduated shards not named kept
+    disposition: fixed
+  - id: 5c:R6-OWNBASE-01
+    severity: blocking
+    origin: judgement
+    anchor: scope[scripts/checks/deps/validate_range_legs.py].purpose
+    subject: own-base git diffs uncensused
+    disposition: fixed
+  - id: 12n:R6-SLOC-VALIDATE-01
+    severity: nit
+    origin: mechanical
+    anchor: scope[scripts/validate.py]
+    subject: near-cap file
+    disposition: applied-wording
+  - id: 10:R6-WRAP-LIFE-01
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/checks/validation_result.py].purpose
+    subject: wrapper and cache lifecycle
+    disposition: applied-wording
+  - id: 5c:R6-LOADFAIL-01
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/validate.py].purpose
+    subject: non-ImportError load failures
+    disposition: applied-wording
+  - id: 8:R6-GLOB-BASIS-01
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/checks/verification/_manifest.py].purpose
+    subject: stale widening basis
+    disposition: applied-wording
+  - id: 10:R6-PRE-BUDGET-01
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=5]
+    subject: aggregate non-test headroom
+    disposition: applied-wording
+  - id: 12c:R6-VP5-INHERIT-01
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=5].fix_if
+    subject: inherited reds in timing step
+    disposition: applied-wording
+  - id: 6:R6-292-ASSERT-01
+    severity: nit
+    origin: judgement
+    anchor: test_obligations[source=docs/contracts/release-classification.yaml]
+    subject: no-naming assertion
+    disposition: applied-wording
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
