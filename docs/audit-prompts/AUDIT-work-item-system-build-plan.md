@@ -41,8 +41,8 @@ against this definition; revisit a classification after P8 if your sequence adds
 
 Each candidate C01-C26 is either CONFIRMED -- it feeds one or more findings (list it in each finding's
 `candidate_ids`; each finding carries its own classification) -- or DISMISSED in exactly one `rejected_candidates[]`
-entry. Never both (the candidate-coverage rule, checked in Section 16). An observation of your own that a dedup hit
-fully covers goes to `rejected_candidates[]` under an id `NC-<short-kebab-slug>`.
+entry. Never both (the candidate-coverage rule, checked in Section 16). An observation of your own is classified by the
+same table; when the table sends it to `rejected_candidates[]`, give it an id `NC-<short-kebab-slug>`.
 
 Candidates (neutral phrasing; anchors in Section 10):
 
@@ -190,9 +190,13 @@ Candidates (neutral phrasing; anchors in Section 10):
 - Gate: R2's start gate, an `always_ask` item in `coordinator.yaml`, or gated wording (Decisions 246, 279).
 - Plan (as a sequence unit): one IMPLEMENTATION or REPORT-ONLY plan with one verifiable, revertible outcome
   (Decision 247).
-- Effort and size scale (findings, prerequisites, plans): XS = one small plan touching at most 3 files; S = one plan
-  touching at most 10 files; M = one plan that changes a contract plus code and tests, or two small plans; L = three or
-  more plans.
+- Effort and size scale (findings, prerequisites, plans), first match wins: L = more than one plan's worth (a plan sized
+  L should be split); M = one plan touching more than 10 files or changing a contract; S = one plan touching 4-10 files
+  and no contract; XS = one plan touching at most 3 files and no contract.
+- Build plan vs governance plan: a BUILD plan adds or changes a table, a verb, the writer or reader, an adapter, or a
+  consumer of the store; a GOVERNANCE plan records a Decision, disposes of a CD, changes roadmap items, or adds or
+  amends a contract without code. "Before start" (Q3) means before the first build plan; governance plans that must
+  precede it are sequenced in earlier phases after R2's gate.
 - Gated wording: text listed in `docs/contracts/approval-routing.yaml` (files, `yaml_keys`, `md_sections`); every
   change to it needs an operator-approved sidecar (Decisions 246, 279). Everything else is notice class.
 
@@ -235,11 +239,16 @@ Run these first. NEVER abort on a failure -- take the named degraded path.
       remote (`git ls-remote --heads origin <name>`), append `-r2` (then `-r3`, ...).
    e. `git switch -c <branch> origin/main`. This prompt is the operator's explicit instruction to create this branch
       (Section 16 step 1). IF the switch is refused: `git switch --detach origin/main`, record "branch creation
-      refused" in `meta.contract_notes`, and take Section 16's step-1 refusal path at the end.
+      refused" in `meta.contract_notes`, and take Section 16's step-1 refusal path at the end. IF the detach is refused
+      too: stay on the current checkout, read the audited tree through `git show origin/main:<path>` wherever the
+      checkout differs from it (`git diff --stat origin/main` lists where), record "no switch possible", and take the
+      same refusal path naming the commit sha.
+   f. IF a hook or the harness refuses writing a deliverable into `audits/`: write both files to your scratch or temp
+      directory instead, record it, skip Section 16 steps 3-5, and end with their full paths and the `summary:` block.
 2. Do NOT run `scripts.session.preflight`: its escalation gauges can file or update recs through the portal
    (`scripts/preflight/ci_rca_gauges.py`), which Section 17 forbids. Roadmap statuses come from step 4. Whether `main`
    is red comes from one `ci_rca_open` read (step 3); record any open row in `meta.contract_notes` (it does not change
-   your task). `bin/venv-python` is the only Python launcher; IF it fails to start, record it, do that step's purpose by
+   your task); E5 reuses that same read. `bin/venv-python` is the only Python launcher; IF it fails to start, record it, do that step's purpose by
    reading files directly, and mark evidence that needed the command `confidence: HYPOTHESIS`.
 3. Rec reads (there is NO local recommendations cache; Decision 215). Use the repository's `ducklake-reads` MCP server
    (`.mcp.json`); its tools are named `mcp__ducklake-reads__<verb>` and may need loading through your harness's tool
@@ -251,15 +260,17 @@ Run these first. NEVER abort on a failure -- take the named degraded path.
    the roadmap and `docs/DECISIONS.md` only, use the rec facts quoted in Section 10 as the only rec content, set
    `dedup_hit_count: null` and `confidence: HYPOTHESIS` on every `novel` finding, and say "recs not searched" in
    `roadmap_crossref.note`. IF only one of the two works, use it and record which in `meta.contract_notes`.
-   IF the MCP tools fail (whatever `scripts.recs_related` does): set `meta.degraded_rec_reads: true`; E1 and E4 use the
-   stored field values embedded in Section 11's E1 table instead of a live read; E5 is skipped and recorded as skipped;
-   live counts are the Section 10 values, marked "compose-time" wherever you use them.
+   IF any of `recs_by_ids`, `count_by_status` or `open_recs_tally` fails (whatever `scripts.recs_related` does): set
+   `meta.degraded_rec_reads: true`; E1 and E4 use the stored field values embedded in Section 11's E1 table instead of a
+   live read; live counts are the Section 10 values, marked "compose-time" wherever you use them. Any other single verb
+   that fails degrades only its own use (E5 is skipped and recorded if `ci_rca_open` or `priority_queue_current` fails).
 4. Roadmap projection (never read the 9k-line file whole):
    `bin/venv-python -c "import yaml,sys; d=yaml.safe_load(open('docs/ROADMAP-PLATFORM.yaml')); ids=sys.argv[1:]; [print(yaml.safe_dump(i, sort_keys=False, width=160)) for i in d['tier_items'] if i['id'] in ids]" T4.23 T4.3`
    (replace the ids as needed; candidate decisions are under `d['candidate_decisions']`). IF the YAML fails to parse,
    record it and read the item by `grep -n "^  - id: <ID>$"` plus a bounded `sed -n` range.
 5. Census commands (re-derive every count in Section 10 with these; report "at least" for any `git grep` census):
-   - `git grep -l "file_rec\|update_rec" | wc -l` and `git grep -l "file_rec\|update_rec" -- 'scripts/*.py' 'src/*.py' | wc -l`
+   - `git grep -l "file_rec\|update_rec" | wc -l` (subtract 1 for this prompt file when comparing with Section 10.10) and
+     `git grep -l "file_rec\|update_rec" -- 'scripts/*.py' 'src/*.py' | wc -l`
    - Read side: `git grep -l "ops_recommendations" | wc -l`; same over `'scripts/*.py' 'src/*.py'`; and
      `git grep -l "rec_by_id\|recs_by_\|open_recs_tally\|count_by_status\|priority_queue_current\|ci_rca_open\|rec_history" -- 'scripts/*.py' 'src/*.py' | wc -l`
      (repeat over `'.claude/*'`)
@@ -280,7 +291,9 @@ Run these first. NEVER abort on a failure -- take the named degraded path.
    Section 10.8 and mark claims resting on it `confidence: HYPOTHESIS`. Its comment URLs are public and may be cited in
    your evidence.
 
-Repository-wide `validate` is advisory outside CI and is not run for this audit: the deliverables are two data files.
+Repository-wide `validate` is advisory outside CI and is not required for this audit (the deliverables are two data
+files); Section 16 step 2 makes `validate --pre` optional. "Store" in this prompt means a data store: the warehouse,
+the ops portal, or any table; git fetch, push and PR creation per Section 16 are not store writes.
 
 ## 6. NORTH STAR
 
@@ -324,7 +337,9 @@ entirely unbuilt design can rate `met` throughout. Rating rule: `met` = the desi
 mechanism; `partial` = specified incompletely (mechanism unnamed, or left to an open fork), or met only through a
 property-matched compensating control you argue in the evidence; `missed` = absent or contradicted. The checklist is
 external practice as the composer enumerated it: if a row restates a choice rather than a practice, or is wrong for an
-agent-first open-core product, set `contested: true` with your argument and still rate it. In the prose, say whether
+agent-first open-core product, set `contested: true` with your argument and still rate it (a contested row counts
+toward the verdict by its rating). List practices or tools that emerged or changed after 2026-09-20 in
+`emerging_practices`. In the prose, say whether
 adopting an existing tracker for part of the mechanism would serve better than building it, given Decision 197 cl.1
 (the mechanism is a shipped component) and Decision 233 cl.4 (GitHub holds approval authority). Verdict: `sufficient`
 (no property missed and at most 3 partial) | `partial` (at most 2 missed) | `insufficient` (otherwise).
@@ -361,7 +376,8 @@ Terraform/IAM touch points, conformance suites), `data` (id mapping, criteria pi
 in `prerequisites` with verdict `blocking-before-start | blocking-before-cutover | parallel | not-needed`, and a `due_by`
 date where a recorded deadline applies (for example CD.45's 2027-01-31 review). A prerequisite has a PLANNABLE owner when
 its owner is an existing item, criterion or rec, or is `new` and the prerequisite appears as a plan in `build_sequence`
-or an entry in `build_sequence.pre_gate_decisions`. Overall verdict, first match wins: `not-ready` (some blocking
+(governance plans included) or an entry in `build_sequence.pre_gate_decisions`. "Start" means the first build plan
+(Section 4, Vocabulary). Overall verdict, first match wins: `not-ready` (some blocking
 prerequisite has no plannable owner) | `ready-now` (no blocking-before-start prerequisite other than R2's gate) |
 `ready-after-named-prerequisites` (otherwise).
 
@@ -371,7 +387,7 @@ prerequisite has no plannable owner) | `ready-now` (no blocking-before-start pre
 should be built after the gate and before the MVP closes? Verdict: `full-model-now` | `staged-slice-now` (name the
 slice) | `design-only-now` | `keep-post-mvp` | `other-argued`. Name the governing instrument the choice needs (for example a Decision
 amending Decision 197 cl.8 and Decision 241's "build post-MVP", a CD.45 disposition, item reactivation or a new item)
-and the clauses that instrument must carry. Do not draft its text.
+and the clauses that instrument must carry, one line each naming what the clause decides. Do not draft its wording.
 
 **Q5 PRIORITY QUEUE AND PICK SURFACE.** Where does the priority queue sit in the work-item system -- in particular, does
 it become a view over the work-item tables? Verdict: `derived-view` (a named read over work items, edges and state; no
@@ -384,10 +400,11 @@ rec `priority` field works across kinds; the admission predicate's inputs; where
 `pick_work_item`. Also decide T4.3: `build-as-specified | rescope-onto-work-items | supersede`. Record in `queue_design`.
 
 **Q6 MIGRATION AND CUTOVER.** How do the populations move and the consumers switch? Verdict: `strangler-dual-read` |
-`shadow-then-cutover` | `big-bang` | `other-argued`. Cover every population in `migration_plan.populations` (open recs,
-terminal recs, live tier items, archived tier items (T14: the stubs plus their archive records), exit criteria
-structured and bare in both files, candidate decisions, the CD.45 pilot, rec `dependencies`, plan-declared edges, the
-priority queue): approach, id mapping, the reconciliation check that proves nothing was lost, rollback. Decide the
+`shadow-then-cutover` | `big-bang` | `other-argued`. Cover every population in `migration_plan.populations` (open recs
+and terminal recs, each including its rec `acceptance` as criteria; live tier items; archived tier items (T14: the
+stubs plus their archive records); tier-item exit criteria, structured and bare, in both files; plan
+`verification_plan` steps; candidate decisions; the CD.45 pilot; rec `dependencies`; plan-declared edges; the priority
+queue): approach, id mapping, the reconciliation check that proves nothing was lost, rollback. Decide the
 verb-rename strategy (Decision 197 cl.7) and the consumer cutover order from the census (write side and read side).
 State what replaces the roadmap's git-native properties once its content lives in the store -- PR diff review, the
 notice lane of `docs/contracts/approval-routing.yaml`, public visibility in this public repository, blame history --
@@ -409,8 +426,10 @@ deterministic or owned route) | `insufficient` (some field has no sound route).
 single-outcome plans (Decision 247: IMPLEMENTATION or REPORT-ONLY; one verifiable, revertible outcome each), with
 dependencies, safe parallelism (disjoint files, no shared near-cap file or budget), files owned, overlap with each other
 workspace, operator gates (`always_ask` items), verification, rollback, worker kind, size, and phase exit evidence.
-Record in `build_sequence`. Verdict: `sequence-ready` | `sequence-ready-with-open-forks` (list each fork with options
-and a recommendation in `build_sequence.open_forks`) | `not-sequenceable`.
+Record in `build_sequence`. The sequence runs from R2's gate to the end state Decision 197 describes (every phase,
+whatever Q4 says); mark each phase `mvp_scope: pre-mvp | post-mvp` consistent with your Q4 verdict, and give each phase
+the `gate_in` condition that opens it. Verdict: `sequence-ready` | `sequence-ready-with-open-forks` (list each fork with
+options and a recommendation in `build_sequence.open_forks`) | `not-sequenceable`.
 
 **Q9 COORDINATOR FITNESS.** Is `docs/contracts/coordinator.yaml` with its Claude-projects profile fit to run this
 programme as written? Verdict: `fit-as-written | fit-with-adaptations | unfit`. Deliver the filled kit in
@@ -418,7 +437,8 @@ programme as written? Verdict: `fit-as-written | fit-with-adaptations | unfit`. 
 workstream list (the memory seed's Workstreams line, expanded); list each contract adaptation (each one is also a
 finding; an adaptation to a gated key -- `approval-routing.yaml` gates `coordinator.yaml`'s `lifecycle`, `routing`,
 `standing_authorisation`, `always_ask`, `approvals` and `halts` -- names that gate); give the cross-workspace protocol the programme needs with the
-four other workspaces, including the retired log's conventions the contract does not carry; and say how the programme
+four other workspaces (Agents in GitHub stays a party after R2's gate for whatever surfaces it still holds), including
+the retired log's conventions the contract does not carry; and say how the programme
 tracks its own work while the rec log it uses is migrated underneath it.
 
 **Q10 QUESTIONS NOT ASKED.** Answer each seed and add at least two of your own:
@@ -432,7 +452,8 @@ tracks its own work while the rec log it uses is migrated underneath it.
 - N5 Who files work items after the rename -- ci-rca, `rec-autoclose.yml`, scheduled agents, coordinator workers -- and
   in what order do their writers switch?
 - N6 Do the CD.45 sunset (2027-01-31) or Decision 197's review_by (2027-03-29) force a decision before R2's gate opens?
-  (Record any such decision in `build_sequence.pre_gate_decisions`, never as a plan.)
+  R2's gate has no scheduled date: state your own estimate of when it can open and why. Record any operator decision
+  that cannot wait for the gate in `build_sequence.pre_gate_decisions`, never as a plan.
 - N7 Which parts of the mechanism, if any, should be adopted from an existing tracker rather than built?
 
 ## 8. RUBRIC
@@ -759,7 +780,8 @@ recorded negative search is `confidence: HYPOTHESIS`. Prior audits that own near
 `audits/loop-spec-adoption-4d8bac4a`, `audits/planning-workflow-scaling-369a963a`.
 
 Deliberate constraints -- DO NOT FLAG as defects. You may recommend re-deciding one, with evidence, in a finding of
-`change_type: rescope` that names the Decision and the evidence; the constraint itself is never "the defect":
+`change_type: rescope`, classification `novel`, whose `roadmap_crossref.note` begins "re-decision recommendation" and
+names the Decision and the evidence; the constraint itself is never "the defect":
 
 - A plan is never a work item; plans live in git (Decision 197 cl.3, Decision 87 cl.6, Decision 205).
 - Taxonomy (tiers, V-tiers, `source: ci_rca`) is never a column (Decision 197 cl.4).
@@ -801,7 +823,8 @@ audit:
   question_answers:                        # K02 -- one entry per Q1..Q10, in order
     - {q: Q1, verdict: current|current-with-amendments|needs-re-decision, basis: [<finding ids>], prose: ""}
     - {q: Q2, verdict: sufficient|partial|insufficient, basis: [], prose: "",
-       external_checklist: [{property: X01, rating: met|partial|missed, contested: false, evidence: ""}]}   # X01..X14, all fourteen
+       external_checklist: [{property: X01, rating: met|partial|missed, contested: false, evidence: ""}],   # X01..X14, all fourteen
+       emerging_practices: [{practice: "", source_url: "", relevance: ""}]}
     - {q: Q3, verdict: not-ready|ready-now|ready-after-named-prerequisites, basis: [], prose: ""}
     - {q: Q4, verdict: full-model-now|staged-slice-now|design-only-now|keep-post-mvp|other-argued, basis: [], prose: "",
        slice: "", governing_instrument: "", instrument_clauses: []}
@@ -835,7 +858,7 @@ audit:
   migration_plan:                          # K06 -- Q6's system of record
     verdict: <Q6 enum>
     populations:
-      - {population: open_recs|terminal_recs|live_tier_items|archived_tier_items|exit_criteria|candidate_decisions|pilot_fixture|rec_dependencies|plan_edges|priority_queue,
+      - {population: open_recs|terminal_recs|live_tier_items|archived_tier_items|exit_criteria|plan_verification_steps|candidate_decisions|pilot_fixture|rec_dependencies|plan_edges|priority_queue,
          approach: "", id_mapping: "", reconciliation_check: "", rollback: ""}
     rename_strategy: ""
     consumer_cutover: [{order: 1, consumer_class: "", files_or_census: "", switch: read|write|vocabulary|fixture, gate: ""}]
@@ -845,12 +868,14 @@ audit:
        rule: "", inputs: [], owner: "", timing: before-migration|at-migration|after-migration, evidence: "", finding_ids: []}
   build_sequence:                          # K08 -- Q8's system of record
     start_gate: "T4.28, T4.29 and T4.30 status complete (R2)"
-    pre_gate_decisions:                    # operator decisions a deadline forces before the gate; never plans, never scheduled work
-      - {decision_needed: "", due_by: "<YYYY-MM-DD>", why: "", options: [], recommendation: ""}
-    phases:                                # PH1 is the first phase after the gate
+    pre_gate_decisions:                    # operator decisions that cannot wait for the gate; never plans, never scheduled work
+      - {decision_needed: "", due_by: "<YYYY-MM-DD or null>", why: "", options: [], recommendation: ""}
+    phases:                                # PH1 is the first phase after the gate; phases run to the Decision 197 end state
       - id: PH1
         title: ""
         objective: ""
+        mvp_scope: pre-mvp|post-mvp
+        gate_in: ""                        # the condition that opens this phase
         exit_evidence: ""                  # the observable that closes the phase
         plans:
           - {id: WP-01, title: "", plan_type: IMPLEMENTATION|REPORT-ONLY, outcome: "", depends_on: [],
@@ -896,8 +921,8 @@ audit:
       roadmap_crossref: {classification: novel|planned-insufficient|planned-unbuilt, item_ids: [],
                          dedup_search_terms: [], dedup_hit_count: 0, note: ""}
       effort: XS|S|M|L
-      depends_on: []
-      sequencing: {build_sequence_plans: [<WP ids; empty if none>], blocked_behind: [], note: ""}
+      depends_on: []                       # finding ids
+      sequencing: {build_sequence_plans: [<WP ids; empty if none>], blocked_behind: [<finding, PQ or WP ids>], note: ""}
   rejected_candidates:                     # K14
     - {candidate: "C01 or NC-<short-kebab-slug>", why_dismissed: "", compensating_control: "", control_property_match: "", decision_or_item_id: ""}
   summary:                                 # K15
@@ -975,8 +1000,9 @@ foreclose it.
    `docs/contracts/git-ops.yaml` registers `extra_destination_prefixes: ["audit/"]`. For this session these mechanics
    also supersede AGENTS.md's routine git-ops norms (subscribing to PR activity, squash-merging once CI is green): you
    do neither. IF creating or pushing the branch
-   is refused by a hook or the remote: keep the commit local, open no PR, and end with a final message naming the local
-   branch, the commit sha, the exact refusal and the `summary:` block.
+   is refused by a hook or the remote, or Section 5 took a no-branch path: keep the commit local (on the detached or
+   current checkout if no branch exists), open no PR, and end with a final message naming the local branch (or "no
+   branch"), the commit sha, the exact refusal and the `summary:` block.
 2. Pre-push gate: the YAML parses
    (`bin/venv-python -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" audits/work-item-system-build-plan-<sha>.yaml`);
    K01-K15 are present in order; the counting invariant and candidate coverage hold (check them with a short
