@@ -27,7 +27,7 @@ def test_unknown_role_fails_loudly(fixture_project: Path) -> None:
         role("no_such_role")
     text = str(err.value)
     assert ROLES_REL in text
-    assert "decisions, decisions_archive, decisions_index, plans, roadmap, roadmap_archive" in text
+    assert "decisions, decisions_archive, decisions_index, plans, post_merge_proof_contract, roadmap, roadmap_archive" in text
 
 
 def test_each_root_joins_its_path(tmp_path: Path) -> None:
@@ -116,6 +116,7 @@ def test_seed_roles_present(fixture_project: Path) -> None:
         "decisions_archive": "docs/DECISIONS_ARCHIVE.md",
         "decisions_index": "docs/decisions-index.json",
         "plans": "docs/plans/",
+        "post_merge_proof_contract": "docs/contracts/post-merge-proof.yaml",
         "roadmap": "docs/ROADMAP-PLATFORM.yaml",
         "roadmap_archive": "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
     }

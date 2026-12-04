@@ -39,3 +39,14 @@ class TestMergeLegRefuses:
         """A path merely CONTAINING 'docs/plans' but not rooted there (e.g. a file under a
         differently-named sibling directory) must not be treated as plan-only."""
         assert merge_leg_refuses({"other/docs/plans/PLAN-example.yaml"}) is False
+
+
+def test_a_proof_file_merge_is_not_plan_only() -> None:
+    assert merge_leg_refuses({"docs/plans/proof/demo.yaml"}) is False
+    assert merge_leg_refuses({"docs/plans/proof/demo.yaml", "docs/ROADMAP-PLATFORM.yaml"}) is False
+
+
+def test_an_off_grammar_proof_path_is_still_plan_only() -> None:
+    assert merge_leg_refuses({"docs/plans/proof/Demo.yaml"}) is True
+    assert merge_leg_refuses({"docs/plans/proof/sub/demo.yaml"}) is True
+    assert merge_leg_refuses({"docs/plans/PLAN-example.yaml"}) is True

@@ -35,6 +35,7 @@ _FIXED_NAMES = {
     "prod",
     "sit",
     "baseline",
+    "SIT",
 }
 _NAME_ATTRS = {
     "aws_iam_user": "name",
@@ -49,6 +50,7 @@ _NAME_ATTRS = {
     "aws_cloudwatch_metric_alarm": "alarm_name",
     "aws_organizations_organizational_unit": "name",
     "aws_organizations_policy": "name",
+    "aws_organizations_account": "name",
 }
 _ORG_RESOURCES = (
     "aws_organizations_organization",
@@ -164,6 +166,50 @@ def hygiene_problems(texts: dict[str, str]) -> list[str]:
     return problems
 
 
+def account_problems(texts: dict[str, str]) -> list[str]:
+    """rec-5064: the SIT account sits in the sit OU under the baseline, never closes on deletion and never replaces."""
+    body = _strip_comments(_body(texts, "aws_organizations_account", "sit"))
+    if not body:
+        return ["aws_organizations_account.sit is not declared"]
+    problems = []
+    expect = {
+        "name": '"SIT"',
+        "email": "var.sit_account_email",
+        "parent_id": "aws_organizations_organizational_unit.sit.id",
+        "role_name": '"OrganizationAccountAccessRole"',
+        "iam_user_access_to_billing": '"DENY"',
+        "close_on_deletion": "false",
+    }
+    for attr, want in expect.items():
+        if _attr(body, attr) != want:
+            problems.append(f"aws_organizations_account.sit {attr} is not {want}")
+    if "prevent_destroy = true" not in body:
+        problems.append("aws_organizations_account.sit lacks prevent_destroy")
+    ignore = re.search(r"ignore_changes\s*=\s*\[([^\]]*)\]", body)
+    if ignore is None or sorted(x.strip() for x in ignore.group(1).split(",") if x.strip()) != [
+        "iam_user_access_to_billing",
+        "role_name",
+    ]:
+        problems.append("ignore_changes is not exactly role_name and iam_user_access_to_billing")
+    depends = re.search(r"depends_on\s*=\s*\[([^\]]*)\]", body)
+    entries = sorted(x.strip() for x in depends.group(1).split(",") if x.strip()) if depends else []
+    if entries != ["aws_iam_organizations_features.this", "aws_organizations_policy_attachment.baseline_sit"]:
+        problems.append("depends_on is not exactly the baseline attachment and the root features")
+    stripped = _strip_comments(texts["variables.tf"])
+    m = re.search(r'variable\s+"sit_account_email"\s*\{', stripped)
+    var = _block_body(texts["variables.tf"], m.end() - 1) if m else ""
+    if not var:
+        problems.append("variable sit_account_email is not declared")
+    else:
+        if _attr(var, "sensitive") != "true":
+            problems.append("sit_account_email is not sensitive")
+        if _attr(var, "default") is not None:
+            problems.append("sit_account_email has a default")
+        if not re.search(r"condition\s*=\s*var\.sit_account_email\s*==\s*lower\(var\.sit_account_email\)", var):
+            problems.append("sit_account_email lacks the lowercase validation")
+    return problems
+
+
 def state_bucket_problems(texts: dict[str, str]) -> list[str]:
     text = texts["state_bucket.tf"]
     problems = []
@@ -210,6 +256,10 @@ def test_organization_and_ous() -> None:
     assert organization_problems(_texts()) == []
 
 
+def test_sit_account_in_sit_ou_without_close_on_deletion() -> None:
+    assert account_problems(_texts()) == []
+
+
 def test_state_bucket() -> None:
     assert state_bucket_problems(_texts()) == []
 
@@ -235,6 +285,19 @@ def test_root_files() -> None:
 
 def _drop(fragment: str, file: str) -> Callable[[dict[str, str]], dict[str, str]]:
     return lambda t: {**t, file: t[file].replace(fragment, "", 1)}
+
+
+def _edit_acct(old: str, new: str) -> Callable[[dict[str, str]], dict[str, str]]:
+    return lambda t: {**t, "accounts.tf": t["accounts.tf"].replace(old, new, 1)}
+
+
+def _edit_vars(old: str, new: str) -> Callable[[dict[str, str]], dict[str, str]]:
+    def mutate(t: dict[str, str]) -> dict[str, str]:
+        text = t["variables.tf"]
+        start = text.index('variable "sit_account_email"')
+        return {**t, "variables.tf": text[:start] + text[start:].replace(old, new, 1)}
+
+    return mutate
 
 
 _REDS: dict[str, tuple[Callable[[dict[str, str]], list[str]], Callable[[dict[str, str]], dict[str, str]]]] = {
@@ -273,6 +336,32 @@ _REDS: dict[str, tuple[Callable[[dict[str, str]], list[str]], Callable[[dict[str
         lambda t: {**t, "main.tf": t["main.tf"].replace("encrypt      = true", 'encrypt = true\n    region = "x"')},
     ),
     "state bucket tls policy dropped": (state_bucket_problems, _drop('"aws:SecureTransport" = "false"', "state_bucket.tf")),
+    "account billing allowed": (account_problems, _edit_acct('"DENY"', '"ALLOW"')),
+    "account parent root": (
+        account_problems,
+        _edit_acct("aws_organizations_organizational_unit.sit.id", "aws_organizations_organization.this.roots[0].id"),
+    ),
+    "account closes on deletion": (
+        account_problems,
+        _edit_acct("close_on_deletion          = false", "close_on_deletion = true"),
+    ),
+    "account prevent_destroy dropped": (account_problems, _edit_acct("prevent_destroy = true", "prevent_destroy = false")),
+    "account baseline depends dropped": (
+        account_problems,
+        _edit_acct("aws_organizations_policy_attachment.baseline_sit,", ""),
+    ),
+    "account root features depends dropped": (account_problems, _edit_acct("aws_iam_organizations_features.this,", "")),
+    "account ignore_changes widened": (account_problems, _edit_acct("[role_name, ", "[role_name, email, ")),
+    "account role name changed": (account_problems, _edit_acct('"OrganizationAccountAccessRole"', '"Other"')),
+    "account email literal": (account_problems, _edit_acct("var.sit_account_email", '"someone"')),
+    "account name outside family": (hygiene_problems, _edit_acct('"SIT"', '"Other"')),
+    "email not sensitive": (account_problems, _edit_vars("sensitive   = true", "sensitive   = false")),
+    "email has default": (account_problems, _edit_vars("sensitive   = true", 'sensitive   = true\n  default = "x"')),
+    "email lowercase validation dropped": (
+        account_problems,
+        _edit_vars("== lower(var.sit_account_email)", "== var.sit_account_email"),
+    ),
+    "account missing": (account_problems, lambda t: {**t, "accounts.tf": "# none\n"}),
 }
 
 

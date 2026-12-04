@@ -41,7 +41,7 @@ def test_workflow_shape() -> None:
     assert not trigger["workflow_dispatch"]
     condition = " ".join(str(job["if"]).split())
     assert "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'" in condition
-    assert "otl-workflow-dispatcher[bot]" in condition
+    assert "otl-workflow-dispatcher[bot]" not in condition
     assert job["timeout-minutes"] == 45
     assert job["permissions"] == {"id-token": "write", "contents": "read"} and doc["permissions"] == {"contents": "read"}
     assert doc["concurrency"] == {"group": "feedback-loop", "cancel-in-progress": False}

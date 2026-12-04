@@ -101,4 +101,11 @@ def _disable_reader_and_git_fetch(request: pytest.FixtureRequest):
                     return_value={"detector_version": 1, "stubbed": True},
                 )
             )
+        if not module_name.endswith(("test_awaiting_proof", "test_yaml_parse_budget")):
+            stack.enter_context(
+                patch(
+                    "scripts.preflight.awaiting_proof.preflight_bucket",
+                    return_value={"plans": [], "overdue": 0, "stubbed": True},
+                )
+            )
         yield
