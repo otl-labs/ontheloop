@@ -160,6 +160,45 @@ scope:
       the liveness step (names.index(NAME) == names.index(heartbeat) + 1 == names.index(liveness) + 2). Nothing else
       changes.
     new_imports: []
+  - file: tests/checks/iam_tf/_platform_security_ci_reach.py
+    action: Create
+    purpose: >-
+      Amendment 1 (build scope gap, SLOC): the CI-reach helpers move here whole from
+      test_platform_role_iam_change_alarms.py (477 of 500 SLOC on main, too close to take the change below):
+      _READ_VERB_PREFIXES, _DETECTOR_TARGETS, _policy_doc_statements, ci_statements, _mutating and ci_grant_problems.
+      Not a test_ module, so the no-cross-test-import rule holds (the _platform_security_hcl.py and
+      _platform_security_patterns.py precedent). _policy_doc_statements also records each statement's condition
+      blocks as {test, variable, values}. New detector_namespaces(): the set of namespace = "..." values in
+      terraform/bootstrap/platform_security_*.tf (PlatformSecurity today), read from the HCL, never restated.
+      ci_grant_problems judges cloudwatch:PutMetricData by namespace, because that action takes no resource ARN and
+      its reach is the namespace it writes: it is a problem unless the statement carries a condition with test
+      exactly StringEquals and variable exactly cloudwatch:namespace whose every value is outside
+      detector_namespaces(). Every other mutating action in the same statement keeps the existing resource-based
+      check, unchanged.
+    new_imports: []
+  - file: tests/checks/iam_tf/test_platform_role_iam_change_alarms.py
+    action: Modify
+    purpose: >-
+      Amendment 1: imports the moved helpers from _platform_security_ci_reach (existing nodes keep their ids and
+      assertions; test_out_of_ci_reach now passes with the heartbeat statement present). New node
+      TestPlatformRoleIamChangeDetector::test_namespace_conditioned_put_metric_data_is_out_of_reach (fails on main:
+      the node is absent, and on the branch without the helper change the heartbeat statement is flagged): (a) the
+      parsed github_ci_branch statements include one whose actions are exactly cloudwatch:PutMetricData with the
+      StringEquals cloudwatch:namespace condition captured (the parse is not vacuous); (b) detector_namespaces()
+      contains PlatformSecurity; (c) ci_grant_problems is non-empty for each forged variant of that statement: no
+      condition, the namespace value PlatformSecurity, the namespace values [AgentPlatform/ConvergenceHealth,
+      PlatformSecurity], test StringLike, variable aws:RequestTag/x, and the conditioned statement with
+      cloudwatch:PutMetricAlarm added on "*".
+    new_imports: [tests.checks.iam_tf._platform_security_ci_reach]
+  - file: config/composite_action_body_baseline.yaml
+    action: Modify
+    purpose: >-
+      Amendment 2 (build scope gap): r3_workflows keys use a step's id when it has one, so adding id liveness
+      orphans the row ".github/workflows/convergence-health.yml::health-check::assert-scheduled-loop-liveness-lsa-02".
+      Rename that row to "...::health-check::liveness" at the same ceiling (2; the body is unchanged) and add the
+      heartbeat step's row under its name slug at its exactly measured effective-line count, no marker (the guard's
+      own instruction for a new inline body; Decision 162 R3).
+    new_imports: []
 bundled_recommendations: [rec-6000]
 followon_recs: []
 infrastructure_dependencies:
@@ -189,7 +228,9 @@ verification_plan:
       tests/convergence_health/test_sensor_liveness_peers.py::test_fleet_threshold_ignores_an_unreadable_peer
       tests/convergence_health/test_sensor_liveness.py::TestAntiMasking
       tests/convergence_health/test___main__.py::TestMainSensorLiveness::test_unreadable_peer_returns_one_and_names_it
-      tests/convergence_health/test_convergence_health_workflow.py::TestLivenessHeartbeat -q
+      tests/convergence_health/test_convergence_health_workflow.py::TestLivenessHeartbeat
+      tests/checks/iam_tf/test_platform_role_iam_change_alarms.py::TestPlatformRoleIamChangeDetector::test_namespace_conditioned_put_metric_data_is_out_of_reach
+      tests/checks/iam_tf/test_platform_role_iam_change_alarms.py::TestPlatformRoleIamChangeDetector::test_out_of_ci_reach -q
     expected: All selected tests pass.
     expected_literals: [passed]
     fix_if: A failure - fix the workflow, module or HCL, never the assertion.
@@ -213,7 +254,7 @@ verification_plan:
     command: >-
       bin/venv-python -c "from pathlib import Path; n = {f: sum(1 for l in Path(f).read_text().splitlines() if
       l.strip() and not l.strip().startswith('#')) for f in ('scripts/convergence_health/sensor_liveness.py',
-      'tests/convergence_health/test_sensor_liveness.py')}; print('sloc', n); raise SystemExit(0 if max(n.values()) <=
+      'tests/convergence_health/test_sensor_liveness.py', 'tests/checks/iam_tf/test_platform_role_iam_change_alarms.py')}; print('sloc', n); raise SystemExit(0 if max(n.values()) <=
       500 else 1)" && ! grep -qE 'sensor_liveness.py|test_sensor_liveness.py' config/sloc_budgets.yaml &&
       terraform fmt -check terraform/personal/oidc_ci_roles.tf terraform/personal/convergence_health_heartbeat.tf &&
       bin/venv-python scripts/ci/terraform_hcl_screen.py screen --root terraform/personal && bin/venv-python -m
@@ -414,6 +455,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/convergence_health/test_convergence_health_workflow.py::TestLivenessHeartbeat::test_branch_role_may_put_only_the_heartbeat_namespace
     red_green_expectation: red before (no PutMetricData statement), green after
+  - source: tests/checks/iam_tf/_platform_security_ci_reach.py
+    behavior: The CI-reach guard admits PutMetricData only under a StringEquals namespace condition outside the detector's namespaces.
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_platform_role_iam_change_alarms.py::TestPlatformRoleIamChangeDetector::test_namespace_conditioned_put_metric_data_is_out_of_reach
+    red_green_expectation: red before (node absent; the heartbeat statement is flagged), green after
 weakening_dispositions:
   - candidate: "[assertion-changed] tests/convergence_health/test_sensor_liveness.py::TestAntiMasking::test_dead_run_query_raises"
     disposition: planned-change
@@ -436,6 +482,7 @@ constraints:
   - stale_peers_for_probe (every filed rec's acceptance oracle) keeps raising on an unreadable peer.
   - No rescue agents or workaround loops (Decision 55); an unreadable peer is red, never skipped as fresh.
   - The heartbeat grant is exactly one namespace-conditioned PutMetricData statement on github_ci_branch; no other grant is added to that role (Decision 143 residual, owned by rec-4480).
+  - The security detector's CI-reach guard admits cloudwatch:PutMetricData only under StringEquals cloudwatch:namespace whose every value is outside the detector's own namespaces; no other action, condition form or resource check changes, and test_out_of_ci_reach keeps its assertion.
 context:
   - "Decision-scout verdict: FLAGS_FOUND (round 2; round 1 FLAGS_FOUND). CITE: 250, 267, 277, 283, 298, 55. CONTRADICT: 143 WARN (the heartbeat grant on github_ci_branch, which agent/* refs can assume, could forge the dead-man's metric; disposition: accepted as a residual by the operator 2026-12-04 14:47Z (decision card, planning thread): the grant stays on github_ci_branch, whose agent/* trust rec-4480 owns splitting; Decision 143 cl.1's main-only identity lands with rec-4480; no numbered Decision is minted for a residual whose owner rec already exists). Round 1's 298 NOTE closed (tick grain); 298 is now CITE. SPIRIT: None. RELATED: 299, 235, 244, 297, 238, 285, 129, 252, 273, 62, 83, 128, 130, 77, 189, 170, 155, 226. Decisions triaged: 248 of 248. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: mission 3/5 -- hardens the watcher of every scheduled loop so a lost tick or an unreadable peer can no longer be silent."
   - "Evidence: audit SL-03 (audits/background-pipeline-silent-loss-c2700fdf.yaml:1035); run 46538255310 (2026-11-30T23:37Z) is the one skipped liveness step in the last 100 runs (probe 2026-12-04, 99 success)."
@@ -449,6 +496,7 @@ context:
   - "plan_obligations lists PLAN-dispatched-loop-liveness-floor (rec-5126 closed) and PLAN-scheduled-workflow-dispatch (dispatcher live; 95 bot runs measured) as unbuilt; both are built, so no rebase order applies."
   - "selection_budget over the scope: breadth_waived (predicted test half 241.9-944.7 s)."
   - "Red overlap (scripts.ci_rca.red_overlap --plan, main 06a547ef, 2026-12-04 ~13:20Z): blocked on rec-5906 and rec-5936, slo_breached, no shared file; deferred as the sibling plans did (operator ruling 2026-12-02 15:02Z for rec-5906; Decision 226 cl.3)."
+  - "Amendment 1-2 (2026-12-04, build scope gaps reported by the build): test_out_of_ci_reach flagged the heartbeat grant because ci_grant_problems matched PutMetricData's resource * against the detector's alarm ARN and ignored the namespace condition; the detector's metrics live in namespace PlatformSecurity, so the namespace is the real reach. The guard now judges PutMetricData by its namespace condition, which is stricter for an unconditioned grant on any resource and admits only a namespace outside the detector. The composite-action baseline row renames with the new step id. The graduated shard platform-role-iam-change-detector-declared keeps its class node id; the build records each line validate_weakening_candidates prints for the moved helpers in weakening_dispositions."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b252f85f8fdfd39d3eeedc3de5b2e9cc2840e17ae4597b3f9fdee38011fee50c"}
   - gate: plan-critique
@@ -515,6 +563,7 @@ execution_steps:
   - Workflow - !cancelled() on the four later sensor legs, id liveness, the heartbeat step and the header paragraph.
   - sensor_liveness_peers.py per-peer try; sensor_liveness.py calls it, carries the unreadable key and reconciles readable peers only; __main__.py red-by-name exit.
   - oidc_ci_roles.tf statement and convergence_health_heartbeat.tf alarm.
+  - Amendment 1-2 - move the CI-reach helpers to _platform_security_ci_reach.py with the namespace rule and add the new detector node; rename and add the two r3_workflows rows in config/composite_action_body_baseline.yaml.
   - "The test files - the TestAntiMasking rewrites and moved classes, the new nodes, and the two tests/ci order assertions; record each weakening candidate validate_weakening_candidates prints in weakening_dispositions."
   - 'The squash commit body carries "Resolves: rec-6000".'
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55).
