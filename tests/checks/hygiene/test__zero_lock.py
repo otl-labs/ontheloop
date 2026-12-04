@@ -1,0 +1,201 @@
+"""Mirror test for _zero_lock (rec-5941): synthetic two-commit repos under tmp_path, driven through the host check."""
+
+from __future__ import annotations
+
+import importlib
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts.checks.contracts import release_table
+
+lock = importlib.import_module("scripts.checks.hygiene._zero_lock")
+host = importlib.import_module("scripts.checks.hygiene.validate_file_location_roots")
+_REPO = Path(__file__).resolve().parents[3]
+CLS_PATH = "docs/contracts/release-classification.yaml"
+SA_PATH = "docs/contracts/structural-assumptions.yaml"
+CLS = """directories:
+  scripts/: core_engine
+  docs/: repository_only
+exact_only: [docs/contracts/]
+"""
+SITE = 'X = "docs/a.md"\n'
+ROOT = "from pathlib import Path\n\nR = Path(__file__).parent.parent.parent\n"
+BULK = "".join(f"def f{i}() -> int:\n    return {i}\n\n" for i in range(12))
+TRACKED = {
+    "docs/a.md": "x\n",
+    "docs/b.md": "x\n",
+    "scripts/zero/z.py": "x = 1\n",
+    "scripts/hot/h.py": SITE + BULK,
+    "scripts/hot/r.py": ROOT + BULK,
+    "scripts/hot/sub/s.py": "x = 1\n",
+    "scripts/cold/c.py": SITE + BULK,
+    "scripts/paths/roots.py": "x = 1\n",
+    "scripts/paths/other.py": "x = 1\n",
+    "scripts/gone/g.py": SITE,
+    CLS_PATH: CLS,
+    SA_PATH: "structural_assumptions: []\n",
+}
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def _write(root: Path, files: dict[str, str | None]) -> None:
+    for rel, text in files.items():
+        target = root / rel
+        if text is None:
+            target.unlink()
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+
+def _commit(root: Path, msg: str) -> None:
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--allow-empty", "-m", msg)
+
+
+def _repo(tmp_path: Path, branch: dict[str, str | None], base: dict[str, str | None] | None = None) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir(parents=True)
+    _git(root, "init", "-q", "-b", "main")
+    for key, value in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
+        _git(root, "config", key, value)
+    _write(root, {**TRACKED, **(base or {})})
+    _commit(root, "base")
+    bare = root.parent / "origin.git"
+    _git(root.parent, "init", "-q", "--bare", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "origin", "main")
+    _git(root, "fetch", "-q", "origin")
+    _git(root, "checkout", "-q", "-b", "feature")
+    _write(root, branch)
+    _commit(root, "branch")
+    return root
+
+
+def _run(root: Path) -> list[str]:
+    failed: list[str] = []
+    host.registry.pop_declaration()
+    host.validate_file_location_roots(failed, root=root)
+    return failed
+
+
+def _locks(failed: list[str]) -> list[str]:
+    return [f for f in failed if f.startswith("zero lock:")]
+
+
+@pytest.fixture(autouse=True)
+def _no_push_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("GITHUB_EVENT_NAME", "GITHUB_EVENT_BEFORE", "FULL_TIER_PREV", "FULL_TIER_LAST_GREEN"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_offsetting_move_into_zero_directory_fails(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/hot/h.py": BULK, "scripts/zero/z.py": SITE})
+    failed = _run(root)
+    assert not [f for f in failed if "rose" in f]
+    (finding,) = _locks(failed)
+    assert "scripts/zero" in finding and "gated repository paths" in finding and "scripts/zero/z.py:1" in finding
+
+
+def test_root_moved_into_zero_directory_fails(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/hot/r.py": None, "scripts/zero/r.py": ROOT + BULK})
+    failed = _run(root)
+    assert not [f for f in failed if "module-location roots rose" in f]
+    (finding,) = _locks(failed)
+    assert "scripts/zero" in finding and "module-location roots" in finding
+
+
+def test_counters_lock_independently(tmp_path: Path) -> None:
+    base = {"scripts/mix/m.py": ROOT}
+    root = _repo(tmp_path, {"scripts/cold/c.py": BULK, "scripts/mix/n.py": SITE}, base)
+    (finding,) = _locks(_run(root))
+    assert "scripts/mix" in finding and "gated repository paths" in finding
+
+
+def test_nonzero_directory_is_not_locked(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/cold/c.py": BULK, "scripts/hot/h.py": SITE + SITE.replace("X", "Y") + BULK})
+    assert _locks(_run(root)) == []
+
+
+def test_new_subdirectory_of_zero_directory_is_locked(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/hot/r.py": None, "scripts/zero/sub/r.py": ROOT + BULK})
+    failed = _run(root)
+    (finding,) = _locks(failed)
+    assert "scripts/zero/sub" in finding and "module-location roots" in finding
+
+
+def test_new_directory_without_zero_ancestor_is_not_locked(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/cold/c.py": BULK, "scripts/fresh/n.py": SITE + BULK})
+    assert _locks(_run(root)) == []
+
+
+def test_exempt_module_is_skipped(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/paths/roots.py": ROOT, "scripts/paths/other.py": "x = 2\n"})
+    assert _locks(_run(root)) == []
+
+
+def test_exempt_module_counts_for_gated_lock(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/paths/roots.py": SITE, "scripts/paths/other.py": "x = 2\n"})
+    (finding,) = _locks(_run(root))
+    assert "scripts/paths" in finding and "gated repository paths" in finding and "scripts/paths/roots.py:1" in finding
+
+
+def test_unparseable_module_drops_from_totals(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/zero/z.py": "def broken(:\n" + SITE})
+    assert _locks(_run(root)) == []
+
+
+def test_deleting_last_module_passes(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/gone/g.py": None})
+    assert _locks(_run(root)) == []
+
+
+def test_subdirectory_is_its_own_directory(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/hot/h.py": BULK, "scripts/hot/sub/s.py": SITE})
+    (finding,) = _locks(_run(root))
+    assert "scripts/hot/sub" in finding and "scripts/hot/h.py" not in finding
+
+
+def test_no_base_skips_the_lock(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"scripts/hot/h.py": BULK, "scripts/zero/z.py": SITE})
+    _git(root, "update-ref", "-d", "refs/remotes/origin/main")
+    assert _locks(_run(root)) == []
+
+
+def test_base_read_failure_is_a_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {"scripts/zero/z.py": "x = 2\n"})
+    real = lock._git
+
+    def failing(cwd: Path, *args: str):  # type: ignore[no-untyped-def]
+        if args[0] == "ls-tree":
+            return subprocess.CompletedProcess(args, 128, b"", b"boom")
+        return real(cwd, *args)
+
+    monkeypatch.setattr(lock, "_git", failing)
+    (finding,) = _locks(_run(root))
+    assert "ls-tree" in finding and "boom" in finding
+
+
+def test_base_blob_read_failure_is_a_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path, {"scripts/hot/h.py": BULK, "scripts/zero/z.py": SITE})
+    real = lock._git
+
+    def failing(cwd: Path, *args: str):  # type: ignore[no-untyped-def]
+        if args[0] == "show":
+            return subprocess.CompletedProcess(args, 128, b"", b"nope")
+        return real(cwd, *args)
+
+    monkeypatch.setattr(lock, "_git", failing)
+    findings = _locks(_run(root))
+    assert findings and all("git show" in f and "nope" in f for f in findings)
+
+
+def test_lock_is_classified_repository_only() -> None:
+    table = release_table.load(_REPO / CLS_PATH)
+    row = table.resolve("scripts/checks/hygiene/_zero_lock.py")
+    assert row is not None and row.bucket == "repository_only"

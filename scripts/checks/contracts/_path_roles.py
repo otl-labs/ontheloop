@@ -76,8 +76,22 @@ def _classification(table: RoleTable, root: Path, base_rel: dict[str, str], loca
             candidates += sorted(under)
         for path, row in candidates:
             if not _bucket_ok(role, row, table):
-                out.append(f"{_LABEL}: role {role.name} ({field}) over {release_table._describe(path, row)}")
+                out.append(f"{_LABEL}: role {role.name} ({field}) over {release_table.describe(path, row)}")
                 break
+    return out
+
+
+def _duplicates(table: RoleTable, base_rel: dict[str, str]) -> list[str]:
+    seen: dict[str, Role] = {}
+    out: list[str] = []
+    for role in table.roles.values():
+        if table.roots[role.root] == "release_root":
+            continue
+        rel = _repo_rel(role, table, base_rel).rstrip("/").casefold()
+        if rel in seen:
+            out.append(f"{_LABEL}: roles {seen[rel].name} and {role.name} name one target ({rel})")
+        else:
+            seen[rel] = role
     return out
 
 
@@ -117,4 +131,9 @@ def check_path_roles(root: Path) -> list[str]:
         "runtime_root": _rel(paths.runtime_root, paths.project_root),
     }
     local_rel = base_rel["runtime_root"]
-    return [*findings, *_existence(table, paths), *_classification(table, root, base_rel, local_rel)]
+    return [
+        *findings,
+        *_existence(table, paths),
+        *_duplicates(table, base_rel),
+        *_classification(table, root, base_rel, local_rel),
+    ]
