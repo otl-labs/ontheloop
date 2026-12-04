@@ -51,7 +51,8 @@ scope:
       the active project, which run.py pins in the verdict lane); error messages name pin_rel()'s value. load_pin
       turns a role or project-resolution error (ProjectRootNotFound, a RuntimeError; PathRoleError) into ValueError
       naming the persona_image role, so every caller's existing ValueError handling applies (deploy_gate._load_pin
-      catches ValueError, OSError and ImportError only). Callers, each with a resolvable project today: keyed_run.py:544
+      catches ValueError, OSError and ImportError only). ImagePin.reference()'s PinUnset message names "the
+      persona_image role" in words, not pin_rel(), so it needs no resolvable project. Callers, each with a resolvable project today: keyed_run.py:544
       (under run.py's pinned OTL_PROJECT_ROOT), deploy_gate and persona_image_publish (workspace checkout as cwd),
       scripts/ci/persona_image_pin.py (ci.yml, repository cwd), local_container/build.py, the two ci_guards checks.
       Unlike rec-5960's trusted_base it accepts a cwd-marker project: none of these callers reads an untrusted tree.
@@ -89,9 +90,9 @@ scope:
     purpose: >-
       validate_persona_github_agnosticism's pre_globs gain "scripts/paths/**", so a resolver edit that adds an import
       the image does not copy is caught in the fast tier (test__manifest's closure test requires it once build.copy
-      names scripts/paths/). The file is at 498/500 SLOC with three unbuilt plans also scoping it: the glob joins an
-      existing tuple line so the net SLOC change is zero, measured after any rebase; a crossing is decomposed (Decision
-      128), never raised.
+      names scripts/paths/). One added line (498 to 499 of 500; three unbuilt plans also scope the file). If a rebase
+      leaves it at 500 or more, drop the magic trailing comma from a short tuple and let ruff format collapse it,
+      measured with ruff format; otherwise decompose under a plan amendment (Decision 128), never raise.
     new_imports: []
   - file: docs/contracts/path-roles.yaml
     action: Modify
@@ -118,8 +119,10 @@ scope:
       it imported from scripts.paths), only in image_pin.py and local_container/adapter.py; any other scripts import,
       or scripts.paths from another file, still fails. test_importlinter_contract_forbids_backend_and_scripts also
       asserts the contract's ignore_imports are exactly those two lines. New
-      test_scripts_paths_imports_only_stdlib_yaml_and_itself: an AST walk of every .py under scripts/paths/ (the facade
-      and any future module included) finds only stdlib (sys.stdlib_module_names), __future__, yaml and scripts.paths.*
+      test_scripts_paths_imports_only_stdlib_yaml_and_itself: it imports scripts.paths and finds the directory from
+      Path(scripts.paths.__file__).parent (so the fast tier's import-closure channel selects this file for every
+      scripts/paths edit); an AST walk of every .py there (the facade and any future module included; a relative import
+      fails) finds only stdlib (sys.stdlib_module_names), __future__, yaml and scripts.paths.*
       imports, so the ignored edge cannot carry the backend or another scripts module into the host.
     new_imports: []
   - file: tests/persona_hosts/test_adapter_reads_through_resolver.py
@@ -135,7 +138,9 @@ scope:
       test_image_copies_the_resolver: load_pin(<checkout>).copy holds scripts/paths/, the Dockerfile holds COPY
       scripts/paths/ /app/scripts/paths/ and the dockerignore holds !scripts/paths/.
       test_pin_path_is_the_persona_image_role: image_pin has no PIN_PATH, pin_rel() equals role_rel("persona_image")
-      equals "config/persona_image.yaml" in this repository, and load_pin(tree) reads tree/<that path>.
+      equals "config/persona_image.yaml" in this repository, load_pin(tree) reads tree/<that path>, and with
+      scripts.paths.roots.resolve patched to raise ProjectRootNotFound, load_pin(tree) raises ValueError naming
+      persona_image.
       test_scope_modules_hold_no_root_or_gated_literal: validate_file_location_roots' root_sites and _repo_paths'
       gated sites over tier_selection, adapter and image_pin are empty.
     new_imports: [scripts.paths, scripts.llm.tier_selection, src.persona_hosts.local_container.adapter]
@@ -203,7 +208,9 @@ verification_plan:
       validate_persona_github_agnosticism as v; f = []; v(f); assert not f, f" && bin/venv-python -c "from
       scripts.checks.contracts.validate_project_configuration import validate_project_configuration as v; f = []; v(f);
       assert not f, f" && bin/venv-python -c "from scripts.checks.deps.validate_import_contracts import
-      validate_import_contracts as v; f = []; v(f); assert not f, f"
+      validate_import_contracts as v; f = []; v(f); assert not f, f" && bin/venv-python -c "from
+      scripts.checks.deps.affected_tests import derive_affected_tests as d; s = d([('M',
+      'scripts/paths/__init__.py')])['selected']; assert 'tests/persona_hosts/test_package_boundary.py' in s, s"
     expected: Each exits 0.
     fix_if: A finding - a COPY, dockerignore or build.copy mismatch, an un-copied import, a root or literal left, or a role row shape; never relax a check.
     hermetic: false
@@ -340,6 +347,16 @@ gate_rounds:
       - {id: "10:scope[config/persona_image.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[config/persona_image.yaml].purpose; context", subject: "scripts/paths/ becomes a persona_image deploy and conformance input; republish churn unstated", disposition: fixed}
       - {id: "12c:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "VP2 omits dependent suites (smoke inference, deploy_gate, keyed_run)", disposition: fixed}
   - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:f0cc07e80c8e6a44f9cf4b276937c221f14e0a742ee660d73a037f475fd5aeb6"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    findings:
+      - {id: "5c:scope[tests/persona_hosts/test_package_boundary.py].purpose", severity: blocking, origin: judgement, anchor: "scope[tests/persona_hosts/test_package_boundary.py].purpose; scope[.importlinter].purpose", subject: "closure test imports nothing first-party, so --pre never selects it for a scripts/paths edit (derive_affected_tests: 239 selected, none in tests/persona_hosts); first control post-merge", disposition: fixed}
+      - {id: "12n:scope[scripts/checks/ci_guards/_manifest.py]", severity: nit, origin: mechanical, anchor: "scope[scripts/checks/ci_guards/_manifest.py].purpose", subject: "join-a-tuple-line relief impossible under ruff format magic trailing comma; edit is +1 to 499/500", disposition: fixed}
+      - {id: "12c-1:scope[src/persona_hosts/image_pin.py].purpose", severity: nit, origin: judgement, anchor: "scope[src/persona_hosts/image_pin.py].purpose; scope[tests/persona_hosts/test_adapter_reads_through_resolver.py].purpose", subject: "load_pin ValueError wrap untested; reference() calls pin_rel() outside the wrap", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "closes_criteria empty while phase names T4.40 c20 (sibling precedent)", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
