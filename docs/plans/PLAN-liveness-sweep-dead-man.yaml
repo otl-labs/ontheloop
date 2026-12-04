@@ -245,14 +245,19 @@ verification_plan:
     phase: pre-deploy
     action: Read the build PR's trusted plan comment and route.
     command: >-
-      N=<build PR number>; gh api "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100" --jq '[.[] | select(.body
-      | test("Plan: [0-9]+ to add"))] | last | .body' > /tmp/lsd-plan.txt && grep -q "Plan: 1 to add, 1 to change, 0
-      to destroy" /tmp/lsd-plan.txt && grep -q aws_cloudwatch_metric_alarm.convergence_health_liveness_sweep_dead_man
-      /tmp/lsd-plan.txt && grep -q aws_iam_role_policy.github_ci_branch /tmp/lsd-plan.txt && echo PLAN_ROWS_OK
+      N=<build PR number>; H=<build PR head SHA>; gh api --paginate
+      "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100" --jq '.[] | select(.body | startswith("### terraform/personal
+      speculative plan (trusted, Decision 238)")) | .body | @json' | grep -F "$H" | tail -n 1 | jq -r . >
+      /tmp/lsd-plan.txt && grep -qF "0 to import, 1 to add, 1 to change, 0 to destroy (0 replaced)." /tmp/lsd-plan.txt
+      && grep -qF "| aws_cloudwatch_metric_alarm.convergence_health_liveness_sweep_dead_man | create |" /tmp/lsd-plan.txt
+      && grep -qF "| aws_iam_role_policy.github_ci_branch | update |" /tmp/lsd-plan.txt && grep -qF "Predicted guard
+      verdict: PASS" /tmp/lsd-plan.txt && echo PLAN_ROWS_OK
     expected: >-
-      PLAN_ROWS_OK, and reading the printed body: plan 1 to add, 1 to change, 0 to destroy; the add is
-      aws_cloudwatch_metric_alarm.convergence_health_liveness_sweep_dead_man, the change is
-      aws_iam_role_policy.github_ci_branch, and the route is auto-apply.
+      PLAN_ROWS_OK. The newest trusted plan comment for the build head (rendered by
+      scripts/ci/terraform_personal_plan_report.py) counts 0 to import, 1 to add, 1 to change, 0 to destroy; its
+      table creates aws_cloudwatch_metric_alarm.convergence_health_liveness_sweep_dead_man and updates
+      aws_iam_role_policy.github_ci_branch; the predicted guard verdict is PASS, so the merge auto-applies. Checked
+      2026-12-04 against a fixture render of render_plan (critique LSD3-01).
     fix_if: Any other row or a gated route - stop and report to the plan owner; never re-plan with -target.
     hermetic: false
     graduation: not-applicable
@@ -310,8 +315,8 @@ verification_plan:
       --statistics Sum --period 86400 --start-time "${D}T00:00:00Z" --end-time "${D}T23:59:59Z" --query
       'Datapoints[0].Sum' && aws logs filter-log-events --profile agent_platform --log-group-name
       /aws/lambda/agent-platform-workflow-dispatcher --start-time "$S" --end-time "$E" --filter-pattern
-      '"schedule=convergence-health"' --query 'events[].message' --output text | grep -oE 'status=[a-z_]+' | sort |
-      uniq -c && aws cloudwatch get-metric-statistics --profile agent_platform --namespace AgentPlatform/ConvergenceHealth
+      '"schedule=convergence-health"' --query 'events[].message' --output text | tr '\t' '\n' | tee /tmp/lsd-disp.txt | grep -oE 'status=[a-z_]+' |
+      sort | uniq -c && { grep -E 'status=skipped' /tmp/lsd-disp.txt | grep -oE 'run_id=[0-9a-z]+' || true; } && aws cloudwatch get-metric-statistics --profile agent_platform --namespace AgentPlatform/ConvergenceHealth
       --metric-name LivenessSweepSucceeded --statistics SampleCount --period 86400 --start-time "${D}T00:00:00Z"
       --end-time "${D}T23:59:59Z" --query 'Datapoints[0].SampleCount' && for id in $(gh api -X GET
       repos/otl-labs/ontheloop/actions/workflows/convergence-health.yml/runs -f per_page=100 -f created="$D" -f
@@ -434,10 +439,11 @@ constraints:
 context:
   - "Decision-scout verdict: FLAGS_FOUND (round 2; round 1 FLAGS_FOUND). CITE: 250, 267, 277, 283, 298, 55. CONTRADICT: 143 WARN (the heartbeat grant on github_ci_branch, which agent/* refs can assume, could forge the dead-man's metric; disposition: accepted as a residual by the operator 2026-12-04 14:47Z (decision card, planning thread): the grant stays on github_ci_branch, whose agent/* trust rec-4480 owns splitting; Decision 143 cl.1's main-only identity lands with rec-4480; no numbered Decision is minted for a residual whose owner rec already exists). Round 1's 298 NOTE closed (tick grain); 298 is now CITE. SPIRIT: None. RELATED: 299, 235, 244, 297, 238, 285, 129, 252, 273, 62, 83, 128, 130, 77, 189, 170, 155, 226. Decisions triaged: 248 of 248. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: mission 3/5 -- hardens the watcher of every scheduled loop so a lost tick or an unreadable peer can no longer be silent."
   - "Evidence: audit SL-03 (audits/background-pipeline-silent-loss-c2700fdf.yaml:1035); run 46538255310 (2026-11-30T23:37Z) is the one skipped liveness step in the last 100 runs (probe 2026-12-04, 99 success)."
-  - "Live probes 2026-12-04 (read-only): 95 dispatcher runs 2026-11-30 13:37Z to 12-04 12:37Z, max gap 2.0 h (one missed tick), so a two-period window tolerates one missed tick; branch role inline policy 5188 of 10240 bytes minified, 18 statements; 20 derived peers."
+  - "Live probes 2026-12-04 (read-only): 95 dispatcher runs 2026-11-30 13:37Z to 12-04 12:37Z, max gap 2.0 h (one missed tick). That gap equals the two-period window, so 'one missed tick never alarms' is assumed, not measured (Decision 298 cl.3; critique LSD3-03): runtime jitter (max job 6.4 min) and period alignment can let a single missed or red tick fire one ALARM then OK mail pair, which is loud, never silent, and VP 9 counts it; branch role inline policy 5188 of 10240 bytes minified, 18 statements; 20 derived peers."
   - "Second substrate: CloudWatch judges absence on AWS's clock, so a GitHub outage, a skipped or red sweep or a dead dispatcher all read as missing data (breaching). Precedent Decision 267's not-fired alarms (scheduled_workflow_dispatch.tf) and ducklake_maintenance.tf's namespace-conditioned PutMetricData."
   - "rec-5974 (ws-ci-reform) keeps convergence-health on its own cron as the watchdog; the heartbeat alarm is independent of both dispatch paths, so rec-5974 needs no change."
-  - "Bound proof (critique LSD1-06, LSD2-06): failing_step 1 pins the window statically (TestLivenessHeartbeat: SampleCount < 1 over two 3600 s periods, missing data breaching); a fresh alarm need not pass through ALARM, so no live read can force the transition without an outage. VP 7 and 8 read the deployed alarm's configuration and state; the static proof is accepted as the bound's failing step."
+  - "Bound proof (critique LSD1-06, LSD2-06): failing_step 1 pins the window statically (TestLivenessHeartbeat: SampleCount < 1 over two 3600 s periods, missing data breaching); the alarm is created before any heartbeat exists, so with missing data breaching it is expected (inferred, critique LSD3-02) to enter ALARM soon after the apply and mail the alerts topic, then return to OK and mail again within about two hours of the first heartbeat. The report step tells the operator to expect that pair; it is not an incident, and VP 8's StateUpdatedTimestamp read is the first live evidence of the transition. VP 7 and 8 read the deployed alarm's configuration and state; the static proof is accepted as the bound's failing step."
+  - "Known residual (critique LSD3-05): a persistently red sweep (for example a peer that stays UNREADABLE, or a standing dispatch_integrity failure) holds the alarm in ALARM, so a later dead host or dispatcher sends no fresh mail until a recovery fires ok_actions and re-arms it. The red run itself is visible on main; rec-2854 (the monitor lane for convergence-health's other reds) owns persistent reds."
   - "Graduated shards: all four keep their class node ids in test_sensor_liveness.py; sensor-liveness-anti-masking's three raise-expecting nodes are rewritten at equal strength (weakening_dispositions); sensor-liveness-episode-grain-verbs, sensor-liveness-peer-derivation-on-key and sensor-liveness-threshold-oracle are kept unchanged; actions-capacity-evaluator-and-steps is kept (its node ids are unchanged; one order assertion moves by one step) The build replaces each planned weakening key with the exact line validate_weakening_candidates prints."
   - "Overlaps (whoever builds second rebases): rec-5973 (ws-ci-reform) edits sensor_liveness.py and test_sensor_liveness.py; rec-6003 (ours) budget_ingest.py; rec-2854 (monitor lane for convergence-health's other reds) stays open, this plan extends it for the sweep only."
   - "plan_obligations lists PLAN-dispatched-loop-liveness-floor (rec-5126 closed) and PLAN-scheduled-workflow-dispatch (dispatcher live; 95 bot runs measured) as unbuilt; both are built, so no rebase order applies."
@@ -477,6 +483,17 @@ gate_rounds:
       - {id: "LSD2-07", severity: nit, origin: judgement, anchor: "scope[tests/convergence_health/test_sensor_liveness_peers.py].purpose", subject: "name the observable result keys", disposition: fixed}
       - {id: "LSD2-08", severity: nit, origin: judgement, anchor: "scope[terraform/personal/convergence_health_heartbeat.tf].purpose", subject: "no ok_actions latches a persistent red", disposition: fixed}
       - {id: "LSD2-09", severity: nit, origin: judgement, anchor: "verification_plan[9].expected", subject: "midnight carry-over between created day and heartbeat day", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: "LSD3-01", severity: blocking, origin: mechanical, anchor: "verification_plan[6].command", subject: "trusted plan comment never contains Plan: N to add; VP6 cannot pass", disposition: fixed}
+      - {id: "LSD3-02", severity: nit, origin: judgement, anchor: "context; scope[terraform/personal/convergence_health_heartbeat.tf]", subject: "fresh alarm enters ALARM before the first heartbeat; warn the operator", disposition: fixed}
+      - {id: "LSD3-03", severity: nit, origin: judgement, anchor: "item_outcomes.drain.measured; context", subject: "one-missed-tick tolerance sits at the window edge; mark assumed", disposition: fixed}
+      - {id: "LSD3-04", severity: nit, origin: mechanical, anchor: "verification_plan[9].command; verification_plan[6].command", subject: "VP9 drops skipped run_ids; VP6 needs --paginate", disposition: fixed}
+      - {id: "LSD3-05", severity: nit, origin: judgement, anchor: "item_outcomes.outcomes", subject: "persistent red latches ALARM; record residual", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -490,7 +507,7 @@ execution_steps:
   - "The test files - the TestAntiMasking rewrites and moved classes, the new nodes, and the two tests/ci order assertions; record each weakening candidate validate_weakening_candidates prints in weakening_dispositions."
   - 'The squash commit body carries "Resolves: rec-6000".'
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55).
-  - 'Report: what was implemented, verification results, the trusted plan rows, and rec-6000 read back.'
+  - 'Report: what was implemented, verification results, the trusted plan rows, rec-6000 read back, and that one ALARM then OK mail from the new alarm is expected right after the apply.'
 rollback: >-
   Revert the squash commit; the revert's alarm destroy routes to tf-gated-apply (operator approval) and the grant
   removal applies with it; the legs return to default success() gating and one unreadable peer again aborts the sweep.
