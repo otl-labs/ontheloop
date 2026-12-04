@@ -74,24 +74,35 @@ scope:
     purpose: >-
       _RULES_PENDING_REC_5972 and the pending parameter go. The stack is read from every
       terraform/personal/scheduled_workflow_dispatch*.tf file (sorted, joined); _rules_problems runs over every
-      register row. _alarm_problems: a row's period P is cron_period_seconds(row cron) (from
-      scripts.convergence_health); when 2 x P <= 604800 the row must carry alarm_period_seconds == P and
-      alarm_evaluation_periods 1 or 2 with their product <= 604800, and the not-fired alarm must exist with those
-      literals; when 2 x P > 604800 the row carries no alarm_* field and no not-fired alarm exists for it; a missing or
+      register row and also holds each target's arn (aws_lambda_function.workflow_dispatcher.arn) and target_id
+      (workflow-dispatcher), and each permission's function_name
+      (aws_lambda_function.workflow_dispatcher.function_name), principal (events.amazonaws.com), action
+      (lambda:InvokeFunction), source_arn (aws_cloudwatch_event_rule.workflow_dispatch_<row_>.arn, its own row's rule)
+      and statement_id (AllowEventBridgeInvokeDispatch plus the row name in CamelCase, unique). _alarm_problems also
+      holds each not-fired alarm's namespace (AWS/Events), metric_name (TriggeredRules), statistic (Sum),
+      comparison_operator (LessThanThreshold), threshold (1) and RuleName dimension (its own row's rule). A row's period
+      P is cron_period_seconds(row cron) (from scripts.convergence_health); when 2 x P <= 604800 the row must carry
+      alarm_period_seconds == P and alarm_evaluation_periods 1 or 2, the two multiplied at most 604800, and the
+      not-fired alarm must exist with those literals; when 2 x P > 604800 the row carries no alarm_* field and no not-fired alarm exists for it; a missing or
       extra field is a finding, never a KeyError. The dispatcher-level alarm set is workflow_dispatcher_errors and
       workflow_dispatcher_async_events_dropped (both notBreaching; the second on AWS/Lambda AsyncEventsDropped >= 1).
       New interim constant _TIGHT_FLOOR_PENDING_REC_5974 (the 17 rows after main-canary): a pending name that is not a
       row, a pending row with liveness_floor, and a row outside it without liveness_floor tight are findings; rec-5974
-      empties and deletes it. New node TestScheduledWorkflowDispatch::test_every_register_row_has_a_rule_and_dead_man
-      (rec-5972's acceptance; red before, since 17 rows have no rule). test_each_register_cron_matches_its_github_cron_and_alarm_covers_the_period
+      empties and deletes it. New module-level function test_every_register_row_has_a_rule_and_dead_man (outside any
+      class: rec-5972's acceptance names the node tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man,
+      and the closure job matches that exact node id; red before, since 17 rows have no rule). test_each_register_cron_matches_its_github_cron_and_alarm_covers_the_period
       is replaced by test_alarm_window_fits_each_row_cadence (the cron equality half is validate_schedule_register R1
       and R2, which hold cron and aws_cron exactly; the old minute-and-hour parser reads */24 as 24 against aws hour 0
       and misses double-quoted crons). Red cases dropped with the constant: test_pending_row_with_a_rule,
       test_row_dropped_from_pending_without_a_rule, test_pending_name_not_a_row. New red cases in
       TestScheduledWorkflowDispatchStackRedCases: test_weekly_row_with_alarm_fields, test_daily_row_without_alarm,
       test_alarm_window_over_seven_days, test_missing_async_dropped_alarm, test_tight_floor_pending_row_with_tight,
-      test_ruled_row_outside_pending_without_tight, test_tight_pending_name_not_a_row, and
-      test_new_row_rule_cron_differs (cron(23 * * * ? *) -> cron(24 * * * ? *) in the subdaily file).
+      test_ruled_row_outside_pending_without_tight, test_tight_pending_name_not_a_row,
+      test_new_row_rule_cron_differs (cron(23 * * * ? *) -> cron(24 * * * ? *) in the subdaily file),
+      test_permission_source_arn_names_another_rule (ci-rca-watchdog's permission source_arn set to
+      persona-telemetry-send's rule), test_target_arn_not_the_dispatcher, test_permission_principal_changed,
+      test_duplicate_statement_id, test_not_fired_alarm_wrong_comparison (GreaterThanOrEqualToThreshold) and
+      test_not_fired_alarm_wrong_metric (Invocations).
 bundled_recommendations: [rec-5972]
 followon_recs: []
 infrastructure_dependencies:
@@ -106,8 +117,8 @@ verification_plan:
   - step: 1
     phase: pre-deploy
     action: run the acceptance node
-    command: bin/venv-python -m pytest "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch::test_every_register_row_has_a_rule_and_dead_man" -q
-    expected: the node passes (red before the rules exist, green after)
+    command: bin/venv-python -m pytest "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man" -q
+    expected: the node passes (red before the rules exist, green after); it is the exact node rec-5972's acceptance names
     fix_if: a row is named; add its blocks in the literal form, never a pending set (Decision 297 cl.5)
     hermetic: true
     graduation: waive
@@ -116,7 +127,8 @@ verification_plan:
     phase: pre-deploy
     action: run the whole stack test, its red cases and the HCL screen node
     command: >-
-      bin/venv-python -m pytest "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch"
+      bin/venv-python -m pytest "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man"
+      "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch"
       "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatchRedCases"
       "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatchStackRedCases" -q
     expected: all pass, including test_hcl_screen_passes_on_the_real_root over the three new files and every new red case
@@ -146,8 +158,8 @@ verification_plan:
       for R in $(gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?branch=main&status=success&per_page=100"
       --jq '.workflow_runs[] | "\(.id),\(.head_sha)"'); do git merge-base --is-ancestor "$MERGE_SHA" "${R#*,}" || continue;
       gh api "repos/otl-labs/ontheloop/actions/runs/${R%,*}/jobs" --jq '.jobs[] | select(.name | test("smoke")) | .conclusion' | grep -q success
-      && RUN=${R%,*} && break; done; test -n "$RUN" && echo DEPLOYED_RUN "$RUN" && gh run view "$RUN" --log | grep -c "OK workflow-dispatcher smoke: status=smoke, every register schedule"
-    expected: the newest successful deploy whose head contains rec-5971's merge ran its smoke, and its log holds the every-register-schedule OK line (count 1)
+      && RUN=${R%,*} && break; done; test -n "$RUN" && echo DEPLOYED_RUN "$RUN" && gh run view "$RUN" --log | grep -v 'echo ' | grep -c "OK workflow-dispatcher smoke: status=smoke, every register schedule"
+    expected: the newest successful deploy whose head contains rec-5971's merge ran its smoke, and its log holds the every-register-schedule OK output line (count at least 1; the grep drops the step's echoed script line)
     fix_if: no such run; the rows are not deployed, so the handler would raise unknown schedule on each new rule. Stop; never merge before it (rec-5972 context)
     hermetic: false
     graduation: not-applicable
@@ -155,7 +167,8 @@ verification_plan:
     phase: pre-deploy
     action: read the PR's trusted plan comment
     command: >-
-      gh api "repos/otl-labs/ontheloop/issues/<PR>/comments?per_page=100" --jq '[.[] | select(.body | test("terraform-plan-trusted|Plan:"))] | last | .body'
+      PR=$(gh api "repos/otl-labs/ontheloop/pulls?head=otl-labs:$(git branch --show-current)&state=open" --jq '.[0].number') && test -n "$PR" &&
+      gh api "repos/otl-labs/ontheloop/issues/$PR/comments?per_page=100" --jq '[.[] | select(.body | test("terraform-plan-trusted|Plan:"))] | last | .body'
       | grep -E "to add|to change|to destroy|verdict|FITS|OVERFLOW|SCREEN"
     expected: >-
       the comment for the PR head shows 61 to add, 0 to change, 0 to destroy, an auto-apply guard verdict (exit 0) and
@@ -184,7 +197,7 @@ verification_plan:
       --jq '.workflow_runs[] | "APPLY \(.event) \(.conclusion)"' && gh api
       "repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?branch=main&status=success&per_page=50"
       --jq '.workflow_runs[] | "\(.id) \(.head_sha)"' | while read -r I S; do git merge-base --is-ancestor "$MERGE_SHA" "$S" && gh run view "$I" --log
-      | grep -m1 "OK workflow-dispatcher smoke" && break; done
+      | grep -v 'echo ' | grep -m1 "OK workflow-dispatcher smoke: status=smoke, every register schedule" && break; done
     expected: >-
       APPLY push success for the merge commit (the saved plan applied, convergence record green), and a covering deploy
       logs the every-register-schedule smoke line
@@ -338,17 +351,17 @@ test_obligations:
   - source: terraform/personal/scheduled_workflow_dispatch_subdaily.tf
     behavior: each sub-daily row has a rule, target, permission and not-fired alarm equal to its register row
     verification_step: 1
-    test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch::test_every_register_row_has_a_rule_and_dead_man
+    test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man
     red_green_expectation: red before (no rules for the new rows), green after
   - source: terraform/personal/scheduled_workflow_dispatch_daily.tf
     behavior: each daily row has a rule, target, permission and two-day not-fired alarm equal to its register row
     verification_step: 1
-    test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch::test_every_register_row_has_a_rule_and_dead_man
+    test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man
     red_green_expectation: red before, green after
   - source: terraform/personal/scheduled_workflow_dispatch_weekly_monthly.tf
     behavior: each weekly and monthly row has a rule, target and permission and no not-fired alarm
     verification_step: 1
-    test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch::test_every_register_row_has_a_rule_and_dead_man
+    test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man
     red_green_expectation: red before, green after
   - source: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
     behavior: a row carries alarm fields exactly when two of its periods fit seven days, and no new row carries liveness_floor
@@ -364,6 +377,9 @@ weakening_dispositions:
   - candidate: "[assertion-changed] tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch::test_each_register_cron_matches_its_github_cron_and_alarm_covers_the_period"
     disposition: planned-change
     cite: "test_obligations[4]"
+  - candidate: "[assertion-changed] tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch::test_stack_matches_the_register_and_the_guards"
+    disposition: planned-change
+    cite: "context[1]"
 item_outcomes:
   pipeline: true
   denominator: >-
@@ -372,10 +388,11 @@ item_outcomes:
     least weekly; cost-reconciliation's monthly slot cannot sit in that window and is reconciled alone at VP 12
   outcomes:
     - {outcome: "dispatched: the bot starts the workflow on main", ends: delivered}
-    - {outcome: "queued behind a same-minute tick (reserved concurrency 1, at most 3 ticks in one minute) and run by Lambda's async retry within its event age, then dispatched or skipped as below; the 6 h maximum event age and 1 s to 5 min retry spacing are assumed from AWS's async-invocation docs (read 2026-12-04), the dispatcher's measured Duration is 7.0 s average and 11.3 s maximum over 831 invocations (2026-11-20 to 12-04); the async dropped-events alarm is the runtime check that fails when the assumption is wrong", ends: delivered}
+    - {outcome: "queued behind a same-minute tick (reserved concurrency 1, at most 4 ticks in one minute: 06:00Z on a Monday that is the 4th, such as 2027-01-04, carries main-canary, ci-rca-inactivity-sweep, codeql and cost-reconciliation) and run by Lambda's async retry within its event age, then dispatched or skipped as below; the 6 h maximum event age and 1 s to 5 min retry spacing are assumed from AWS's async-invocation docs (read 2026-12-04), the dispatcher's measured Duration is 7.0 s average and 11.3 s maximum over 831 invocations (2026-11-20 to 12-04); the async dropped-events alarm is the runtime check that fails when the assumption is wrong", ends: delivered}
     - {outcome: "dropped from Lambda's async queue after 6 h of throttling or two failed attempts: the async dropped-events alarm turns red", ends: red}
     - {outcome: "skipped: a qualifying schedule or no-input workflow_dispatch run on main created inside the 900 s window does the tick's work", ends: delivered}
     - {outcome: "skipped for an operator workflow_dispatch on main with work-changing inputs inside the window (backlog-health and ci-rca-inactivity-sweep dry_run, ci-rca-watchdog lookback_hours, telemetry-verification quiet_day and skip_trees, cost-reconciliation month and invoice_s3_key)", ends: named_loss, bound: {kind: age, limit: "the row's liveness floor (shared clamp(2 x period, 24 h, 45 d) until rec-5974 sets tight) since the last credited run", failing_step: 2}}
+    - {outcome: "run twice until rec-5974: the bot dispatches at the slot and GitHub's cron, hours late for daily and weekly rows (dedup-probe's Monday 09:00Z schedule runs started 19:14Z to 22:01Z, gh api 2026-11-02 to 11-30), runs again outside the skip window; both runs do the work and the rec-filing workflows dedupe their recs", ends: delivered}
     - {outcome: "raised: unknown schedule, key, token or GitHub error; the Lambda Errors alarm turns red", ends: red}
     - {outcome: "disabled: the SIT copy (rule DISABLED, flag false) dispatches nothing", ends: named_loss, accepted_by: "dec:267"}
   reconcile_step: 10
@@ -391,13 +408,29 @@ context:
   - "Scout flags: 267 WARN (cl.6 'one dead-man per rule'; the weekly and monthly rows get none) -> deferral, settled as a mechanical fork on the blind Fable advice (coordinator routing 2026-12-04 16:46Z): two periods of a weekly or monthly rule exceed CloudWatch's 7-day evaluation cap, and a 7 x 1-day window equals the period with no margin; substitute detectors are the hourly terraform-drift run (a deleted or disabled rule) and the liveness sensor's floor (a dead loop: 14 days weekly, 45 days monthly). rec-5974, which stands the GitHub cron down, re-reviews this gap. 298 WARN (weekly and monthly outside the reconcile; async numbers unmeasured) -> fixed: VP 10 reconciles a closed 7-day window of all 16 weekly-or-faster rows, VP 12 the monthly slot; the async numbers are marked assumed with the dropped-events alarm as their runtime check and the measured Duration. 235 (read through the cite): the replaced cadence node and the three red cases dropped with _RULES_PENDING_REC_5972 are named in scope and weakening_dispositions; the alarm-set rule narrows from every ruled row to rows whose two periods fit seven days, which no row held today loses."
   - "Split of rec-5113 (umbrella): after rec-5971 (#2781, 479dae94; its VP 12 reconcile due 2026-12-05); sibling rec-5973 (readers) runs alongside; rec-5974 (stand-down) follows this change's 14-day soak (Decision 267 cl.6 precedent)."
   - "Settled on blind Fable advice (/mnt/project-files/aws-schedule-rules/ADVICE.md): no Terraform adapter variable (the stack is the eventbridge rendering, Decision 297 cl.1/cl.5); alarm window two periods (6 h, 12 h, daily), none for weekly (86400 x 7 equals the period, zero margin) or monthly; same-minute ticks accepted with an AsyncEventsDropped alarm, concurrency kept at 1."
-  - "Departures from rec-5972's text: weekly rows get no not-fired alarm (the rec said 86400 x 7), and the tight floor moves to rec-5974 (the rec said same change; settled as an ordering fork on the blind Fable advice, coordinator routing 2026-12-04 16:46Z, no new rec filed; rec-5974's context updated 2026-12-04 17:4xZ, read back) because the sensor never closes its recs and GitHub cron leaves these loops older than the tight floor at merge."
+  - "Operator approval (Decision 267 cl.6 gap and departures): Benjamin's 'write the plan' (cmsg_01DE2cGfmCsT1URMgE9SxkYh3VoWR4akbUW5H9ppqbhkrH, 2026-12-04 17:40Z) came after the presentation (cmsg_01DE2cGfmCsT1URMgE9SxkYhSk6GDuftZ87iSn6aAmynBD, which stated no Terraform adapter variable) and the settled-forks message (cmsg_01DE2cGfmCsT1URMgE9SxkYh58FaXLuaJxDhJSxLcNpWAA, which stated no weekly or monthly not-fired alarm, recorded as a gap against 267 cl.6, and the tight floor moving to rec-5974). Routing per decision-entry.yaml significance.routing_rule: this plan changes no Decision text; the 267 cl.6 wording change lands with rec-5974, which stands the GitHub cron down, re-reviews the gap and lands the 297/267 text changes."
+  - "Departures from rec-5972's text: no Terraform adapter variable (the rec allowed one), weekly rows get no not-fired alarm (the rec said 86400 x 7), and the tight floor moves to rec-5974 (the rec said same change; settled as an ordering fork on the blind Fable advice, coordinator routing 2026-12-04 16:46Z, no new rec filed; rec-5974's context updated 2026-12-04 17:4xZ, read back) because the sensor never closes its recs and GitHub cron leaves these loops older than the tight floor at merge."
   - "Creation pages: each new not-fired alarm starts in ALARM until its rule's first tick (seen 2026-11-17 on the first three), so about nine one-off emails reach the alerts topic after the apply; daily ones clear at the next 00:17-00:43Z tick."
-  - "Same-minute slots after the change: 00:17 (3 rows), 00:23 (3), hourly :23 (2), Monday 06:00 (3), 06:17, 09:00 and 12:17 (2 each); code review Low on #2781 (overlapping crons) is closed by the header note, the dropped-events alarm and VP 9."
+  - "Same-minute slots after the change: 00:17 (3 rows), 00:23 (3), hourly :23 (2), Monday 06:00 (3; 4 when the Monday is the 4th), 06:17, 09:00 and 12:17 (2 each); code review Low on #2781 (overlapping crons) is closed by the header note, the dropped-events alarm and VP 9."
   - "Unproven until VP 8-9: that AsyncEventsDropped is published for this function when nothing is dropped (missing data is notBreaching, so absence is safe)."
   - "Red-overlap (red_overlap 2026-12-04 17:45Z, verdict blocked, slo_breached, shared none): deferred. rec-5906 (plan-critic-calibration after_merge_due_days, another project's open amendment) and rec-5936 (Main Canary validate_graduated_rerun, another project's repair) share no file with this plan; rec-6033 is disjoint."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:32102a1a45af6acc46b474a5180bdaff81f6e22e071c2d8d6361847181ae7e1a"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 6
+    findings:
+      - {id: "PC-12k-ACC", severity: "blocking", origin: "judgement", anchor: "acceptance_criteria", subject: "acceptance node must be the module-level test_every_register_row_has_a_rule_and_dead_man", disposition: "fixed"}
+      - {id: "PC-12c1-PERM", severity: "blocking", origin: "judgement", anchor: "scope[tests/checks/iam_tf/test_scheduled_workflow_dispatch.py]", subject: "stack test must hold permission, target and alarm attributes, with red cases", disposition: "fixed"}
+      - {id: "PC-6-DEC267", severity: "blocking", origin: "judgement", anchor: "context", subject: "cite operator approval by message id for the 267 cl.6 gap and departures; route the wording change", disposition: "fixed"}
+      - {id: "PC-10-COLLIDE", severity: "nit", origin: "judgement", anchor: "item_outcomes", subject: "four same-minute ticks on a Monday that is the 4th", disposition: "fixed"}
+      - {id: "PC-VP4-COUNT", severity: "nit", origin: "judgement", anchor: "verification_plan[4]", subject: "plan create count grep", disposition: "fixed"}
+      - {id: "PC-LEDGER-DUP", severity: "nit", origin: "judgement", anchor: "item_outcomes", subject: "double run until rec-5974 named as an outcome", disposition: "fixed"}
+      - {id: "PC-VP5-PR", severity: "nit", origin: "judgement", anchor: "verification_plan[5]", subject: "PR number as a variable", disposition: "fixed"}
+      - {id: "PC-235-NARROW", severity: "nit", origin: "judgement", anchor: "weakening_dispositions", subject: "alarm-set narrowing named as a disposition", disposition: "fixed"}
+      - {id: "PC-Q4-ADAPTER", severity: "nit", origin: "judgement", anchor: "scope[tests/checks/iam_tf/test_scheduled_workflow_dispatch.py]", subject: "optional adapter-setting assertion (not added: the adapter value is project configuration, its switch belongs to rec-5974 and the adopter path)", disposition: "disputed"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
