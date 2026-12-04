@@ -33,7 +33,10 @@ def _code_bearing_changed_set():
     the CLOSURE seam, not the merge-leg gate itself (covered separately in
     tests/ops_data_portal/test_trailer_closure_gate.py and
     tests/checks/ci_guards/test_rec_autoclose_merge_leg.py)."""
-    with patch("scripts.ops_portal.ci_rca_lifecycle.changed_files", return_value={"scripts/example.py"}):
+    with (
+        patch("scripts.ops_portal.ci_rca_lifecycle.changed_files", return_value={"scripts/example.py"}),
+        patch("scripts.ops_portal.ci_rca_lifecycle.proof_file.closing_refusal", return_value=[]),
+    ):
         yield
 
 

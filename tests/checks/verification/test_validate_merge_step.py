@@ -16,6 +16,7 @@ from scripts.roadmap import approved_text as at
 from scripts.roadmap import approved_text_github, approved_text_provenance
 from tests.fixtures import late_closure_repos as lc
 from tests.fixtures import merge_step_repos as fx
+from tests.fixtures import proof_repos as pr
 from tests.fixtures import rewritten_repo as rr
 
 SLUG = "demo"
@@ -388,6 +389,48 @@ class TestRealSeam:
         monkeypatch.setattr(at, "load_sidecar_at", lambda ref, slug, root: None)
         failed, _ = _run(repo)
         assert failed == []
+
+
+def _gated_branch(tmp_path, monkeypatch, *, with_code: bool, message: str):
+    fx.clear_ci_env(monkeypatch)
+    repo = fx.make_repo(tmp_path)
+    pr.write_plan(repo, declared=False)
+    fx.write(repo, "src.py", "x = 0\n")
+    pr.commit(repo, "plan")
+    fx.push_main(repo)
+    fx.branch(repo)
+    pr.write_plan(repo, declared=True)
+    if with_code:
+        fx.write(repo, "src.py", "x = 1\n")
+    pr.commit(repo, message)
+    return repo
+
+
+def test_build_pr_of_gated_plan_carries_no_trailer(tmp_path, monkeypatch, capsys):
+    repo = _gated_branch(tmp_path, monkeypatch, with_code=True, message="build\n")
+    failed, _ = _run_plan(repo)
+    assert failed == []
+    other = _gated_branch(_sub_t(tmp_path), monkeypatch, with_code=True, message="build\n\nResolves: rec-1\n")
+    failed, _ = _run_plan(other)
+    assert len(failed) == 1 and "!= bundled_recommendations []" in failed[0] and "force-with-lease" in failed[0]
+
+
+def test_closure_only_flip_of_gated_plan_refused(tmp_path, monkeypatch):
+    repo = _gated_branch(tmp_path, monkeypatch, with_code=False, message="closure\n")
+    failed, _ = _run_plan(repo)
+    assert any("closure-only flip of a proof-gated plan refused" in f for f in failed)
+
+
+def _run_plan(repo):
+    failed: list[str] = []
+    validate_merge_step(failed, root=repo, base="main", changed=[pr.PLAN], push_base=None)
+    return failed, ""
+
+
+def _sub_t(tmp_path):
+    path = tmp_path / "t"
+    path.mkdir()
+    return path
 
 
 def test_sidecar_provenance_passes_the_commit_map_translation(tmp_path, monkeypatch):

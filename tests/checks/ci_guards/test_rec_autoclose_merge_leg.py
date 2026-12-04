@@ -7,10 +7,18 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 from scripts.ops_portal.ci_rca_lifecycle import close_recs_from_trailer
 
 _COMMIT_SHA = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 _RUN_URL = "https://x/runs/1"
+
+
+@pytest.fixture(autouse=True)
+def _no_proof_gated_plans():
+    with patch("scripts.ops_portal.ci_rca_lifecycle.proof_file.closing_refusal", return_value=[]):
+        yield
 
 
 class TestPlanOnlyMergeLeavesRecsOpen:
