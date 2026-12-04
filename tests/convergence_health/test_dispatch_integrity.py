@@ -99,9 +99,9 @@ def test_clear_state_writes_nothing(capsys: pytest.CaptureFixture[str]) -> None:
     ("fake", "cls"),
     [
         (Fake(oidc={"use_default": False, "include_claim_keys": ["repo"]}), "oidc_subject"),
-        (Fake(actor_runs=[[_run(5, "ghas-probe.yml", actor=BOT)]]), "off_register_run"),
+        (Fake(actor_runs=[[_run(5, "reconcile.yml", actor=BOT)]]), "off_register_run"),
         (Fake(all_runs=[[_run(6, "ci.yml", event="push", trigger=BOT, attempt=2)]]), "off_register_run"),
-        (Fake(all_runs=[[_run(6, "ghas-probe.yml", actor="person", trigger=BOT)]]), "off_register_run"),
+        (Fake(all_runs=[[_run(6, "reconcile.yml", actor="person", trigger=BOT)]]), "off_register_run"),
         (Fake(actor_runs=[[_run(7, "terraform-drift.yml", actor=BOT, branch="dev")]]), "off_register_run"),
         (Fake(workflows=[{"path": ".github/workflows/ci-rca.yml", "state": "disabled_manually"}]), "disabled_workflow"),
         (Fake(all_runs=[[_run(10, "ci.yml", event="push", trigger=ACTIONS_BOT, attempt=2)]]), "off_register_run"),
