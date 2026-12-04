@@ -19,7 +19,10 @@ _TOP_KEYS = {"plan", "implementation_merge", "rows"}
 _ROW_KEYS = {"step", "result", "sha", "evidence_url", "at", "rec"}
 _AT_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _REC_RE = re.compile(r"rec-[0-9]+")
-_CONTRACT = role_table()["post_merge_proof_contract"].path
+
+
+def contract_path() -> str:
+    return role_table()["post_merge_proof_contract"].path
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -29,13 +32,13 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def evidence_shapes(root: Path) -> list[re.Pattern[str]]:
     """The contract's allowed evidence_url shapes, compiled. Raises ValueError when the list is unreadable."""
     try:
-        data = yaml.safe_load((root / _CONTRACT).read_text(encoding="utf-8"))
+        data = yaml.safe_load((root / contract_path()).read_text(encoding="utf-8"))
         shapes = data["evidence_url_shapes"]
         patterns = [re.compile(str(row["pattern"])) for row in shapes]
     except (OSError, yaml.YAMLError, KeyError, TypeError, re.error) as exc:
-        raise ValueError(f"{_CONTRACT}: evidence_url_shapes unreadable: {type(exc).__name__}: {exc}") from exc
+        raise ValueError(f"{contract_path()}: evidence_url_shapes unreadable: {type(exc).__name__}: {exc}") from exc
     if not patterns:
-        raise ValueError(f"{_CONTRACT}: evidence_url_shapes is empty")
+        raise ValueError(f"{contract_path()}: evidence_url_shapes is empty")
     return patterns
 
 

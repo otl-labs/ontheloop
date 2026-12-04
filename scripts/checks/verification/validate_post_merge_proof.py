@@ -22,11 +22,21 @@ from scripts.checks.verification.validate_merge_step import _committed_trailer_u
 from scripts.paths.roles import role_table
 
 _UNSET: Any = object()
-_ROADMAP = role_table()["roadmap"].path
-_CONTRACT = pmp._CONTRACT
 _CONTRACT_NAME = "post-merge-proof.yaml"
-_PLANS = role_table()["plans"].path
-_PROOF_DIR = f"{_PLANS}proof/"
+
+
+def _roadmap() -> str:
+    return role_table()["roadmap"].path
+
+
+def _plans() -> str:
+    return role_table()["plans"].path
+
+
+def _proof_dir() -> str:
+    return f"{_plans()}proof/"
+
+
 _DONE = ("met", "rehomed")
 
 
@@ -117,18 +127,18 @@ def _walk_ids(plan: dict[str, Any], item_ids: set[str]) -> set[str]:
 
 def _roadmap_leg(slug: str, root: Path, base: str) -> list[str]:
     plan = _plan_disk(root, slug) or {}
-    shown = _git(root, "show", f"{base}:{_ROADMAP}")
+    shown = _git(root, "show", f"{base}:{_roadmap()}")
     before = _roadmap_items(shown.stdout if shown.returncode == 0 else None)
     try:
-        after = _roadmap_items((root / _ROADMAP).read_text(encoding="utf-8"))
+        after = _roadmap_items((root / _roadmap()).read_text(encoding="utf-8"))
     except OSError:
         after = None
     if before is None or after is None:
-        return [f"{_ROADMAP}: unreadable at the base or HEAD"]
+        return [f"{_roadmap()}: unreadable at the base or HEAD"]
     allowed = _walk_ids(plan, set(before) | set(after))
-    errors = [f"{_ROADMAP}: tier_item {i} added or removed" for i in sorted(set(before) ^ set(after))]
+    errors = [f"{_roadmap()}: tier_item {i} added or removed" for i in sorted(set(before) ^ set(after))]
     errors += [
-        f"{_ROADMAP}: tier_item {i} changed outside the plan's bookkeeping walk"
+        f"{_roadmap()}: tier_item {i} changed outside the plan's bookkeeping walk"
         for i in sorted(set(before) & set(after))
         if before[i] != after[i] and i not in allowed
     ]
@@ -137,29 +147,29 @@ def _roadmap_leg(slug: str, root: Path, base: str) -> list[str]:
 
 def _pull_request_legs(slug: str, root: Path, base: str, changed: list[str]) -> list[str]:
     errors = [
-        f"{p}: a proof PR touches only its proof file and {_ROADMAP}"
+        f"{p}: a proof PR touches only its proof file and {_roadmap()}"
         for p in changed
-        if p not in (proof_file.proof_rel(slug), _ROADMAP)
+        if p not in (proof_file.proof_rel(slug), _roadmap())
     ]
     plan = _plan_disk(root, slug) or {}
     expected = pmp.expected_trailer(plan, proof_file.load_at(root, base, slug)[0], _proof_disk(root, slug))
     found = _committed_trailer_union(root, base)
     if set(found) != set(expected):
         errors.append(f"{proof_file.proof_rel(slug)}: branch-commit Resolves trailers {found} != expected {expected}")
-    if _ROADMAP in changed:
+    if _roadmap() in changed:
         errors += _roadmap_leg(slug, root, base)
     return errors
 
 
 def _anchor(root: Path) -> str | None:
-    out = _git(root, "log", "--diff-filter=A", "--format=%H", "--", _CONTRACT)
+    out = _git(root, "log", "--diff-filter=A", "--format=%H", "--", pmp.contract_path())
     lines = out.stdout.split() if out.returncode == 0 else []
     return lines[0] if lines else None
 
 
 def _declared_gated(root: Path) -> list[tuple[str, dict[str, Any]]]:
     found = []
-    for path in sorted((root / _PLANS).glob("PLAN-*.yaml")):
+    for path in sorted((root / _plans()).glob("PLAN-*.yaml")):
         text = path.read_text(encoding="utf-8")
         if "after_merge_due_days" not in text:
             continue
@@ -197,7 +207,7 @@ def _done_invariant(root: Path, base: str) -> tuple[list[str], int]:
     if anchor is None:
         return [f"{_CONTRACT_NAME}: its first-add commit does not resolve while declared proof-gated plans exist"], len(gated)
     try:
-        items = _roadmap_items((root / _ROADMAP).read_text(encoding="utf-8")) or {}
+        items = _roadmap_items((root / _roadmap()).read_text(encoding="utf-8")) or {}
     except OSError:
         items = {}
     errors: list[str] = []
@@ -235,10 +245,10 @@ def validate_post_merge_proof(
     changed_files = changed if changed is not None else _common.get_changed_files(root)
     in_push = (_common.push_context_base(root) if push_base is _UNSET else push_base) is not None
     errors: list[str] = []
-    proofs = [p for p in changed_files if p.startswith(_PROOF_DIR)]
+    proofs = [p for p in changed_files if p.startswith(_proof_dir())]
     off = [p for p in proofs if proof_file.slug_of(p) is None]
     errors += [f"{p}: off the proof path grammar docs/plans/proof/<slug>.yaml" for p in off]
-    errors += [f"{p}: a proof file is never deleted or renamed" for p in _deleted(root, diff_base, _PROOF_DIR)]
+    errors += [f"{p}: a proof file is never deleted or renamed" for p in _deleted(root, diff_base, _proof_dir())]
     slugs = {s for s in map(proof_file.slug_of, proofs) if s}
     for plan_path in _common.plan_paths_from_changed(changed_files):
         slug = Path(plan_path).stem.removeprefix("PLAN-")
@@ -247,9 +257,9 @@ def validate_post_merge_proof(
             errors += [f"{plan_path}: {m}" for m in pmp.gated_set_change(before, now)]
             if (root / proof_file.proof_rel(slug)).exists():
                 slugs.add(slug)
-    for deleted in _deleted(root, diff_base, _PLANS):
+    for deleted in _deleted(root, diff_base, _plans()):
         slug = Path(deleted).stem.removeprefix("PLAN-")
-        if deleted.startswith(f"{_PLANS}PLAN-") and _gated_declared_at(root, diff_base, slug):
+        if deleted.startswith(f"{_plans()}PLAN-") and _gated_declared_at(root, diff_base, slug):
             errors.append(f"{deleted}: a declared proof-gated plan is never deleted")
     shapes: list[re.Pattern[str]] = []
     if slugs:
@@ -266,7 +276,7 @@ def validate_post_merge_proof(
             for slug in sorted({s for s in map(proof_file.slug_of, proofs) if s}):
                 errors += _pull_request_legs(slug, root, diff_base, changed_files)
     count = 0
-    if any(p in (_ROADMAP,) or p.startswith(_PLANS) for p in changed_files):
+    if any(p in (_roadmap(),) or p.startswith(_plans()) for p in changed_files):
         done_errors, count = _done_invariant(root, diff_base)
         errors += done_errors
     for error in errors:
