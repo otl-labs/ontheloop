@@ -10,10 +10,10 @@ Nothing here raises at import. Stdlib and scripts.paths only.
 from __future__ import annotations
 
 from importlib.resources.abc import Traversable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from scripts.paths.roles import PathRoleError, bad_path
-from scripts.paths.roots import CONTRACTS_REL, ProjectPaths, current
+from scripts.paths.roots import CONTRACTS_REL, ProjectPaths, current, release_root
 
 
 class BadContractName(PathRoleError):
@@ -38,6 +38,11 @@ def contract(name: str, paths: ProjectPaths | None = None) -> Path:
     return contracts_dir(paths) / _checked(name)
 
 
+def contract_rel(name: str) -> str:
+    """A contract's path relative to the project root, for git arguments run at cwd = the project root (SA-19)."""
+    return PurePosixPath(CONTRACTS_REL, _checked(name)).as_posix()
+
+
 def contract_schema(name: str, paths: ProjectPaths | None = None) -> Traversable:
-    active = paths if paths is not None else current()
-    return active.release_root / CONTRACTS_REL / _checked(name)
+    base = paths.release_root if paths is not None else release_root()
+    return base / CONTRACTS_REL / _checked(name)
