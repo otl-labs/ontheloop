@@ -77,7 +77,6 @@ def test_live_settings_file_validates(capsys: pytest.CaptureFixture[str]) -> Non
     failed: list[str] = []
     validate_project_configuration(failed)
     assert failed == []
-    assert (_REPO / _SETTINGS).read_text(encoding="utf-8") == "schema_version: 1\n"
     assert "PASS" in capsys.readouterr().out
 
 

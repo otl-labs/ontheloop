@@ -23,6 +23,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
+from scripts.history_scrub.commit_map import CommitMap
 from scripts.rec_episode import run_episode
 
 SETTLE_MINUTES = 45
@@ -104,6 +105,14 @@ def _head_is_old(runner: Callable[[list[str]], str], head_latest: str) -> bool:
         return True
 
 
+def _translated(record: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """A copy of the record whose source_git_sha reads through the commit map at origin/main (the stored record is never
+    rewritten); an unmapped or null sha is unchanged, so _is_fresh's fail-closed cases hold."""
+    if not record or not record.get("source_git_sha"):
+        return record
+    return {**record, "source_git_sha": CommitMap(".").new_for(str(record["source_git_sha"]))}
+
+
 def _stale_functions(
     functions: list[str],
     read: Callable[[str], Optional[dict[str, Any]]],
@@ -124,7 +133,7 @@ def _stale_functions(
     if target is None and not note:
         note = " No settled green main commit was found; compared against HEAD instead."
     reference = runner(["git", "log", "-1", "--format=%H", target, "--", *pathspecs]).strip() if target else head_latest
-    records = {fn: read(fn) for fn in functions}
+    records = {fn: _translated(read(fn)) for fn in functions}
     stale = [fn for fn, rec in records.items() if not _is_fresh(rec, reference, runner, pathspecs)]
     if reference != head_latest and head_latest:
         behind = [fn for fn, rec in records.items() if not _is_fresh(rec, head_latest, runner, pathspecs)]

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from scripts.llm import tier_selection
-from scripts.personas.dual_run import registration
+from scripts.personas.dual_run import alignment, registration
 from scripts.personas.dual_run.judge import HeadResult
 from scripts.personas.dual_run.pairing import CONFIG, yaml_dict
 from scripts.personas.dual_run.registration import Row, commits, show, tree_hash
@@ -48,6 +48,7 @@ class Reads:
     actions_only_revise_share: float | None
     variance: dict[str, Any]
     boundaries: list[float] = field(default_factory=list)
+    alignment: dict[str, Any] | None = None
 
 
 def _paired(h: HeadResult) -> bool:
@@ -199,6 +200,10 @@ def count_window(
     }
     if row.tracked_severities:
         ceilings["missed_tracked_share"] = _share(sum(bool(h.detail.get("missed_tracked")) for h in paired), len(paired))
+    aligned = None
+    if row.alignment_severities:
+        aligned = alignment.window_alignment([h.detail.get("alignment") for h in paired])
+        ceilings["missed_noted_share"] = aligned["missed_noted_share"]
     breached = [k for k, v in ceilings.items() if v is not None and v > row.ceilings.get(k, 1.0)]
     revise_n = len(revise_pairs)
     validity = {
@@ -226,6 +231,7 @@ def count_window(
         actions_only_revise_share=_share(sum(bool(h.detail.get("actions_only_revise")) for h in paired), len(paired)),
         variance=variance,
         boundaries=boundaries,
+        alignment=aligned,
     )
 
 

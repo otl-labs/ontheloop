@@ -1,0 +1,84 @@
+# Class D contract for the item-outcome ledger a pipeline plan carries (Decisions 298 and 299; rec-5990).
+# validate_plan_item_outcomes reads trigger below at check time and scripts/roadmap/plan_item_outcomes.py enforces
+# grammar; neither holds a second copy of what is written here.
+contract:
+  id: item-outcomes
+  class: D
+  contract_version: 1
+  status: draft
+  description: >-
+    The item_outcomes ledger of a plan that adds or changes a pipeline (code that takes items from a source and acts on
+    each: sends, files, closes, re-runs or holds them), and the trigger by which validate_plan_item_outcomes fails an
+    added IMPLEMENTATION plan that carries none. Every outcome ends delivered, red or as a loss a Decision or rec accepts.
+  subject: item-outcomes
+  evaluator:
+    check: validate_plan_item_outcomes
+
+amendment_log:
+  - {date: "2026-12-03", semantic_break: false, change_class: field_add, summary: "Initial authoring (PLAN-item-outcome-ledger, rec-5990; Decisions 298 and 299)."}
+
+trigger:
+  workflow_file_pattern: '^\.github/workflows/[^/]+\.ya?ml$'
+  purpose_pattern: 'schedule|cron|workflow_run'
+  legs:
+    a: >-
+      A scope row with action Create whose file matches workflow_file_pattern and whose purpose matches
+      purpose_pattern (case-insensitive).
+    b: >-
+      A scope row with action Modify or Delete on a workflow file (workflow_file_pattern) whose purpose matches
+      purpose_pattern, or whose text on the checked tree has a schedule or workflow_run event (on as a mapping, a
+      string or a list; YAML's True key read as "on"). A path absent on the tree, an unparseable workflow, a mapping with
+      no on key, an on value that is null or not a string, list or mapping, or an empty or non-mapping document is a failure.
+    c: >-
+      A scope row of any action whose file is .github/workflows, starts with .github/workflows/ and does not match
+      workflow_file_pattern, or holds a glob character (*, ?, [): the check cannot tell which workflows it names.
+  path_normalisation: >-
+    Scope row paths are normalised before the legs read them: leading ./ stripped, posix normpath, backslash to slash.
+  residuals: >-
+    Owned by rec-5991's critique loss walk (Decision 298 clause 6): any pipeline the legs do not reach, such as one a push,
+    pull_request, pull_request_target, issue_comment or issues event starts (14 live workflows on 2026-12-03, among them
+    ci.yml, rec-autoclose.yml and notice-digest.yml; in leg b they would trip on ordinary CI edits), a workflow_call-only
+    workflow (deploy-gate.yml, called by 3 workflow_run pipelines), Lambda, EventBridge or dispatch-only pipelines and plans
+    touching no workflow; a scope amendment to an already merged plan; a Create row whose purpose describes a schedule
+    without the words purpose_pattern holds, since the workflow is not yet on the tree in the plan-first flow, and a Modify
+    row that adds a schedule to a workflow that has none on the tree, its purpose likewise silent; and Decision 299's
+    clause 1, which no check derives yet.
+
+grammar:
+  field: item_outcomes
+  keys:
+    pipeline: "bool, required"
+    not_pipeline_reason: "str of at least 20 stripped characters; required when pipeline is false, forbidden when true"
+    outcomes: "list, required and non-empty when pipeline is true; forbidden when false"
+    drain: "optional {arrival_per_day, capacity_per_pass, passes_per_day, deadline, measured}; forbidden when pipeline is false"
+    denominator: "str, required when pipeline is true: the count outside the pipeline the reconcile step reads; forbidden when false"
+    reconcile_step: "int, required when pipeline is true: a verification_plan step with after_merge true; forbidden when false"
+  outcome_row:
+    outcome: "str"
+    ends: [delivered, red, named_loss]
+    bound: "{kind: count | age, limit: str, failing_step: int}"
+    accepted_by: 'str matching ^(dec:\d+|rec-\d+)$'
+    rule: "a named_loss row carries exactly one of bound and accepted_by; a delivered or red row carries neither"
+  bound_kinds: [count, age]
+  drain_measured: >-
+    Each string reads "<number> <source> <YYYY-MM-DD>" or "<number> assumed -> <runtime check>"; checked for shape only.
+  failing_step: >-
+    The verification_plan step proving that the bound turns the named run red (a test or live read that exercises the limit),
+    not merely a step that exists.
+
+semantics:
+  - "pipeline (Decision 298 cl.1): true when the plan adds or changes code that takes items from a source and acts on each; a plan that trips the trigger but moves no items says why in not_pipeline_reason."
+  - "outcomes (cl.2): every outcome an item can end in; one that is neither delivered nor red carries a bound or names the Decision or rec accepting the loss. Counted, logged or retried next tick is not a bound."
+  - "drain (cl.3): items arriving per day, items one pass completes, passes per day and the deadline; every outside number takes the worst measured value and names its measurement and date, or is marked assumed with a runtime check that fails when wrong."
+  - "denominator (cl.4): the count from outside the pipeline that says how many items should arrive; a residual or waived expectation never covers a new stream."
+  - "reconcile_step (cl.5): an after-merge verification step reconciling one closed window: the denominator's items equal those delivered plus each named outcome that was not, with deferred and unaccounted items at zero. A sample row or at least 1 proves arrival, not completeness."
+  - "The checked tree (the PR head) stands for main in clause 6's on main, since a plan PR changes no workflow."
+  - "Narrowing trigger.purpose_pattern or workflow_file_pattern narrows clause 6's coverage, so it needs a new Decision entry, never a contract-only edit."
+
+judgement:
+  statement: >-
+    What stays judgement, owned by plan critique until rec-5991's loss-walk step (Decision 181 cl.2): completeness of the
+    outcomes list, truth of the numbers, that the denominator is outside the pipeline, whether drain is required (cl.3's
+    deadline case), and that each bound.failing_step and the reconcile_step prove what they claim (the check sees only that
+    they exist and that the reconcile step is after_merge). The one mechanical surface for a build-PR ledger edit is
+    implement-scope-boundary.yaml's prohibited_field_edits arm (item_outcomes); everything else is rec-5991's.

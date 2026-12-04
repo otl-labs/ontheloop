@@ -113,4 +113,24 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         full_segment="full_after_lint",
     ),
+    # PLAN-scheduling-port-adapter-choice (rec-5970, Decision 297).
+    Entry(
+        name="validate_schedule_register",
+        module="scripts.checks.misc.validate_schedule_register",
+        attr="validate_schedule_register",
+        pre=True,
+        pre_globs=(
+            *COMMON_GLOBS,
+            "scripts/checks/registry.py",
+            ".github/workflows/**",
+            "config/lambda/scheduled_workflow_dispatcher/**",
+            "docs/contracts/ports.yaml",
+            "docs/contracts/project-configuration.yaml",
+            "ontheloop/project.yaml",
+            "scripts/checks/misc/validate_schedule_register.py",
+            "scripts/settings/**",
+            "scripts/paths/**",
+        ),
+        full_segment="full_after_lint",
+    ),
 )
