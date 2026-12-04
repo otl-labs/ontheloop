@@ -62,7 +62,8 @@ scope:
     action: Modify
     purpose: >-
       main_sensor_liveness prints one line per unreadable peer ("[convergence_health] sensor_liveness UNREADABLE
-      <loop>: <error>") and returns 1 when result["unreadable"] is non-empty, after dispatch_integrity has run, so the
+      <loop>: <error>") and returns 1 when result.get("unreadable") is non-empty (a defaulted read: existing tests
+      mock detect_stale_loops with dicts that carry no unreadable key), after dispatch_integrity has run, so the
       step goes red and the heartbeat is withheld. Every existing exit path is unchanged.
     new_imports: []
   - file: terraform/personal/oidc_ci_roles.tf
@@ -81,7 +82,8 @@ scope:
       agent-platform-convergence-health-liveness-sweep-dead-man: namespace AgentPlatform/ConvergenceHealth, metric
       LivenessSweepSucceeded, statistic SampleCount, period 3600, evaluation_periods 2, threshold 1,
       LessThanThreshold, treat_missing_data breaching, actions_enabled = local.workflow_dispatch_production (on in
-      sandbox, off in SIT, where nothing emits), alarm_actions [aws_sns_topic.alerts.arn], literal tags in the S3
+      sandbox, off in SIT, where nothing emits), alarm_actions and ok_actions [aws_sns_topic.alerts.arn] (a
+      recovery mail ends a latch, so a later dead host is a fresh ALARM mail), literal tags in the S3
       charset. A header comment names rec-6000 and the second-substrate reason. A new file so rec-5972's rows in
       scheduled_workflow_dispatch.tf stay untouched.
     new_imports: []
@@ -114,11 +116,13 @@ scope:
       on main: the first peer's RuntimeError aborts the sweep and nothing is filed).
       test_unreadable_is_empty_when_every_peer_reads: a healthy tick returns unreadable == {} and the same stale
       lists as before. test_dead_success_query_alone_makes_the_peer_unreadable: only the peer's status=success query
-      returns no payload; the peer is in unreadable and in neither stale list nor the result's cadence-assessed
-      peers. test_fleet_threshold_ignores_an_unreadable_peer: three stale peers plus one peer whose cron is
+      returns no payload; the peer is in result["unreadable"] and in neither result["stale"] nor
+      result["stale_success"]. test_fleet_threshold_ignores_an_unreadable_peer: three stale peers plus one peer whose cron is
       unclassifiable; the fleet rec is filed and the fourth peer is in unreadable. test_probe_still_raises_on_an_unreadable_peer:
       stale_peers_for_probe with a dead query raises (the oracle keeps failing loud). Also holds TestStalePeersForProbe
-      moved whole from test_sensor_liveness.py.
+      moved whole from test_sensor_liveness.py; the fixtures it and the new nodes need (_gh_caller, _run,
+      _git_runner, _portal_spy, NOW, PEERS, LOOP, THRESHOLD, CRON) are duplicated locally, the
+      test_sensor_liveness_success.py precedent (no cross-test import; tests/fixtures is out of scope).
     new_imports: [scripts.convergence_health.sensor_liveness, scripts.convergence_health.sensor_liveness_peers]
   - file: tests/convergence_health/test___main__.py
     action: Modify
@@ -137,7 +141,7 @@ scope:
       refs/heads/main; its run puts metric LivenessSweepSucceeded in namespace AgentPlatform/ConvergenceHealth.
       test_dead_man_alarm_watches_the_heartbeat: convergence_health_heartbeat.tf's alarm names the same namespace and
       metric (read from the workflow, not restated), SampleCount, period 3600, evaluation_periods 2, threshold 1,
-      LessThanThreshold, treat_missing_data breaching, alarm_actions the alerts topic.
+      LessThanThreshold, treat_missing_data breaching, alarm_actions and ok_actions the alerts topic.
       test_branch_role_may_put_only_the_heartbeat_namespace: oidc_ci_roles.tf's github_ci_branch document holds
       exactly one statement with cloudwatch:PutMetricData, conditioned StringEquals cloudwatch:namespace on the
       workflow's namespace.
@@ -205,11 +209,12 @@ verification_plan:
     graduation_waiver_reason: Whole-suite runs of the touched modules; the fast tier selects them on change.
   - step: 3
     phase: pre-deploy
-    action: The two NEAR_CAP files stay at or under 500 SLOC by validate_sloc_limits with no budget row (on the build head); provider-free Terraform checks on the two .tf files (Decision 119), the HCL screen and the tag charset.
+    action: The two NEAR_CAP files stay at or under 500 SLOC (validate_sloc_limits' line rule, which --pre also enforces) with no budget row (on the build head); provider-free Terraform checks on the two .tf files (Decision 119), the HCL screen and the tag charset.
     command: >-
-      bin/venv-python -c "from scripts.checks.sloc.sloc_limits import validate_sloc_limits as v; f = []; v(f);
-      assert not [x for x in f if 'sensor_liveness' in x], f" && ! grep -qE 'sensor_liveness.py|test_sensor_liveness.py'
-      config/sloc_budgets.yaml &&
+      bin/venv-python -c "from pathlib import Path; n = {f: sum(1 for l in Path(f).read_text().splitlines() if
+      l.strip() and not l.strip().startswith('#')) for f in ('scripts/convergence_health/sensor_liveness.py',
+      'tests/convergence_health/test_sensor_liveness.py')}; print('sloc', n); raise SystemExit(0 if max(n.values()) <=
+      500 else 1)" && ! grep -qE 'sensor_liveness.py|test_sensor_liveness.py' config/sloc_budgets.yaml &&
       terraform fmt -check terraform/personal/oidc_ci_roles.tf terraform/personal/convergence_health_heartbeat.tf &&
       bin/venv-python scripts/ci/terraform_hcl_screen.py screen --root terraform/personal && bin/venv-python -m
       scripts.checks.iam_tf.validate_terraform_tag_charset
@@ -241,10 +246,11 @@ verification_plan:
     action: Read the build PR's trusted plan comment and route.
     command: >-
       N=<build PR number>; gh api "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100" --jq '[.[] | select(.body
-      | test("Plan: [0-9]+ to add"))] | last | .body' | grep -E "Plan: 1 to add, 1 to change, 0 to destroy|
-      aws_cloudwatch_metric_alarm.convergence_health_liveness_sweep_dead_man|aws_iam_role_policy.github_ci_branch|auto"
+      | test("Plan: [0-9]+ to add"))] | last | .body' > /tmp/lsd-plan.txt && grep -q "Plan: 1 to add, 1 to change, 0
+      to destroy" /tmp/lsd-plan.txt && grep -q aws_cloudwatch_metric_alarm.convergence_health_liveness_sweep_dead_man
+      /tmp/lsd-plan.txt && grep -q aws_iam_role_policy.github_ci_branch /tmp/lsd-plan.txt && echo PLAN_ROWS_OK
     expected: >-
-      Plan 1 to add, 1 to change, 0 to destroy; the add is
+      PLAN_ROWS_OK, and reading the printed body: plan 1 to add, 1 to change, 0 to destroy; the add is
       aws_cloudwatch_metric_alarm.convergence_health_liveness_sweep_dead_man, the change is
       aws_iam_role_policy.github_ci_branch, and the route is auto-apply.
     fix_if: Any other row or a gated route - stop and report to the plan owner; never re-plan with -target.
@@ -277,12 +283,10 @@ verification_plan:
       --metric-name LivenessSweepSucceeded --statistics SampleCount --period 3600 --start-time "$(date -u -d '-3 hours'
       +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --query 'length(Datapoints)' && aws cloudwatch describe-alarms
       --profile agent_platform --alarm-names agent-platform-convergence-health-liveness-sweep-dead-man --query
-      'MetricAlarms[0].StateValue' --output text && aws cloudwatch describe-alarm-history --profile agent_platform
-      --alarm-name agent-platform-convergence-health-liveness-sweep-dead-man --history-item-type StateUpdate --query
-      'AlarmHistoryItems[].HistorySummary' --output text
+      'MetricAlarms[0].[StateValue,StateReason,StateUpdatedTimestamp]' --output text
     expected: >-
-      At least 2 datapoints in the last 3 hours, then OK, then the state history (INSUFFICIENT_DATA to OK; an ALARM
-      before the first heartbeat is expected if the apply landed more than an hour before the first tick).
+      At least 2 datapoints in the last 3 hours, then OK with its state reason and update time (agent-platform-session
+      holds DescribeAlarms, not DescribeAlarmHistory).
     fix_if: No datapoint - read the heartbeat step log of the newest convergence-health run on main (AccessDenied means the apply had not landed or the grant is wrong).
     hermetic: false
     graduation: not-applicable
@@ -319,7 +323,8 @@ verification_plan:
       TriggeredRules equals dispatched plus skipped with no other status; dispatched equals the rows whose triggering
       actor is otl-workflow-dispatcher[bot]; those rows show success, failure (named in the report) or a cancelled
       job, never a skipped liveness step on a non-cancelled job; the SampleCount equals the success rows of every
-      event.
+      event, give or take the runs created in the day's last 15 minutes whose heartbeat may land after midnight (each
+      such carry-over run is listed by id).
     fix_if: >-
       A skipped liveness step on a non-cancelled job, a dispatched line with no bot run, or a SampleCount that differs
       from the success rows - a defect in this plan's wiring or the dispatcher; report it to the plan owner with the
@@ -432,6 +437,7 @@ context:
   - "Live probes 2026-12-04 (read-only): 95 dispatcher runs 2026-11-30 13:37Z to 12-04 12:37Z, max gap 2.0 h (one missed tick), so a two-period window tolerates one missed tick; branch role inline policy 5188 of 10240 bytes minified, 18 statements; 20 derived peers."
   - "Second substrate: CloudWatch judges absence on AWS's clock, so a GitHub outage, a skipped or red sweep or a dead dispatcher all read as missing data (breaching). Precedent Decision 267's not-fired alarms (scheduled_workflow_dispatch.tf) and ducklake_maintenance.tf's namespace-conditioned PutMetricData."
   - "rec-5974 (ws-ci-reform) keeps convergence-health on its own cron as the watchdog; the heartbeat alarm is independent of both dispatch paths, so rec-5974 needs no change."
+  - "Bound proof (critique LSD1-06, LSD2-06): failing_step 1 pins the window statically (TestLivenessHeartbeat: SampleCount < 1 over two 3600 s periods, missing data breaching); a fresh alarm need not pass through ALARM, so no live read can force the transition without an outage. VP 7 and 8 read the deployed alarm's configuration and state; the static proof is accepted as the bound's failing step."
   - "Graduated shards: all four keep their class node ids in test_sensor_liveness.py; sensor-liveness-anti-masking's three raise-expecting nodes are rewritten at equal strength (weakening_dispositions); sensor-liveness-episode-grain-verbs, sensor-liveness-peer-derivation-on-key and sensor-liveness-threshold-oracle are kept unchanged; actions-capacity-evaluator-and-steps is kept (its node ids are unchanged; one order assertion moves by one step) The build replaces each planned weakening key with the exact line validate_weakening_candidates prints."
   - "Overlaps (whoever builds second rebases): rec-5973 (ws-ci-reform) edits sensor_liveness.py and test_sensor_liveness.py; rec-6003 (ours) budget_ingest.py; rec-2854 (monitor lane for convergence-health's other reds) stays open, this plan extends it for the sweep only."
   - "plan_obligations lists PLAN-dispatched-loop-liveness-floor (rec-5126 closed) and PLAN-scheduled-workflow-dispatch (dispatcher live; 95 bot runs measured) as unbuilt; both are built, so no rebase order applies."
@@ -456,6 +462,21 @@ gate_rounds:
       - {id: "LSD1-09", severity: nit, origin: judgement, anchor: "execution_steps[1]", subject: "per-peer try location misnamed", disposition: fixed}
       - {id: "LSD1-10", severity: nit, origin: mechanical, anchor: "verification_plan[3]; verification_plan[9]", subject: "SLOC counter not the authoritative check; gh CLI in VP", disposition: fixed}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:03eaf4dbda198f75947b008eff01ed697aeb9553857512ee90733cf301f0a56f"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    findings:
+      - {id: "LSD2-01", severity: blocking, origin: judgement, anchor: "verification_plan[8].command", subject: "describe-alarm-history is denied to agent-platform-session", disposition: fixed}
+      - {id: "LSD2-02", severity: nit, origin: mechanical, anchor: "verification_plan[3].command", subject: "validate_sloc_limits failure label never names a file; assertion vacuous", disposition: fixed}
+      - {id: "LSD2-03", severity: nit, origin: judgement, anchor: "scope[scripts/convergence_health/__main__.py].purpose", subject: "result[unreadable] KeyError on existing mocks; use a defaulted read", disposition: fixed}
+      - {id: "LSD2-04", severity: nit, origin: mechanical, anchor: "scope[tests/convergence_health/test_sensor_liveness_peers.py].purpose", subject: "moved class needs helpers duplicated locally", disposition: fixed}
+      - {id: "LSD2-05", severity: nit, origin: judgement, anchor: "verification_plan[6].command", subject: "folded grep alternation does not discriminate", disposition: fixed}
+      - {id: "LSD2-06", severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[bound].failing_step", subject: "static bound proof; accept or point at a live read", disposition: fixed}
+      - {id: "LSD2-07", severity: nit, origin: judgement, anchor: "scope[tests/convergence_health/test_sensor_liveness_peers.py].purpose", subject: "name the observable result keys", disposition: fixed}
+      - {id: "LSD2-08", severity: nit, origin: judgement, anchor: "scope[terraform/personal/convergence_health_heartbeat.tf].purpose", subject: "no ok_actions latches a persistent red", disposition: fixed}
+      - {id: "LSD2-09", severity: nit, origin: judgement, anchor: "verification_plan[9].expected", subject: "midnight carry-over between created day and heartbeat day", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
