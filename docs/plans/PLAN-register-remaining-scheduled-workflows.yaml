@@ -192,9 +192,11 @@ scope:
       block of the workflow (workflow, job or step level) defines NAME from a literal or an allowlisted expression, or
       when NAME is AWS_REGION or AWS_DEFAULT_REGION (exported by ./.github/actions/aws-region and
       aws-actions/configure-aws-credentials from the repository's region config); a name a run appends to $GITHUB_ENV,
-      a script exports or a third-party action sets is therefore refused unless it is one of those two. (4) "action
-      body": the steps of every local action (uses: ./... ; its action.yml) and every called reusable workflow
-      (uses: ./.github/workflows/...) that a register workflow uses are checked by the same expression allowlist, which
+      a script exports or a third-party action sets is therefore refused unless it is one of those two, and a run in a
+      register workflow or a body it uses that appends AWS_REGION or AWS_DEFAULT_REGION to $GITHUB_ENV is refused. (4)
+      "action body": the steps of every local action (uses: ./... ; its action.yml) and every called reusable workflow
+      (uses: ./.github/workflows/...) that a register workflow uses, followed transitively through each body's own
+      uses: ./..., are checked by the same expression allowlist, which
       inside such a body also admits inputs.<name> (the caller's with, already checked) and github.action_path; any
       github.event form there is refused, because the body sees the caller's event. (5) "llm secret" also scans a
       reusable-workflow job's explicit secrets: map. Nodes: test_register_red_case_github_env_route (a run appends
@@ -210,11 +212,24 @@ scope:
       secrets.ANTHROPIC_API_KEY }} tool), test_register_red_case_env_without_visible_definer (a run pastes ${{ env.X }}
       where X has no env block definer), test_register_red_case_third_party_with_reads_inputs (actions/checkout with
       ref: ${{ inputs.ref }}), and test_register_green_case_third_party_with (configure-aws-credentials with
-      aws-region: ${{ env.AWS_REGION }}, actions/checkout with ref: ${{ needs.a.outputs.sha }}). Checked 2026-12-04 over the 20
+      aws-region: ${{ env.AWS_REGION }}, actions/checkout with ref: ${{ needs.a.outputs.sha }}). (7) "input sink": the
+      sink-independent backstop. Anywhere in a register workflow's text, and github.event.inputs anywhere in a body it
+      uses, an expression naming inputs or github.event.inputs in any form may stand only as the value of an env-block
+      entry (workflow, job or step env) or inside an if condition; so container and services images, runs-on,
+      working-directory, defaults.run, a docker action's args and any other key holding one are refused. Further nodes:
+      test_register_red_case_input_outside_env_and_if (parametrized over container image, services image, runs-on,
+      working-directory, defaults.run working-directory and a docker local action's args, each ${{ inputs.x }}),
+      test_register_red_case_region_rewritten_through_github_env (a run appends AWS_REGION=... to $GITHUB_ENV),
+      test_register_red_case_nested_action_body (a tmp_path local action whose body uses a second local action that
+      pastes ${{ github.event.inputs.x }}), and test_register_green_case_inputs_in_env_and_if (an input read in a step
+      env value and in an if). Checked 2026-12-04 over the 20
       register workflows and the three local actions they use (aws-region, materialise-tfvars, terraform-init-retry):
       six workflows append DUCKLAKE_*_URL to $GITHUB_ENV and read it only as shell $NAME, the env reads in code or with
       are env.AWS_DEFAULT_REGION, env.AWS_REGION and env.WORKDIR (a literal in terraform-drift's workflow env), no
-      third-party with names inputs or github.event.inputs, the _LLM_SECRET pattern matches nowhere in the 20 files or
+      third-party with names inputs or github.event.inputs, every input-naming expression outside cost-reconciliation
+      and ci-rca-inactivity-sweep's runs is an env value (convergence-health, backlog-health, ci-rca-watchdog,
+      telemetry-verification), no run writes AWS_REGION or AWS_DEFAULT_REGION to $GITHUB_ENV, no action body uses
+      another local action, the _LLM_SECRET pattern matches nowhere in the 20 files or
       the three action bodies, the action bodies use only inputs.*, github.action_path and their own step
       outputs in outputs.value (not a step), and no job carries a secrets: map. A pre-build simulation over the 20 register workflows (2026-12-04) flags only cost-reconciliation and
       ci-rca-inactivity-sweep, both fixed in their rows; terraform-drift's local-action with env.WORKDIR and
@@ -290,7 +305,7 @@ infrastructure_dependencies:
   - "data-pipeline Lambda (active manifest): the register and handler ship in its zip through deploy-prod-lambdas.yml after main is green (VP step 9); no Terraform change"
 acceptance_criteria:
   - every .github/workflows/*.yml declaring on.schedule is a register row, and no register workflow names the dispatcher bot
-  - a register workflow whose run, github-script or local-action input, or a local action or reusable workflow body it uses, holds a ${{ }} expression outside the allowlist (including env.NAME with no visible env-block definer, other than AWS_REGION and AWS_DEFAULT_REGION), whose third-party action with names inputs, or whose text or used bodies name an LLM secret anywhere or pass secrets inherit, fails the guard test
+  - a register workflow whose run, github-script or local-action input, or a local action or reusable workflow body it uses, holds a ${{ }} expression outside the allowlist (including env.NAME with no visible env-block definer, other than AWS_REGION and AWS_DEFAULT_REGION), whose third-party action with names inputs, that names inputs anywhere but an env-block value or an if condition, or whose text or used bodies name an LLM secret anywhere or pass secrets inherit, fails the guard test
   - the dispatcher skips a tick only for a schedule or workflow_dispatch run on main in the window that did not conclude skipped or cancelled
   - the stack test holds a rule for every register row outside the interim rec-5972 pending set and for no row inside it
   - the deployed dispatcher's smoke lists every register row
@@ -321,6 +336,10 @@ verification_plan:
       "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_red_case_env_without_visible_definer"
       "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_red_case_third_party_with_reads_inputs"
       "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_green_case_third_party_with"
+      "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_red_case_input_outside_env_and_if"
+      "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_red_case_region_rewritten_through_github_env"
+      "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_red_case_nested_action_body"
+      "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_green_case_inputs_in_env_and_if"
       "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_dispatchable_workflow_is_registered_or_guarded" -q
     expected: all pass, so every one of the 20 register workflows and the local actions they use clear the no-bot, no-LLM and expression-allowlist rules
     fix_if: a register workflow fails expression in code; move the value into step env, never widen the allowlist
@@ -713,6 +732,7 @@ item_outcomes:
     - {outcome: "skipped: a schedule run, or a no-input workflow_dispatch run, on main that did not conclude skipped or cancelled was created inside the skip window, and that run does the tick's work", ends: delivered}
     - {outcome: "skipped for a main workflow_dispatch run whose inputs change its work (convergence-health diagnose) inside the window: the tick's work is not done", ends: named_loss, bound: {kind: age, limit: "two periods plus one hour since the last credited run (the tight liveness floor, sensor_liveness_dispatch.cadence_floor)", failing_step: 13}}
     - {outcome: "skipped for a qualifying run in progress inside the window that later concludes skipped or cancelled: the tick's work is not done; reachable only once rec-5974 stands cron runs down", ends: named_loss, accepted_by: "rec-5974"}
+    - {outcome: "skipped for a qualifying run that later concludes failure, timed_out or startup_failure: the tick's work failed in that run", ends: red}
     - {outcome: "raised: unknown schedule, key, token or GitHub error; the Lambda Errors alarm turns red", ends: red}
     - {outcome: "disabled: WORKFLOW_DISPATCH_ENABLED is not true (the SIT copy, which dispatches nothing)", ends: named_loss, accepted_by: "dec:267"}
   reconcile_step: 12
@@ -929,22 +949,52 @@ gate_rounds:
         anchor: "verification_plan[6].command"
         subject: "trailing grep covers all 17 stems"
         disposition: fixed
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    findings:
+      - id: "r4:B1"
+        severity: blocking
+        origin: judgement
+        anchor: "scope[tests/verify_ci_workflow/test_dispatch_bot_guard.py].purpose"
+        subject: "rule (7) input sinks only env values and if; region GITHUB_ENV rewrite refused; bodies followed transitively; four nodes"
+        disposition: fixed
+      - id: "r4:N1"
+        severity: nit
+        origin: mechanical
+        anchor: "execution_steps[2,7]"
+        subject: "guard step names rules (1)-(7); VP 12 added after merge"
+        disposition: fixed
+      - id: "r4:N2"
+        severity: nit
+        origin: mechanical
+        anchor: "pre_implementation_checklist[2]"
+        subject: "298 added"
+        disposition: fixed
+      - id: "r4:N3"
+        severity: nit
+        origin: judgement
+        anchor: "item_outcomes.outcomes[1]"
+        subject: "failed qualifying run listed as red"
+        disposition: fixed
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
-  - only the plan-cited decision sections (267, 297, 235, 205, 250, 283)
+  - only the plan-cited decision sections (267, 297, 235, 205, 250, 283, 298)
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
   - rec-5970 and rec-5126 are closed (read back with recs_by_ids); stop if either is open
 execution_steps:
   - Register - add the 17 rows and the header sentence per its scope row; run VP 5
   - Workflows - remove the refusal from each of the 17 per its scope row, and move the pasted values into step env in cost-reconciliation.yml and ci-rca-inactivity-sweep.yml; run VP 6
-  - Guard test - add the acceptance node, the job-env LLM secret and input-in-run rules with their red and green nodes; run VP 1 and VP 2
+  - Guard test - add the acceptance node and rules (1)-(7) per its scope row (LLM secret over whole text and bodies, secrets inherit and secrets maps, expression allowlist in code, env without a visible definer, action and reusable bodies followed transitively, third-party with, input sinks) with their red and green nodes; run VP 1 and VP 2
   - Handler - rec-6010 filter and docstring; update the handler tests; run VP 3
   - Stack test - the interim pending set, its findings and red cases; run VP 4
   - Deploy smoke - the 20-name literal in deploy-prod-lambdas.yml and the derived wiring assertion; then the fixture swaps and the feedback-loop inversion; run VP 7
   - Record weakening candidates (context), then run VP 8; post the #1963 file-edit notice before merge if the planning thread has not
-  - Squash-merge with the trailer Resolves rec-5971, rec-6010, rec-5245; then VP 9, 10 and 11 (Decision 55 on any unrecoverable failure)
+  - Squash-merge with the trailer Resolves rec-5971, rec-6010, rec-5245; then VP 9, 10, 11 and, 24 h after VP 9's deploy, VP 12 (Decision 55 on any unrecoverable failure)
   - 'Report: what was implemented, verification results'
 rollback: >-
   Revert the squash commit; the next governed deploy ships the three-row register again. No rule exists for the new rows,
