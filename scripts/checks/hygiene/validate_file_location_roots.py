@@ -31,6 +31,16 @@ dropping out of both totals, a non-code file inside a directory that also holds 
 reported as a directory join), split module rows such as scripts/validate.py never scanned, a wildcard spelling of a
 single file reported as a glob, and a tracked-set-only change (a new docs file matching an existing literal) not
 selecting the check under --pre, so the package and stale-row findings can first fire on the full tier.
+
+Zero lock (rec-5941, scripts/checks/hygiene/_zero_lock.py): a directory (the parent of a core-tree .py file, non-recursive)
+whose modules hold zero module-location roots (or zero gated repository paths) at the base must hold zero of that kind at
+head, and so must a new subdirectory under it, so a move that nets out across the diff cannot regress a migrated package.
+Each counter is locked on its own. Blind spots: a module unparseable on either side drops from its directory's totals; a
+directory with no ancestor holding a .py at the base is not locked; a diff whose only file in a directory is EXEMPT does not
+select that directory, since the pairs drop EXEMPT paths; a module moved into a new subpackage under any directory that was
+zero at the base fails until its sites are mediated, with no marker route. Intended policy: the scripts/ root row is
+repository_only, so scripts/ is gated-zero by construction and every new shipping package directly under scripts/ is
+gated-locked from creation, not only migrated packages.
 """
 
 from __future__ import annotations
@@ -43,7 +53,7 @@ from collections import Counter
 from pathlib import Path
 
 from scripts.checks import _common, registry
-from scripts.checks.hygiene import _repo_paths
+from scripts.checks.hygiene import _repo_paths, _zero_lock
 
 TREES = _repo_paths.TREES
 GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
@@ -364,6 +374,16 @@ def validate_file_location_roots(failed: list[str], root: Path | None = None) ->
         if head > base_count:
             lines = ", ".join(str(n) for n in root_sites(_decode((tree / new).read_bytes()))[0])
             failed.append(f"{new}: module-location roots rose from {base_count} to {head} (lines {lines}); {_fix(new)}")
+    _zero_lock.check_zero_dirs(
+        tree,
+        base,
+        pairs,
+        failed,
+        roots_of=lambda text: root_sites(text)[0],
+        gated_of=_repo_paths.gated_counter(tree, base),
+        trees=TREES,
+        exempt=EXEMPT,
+    )
     changes = _test_changes(tree, base, failed)
     if changes is None:
         registry.examined(scanned, unit="source_files")

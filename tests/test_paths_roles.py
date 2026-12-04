@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from scripts.paths import PathRoleError, UnknownRole, resolve, role, role_table
-from scripts.paths.roles import DIRECTORY_ROOTS, ROLES_REL, load_roles, parse_roles
+from scripts.paths.roles import DIRECTORY_ROOTS, ROLES_REL, load_roles, parse_roles, reset_cache
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 from tests.fixtures.project_root import make_fixture_project
 
@@ -131,3 +131,50 @@ def test_roots_not_a_mapping_refused() -> None:
 def test_unreadable_table_fails_loudly(tmp_path: Path) -> None:
     with pytest.raises(PathRoleError, match="cannot read the role table"):
         load_roles(tmp_path)
+
+
+_TWO = "  a: {root: %s, path: %s, required: true}\n  b: {root: %s, path: %s, required: true}\n"
+
+
+@pytest.mark.parametrize(
+    "roots, rows",
+    [
+        ("{p: project_root}", _TWO % ("p", "docs/x.md", "p", "docs/x.md")),
+        ("{p: project_root}", _TWO % ("p", "docs/x/", "p", "docs/x")),
+        ("{p: project_root, q: project_root}", _TWO % ("p", "docs/x.md", "q", "docs/x.md")),
+        ("{p: project_root}", _TWO % ("p", "docs/Plans/", "p", "docs/plans/")),
+    ],
+)
+def test_duplicate_target_refused(roots: str, rows: str) -> None:
+    with pytest.raises(PathRoleError, match="name one target"):
+        parse_roles(_table(roots=roots, rows=rows), "label")
+
+
+def test_distinct_roots_may_share_a_path() -> None:
+    rows = _TWO % ("p", "docs/x.md", "i", "docs/x.md")
+    table = parse_roles(_table(roots="{p: project_root, i: instance_root}", rows=rows), "label")
+    assert set(table.roles) == {"a", "b"}
+
+
+def test_cache_reset_rereads_table(tmp_path: Path) -> None:
+    release = tmp_path / "release"
+    (release / ROLES_REL).parent.mkdir(parents=True)
+    (release / ROLES_REL).write_text(_VALID, encoding="utf-8")
+    try:
+        assert set(load_roles(release).roles) == {"a"}
+        (release / ROLES_REL).write_text(_VALID + "  b: {root: project, path: docs/b.md, required: true}\n", encoding="utf-8")
+        assert set(load_roles(release).roles) == {"a"}
+        reset_cache()
+        assert set(load_roles(release).roles) == {"a", "b"}
+    finally:
+        reset_cache()
+
+
+@pytest.mark.parametrize("path", ["C:/x", "D:x.yaml"])
+def test_drive_letter_path_refused(path: str) -> None:
+    with pytest.raises(PathRoleError):
+        parse_roles(_table(rows=f"  a: {{root: project, path: '{path}', required: true}}\n"), "label")
+
+
+def test_roles_rel_unchanged() -> None:
+    assert ROLES_REL == "docs/contracts/path-roles.yaml"

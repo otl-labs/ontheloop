@@ -16,15 +16,21 @@ import functools
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
 import yaml
 
-from scripts.paths.roots import ProjectPaths, current
+from scripts.paths.roots import CONTRACTS_REL, ProjectPaths, current
 
-ROLES_REL = "docs/contracts/path-roles.yaml"
+ROLES_REL = PurePosixPath(CONTRACTS_REL, "path-roles.yaml").as_posix()
+_ROOT_ATTR = {
+    "release_root": "release_root",
+    "project_root": "project_root",
+    "instance_root": "instance_root",
+    "runtime_root": "runtime_root",
+}
 DIRECTORY_ROOTS = frozenset({"release_root", "project_root", "instance_root", "runtime_root"})
 _NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _ROW_FIELDS = frozenset({"root", "path", "required"})
@@ -73,11 +79,13 @@ def _loader() -> type[yaml.SafeLoader]:
 _LOADER = _loader()
 
 
-def _bad_path(path: Any) -> str | None:
+def bad_path(path: Any) -> str | None:
     if not isinstance(path, str) or not path:
         return "must be a non-empty string"
     if path.startswith("/") or "\\" in path:
         return "must be relative with forward slashes"
+    if ":" in path.split("/")[0]:
+        return "has a drive letter or colon in its first segment"
     segments = path[:-1].split("/") if path.endswith("/") else path.split("/")
     if any(s in ("", ".", "..") for s in segments):
         return "has an empty, . or .. segment"
@@ -108,7 +116,7 @@ def _row(label: str, name: Any, row: Any, roots: Mapping[str, str]) -> Role:
         raise PathRoleError(f"{label}: roles.{name}.root {row['root']!r} is not a key of roots")
     if not isinstance(row["required"], bool):
         raise PathRoleError(f"{label}: roles.{name}.required must be a bool")
-    if problem := _bad_path(row["path"]):
+    if problem := bad_path(row["path"]):
         raise PathRoleError(f"{label}: roles.{name}.path {problem}")
     return Role(name, row["root"], row["path"], row["required"])
 
@@ -127,6 +135,12 @@ def parse_roles(text: str, label: str) -> RoleTable:
     if not isinstance(body["roles"], dict):
         raise PathRoleError(f"{label}: roles must be a mapping")
     roles = {name: _row(label, name, row, roots) for name, row in body["roles"].items()}
+    seen: dict[tuple[str, str], str] = {}
+    for found in roles.values():
+        target = (roots[found.root], found.path.rstrip("/").casefold())
+        if target in seen:
+            raise PathRoleError(f"{label}: roles {seen[target]} and {found.name} name one target ({found.root} {found.path})")
+        seen[target] = found.name
     return RoleTable(MappingProxyType(body), MappingProxyType(roots), MappingProxyType(roles))
 
 
@@ -140,6 +154,10 @@ def load_roles(release_root: Path) -> RoleTable:
     return parse_roles(text, str(path))
 
 
+def reset_cache() -> None:
+    load_roles.cache_clear()
+
+
 def role(name: str, paths: ProjectPaths | None = None) -> Path:
     active = paths if paths is not None else current()
     table = load_roles(active.release_root)
@@ -148,7 +166,7 @@ def role(name: str, paths: ProjectPaths | None = None) -> Path:
         raise UnknownRole(
             f"unknown role {name!r} in {active.release_root / ROLES_REL}; known roles: {', '.join(sorted(table.roles))}"
         )
-    return getattr(active, table.roots[found.root]) / found.path
+    return getattr(active, _ROOT_ATTR[table.roots[found.root]]) / found.path
 
 
 def role_table(paths: ProjectPaths | None = None) -> Mapping[str, Role]:

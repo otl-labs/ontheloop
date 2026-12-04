@@ -168,3 +168,19 @@ def test_missing_project_root_is_a_finding(tmp_path: Path) -> None:
     cfg = yaml.safe_load((root / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"))["files"]
     (root / cfg["project_file"]).unlink()
     assert "no project root" in _joined(check_path_roles(root)) or "holds no" in _joined(check_path_roles(root))
+
+
+def test_instance_and_project_role_on_one_target_refused(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    _edit(root, lambda b: b["roots"].setdefault("instance", "instance_root"))
+    _add(root, "x", {"root": "instance", "path": "x.md", "required": False})
+    _add(root, "y", {"root": "project", "path": "ontheloop/x.md", "required": False})
+    found = [f for f in check_path_roles(root) if "name one target" in f]
+    assert len(found) == 1 and "x" in found[0] and "y" in found[0]
+
+
+def test_release_and_project_role_on_one_path_pass(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    _add(root, "a_rel", {"root": "release", "path": "config/z.yaml", "required": False})
+    _add(root, "a_proj", {"root": "project", "path": "config/z.yaml", "required": False})
+    assert not [f for f in check_path_roles(root) if "name one target" in f]
