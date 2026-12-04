@@ -289,7 +289,7 @@ class TestWorkflowJob:
         assert len(crons) == 1 and crons[0].split()[4].isdigit()
         scan, file_recs = wf["jobs"]["scan"], wf["jobs"]["file-recs"]
         assert "id-token" not in _effective_permissions(wf, scan)
-        assert scan["if"] == "(github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]')"
+        assert "otl-workflow-dispatcher" not in str(scan.get("if", ""))
         assert file_recs["if"] == "github.ref == 'refs/heads/main'" and file_recs["needs"] == "scan"
         assert file_recs["permissions"] == {"id-token": "write", "contents": "read"}
         steps = file_recs["steps"]

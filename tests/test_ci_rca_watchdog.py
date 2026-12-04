@@ -435,7 +435,7 @@ def test_watchdog_workflow_shape() -> None:
     on = doc[True]
     assert on["schedule"] and "lookback_hours" in on["workflow_dispatch"]["inputs"] and "workflow_run" not in on
     job_def = doc["jobs"]["watch"]
-    assert job_def["if"] == "(github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]')"
+    assert "otl-workflow-dispatcher" not in str(job_def.get("if", ""))
     assert _perms(job_def) == {"contents": "read", "actions": "read", "issues": "write"}
     assert "id-token" not in text and "secrets." not in text and "claude" not in text.lower().replace("ci-rca", "")
     assert job_def["concurrency"] == {"group": "ci-rca-watchdog", "cancel-in-progress": False}

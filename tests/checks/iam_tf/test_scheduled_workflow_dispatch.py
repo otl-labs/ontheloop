@@ -34,6 +34,27 @@ _FUNCTION_ARN = "arn:aws:lambda:${var.aws_region}:${var.account_id}:function:${l
 _BOUNDARY = "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary"
 _ALARM_PREFIX = "agent-platform-workflow-dispatch"
 _MAP_RE = re.compile(r"^\{(.*)\}\[var\.environment\]$")
+_RULES_PENDING_REC_5972 = frozenset(
+    {
+        "backlog-health",
+        "ci-rca-inactivity-sweep",
+        "ci-rca-watchdog",
+        "codeql",
+        "cost-reconciliation",
+        "decision-census",
+        "dedup-probe",
+        "dependabot-stranded",
+        "derived-list-scan",
+        "feedback-loop",
+        "ghas-probe",
+        "persona-telemetry-send",
+        "security-detector-liveness",
+        "telemetry-arrival",
+        "telemetry-causal-chain",
+        "telemetry-golden-replay",
+        "telemetry-verification",
+    }
+)
 
 
 def _iam_roles_read_resources(text: str, sid: str = "IAMRolesRead") -> list[str]:
@@ -202,18 +223,25 @@ def _alarm_problems(tf: str, schedules: dict) -> list[str]:
             out.append(f"alarm treat_missing_data {name}")
     for row, spec in schedules.items():
         body = _resource_body(tf, "aws_cloudwatch_metric_alarm", f"workflow_dispatch_not_fired_{_row_resource(row)}") or ""
-        if _attr(body, "period") != str(spec["alarm_period_seconds"]):
+        if _attr(body, "period") != str(spec.get("alarm_period_seconds")):
             out.append(f"alarm period {row}")
-        if _attr(body, "evaluation_periods") != str(spec["alarm_evaluation_periods"]):
+        if _attr(body, "evaluation_periods") != str(spec.get("alarm_evaluation_periods")):
             out.append(f"alarm evaluation_periods {row}")
         if f"aws_cloudwatch_event_rule.workflow_dispatch_{_row_resource(row)}.name" not in body:
             out.append(f"alarm rule {row}")
     return out
 
 
-def _stack_problems(tf: str, oidc: str, ci: str, reg: dict) -> list[str]:
+def _stack_problems(tf: str, oidc: str, ci: str, reg: dict, pending: frozenset[str] = _RULES_PENDING_REC_5972) -> list[str]:
     out = _role_problems(tf) + _policy_problems(tf, reg["key_parameter"]) + _function_problems(tf) + _flag_problems(tf)
-    out += _rules_problems(tf, reg["schedules"]) + _alarm_problems(tf, reg["schedules"])
+    ruled = {row: spec for row, spec in reg["schedules"].items() if row not in pending}
+    out += _rules_problems(tf, ruled) + _alarm_problems(tf, ruled)
+    out += [f"pending name is not a row {name}" for name in sorted(pending - set(reg["schedules"]))]
+    out += [
+        f"pending row carries liveness_floor {row}"
+        for row in sorted(pending)
+        if reg["schedules"].get(row, {}).get("liveness_floor")
+    ]
     if _iam_roles_read_resources(oidc, "IAMPlatformRolesRead").count(_ROLE_ARN) != 1:
         out.append("oidc.tf IAMPlatformRolesRead")
     if _iam_roles_read_resources(ci, "ProdLambdaInvokeCI").count(_FUNCTION_ARN) != 1:
@@ -238,6 +266,8 @@ class TestScheduledWorkflowDispatch:
 
     def test_each_register_cron_matches_its_github_cron_and_alarm_covers_the_period(self) -> None:
         for row, spec in _register()["schedules"].items():
+            if row in _RULES_PENDING_REC_5972:
+                continue
             minute, hours = _aws_cron_minute_and_hours(spec["aws_cron"])
             assert (minute, hours) == _github_cron_minute_and_hours(spec["workflow"]), row
             assert spec["alarm_period_seconds"] >= hours * 3600, row
@@ -290,6 +320,16 @@ class TestScheduledWorkflowDispatchStackRedCases:
         reg = inputs[3]
         reg["schedules"]["extra-loop"] = dict(reg["schedules"]["terraform-drift"])
         assert _stack_problems(*inputs)
+
+    def test_pending_row_with_a_rule(self) -> None:
+        assert _stack_problems(*_real_inputs(), pending=_RULES_PENDING_REC_5972 | {"terraform-drift"})
+
+    def test_row_dropped_from_pending_without_a_rule(self) -> None:
+        problems = _stack_problems(*_real_inputs(), pending=_RULES_PENDING_REC_5972 - {"ghas-probe"})
+        assert "alarm period ghas-probe" in problems
+
+    def test_pending_name_not_a_row(self) -> None:
+        assert _stack_problems(*_real_inputs(), pending=_RULES_PENDING_REC_5972 | {"no-such-row"})
 
     def test_function_without_ignore_changes(self) -> None:
         assert _stack_with("ignore_changes = [source_code_hash]", "ignore_changes = [tags]")
