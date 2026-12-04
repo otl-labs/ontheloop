@@ -25,6 +25,13 @@ _LEAD = re.compile(r"^[\s:\-*`|)\]]+")
 PREFIX = {"plan_critic": "pc", "code_reviewer": "cr"}
 
 
+_MARKERS = re.compile(
+    r"\b(?:blocking|nit|mechanical|judge?ment|anchors?|scope|context|verification_plan|cites?)\b", re.IGNORECASE
+)
+_CODE_LIKE = re.compile(r"`[^`]*`|\b\w*_\w*\b|\banchors?\b[^)]*", re.IGNORECASE)
+_PLAN_PATH = re.compile(r"[\w./\-]+(?:\[[^\]]*\])+|[\w.\-]+/[\w./\-]+")
+
+
 class PacketError(RuntimeError):
     """A typed refusal; the message is a class word, never finding text."""
 
@@ -55,6 +62,14 @@ def title_from_text(text: str | None, finding_id: str | None, lane: str) -> str 
             if at:
                 return _LEAD.sub("", line[at.end() :]).strip() or None
     return None
+
+
+def has_claim_text(raw: str | None) -> bool:
+    """False when a raw title is only severity markers and anchors, with no words of the claim itself."""
+    if not raw:
+        return False
+    rest = _MARKERS.sub(" ", _PLAN_PATH.sub(" ", _CODE_LIKE.sub(" ", raw)))
+    return len(re.findall(r"[A-Za-z]{3,}", rest)) >= 2
 
 
 def step1_reason(kind: str, subject: str, collision: bool, status: str | None) -> str | None:
@@ -89,7 +104,7 @@ class _Input:
             for found in review.findings:
                 anchor = clean_anchor(anchor_of(found))
                 raw = title_of(lane, head.sha, review.run_ref, found.finding_id or "")
-                if anchor == REDACTED or not raw:
+                if anchor == REDACTED or not has_claim_text(raw):
                     continue
                 shape = (lane, anchor, raw)
                 if shape not in self.by_shape:

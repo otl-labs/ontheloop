@@ -47,7 +47,7 @@ def ctx(row: Any = CR) -> pairing.Context:
 
 def titles(missing: set[str] | None = None) -> packets.TitleOf:
     def of(lane: str, _head: str, _ref: str, fid: str) -> str | None:
-        return None if fid in (missing or set()) else f"title of {fid}"
+        return None if fid in (missing or set()) else f"the claim about {fid} is wrong"
 
     return of
 
@@ -105,6 +105,24 @@ def test_anchors_share_one_clean_rule_and_titleless_claims_drop() -> None:
 
 def test_titleless_decisive_claim_reads_unjudgeable() -> None:
     assert statuses(fetch_of([break_pr()], [item()], title_of=titles({"I2"}))) == ["unjudgeable_claim"]
+
+
+def test_marker_only_title_has_no_claim_text_and_reads_unjudgeable() -> None:
+    markers = [
+        "(blocking, mechanical: `validate_plan_documents._wording_check_gaps`).**",
+        "(nit, judgement; anchor `scope[.importlinter].purpose`, `verification_plan[4].fix_if`)",
+        'nit, judgement. Anchor: scope[a/b_c.py].purpose ("nearest ancestor present").',
+        "",
+    ]
+    assert not any(packets.has_claim_text(m) for m in markers)
+    assert packets.has_claim_text("The retry loop swallows the final exception and returns success.")
+    assert packets.has_claim_text('(nit, mechanical): "Fail by assertion" contradicts "modules absent".')
+
+    def title_of(lane: str, sha: str, run_ref: str, finding_id: str) -> str | None:
+        return "(blocking, mechanical: `validate_x.check`)" if finding_id == "I2" else "A real claim about the loop."
+
+    fetch = fetch_of([break_pr()], [item()], title_of=title_of)
+    assert statuses(fetch) == ["unjudgeable_claim"]
 
 
 def test_title_from_text_reads_each_lane_its_own_way() -> None:
