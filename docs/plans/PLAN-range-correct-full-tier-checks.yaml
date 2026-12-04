@@ -107,7 +107,9 @@ scope:
     validate_file_location_roots, validate_graduation_completeness, validate_merge_step, validate_verification_registry, validate_approval_routing,
     validate_weakening_dispositions (its own first-parent _judge_range goes dormant under legs, each leg holding one commit; it
     stays live for the --pre union of rec-5997), validate_handoff_full_tier, validate_tier_a_amendment_guard, validate_delegated_key_changes,
-    validate_mechanical_conflicts, validate_range_legs] (validate_mechanical_conflicts by the enforced rule: its closure imports
+    validate_mechanical_conflicts, validate_range_legs, validate_plan_item_outcomes] (validate_plan_item_outcomes added by scope amendment
+    2026-12-04: rec-5990 landed it after this plan merged; it judges the plans added in the diff against workflow files at head, so a
+    later commit in a batch could red an earlier plan''s verdict, and every plan-reading check is per_commit; validate_mechanical_conflicts by the enforced rule: its closure imports
     scripts.session.rebase_resolve, which references resolve_declared_plans; critique r3 CENSUS-02; the build re-runs the census,
     since closures grow); dynamic_loads: the non-literal loads the census cannot resolve, each with its target or none and a basis;
     union (validate_test_coverage named with a basis: it reaches get_status_aware_diff through a file-path load of scripts/test_coverage_checker.py,
@@ -174,7 +176,9 @@ scope:
     runs every classified check in that one head subprocess (legs off). Prints one line per failure
     label, ''<KIND> <prev8>..<head8> <check> <label>'' (a leg label keeps its ''[range leg <sha8>]'' prefix): KIND is RESIDUAL
     (dependencies_newer_than_commit) when uv.lock or pyproject.toml differs between the judged commit and the environment the
-    replay runs in (the current checkout''s lock), else RED; exits 0 only when no RED line printed.'
+    replay runs in (the current checkout''s lock), else RED; exits 0 only when no RED line printed. After each window it prints
+    ''TIMING <prev8>..<head8> legs=<s> union=<s>'' (whole seconds of wall-clock: all per_commit legs together, then the union
+    subprocess; scope amendment 2026-12-04, for VP step 5).'
 - file: tests/checks/test__range_legs.py
   action: Create
   purpose: 'range_pairs and the legs on synthetic git repos: one-commit range unchanged; three-commit legs with prefixed labels;
@@ -217,7 +221,8 @@ scope:
     leg.'
 - file: tests/ci/test_range_replay.py
   action: Create
-  purpose: Window parsing, --newest, union vs legs exit codes and residual attribution on synthetic repos.
+  purpose: 'Window parsing, --newest, union vs legs exit codes and residual attribution on synthetic repos; one TIMING line per
+    window with integer legs and union seconds (node test_timing_line_per_window).'
 - file: tests/fixtures/range_replay/probe_windows_2026-12-03.txt
   action: Create
   purpose: The 56 two- and four-merge windows of the 2026-12-03 probe ('head prev' per line), so VP step 4 needs nothing outside
@@ -271,6 +276,7 @@ verification_plan:
     tests/checks/deps/test_validate_range_legs.py::test_census_is_full_tier_only tests/checks/deps/test_validate_range_legs.py::test_leg_modules_repository_only_and_counter_clean
     tests/checks/deps/test_validate_range_legs.py::test_dynamic_load_reaching_diff_base_must_be_classified
     tests/ci/test_range_replay.py::test_union_red_legs_green_on_synthetic_window tests/ci/test_range_replay.py::test_residual_attributed_red_exits_zero
+    tests/ci/test_range_replay.py::test_timing_line_per_window
     tests/checks/ci_guards/test_validate_full_tier_range.py tests/checks/verification/test__manifest.py tests/checks/deps/test__manifest.py
     -q
   expected: Every selected node passes.
@@ -325,16 +331,19 @@ verification_plan:
   phase: pre-deploy
   action: 'Leg cost stays inside main-validate''s 90 min timeout: four-merge window under 120 s, the newest eight merges on origin/main (Decision
     254''s batch-size review point; not HEAD, whose chain starts with branch commits) under 600 s; the validate_range_legs census''s marginal cost after a warm import graph (what the full tier pays, the graph being shared with validate_pre_glob_closure), under 10 s.'
-  command: bash -c 'for w in "--window 7177bcf1..21c70f9a:120" "--window origin/main~8..origin/main:600"; do a=${w%:*}; lim=${w##*:}; s=$(date +%s); bin/venv-python
-    -m scripts.ci.range_replay $a >/dev/null; rc=$?; e=$(( $(date +%s) - s )); echo "$a rc=$rc elapsed=$e limit=$lim"; [ "$rc"
-    -eq 0 ] && [ "$e" -lt "$lim" ] || exit 1; done; bin/venv-python -c "import time; from pathlib import Path; from scripts.checks import registry; from scripts.checks.deps import
+  command: bash -c 'for w in "--window 7177bcf1..21c70f9a:120" "--window origin/main~8..origin/main:600"; do a=${w%:*}; lim=${w##*:}; o=$(mktemp); bin/venv-python
+    -m scripts.ci.range_replay $a > "$o"; rc=$?; e=$(sed -n "s/^TIMING [^ ]* legs=\([0-9]*\) .*/\1/p" "$o" | head -n 1); echo "$a rc=$rc legs=$e limit=$lim"; [ "$rc"
+    -eq 0 ] && [ -n "$e" ] && [ "$e" -lt "$lim" ] || exit 1; done; bin/venv-python -c "import time; from pathlib import Path; from scripts.checks import registry; from scripts.checks.deps import
     validate_pre_glob_closure as v; v._closure_view(Path(\".\").resolve()); t=time.monotonic(); f=[]; registry.resolve(\"validate_range_legs\")(f);
     d=time.monotonic()-t; print(\"census marginal=%.1f limit=10\" % d); assert not f, f; assert d < 10"'; r=$?; echo "budget=$r";
     exit $r
-  expected: Both replay lines rc=0 under their limits, census marginal under 10 s, budget=0 and exit status 0.
+  expected: Both replay lines rc=0 with legs under their limits, census marginal under 10 s, budget=0 and exit status 0. Scope
+    amendment 2026-12-04, approved by the operator by name (see context) - the limits bound the legs alone, as this step's action
+    says (measured at the build - four-merge legs 65 s; union subprocess 470-583 s, almost all validate_graduated_rerun and
+    validate_test_coverage, which every unbatched full tier already pays).
   fix_if: 'Census over 10 s: share validate_pre_glob_closure''s memoized graph. Over a replay limit: profile the per-commit clone and subprocess cost before merge. rc nonzero on the eight-merge
     window: a RED there is a real red on main or a leg defect; triage before claiming the bound; a union-check RED that reproduces
-    in the window head''s single-merge run (e.g. rec-5936) is INHERITED, as in step 3: list it and judge the timing from elapsed
+    in the window head''s single-merge run (e.g. rec-5936) is INHERITED, as in step 3: list it and judge the timing from the TIMING legs value
     alone.'
   hermetic: false
   graduation: not-applicable
@@ -421,6 +430,11 @@ test_obligations:
   verification_step: 2
   test_selector: tests/checks/test__range_leg_runner.py::test_runner_uses_commit_code_and_continues_after_raise
   red_green_expectation: red before (module absent), green after
+- source: scripts/ci/range_replay.py
+  behavior: prints one TIMING line per window, legs and union seconds apart, so VP step 5 bounds leg cost alone
+  verification_step: 2
+  test_selector: tests/ci/test_range_replay.py::test_timing_line_per_window
+  red_green_expectation: red before (no TIMING line), green after
 - source: tests/fixtures/range_replay/probe_windows_2026-12-03.txt
   behavior: window list for the sweep
   verification_step: 4
