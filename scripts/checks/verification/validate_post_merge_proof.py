@@ -24,6 +24,7 @@ from scripts.paths.roles import role_table
 _UNSET: Any = object()
 _ROADMAP = role_table()["roadmap"].path
 _CONTRACT = pmp._CONTRACT
+_CONTRACT_NAME = "post-merge-proof.yaml"
 _PLANS = role_table()["plans"].path
 _PROOF_DIR = f"{_PLANS}proof/"
 _DONE = ("met", "rehomed")
@@ -194,7 +195,7 @@ def _done_invariant(root: Path, base: str) -> tuple[list[str], int]:
         return [], 0
     anchor = _anchor(root)
     if anchor is None:
-        return [f"{_CONTRACT}: its first-add commit does not resolve while declared proof-gated plans exist"], len(gated)
+        return [f"{_CONTRACT_NAME}: its first-add commit does not resolve while declared proof-gated plans exist"], len(gated)
     try:
         items = _roadmap_items((root / _ROADMAP).read_text(encoding="utf-8")) or {}
     except OSError:

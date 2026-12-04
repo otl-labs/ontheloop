@@ -301,6 +301,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/ROADMAP-PLATFORM.yaml",
             "docs/contracts/post-merge-proof.yaml",
             "scripts/rec_trailer.py",
+            "scripts/history_scrub/commit_map.py",
             "scripts/ops_portal/**",
             "scripts/roadmap/approved_text.py",
             "scripts/roadmap/approved_words.py",
