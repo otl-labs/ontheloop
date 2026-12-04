@@ -5,8 +5,8 @@ handoff_policy:
 slug: dual-run-disposition-pass
 intent: >-
   Dispose the plan_critic and code_reviewer dual-run backlog (read-back window 2026-11-30..2026-12-03, about 140 items)
-  through evidence cards a blind judge marks claim by claim without learning which lane made a claim, gated by the
-  operator's own blind marks on a sample, write the append-only records docs/contracts/persona-dual-run.yaml already
+  through evidence cards a blind judge marks claim by claim without learning which lane made a claim (a "holds" needs
+  a fact on the card that the gate itself re-checks against the repository), write the append-only records docs/contracts/persona-dual-run.yaml already
   registers, and make the dual-run read-back print a per-persona strengths table, so persona prompt and image tuning
   during the open calibration windows rests on judged evidence (rec-5994; NS.8).
 plan_type: IMPLEMENTATION
@@ -16,24 +16,24 @@ phase: >-
   T4.29 c4 (DUAL-RUN) and T4.28 c5 support: judged disagreement evidence for the rec-5805 and rec-5753 calibration
   windows, read before either sets n with status counting. Closes no criterion.
 closes_criteria: []
-cites: [dec:229, dec:239]
+cites: [dec:229, dec:239, dec:298]
 amends: []
 introduces: []
 scope:
   - file: scripts/personas/disposition/__init__.py
     action: Create
     purpose: >-
-      Facade package (Decision 80/104/124 pattern) re-exporting the public surface of packets and derive. Lives outside
+      Facade package (Decision 80/104/124 pattern) re-exporting the public surface of packets, derive and gate. Lives outside
       scripts/personas/dual_run/, whose git tree hash is a registered reset source, so later fixes to the pass tooling
       never reset a count.
   - file: scripts/personas/disposition/__main__.py
     action: Create
     purpose: >-
       CLI `bin/venv-python -m scripts.personas.disposition <subcommand> --dir <pass dir>` with subcommands packets,
-      tells, sample, gate, records, coverage and report (behaviour in packets.py, screen.py and derive.py). --dir must
+      tells, sample, gate, records, coverage (with --planned) and report (behaviour in packets.py, screen.py, gate.py and derive.py). --dir must
       resolve (Path.resolve, symlinks followed) outside the repository checkout, the checkout root read through
       scripts.paths (current().project_root, never Path(__file__).parents[N], which validate_file_location_roots
-      counts), refused otherwise with exit 2, because packets, cards, keys, texts and marks hold
+      counts), refused otherwise with exit 2, because packets, cards, keys, texts and judgements hold
       finding text (public repository, Decision 290). Exit 0 on success, 1 on a typed error line.
   - file: scripts/personas/disposition/packets.py
     action: Create
@@ -46,8 +46,13 @@ scope:
       persona-verdict/<persona> whose findings line carries the item's actions_run_ref (anchor, severity from the JSON
       line; title from the matching "- <id>: <title>" line); in-session from the run's final text read through
       findings_read's masked content path (scripts.telemetry_content.fetch_row, Decision 239; each fetch retried up to 3
-      times, rec-5913), cached under <dir>/texts/; the raw title is the rest of the first line of that text containing
-      the finding's id. Anchors of both lanes pass through findings_record's own clean rule (SAFE, else the
+      times, rec-5913), cached under <dir>/texts/; the raw title (in-session lane only) is the rest of the first line of that text where
+      the finding's id stands in definitional position (at a bullet or bold start, or followed by ":" or " ("), else
+      of the first line containing it; when that rest is marker-only (nothing left after removing the id, severity and origin words
+      such as blocking, nit, mechanical, judgement, the anchor, paths, backticked identifiers, emphasis and
+      punctuation), the title is the next non-empty line with its bullet and bold label removed, unless that line carries
+      another finding id of the same text or a critique-id shape (it belongs to the next finding), and a title still
+      marker-only or so stopped drops the claim (unjudgeable_claim). Anchors of both lanes pass through findings_record's own clean rule (SAFE, else the
       literal [redacted]), so an anchor's shape cannot tell the lane. A claim with anchor [redacted] or no
       title (an Actions id redacted upstream has no "- <id>:" line; an in-session id with no matching line) is left out
       of every packet in both lanes alike, and an item whose decisive claim was left out reads undecided with reason
@@ -74,7 +79,7 @@ scope:
       Split from packets.py so neither nears 500 SLOC (Decision 128). tells: scans every packet file whole, and in
       every card file the card writer's own fields (gloss, for, against, area, impact), for lane words (actions,
       in_session, in-session, deepseek, claude, opus, sonnet, haiku, fable, served_model, lane); it scans every field,
-      verbatim quotes and check output included, for lane-identifying tokens only: run-ref prefixes litellm: and
+      anchor_quote and fact text included, for lane-identifying tokens only: run-ref prefixes litellm: and
       toolu_, the kind names actions_only_high, divergent_high, under_graded, every original finding id in the key, any
       critique-id shape (regex [A-Z]{2,6}[0-9]{1,2}-[0-9]{2}, which plans cite inline after a revision and which the
       card writer elides as [finding-ref]), the strings [redacted] and [REDACTED:, and any packet anchor outside
@@ -82,11 +87,13 @@ scope:
       prints "tells <n>" plus each hit with file and field. sample: picks --n claims (default 20) for the operator from
       the cards of both personas: at least 3 code_reviewer claims when that many exist, at least half carrying area
       cost, taste or risk when that many exist, then decisive claims of break items, then the rest, shuffled with
-      --seed, written to <dir>/sample.json.
+      --seed, written to <dir>/sample.json; this operator mode is kept for a later spot check and is not run by this pass.
+      sample --decisive (run by this pass) instead picks --n decisive claims (default 20) from the key, both personas,
+      shuffled with --seed, written to <dir>/repeat-sample.json for the report-only same-model repeat.
   - file: scripts/personas/disposition/derive.py
     action: Create
     purpose: >-
-      Pure un-blinding and record logic. decide(item, key, marks, groups, persona_row) returns (erring_lane,
+      Pure un-blinding and record logic. decide(item, key, judge_marks, groups, persona_row) returns (erring_lane,
       cause_class) or an undecided reason, evaluated in this fixed order, each step final once it returns.
       Step 1, undecided before the table: subject [redacted] -> masked_subject; record_name shared by two or more items
       of the read-back -> name_collision (measured on the backlog: 18 plan_critic items on 8 heads, 13 of them on 3
@@ -97,9 +104,8 @@ scope:
       subject; break and divergent_high (subject verdict), the claims packets' key lists for the item (judge.judge's
       unmatched_in_session, recomputed by packets).
       Step 2, mark per decisive claim: the judge's holds/not/either/cannot plus severity (the row's blocking or nit
-      severities) give one of five marks, holds_blocking, holds_nit, not, either, cannot; an operator mark on a sampled
-      claim replaces it (matters -> holds_blocking, a claim that holds and touches his cost, taste or acceptable risk
-      being one he would have a plan revised for; not -> not; technical and cannot keep the judge's mark).
+      severities) give one of five marks, holds_blocking, holds_nit, not, either, cannot. No operator mark enters the
+      table.
       Step 3, universal guard: any decisive claim marked cannot -> cannot_determine, before grouping is read
       (constraints[4]).
       Step 4, grouping per decisive claim, from the judge's same-issue groups: actions_only_high reads none,
@@ -137,13 +143,9 @@ scope:
       mark (the claim concerns a missing or wrong Decision or contract citation), never derived: plan_critic heads
       carry no cite_difference (pairing.py sets it from both reviews' cites, which only scout reviews carry; 0 of the
       backlog's plan_critic heads print one), so there is nothing to derive it from (consult Q5 adapted).
-      gate(...) returns the gate source and result, pooled over both personas and printed per persona too: operator
-      when the operator marked at least 10 sample claims matters or not, the agreement measured on the derived class
-      (blocking: holds_blocking; clear: not or holds_nit), operator matters against judge blocking and operator not
-      against judge clear, a judge either or cannot counting as disagreement; PASS at 0.80 or more. Else llm_repeat:
-      the first judge against the same-model repeat over the sample on the same derived class, PASS at 0.80 or more.
-      It prints the judge-vs-repeat severity agreement beside either gate and writes <dir>/gate.json. records(...)
-      refuses (exit 1, no file written) unless <dir>/gate.json holds PASS, then writes one record per decided item at
+      gate lives in gate.py (below). records(...)
+      refuses (exit 1, no file written) unless <dir>/gate.json holds PASS (RERUN and FAIL refuse alike) and its digest equals a fresh digest of
+      the gate's inputs (a re-judge, card rewrite or packets re-run after the gate makes it stale), then writes one record per decided item at
       records.record_name, validated through records.Record and records.vocabularies(row disposition), with
       deterministic_candidate and check_sketch (at most 200 characters, no finding text: records refuses a sketch
       sharing a run of 6 or more words with the claim's raw or normalised title) from the cause-giving claim's judge
@@ -152,10 +154,52 @@ scope:
       lists every read-back item as recorded, undecided (masked_subject, name_collision, unhandled_kind,
       unjudgeable_claim, no_decisive_claim, outcome_mismatch or cannot_determine), excluded, open or already_recorded,
       and prints "unaccounted <n>", one "undecided <reason> <n>" line per reason, and "new_files <n>" (git diff --name-only --diff-filter=A origin/main...HEAD under
-      audits/dual-run/<persona>/). report writes <dir>/REPORT.md: gate source and figures, the Fable and repeat
-      agreement, erring_lane by area (cost, taste, risk, technical) and by impact (approach, local) per persona, the
+      audits/dual-run/<persona>/); it exits 1 when unaccounted is above 0, outcome_mismatch above 0, or the combined
+      unjudgeable_claim, no_decisive_claim, unhandled_kind, cannot_determine and open count above 25% of the persona's
+      read-back items (the item_outcomes bounds), tested by test_coverage_exits_1_on_a_bound_breach. coverage --planned
+      computes every item's decision from the judgements and gate.json without writing (refusing as records does on a
+      missing, non-PASS or stale gate.json), reads would-record in place of
+      recorded and applies the same bounds, so a breach stops the pass before any record exists. report writes <dir>/REPORT.md, labelled "single blind judge
+      (Sonnet 5.5 for plan_critic, Opus 5.5 for code_reviewer), no human gate": first the headline per persona and kind, break on its
+      own row (the only kind the flip count reads), then divergent_high, under_graded and actions_only_high: every
+      erring_lane value, undecided by reason, excluded, open and already_recorded, each row summing to that kind's
+      item count; actions_miss on the
+      in-session kinds is "the block was real", actions_false_alarm on actions_only_high is inefficiency for Feedback
+      Loop; then the report-only repeat diagnostic (a same-model re-judge of the 20 decisive claims in <dir>/repeat-sample.json
+      under the same rubric, per-class agreement, never authorizing records) beside the 2026-12-04 development figures;
+      then erring_lane by area (cost, taste, risk, technical) and by impact (approach, local) per persona, the
       undecided list, and the two blindness residuals (cards never read gate_rounds or finding-naming context rows;
       critique-id citations inside quoted plan text are elided as [finding-ref]).
+  - file: scripts/personas/disposition/gate.py
+    action: Create
+    purpose: >-
+      Split from derive.py so neither nears 500 SLOC (Decision 128); re-exported by the facade. gate(...) is a
+      mechanical evidence check, not an agreement score and not a check that the evidence supports the mark; it runs
+      no command a card supplies. Structure: every packet input has a judgement file stamped with the current rubric
+      version (an unstamped or older-rubric file fails); the judgement's claim ids equal the packet's; every mark is
+      holds, not, either or cannot with a severity from the row; every holds and not carries an evidence_ref naming
+      one entry of the card's facts (the card's anchor_quote field is never a valid ref), every either two distinct
+      refs, one per reading; cannot is exempt; every input head is present locally (git cat-file -e
+      <head>^{commit}, the 40-hex head validated first). Fidelity: a card fact is declarative data, never a command:
+      {kind: present | absent, path, text} or {kind: path_exists | path_absent, path}, path a relative repository path
+      (no leading "-", no "..", no absolute path). The gate evaluates each referenced fact itself with fixed argument
+      lists it builds (git cat-file blob <head>:<path> for text facts, so a tree or missing path fails, and git
+      cat-file -e <head>:<path> for path facts; no shell, no pager, with
+      GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null and GIT_PAGER=cat): present needs the text in the file at the
+      head and absent needs it missing, both whitespace-normalised, each "[finding-ref]" in the text matching exactly
+      one critique-id shape ([A-Z]{2,6}[0-9]{1,2}-[0-9]{2}) and all other text literal; path_exists and path_absent
+      read the object. A fact that does not hold at the head is unverified, and so is a fact with an unknown kind, an
+      empty path, a path naming a tree or missing at the head (for present and absent alike), or empty or
+      whitespace-only text. Duplicate fact ids on one card, and a same-issue group naming a claim id outside the
+      input's packet, are structural misses (FAIL). Outcomes: a structural miss -> FAIL (the
+      judge or card writer re-runs that input once; still failing is stop trip 2); unverified refs on an input not
+      listed in a previous gate.json's rerun list -> RERUN, listing those inputs (the build re-runs card writer and
+      judge for them once); unverified refs on an input that was listed -> that mark is demoted to cannot (decide reads
+      cannot_determine, inside the 25% bound) and listed; otherwise PASS. It prints per persona and mark class the
+      marks, verified refs, unverified refs and demotions, and writes <dir>/gate.json with the outcome, the rerun list,
+      the demoted claim ids and a sha256 digest over judgements/<persona>/, cards/<persona>/, packets/<persona>/,
+      key-<persona>.json and titles.json; records and coverage --planned both refuse (exit 1) when gate.json is
+      missing, not PASS, or its digest differs from a fresh one.
   - file: scripts/personas/dual_run/records.py
     action: Modify
     purpose: >-
@@ -167,12 +211,15 @@ scope:
     action: Modify
     purpose: >-
       read_back adds key strengths = records.strengths(recs.valid, found, records.vocabularies(reg.row.disposition));
-      no other key changes.
+      no other key changes. run()'s inline review-map glue (plan_pairing.reviews and plan_pairing.enrich) is extracted
+      into an importable helper that run() and disposition.packets both call, with no change to run()'s output.
   - file: docs/contracts/release-classification.yaml
     action: Modify
     purpose: >-
       directories gains scripts/personas/disposition/: repository_only in sorted position (scripts/personas/ is
-      core_engine; the package serves only this repository's dual-run records); one terse amendment_log row: date the
+      core_engine; the package serves only this repository's dual-run records) plus, because it overrides a shipping
+      parent, a reasons row scripts/personas/disposition/: {basis: one_off, why: "One-off disposition pass over this
+      repository's dual-run backlog (rec-5994)."}; one terse amendment_log row: date the
       build day, semantic_break false, change_class field_add, summary "PLAN-dual-run-disposition-pass (rec-5994):
       scripts/personas/disposition/ classified repository_only.".
   - file: tests/personas/test_dual_run_strengths.py
@@ -185,7 +232,6 @@ scope:
     purpose: >-
       Nodes: test_packets_carry_no_lane_tell, test_seeded_shuffle_and_key_round_trip,
       test_decide_table (parametrised over all 50 cells of derive's grid, asserting erring_lane and cause_class), test_input_asymmetry_only_where_the_row_lists_it,
-      test_operator_marks_replace_judge_holds_and_severity, test_gate_counts_only_operator_judged_claims,
       test_records_validate_against_row_vocabularies, test_no_record_for_open_excluded_recorded_or_undecided_items,
       test_masked_or_colliding_subjects_get_no_record, test_records_refuse_without_a_passing_gate,
       test_tells_ignore_persona_words_in_verbatim_quotes, test_anchors_share_one_clean_rule_and_titleless_claims_drop
@@ -196,10 +242,32 @@ scope:
       test_registration_sha_comes_from_the_readback, test_decisive_claims_match_judge_unmatched_in_session (break and
       divergent_high fixtures: the decisive set equals judge.judge's unmatched_in_session, and a matched in-session
       blocking claim the judge did not group with its Actions match is not decisive), test_cause_override_spares_severity_cells, test_tells_flag_critique_id_shapes,
-      test_sample_leans_to_cost_taste_risk, test_sample_keeps_code_reviewer_floor, test_gate_falls_back_to_llm_repeat
-      (fewer than 10 matters or not marks, judge against repeat on the derived class, 0.80 threshold),
+      test_sample_leans_to_cost_taste_risk, test_sample_keeps_code_reviewer_floor, test_title_reader_takes_claim_text_after_a_marker_line
+      (a marker-only title line takes the next line's claim text; a next line carrying another finding id drops the
+      claim; an earlier cross-reference to the id is passed over for its definitional line; a title still marker-only drops as unjudgeable_claim; a short real title such as "Add test_x" survives), test_report_headline_splits_in_session_blocks (every
+      kind row sums to its item count with excluded, open and already_recorded counted, break on its own row),
+      test_decisive_sample_is_seeded_and_decisive_only,
+      test_coverage_exits_1_on_a_bound_breach (also under --planned, before any record, and --planned refuses a
+      missing, non-PASS or stale gate.json),
       test_dir_inside_checkout_is_refused, test_committed_records_parse (every
       audits/dual-run/{plan_critic,code_reviewer}/*.yaml parses, is in its row's vocabulary and carries its name).
+  - file: tests/personas/test_disposition_gate.py
+    action: Create
+    purpose: >-
+      Split from test_disposition.py so neither passes 500 SLOC (Decision 128); git-fixture gate nodes:
+      test_gate_requires_evidence_for_every_holds, test_gate_requires_a_judgement_per_input,
+      test_gate_requires_evidence_for_not_and_two_for_either, test_gate_refuses_a_judgement_of_another_rubric,
+      test_gate_evaluates_card_facts_at_head (a present fact whose text is missing at the head, an absent fact whose
+      text is there and a path fact that does not hold each leave the ref unverified: RERUN first, demotion to cannot
+      once the input was listed; a "[finding-ref]" matches one critique-id shape and never other text; a fact whose
+      path starts with "-" or holds ".." is unverified and no git call receives it; an empty path, a tree path, a
+      path missing at the head, empty or whitespace-only text and an unknown kind are unverified; a card fact carrying
+      a command field is ignored and nothing is executed; an anchor_quote ref, a repeated ref on an either, a missing
+      head object, a judgement missing a packet claim, duplicate fact ids and a group naming a claim outside the
+      packet fail the gate), test_records_refuse_a_stale_gate (a judgement, card, packet, key or titles change after
+      the gate). The build branch's operator-mark nodes (test_operator_marks_replace_judge_holds_and_severity,
+      test_gate_counts_only_operator_judged_claims, test_gate_falls_back_to_llm_repeat) are deleted; they exist only
+      on the unmerged build branch, so no merged assertion is weakened.
   - file: audits/dual-run/plan_critic/
     action: Create
     purpose: >-
@@ -210,12 +278,12 @@ scope:
       One record per decided code_reviewer backlog item, written by the records subcommand, except PR 2610 head
       befa777a4b9c and PR 2639 head 21d13c37bdd1, whose records PLAN-code-reviewer-calibration (rec-5753) writes.
 bundled_recommendations: [rec-5994]
-followon_recs: []
+followon_recs: [rec-6032]
 infrastructure_dependencies: []
 acceptance_criteria:
   - The dual-run read-back prints strengths with erring_lane by cause_class per persona (rec-5994 acceptance node).
   - No packet or card file on the real pass carries a lane tell (tells 0), and erring_lane is derived only after un-blinding, by derive's tested table.
-  - records refuses without a PASS gate.json (tested), and the gate's source (operator or llm_repeat) and figures are in the PR body.
+  - records refuses without a PASS gate.json or with a stale one (tested), demoted marks are counted, and the PR body carries the gate counts and the headline (in-session blocks the judge found real, per persona).
   - Every backlog item of both personas is recorded, undecided (with its reason, masked_subject and name_collision included), excluded, open or already_recorded (unaccounted 0), and every committed record parses in its row's vocabulary.
   - No persona prompt, image, lane definition or persona-dual-run.yaml row changes; no finding text, packet, card or key enters the repository.
 verification_plan:
@@ -234,12 +302,19 @@ verification_plan:
       tests/personas/test_disposition.py::test_committed_records_parse tests/personas/test_disposition.py::test_decide_table
       tests/personas/test_disposition.py::test_decisive_claims_match_judge_unmatched_in_session
       tests/personas/test_disposition.py::test_dir_inside_checkout_is_refused
-      tests/personas/test_disposition.py::test_gate_counts_only_operator_judged_claims
-      tests/personas/test_disposition.py::test_gate_falls_back_to_llm_repeat
+      tests/personas/test_disposition_gate.py::test_gate_requires_evidence_for_every_holds
+      tests/personas/test_disposition_gate.py::test_gate_requires_a_judgement_per_input
       tests/personas/test_disposition.py::test_input_asymmetry_only_where_the_row_lists_it
       tests/personas/test_disposition.py::test_masked_or_colliding_subjects_get_no_record
       tests/personas/test_disposition.py::test_no_record_for_open_excluded_recorded_or_undecided_items
-      tests/personas/test_disposition.py::test_operator_marks_replace_judge_holds_and_severity
+      tests/personas/test_disposition.py::test_title_reader_takes_claim_text_after_a_marker_line
+      tests/personas/test_disposition.py::test_report_headline_splits_in_session_blocks
+      tests/personas/test_disposition_gate.py::test_gate_requires_evidence_for_not_and_two_for_either
+      tests/personas/test_disposition_gate.py::test_gate_refuses_a_judgement_of_another_rubric
+      tests/personas/test_disposition_gate.py::test_gate_evaluates_card_facts_at_head
+      tests/personas/test_disposition_gate.py::test_records_refuse_a_stale_gate
+      tests/personas/test_disposition.py::test_decisive_sample_is_seeded_and_decisive_only
+      tests/personas/test_disposition.py::test_coverage_exits_1_on_a_bound_breach
       tests/personas/test_disposition.py::test_packets_carry_no_lane_tell
       tests/personas/test_disposition.py::test_records_refuse_without_a_passing_gate
       tests/personas/test_disposition.py::test_records_validate_against_row_vocabularies
@@ -283,33 +358,45 @@ verification_plan:
     phase: pre-deploy
     action: The gate passes before records are written.
     command: bin/venv-python -m scripts.personas.disposition gate --dir /mnt/project-files/dual-run-disposition-pass/run
-    expected: prints the gate source (operator or llm_repeat), the judged count, the agreement and PASS
-    fix_if: FAIL; write no record, stop, and report the figures to the coordinator and this plan's planner (stop trip 2)
+    expected: prints per persona and mark class the marks, verified refs, unverified refs and demotions, and PASS
+    fix_if: RERUN; re-run card writer and judge for the listed inputs once and gate again. A structural miss (missing judgement or head, claim set, mark, ref or either pair); re-run those inputs once; if it still fails, write no record, stop, and report to the coordinator and this plan's planner (stop trip 2). Demotions are not a failure; they count in VP 5's bound
     hermetic: false
     graduation: waive
     graduation_waiver_reason: reads transient pass-directory state on the shared network mount, outside the repository; it cannot run as a CI regression guard
   - step: 5
     phase: pre-deploy
-    action: Every backlog item is accounted for, per persona.
+    action: Before any record is written, every backlog item has a planned outcome within the bounds, per persona.
     command: >-
-      for p in plan_critic code_reviewer; do bin/venv-python -m scripts.personas.disposition coverage
+      for p in plan_critic code_reviewer; do bin/venv-python -m scripts.personas.disposition coverage --planned
       --dir /mnt/project-files/dual-run-disposition-pass/run --persona "$p"
-      --readback "/mnt/project-files/dual-run-disposition-pass/run/readback-$p.json"; done
-    expected: each persona prints unaccounted 0 and undecided outcome_mismatch 0, its recorded count equals the new_files count it prints, and any no_decisive_claim item is a break (divergent_high has at least one unmatched in-session claim by judge.py's definition) and is listed in the PR body
-    fix_if: an item is unaccounted, re-run records for it or list it as undecided with its reason; an outcome_mismatch above 0, or a divergent_high item reading no_decisive_claim, means packets' recomputation disagrees with the read-back, so write no further record, stop and report to this plan's planner for an amendment
+      --readback "/mnt/project-files/dual-run-disposition-pass/run/readback-$p.json" || exit 1; done
+    expected: each persona prints unaccounted 0 and undecided outcome_mismatch 0, its unjudgeable_claim, no_decisive_claim, unhandled_kind, cannot_determine and open counts together at most 25% of its read-back items (the item_outcomes bound), and any no_decisive_claim item is a break (divergent_high has at least one unmatched in-session claim by judge.py's definition) and is listed in the PR body
+    fix_if: the 25% bound is exceeded, write no further record, stop and report to this plan's planner; an item is unaccounted, fix the cause in code (never relabel it to clear the count) and re-run; an outcome_mismatch above 0, or a divergent_high item reading no_decisive_claim, means packets' recomputation disagrees with the read-back, so write no further record, stop and report to this plan's planner for an amendment
     hermetic: false
     graduation: waive
     graduation_waiver_reason: reads transient pass-directory state on the shared network mount, outside the repository; it cannot run as a CI regression guard
   - step: 6
     phase: pre-deploy
+    action: After records are committed, every backlog item is accounted for as written, per persona.
+    command: >-
+      for p in plan_critic code_reviewer; do bin/venv-python -m scripts.personas.disposition coverage
+      --dir /mnt/project-files/dual-run-disposition-pass/run --persona "$p"
+      --readback "/mnt/project-files/dual-run-disposition-pass/run/readback-$p.json" || exit 1; done
+    expected: each persona prints the same counts as VP 5 with recorded in place of would-record, unaccounted 0, and its recorded count equals the new_files count it prints
+    fix_if: an item is unaccounted or recorded differs from new_files; fix the cause in code (never relabel it), and report to this plan's planner before any further record
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: reads transient pass-directory state on the shared network mount, outside the repository; it cannot run as a CI regression guard
+  - step: 7
+    phase: pre-deploy
     action: No pass material is tracked in the repository.
-    command: git diff --name-only origin/main...HEAD | grep -vE '^(scripts/personas/disposition/[a-z_]+\.py|scripts/personas/dual_run/(records|__main__)\.py|tests/personas/test_(dual_run_strengths|disposition)\.py|docs/contracts/release-classification\.yaml|docs/plans/PLAN-dual-run-disposition-pass\.yaml|config/agent/verification_registry/entries/dual-run-disposition-pass-units\.yaml|audits/dual-run/(plan_critic|code_reviewer)/[0-9a-f]{12}-[0-9a-f]{12}\.yaml)$' | wc -l
+    command: git diff --name-only origin/main...HEAD | grep -vE '^(scripts/personas/disposition/[a-z_]+\.py|scripts/personas/dual_run/(records|__main__)\.py|tests/personas/test_(dual_run_strengths|disposition|disposition_gate)\.py|docs/contracts/release-classification\.yaml|docs/plans/PLAN-dual-run-disposition-pass\.yaml|config/agent/verification_registry/entries/dual-run-disposition-pass-units\.yaml|audits/dual-run/(plan_critic|code_reviewer)/[0-9a-f]{12}-[0-9a-f]{12}\.yaml)$' | wc -l
     expected: prints 0
     fix_if: a packet, card, key, text or other file is tracked; remove it from the branch
     hermetic: false
     graduation: waive
     graduation_waiver_reason: PR-relative diff against origin/main; it collapses to nothing on main, so it cannot stand as a regression guard
-  - step: 7
+  - step: 8
     phase: pre-deploy
     action: Full tier on the committed, clean tree (Decision 163), before the records commit is pushed.
     command: bin/venv-python -m scripts.validate
@@ -317,19 +404,21 @@ verification_plan:
     fix_if: any check fails; fix on the branch, never skip or loosen
     hermetic: false
     graduation: not-applicable
-  - step: 8
+  - step: 9
     phase: post-deploy
     action: On main, the read-back over the backlog window prints strengths with the records counted.
     command: >-
-      git fetch origin main -q && for p in plan_critic code_reviewer; do bin/venv-python -m scripts.personas.dual_run --persona "$p" --day-from 2026-11-30
-      --day-to 2026-12-03 --profile agent_platform | bin/venv-python -c "import json,sys; s=json.load(sys.stdin)['strengths']; print(s['coverage'], s['all_records'])"; done
-    expected: for each persona, coverage shows disposed equal to the records written for the window's items and all_records at least that count
+      set -o pipefail; git fetch origin main -q && for p in plan_critic code_reviewer; do bin/venv-python -m scripts.personas.dual_run --persona "$p" --day-from 2026-11-30
+      --day-to 2026-12-03 --profile agent_platform | bin/venv-python -c "import json,sys; d=json.load(sys.stdin); s=d['strengths']; print(len(d['undisposed']), s['coverage'], s['all_records'])" || exit 1;
+      bin/venv-python -m scripts.personas.disposition coverage --dir /mnt/project-files/dual-run-disposition-pass/run --persona "$p"
+      --readback "/mnt/project-files/dual-run-disposition-pass/run/readback-$p.json" || exit 1; done
+    expected: for each persona, coverage shows disposed equal to the records written for the window's items and all_records at least that count, and the disposition coverage reconciles the read-back's item count (135 plan_critic, 7 code_reviewer) as recorded plus each named outcome, unaccounted 0; the live read-back's undisposed count equals the snapshot minus recorded and already_recorded, any other drift (items found after the snapshot) reported
     fix_if: the read fails on the reader HTTP 500 three times; mark the step UNPROVEN linked to rec-5913; a wrong count is a defect in strengths
     hermetic: false
     after_merge: true
     after_merge_reason: load_records reads records from origin/main only, so the window's records count only after the merge
     after_merge_due_days: 3
-  - step: 9
+  - step: 10
     phase: post-deploy
     action: rec-5994 is closed by the merge's Resolves trailer.
     command: bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; print(fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5994'])[0][0]['status'])"
@@ -390,11 +479,46 @@ test_obligations:
     verification_step: 1
     test_selector: tests/personas/test_disposition.py::test_cells_key_set_is_complete
     red_green_expectation: red before (module absent), green after
-  - source: scripts/personas/disposition/derive.py
-    behavior: the gate falls back to llm_repeat below 10 operator matters or not marks
+  - source: scripts/personas/disposition/gate.py
+    behavior: the gate fails on a holds mark without a valid evidence_ref
     verification_step: 1
-    test_selector: tests/personas/test_disposition.py::test_gate_falls_back_to_llm_repeat
+    test_selector: tests/personas/test_disposition_gate.py::test_gate_requires_evidence_for_every_holds
+    red_green_expectation: red before (no evidence check), green after
+  - source: scripts/personas/disposition/gate.py
+    behavior: the gate fails on a not mark without a ref, an either without two, or an anchor-only ref
+    verification_step: 1
+    test_selector: tests/personas/test_disposition_gate.py::test_gate_requires_evidence_for_not_and_two_for_either
+    red_green_expectation: red before (holds-only check), green after
+  - source: scripts/personas/disposition/gate.py
+    behavior: the gate evaluates declarative card facts at the head itself, runs no card-supplied command, and an unverified ref reads RERUN then demotes the mark to cannot
+    verification_step: 1
+    test_selector: tests/personas/test_disposition_gate.py::test_gate_evaluates_card_facts_at_head
     red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/disposition/derive.py
+    behavior: records refuses a gate.json whose digest no longer matches judgements and cards
+    verification_step: 1
+    test_selector: tests/personas/test_disposition_gate.py::test_records_refuse_a_stale_gate
+    red_green_expectation: red before (no digest), green after
+  - source: scripts/personas/disposition/screen.py
+    behavior: sample --decisive picks only decisive claims, seeded
+    verification_step: 1
+    test_selector: tests/personas/test_disposition.py::test_decisive_sample_is_seeded_and_decisive_only
+    red_green_expectation: red before (no decisive mode), green after
+  - source: scripts/personas/disposition/packets.py
+    behavior: a marker-only title line takes the next line's claim text unless it carries another finding id; still marker-only drops; a short real title survives
+    verification_step: 1
+    test_selector: tests/personas/test_disposition.py::test_title_reader_takes_claim_text_after_a_marker_line
+    red_green_expectation: red before (marker line kept as the title), green after
+  - source: scripts/personas/disposition/derive.py
+    behavior: coverage, and coverage --planned before any record, exit 1 on a bound breach; --planned refuses a missing, non-PASS or stale gate.json
+    verification_step: 1
+    test_selector: tests/personas/test_disposition.py::test_coverage_exits_1_on_a_bound_breach
+    red_green_expectation: red before (no bound check), green after
+  - source: scripts/personas/disposition/derive.py
+    behavior: the report headline rows sum to each kind's item count, break on its own row
+    verification_step: 1
+    test_selector: tests/personas/test_disposition.py::test_report_headline_splits_in_session_blocks
+    red_green_expectation: red before (no headline), green after
   - source: scripts/personas/disposition/__main__.py
     behavior: a pass dir inside the checkout is refused
     verification_step: 1
@@ -420,9 +544,23 @@ test_obligations:
     verification_step: 1
     test_selector: tests/personas/test_disposition.py::test_committed_records_parse
     waiver_reason: green on the existing directory by construction before the pass writes records; it guards the written records after
+item_outcomes:
+  pipeline: true
+  denominator: >-
+    the undisposed items of the backlog read-back per persona (135 plan_critic, 7 code_reviewer; readback-<persona>.json
+    in the pass dir), produced by the dual_run read-back outside this package
+  outcomes:
+    - {outcome: "recorded: a record is written under audits/dual-run/<persona>/", ends: delivered}
+    - {outcome: "unaccounted: coverage finds an item in no state and exits 1", ends: red}
+    - {outcome: "already_recorded: a record for the item is already on origin/main", ends: delivered}
+    - {outcome: "excluded: PR 2610 head befa777a4b9c or PR 2639 head 21d13c37bdd1, whose records PLAN-code-reviewer-calibration writes", ends: named_loss, accepted_by: "rec-5753"}
+    - {outcome: "undecided masked_subject or name_collision: a [redacted] subject or a record name shared by two items", ends: named_loss, accepted_by: "rec-5996"}
+    - {outcome: "undecided outcome_mismatch: the recomputed outcome differs from the read-back's kind", ends: named_loss, bound: {kind: count, limit: "0 per persona", failing_step: 5}}
+    - {outcome: "undecided unjudgeable_claim, no_decisive_claim, unhandled_kind or cannot_determine, or open (PR not merged or closed): no record; the item stays listed as undisposed in every later read-back", ends: named_loss, bound: {kind: count, limit: "at most 25% of the persona's read-back items, these reasons combined", failing_step: 5}}
+  reconcile_step: 9
 constraints:
   - No persona prompt, image (config/persona_image.yaml), lane definition or docs/contracts/persona-dual-run.yaml change; tuning the table justifies is separate work, during calibration, never after N locks.
-  - "Blind (Decision 229 cl.4 dual-run stage; Decision 231's intent, scout WARN): the card writer, judge and operator see packets and cards only, never lane names, run refs, models, kinds or check runs; erring_lane is derived after un-blinding by derive.py, never by a model."
+  - "Blind (Decision 229 cl.4 dual-run stage; Decision 231's intent, scout WARN): the card writer and judge see packets and cards only, never lane names, run refs, models, kinds or check runs; erring_lane is derived after un-blinding by derive.py, never by a model."
   - The judge and card writer are never either lane's model -- plan_critic Sonnet 5.5 (its in-session lane is Opus 5.5), code_reviewer Opus 5.5 (its in-session lane is Sonnet 5.5); the Actions lane is deepseek-flash. Fresh-context subagents, one per judged input.
   - In-session text is read only through the masked content reader (Decision 239); packets, cards, keys, texts, judgements and marks live only under the pass dir in the shared store, never in the repository or a PR body (Decision 290; the PR body carries counts and figures only).
   - Records are append-only (records.py tamper rule); none is written before the gate passes, and none for an open PR, an excluded head, an existing record or a cannot_determine decisive claim.
@@ -431,10 +569,16 @@ constraints:
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Decision-scout r3 FLAGS_FOUND (fp v1:ccc34d82...): CITE 229, 239; no contradiction; SPIRIT NOTE 231 (accepted residual below; nothing since r2 widens it). Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5. r2 (fp v1:393c8e29...) and r1 (earlier draft, fp v1:6c1ce36f..., SPIRIT WARN 231, resolved by the operator's blind-mark gate) FLAGS_FOUND."
-  - "Settled with notice (critique r2 DDP2-01): the operator's 'matters' mark is read as holds at a blocking severity, since a claim that holds and touches his cost, taste or acceptable risk is one he would revise a plan for; the gate compares that derived class. Told to the operator in the thread."
-  - "Accepted residual (Decision 231 cl.1-2, operator 2026-12-03): llm_repeat-gated passes and claims the operator marks technical keep the LLM judge's mark; the PR body and REPORT.md name the gate source and the count of LLM-only decided items, and no persona edit cites these records without the report's gate source beside them."
-  - "Operator sign-off 2026-12-03 18:58 UTC ('write the plan', 'I agree to your recommendations'): LLM judge plus the operator's blind marks on about 20 sample claims; evidence cards with verbatim quotes and command-checked facts, for and against; his mark is matters (cost, taste or acceptable risk) / technical, not my call / doesn't hold / can't tell; technical-only fallback is llm_repeat, labelled; a trial he may stop, after which the pass finishes llm_repeat-gated and labelled."
-  - "Backlog: /mnt/project-files/persona-telemetry-analysis/evidence/readback-{plan_critic,code_reviewer}-1130-1203.json (135 and 7 undisposed items). Design consult: /mnt/project-files/dual-run-disposition-pass/advisor-brief/ADVICE.md (adopted: per-claim judging, derived erring_lane, script outside the reset tree, merged-or-closed only; adapted: the operator gate replaces the consult's Fable tie-break, and Fable reads the sample for the report only)."
+  - "Amendment 2026-12-04 (operator direction in the planner thread at 14:32 and 14:38 UTC, after build stop trip 2; escalation choice 'one more round, nothing executed' 15:44 UTC, cmsg_013uUnYHc1Muc8Nd9vFP7qXyMGQTUWjP4B6VsHoE614fM1; round 9 escalation choice 'fix all, merge without re-critique' 17:34 UTC, cmsg_013uUnYHc1Muc8Nd9vFP7qXyL3zS7h7EbJzDjpKa3pHpjf, which is also his OK on the amendment): the operator-mark gate failed as an instrument (his marks meant 'valid to raise?', and on a blind walkthrough he agreed with the judge on every card where they clashed, having taken claims at face value). What matters for the flip is whether the Actions lane misses real blocking findings the in-session lane catches; false blocks are inefficiency for Feedback Loop. So a single blind judge decides every item, a holds needs card evidence, the agreement gate and operator marks are removed, and the report leads with that headline. Judge family bias (every judge is a Claude model; inferred, not measured) would lean towards upholding in-session claims, which inflates Actions misses; random judge error cuts both ways (a wrong not on an in-session decisive claim hides an Actions miss, on an Actions-only claim it hides an in-session miss), which the evidence rule on holds, not and either narrows but does not remove; if the real-miss count ever decides a flip against the Actions lane, a cross-family check on just those items (the operator offered OpenAI credits) is the follow-up, owned by rec-6032 (conditional). Blind Fable consult on the failed gate: /mnt/project-files/dual-run-disposition-pass/gate-consult/ADVICE.md (adopted: a same-model repeat never authorizes records; routing is report-only; not adopted, by operator direction: its main recommendation, a per-class precision gate on a stratified 30-claim owner hold-out). Since no human gate checks card text, the gate evaluates every cited card fact against the repository at the input's head itself (no card-written command runs) and demotes a mark it cannot verify to cannot after one re-run."
+  - "Scout r4 (amendment) flags resolved: CONTRADICT WARN 298 (a pipeline plan carries an item_outcomes ledger; Decision 298 landed after this plan merged) -> item_outcomes added, every coverage state an outcome, reconcile on VP 9 (VP 8 before a step was inserted); SPIRIT WARN 231 (no human gate now) -> the operator's widened accepted residual below, label kept on every report and citing edit."
+  - "Amendment critique is a fresh series (planning Amendment mode); its rounds number from 6 after the original series' rounds 1-5."
+  - "Decision-scout r5 FLAGS_FOUND (fp v1:66a176b0...): CITE 229, 239, 298; CONTRADICT NOTE 298 (is open a cl.5 deferral?) -> open is a bounded named loss, not a deferral: this is a one-off pass over a closed window, nothing in this plan defers the item to a later run, and the item stays visible as undisposed in every dual_run read-back (the durable source the calibration windows read); coverage now exits 1 on a bound breach. SPIRIT NOTE 231 -> accepted residual below. Decisions triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5."
+  - "Decision-scout r6 FLAGS_FOUND (fp v1:c8c78e2d...): CITE 229, 239, 298; no contradiction (298 now CITE only); SPIRIT NOTE 231 -> accepted residual below; RELATED 299 (the fidelity demotion lands inside the unchanged 25% bound, no red moves to not-red). Decisions triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5."
+  - "Decision-scout r7 FLAGS_FOUND (fp v1:070717ef...): CITE 229, 239, 298; no contradiction; SPIRIT NOTE 231 -> accepted residual below; RELATED 299 (RERUN then demote moves no outcome from red and loosens no bound). Decisions triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5."
+  - "Decision-scout r8 FLAGS_FOUND (fp v1:61451562...): CITE 229, 239, 298; no contradiction; SPIRIT NOTE 231 -> accepted residual below; RELATED 299, 235 (the gate-test split weakens no merged assertion). Decisions triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5."
+  - "Accepted residual (Decision 231 cl.1-2, operator 2026-12-03, widened 2026-12-04): every record is decided by a single LLM judge with no human gate; REPORT.md, the PR body and the squash commit body say so, and no persona edit cites these records without that label beside them. read_back's strengths carries no label because records from other plans (rec-5753) share the directories and the Record schema is frozen (constraints[0])."
+  - "SUPERSEDED by the 2026-12-04 amendment (no operator marks, no llm_repeat gate). Operator sign-off 2026-12-03 18:58 UTC ('write the plan', 'I agree to your recommendations'): LLM judge plus the operator's blind marks on about 20 sample claims; evidence cards with verbatim quotes and command-checked facts, for and against; his mark is matters (cost, taste or acceptable risk) / technical, not my call / doesn't hold / can't tell; technical-only fallback is llm_repeat, labelled; a trial he may stop, after which the pass finishes llm_repeat-gated and labelled."
+  - "Backlog: /mnt/project-files/persona-telemetry-analysis/evidence/readback-{plan_critic,code_reviewer}-1130-1203.json (135 and 7 undisposed items). Design consult: /mnt/project-files/dual-run-disposition-pass/advisor-brief/ADVICE.md (adopted: per-claim judging, derived erring_lane, script outside the reset tree, merged-or-closed only; adapted 2026-12-04: no tie-break and no sample gate; one judge with the evidence rule)."
   - "Overlaps: PLAN-code-reviewer-calibration (rec-5753) records PR 2610 and PR 2639, hence the excludes; PLAN-dual-run-repository-only (rec-5959, Decision Growth) edits release-classification.yaml and dual_run/__main__.py; rec-5993's plan (scout alignment) edits dual_run; whichever builds second rebases."
   - "red_overlap 2026-12-03 19:10 UTC: blocked by rec-5936 (slo_breached, product_regression, no shared paths). Deferral: this plan touches none of its paths and does not repair it; the 'Investigate CI red rec-5944' thread is working on that red (same cause suspected, inferred)."
   - "Convergence escalation 2026-12-03: critique r3's DDP3-01 was a further blocking finding on the derive.py row (the escalation was due at r2, DDP2-01, and was missed). The convergence consult handed back without a ruling because its brief disclosed the planner's lean; its advice (enumerated grid, universal cannot guard, separate aggregation list, completeness node) is adopted. Operator chose one more round with the full grid (2026-12-03 19:45 UTC). Critique r4 found a further blocking gap on the same row (DDP4-01, no source for break decisive claims); operator chose one more round (2026-12-03 20:08 UTC)."
@@ -520,10 +664,89 @@ gate_rounds:
       - {id: DDP5-01, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "recomputation names run()'s inline review-map glue and plan_pairing.enrich (extracted as a helper) and takes in_session_side(head)[0]", disposition: applied-wording}
       - {id: DDP5-02, severity: nit, origin: mechanical, anchor: "verification_plan[5].graduation", subject: "VP5 waive with the same transient pass-dir reason as VP3 and VP4", disposition: applied-wording}
       - {id: DDP5-03, severity: nit, origin: judgement, anchor: "execution_steps[1]", subject: "packets two-phase: fetch writes <dir>/raw-titles.json (title, anchor only); write refuses exit 1 if any claim lacks a normalised title; test it", disposition: build-note}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b4915b895371932cc22fad38a8877573097f7b9057c2e5e3ea2e476b25cc2d58"}
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:66a176b0757555945c1c00e5b2f3bc1d56b8b7fa20f146df37617e131329656e"}
+  - gate: plan-critique
+    round: 6
+    verdict: REVISE
+    blocking: 1
+    nits: 10
+    category_consistency: []
+    findings:
+      - {id: DDA1-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "the evidence gate checked holds only and resolved on the anchor row; now holds and not need a non-anchor ref, either two; bias sentence inferred, both error directions named", disposition: fixed}
+      - {id: DDA1-02, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "judgements stamped with the rubric version, gate refuses others; earlier judgements moved to dev/", disposition: fixed}
+      - {id: DDA1-03, severity: nit, origin: mechanical, anchor: "scope[docs/contracts/release-classification.yaml].purpose", subject: "reasons row (one_off) for the repository_only override of scripts/personas/", disposition: fixed}
+      - {id: DDA1-04, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "headline per kind with every erring_lane and undecided, rows sum to item count, break on its own row", disposition: fixed}
+      - {id: DDA1-05, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "title-reader rule stated in the packets row, in-session only, marker tokens defined", disposition: fixed}
+      - {id: DDA1-06, severity: nit, origin: mechanical, anchor: "verification_plan[4].command", subject: "VP5 and VP8 loops exit 1 on a failing persona", disposition: fixed}
+      - {id: DDA1-07, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes", subject: "unaccounted is a red outcome; fix_if fixes the cause, never relabels", disposition: fixed}
+      - {id: DDA1-08, severity: nit, origin: judgement, anchor: "item_outcomes.reconcile_step", subject: "VP8 reconciles against the live read-back as well as the snapshot", disposition: fixed}
+      - {id: DDA1-09, severity: nit, origin: judgement, anchor: "context[4]", subject: "squash commit body carries the single-judge label, rubric version and seed", disposition: fixed}
+      - {id: DDA1-10, severity: nit, origin: judgement, anchor: "constraints[1]", subject: "stale operator and sample wording updated; checklist names 298; sample kept, stated", disposition: fixed}
+      - {id: DDA1-11, severity: nit, origin: judgement, anchor: "execution_steps[3]", subject: "report-only same-model repeat on 20 seeded decisive claims beside the development figures", disposition: fixed}
+  - gate: plan-critique
+    round: 7
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: DDA2-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "evidence gate was presence-only; now cited quotes resolve against the head and allowlisted git checks re-run, an unverified mark demotes to cannot; node and obligation added", disposition: fixed}
+      - {id: DDA2-02, severity: nit, origin: judgement, anchor: "execution_steps[2]", subject: "card carries anchor_quote apart from quotes; never a valid ref", disposition: fixed}
+      - {id: DDA2-03, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "claim-set equality, distinct either refs, mark and severity vocabulary, gate.json digest re-checked by records", disposition: fixed}
+      - {id: DDA2-04, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/screen.py].purpose", subject: "sample --decisive and a judge-step repeat run before records; PR body prints it", disposition: fixed}
+      - {id: DDA2-05, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "title fallback stops at a line carrying another finding id", disposition: fixed}
+      - {id: DDA2-06, severity: nit, origin: judgement, anchor: "execution_steps[4]", subject: "coverage --planned applies the bounds before records; stop trip 4", disposition: fixed}
+      - {id: DDA2-07, severity: nit, origin: mechanical, anchor: "verification_plan[7].command", subject: "VP8 pipefail, exit on a failing read-back, prints the undisposed count", disposition: fixed}
+      - {id: DDA2-08, severity: nit, origin: judgement, anchor: "context[1]", subject: "cross-family follow-up owned by rec-6032; consult's hold-out gate recorded as not adopted", disposition: fixed}
+      - {id: DDA2-09, severity: nit, origin: mechanical, anchor: "scope[scripts/personas/disposition/__main__.py].purpose", subject: "stale marks wording", disposition: fixed}
+  - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c8c78e2d102a0007ce58d2af554e6499d8783716a013c7f6ab83426e40fb6156"}
+  - gate: plan-critique
+    round: 8
+    verdict: REVISE
+    blocking: 2
+    nits: 7
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator
+    category_consistency: []
+    findings:
+      - {id: DDA3-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "the gate re-ran card-written git commands whose options can run a program or write a file; card facts are now declarative and the gate builds every git call itself, no card command runs", disposition: fixed}
+      - {id: DDA3-02, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "an elided [finding-ref] quote could never verify as a substring; each [finding-ref] now matches exactly one critique-id shape, tested", disposition: fixed}
+      - {id: DDA3-03, severity: nit, origin: judgement, anchor: "execution_steps[2]", subject: "PR heads fetched via refs/pull/<n>/head; a missing head object is a structural FAIL", disposition: fixed}
+      - {id: DDA3-04, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "RERUN outcome lists inputs; demotion only once an input was listed", disposition: fixed}
+      - {id: DDA3-05, severity: nit, origin: mechanical, anchor: "verification_plan[4].command", subject: "VP5 is the --planned pass; new VP6 is the as-written pass after records; later steps renumbered", disposition: fixed}
+      - {id: DDA3-06, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "headline rows count excluded, open and already_recorded", disposition: fixed}
+      - {id: DDA3-07, severity: nit, origin: mechanical, anchor: "scope[scripts/personas/disposition/derive.py]", subject: "gate split into gate.py; the dual_run __main__ row names the glue-helper extraction", disposition: fixed}
+      - {id: DDA3-08, severity: nit, origin: judgement, anchor: "context[1]", subject: "operator direction times and escalation message id cited; 2026-12-03 sign-off row marked superseded", disposition: fixed}
+      - {id: DDA3-09, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "title reader prefers the id's definitional line over an earlier cross-reference", disposition: fixed}
+  - {gate: decision-scout, round: 7, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:070717efa9a49acda9eb82f92d867eda4fa9d5cca358435c0be41a7108ff2942"}
+  - gate: plan-critique
+    round: 9
+    verdict: REVISE
+    blocking: 3
+    nits: 8
+    escalated: true
+    escalation_choice: accept-with-deferral
+    escalation_decider: operator
+    category_consistency: []
+    findings:
+      - {id: DDA4-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "gate.json digest now covers packets, key and titles as well; records and coverage --planned refuse a stale, missing or non-PASS gate", disposition: fixed}
+      - {id: DDA4-02, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/disposition/gate.py].purpose", subject: "text facts read as blobs; empty, tree or missing paths, empty text and unknown kinds unverified; duplicate fact ids and foreign group ids FAIL; tested", disposition: fixed}
+      - {id: DDA4-03, severity: blocking, origin: judgement, anchor: "scope[tests/personas/test_disposition.py]", subject: "gate nodes split into tests/personas/test_disposition_gate.py; VP1, obligations and VP7 allowlist re-pointed", disposition: fixed}
+      - {id: DDA4-04, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/gate.py].purpose", subject: "gate.json keeps cumulative rerun and fail lists with each input's card and judgement digest at listing; demote or stop only when that digest changed", disposition: build-note}
+      - {id: DDA4-05, severity: nit, origin: judgement, anchor: "execution_steps[4]", subject: "run tells after any card rewrite and before its re-judge", disposition: build-note}
+      - {id: DDA4-06, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/gate.py].purpose", subject: "gate print and REPORT.md split verified refs per mark class by fact kind, so absent-only evidence is visible", disposition: build-note}
+      - {id: DDA4-07, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[6]", subject: "state the bound arithmetic (floor over read-back items incl. excludes; code_reviewer 7 allows 1) and that a code_reviewer breach stops the whole PR", disposition: build-note}
+      - {id: DDA4-08, severity: nit, origin: mechanical, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "coverage --planned refuses a missing, non-PASS or stale gate.json", disposition: fixed}
+      - {id: DDA4-09, severity: nit, origin: mechanical, anchor: "test_obligations", subject: "obligation rows for the coverage bound and the report headline", disposition: fixed}
+      - {id: DDA4-10, severity: nit, origin: mechanical, anchor: "execution_steps[3]", subject: "judgements and judgements-repeat written per persona", disposition: fixed}
+      - {id: DDA4-11, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_disposition.py].purpose", subject: "build-branch operator-mark nodes named as deleted", disposition: fixed}
+  - {gate: decision-scout, round: 8, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:614515622dd1e15756c103a0eeb2c92e54a34a8b69fd36018ae934031ec638ec"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
-  - only the plan-cited decision sections (229, 239)
+  - only the plan-cited decision sections (229, 239, 298)
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
   - rec-5753 and rec-5805 lock PRs not yet merged (else stop trip 3)
@@ -537,37 +760,39 @@ execution_steps:
     between the fetch and the packet write.
   - >-
     Cards -- per judged input, one fresh-context card-writer subagent (the persona's judge model, never told lanes exist)
-    reads the packet and the repository at its head (git show <head>:<path>, a detached worktree, never GitHub check
+    reads the packet and the repository at its head (heads of merged or closed PRs fetched first with git fetch origin
+    refs/pull/<n>/head; git show <head>:<path>, a detached worktree, never GitHub check
     runs or PR comments, and never the plan's gate_rounds key or context rows that name critique findings, which would
     hint at a lane; residual accepted and named in REPORT.md) and writes <dir>/cards/<persona>/<input>.json
-    with fields claim_id, quotes [{source, text}], checks [{command, output}], gloss, for, against, area, impact: per
-    claim the plan row or code at the anchor verbatim,
+    with fields claim_id, anchor_quote, facts [{id, kind, path, text}], gloss, for, against, area, impact: per claim
+    the plan row or code at the anchor verbatim in anchor_quote only; each piece of evidence a declarative fact the
+    gate re-evaluates at the head (present or absent text in a repository path, or a path that exists or not; no
+    command is evidence, whatever the card writer ran to find it),
     every cited Decision or contract clause verbatim (a critique-id citation inside a quoted plan row, such as an id
-    in parentheses after a revision, is elided as [finding-ref]; residual named in REPORT.md), the command and output of each checkable fact, evidence for and
+    in parentheses after a revision, is elided as [finding-ref]; residual named in REPORT.md), each checkable fact as a fact entry, evidence for and
     against, area (cost, taste, risk, technical) and impact (approach: it would change the approach and warrant a
     consult and re-scout; local: a local fix). Run tells (VP 3).
   - >-
     Judge -- per judged input, one fresh-context judge subagent (same model rule) reads only that input's cards plus the
-    repository at its head and writes <dir>/judgements/<input>.json: per claim holds/not/either/cannot, severity, cause
+    repository at its head and writes <dir>/judgements/<persona>/<input>.json: per claim holds/not/either/cannot, severity, cause
     (plan_critic: out_of_reach, severity_grading, repo_rule_knowledge, plan_conformance, test_gap, wrong_anchor,
     cite_gap; code_reviewer: the first six), needs_outside_repo, deterministic_candidate, check_sketch; plus same-issue
-    groups of claim ids. Then run sample; re-judge the sample claims once with the same model under a new seed and once
-    with Fable 5.2 (report only).
-  - >-
-    Operator marks -- publish a private page (Artifact) with the sample cards in shuffled order and the four marks
-    (matters: cost, taste or acceptable risk / technical, not my call / doesn't hold / can't tell), no lane, run ref,
-    model or kind; post its link in the planner's thread to the operator; read his marks back into <dir>/marks.json
-    through the page's shared-database capability (ArtifactData), or, if that is unavailable, from his thread reply of
-    one letter per card number (M matters, T technical, N doesn't hold, C can't tell), transcribed by card number
-    If
-    he stops the trial or gives no marks within 48 hours, the gate is llm_repeat and the PR body says so.
-  - Gate -- VP 4. FAIL is stop trip 2. PASS -- run records per persona, then coverage (VP 5) and report.
+    groups of claim ids. Rubric (version stamped in every judgement file): holds and not each need evidence_ref naming
+    the card's fact that shows the problem or its absence, never the anchor_quote alone (a claim taken at face
+    value is not enough); either names both readings with a ref each, else the judge chooses holds or not; cannot when
+    the card lacks the evidence. Re-run (amendment 2026-12-04): move the earlier judgements to <dir>/dev/, rebuild
+    packets with the title-reader fix, re-run the card writer for inputs whose claims changed, and re-judge every
+    input under this rubric; then run sample --decisive and re-judge the inputs holding those claims with a fresh
+    judge into <dir>/judgements-repeat/<persona>/ (report-only, before records); earlier judgements, the 20-card sample, its repeat and Fable re-judges and the operator's marks are
+    development data only, reported, never record inputs.
+  - Gate -- VP 4. On RERUN, re-run card writer and judge for the listed inputs once, then gate again. FAIL is stop trip 2. PASS -- coverage --planned (VP 5; a breach is stop trip 4), then records per persona, then coverage as written (VP 6) and report. The squash commit body names "single blind LLM judge, no human gate", the rubric version and the packet seed, so git log -- audits/dual-run/ carries the label.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55).
   - >-
-    Report -- PR body: gate source and figures, Fable and repeat agreement, counts per persona and kind, the undecided
+    Report -- PR body: the headline (in-session blocks found real vs false per persona), gate counts, counts per persona and kind, the undecided
     count, the strengths table printed by a read of the records (no finding text); attach <dir>/REPORT.md for the
     operator in the thread. Stop trips (no merge; report to the coordinator and this planner): (1) tells above 0 after
-    one fix round; (2) gate FAIL; (3) a rec-5753 or rec-5805 lock PR merged before this PR.
+    one fix round; (2) gate FAIL; (3) a rec-5753 or rec-5805 lock PR merged before this PR; (4) a VP 5 or VP 6 bound breach or
+    outcome_mismatch above 0. The PR body also prints the repeat diagnostic's per-class agreement.
 rollback: >-
   Revert the squash commit for the code. Records are append-only on main: a wrong record is never edited or deleted (a
   removal reads as tampered and invalidates the window); a records_epoch bump through a plan is the only reset.
