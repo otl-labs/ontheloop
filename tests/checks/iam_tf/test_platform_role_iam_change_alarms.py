@@ -15,7 +15,6 @@ Every predicate returns a problem list, so each red case drives the real predica
 
 from __future__ import annotations
 
-import fnmatch
 import re
 from pathlib import Path
 from typing import Callable
@@ -23,6 +22,14 @@ from typing import Callable
 import pytest
 
 from scripts.checks.iam_tf import _read_coverage as rc
+from tests.checks.iam_tf._platform_security_ci_reach import (
+    _bearing,
+    _bootstrap_texts,
+    _oidc_texts,
+    ci_grant_problems,
+    ci_statements,
+    protected_namespaces,
+)
 from tests.checks.iam_tf._platform_security_hcl import (
     _attr,
     _block_body,
@@ -67,23 +74,6 @@ def _alarm_names(alarms_text: str) -> set[str]:
 
 TOPIC_TEMPLATE = "arn:aws:sns:${var.aws_region}:${var.account_id}:agent-platform-alerts"
 _REGION_RE = re.compile(r"\b[a-z]{2}(?:-gov)?-(?:north|south|east|west|central|northeast|southeast|northwest|southwest)-\d\b")
-_READ_VERB_PREFIXES = ("Get", "Describe", "List", "Lookup", "Filter", "Test")
-_DETECTOR_TARGETS = (
-    "arn:aws:logs:REGION:ACCT:log-group:platform-security-cloudtrail",
-    "arn:aws:logs:REGION:ACCT:log-group:platform-security-cloudtrail:log-stream:ACCT_CloudTrail_REGION",
-    "arn:aws:cloudwatch:REGION:ACCT:alarm:platform-security-iam-event-heartbeat",
-    "arn:aws:cloudtrail:REGION:ACCT:trail/platform-security-trail",
-    "arn:aws:s3:::platform-security-trail-ACCT-REGION",
-    "arn:aws:s3:::platform-security-trail-ACCT-REGION/AWSLogs/ACCT/object",
-    "arn:aws:iam::ACCT:role/platform-security-cloudtrail-logs",
-    "arn:aws:iam::ACCT:policy/platform-security-detector-admin",
-    "arn:aws:states:REGION:ACCT:stateMachine:platform-security-heartbeat-canary",
-    "arn:aws:states:REGION:ACCT:execution:platform-security-heartbeat-canary:probe",
-    "arn:aws:scheduler:REGION:ACCT:schedule/platform-security-heartbeat/platform-security-heartbeat-canary",
-    "arn:aws:scheduler:REGION:ACCT:schedule-group/platform-security-heartbeat",
-    "arn:aws:iam::ACCT:role/platform-security-heartbeat-canary",
-    "arn:aws:iam::ACCT:role/platform-security-heartbeat-scheduler",
-)
 _NAME_ATTRS = {
     "aws_iam_policy": "name",
     "aws_iam_role": "name",
@@ -234,66 +224,6 @@ def region_problems(texts: dict[str, str]) -> list[str]:
         code = _strip_comments(text)
         if re.search(r'\bprovider\s+"', code) or re.search(r"\bprovider\s*=", code) or re.search(r"\balias\s*=", code):
             problems.append(f"{fname}: declares a provider or provider alias")
-    return problems
-
-
-def _policy_doc_statements(text: str) -> list[dict]:
-    """statement { } blocks of every data aws_iam_policy_document in a file."""
-    out: list[dict] = []
-    for kind, rtype, rname in _resources(text):
-        if kind != "data" or rtype != "aws_iam_policy_document":
-            continue
-        m = re.search(rf'data\s+"aws_iam_policy_document"\s+"{rname}"\s*\{{', text)
-        body = _block_body(text, m.end() - 1) if m else ""
-        for sm in re.finditer(r"\bstatement\s*\{", _strip_comments(body)):
-            stmt = _block_body(body, sm.end() - 1)
-            eff = re.search(r'effect\s*=\s*"(\w+)"', stmt)
-            acts = re.search(r"\bactions\s*=\s*\[(.*?)\]", stmt, re.S)
-            res = re.search(r"\bresources\s*=\s*\[(.*?)\]", stmt, re.S)
-            out.append(
-                {
-                    "sid": rname,
-                    "effect": eff.group(1) if eff else "Allow",
-                    "actions": re.findall(r'"([^"]+)"', acts.group(1)) if acts else [],
-                    "resources_raw": res.group(1) if res else "",
-                }
-            )
-    return out
-
-
-def ci_statements() -> list[dict]:
-    root = rc._read_root_text(_BOOTSTRAP_DIR)
-    stmts = rc._parse_bootstrap_statements(root, "github_ci_apply") + rc._parse_managed_policy_statements(
-        root, "github_ci_apply_reads"
-    )
-    for path in sorted((_REPO_ROOT / "terraform" / "personal").glob("oidc*.tf")):
-        stmts += _policy_doc_statements(path.read_text(encoding="utf-8"))
-    return stmts
-
-
-def _mutating(action: str) -> bool:
-    service, _, verb = action.partition(":")
-    if action == "*":
-        return True
-    if service not in {"logs", "cloudwatch", "cloudtrail", "s3", "iam", "states", "scheduler"}:
-        return False
-    return not (verb.startswith(_READ_VERB_PREFIXES) or verb in {"StartQuery", "StopQuery"})
-
-
-def ci_grant_problems(statements: list[dict]) -> list[str]:
-    problems: list[str] = []
-    for stmt in statements:
-        if (stmt.get("effect") or "Allow") != "Allow":
-            continue
-        writes = [a for a in stmt.get("actions") or [] if _mutating(a)]
-        if not writes:
-            continue
-        for raw in re.findall(r'"([^"]+)"', stmt.get("resources_raw") or ""):
-            concrete = raw.replace("${var.account_id}", "ACCT").replace("${var.aws_region}", "REGION")
-            concrete = re.sub(r"\$\{[^}]*\}", "\x00", concrete)
-            hit = [t for t in _DETECTOR_TARGETS if fnmatch.fnmatchcase(t, concrete)]
-            if hit:
-                problems.append(f"CI statement {stmt.get('sid')} grants {writes} on {raw} (reaches {hit[0]})")
     return problems
 
 
@@ -502,7 +432,86 @@ def _pattern_red(label: str, name: str, old: str, new: str | None = None) -> lis
     return pattern_problems({**patterns, name: old if new is None else _sub(patterns[name], old, new)})
 
 
+_NS = "AgentPlatform/ConvergenceHealth"
+_ONE_VALUE = f'values   = ["{_NS}"]'
+_BODY_REDS: list[tuple[str, str, str]] = [
+    ("no condition", "CONDITION", ""),
+    ("namespace PlatformSecurity", _ONE_VALUE, 'values   = ["PlatformSecurity"]'),
+    ("namespace TelemetryContent", _ONE_VALUE, 'values   = ["AgentPlatform/TelemetryContent"]'),
+    ("namespace outside the allowlist", _ONE_VALUE, 'values   = ["AgentPlatform/Other"]'),
+    ("two values", _ONE_VALUE, f'values   = ["{_NS}", "PlatformSecurity"]'),
+    ("interpolated namespace", _ONE_VALUE, 'values   = ["${local.ns}"]'),
+    ("non-literal values", _ONE_VALUE, "values   = [local.ns]"),
+    ("empty values", _ONE_VALUE, "values   = []"),
+    (
+        "second condition block",
+        "END",
+        (
+            '    condition {\n      test = "StringEquals"\n      variable = "cloudwatch:namespace"\n'
+            '      values = ["PlatformSecurity"]\n    }\n'
+        ),
+    ),
+    ("dynamic condition block", "    condition {", '    dynamic "condition" {'),
+    ("condition commented out", "CONDITION", "/*CONDITION*/"),
+    ("inner comment", '"cloudwatch:PutMetricData"]', '"cloudwatch:PutMetricData"] # note'),
+    ("effect added", "    actions", '    effect = "Allow"\n    actions'),
+    ("reordered attributes", "RESOURCES_FIRST", ""),
+    ("test StringLike", '"StringEquals"', '"StringLike"'),
+    ("test StringEqualsIfExists", '"StringEquals"', '"StringEqualsIfExists"'),
+    ("variable RequestTag", '"cloudwatch:namespace"', '"aws:RequestTag/x"'),
+    ("lower-case action", '"cloudwatch:PutMetricData"', '"cloudwatch:putmetricdata"'),
+    ("PutMetricAlarm added", '"cloudwatch:PutMetricData"]', '"cloudwatch:PutMetricData", "cloudwatch:PutMetricAlarm"]'),
+]
+
+
+def _admitted_statements() -> list[dict]:
+    return [st for st in ci_statements() if _bearing(st)]
+
+
+def _forge(label: str, old: str, new: str) -> dict:
+    body = _admitted_statements()[0]["body"]
+    if old == "CONDITION":
+        start = body.index("condition {")
+        cond = body[start : body.rindex("}") + 1]
+        body = body.replace(cond, new.replace("CONDITION", cond))
+    elif old == "END":
+        body = body.rstrip() + "\n" + new
+    elif old == "RESOURCES_FIRST":
+        body = re.sub(r"(\s*actions\s*=\s*\[[^\]]*\])(\s*resources\s*=\s*\[[^\]]*\])", r"\2\1", body, count=1)
+    else:
+        assert old in body, f"{label}: anchor {old!r} not in the canonical body"
+        body = body.replace(old, new, 1)
+    acts = re.findall(r'"([^"]+)"', body.split("resources")[0])
+    return {"sid": "github_ci_branch", "effect": "Allow", "actions": acts, "resources_raw": '"*"', "body": body}
+
+
 class TestPlatformRoleIamChangeDetector:
+    def test_namespace_conditioned_put_metric_data_is_out_of_reach(self) -> None:
+        admitted = _admitted_statements()
+        assert len(admitted) == 1 and admitted[0]["sid"] == "github_ci_branch"
+        assert "oidc_ci_roles.tf" in {n for n, t in _oidc_texts().items() if "ConvergenceHealthHeartbeatPut" in t}
+        found, problems = protected_namespaces()
+        assert problems == [] and {"PlatformSecurity", "AgentPlatform/TelemetryContent"} <= found
+        assert ci_grant_problems(admitted) == []
+        for label, old, new in _BODY_REDS:
+            assert ci_grant_problems([_forge(label, old, new)]) != [], f"forged variant {label!r} was not detected"
+        oidc = _oidc_texts()
+        roles = oidc["oidc_ci_roles.tf"]
+        stray = {**oidc, "oidc_ci_roles.tf": roles + "\n# a PutMetricData note outside any statement\n"}
+        assert ci_grant_problems(admitted, oidc_texts=stray) != []
+        override = {**oidc, "oidc_ci_roles.tf": roles + "\nlocals {\n  x = override_policy_documents\n}\n"}
+        assert ci_grant_problems(admitted, oidc_texts=override) != []
+        boot = _bootstrap_texts()
+        name = next(
+            n
+            for n, t in boot.items()
+            if 'namespace = "PlatformSecurity"' in t or 'namespace           = "PlatformSecurity"' in t
+        )
+        indirect = {**boot, name: re.sub(r'(namespace\s*=\s*)"PlatformSecurity"', r"\1local.ns", boot[name], count=1)}
+        assert ci_grant_problems(admitted, bootstrap_texts=indirect) != []
+        taken = {**boot, name: re.sub(r'(namespace\s*=\s*)"PlatformSecurity"', rf'\1"{_NS}"', boot[name], count=1)}
+        assert ci_grant_problems(admitted, bootstrap_texts=taken) != []
+
     def test_trail(self) -> None:
         assert trail_problems(_trail()) == []
 

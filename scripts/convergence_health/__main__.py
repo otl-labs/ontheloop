@@ -141,6 +141,10 @@ def main_sensor_liveness(profile: Optional[str] = None) -> int:
     else:
         failed = False
         print(f"[convergence_health] sensor_liveness result: {result}")
+        unreadable = result.get("unreadable") or {}
+        for loop, error in sorted(unreadable.items()):
+            print(f"[convergence_health] sensor_liveness UNREADABLE {loop}: {error}")
+        failed = bool(unreadable)
     try:
         integrity = dispatch_integrity.tick(profile=profile)
     except Exception as exc:  # noqa: BLE001
