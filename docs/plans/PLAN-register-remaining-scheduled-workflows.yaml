@@ -146,7 +146,7 @@ scope:
     purpose: >-
       rec-6010. _skip_or_dispatch lists runs created inside the skip window with per_page=100 (was per_page=1 and
       total_count) and skips only when one of them has event schedule or workflow_dispatch, head_branch main and a
-      conclusion other than skipped (in progress counts); the logged and returned recent_run_id is that run's id. A
+      conclusion other than skipped or cancelled (in progress counts); the logged and returned recent_run_id is that run's id. A
       feature-branch dispatch no longer suppresses the main tick. A workflow_run or push run,
       or a run whose jobs all stood down (conclusion skipped, verified live 2026-12-03 on run 47197440382), no longer
       suppresses the tick; a window with more than 100 runs and none qualifying dispatches (a duplicate run is the safe
@@ -155,7 +155,7 @@ scope:
     action: Modify
     purpose: >-
       FakeApi's skip-listing responses carry workflow_runs entries (event, head_branch, conclusion, id). Existing nodes
-      whose assertions change: test_dispatches_and_revokes (its listing path regex becomes per_page=100),
+      whose assertions change: test_happy_path_dispatches_and_revokes (its listing path regex becomes per_page=100),
       test_recent_run_skips_and_revokes (fixture gains event schedule, head_branch main, conclusion success),
       test_recent_count_without_runs_list (total_count with no runs list now dispatches), test_default_api_is_constructed
       (fixture gains workflow_runs). New nodes:
@@ -163,7 +163,8 @@ scope:
       workflow_run run in the window -> dispatched), test_a_stood_down_schedule_run_does_not_skip_the_dispatch
       (schedule run, conclusion skipped -> dispatched), test_an_in_progress_scheduled_run_skips (schedule run,
       conclusion null -> skipped, recent_run_id its id), test_a_feature_branch_dispatch_does_not_skip_the_dispatch
-      (workflow_dispatch on head_branch dev -> dispatched). test_smoke_lists_schedules_and_reads_no_secret compares with
+      (workflow_dispatch on head_branch dev -> dispatched), test_a_cancelled_schedule_run_does_not_skip_the_dispatch
+      (schedule run on main, conclusion cancelled -> dispatched). test_smoke_lists_schedules_and_reads_no_secret compares with
       sorted(load_register()["schedules"]); test_real_register_has_the_three_rows keeps its name, asserts the three
       dispatched rows are present, and that the register's workflows equal the set of .github/workflows/*.yml files
       declaring on.schedule (read from the workflow files, not the register).
@@ -186,7 +187,23 @@ scope:
       github.event.inputs.x, steps.a.outputs.b, needs.a.outputs.b, matrix.x, env.X where X is set from inputs,
       github-script with.script, local-action with, and an unclosed ${{), and test_register_green_case_allowed_expressions
       (github.repository, secrets.X, vars.X, env.X set from a literal, and an inputs value passed through step env and
-      read as $X). A pre-build simulation over the 20 register workflows (2026-12-04) flags only cost-reconciliation and
+      read as $X). The rules also close three indirect routes. (3) "env from GITHUB_ENV": env.<NAME> in code is refused
+      when any run in the workflow appends NAME to $GITHUB_ENV (a written name holding a shell expansion, such as
+      DUCKLAKE_${role^^}_URL, is a pattern in which each expansion matches any text); names exported only by
+      ./.github/actions/aws-region, whose value comes from the repository's region config, stay allowed. (4) "action
+      body": the steps of every local action (uses: ./... ; its action.yml) and every called reusable workflow
+      (uses: ./.github/workflows/...) that a register workflow uses are checked by the same expression allowlist, which
+      inside such a body also admits inputs.<name> (the caller's with, already checked) and github.action_path; any
+      github.event form there is refused, because the body sees the caller's event. (5) "llm secret" also scans a
+      reusable-workflow job's explicit secrets: map. Nodes: test_register_red_case_github_env_route (a run appends
+      X=${{ env.Y }}-derived text to $GITHUB_ENV and a later run pastes ${{ env.X }}), test_register_red_case_action_body_reads_event
+      (a tmp_path local action whose run pastes ${{ github.event.inputs.x }}), test_register_red_case_reusable_secrets_map
+      (secrets: {k: ${{ secrets.ANTHROPIC_API_KEY }}}), and test_register_green_case_action_body_inputs (a local action
+      body that reads ${{ inputs.working-directory }} and ${{ github.action_path }}). Checked 2026-12-04 over the 20
+      register workflows and the three local actions they use (aws-region, materialise-tfvars, terraform-init-retry):
+      six workflows append DUCKLAKE_*_URL to $GITHUB_ENV and read it only as shell $NAME, the only env read in code is
+      env.AWS_REGION from aws-region, the action bodies use only inputs.*, github.action_path and their own step
+      outputs in outputs.value (not a step), and no job carries a secrets: map. A pre-build simulation over the 20 register workflows (2026-12-04) flags only cost-reconciliation and
       ci-rca-inactivity-sweep, both fixed in their rows; terraform-drift's local-action with env.WORKDIR and
       env.AWS_DEFAULT_REGION pass. Why: a holder of the dispatcher App key can dispatch a register workflow with inputs,
       and a value pasted into code runs as code with that workflow's secrets and OIDC role (GitHub's security hardening
@@ -260,8 +277,8 @@ infrastructure_dependencies:
   - "data-pipeline Lambda (active manifest): the register and handler ship in its zip through deploy-prod-lambdas.yml after main is green (VP step 9); no Terraform change"
 acceptance_criteria:
   - every .github/workflows/*.yml declaring on.schedule is a register row, and no register workflow names the dispatcher bot
-  - a register workflow whose run, github-script or local-action input holds a ${{ }} expression outside the allowlist, or that hands an LLM secret to a job through workflow or job env or secrets inherit, fails the guard test
-  - the dispatcher skips a tick only for a schedule or workflow_dispatch run on main in the window that did not conclude skipped
+  - a register workflow whose run, github-script or local-action input, or a local action or reusable workflow body it uses, holds a ${{ }} expression outside the allowlist (including env read back from $GITHUB_ENV), or that hands an LLM secret to a job through workflow or job env, secrets inherit or a secrets map, fails the guard test
+  - the dispatcher skips a tick only for a schedule or workflow_dispatch run on main in the window that did not conclude skipped or cancelled
   - the stack test holds a rule for every register row outside the interim rec-5972 pending set and for no row inside it
   - the deployed dispatcher's smoke lists every register row
 verification_plan:
@@ -283,8 +300,12 @@ verification_plan:
       "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_red_case_secrets_inherit"
       "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_red_case_expression_in_code"
       "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_green_case_allowed_expressions"
+      "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_red_case_github_env_route"
+      "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_red_case_action_body_reads_event"
+      "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_red_case_reusable_secrets_map"
+      "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_register_green_case_action_body_inputs"
       "tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_dispatchable_workflow_is_registered_or_guarded" -q
-    expected: all pass, so every one of the 20 register workflows clears the no-bot, no-LLM and expression-allowlist rules
+    expected: all pass, so every one of the 20 register workflows and the local actions they use clear the no-bot, no-LLM and expression-allowlist rules
     fix_if: a register workflow fails expression in code; move the value into step env, never widen the allowlist
     hermetic: true
     graduation: waive
@@ -297,9 +318,10 @@ verification_plan:
       "tests/data/handlers/test_workflow_dispatcher_handler.py::test_a_stood_down_schedule_run_does_not_skip_the_dispatch"
       "tests/data/handlers/test_workflow_dispatcher_handler.py::test_an_in_progress_scheduled_run_skips"
       "tests/data/handlers/test_workflow_dispatcher_handler.py::test_a_feature_branch_dispatch_does_not_skip_the_dispatch"
+      "tests/data/handlers/test_workflow_dispatcher_handler.py::test_a_cancelled_schedule_run_does_not_skip_the_dispatch"
       "tests/data/handlers/test_workflow_dispatcher_handler.py::test_smoke_lists_schedules_and_reads_no_secret"
       "tests/data/handlers/test_workflow_dispatcher_handler.py::test_real_register_has_the_three_rows" -q
-    expected: all six nodes pass
+    expected: all seven nodes pass
     fix_if: a skip node fails; fix the filter in _skip_or_dispatch, never the fixture's event or conclusion
     hermetic: true
     graduation: waive
@@ -398,7 +420,7 @@ verification_plan:
     command: >-
       gh api rate_limit --jq .resources.core.remaining >/dev/null && git fetch -q origin main &&
       MERGE_SHA=$(git log origin/main --format='%H %s' | grep -v ' plan(' | grep -m1 'register-remaining-scheduled-workflows' | cut -d' ' -f1) &&
-      MERGE_TS=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$MERGE_SHA"); gh api "repos/otl-labs/ontheloop/actions/workflows/convergence-health.yml/runs?branch=main&per_page=30"
+      test -n "$MERGE_SHA" && MERGE_TS=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$MERGE_SHA") && gh api "repos/otl-labs/ontheloop/actions/workflows/convergence-health.yml/runs?branch=main&per_page=30"
       --jq ".workflow_runs[] | select(.created_at > \"$MERGE_TS\" and .conclusion == \"success\") | .id" | head -1 | grep -q . && echo CONVERGENCE_GREEN_AFTER_MERGE
     expected: at least one convergence-health run created after the merge concluded success; an empty result fails
     fix_if: >-
@@ -428,29 +450,44 @@ verification_plan:
     phase: post-deploy
     action: >-
       reconcile one closed 24 h window of the three ruled rows (item_outcomes reconcile_step): every cron slot of
-      terraform-drift, convergence-health and main-canary has a schedule or workflow_dispatch run on main not concluded skipped
-      created from 900 s before the slot (the skip window) to 600 s after it (the dispatch)
+      terraform-drift, convergence-health and main-canary has a schedule or workflow_dispatch run on main not concluded
+      skipped or cancelled created from 900 s before the slot (the skip window) to 600 s after it (the dispatch)
     command: |-
-      gh api rate_limit --jq .resources.core.remaining >/dev/null && bin/venv-python -c "
+      gh api rate_limit --jq .resources.core.remaining >/dev/null && git fetch -q origin main && bin/venv-python -c "
       import json, subprocess, datetime as dt
+      def gh(path, jq):
+          return json.loads(subprocess.run(['gh', 'api', path, '--jq', jq], capture_output=True, text=True, check=True).stdout)
+      def when(x):
+          return dt.datetime.fromisoformat(x.replace('Z', '+00:00'))
+      log = subprocess.run(['git', 'log', 'origin/main', '--format=%H %s'], capture_output=True, text=True, check=True).stdout
+      merge = next(l.split()[0] for l in log.splitlines() if 'register-remaining-scheduled-workflows' in l and ' plan(' not in l)
+      runs = gh('repos/otl-labs/ontheloop/actions/workflows/deploy-prod-lambdas.yml/runs?branch=main&status=success&per_page=100',
+          '[.workflow_runs[] | {s: .head_sha, u: .updated_at}]')
+      deployed = min(when(r['u']) for r in runs
+          if subprocess.run(['git', 'merge-base', '--is-ancestor', merge, r['s']]).returncode == 0)
       now = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
       start = now - dt.timedelta(hours=24)
+      assert start >= deployed, f'WINDOW_BEFORE_DEPLOY start={start} deployed={deployed}'
       rows = {'terraform-drift.yml': (17, 1), 'convergence-health.yml': (37, 1), 'main-canary.yml': (0, 3)}
       since = (start - dt.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
-      slots = missing = 0
+      slots = missing = by_operator = 0
       for wf, (minute, step) in rows.items():
-          out = subprocess.run(['gh', 'api', f'repos/otl-labs/ontheloop/actions/workflows/{wf}/runs?created=>={since}&per_page=100',
-              '--jq', '[.workflow_runs[] | {e: .event, b: .head_branch, c: .conclusion, t: .created_at}]'], capture_output=True, text=True, check=True).stdout
-          ts = [dt.datetime.fromisoformat(r['t'].replace('Z', '+00:00')) for r in json.loads(out)
-              if r['e'] in ('schedule', 'workflow_dispatch') and r['b'] == 'main' and r['c'] != 'skipped']
+          got = gh(f'repos/otl-labs/ontheloop/actions/workflows/{wf}/runs?created=>={since}&per_page=100',
+              '[.workflow_runs[] | {e: .event, b: .head_branch, c: .conclusion, t: .created_at, a: .triggering_actor.login}]')
+          ok = [r for r in got if r['e'] in ('schedule', 'workflow_dispatch') and r['b'] == 'main' and r['c'] not in ('skipped', 'cancelled')]
           t = start.replace(minute=minute)
           while t < now:
               if t >= start and t.hour % step == 0:
                   slots += 1
-                  missing += not any(t - dt.timedelta(seconds=900) <= x <= t + dt.timedelta(seconds=600) for x in ts)
+                  hit = [r for r in ok if t - dt.timedelta(seconds=900) <= when(r['t']) <= t + dt.timedelta(seconds=600)]
+                  missing += not hit
+                  by_operator += bool(hit) and all(r['e'] == 'workflow_dispatch' and not r['a'].startswith('otl-workflow-dispatcher') for r in hit)
               t += dt.timedelta(hours=1)
-      print('SLOTS', slots, 'UNACCOUNTED', missing)"
-    expected: SLOTS 56 (24 + 24 + 8) and UNACCOUNTED 0, run at least 24 h after VP 9's deploy so the window is all post-deploy
+      print('SLOTS', slots, 'UNACCOUNTED', missing, 'OPERATOR_DISPATCH_CREDITED', by_operator)"
+    expected: >-
+      SLOTS 56 (24 + 24 + 8), UNACCOUNTED 0, and OPERATOR_DISPATCH_CREDITED printed (slots credited only by a
+      workflow_dispatch the operator started: each is delivered when it ran without inputs, else item_outcomes' named loss
+      bounded by VP 13); the assert fails with WINDOW_BEFORE_DEPLOY when the window starts before VP 9's covering deploy
     fix_if: >-
       UNACCOUNTED above 0 names a tick that was neither dispatched nor covered by a qualifying run; read the dispatcher's
       log group for that minute (status=skipped with its recent_run_id, or an error) and RCA (Decision 55), never widen
@@ -565,7 +602,7 @@ test_obligations:
     test_selector: tests/verify_ci_workflow/test_dispatch_bot_guard.py::test_dispatchable_workflow_is_registered_or_guarded
     red_green_expectation: red once its row exists while the refusal remains, green after
   - source: src/data/handlers/workflow_dispatcher_handler.py
-    behavior: a run in the skip window suppresses the tick only if it is a schedule or workflow_dispatch run that did not conclude skipped
+    behavior: a run in the skip window suppresses the tick only if it is a schedule or workflow_dispatch run on main that did not conclude skipped or cancelled
     verification_step: 3
     test_selector: tests/data/handlers/test_workflow_dispatcher_handler.py::test_a_workflow_run_event_run_in_the_window_does_not_skip_the_dispatch
     red_green_expectation: red before (any run in the window skips), green after
@@ -631,6 +668,21 @@ weakening_dispositions:
   - candidate: "[assertion-changed] tests/ci/test_persona_verdict_unpublished_hosts.py::test_the_sender_sits_outside_the_covered_glob_and_holds_no_key"
     disposition: planned-change
     cite: "test_obligations[26]"
+  - candidate: "[assertion-changed] tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch::test_each_register_cron_matches_its_github_cron_and_alarm_covers_the_period"
+    disposition: planned-change
+    cite: "test_obligations[20]"
+  - candidate: "[assertion-changed] tests/data/handlers/test_workflow_dispatcher_handler.py::test_happy_path_dispatches_and_revokes"
+    disposition: planned-change
+    cite: "test_obligations[22]"
+  - candidate: "[assertion-changed] tests/data/handlers/test_workflow_dispatcher_handler.py::test_recent_run_skips_and_revokes"
+    disposition: planned-change
+    cite: "test_obligations[22]"
+  - candidate: "[assertion-changed] tests/data/handlers/test_workflow_dispatcher_handler.py::test_recent_count_without_runs_list"
+    disposition: planned-change
+    cite: "test_obligations[22]"
+  - candidate: "[assertion-changed] tests/data/handlers/test_workflow_dispatcher_handler.py::test_default_api_is_constructed"
+    disposition: planned-change
+    cite: "test_obligations[22]"
 item_outcomes:
   pipeline: true
   denominator: >-
@@ -638,7 +690,7 @@ item_outcomes:
     in the window: the AWS clock fires one tick per slot, outside the dispatcher, and the not-fired alarms watch it
   outcomes:
     - {outcome: "dispatched: the bot starts the workflow on main", ends: delivered}
-    - {outcome: "skipped: a schedule run, or a no-input workflow_dispatch run, on main that did not conclude skipped was created inside the skip window, and that run does the tick's work", ends: delivered}
+    - {outcome: "skipped: a schedule run, or a no-input workflow_dispatch run, on main that did not conclude skipped or cancelled was created inside the skip window, and that run does the tick's work", ends: delivered}
     - {outcome: "skipped for a main workflow_dispatch run whose inputs change its work (convergence-health diagnose) inside the window: the tick's work is not done", ends: named_loss, bound: {kind: age, limit: "two periods plus one hour since the last credited run (the tight liveness floor, sensor_liveness_dispatch.cadence_floor)", failing_step: 13}}
     - {outcome: "raised: unknown schedule, key, token or GitHub error; the Lambda Errors alarm turns red", ends: red}
     - {outcome: "disabled: WORKFLOW_DISPATCH_ENABLED is not true (the SIT copy, which dispatches nothing)", ends: named_loss, accepted_by: "dec:267"}
@@ -658,11 +710,11 @@ context:
   - "Runtime effect before rec-5972: none dispatched. The bot may now start 20 workflows (Decision 267 cl.5 residual widens; dispatch_integrity's off_register allowlist follows the register). The input-in-run rule narrows that residual."
   - "Every registered workflow behaves the same on a no-input workflow_dispatch on main as on its schedule (checked 2026-12-03: input defaults equal the schedule path; job gates admit workflow_dispatch on main). Readers that count only event=schedule are rec-5973's."
   - "Lambda-packaged: register and handler ship in data-pipeline.zip through deploy-prod-lambdas.yml after main is green (VP 9); local build_lambda --deploy is break-glass only."
-  - "Graduated records kept (whole-file nodes, names unchanged): deploy-gate-wiring, dispatch-bot-guard, feedback-loop-workflow-wiring, loop-liveness-success-age, persona-placement-rerun-integrity-read, scheduled-workflow-dispatch-stack."
+  - "Graduated records kept (whole-file nodes, names unchanged): deploy-gate-wiring, dispatch-bot-guard, feedback-loop-workflow-wiring, loop-liveness-success-age, persona-placement-rerun-integrity-read, scheduled-workflow-dispatch-stack, derived-list-recs-cap-and-slots, derived-list-scan-workflow-shape."
   - "Weakening candidates: the four pre-recorded above are expected; the build runs validate_weakening_candidates on its diff and records any other candidate as planned-change citing the test_obligations row for that file (fixture swaps are planned-change on the file's scope purpose), never weakening."
   - "Unbuilt plans also scoping these files rebase second: PLAN-scheduled-workflow-dispatch, PLAN-dispatched-loop-liveness-floor, PLAN-persona-call-reconcile (telemetry-arrival.yml), PLAN-persona-telemetry-send. No open PR touches the scope (checked 2026-12-04)."
   - "Other projects' files: persona-telemetry-send.yml and tests/ci/test_persona_verdict_unpublished_hosts.py (Agents in GitHub; neither is a persona-dual-run reset source); feedback-loop.yml, telemetry-*.yml, tests/test_feedback_loop_workflow.py (Feedback Loop); cost-reconciliation.yml (Cost Optimisation). A #1963 file-edit notice goes out before the build merges."
-  - "Residuals handed on: a dispatcher-bot run that sets workflow_dispatch inputs is rec-6031 (filed 2026-12-04; acceptance test_register_red_case_bot_can_set_inputs). A run that is in progress inside the skip window and later concludes skipped credits the tick; only stood-down cron runs make that reachable, so rec-5974 owns it. _github_cron_minute_and_hours matches only double-quoted crons; every register cron is double-quoted, and rec-5972, which reads each row's minute for its rule, owns the single-quote case."
+  - "Residuals handed on: a dispatcher-bot run that sets workflow_dispatch inputs is rec-6031 (filed 2026-12-04; acceptance test_register_red_case_bot_can_set_inputs). A run that is in progress inside the skip window and later concludes skipped credits the tick; only stood-down cron runs make that reachable, so rec-5974 owns it. _github_cron_minute_and_hours (test_scheduled_workflow_dispatch.py) matches only single-quoted workflow crons; codeql.yml and cost-reconciliation.yml quote theirs with double quotes, so the node would fail on them once they leave the pending set: rec-5972, which lifts them, owns widening the regex."
   - "Decision-scout r2 FLAGS_FOUND; Decisions triaged: 248 of 248; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves: NS.1 3/5. CITE: 297, 267, 235, 205, 250, 283, 298. r1's 297 WARN closed (its Coverage line and the register header expect rows before rules). 298 WARN (no item_outcomes ledger; the dispatcher tick is a pipeline and rec-6010 changes its skip outcome) -> item_outcomes added, pipeline true, reconcile VP 12. 235 NOTE (cl.1 'a check red on the change is never eligible') -> deferral: the pending set is a planned two-step rollout that Decision 297's Coverage line splits across rec-5971 and rec-5972, named, operator-approved and deleted by rec-5972; it covers no other row."
   - "Decision-scout r3 FLAGS_FOUND; Decisions triaged: 248 of 248; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves: NS.1 3/5. CITE: 297, 267, 235, 205, 250, 283, 298. 235 NOTE (r2's deferral stands; the three inversions added after critique r1 named approval as asked) -> the operator approved inverting test_derived_list_recs, test_ci_rca_watchdog and test_persona_verdict_unpublished_hosts on a decision card 2026-12-04 12:51Z, recorded on their scope rows and test_obligations[24-26]."
   - "Red-overlap (red_overlap 2026-12-04 ~12:40Z, verdict blocked, slo_breached, shared none): deferred. rec-5906 (plan-critic-calibration after_merge_due_days, another project's open amendment) and rec-5936 (Main Canary validate_graduated_rerun, another project's repair) share no file with this plan."
@@ -747,6 +799,60 @@ gate_rounds:
         origin: mechanical
         anchor: "scope[test_scheduled_workflow_dispatch.py]"
         subject: "single-quote cron regex; handed to rec-5972"
+        disposition: fixed
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    findings:
+      - id: "r2:B-r2-1"
+        severity: blocking
+        origin: judgement
+        anchor: "scope[tests/verify_ci_workflow/test_dispatch_bot_guard.py].purpose"
+        subject: "indirect routes: GITHUB_ENV, action bodies, secrets map; rules (3)-(5) and four nodes added"
+        disposition: fixed
+      - id: "r2:B-r2-2"
+        severity: blocking
+        origin: mechanical
+        anchor: "context[6]"
+        subject: "derived-list graduated shards named as kept"
+        disposition: fixed
+      - id: "r2:N-r2-1"
+        severity: nit
+        origin: judgement
+        anchor: "item_outcomes.outcomes[1]"
+        subject: "cancelled runs no longer credit the tick; node added"
+        disposition: fixed
+      - id: "r2:N-r2-2"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[tests/data/handlers/test_workflow_dispatcher_handler.py].purpose"
+        subject: "node renamed to test_happy_path_dispatches_and_revokes"
+        disposition: fixed
+      - id: "r2:N-r2-3"
+        severity: nit
+        origin: mechanical
+        anchor: "verification_plan[10].command"
+        subject: "empty merge SHA now fails"
+        disposition: fixed
+      - id: "r2:N-r2-4"
+        severity: nit
+        origin: mechanical
+        anchor: "context[10]"
+        subject: "cron regex hand-off corrected (single quotes only)"
+        disposition: fixed
+      - id: "r2:N-r2-5"
+        severity: nit
+        origin: judgement
+        anchor: "weakening_dispositions"
+        subject: "stack cron node and four handler nodes pre-recorded"
+        disposition: fixed
+      - id: "r2:N-r2-6"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[12].command"
+        subject: "operator-credited slots reported; window asserted after deploy"
         disposition: fixed
 pre_implementation_checklist:
   - Branch confirmed not on main
