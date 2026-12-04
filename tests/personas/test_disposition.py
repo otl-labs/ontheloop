@@ -558,13 +558,13 @@ def test_in_session_title_skips_json_lines_and_matches_on_boundaries() -> None:
     text = "\n".join(
         [
             '{"id": "x.py:1:a", "title": "json junk"}',
-            'PERSONA_RESULT: {"findings": [{"id": "x.py:1:a"}]}',
+            'PERSONA_RESULT: {"findings": [{"id": "x.py:1:a"}, {"id": "x.py:1:ab"}]}',
             "- x.py:1:ab -- the longer id's line",
             "- x.py:1-4 the prefix line for the shorter id",
         ]
     )
     assert packets.title_from_text(text, "x.py:1:ab", "in_session") == "the longer id's line"
-    assert packets.title_from_text(text, "x.py:1:a", "in_session") == "the prefix line for the shorter id"
+    assert packets.title_from_text(text, "x.py:1:a", "in_session") is None
     assert packets.title_from_text('{"id": "q"}', "q", "in_session") is None
 
 
@@ -650,3 +650,51 @@ def test_report_headline_splits_in_session_blocks(tmp_path: Path) -> None:
     assert rows["break"]["excluded"] == 1 and rows["break"]["already_recorded"] == 1
     text = report.report(work, root)
     assert "single blind judge" in text and "no human gate" in text and "## Repeat diagnostic" in text
+
+
+def _result(*ids: str) -> str:
+    return "PERSONA_RESULT: " + json.dumps({"findings": [{"id": i} for i in ids]}) + "\n"
+
+
+def test_title_reader_lookup_prefix_rules() -> None:
+    body = "1. **XX3-01** (nit) The guard misses the empty case.\n"
+    ok = body + _result("XX3-01:scope[a]")
+    assert packets.title_from_text(ok, "XX3-01:scope[a]", "in_session") == "(nit) The guard misses the empty case."
+    assert packets.title_from_text(body, "XX3-01:scope[a]", "in_session") is None
+    shared = body + _result("XX3-01:scope[a]", "XX3-01:scope[b]")
+    assert packets.title_from_text(shared, "XX3-01:scope[a]", "in_session") is None
+    outside = "see XX3-01 for the guard that misses the empty case\n" + _result("XX3-01:scope[a]")
+    assert packets.title_from_text(outside, "XX3-01:scope[a]", "in_session") is None
+    inside = "- XX3-010 (nit) A different finding about retries.\n" + _result("XX3-01:scope[a]")
+    assert packets.title_from_text(inside, "XX3-01:scope[a]", "in_session") is None
+    full = "- XX3-01:scope[a] (nit) The full id wins here.\n" + body + _result("XX3-01:scope[a]")
+    assert packets.title_from_text(full, "XX3-01:scope[a]", "in_session") == "(nit) The full id wins here."
+    marker = "1. **XX3-01** (nit, mechanical)\n   - **Defect:** the guard misses the empty case.\n" + _result(
+        "XX3-01:scope[a]"
+    )
+    assert packets.title_from_text(marker, "XX3-01:scope[a]", "in_session") == "the guard misses the empty case."
+    stopped = "1. **XX3-01** (nit)\n2. **XX3-02** (nit) Another finding.\n" + _result("XX3-01:scope[a]", "XX3-02:scope[b]")
+    assert packets.title_from_text(stopped, "XX3-01:scope[a]", "in_session") is None
+
+
+def test_redacted_anchor_is_unknown_in_the_normaliser_input() -> None:
+    ins = rev("i1", "REVISE", [fnd("I1", file="bad anchor!", line=1), fnd("I2", file="c.py", line=5)])
+    act = rev("litellm:gha:1/1", "PROCEED", [fnd("A1", file="ok.py", line=2)])
+    fetch = fetch_of([pr(1, [head(H1, 100.0, [ins], [act])])], [item()])
+    raw = packets.assign_tokens(fetch, "s")
+    assert "unknown" in {v["anchor"] for v in raw.values()} and "[redacted]" not in json.dumps(raw)
+
+
+def test_tells_reads_lookup_ids_as_whole_tokens(tmp_path: Path) -> None:
+    def key_with(finding_id: str) -> None:
+        key = json.loads((tmp_path / "key-code_reviewer.json").read_text())
+        key["inputs"]["in1"]["claims"]["C1"]["refs"] = [["litellm:x", finding_id]]
+        (tmp_path / "key-code_reviewer.json").write_text(json.dumps(key))
+
+    _cards(tmp_path, gloss="commit 9ab12f3 and ab12-x_y were touched")
+    key_with("ab12:scope[a]")
+    assert not any("finding_id" in h for h in screen.tells(tmp_path))
+    shutil.rmtree(tmp_path / "cards")
+    _cards(tmp_path, gloss="the ab12 row misses a guard")
+    key_with("ab12:scope[a]")
+    assert any("finding_id" in h for h in screen.tells(tmp_path))

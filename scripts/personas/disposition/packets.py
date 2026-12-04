@@ -55,19 +55,41 @@ _CRITIQUE_ID = re.compile(r"[A-Z]{2,6}[0-9]{1,2}-[0-9]{2}")
 _DEFINING = re.compile(r"^\s*(?:\d+[.)]\s*)?(?:[-*]\s*)?(?:\*\*)?\s*$")
 
 
-def _carries_other_id(line: str, finding_id: str) -> bool:
+def token(text: str) -> re.Pattern[str]:
+    """The whole-token boundary shared by the title reader and tells: no letter, digit, '-' or '_' on either side."""
+    return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(text)}(?![A-Za-z0-9_-])")
+
+
+def lookup_prefix(finding_id: str) -> str | None:
+    """The part of a result id before its first ':', the in-session critic's <id>:<anchor> form; None without one."""
+    head = finding_id.split(":", 1)[0] if ":" in finding_id else ""
+    return head or None
+
+
+def result_ids(text: str) -> list[str]:
+    """Every id on the text's PERSONA_RESULT (or raw JSON) lines."""
+    out: list[str] = []
+    for line in text.splitlines():
+        if line.lstrip().startswith(("PERSONA_RESULT", "{")):
+            out += re.findall(r'"id"\s*:\s*"([^"]*)"', line)
+    return out
+
+
+def _carries_other_id(line: str, needle: str, others: set[str]) -> bool:
     if _CRITIQUE_ID.search(line):
         return True
-    shape = re.sub(r"\d+", r"\\d+", re.escape(finding_id))
-    return any(m.group(0) != finding_id for m in re.finditer(shape, line))
+    shape = re.sub(r"\d+", r"\\d+", re.escape(needle))
+    if any(m.group(0) != needle for m in re.finditer(shape, line)):
+        return True
+    return any(token(o).search(line) for o in others if o and o != needle)
 
 
-def _following_text(prose: list[str], at: int, finding_id: str = "") -> str | None:
+def _following_text(prose: list[str], at: int, needle: str = "", others: set[str] | None = None) -> str | None:
     """The claim text under a marker-only title line: the next non-empty line, its bullet and bold label removed."""
     for line in prose[at + 1 : at + 4]:
         if not line.strip():
             continue
-        if finding_id and _carries_other_id(line, finding_id):
+        if needle and _carries_other_id(line, needle, others or set()):
             return None
         text = _LABEL.sub("", line).strip()
         return text if has_claim_text(text) else None
@@ -80,29 +102,42 @@ def _definitional(line: str, at: re.Match[str]) -> bool:
 
 
 def title_from_text(text: str | None, finding_id: str | None, lane: str) -> str | None:
-    """The raw title: an Actions '- <id>: <title>' line, or the rest of the in-session line defining the id."""
+    """The raw title: an Actions '- <id>: <title>' line, or the rest of the in-session line defining the lookup id.
+
+    The lookup id is the finding id when a prose line holds it, else (a ':' id, unique among the result ids' prefixes) its
+    part before the first ':', found only as a whole token in definitional position (never the first-line fallback).
+    """
     if not text or not finding_id:
         return None
     if lane == "actions":
         found = re.search(rf"^\s*[-*]\s*{re.escape(finding_id)}\s*:\s*(.+)$", text, re.MULTILINE)
         return found.group(1).strip() or None if found else None
     prose = [ln for ln in text.splitlines() if not ln.lstrip().startswith(("{", '"', "PERSONA_RESULT"))]
-    prefixes = [finding_id.rsplit(":", 1)[0] if finding_id.count(":") >= 2 else None]
-    prefixes.append(finding_id.split(":", 1)[0] if ":" in finding_id else None)
-    for needle in dict.fromkeys((finding_id, *prefixes)):
-        hits = []
-        for n, line in enumerate(prose if needle else []):
-            at = re.search(rf"(?<![\w./-]){re.escape(str(needle))}(?:-\d+)?(?!\w|:\w)", line)
-            if at:
+    ids = result_ids(text)
+    others = {i for i in ids if i != finding_id} | {q for i in ids if i != finding_id if (q := lookup_prefix(i))}
+    hits = []
+    for n, line in enumerate(prose):
+        at = re.search(rf"(?<![\w./-]){re.escape(finding_id)}(?:-\d+)?(?!\w|:\w)", line)
+        if at:
+            hits.append((n, line, at))
+    needle = finding_id
+    if not hits:
+        prefix = lookup_prefix(finding_id)
+        if not prefix or finding_id not in ids or sum(lookup_prefix(i) == prefix for i in set(ids)) > 1:
+            return None
+        for n, line in enumerate(prose):
+            at = token(prefix).search(line)
+            if at and _definitional(line, at):
                 hits.append((n, line, at))
+        needle = prefix
+        hits = hits[:1]
         if not hits:
-            continue
-        n, line, at = next((h for h in hits if _definitional(h[1], h[2])), hits[0])
-        rest = _LEAD.sub("", line[at.end() :]).strip()
-        if has_claim_text(rest):
-            return rest
-        return _following_text(prose, n, str(needle)) or None
-    return None
+            return None
+    n, line, at = next((h for h in hits if _definitional(h[1], h[2])), hits[0])
+    rest = _LEAD.sub("", line[at.end() :]).strip()
+    if has_claim_text(rest):
+        return rest
+    return _following_text(prose, n, needle, others) or None
 
 
 def has_claim_text(raw: str | None) -> bool:

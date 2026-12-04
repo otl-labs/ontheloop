@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from scripts.personas.disposition.packets import lookup_prefix, token
 from scripts.personas.findings_record import REDACTED, SAFE
 
 LANE_WORDS = re.compile(
@@ -38,13 +39,16 @@ def _ids(directory: Path) -> set[str]:
     out: set[str] = set()
     for path in directory.glob("key-*.json"):
         for box in _json(path)["inputs"].values():
-            out |= {str(ref[1]) for c in box["claims"].values() for ref in c["refs"] if ref[1]}
+            for c in box["claims"].values():
+                for ref in c["refs"]:
+                    if ref[1]:
+                        out |= {str(ref[1]), lookup_prefix(str(ref[1])) or str(ref[1])}
     return out
 
 
 def _token_hits(text: str, ids: set[str]) -> list[str]:
     hits = [t for t in FIXED_TOKENS if t in text]
-    hits += ["finding_id" for i in ids if i in text]
+    hits += ["finding_id" for i in sorted(ids) if token(i).search(text)]
     hits += ["critique_id"] if CRITIQUE_ID.search(text) else []
     return hits
 

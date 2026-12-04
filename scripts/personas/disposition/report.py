@@ -85,7 +85,8 @@ def report(directory: Path, root: Path) -> str:
             lines.append(f"- {kind}: {sum(row.values())} items: " + ", ".join(f"{k} {v}" for k, v in sorted(row.items())))
         tally: dict[str, int] = {}
         undecided: list[str] = []
-        for item, decision, _box in decisions(directory, persona, root):
+        unknown: dict[str, int] = {}
+        for item, decision, box in decisions(directory, persona, root):
             if decision is None:
                 continue
             if decision.reason:
@@ -94,13 +95,21 @@ def report(directory: Path, root: Path) -> str:
             card = _card(directory, persona, item["input"], str(decision.cause_claim))
             key = f"{decision.erring_lane} area={card.get('area')} impact={card.get('impact')}"
             tally[key] = tally.get(key, 0) + 1
+            if box and box["claims"][str(decision.cause_claim)]["anchor"] == "unknown":
+                label = f"{item['kind']} {decision.erring_lane}"
+                unknown[label] = unknown.get(label, 0) + 1
         lines += [f"- {k}: {v}" for k, v in sorted(tally.items())]
+        lines += [f"decided items resting on an unknown anchor: {sum(unknown.values())}"]
+        lines += [f"- {k}: {v}" for k, v in sorted(unknown.items())]
         lines += ["undecided:"] + [f"- {u}" for u in undecided]
     lines += [
         "",
         "## Blindness residuals",
         "- cards never read gate_rounds or finding-naming context rows of the plan",
         "- critique-id citations inside quoted plan text are elided as [finding-ref]",
+        "- unknown anchors are unevenly distributed between the lanes (in-session anchors fail the SAFE rule more often)",
+        "- bound: floor of a quarter of a persona's read-back items, excludes included (code_reviewer 7 allows 1)",
+        "- a code_reviewer bound breach stops the whole PR",
     ]
     text = "\n".join(lines) + "\n"
     (directory / "REPORT.md").write_text(text, encoding="utf-8")
