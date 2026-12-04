@@ -147,6 +147,9 @@ def test_packets_carry_no_lane_tell(tmp_path: Path) -> None:
     folder = tmp_path / "packets" / "code_reviewer"
     path = next(folder.glob("*.json"))
     doc = json.loads(path.read_text())
+    doc["claims"][0]["anchor"] = ".claude/skills/x.md"
+    path.write_text(json.dumps(doc))
+    assert screen.tells(tmp_path) == []
     doc["claims"][0]["title"] = "the Actions lane said so"
     doc["claims"][1]["anchor"] = "bad anchor"
     path.write_text(json.dumps(doc))

@@ -55,9 +55,12 @@ def tells(directory: Path) -> list[str]:
     for path in sorted((directory / "packets").glob("*/*.json")):
         text = path.read_text(encoding="utf-8")
         rel = f"packets/{path.parent.name}/{path.name}"
-        hits += [f"{rel} lane_word" for _ in LANE_WORDS.findall(text)]
+        doc = _json(path)
+        prose = json.dumps({k: v for k, v in doc.items() if k != "claims"}) + "\n".join(c["title"] for c in doc["claims"])
+        # an anchor is a verbatim repository path both lanes cite alike (a .claude/ path is no lane tell): tokens only
+        hits += [f"{rel} lane_word" for _ in LANE_WORDS.findall(prose)]
         hits += [f"{rel} {t}" for t in _token_hits(text, ids)]
-        hits += [f"{rel} unsafe_anchor" for c in _json(path)["claims"] if not SAFE.fullmatch(str(c["anchor"]))]
+        hits += [f"{rel} unsafe_anchor" for c in doc["claims"] if not SAFE.fullmatch(str(c["anchor"]))]
     for path in sorted((directory / "cards").glob("*/*.json")):
         rel = f"cards/{path.parent.name}/{path.name}"
         for card in _json(path)["cards"]:
