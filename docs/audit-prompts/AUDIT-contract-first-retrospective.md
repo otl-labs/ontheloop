@@ -654,110 +654,49 @@ boundary is the 16 read-set sizes in the order of `READ_SET`:
 
 ```python
 import re, subprocess
-
 REF = "<sha>"  # the audited commit from Section 5 step 1: replace before running
-
-
 def sh(*a):
     return subprocess.run(a, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
-
-
-READ_SET = [
-    "CLAUDE.md",
-    "AGENTS.md",
-    ".claude/commands/plan.md",
-    ".claude/skills/planning/SKILL.md",
-    "docs/PROJECT_CONTEXT.md",
-    "docs/contracts/file-router.yaml",
-    "docs/contracts/git-ops.yaml",
-    "docs/contracts/project-alignment.yaml",
-    ".claude/skills/decision-scout/SKILL.md",
-    "docs/contracts/north-star.yaml",
-    "docs/decisions-index.json",
-    "docs/contracts/instruction-architecture.yaml",
-    ".claude/skills/plan-critique/SKILL.md",
-    "docs/contracts/plan-obligations.yaml",
-    "docs/contracts/overseer-dispatch.yaml",
-    "docs/contracts/decision-entry.yaml",
-]
-
-
+READ_SET = ["CLAUDE.md", "AGENTS.md", ".claude/commands/plan.md", ".claude/skills/planning/SKILL.md",
+            "docs/PROJECT_CONTEXT.md", "docs/contracts/file-router.yaml", "docs/contracts/git-ops.yaml",
+            "docs/contracts/project-alignment.yaml", ".claude/skills/decision-scout/SKILL.md",
+            "docs/contracts/north-star.yaml", "docs/decisions-index.json",
+            "docs/contracts/instruction-architecture.yaml", ".claude/skills/plan-critique/SKILL.md",
+            "docs/contracts/plan-obligations.yaml", "docs/contracts/overseer-dispatch.yaml",
+            "docs/contracts/decision-entry.yaml"]
 def eff(text):
     return sum(1 for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#"))
-
-
 for label in ["2026-06-15", "2026-08-07", "2026-09-12", "AUDITED"]:
-    c = (
-        sh("git", "rev-parse", REF).strip()
-        if label == "AUDITED"
-        else sh("git", "rev-list", "-1", "--before", label + "T23:59:59Z", REF).strip()
-    )
+    c = sh("git", "rev-parse", REF).strip() if label == "AUDITED" else \
+        sh("git", "rev-list", "-1", "--before", label + "T23:59:59Z", REF).strip()
     size = {}
     for line in sh("git", "ls-tree", "-r", "-l", c).splitlines():
         meta, path = line.split("\t", 1)
         s = meta.split()[3]
         size[path] = int(s) if s.isdigit() else 0
-
     def show(p):
         return sh("git", "show", f"{c}:{p}") if p in size else ""
-
     nums = lambda p: re.findall(r"^#{2,3} Decision (\d+):", show(p), re.M)
     live, arch = nums("docs/DECISIONS.md"), nums("docs/DECISIONS_ARCHIVE.md")
     con = [p for p in size if re.fullmatch(r"docs/contracts/[^/]+\.ya?ml", p)]
     texts = [show(p) for p in con]
     effs = [eff(t) for t in texts]
     plans = [p for p in size if p.startswith("docs/plans/")]
-    amb = [
-        p
-        for p in size
-        if p == "AGENTS.md"
-        or p.endswith("CLAUDE.md")
-        or p == "docs/PROJECT_CONTEXT.md"
-        or re.fullmatch(r"\.claude/commands/[^/]+\.md", p)
-        or re.fullmatch(r"\.claude/skills/[^/]+/SKILL\.md", p)
-    ]
-    print(
-        label,
-        c[:8],
-        "| decisions_bytes",
-        size.get("docs/DECISIONS.md", 0),
-        "archive_bytes",
-        size.get("docs/DECISIONS_ARCHIVE.md", 0),
-        "live_headers",
-        len(live),
-        "archive_headers",
-        len(arch),
-        "distinct_numbers",
-        len(set(live) | set(arch)),
-        "index_bytes",
-        size.get("docs/decisions-index.json", 0),
-        "| contracts",
-        len(con),
-        "bytes",
-        sum(size[p] for p in con),
-        "eff_lines",
-        sum(effs),
-        "ge475",
-        sum(1 for e in effs if e >= 475),
-        "line_gt1000",
-        sum(1 for t in texts if any(len(l) > 1000 for l in t.splitlines())),
-        "| read_set_bytes",
-        sum(size.get(p, 0) for p in READ_SET),
-        "ambient_layer_bytes",
-        sum(size[p] for p in amb),
-        "| plans_files",
-        len(plans),
-        "plans_bytes",
-        sum(size[p] for p in plans),
-        "| roadmap_bytes",
-        size.get("docs/ROADMAP-PLATFORM.yaml", 0) + size.get("docs/ROADMAP-PLATFORM-ARCHIVE.yaml", 0),
-        "roadmap_lines",
-        show("docs/ROADMAP-PLATFORM.yaml").count("\n"),
-        "| check_py",
-        sum(1 for p in size if p.startswith("scripts/checks/") and p.endswith(".py")),
-        "tests_py",
-        sum(1 for p in size if p.startswith("tests/") and p.endswith(".py")),
-    )
+    amb = [p for p in size if p == "AGENTS.md" or p.endswith("CLAUDE.md") or p == "docs/PROJECT_CONTEXT.md"
+           or re.fullmatch(r"\.claude/commands/[^/]+\.md", p) or re.fullmatch(r"\.claude/skills/[^/]+/SKILL\.md", p)]
+    print(label, c[:8],
+          "| decisions_bytes", size.get("docs/DECISIONS.md", 0), "archive_bytes", size.get("docs/DECISIONS_ARCHIVE.md", 0),
+          "live_headers", len(live), "archive_headers", len(arch), "distinct_numbers", len(set(live) | set(arch)),
+          "index_bytes", size.get("docs/decisions-index.json", 0),
+          "| contracts", len(con), "bytes", sum(size[p] for p in con), "eff_lines", sum(effs),
+          "ge475", sum(1 for e in effs if e >= 475),
+          "line_gt1000", sum(1 for t in texts if any(len(l) > 1000 for l in t.splitlines())),
+          "| read_set_bytes", sum(size.get(p, 0) for p in READ_SET), "ambient_layer_bytes", sum(size[p] for p in amb),
+          "| plans_files", len(plans), "plans_bytes", sum(size[p] for p in plans),
+          "| roadmap_bytes", size.get("docs/ROADMAP-PLATFORM.yaml", 0) + size.get("docs/ROADMAP-PLATFORM-ARCHIVE.yaml", 0),
+          "roadmap_lines", show("docs/ROADMAP-PLATFORM.yaml").count("\n"),
+          "| check_py", sum(1 for p in size if p.startswith("scripts/checks/") and p.endswith(".py")),
+          "tests_py", sum(1 for p in size if p.startswith("tests/") and p.endswith(".py")))
     print("  read_set", [size.get(p, 0) for p in READ_SET])
 ```
 
@@ -766,35 +705,16 @@ feeds G2, G3). It reads every first-parent version of `docs/DECISIONS.md` since 
 
 ```python
 import collections, re, statistics, subprocess
-
 REF = "<sha>"  # the audited commit from Section 5 step 1: replace before running
-
-
 def sh(*a):
     return subprocess.run(a, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
-
-
 HEAD_RE = re.compile(r"^## Decision (\d+):", re.M)
-
-
 def spans(text):
     hs = [(m.start(), int(m.group(1))) for m in HEAD_RE.finditer(text)]
-    return {n: len(text[s : (hs[i + 1][0] if i + 1 < len(hs) else len(text))].encode("utf-8")) for i, (s, n) in enumerate(hs)}
-
-
+    return {n: len(text[s:(hs[i + 1][0] if i + 1 < len(hs) else len(text))].encode("utf-8")) for i, (s, n) in enumerate(hs)}
 now = spans(sh("git", "show", f"{REF}:docs/DECISIONS.md"))
 first = {}
-log = sh(
-    "git",
-    "log",
-    "--first-parent",
-    "--reverse",
-    "--since=2026-08-06T00:00:00Z",
-    "--format=%H %cs",
-    REF,
-    "--",
-    "docs/DECISIONS.md",
-)
+log = sh("git", "log", "--first-parent", "--reverse", "--since=2026-08-06T00:00:00Z", "--format=%H %cs", REF, "--", "docs/DECISIONS.md")
 for line in log.splitlines():
     h, day = line.split()
     for n, b in spans(sh("git", "show", f"{h}:docs/DECISIONS.md")).items():
@@ -806,33 +726,15 @@ print("entries_ge_167", len(rows), "median_first_size", statistics.median(r[2] f
 print("first_size_over_cap", [(r[0], r[2], r[1]) for r in rows if r[2] > cap])
 print("first_size_within_5pct_under_cap", sum(1 for r in rows if cap * 0.95 <= r[2] <= cap))
 print("first_appearance_bytes_total", sum(r[2] for r in rows))
-print(
-    "larger_now",
-    sum(1 for r in rows if r[3] > r[2]),
-    "bytes_added_after_landing",
-    sum(r[3] - r[2] for r in rows if r[3] > r[2]),
-)
+print("larger_now", sum(1 for r in rows if r[3] > r[2]), "bytes_added_after_landing", sum(r[3] - r[2] for r in rows if r[3] > r[2]))
 print("smaller_now", [(r[0], r[3] - r[2]) for r in rows if r[3] < r[2]])
-print(
-    "now_over_cap", sum(1 for r in rows if r[3] > cap), "all_live_over_1.2x_cap", sum(1 for b in now.values() if b > cap * 1.2)
-)
+print("now_over_cap", sum(1 for r in rows if r[3] > cap), "all_live_over_1.2x_cap", sum(1 for b in now.values() if b > cap * 1.2))
 same = collections.Counter(r[4] for r in rows)
 print("commits_adding_2plus_entries", [(h, sorted(r[0] for r in rows if r[4] == h)) for h, k in same.items() if k > 1])
 print("first_appearance", [(r[0], r[1], r[2]) for r in rows])
 for lo, hi in [("2026-06-16", "2026-08-07"), ("2026-08-08", "2026-09-12"), ("2026-09-13", "2099-01-01")]:
-    added = sh(
-        "git",
-        "log",
-        "--first-parent",
-        "--diff-filter=A",
-        "--name-only",
-        "--format=",
-        f"--since={lo}T00:00:00Z",
-        f"--until={hi}T23:59:59Z",
-        REF,
-        "--",
-        "docs/plans/PLAN-*.yaml",
-    ).split()
+    added = sh("git", "log", "--first-parent", "--diff-filter=A", "--name-only", "--format=", f"--since={lo}T00:00:00Z",
+               f"--until={hi}T23:59:59Z", REF, "--", "docs/plans/PLAN-*.yaml").split()
     print("plan_files_added", lo, hi, len(set(added)))
 ```
 
@@ -841,14 +743,9 @@ G10, G11, G13, G14, G22, G23):
 
 ```python
 import collections, json, pathlib, re, subprocess, yaml
-
 REF = "<sha>"  # the audited commit from Section 5 step 1: replace before running
-
-
 def sh(*a):
     return subprocess.run(a, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
-
-
 # contracts census
 rows = []
 for p in sorted(pathlib.Path("docs/contracts").glob("*.y*ml")):
@@ -858,66 +755,35 @@ for p in sorted(pathlib.Path("docs/contracts").glob("*.y*ml")):
     log = d.get("amendment_log") if isinstance(d.get("amendment_log"), list) else []
     born = sh("git", "log", "--diff-filter=A", "--follow", "--format=%cs", REF, "--", str(p)).split()[-1]
     rows.append((p.name, c.get("class"), c.get("status"), next(iter(ev), None), next(iter(ev.values()), None), len(log), born))
-print(
-    "contracts",
-    len(rows),
-    "class",
-    dict(collections.Counter(r[1] for r in rows)),
-    "status",
-    dict(collections.Counter(r[2] for r in rows)),
-)
-print(
-    "class_D_evaluator_kind",
-    dict(collections.Counter(r[3] for r in rows if r[1] == "D")),
-    "amendment_log_rows",
-    sum(r[5] for r in rows),
-)
+print("contracts", len(rows), "class", dict(collections.Counter(r[1] for r in rows)), "status", dict(collections.Counter(r[2] for r in rows)))
+print("class_D_evaluator_kind", dict(collections.Counter(r[3] for r in rows if r[1] == "D")), "amendment_log_rows", sum(r[5] for r in rows))
 late = [r for r in rows if r[6] > "2026-08-07"]
 print("first_added_after_2026-08-07", len(late), "of_which_class_D", sum(1 for r in late if r[1] == "D"))
 print("agent_surface", sorted((r[0], r[4]) for r in rows if r[3] == "agent_surface"))
-print(
-    "checks_serving_2plus_contracts",
-    [k for k, v in collections.Counter(r[4] for r in rows if r[3] == "check").items() if v > 1],
-)
+print("checks_serving_2plus_contracts", [k for k, v in collections.Counter(r[4] for r in rows if r[3] == "check").items() if v > 1])
 # citations of live Decisions by area
 live = sorted(r["number"] for r in json.load(open("docs/decisions-index.json"))["decisions"] if r.get("live"))
 cited = collections.defaultdict(set)
 for line in sh("git", "grep", "-IoE", r"(Decision |dec-)[0-9]+", REF, "--", ".").splitlines():
     path, hit = line.split(":", 1)[1].rsplit(":", 1)
     n = int(re.search(r"(\d+)$", hit).group(1))
-    if path.startswith("scripts/checks/"):
-        area = "checks"
-    elif path.startswith("docs/contracts/"):
-        area = "contracts"
-    elif path.startswith(".claude/") or path == "AGENTS.md" or path.endswith("CLAUDE.md"):
-        area = "agent_surfaces"
-    elif path.startswith("config/"):
-        area = "config"
-    elif path.startswith("tests/"):
-        area = "tests"
-    elif path.startswith(("scripts/", "src/", ".github/", "terraform/")):
-        area = "other_mechanism"
-    else:
-        continue
+    if path.startswith("scripts/checks/"): area = "checks"
+    elif path.startswith("docs/contracts/"): area = "contracts"
+    elif path.startswith(".claude/") or path == "AGENTS.md" or path.endswith("CLAUDE.md"): area = "agent_surfaces"
+    elif path.startswith("config/"): area = "config"
+    elif path.startswith("tests/"): area = "tests"
+    elif path.startswith(("scripts/", "src/", ".github/", "terraform/")): area = "other_mechanism"
+    else: continue
     cited[area].add(n)
 for label, nums in [("live", live), ("live_ge_167", [n for n in live if n >= 167])]:
-    print(
-        label,
-        len(nums),
-        {a: sum(1 for n in nums if n in cited[a]) for a in ("checks", "contracts", "agent_surfaces", "config", "tests")},
-    )
+    print(label, len(nums), {a: sum(1 for n in nums if n in cited[a]) for a in ("checks", "contracts", "agent_surfaces", "config", "tests")})
 mech = set().union(*(cited[a] for a in ("checks", "contracts", "agent_surfaces", "config", "other_mechanism")))
 print("live_cited_by_no_mechanism_area", [n for n in live if n not in mech])
 # reversal-condition stanzas
 text = open("docs/DECISIONS.md", encoding="utf-8").read()
 fence = "`" * 3
 stanzas = re.findall("^" + fence + r"yaml reversal-conditions\n(.*?)^" + fence, text, re.M | re.S)
-print(
-    "stanzas",
-    len(stanzas),
-    "condition_kinds",
-    dict(collections.Counter(k for s in stanzas for k in re.findall(r"^\s+kind:\s*(\S+)", s, re.M))),
-)
+print("stanzas", len(stanzas), "condition_kinds", dict(collections.Counter(k for s in stanzas for k in re.findall(r"^\s+kind:\s*(\S+)", s, re.M))))
 # gate rounds recorded in plan files; the subset whose text contains a Decision header
 gates, sub, with_rounds, sub_plans, plans = collections.Counter(), collections.Counter(), 0, 0, 0
 for p in sorted(pathlib.Path("docs/plans").glob("PLAN-*.yaml")):
@@ -938,21 +804,8 @@ print("plan_files", plans, "with_gate_rounds", with_rounds, "rows", sum(gates.va
 print("gate_rounds", sorted(gates.items(), key=lambda kv: -kv[1]))
 print("with_decision_header", sub_plans, sorted(sub.items(), key=lambda kv: -kv[1]))
 # contract-changing commits that also changed the decision file, by period
-for label, lo, hi in [
-    ("P0", "2026-06-16", "2026-08-07"),
-    ("P1", "2026-08-08", "2026-09-12"),
-    ("P2", "2026-09-13", "2099-01-01"),
-]:
-    out = sh(
-        "git",
-        "log",
-        "--first-parent",
-        "--name-only",
-        "--format=@%h",
-        f"--since={lo}T00:00:00Z",
-        f"--until={hi}T23:59:59Z",
-        REF,
-    )
+for label, lo, hi in [("P0", "2026-06-16", "2026-08-07"), ("P1", "2026-08-08", "2026-09-12"), ("P2", "2026-09-13", "2099-01-01")]:
+    out = sh("git", "log", "--first-parent", "--name-only", "--format=@%h", f"--since={lo}T00:00:00Z", f"--until={hi}T23:59:59Z", REF)
     total = both = 0
     for block in out.split("@")[1:]:
         files = block.splitlines()[1:]

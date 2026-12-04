@@ -54,11 +54,12 @@ def _flip(root: Path, rel: str) -> str | None:
 
 
 def _due_days(plan: dict[str, Any]) -> dict[int, int]:
-    days: dict[int, int] = {}
-    for step in plan.get("verification_plan") or []:
-        if isinstance(step, dict) and step.get("step") in proof_file.gated_steps({"verification_plan": [step]}):
-            days[step["step"]] = step["after_merge_due_days"]
-    return days
+    gated = set(proof_file.gated_steps(plan))
+    return {
+        step["step"]: step["after_merge_due_days"]
+        for step in plan.get("verification_plan") or []
+        if isinstance(step, dict) and step.get("step") in gated
+    }
 
 
 def _entry(root: Path, slug: str, plan: dict[str, Any], today: date) -> dict[str, Any] | None:
@@ -81,7 +82,7 @@ def _entry(root: Path, slug: str, plan: dict[str, Any], today: date) -> dict[str
         if row.get("result") == "PASS":
             continue
         due = merged_at.toordinal() + days[number] if merged_at else None
-        due_date = date.fromordinal(due) if due else None
+        due_date = date.fromordinal(due) if due is not None else None
         steps.append(
             {
                 "step": number,
