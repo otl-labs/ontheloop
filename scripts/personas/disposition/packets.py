@@ -28,7 +28,9 @@ PREFIX = {"plan_critic": "pc", "code_reviewer": "cr"}
 _MARKERS = re.compile(
     r"\b(?:blocking|nit|mechanical|judge?ment|anchors?|scope|context|verification_plan|cites?)\b", re.IGNORECASE
 )
-_CODE_LIKE = re.compile(r"`[^`]*`|\b\w*_\w*\b|\banchors?\b[^)]*", re.IGNORECASE)
+_CODE_LIKE = re.compile(
+    r"`[^`]*`|\b\w*_\w*\b|\banchors?\b[:\s]*(?:`[^`]*`|\"[^\"]*\"|\S+)(?:\s*[/,(]?\s*(?:`[^`]*`|\"[^\"]*\"))*", re.IGNORECASE
+)
 _PLAN_PATH = re.compile(r"[\w./\-]+(?:\[[^\]]*\])+|[\w.\-]+/[\w./\-]+")
 
 
@@ -47,6 +49,19 @@ def anchor_of(finding: Finding) -> str:
     return f"{finding.file}:{finding.line}" if finding.file and finding.line is not None else finding.file
 
 
+_LABEL = re.compile(r"^\s*[-*]\s*(?:\*\*[^*]+\*\*\s*)?")
+
+
+def _following_text(prose: list[str], at: int) -> str | None:
+    """The claim text under a marker-only title line: the next non-empty line, its bullet and bold label removed."""
+    for line in prose[at + 1 : at + 4]:
+        if not line.strip():
+            continue
+        text = _LABEL.sub("", line).strip()
+        return text if has_claim_text(text) else None
+    return None
+
+
 def title_from_text(text: str | None, finding_id: str | None, lane: str) -> str | None:
     """The raw title: an Actions '- <id>: <title>' line, or the rest of the first in-session line holding the id."""
     if not text or not finding_id:
@@ -60,7 +75,10 @@ def title_from_text(text: str | None, finding_id: str | None, lane: str) -> str 
         for line in prose if needle else []:
             at = re.search(rf"(?<![\w./-]){re.escape(str(needle))}(?:-\d+)?(?!\w|:\w)", line)
             if at:
-                return _LEAD.sub("", line[at.end() :]).strip() or None
+                rest = _LEAD.sub("", line[at.end() :]).strip()
+                if has_claim_text(rest):
+                    return rest
+                return _following_text(prose, prose.index(line)) or rest or None
     return None
 
 
@@ -69,7 +87,7 @@ def has_claim_text(raw: str | None) -> bool:
     if not raw:
         return False
     rest = _MARKERS.sub(" ", _PLAN_PATH.sub(" ", _CODE_LIKE.sub(" ", raw)))
-    return len(re.findall(r"[A-Za-z]{3,}", rest)) >= 2
+    return bool(re.search(r"[A-Za-z]{3,}", rest))
 
 
 def step1_reason(kind: str, subject: str, collision: bool, status: str | None) -> str | None:

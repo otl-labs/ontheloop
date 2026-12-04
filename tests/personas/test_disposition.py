@@ -115,6 +115,7 @@ def test_marker_only_title_has_no_claim_text_and_reads_unjudgeable() -> None:
         "",
     ]
     assert not any(packets.has_claim_text(m) for m in markers)
+    assert packets.has_claim_text(". Add test_deleted_map_fails.")
     assert packets.has_claim_text("The retry loop swallows the final exception and returns success.")
     assert packets.has_claim_text('(nit, mechanical): "Fail by assertion" contradicts "modules absent".')
 
@@ -621,3 +622,20 @@ def test_in_session_reads_are_cached_per_day_and_skip_failed_days(tmp_path: Path
     assert sorted(p.name for p in tmp_path.glob("*.pkl")) == ["insession-2026-12-01.pkl"]
     read(None, None, "2026-12-01", "2026-12-02")
     assert calls == ["2026-12-01", "2026-12-02", "2026-12-02"]
+
+
+def test_marker_only_title_line_takes_the_claim_text_from_the_next_line() -> None:
+    text = (
+        '1. **PC2-5b:shard-obligations** (blocking, mechanical: validate_x; anchor `context` "Kept shards")\n'
+        "   - **Defect:** round 1 added a file to scope but did not name the graduated shards.\n"
+        "   - **Also:** something else.\n"
+    )
+    title = packets.title_from_text(text, "PC2-5b:shard-obligations", "in_session")
+    assert title == "round 1 added a file to scope but did not name the graduated shards."
+    plain = "1. **PC2-6:x** (nit, judgement; anchor `scope[a.py]`) The retry loop hides the final failure.\n"
+    assert (
+        packets.title_from_text(plain, "PC2-6:x", "in_session")
+        == "(nit, judgement; anchor `scope[a.py]`) The retry loop hides the final failure."
+    )
+    bare = "1. **PC2-7:y** (nit, mechanical)\n\n2. **PC2-8:z** (nit)\n"
+    assert packets.title_from_text(bare, "PC2-7:y", "in_session") == "(nit, mechanical)"
