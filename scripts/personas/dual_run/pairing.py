@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from scripts.personas.dual_run import alignment
 from scripts.personas.dual_run.judge import Finding, HeadFacts, HeadResult, PrFacts, Review, judge
 from scripts.personas.dual_run.registration import REF, Git, Row, show
 from src.persona_hosts.image_pin import PIN_PATH
@@ -189,6 +190,8 @@ def pair_head(pr: PrFacts, head: HeadFacts, ctx: Context) -> HeadResult:
     if plan_unit:
         base.detail["missed_tracked"] = len(result.missed_tracked)
         base.detail["cite_difference"] = sorted(set(ref.cites) ^ set(cand.cites))
+        if ctx.row.alignment_severities:
+            base.detail["alignment"] = alignment.judge_alignment(ref, cand, ctx.row, head.plan_cites, pr.final_plan_text)
     return base
 
 

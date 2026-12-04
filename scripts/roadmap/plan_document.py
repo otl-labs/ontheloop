@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from scripts.contract_rules import parse_yaml
 from scripts.roadmap.plan_gate_rounds import _GATE_VERDICTS, GateRound, version_errors
+from scripts.roadmap.plan_item_outcomes import ItemOutcomes
 from scripts.roadmap.vp_literals import (
     _BACKTICK_LITERAL_RE,
     SELF_SATISFYING_VERDICT,
@@ -278,6 +279,7 @@ class PlanDocument(BaseModel):
     introduces: list[str] = Field(default_factory=list)
     principal: str | None = None
     gate_rounds: list[GateRound] = Field(default_factory=list)
+    item_outcomes: ItemOutcomes | None = None
 
     @field_validator("schema_version")
     @classmethod
