@@ -1,0 +1,349 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: decisions-checks-onto-resolver
+intent: >-
+  Move the shipping scripts/checks/decisions checks onto the path resolver (rec-6022, the decisions-domain child of
+  rec-5575), so an adopter's project runs them against its own decision log, index, contracts, plans and config
+  instead of quoting this repository's paths: the 40 gated repository paths over 9 modules (_baseline,
+  append_only_rule, consolidation, decisions_size_measure, validate_decision_currency,
+  validate_decision_entry_conformance, validate_decisions_size, validate_delegated_key_changes,
+  validate_supersession_annotations; no module-location root) go to zero and the directory's zero lock holds it there.
+  Every git argument, baseline key and changed-file comparison stays byte-identical in this repository.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-decisions-checks-onto-resolver.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-6022, a split child of rec-5575 filed 2026-12-04; T4.40 c18 flips with
+  the parent once every child lands, so closes_criteria is empty and the Tier Item Freshness Gate is skipped).
+closes_criteria: []
+cites: [dec:170, dec:292, dec:296]
+amends: []
+introduces: []
+scope:
+  - file: docs/contracts/path-roles.yaml
+    action: Modify
+    purpose: >-
+      Project roles, root project, required true, sorted into roles by name (DESIGN rows 15 and 30):
+      decision_migration_consolidations docs/decision-migration/consolidations/, decision_options_exemptions
+      config/decision_options_exemptions.yaml (skipped if the rec-5948 build already added it: the uniqueness rule
+      refuses a second row for one target), decision_supersession_waivers config/decision_supersession_waivers.yaml. One
+      amendment_log row (field_add, semantic_break false) naming this plan and rec-6022. Rows another migration plan
+      added first are kept.
+    new_imports: []
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      One row at the next free SA number at build time (parallel plans also add rows; within row_limit max_bytes 800):
+      validate_decision_currency's I5 assumes Claude Code's skill location .claude/skills/decision-scout/SKILL.md in the
+      project and, when the project has none, that the engine's release_root copy is the copy agents load (a plugin may
+      serve a different copy, so the fallback can check a stand-in); location
+      scripts/checks/decisions/validate_decision_currency.py; paths [.claude/skills/decision-scout/SKILL.md] (the exact
+      file, DESIGN row 29); status open; owning_item "T4.40:c18". One amendment_log row naming this plan and rec-6022.
+    new_imports: []
+  - file: scripts/checks/decisions/_baseline.py
+    action: Modify
+    purpose: >-
+      _DECISIONS_REL_PATHS is deleted. A public decision_rels() -> tuple[str, str] returns (role_rel("decisions"),
+      role_rel("decisions_archive")) at call time, the one source every module in this plan uses for the two decision
+      files; baseline_decision_numbers, baseline_decision_bodies and decision_bodies_at loop over it, so the git show
+      origin/main:<rel> and cat-file arguments and the BaselineBodies keys stay byte-identical (SA-19, git runs at
+      cwd = root). The BaselineBodies comment names decision_rels().
+    new_imports: [scripts.paths]
+  - file: scripts/checks/decisions/append_only_rule.py
+    action: Modify
+    purpose: >-
+      _LIVE_REL_PATH and _ARCHIVE_REL_PATH are deleted; the check reads live, archive = _baseline.decision_rels() at
+      call time for the baseline keys and the _current_entries(root, rel) reads.
+    new_imports: []
+  - file: scripts/checks/decisions/consolidation.py
+    action: Modify
+    purpose: >-
+      CONTRACT stays a module constant, now contract_rel("decision-compaction.yaml") (pure, import-safe; tests read
+      c.CONTRACT). MANIFEST_DIR is deleted: load_manifests globs root / role_rel("decision_migration_consolidations") and
+      labels each manifest role_rel("decision_migration_consolidations") + path.name (the role keeps its trailing /, so
+      the label stays byte-identical). _FILES is deleted; its four uses call _baseline.decision_rels(). load_rows reads
+      root / role_rel("decisions_index"). Every read still joins onto the caller's root, whose default is unchanged.
+      Its importer scripts/roadmap/plan_decision_drafts.py (rec-5948's scope) uses only functions, whose signatures do
+      not change.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/decisions/decisions_size_measure.py
+    action: Modify
+    purpose: >-
+      CONTRACT stays a module constant, now contract_rel("decision-entry.yaml") (pure); MEASURED_CAP_KEY and every
+      message built from it are unchanged in value.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/decisions/validate_decision_currency.py
+    action: Modify
+    purpose: >-
+      _CONTRACT_REL_PATH becomes contract_rel("decision-entry.yaml") (pure constant); _INDEX_REL_PATH is deleted and the
+      index read joins role_rel("decisions_index") onto root at call time (messages name the same string);
+      _LIVE_REL_PATH and _ARCHIVE_REL_PATH are deleted in favour of _baseline.decision_rels(). _SKILL_REL_PATH stays the
+      one quoted literal, excused by the structural-assumptions row above. I5 reads the copy in effect (DESIGN row 29):
+      _check_i5(root, failed, release) checks root / _SKILL_REL_PATH when it exists, else release / _SKILL_REL_PATH,
+      and reports "not found" naming both only when neither exists; validate_decision_currency passes release_root().
+      Stated behaviour change: a checked tree with no skill copy now falls back to the engine's copy instead of failing
+      (no change in this repository, where both roots are one directory). Decision 170 touch-it-fix-it (the check is in
+      config/check_accounting_baseline.yaml): the two early returns (index or currency vocabulary unreadable) declare
+      registry.skipped naming the unreadable file, and the fall-through declares registry.examined(len(decisions),
+      unit="decisions").
+    new_imports: [scripts.paths]
+  - file: scripts/checks/decisions/validate_decision_entry_conformance.py
+    action: Modify
+    purpose: >-
+      _CONTRACT_REL_PATH, _KIND_CONTRACT_REL_PATH and _COMPACTION_CONTRACT_REL_PATH become contract_rel(...) constants
+      (pure); _DECISIONS_REL_PATHS is deleted in favour of _baseline.decision_rels() at its two uses; the plan-existence
+      probe (_plan_warnings) joins root / role_rel("plans") / f"PLAN-{slug}.yaml".
+    new_imports: [scripts.paths]
+  - file: scripts/checks/decisions/validate_decisions_size.py
+    action: Modify
+    purpose: >-
+      _DECISION_FILES, _EXEMPT_REL and _COST_GATE_FILES are deleted. The four literal ("docs/DECISIONS.md",
+      "docs/DECISIONS_ARCHIVE.md") loops and the corpus reads use _baseline.decision_rels(); the exemption base read and
+      cost gate use role_rel("decision_options_exemptions"); the cost gate compares the changed files with a call-time
+      _cost_gate_files() (the two decision rels, the exemption rel, measure.CONTRACT), so the set is byte-identical;
+      live_path and archive_path join the two rels onto root (the not-found messages name them); the approved-sidecar
+      glob reads root / role_rel("plans") / "approved".
+    new_imports: [scripts.paths]
+  - file: scripts/checks/decisions/validate_delegated_key_changes.py
+    action: Modify
+    purpose: >-
+      _FILES is deleted; the changed-file test, the base_text_reader keys and the head reads use
+      _baseline.decision_rels() at call time.
+    new_imports: []
+  - file: scripts/checks/decisions/validate_supersession_annotations.py
+    action: Modify
+    purpose: >-
+      _LIVE_REL_PATH, _ARCHIVE_REL_PATH and _WAIVERS_REL_PATH are deleted; the decision files come from
+      _baseline.decision_rels() and the waivers from role_rel("decision_supersession_waivers") at call time, each read
+      joined onto root and each message naming the same string as today.
+    new_imports: [scripts.paths]
+  - file: config/check_accounting_baseline.yaml
+    action: Modify
+    purpose: >-
+      Remove validate_decision_currency (shrink-only; its module now declares on every exit, Decision 170
+      touch-it-fix-it). Nothing else in the file changes.
+    new_imports: []
+  - file: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py
+    action: Create
+    purpose: >-
+      test_decisions_domain_holds_zero_sites (the rec acceptance: for every tracked .py file directly under
+      scripts/checks/decisions/ that the release table ships, scripts.checks.hygiene._repo_paths.path_sites with
+      _gated over the live table and rows yields no site and validate_file_location_roots.root_sites yields no root;
+      the module list is derived from git ls-files, so a new module is covered).
+      test_decision_names_are_byte_identical (_baseline.decision_rels() == ("docs/DECISIONS.md",
+      "docs/DECISIONS_ARCHIVE.md"); role_rel of decisions_index, decision_options_exemptions,
+      decision_supersession_waivers and decision_migration_consolidations equal today's strings, the last with a
+      trailing /; consolidation.CONTRACT and decisions_size_measure.CONTRACT equal today's literals).
+      test_decisions_checks_follow_active_project (fixture_project holding a DECISIONS.md whose one entry carries a
+      supersession edge with no waiver or annotation, an empty archive and an empty waivers file; cwd moved to an
+      unrelated tmp directory; validate_supersession_annotations(failed) with no root reports that fixture's edge, not
+      the real checkout's). test_skill_read_falls_back_to_release_copy (a tree with no skill copy and a release dir
+      holding an unhealthy copy fails I5; a release dir with a healthy copy passes; a tree copy wins over the release
+      copy; neither present fails naming both).
+    new_imports: []
+  - file: tests/checks/decisions/test_validate_decisions_size.py
+    action: Modify
+    purpose: >-
+      Every patch("scripts.checks._common.ROOT", tmp_path) (lines 48-275) becomes use_project over
+      make_fixture_project(tmp_path) (tests.fixtures.project_root) with the synthetic tree written under that fixture
+      root, because the check's default root is now current().project_root (DESIGN row 31); assertions unchanged, and
+      the module docstring's line-33 mention follows. Graduated shards decision-measured-cap-and-options,
+      decisions-per-entry-cap-hard-fails, decisions-size-per-entry-cap-warn-tier, decisions-size-standing-pressure-single-line,
+      decisions-size-warn-never-fails, decisions-stock-ceilings-retired and root-scoped-diff-base-declaration-adoption are
+      kept unchanged (every node they name keeps its name).
+    new_imports: []
+  - file: tests/checks/decisions/test_validate_delegated_key_changes.py
+    action: Modify
+    purpose: >-
+      The three patch("scripts.checks._common.ROOT", tmp_path) sites (lines 183, 197, 257) become use_project over
+      make_fixture_project(tmp_path) with the tree written under the fixture root; assertions unchanged. Graduated
+      shard decision-delegated-key-rules is kept unchanged (every node it names keeps its name).
+    new_imports: []
+  - file: tests/checks/decisions/test_validate_decision_currency.py
+    action: Modify
+    purpose: >-
+      test_missing_skill_file_fails calls _check_i5 with an empty tmp release dir (neither copy present), keeping its
+      "I5" and "not found" assertions. New test_currency_declares_accounting_on_each_exit: a missing index and an
+      unparseable decision-entry.yaml each pop a skipped declaration naming the file; a healthy tree pops examined with
+      unit decisions and a count equal to the fixture's index rows. Other tests unchanged. Graduated shard
+      decision-currency-pass-line-gated-on-delta is kept unchanged (every node it names keeps its name).
+    new_imports: []
+bundled_recommendations: [rec-6022]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The nine shipping decisions-domain modules hold zero gated repository paths and zero module-location roots.
+  - Every decision-file git argument, baseline key, changed-file comparison and message string stays byte-identical in this repository.
+  - The decisions checks read the active project's files from any cwd, and I5 reads the project skill copy when present, else the engine's copy.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance nodes; the zero-sites, byte-identity, fallback and accounting nodes fail on origin/main, the active-project node passes before and after (a regression guard), and all pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decisions_domain_holds_zero_sites
+      tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decision_names_are_byte_identical
+      tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decisions_checks_follow_active_project
+      tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_skill_read_falls_back_to_release_copy
+      tests/checks/decisions/test_validate_decision_currency.py::test_currency_declares_accounting_on_each_exit -q
+    expected: All five pass.
+    fix_if: A failure - fix the migration, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: resolver-decisions-checks
+  - step: 2
+    phase: pre-deploy
+    action: Run every decisions suite and the role-rule suite.
+    command: bin/venv-python -m pytest tests/checks/decisions tests/checks/contracts/test__path_roles.py tests/test_paths_roles.py tests/test_plan_decision_drafts.py -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier runs these suites on change through the decisions and paths pre_globs.
+  - step: 3
+    phase: pre-deploy
+    action: Prove the live role, structural-assumption, census, zero-lock and check-accounting checks pass.
+    command: >-
+      bin/venv-python -c "from scripts.checks.contracts.validate_project_configuration import validate_project_configuration as c;
+      from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as p;
+      from scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v;
+      from scripts.checks.hygiene.validate_check_accounting import validate_check_accounting as a;
+      f = []; c(f); p(f); v(f); a(f); assert not f, f; print('LIVE_CHECKS_OK')"
+    expected: LIVE_CHECKS_OK.
+    fix_if: A finding - fix the role or assumption rows or the migration; never relax a check.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: All four checks run in the fast tier on every PR, which is the live proof.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 5
+    phase: pre-deploy
+    action: Run the full tier before hand-off (tracked background run, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and the full tier runs post-merge on main.
+  - step: 6
+    phase: post-deploy
+    action: Prove the merge closed rec-6022.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-6022']); assert len(rows) == 1 and
+      rows[0]['status'] == 'closed', rows; print('REC_CLOSED')"
+    expected: REC_CLOSED.
+    fix_if: The rec open - close it through ops_data_portal update_rec with the merge sha.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The Resolves trailer closes the rec only when the squash commit lands on main.
+    after_merge_due_days: 2
+test_obligations:
+  - source: scripts/checks/decisions/_baseline.py
+    behavior: decision_rels() names the two decision files by role, byte-identical.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decision_names_are_byte_identical
+    red_green_expectation: red before (decision_rels absent), green after
+  - source: scripts/checks/decisions/append_only_rule.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decisions_domain_holds_zero_sites
+    red_green_expectation: red before (40 gated paths), green after
+  - source: scripts/checks/decisions/consolidation.py
+    behavior: No gated path remains; manifest labels stay byte-identical.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decisions_domain_holds_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/decisions/decisions_size_measure.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decisions_domain_holds_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/decisions/validate_decision_currency.py
+    behavior: I5 reads the project skill copy when present, else the engine's copy, and fails only when neither exists.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_skill_read_falls_back_to_release_copy
+    red_green_expectation: red before (no fallback; _check_i5 takes no release dir), green after
+  - source: scripts/checks/decisions/validate_decision_currency.py
+    behavior: The check declares skipped on each early return and examined on the fall-through (Decision 170).
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_validate_decision_currency.py::test_currency_declares_accounting_on_each_exit
+    red_green_expectation: red before (no declaration), green after
+  - source: config/check_accounting_baseline.yaml
+    behavior: validate_decision_currency leaves the grandfather roster.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_validate_decision_currency.py::test_currency_declares_accounting_on_each_exit
+    waiver_reason: A one-line roster removal under an existing shrink-only rule; the live validate_check_accounting run (step 3) proves it.
+  - source: scripts/checks/decisions/validate_decision_entry_conformance.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decisions_domain_holds_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/decisions/validate_decisions_size.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decisions_domain_holds_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/decisions/validate_delegated_key_changes.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decisions_domain_holds_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/decisions/validate_supersession_annotations.py
+    behavior: The check reads the active project's decisions and waivers from any cwd.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decisions_checks_follow_active_project
+    red_green_expectation: green before and after (pins the project-following read across the migration; _common.ROOT already resolves current())
+  - source: docs/contracts/path-roles.yaml
+    behavior: The new roles pass the role rules (uniqueness, classification, existence).
+    verification_step: 2
+    test_selector: tests/checks/contracts/test__path_roles.py
+    waiver_reason: Data rows under existing rules; the role-rule suite (step 2) and the live validate_project_configuration run (step 3) check them, and no rule is added.
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: The new row excuses exactly the skill path and passes the row rules.
+    verification_step: 1
+    test_selector: tests/checks/decisions/test_decisions_domain_reads_through_resolver.py::test_decisions_domain_holds_zero_sites
+    waiver_reason: A data row under existing rules; the zero-sites node fails without it and the live validate_ports_contract run (step 3) checks its shape and staleness.
+constraints:
+  - Behaviour-neutral in this repository - every resolved path, git argument and compared key equals today's value; the one stated change is I5's release-copy fallback, which is neutral here while release_root and project_root are one directory (until Decision 296 cl.3 runs shipped checks from a pinned build, when the fallback reads that build's copy only if the project copy is absent).
+  - Role reads run at call time, never at import; contract_rel constants are allowed at import (pure).
+  - "Function signatures stay. The six registered entry points (append_only_rule, validate_decision_currency, validate_decision_entry_conformance, validate_decisions_size, validate_delegated_key_changes, validate_supersession_annotations) default root to scripts.paths.current().project_root, never _common.ROOT (DESIGN row 31: one root source); their docstrings follow. The cost-gate comparisons that today test that root equals _common.ROOT read root is None instead (the existing using_default_root flag)."
+  - Only scripts/checks/decisions/*.py modules the release table ships are in scope; repository_only modules (append_only_census, standards_census, consolidation_inventory/, decision_reads_through_fixture) are untouched.
+context:
+  - "Decision-scout round 1: FLAGS_FOUND (one NOTE). CITE dec:292 (cl.5: a package moves onto the resolver before its move), dec:296 (cl.3: shipped checks run as in an adopter's repository), dec:170 (cl.3 touch-it-fix-it). Decisions triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 4/5."
+  - "Scout NOTE on Decision 235 cl.1, disposition accept-as-is with a build note: the I5 fallback is a planned change, not a weakening (an adopter override missing the clauses still fails, and neither copy present still fails; test_obligations names the fallback node). The build records every validate_weakening_candidates item in weakening_dispositions per diff (rec-5441): a moved _common.ROOT patch or a re-pointed path in an assertion is refactor citing the same node; test_missing_skill_file_fails, if listed, is planned-change citing the fallback node; never weakening, and no assertion is dropped."
+  - "Scout RELATED notes for the build: keep contract_rel(\"decision-entry.yaml\"), (\"decision-kind.yaml\"), (\"decision-compaction.yaml\") as literal basename arguments so Decision 168's evaluator resolution still finds validate_decision_entry_conformance; Decision 282: if parallel builds leave path-roles.yaml or structural-assumptions.yaml above keep_full 5 full amendment_log rows, compact the oldest per amendment_compact; Decision 294 cl.4: new docstrings and messages in these shipped modules cite no Decision number (write otl-170 or nothing)."
+  - "Design: decision-growth/release-boundary/resolver-migrations/DESIGN.md rows 1, 5, 9, 14, 15, 16, 25, and 29-30 (blind consult 2026-12-04, Fable 429 so a fresh blind Opus advisor; rec-6022/advisor-brief/ADVICE.md). Rows 11 and 16 have no subject here: no stored-command head and no logs/ read in these modules."
+  - "Builds after rec-5941 (seam, #2727), rec-5954 (role_rel, contract_rel, #2771) and rec-6020 (triage, #2773), all merged; rec-5950 (scripts/paths/interpreter.py) is a rec dependency only because consolidation_inventory/_probe.py sets OTL_VENV_PYTHON, and rec-6020 made that package repository_only, so nothing here imports interpreter.py."
+  - "Sites measured on main 612826ec with validate_file_location_roots' _repo_paths: 40 gated, 0 roots (_baseline 2, append_only_rule 2, consolidation 5, decisions_size_measure 1, validate_decision_currency 5, validate_decision_entry_conformance 6, validate_decisions_size 14, validate_delegated_key_changes 2, validate_supersession_annotations 3)."
+  - "consolidation.py is at 443 of 500 SLOC and the unbuilt PLAN-manifest-supersession-resolver.yaml (rec-5717) also edits it (other functions); this plan's net change there is at most +2 SLOC (one import line), measured against main at build time; a crossing is a facade decomposition through a plan amendment, never a budget raise. validate_decision_entry_conformance.py is at 431 of 500 (net change about zero)."
+  - "Zero lock: scripts/checks/decisions/ reaches zero here and locks (rec-5941's diff-base zero lock); consolidation_inventory/ is repository_only."
+  - "Shared files: path-roles.yaml and structural-assumptions.yaml take one sorted row each from parallel migration plans (rec-6021, 6023, 6025, 6026, rec-5948, rec-5953); whichever builds second rebases and keeps every row. The new role names sort before decisions, so tests/test_paths_roles.py's known-roles substring stays contiguous and that file is not in scope."
+  - "Row 31 disposition (rec-6026 consult, relayed by the coordinator 17:46Z): ADAPT. Every disk read in these nine modules runs under a root argument that callers pass explicitly (tests, and plan_decision_drafts through consolidation's loaders), and role()/contract() would ignore that argument, so reads join role_rel()/contract_rel() onto root (DESIGN row 23's explicit-tree form); the no-argument default is current().project_root, so the resolver is the one root source, and the _common.ROOT test patches that reached the default move to fixture_project. test_decisions_checks_follow_active_project fails if a default read went to the real checkout. Rows 32-35 have no subject here (no _marker_guard binding, tool-fixed file, .github/prompts or test-tree read)."
+  - "Existing tests that pass an explicit tmp root with the literal paths keep working unchanged (the role paths equal today's literals)."
+  - "Red overlap (scripts.ci_rca.red_overlap, 2026-12-04 ~18:10Z): blocked by rec-5906 and rec-5936 (SLO breach, shared none; standing deferrals) and rec-6033 (telemetry_send 5xx regression, the rec-5785 lineage owned outside this workspace), whose only shared path is tests/personas/test_telemetry_send.py from the affected-test residue, not a scope file; deferred, this plan neither touches nor repairs it."
+  - "Related recs (recs_related, no ws- tag on any hit): rec-3186, rec-3251, rec-3359, rec-3105, rec-5418 (decisions size), rec-5427, rec-5422, rec-5733 (consolidation), rec-5734, rec-4877, rec-4878, rec-4660 (conformance), rec-3083 (currency), rec-5277, rec-5307 (delegated keys), rec-3048 (supersession) change check behaviour, not path reads; none bundled."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - scripts.paths.role_rel and contract_rel exist on origin/main (rec-5954 built)
+  - docs/PROJECT_CONTEXT.md read
+execution_steps:
+  - Add the roles and amendment_log row to path-roles.yaml (skip a row another build already added) and the structural-assumptions row at the next free SA id.
+  - Add _baseline.decision_rels() and migrate each module per its scope row; switch the six entry defaults to current().project_root.
+  - Add the Decision 170 declarations to validate_decision_currency and remove it from config/check_accounting_baseline.yaml.
+  - Write the acceptance tests, adjust test_missing_skill_file_fails, and move the _common.ROOT patches in the size and delegated-key suites to fixture_project.
+  - Run VP 1-5.
+  - "Squash-merge with Resolves: rec-6022 in the commit body; VP 6 after merge."
+rollback: Revert the squash commit; the roles and assumption row are additive and no other reader depends on the removed constants.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e91a32473221c3f0d28cffc26b2582cee3638b0b1e9cb22bdc237aa901d2010e"}  # pragma: allowlist secret
