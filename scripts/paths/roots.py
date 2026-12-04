@@ -104,6 +104,15 @@ def resolve(
     return ProjectPaths(release, root, settings, settings.parent, root / files.local_root, source)
 
 
+def release_root() -> Path:
+    """The release root, resolving no project and reading nothing, for code that reads only shipped files.
+
+    Read shipped contract files through scripts.paths.contract_schema, never by joining onto this. In a wheel there is
+    no release_root / docs/contracts; this public name is redefined or retired at the package move (Decision 292 cl.7).
+    """
+    return _RELEASE_ROOT
+
+
 def current() -> ProjectPaths:
     override = _override.get()
     return resolve(override) if override is not None else resolve()

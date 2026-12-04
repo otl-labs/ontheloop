@@ -19,6 +19,18 @@ BUCKETS = {
     for b in ("core_engine", "release_schema_defaults", "init_scaffold", "optional_profile", "repository_only")
 }
 EXACT = [".claude/commands/", ".claude/skills/", "docs/contracts/"]
+BASES = {
+    b: f"{b} meaning"
+    for b in (
+        "no_adopter_subject",
+        "repository_instance_data",
+        "dev_environment",
+        "operator_deployment",
+        "one_off",
+        "upstream_release_qa",
+    )
+}
+OK_REASON = {"basis": "operator_deployment", "why": "x"}
 
 
 def split(parts: list[str], rec: str = "rec-1") -> dict[str, Any]:
@@ -31,6 +43,8 @@ def mk(dirs: dict, files: dict, pins: Any = None, exact: Any = None, **extra: An
         "row_grammar": "g",
         "exact_only": EXACT if exact is None else exact,
         "pins": pins or {"split_max": 0, "candidate_max": 0},
+        "reason_bases": BASES,
+        "reasons": {},
         "directories": dirs,
         "files": files,
     }
@@ -38,12 +52,22 @@ def mk(dirs: dict, files: dict, pins: Any = None, exact: Any = None, **extra: An
     return yaml.safe_dump(body, sort_keys=False)
 
 
-def run(tmp_path: Path, text: str, paths: list[str], base_text: str | None = None) -> list[str]:
+def run(tmp_path: Path, text: str, paths: list[str], base_text: str | None = None, **kw: Any) -> list[str]:
     contract = tmp_path / "c.yaml"
     contract.write_text(text, encoding="utf-8")
     failed: list[str] = []
-    mod.validate_release_classification(failed, contract_path=contract, paths=paths, base_text=base_text)
+    mod.validate_release_classification(failed, contract_path=contract, paths=paths, base_text=base_text, **kw)
     return failed
+
+
+def reasoned(reasons: Any, dirs: dict | None = None, files: dict | None = None, **extra: Any) -> str:
+    d = {"src/": CE, "src/data/": RO} if dirs is None else dirs
+    f = {"src/a.py": RO} if files is None else files
+    return mk(d, f, reasons=reasons, **extra)
+
+
+PATHS = ["src/a.py", "src/data/x.py"]
+BOTH = {"src/a.py": OK_REASON, "src/data/": OK_REASON}
 
 
 @pytest.fixture(autouse=True)
@@ -254,3 +278,95 @@ def test_live_table_fails_on_new_unclassified_contract() -> None:
 def test_manifest_entry_runs_on_every_pr() -> None:
     entry = registry._ALL_ENTRIES["validate_release_classification"]
     assert entry.pre is True and entry.pre_globs is None and entry.full_segment == "full_after_lint"
+
+
+def test_override_without_reason_fails(tmp_path: Path) -> None:
+    failed = run(tmp_path, reasoned({}), PATHS)
+    assert len(failed) == 1 and "src/a.py" in failed[0] and "src/data/" in failed[0] and "under reasons" in failed[0]
+    assert run(tmp_path, reasoned(BOTH), PATHS) == []
+    only_file = run(tmp_path, reasoned({"src/a.py": OK_REASON}), PATHS)
+    assert len(only_file) == 1 and "src/data/" in only_file[0] and "src/a.py" not in only_file[0]
+
+
+def test_orphan_reason_fails(tmp_path: Path) -> None:
+    plain = mk({"docs/": RO}, {"docs/a.md": CE}, reasons={"docs/a.md": OK_REASON})
+    failed = run(tmp_path, plain, ["docs/a.md"])
+    assert len(failed) == 1 and "docs/a.md" in failed[0] and "no repository_only override" in failed[0]
+    failed = run(tmp_path, reasoned({**BOTH, "src/ghost.py": OK_REASON}), PATHS)
+    assert len(failed) == 1 and "src/ghost.py" in failed[0]
+    split_row = mk({"src/": CE}, {"src/a.py": split([CE, RO])}, pins={"split_max": 1, "candidate_max": 0})
+    assert run(tmp_path, split_row, ["src/a.py"]) == []
+
+
+def one_shape_failure(tmp_path: Path, reasons: Any, **extra: Any) -> str:
+    failed = run(tmp_path, reasoned(reasons, **extra), PATHS)
+    assert len(failed) == 1 and "shape" in failed[0], (reasons, failed)
+    return failed[0]
+
+
+def test_reason_shape_is_checked(tmp_path: Path) -> None:
+    def entry(**kw: Any) -> dict:
+        return {"src/a.py": {**OK_REASON, **kw}, "src/data/": OK_REASON}
+
+    cases = [
+        (entry(basis="nope"), "basis"),
+        (entry(basis=["operator_deployment"]), "basis"),
+        (entry(why=""), "why"),
+        (entry(why="x" * 121), "why"),
+        (entry(why=3), "why"),
+        (entry(why="a\nb"), "why"),
+        (entry(extra=1), "exactly"),
+        ({"src/a.py": {"basis": "one_off"}, "src/data/": OK_REASON}, "exactly"),
+        ({"src/a.py": "text", "src/data/": OK_REASON}, "mapping"),
+        (entry(until="rec-1"), "until"),
+        (entry(until={"tier_item": ""}), "non-empty"),
+        (entry(until={"rec": "rec-1", "tier_item": "T1"}), "until"),
+        (None, "mapping"),
+        ([], "mapping"),
+        ({3: OK_REASON}, "string keys"),
+    ]
+    for reasons, word in cases:
+        assert word in one_shape_failure(tmp_path, reasons), reasons
+    assert run(tmp_path, reasoned(entry(why="x" * 120)), PATHS) == []
+    assert "reason_bases" in one_shape_failure(tmp_path, BOTH, reason_bases={})
+    assert "reason_bases" in one_shape_failure(tmp_path, BOTH, reason_bases={3: "x"})
+    assert "reason_bases" in one_shape_failure(tmp_path, BOTH, reason_bases={"one_off": ""})
+    assert "reason_bases" in one_shape_failure(tmp_path, BOTH, reason_bases=None)
+
+
+def test_until_forms(tmp_path: Path) -> None:
+    roadmap, archive, audit = tmp_path / "r.yaml", tmp_path / "a.yaml", tmp_path / "audit.yaml"
+    roadmap.write_text("items:\n  - id: T-1.24\n  - id: T4.10a\n  - id: T4.2\n", encoding="utf-8")
+    archive.write_text("items:\n  - id: T9.9\n", encoding="utf-8")
+    audit.write_text("rows:\n    K09:\n      x: 1\n    K090:\n", encoding="utf-8")
+    kw: dict[str, Any] = {"roadmap_paths": [roadmap, archive], "audit_path": audit}
+
+    def go(until: Any, basis: str = "operator_deployment") -> list[str]:
+        reasons = {"src/a.py": {"basis": basis, "why": "x", "until": until}, "src/data/": OK_REASON}
+        return run(tmp_path, reasoned(reasons), PATHS, **kw)
+
+    for ok in (
+        {"rec": "rec-5"},
+        {"tier_item": "T-1.24"},
+        {"tier_item": "T4.10a"},
+        {"tier_item": "T9.9"},
+        {"audit_row": "K09"},
+    ):
+        assert go(ok) == [], ok
+    for basis in ("one_off", "repository_instance_data"):
+        failed = go({"rec": "rec-5"}, basis)
+        assert len(failed) == 1 and "refused" in failed[0], basis
+    failed = go({"rec": "5"})
+    assert len(failed) == 1 and "not rec-N" in failed[0]
+    for bad in ({"tier_item": "T4.9"}, {"tier_item": "T4"}, {"tier_item": "T4.10"}, {"audit_row": "K99"}, {"audit_row": "K0"}):
+        failed = go(bad)
+        assert len(failed) == 1 and "names no such id" in failed[0], bad
+    kw["roadmap_paths"] = [tmp_path / "missing.yaml"]
+    failed = go({"tier_item": "T4.2"})
+    assert len(failed) == 1 and "unreadable" in failed[0]
+
+
+def test_reasons_must_be_sorted(tmp_path: Path) -> None:
+    unsorted = {"src/data/": OK_REASON, "src/a.py": OK_REASON}
+    failed = run(tmp_path, reasoned(unsorted), PATHS)
+    assert len(failed) == 1 and "sorted" in failed[0] and "reasons" in failed[0]

@@ -2,8 +2,10 @@
 
 Legs: (1) shape, (2) sorted, (3) completeness (every tracked or new untracked path resolves), (4) stale rows,
 (5) redundant rows, (6) pins equal the split and candidate row counts, and a pin rises against the base only when a
-new or changed split or candidate row names a rec that already owns a same-kind row there. The import, path-read and
-wheel-contents legs are later recs (rec-5814, rec-5573, rec-5593). Never raises.
+new or changed split or candidate row names a rec that already owns a same-kind row there, and (7) reasons: every
+repository_only row that overrides a shipping directory default carries one checked reason (rec-6020). The import and
+wheel-contents legs are later recs (rec-5814, rec-5593); the path-read leg is validate_file_location_roots'
+repository-path counter (scripts/checks/hygiene/_repo_paths.py), not this check. Never raises.
 """
 
 from __future__ import annotations
@@ -20,9 +22,14 @@ from scripts.checks.contracts.release_table import Row, Table
 
 BUCKETS = ("core_engine", "release_schema_defaults", "init_scaffold", "optional_profile", "repository_only")
 REQUIRED_EXACT_ONLY = (".claude/commands/", ".claude/skills/", "docs/contracts/")
-TABLE_KEYS = ("buckets", "row_grammar", "exact_only", "pins", "directories", "files")
+TABLE_KEYS = ("buckets", "row_grammar", "exact_only", "pins", "reason_bases", "reasons", "directories", "files")
 _REC_RE = re.compile(r"^rec-[0-9]+$")
 _PIN_KEYS = {"split_max": "split", "candidate_max": "candidate"}
+_UNTIL_KEYS = ("rec", "tier_item", "audit_row")
+_NO_UNTIL_BASES = ("one_off", "repository_instance_data")
+_WHY_MAX = 120
+ROADMAP_RELS = ("docs/ROADMAP-PLATFORM.yaml", "docs/ROADMAP-PLATFORM-ARCHIVE.yaml")
+AUDIT_REL = "audits/release-boundary-79f93f087.yaml"
 
 
 def _row_problems(key: str, row: Row, order: list[str]) -> list[str]:
@@ -53,6 +60,53 @@ def _valid_pins(pins: Any) -> bool:
     )
 
 
+def _until_problems(key: str, until: Any, basis: Any) -> list[str]:
+    if basis in _NO_UNTIL_BASES:
+        return [f"reasons {key!r}: until is refused for basis {basis}"]
+    if not isinstance(until, dict) or len(until) != 1 or next(iter(until)) not in _UNTIL_KEYS:
+        return [f"reasons {key!r}: until must be a one-key mapping of {list(_UNTIL_KEYS)}"]
+    kind, value = next(iter(until.items()))
+    if not isinstance(value, str) or not value:
+        return [f"reasons {key!r}: until {kind} must be a non-empty string"]
+    if kind == "rec" and not _REC_RE.match(value):
+        return [f"reasons {key!r}: until rec {value!r} is not rec-N"]
+    return []
+
+
+def _reason_problems(key: str, entry: Any, bases: Any) -> list[str]:
+    if not isinstance(entry, dict):
+        return [f"reasons {key!r} must be a mapping"]
+    if not {"basis", "why"} <= set(entry) or not set(entry) <= {"basis", "why", "until"}:
+        return [f"reasons {key!r} must be exactly basis and why, plus optional until"]
+    out: list[str] = []
+    basis, why = entry["basis"], entry["why"]
+    if not isinstance(basis, str) or (isinstance(bases, dict) and basis not in bases):
+        out.append(f"reasons {key!r}: basis {basis!r} is not a reason_bases key")
+    if not isinstance(why, str) or not 1 <= len(why) <= _WHY_MAX or "\n" in why:
+        out.append(f"reasons {key!r}: why must be one line of 1 to {_WHY_MAX} characters")
+    if "until" in entry:
+        out += _until_problems(key, entry["until"], basis)
+    return out
+
+
+def _reasons_shape(data: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    bases, reasons = data.get("reason_bases"), data.get("reasons")
+    if "reason_bases" in data and (
+        not isinstance(bases, dict)
+        or not bases
+        or not all(isinstance(k, str) and isinstance(v, str) and v for k, v in bases.items())
+    ):
+        out.append("reason_bases must be a non-empty mapping of string keys to non-empty strings")
+    if "reasons" in data:
+        if not isinstance(reasons, dict) or not all(isinstance(k, str) for k in reasons):
+            out.append("reasons must be a mapping with string keys")
+        else:
+            for key, entry in reasons.items():
+                out += _reason_problems(key, entry, bases)
+    return out
+
+
 def _shape(table: Table) -> list[str]:
     data = table.data
     out = [f"missing key {k}" for k in TABLE_KEYS if k not in data]
@@ -80,6 +134,72 @@ def _shape(table: Table) -> list[str]:
         out += _row_problems(key, row, order or list(BUCKETS))
     if "pins" in data and not _valid_pins(data["pins"]):
         out.append("pins must be exactly {split_max, candidate_max}, each an int (not a bool) of zero or more")
+    return out + _reasons_shape(data)
+
+
+def _overrides(table: Table) -> list[str]:
+    # a split or candidate parent row never ships whole but is not repository_only, so it counts as a shipping default
+    out = []
+    for section in (table.directories, table.files):
+        for key, row in section.items():
+            if row.kind != "bucket" or row.bucket != "repository_only":
+                continue
+            parents = [d for d in table.directories if d != key and key.startswith(d)]
+            inherited = table.directories[max(parents, key=len)] if parents else None
+            if inherited is not None and (inherited.kind != "bucket" or inherited.bucket != "repository_only"):
+                out.append(key)
+    return sorted(out)
+
+
+def _scan(path: Path, pattern: str, cache: dict[Path, str | None]) -> bool | None:
+    if path not in cache:
+        try:
+            cache[path] = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            cache[path] = None
+    text = cache[path]
+    return None if text is None else re.search(pattern, text, re.MULTILINE) is not None
+
+
+def _until_findings(reasons: dict[str, Any], roadmaps: list[Path], audit: Path) -> list[str]:
+    out = []
+    cache: dict[Path, str | None] = {}
+    for key, entry in reasons.items():
+        until = entry.get("until")
+        if until is None:
+            continue
+        kind, value = next(iter(until.items()))
+        if kind == "tier_item":
+            pattern, files = rf"^\s*- id: {re.escape(value)}\s*$", roadmaps
+        elif kind == "audit_row":
+            pattern, files = rf"^\s*{re.escape(value)}:", [audit]
+        else:
+            continue
+        found = [_scan(f, pattern, cache) for f in files]
+        if None in found:
+            out.append(f"{key}: until {kind} {value} cannot be checked, a source file is unreadable")
+        elif not any(found):
+            out.append(f"{key}: until {kind} {value} names no such id")
+    return out
+
+
+def _reasons_leg(table: Table, roadmaps: list[Path], audit: Path) -> list[str]:
+    name = "Release classification"
+    reasons = table.data["reasons"]
+    overrides = _overrides(table)
+    out = []
+    missing = [k for k in overrides if k not in reasons]
+    if missing:
+        fix = '<key>: {basis: <a reason_bases key>, why: "<one sentence>"} under reasons'
+        out.append(f"{name}: reasons: no reason for {', '.join(missing)} (add {fix})")
+    orphans = sorted(k for k in reasons if k not in overrides)
+    if orphans:
+        out.append(
+            f"{name}: reasons: {', '.join(orphans)} names no repository_only override of a shipping default (remove it)"
+        )
+    unresolved = _until_findings(reasons, roadmaps, audit)
+    if unresolved:
+        out.append(f"{name}: reasons: until: {'; '.join(unresolved)}")
     return out
 
 
@@ -140,7 +260,12 @@ def _pin_raises(table: Table, base: Table) -> list[str]:
 
 @registry.register("validate_release_classification")
 def validate_release_classification(
-    failed: list[str], contract_path: Path | None = None, paths: list[str] | None = None, base_text: str | None = None
+    failed: list[str],
+    contract_path: Path | None = None,
+    paths: list[str] | None = None,
+    base_text: str | None = None,
+    roadmap_paths: list[Path] | None = None,
+    audit_path: Path | None = None,
 ) -> None:
     print("\n=== Release classification table (rec-5563) ===")
     name = "Release classification"
@@ -159,7 +284,11 @@ def validate_release_classification(
     for leg, keys, fix in (
         (
             "sorted",
-            [n for n, m in (("directories", table.directories), ("files", table.files)) if list(m) != sorted(m)],
+            [
+                n
+                for n, m in (("directories", table.directories), ("files", table.files), ("reasons", table.data["reasons"]))
+                if list(m) != sorted(m)
+            ],
             "sort the keys ascending",
         ),
         ("stale", _stale(table, set(listed)), "remove the row"),
@@ -181,6 +310,10 @@ def validate_release_classification(
                 f"{name}: pins.{pin} is {table.data['pins'][pin]} but the table holds {_count(table, kind)} {kind} rows"
             )
             detail.append(f"pins.{pin}")
+    roadmaps = roadmap_paths if roadmap_paths is not None else [_common.ROOT / r for r in ROADMAP_RELS]
+    for finding in _reasons_leg(table, roadmaps, audit_path if audit_path is not None else _common.ROOT / AUDIT_REL):
+        failed.append(finding)
+        detail.append("reasons")
     base, why = _base_table(base_text)
     if base is None:
         print(f"  NOTE: pin-raise half skipped ({why})")

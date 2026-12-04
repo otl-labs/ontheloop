@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import ast
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
+import yaml
 
-from scripts.paths import PathRoleError, UnknownRole, resolve, role, role_table
+from scripts.paths import PathRoleError, UnknownRole, resolve, role, role_rel, role_table
 from scripts.paths.roles import DIRECTORY_ROOTS, ROLES_REL, load_roles, parse_roles, reset_cache
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 from tests.fixtures.project_root import make_fixture_project
@@ -179,3 +180,87 @@ def test_drive_letter_path_refused(path: str) -> None:
 
 def test_roles_rel_unchanged() -> None:
     assert ROLES_REL == "docs/contracts/path-roles.yaml"
+
+
+_REPO = Path(__file__).resolve().parents[1]
+_REL_TABLE = (
+    "roots: {p: project_root, i: instance_root, r: runtime_root, rel: release_root}\nroles:\n"
+    "  p_file: {root: p, path: docs/a.md, required: false}\n  p_dir: {root: p, path: docs/d/, required: false}\n"
+    "  i_file: {root: i, path: x/i.md, required: false}\n  i_dir: {root: i, path: x/d/, required: false}\n"
+    "  r_run: {root: r, path: x/r.md, required: false}\n  r_rel: {root: rel, path: x/rel.md, required: false}\n"
+)
+
+
+def _release(tmp_path: Path, project_file: str | None = None) -> Path:
+    release = tmp_path / "release"
+    (release / "docs/contracts").mkdir(parents=True)
+    body = yaml.safe_load((_REPO / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"))
+    if project_file is not None:
+        body["files"]["project_file"] = project_file
+    (release / "docs/contracts/project-configuration.yaml").write_text(yaml.safe_dump(body), encoding="utf-8")
+    (release / ROLES_REL).write_text(_REL_TABLE, encoding="utf-8")
+    return release
+
+
+@pytest.fixture
+def rel_paths(tmp_path: Path):  # type: ignore[no-untyped-def]
+    reset_cache()
+    yield resolve(make_fixture_project(tmp_path), env={}, release_root=_release(tmp_path))
+    reset_cache()
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("p_file", "docs/a.md"),
+        ("p_dir", "docs/d/"),
+        ("i_file", "ontheloop/x/i.md"),
+        ("i_dir", "ontheloop/x/d/"),
+    ],
+)
+def test_role_rel_is_project_relative_posix(rel_paths, name: str, expected: str) -> None:  # type: ignore[no-untyped-def]
+    result = role_rel(name, rel_paths)
+    assert result == expected
+    assert "\\" not in result
+    assert result == PurePosixPath(result).as_posix() + ("/" if result.endswith("/") else "")
+
+
+@pytest.mark.parametrize("name, root", [("r_run", "runtime_root"), ("r_rel", "release_root")])
+def test_role_rel_refuses_roles_outside_project_root(rel_paths, name: str, root: str) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(PathRoleError, match=f"{name}.*{root}"):
+        role_rel(name, rel_paths)
+
+
+def test_role_rel_refuses_instance_root_outside_project(tmp_path: Path) -> None:
+    reset_cache()
+    try:
+        release = _release(tmp_path, project_file="../outside/settings.yaml")
+        project = tmp_path / "project"
+        (tmp_path / "outside").mkdir()
+        (tmp_path / "outside/settings.yaml").write_text("schema_version: 1\n", encoding="utf-8")
+        project.mkdir()
+        paths = resolve(project, env={}, release_root=release)
+        with pytest.raises(PathRoleError, match="i_file.*instance_root"):
+            role_rel("i_file", paths)
+        assert role_rel("p_file", paths) == "docs/a.md"
+    finally:
+        reset_cache()
+
+
+def test_role_rel_unknown_role_raises(rel_paths) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(UnknownRole):
+        role_rel("nope", rel_paths)
+
+
+def test_role_rel_live_plans_role(fixture_project: Path) -> None:
+    assert role_rel("plans") == "docs/plans/"
+
+
+def test_sa19_ties_the_relative_accessors() -> None:
+    rows = yaml.safe_load((_REPO / "docs/contracts/structural-assumptions.yaml").read_text(encoding="utf-8"))
+    found = [r for r in rows["structural_assumptions"] if r["id"] == "SA-19"]
+    assert len(found) == 1
+    assert found[0]["location"] == "scripts/paths/roles.py"
+    assert found[0]["owning_item"] == "T4.40:c31"
+    assert "role_rel" in found[0]["assumption"] and "contract_rel" in found[0]["assumption"]
+    assert "SA-19" in (role_rel.__doc__ or "")
