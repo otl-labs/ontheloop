@@ -13,10 +13,11 @@ release role becomes an importlib.resources read too, never release_root / path 
 from __future__ import annotations
 
 import functools
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
@@ -158,15 +159,49 @@ def reset_cache() -> None:
     load_roles.cache_clear()
 
 
-def role(name: str, paths: ProjectPaths | None = None) -> Path:
-    active = paths if paths is not None else current()
+def _lookup(name: str, active: ProjectPaths) -> tuple[RoleTable, Role]:
     table = load_roles(active.release_root)
     found = table.roles.get(name)
     if found is None:
         raise UnknownRole(
             f"unknown role {name!r} in {active.release_root / ROLES_REL}; known roles: {', '.join(sorted(table.roles))}"
         )
+    return table, found
+
+
+def role(name: str, paths: ProjectPaths | None = None) -> Path:
+    active = paths if paths is not None else current()
+    table, found = _lookup(name, active)
     return getattr(active, _ROOT_ATTR[table.roots[found.root]]) / found.path
+
+
+def role_rel(name: str, paths: ProjectPaths | None = None) -> str:
+    """A role's location relative to the project root, forward slashes, a directory role keeping its trailing /.
+
+    For git arguments and comparisons with git output, with git run at cwd = the project root (SA-19); never for
+    filesystem reads (role() serves those). Runs no subprocess. A runtime or release role has no such location.
+    """
+    active = paths if paths is not None else current()
+    table, found = _lookup(name, active)
+    root = table.roots[found.root]
+    if root == "project_root":
+        prefix: tuple[str, ...] = ()
+    elif root == "instance_root":
+        project = PurePath(os.path.normpath(active.project_root))
+        instance = PurePath(os.path.normpath(active.instance_root))
+        try:
+            prefix = instance.relative_to(project).parts
+        except ValueError:
+            raise PathRoleError(
+                f"role {name!r} sits under {root}, which is not under the project root {project}; no project-relative path"
+            ) from None
+    else:
+        reason = (
+            "a runtime role has no tree path" if root == "runtime_root" else "a release role is not under the project root"
+        )
+        raise PathRoleError(f"role {name!r} sits under {root}: {reason}")
+    rel = PurePosixPath(*prefix, found.path).as_posix()
+    return rel + "/" if found.path.endswith("/") else rel
 
 
 def role_table(paths: ProjectPaths | None = None) -> Mapping[str, Role]:

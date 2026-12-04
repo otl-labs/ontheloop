@@ -186,11 +186,14 @@ def test_imports_nothing_first_party() -> None:
         "Role",
         "UnknownRole",
         "contract",
+        "contract_rel",
         "contract_schema",
         "contracts_dir",
         "current",
+        "release_root",
         "resolve",
         "role",
+        "role_rel",
         "role_table",
         "use_project",
     }
@@ -199,3 +202,15 @@ def test_imports_nothing_first_party() -> None:
 def test_contract_rel_unchanged() -> None:
     assert roots.CONTRACT_REL == "docs/contracts/project-configuration.yaml"
     assert roots.CONTRACTS_REL == "docs/contracts"
+
+
+def test_release_root_needs_no_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = resolve(env={}, cwd=REPO).release_root
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise ProjectRootNotFound("no project")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(roots, "resolve", refuse)
+    monkeypatch.setattr(roots, "_files", refuse)
+    assert paths_pkg.release_root() == expected
