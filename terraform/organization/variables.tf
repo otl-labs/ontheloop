@@ -9,3 +9,14 @@ variable "alerts_email" {
   type        = string
   sensitive   = true
 }
+
+variable "sit_account_email" {
+  description = "Root e-mail of the SIT member account; ForceNew, so it is written once to the tfvars SecureString in lowercase."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = var.sit_account_email == lower(var.sit_account_email)
+    error_message = "sit_account_email must be lowercase: a case mismatch with AWS's stored value would plan a replace."
+  }
+}
