@@ -28,6 +28,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_recommendations_schema",
         pre=True,
         pre_globs=(
+            "scripts/history_scrub/commit_map.py",
             "scripts/telemetry_capture/status_line.py",
             "src/turn_capture/markers.py",
             "src/row_rules/**",

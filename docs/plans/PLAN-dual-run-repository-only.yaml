@@ -1,0 +1,193 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dual-run-repository-only
+intent: >-
+  Take the dual-run calibration package (scripts/personas/dual_run/) out of the shipped engine (rec-5959, first child of
+  rec-5951): it calibrates this repository's persona trial against this repository's own engine history and audits/
+  records, imports repository_only code and is imported by no shipping module, so it is classified repository_only
+  instead of having path roles minted for content no adopter has; its one module-location root moves to call-time
+  resolution, since that counter is not classification-aware.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-dual-run-repository-only.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-5959, Low, filed 2026-12-03 as the first child of rec-5951's split; a
+  slice of T4.40 c20, which rec-5951's last child closes; no T4.40 criterion names it, so the Tier Item Freshness Gate is
+  skipped and closes_criteria is empty).
+closes_criteria: []
+cites: [dec:292]
+amends: []
+introduces: []
+scope:
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      directories gains scripts/personas/dual_run/: repository_only, in sorted position after scripts/personas/. One
+      amendment_log row naming this plan and rec-5959 with the justification sentence: the package calibrates this
+      repository's persona trial against this repository's engine history and audits/dual-run records, imports
+      repository_only code (scripts.ci.push_scope) and is imported by no shipping module. No other row changes;
+      split_max and candidate_max unchanged.
+  - file: scripts/personas/dual_run/__main__.py
+    action: Modify
+    purpose: >-
+      The module constant ROOT (Path(__file__).resolve().parents[3]) is deleted. run()'s root parameter becomes
+      root: Path | None = None, resolved at call time to scripts.paths.current().project_root when None, before
+      make_git; every other use of root is unchanged. Behaviour is unchanged when run from inside this checkout (the
+      marker walk finds the same directory); from another directory it now needs OTL_PROJECT_ROOT or a project
+      above the cwd, and fails loudly with ProjectRootNotFound otherwise.
+    new_imports: [scripts.paths]
+  - file: tests/checks/contracts/test_dual_run_classification.py
+    action: Create
+    purpose: >-
+      test_dual_run_package_is_repository_only (acceptance): on the live table (release_table.load of the live
+      contract), every tracked .py under scripts/personas/dual_run/ resolves to repository_only, while
+      scripts/personas/run.py and scripts/personas/execute.py still resolve to core_engine.
+      test_no_shipping_module_imports_dual_run: an AST walk of every tracked .py under _repo_paths.TREES whose release
+      row ships (_repo_paths._shipping_module) finds no Import or ImportFrom naming scripts.personas.dual_run or
+      importing dual_run from scripts.personas, so the reclassification's premise holds as a lasting rule.
+  - file: tests/personas/test_dual_run_root.py
+    action: Create
+    purpose: >-
+      test_run_resolves_root_at_call_time: inside fixture_project, run() with no root passes the fixture project root
+      to make_git (monkeypatched on the __main__ module to record its argument and raise a sentinel), so the root is
+      read at call time, not from this file's location. test_module_holds_no_root: root_sites over the module's text
+      (validate_file_location_roots.root_sites) finds no counted root.
+bundled_recommendations: [rec-5959]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Every module under scripts/personas/dual_run/ resolves to repository_only, and no shipping module imports the package.
+  - scripts/personas/dual_run/__main__.py holds no module-location root; run() resolves the project root at call time.
+  - The shipped repository-path census counts no site under scripts/personas/dual_run/.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance node and the call-time root node; each must fail on origin/main and pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/contracts/test_dual_run_classification.py::test_dual_run_package_is_repository_only
+      tests/personas/test_dual_run_root.py::test_run_resolves_root_at_call_time -q
+    expected: Both pass.
+    fix_if: A failure - fix the row or run(), never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: dual-run-repository-only
+  - step: 2
+    phase: pre-deploy
+    action: Run every touched suite and the package's existing suites.
+    command: >-
+      bin/venv-python -m pytest tests/checks/contracts/test_dual_run_classification.py tests/personas/test_dual_run_root.py
+      tests/personas/test_dual_run.py tests/personas/test_dual_run_count.py tests/personas/test_dual_run_live_keys.py
+      tests/personas/test_dual_run_plan.py tests/personas/test_dual_run_plan_critic.py
+      tests/personas/test_dual_run_code_reviewer.py tests/checks/contracts/test_validate_release_classification.py
+      tests/checks/contracts/test_release_table.py -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole-file runs of suites this plan creates or whose subject it changes; the fast tier selects them on change.
+  - step: 3
+    phase: pre-deploy
+    action: Prove the shipped census no longer counts the package and the live roots check passes.
+    command: >-
+      bin/venv-python -c "from pathlib import Path; from scripts.checks.hygiene import _repo_paths as rp;
+      s = [m for m, _site, _ex in rp._all_sites(Path('.')) if m.startswith('scripts/personas/dual_run/')];
+      assert not s, s; print('DUAL_RUN_UNCOUNTED')" && bin/venv-python -c "from
+      scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v; f = []; v(f);
+      assert not f, f; print('LIVE_CHECK_OK')"
+    expected: DUAL_RUN_UNCOUNTED and LIVE_CHECK_OK.
+    fix_if: >-
+      A dual_run site still counted - the row did not resolve (resolution is longest-prefix: check the row's spelling
+      and trailing /); a live finding - a literal or root this change added. The second leg passes vacuously when no
+      base resolves, so run it with origin/main fetched.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The acceptance node pins the classification as a standing guard, and validate_file_location_roots runs in the fast tier on every PR.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 5
+    phase: pre-deploy
+    action: Run the full tier before hand-off (tracked background run, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and the full tier runs post-merge on main.
+  - step: 6
+    phase: post-deploy
+    action: Prove the merge closed rec-5959.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5959']); assert len(rows) == 1 and
+      rows[0]['status'] == 'closed', rows; print('REC_CLOSED')"
+    expected: REC_CLOSED.
+    fix_if: The rec open - close it through ops_data_portal update_rec with the merge sha.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The Resolves trailer closes the rec only when the squash commit lands on main.
+    after_merge_due_days: 2
+test_obligations:
+  - source: docs/contracts/release-classification.yaml
+    behavior: The dual-run package resolves to repository_only while its sibling verdict-chain modules stay core_engine.
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_dual_run_classification.py::test_dual_run_package_is_repository_only
+    red_green_expectation: red before (test file absent; the package inherits core_engine from scripts/personas/), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: run() resolves the project root at call time and the module holds no module-location root.
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_root.py::test_run_resolves_root_at_call_time
+    red_green_expectation: red before (test file absent; run() defaults to this file's checkout), green after
+constraints:
+  - No other release-classification row changes; no shipping module may import scripts.personas.dual_run.
+  - Never register a new check name (config/ci_rca_taxonomy.yaml has no line headroom; rec-5275).
+  - Agents in GitHub area (T4.32, rec-5577 ownership note, operator ruling 2026-11-24) -- the build posts a #1963 pre-merge notice before editing scripts/personas/.
+context:
+  - "Decision-scout round 1: NO_FLAGS. CITE 292. CONTRADICT none. SPIRIT none. Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 2/5."
+  - "Shape from the blind Fable consult for rec-5951 (finding F3, Q5): decision-growth/release-boundary/resolver-migrations/rec-5951/advisor-brief/ADVICE.md in the project folder; DESIGN.md Q21 beside it."
+  - "Red overlap (scripts.ci_rca.red_overlap, main 8d52235a, 2026-12-03 06:18Z): blocked on rec-5936 (rule 3 undeterminable: a fallback filing whose RCA agent failed; at its 4 h SLO) and clear on rec-5944 (disjoint). Deferred, as PLAN-resolver-migration-seam did: rec-5936 is the fallback filing for the same failing check, validate_graduated_rerun on the main canary, that rec-5944 diagnoses (the graduated record backlog-health-package-suite, scripts/backlog_health/); this plan touches no backlog_health file and no verification-registry record."
+  - "selection_budget over the scope: within_budget (12 selected)."
+  - "The module-location root counter (validate_file_location_roots) is not classification-aware: it counts every .py under the core trees, so reclassification alone leaves __main__.py's root counted; the repository-path counter (_repo_paths) is classification-aware and drops the package's 8 gated literals."
+  - "Measured on main 8d52235a: the package holds 1 root (__main__.py:29) and 8 gated literals (count.py 3, pairing.py 3, records.py 1, registration.py 1); no shipping module, workflow or skill imports or invokes it."
+  - "Editing dual_run/__main__.py changes the scripts/personas/dual_run/ tree hash (count.JUDGE_DIR), a reset source of all three persona-dual-run.yaml rows; all three are calibrating with n null, so the merge resets no counted pair."
+  - "Build notes (critique r1, gate_rounds build-note rows): the import guard covers scripts.personas.dual_run and its submodules, and in scripts/personas/*.py the relative forms from . import dual_run and from .dual_run import x; the acceptance node pins a lasting rule, never named siblings."
+  - "project-configuration.yaml readers lists name scripts/personas/dual_run/pairing.py; readers may be repository_only code, so those rows are unchanged."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:078791cc751818f9f97d1ebc91f09b78488c0625c9cd2ba93d2f2c0806d45e1d"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    findings:
+      - {id: "12l:phase", severity: nit, origin: judgement, anchor: "phase", subject: "closes_criteria stays empty; T4.40 c20 stays open until rec-5951's last child closes it", disposition: build-note}
+      - {id: "12c-1:test_no_shipping_module_imports_dual_run", severity: nit, origin: judgement, anchor: "scope[tests/checks/contracts/test_dual_run_classification.py].purpose", subject: "import predicate: prefix match over submodules plus relative forms in scripts/personas/*.py; dynamic importlib imports named as a blind spot", disposition: build-note}
+      - {id: "12o:vp-step-1-sibling-pin", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "acceptance node asserts a lasting rule (some module under scripts/personas/ outside dual_run/ still ships), not run.py and execute.py pinned core_engine", disposition: build-note}
+      - {id: "12c:vp-step-3", severity: nit, origin: mechanical, anchor: "verification_plan[3]", subject: "fix_if names longest-prefix resolution and the vacuous pass with no base", disposition: applied-wording}
+      - {id: "10:judge-tree-reset", severity: nit, origin: judgement, anchor: "context", subject: "context line: the judge_tree reset hits only calibrating rows", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - The #1963 pre-merge notice is posted before scripts/personas/ is edited
+execution_steps:
+  - Post the #1963 pre-merge notice (first line "Decision Growth | <UTC time>"), naming scripts/personas/dual_run/ and the reclassification.
+  - Add the scripts/personas/dual_run/ row and the amendment_log row to release-classification.yaml.
+  - Delete ROOT from dual_run/__main__.py and resolve run()'s root at call time through scripts.paths.current().
+  - Write the two test files named in scope.
+  - 'The squash commit body carries "Resolves: rec-5959".'
+  - Execute Verification Plan -- run each step; loop until pass (Decision 55).
+  - 'Report: what was implemented, verification results'
+rollback: Revert the squash commit; the package returns to core_engine and its run() default to the file-location root.

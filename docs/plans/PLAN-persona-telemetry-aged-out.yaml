@@ -1,0 +1,371 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-telemetry-aged-out
+intent: >-
+  Make the persona telemetry sweep spend its read budget on the runs nearest artifact expiry and go red when a run ages
+  past artifact retention without being inspected, so verdict persona telemetry (T4.32) can no longer lose most of its rows
+  silently, as it did on 2026-12-02 (4,361 calls made, 1,145 recorded).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-telemetry-aged-out.yaml
+phase: ad_hoc_rec repair (rec-5984) of rec-5551's persona telemetry sweep (PLAN-persona-telemetry-send); closes no roadmap criterion.
+closes_criteria: []
+cites:
+- dec:250
+- dec:290
+- dec:55
+amends: []
+introduces: []
+scope:
+- file: scripts/personas/telemetry_send.py
+  action: Modify
+  purpose: >-
+    Age every run from one clock, max(created_at, updated_at) of the listing row (updated_at is the run's last change, at
+    or after its results upload, inferred; no GET), falling back to created_at when updated_at is absent or unparsable.
+    run_sweep sorts unhandled runs by that parsed clock ascending (never by a str() of a possibly missing field), instead
+    of newest created_at first, so a capped sweep reads the runs whose artifacts expire soonest. Sweep.one gains an
+    aged_out branch after the handled, baselined and admit/foreign checks (admit costs no GET; a foreign run never reds as
+    aged_out) and before the GET_CAP/budget deferral: a run with now - updated_at >= RETENTION + MARGIN costs no GET,
+    counts aged_out, appends "aged_out run=<id> attempt=<n>" and is recorded in the cursor so it reds once. aged_out joins
+    COUNTERS (summary field) and run_sweep's red sum. aged_out means "not inspected before its artifact expired", so it
+    also counts runs that never uploaded (no rows lost); the counter documents that. Declared side effects of moving admit
+    ahead of the cap: a run missing an admit field reds as unreadable even when it would have been deferred, and a foreign
+    run is recorded even when the budget is spent. Younger runs keep today's path (deferred when the cap or budget is
+    spent; visited otherwise, where lost() still splits no_artifact/expired_unseen on created_at; that second clock is
+    rec-5796's and this build does not widen it). Code constants only: no new user-set
+    setting, because docs/contracts/project-configuration.yaml is copied into the persona image and a change there stales
+    the image pin and restarts calibration windows.
+  new_imports: []
+- file: tests/personas/test_telemetry_send.py
+  action: Modify
+  purpose: >-
+    Add test_run_deferred_past_retention_is_red: a run updated RETENTION + MARGIN ago, unhandled, after the cap is spent,
+    exits 1 with aged_out=1 in the summary, prints its aged_out line, makes no GET for it and is recorded in the cursor; a
+    second sweep with that cursor stays green; a run created RETENTION + MARGIN ago but updated 2 h after creation is
+    visited and sent, not aged_out; a foreign run past retention counts foreign, not aged_out. Add
+    test_capped_sweep_visits_runs_nearest_expiry_first: with GET_CAP lowered so only one young run fits, among runs whose
+    created_at order and updated_at order disagree, the run with the oldest updated_at is sent and the others deferred. Declared inversion, not a weakening: test_cursor_order_budget_and_pruning's
+    sent order assertion (newest first, run=702, run=703, run=701) becomes oldest first (run=701, run=703, run=702), with
+    the fake's updated_at following created_at; the build records it as a planned-change weakening disposition citing
+    test_obligations[1]. test_cursor_cap_defers_oldest_then_baselines asserts counts only and still passes. Never weakens
+    another assertion.
+  new_imports: []
+- file: tests/personas/telemetry_send_fakes.py
+  action: Modify
+  purpose: >-
+    FakeGitHub.add_run gains an optional updated_at (default equal to created_at) on the run rows it serves. Also SLOC
+    relief if the new tests push test_telemetry_send.py past its 500 budget (468 at planning, measured against main at
+    build time): move shared run-row and cursor builders here unchanged.
+  new_imports: []
+bundled_recommendations:
+- rec-5984
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- rec-5984's nodes test_run_deferred_past_retention_is_red and test_capped_sweep_visits_runs_nearest_expiry_first pass, and
+  fail against the merge base's telemetry_send.py with the new tests copied in (VP 7).
+- A run whose updated_at is RETENTION + MARGIN old and unhandled reds the sweep once, prints its id, and is not re-counted
+  next sweep; a long-running run whose artifact may still be live is visited, not aged_out.
+- .github/workflows/persona-telemetry-send.yml, .github/workflows/persona-verdict.yml, docker/persona/** and
+  docs/contracts/project-configuration.yaml are unchanged against origin/main.
+- After merge, a persona-telemetry-send run on main prints aged_out= in its summary line.
+- The build starts only once persona-telemetry-send fires hourly on main (CI Reform's rec-5971 and rec-5972 closed);
+  rec-5984 carries both as dependencies.
+- rec-5984 reads back closed.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: Run rec-5984's acceptance nodes
+  command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_run_deferred_past_retention_is_red tests/personas/test_telemetry_send.py::test_capped_sweep_visits_runs_nearest_expiry_first -q
+  expected: exit 0, both nodes pass
+  fix_if: a node fails; fix the code, never the assertion
+  hermetic: true
+  expected_literals: [2 passed]
+  graduation: waive
+  graduation_waiver_reason: these are the test_obligations selectors, which the build's full tier and later fast-tier selections run; a registry row would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: Run the whole sweep test file
+  command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py -q
+  expected: exit 0, no failures or errors
+  fix_if: an existing test fails other than the declared order and fixture changes; fix telemetry_send.py, or apply the declared test change, never loosen an assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: the whole file runs in the full tier and in any fast-tier selection touching telemetry_send.py; not a single standing check
+- step: 3
+  phase: pre-deploy
+  action: The verdict workflow, the send workflow, the persona image inputs and the settings file are untouched
+  command: git fetch origin main --quiet && git diff --quiet "$(git merge-base origin/main HEAD)" HEAD -- .github/workflows/persona-telemetry-send.yml .github/workflows/persona-verdict.yml docker/persona docs/contracts/project-configuration.yaml && echo unchanged
+  expected: prints unchanged
+  fix_if: a diff appears; drop this branch's own edit to that path (never revert a commit already on main)
+  hermetic: false
+  graduation: not-applicable
+- step: 4
+  phase: post-deploy
+  action: Read the newest persona-telemetry-send run on main after merge and match its summary
+  command: RID=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&status=completed&per_page=1" --jq '.workflow_runs[0] | .id') && gh api "repos/otl-labs/ontheloop/actions/runs/$RID" --jq .head_sha && JID=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RID/jobs" --jq '.jobs[0].id') && gh api "repos/otl-labs/ontheloop/actions/jobs/$JID/logs" | grep -E 'PERSONA_TELEMETRY_SEND runs=.* aged_out='
+  expected: the printed head_sha is the merge commit or a later main commit, then one summary line with an aged_out= field
+  fix_if: no line matches; check the run used main's new telemetry_send.py and that summary() lists aged_out in COUNTERS
+  after_merge: true
+  after_merge_reason: needs a sweep run on main's new code
+  after_merge_due_days: 3
+- step: 5
+  phase: post-deploy
+  action: Read rec-5984 back
+  command: bin/venv-python -m scripts.ops_data_portal --sync >/dev/null 2>&1; bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; print(fetch_recs_by_ids(make_reader(), ['rec-5984'])[0][0]['status'])"
+  expected: closed
+  fix_if: still open after the merge's closure job; check the Resolves trailer
+  after_merge: true
+  after_merge_reason: the closure job runs on the squash merge
+  after_merge_due_days: 3
+- step: 6
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a timeout of at least 30 minutes (a timeout is a block,
+    never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+- step: 7
+  phase: pre-deploy
+  action: Red-before proof - the two acceptance nodes fail against the merge base's telemetry_send.py
+  command: R=$PWD; D=$(mktemp -d); git worktree add -q --detach "$D" "$(git merge-base origin/main HEAD)" && cp tests/personas/test_telemetry_send.py tests/personas/telemetry_send_fakes.py "$D/tests/personas/" && cd "$D" && "$R/.venv/bin/python" -m pytest tests/personas/test_telemetry_send.py::test_run_deferred_past_retention_is_red tests/personas/test_telemetry_send.py::test_capped_sweep_visits_runs_nearest_expiry_first -q; rc=$?; cd "$R"; git worktree remove --force "$D"; test "$rc" -ne 0 && echo red-before
+  expected: pytest reports 2 failed (assertion failures, not collection or import errors), then prints red-before
+  fix_if: a node passes on the merge base; strengthen that test until it discriminates (ORD-02 shape), never weaken the code
+  hermetic: false
+  graduation: not-applicable
+test_obligations:
+- source: scripts/personas/telemetry_send.py
+  behavior: a run aging past retention unhandled reds once; a capped sweep reads the runs nearest expiry first
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send.py::test_run_deferred_past_retention_is_red
+  red_green_expectation: red before, green after
+- source: scripts/personas/telemetry_send.py
+  behavior: a capped sweep reads the runs nearest expiry first
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send.py::test_capped_sweep_visits_runs_nearest_expiry_first
+  red_green_expectation: red before, green after
+constraints:
+- No edit to persona-verdict.yml, persona-telemetry-send.yml, the persona image inputs or lane definitions (calibration windows of rec-5753, rec-5805).
+- Counts, fixed tokens and Actions run ids and attempts only in output, as the existing expired_unseen lines (Decision 290 cl.2).
+- No rescue agents or workaround loops (Decision 55).
+context:
+- "Evidence: /mnt/project-files/persona-telemetry-gap/RCA.md (2026-12-02: 4,361 proxy calls, 1,145 recorded; sweeps 46812080066 deferred=213, 47041761957 deferred=418)."
+- "Cadence (hourly cron firing ~1/day) is CI Reform's rec-5971; this plan makes loss loud at any cadence. rec-5985 (cancelled runs) is held for calibration."
+- "Operator card 2026-12-03 17:43Z (option B, wait for the CI Reform scheduler): at today's ~1 sweep/day, ~100 runs fit a 200-GET sweep against ~290 runs/day, so this change would red every day (critique r1 RED-01) and halt rule 1 would block unrelated planning. The build therefore waits until persona-telemetry-send fires hourly (rec-5971, rec-5972; ~12 runs/hour, well inside GET_CAP). Decision 267 cl.6 lets a register row land only after a 14-day no-missed-tick soak, so the build date follows that gate."
+- "Expected after merge at hourly cadence: the first sweep may red once for runs already past retention; aged_out counts runs not inspected in time, including runs that never uploaded, so it overstates rows lost (rec-5986 measures the call gap)."
+- "Build notes from the advisory Actions plan_critic on 76fa5887 (its blocking implementation_declared finding is fixed in 98d8f0f8): assert the two admit-before-cap side effects; keep the module docstring's red list true (aged_out is a loss); VP 4 also prints the aged_out count; the 72 h listing nears PAGE_CAP x PAGE_SIZE (runs=906 of 1000), out of scope."
+- "Build notes from the advisory Actions plan_critic on cb8075ad (its two blocking findings, VP 3 diff base and the hourly-firing eligibility check, are fixed): telemetry_send.py has 45 SLOC headroom; past 500 it decomposes into a scripts/personas/telemetry_send/ facade package (Decision 128), never a raise. A lost cursor baselines older runs with a warning, which stays out of scope. AC 1's red-before leg runs in the implement leg's VP replay of hermetic step 1 once the build sets implementation_declared."
+- "Build notes from the Actions plan_critic on 46163e88 (its blocking AC 1 finding is fixed by VP 7): split the aged_out node's cap-spent and visited-and-sent legs into separate sweeps; assert the two admit-before-cap side effects."
+- "Unbuilt-plan overlap reported by plan_obligations: PLAN-persona-telemetry-send.yaml (built as rec-5551; whichever builds second rebases)."
+- 'Related-work check (scripts.ci_rca.red_overlap, 2026-12-03 17:3x UTC): blocked (slo_breached) by rec-5936 (Main Canary
+  red, validate_graduated_rerun, Critical, 15.1 h) and rec-5944 (graduated record backlog-health-package-suite red in rerun,
+  Critical, 14.6 h), shared paths none. Deferral rationale: graduated-rerun reds that touch no scope file, and this plan
+  is not their repair (rec-5944 is planned in its own thread). The build re-runs red_overlap, and its handoff still needs a green full tier (validation_result --verify-head).'
+- "Same file, open recs not bundled: rec-5853 (GET_CAP overshoot), rec-5796 (no_artifact aging)."
+- "Decision-scout r2 NO_FLAGS (r1 NO_FLAGS); CITE dec:250 (cl.2 never passes with nothing judged, cl.4 alarm watched by ci-rca), dec:290 (cl.2 log line). Decisions triaged: 245 of 245. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
+- "Adds no arrival declaration: persona-run arrival stays with telemetry_agents' residual expectation (data-modeling-standard.yaml, owner rec-4951); the provider-neutral call-count check is rec-5986."
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:6b444f914c20914756fb707222ebdc34ae1599fbb3826645c3bfb3df29c76648'}
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 3
+  nits: 8
+  category_consistency: []
+  escalated: true
+  escalation_choice: re-scope
+  findings:
+  - id: 12o-graduation
+    severity: blocking
+    origin: mechanical
+    anchor: verification_plan[step=1]
+    subject: VP 1 and 2 lacked graduation dispositions
+    disposition: fixed
+  - id: AGE-01
+    severity: blocking
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: created_at + 25 h does not bound artifact expiry; age from the listing updated_at
+    disposition: fixed
+  - id: RED-01
+    severity: blocking
+    origin: judgement
+    anchor: context[2]
+    subject: at ~1 sweep/day the change reds daily; operator card chose to build after the hourly scheduler (rec-5971, rec-5972)
+    disposition: fixed
+  - id: AGE-02
+    severity: nit
+    origin: judgement
+    anchor: context[2]
+    subject: aged_out also counts runs that never uploaded
+    disposition: fixed
+  - id: TEST-01
+    severity: nit
+    origin: judgement
+    anchor: scope[1].purpose
+    subject: declare the sent-order assertion inversion
+    disposition: fixed
+  - id: ADMIT-01
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: declare the two admit-before-cap outcomes
+    disposition: fixed
+  - id: VP3-01
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[step=3]
+    subject: read the run log and match the summary
+    disposition: fixed
+  - id: CLOSE-01
+    severity: nit
+    origin: mechanical
+    anchor: bundled_recommendations
+    subject: add the rec-5984 read-back step
+    disposition: fixed
+  - id: AC-01
+    severity: nit
+    origin: mechanical
+    anchor: acceptance_criteria[0]
+    subject: name the red-before replay and add the unchanged-files step
+    disposition: fixed
+  - id: OBL-01
+    severity: nit
+    origin: judgement
+    anchor: test_obligations[0]
+    subject: add an obligation for the ordering node
+    disposition: fixed
+  - id: CC-01
+    severity: nit
+    origin: judgement
+    anchor: phase
+    subject: phase as ad_hoc_rec repair, T4.32 context only
+    disposition: fixed
+- {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:569d3a51cad6c7fc29b341c03a734cdedd9e3c83110c7bc7ee6a97941da2b923'}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 8
+  category_consistency: []
+  findings:
+  - id: RV-01
+    severity: blocking
+    origin: mechanical
+    anchor: verification_plan[step=2]
+    subject: whole in-scope test file on a hermetic step; VP 2 set hermetic false (rule_v findings now [])
+    disposition: fixed
+  - id: ORD-01
+    severity: nit
+    origin: judgement
+    anchor: test_obligations[1]
+    subject: ordering test uses runs whose created_at and updated_at orders disagree
+    disposition: fixed
+  - id: FAKE-01
+    severity: nit
+    origin: judgement
+    anchor: scope[2].purpose
+    subject: fakes edit stated unconditionally
+    disposition: fixed
+  - id: WD-01
+    severity: nit
+    origin: mechanical
+    anchor: scope[1].purpose
+    subject: order inversion recorded as a planned-change weakening disposition
+    disposition: fixed
+  - id: PRE-01
+    severity: nit
+    origin: judgement
+    anchor: acceptance_criteria[4]
+    subject: pre-implementation check that rec-5971 and rec-5972 read back closed
+    disposition: fixed
+  - id: VP4-01
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[step=4]
+    subject: status=completed and head_sha printed
+    disposition: fixed
+  - id: AGE-03
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: lost() created_at clock named as rec-5796's, not widened
+    disposition: fixed
+  - id: IN-01
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: clock is max(created_at, updated_at) with created_at fallback; sort on the parsed clock
+    disposition: fixed
+  - id: 12l-01
+    severity: nit
+    origin: mechanical
+    anchor: phase
+    subject: phase reworded as rec-5551 sweep context
+    disposition: fixed
+- gate: plan-critique
+  round: 3
+  verdict: PROCEED
+  blocking: 0
+  nits: 7
+  category_consistency: []
+  findings:
+  - id: SAVE-01
+    severity: nit
+    origin: mechanical
+    anchor: scope[1].purpose
+    subject: 'test_cursor_is_saved_when_the_sweep_raises depends on order; swap fixture ages 851/852 so the raising run is visited later (fixture change, declared)'
+    disposition: build-note
+  - id: ORD-02
+    severity: nit
+    origin: judgement
+    anchor: test_obligations[1]
+    subject: the ordering node uses at least three runs so the oldest-clock run is neither the newest- nor the oldest-created, so it is red on main
+    disposition: build-note
+  - id: TEST-02
+    severity: nit
+    origin: judgement
+    anchor: scope[1].purpose
+    subject: force the spent cap in the aged_out test (GET_CAP=0 or budget below STOP_TAKING_S) so it proves aged_out precedes the cap check
+    disposition: build-note
+  - id: SORT-01
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: give a row with a missing or unparsable created_at a defined sort key (datetime.min) so one() still reports it unreadable; assert it
+    disposition: build-note
+  - id: FB-01
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: 'assert the fallback: a row with no updated_at and created_at RETENTION + MARGIN old counts aged_out'
+    disposition: build-note
+  - id: 12l-02
+    severity: nit
+    origin: mechanical
+    anchor: phase
+    subject: 'add closes_criteria: [] with the closes-no-criterion reason if the schema accepts it'
+    disposition: build-note
+  - id: VP4-02
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[step=4]
+    subject: prefer mcp__github__* for VP 4 when the session holds it; gh api otherwise (2026-11-30 temporary ruling)
+    disposition: build-note
+pre_implementation_checklist:
+- Branch confirmed not on main
+- rec-5971 and rec-5972 read back closed (fetch_recs_by_ids), and persona-telemetry-send ran at least 20 times on main in the last 24 h (gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?created=>=<now-24h>&per_page=100" --jq .total_count); otherwise stop, the build is not yet eligible
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- scripts/personas/telemetry_send.py -- oldest-first order, aged_out branch, counter and red sum as scope[0]
+- tests/personas/test_telemetry_send.py -- the two acceptance nodes as scope[1]
+- Execute Verification Plan -- run each step; loop until pass
+- 'Report: what was implemented, verification results'

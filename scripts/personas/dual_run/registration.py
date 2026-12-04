@@ -101,6 +101,7 @@ class Row(BaseModel):
     blocking_severities: list[Severity]
     nit_severities: list[Severity]
     tracked_severities: list[Severity] = []
+    alignment_severities: list[Severity] = []
     match_rule: dict[str, Any]
     post_series_heads: Literal["skip"] | None = None
     seed_requirement: dict[str, str] = {"key": "seed_key_sha256"}

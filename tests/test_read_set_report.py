@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.history_scrub import commit_map
 from scripts.roadmap import read_set_report as rsr
 
 REPO = Path(__file__).resolve().parents[1]
@@ -192,11 +193,13 @@ def test_real_config_has_three_bands_per_run() -> None:
 def test_stored_baselines_match_recompute() -> None:
     data, _ = rsr.load_read_sets(REPO / rsr.DEFAULT_CONFIG)
     assert data is not None
+    new_for = commit_map.load(REPO).new_for
     for name, run in data["runs"].items():
         for base in run["baselines"]:
-            probe = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", base["ref"]], capture_output=True, check=False)
+            ref = new_for(base["ref"])
+            probe = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", ref], capture_output=True, check=False)
             if probe.returncode != 0:
                 pytest.skip("env: baseline ref not in this clone")
-            sizes = rsr.file_sizes(REPO, base["ref"])
+            sizes = rsr.file_sizes(REPO, ref)
             for reading in rsr.READINGS:
                 assert base[reading] == rsr.band_totals(run, sizes, reading), (name, base["boundary"], reading)

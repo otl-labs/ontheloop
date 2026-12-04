@@ -60,6 +60,7 @@ class HeadFacts:
     skip_reason: str | None = None
     carried_from: str | None = None
     base_sha: str | None = None
+    plan_cites: tuple[str, ...] | None = ()
 
 
 @dataclass
@@ -71,6 +72,7 @@ class PrFacts:
     closed_at: float | None
     changed_paths: tuple[str, ...]
     heads: list[HeadFacts]
+    final_plan_text: str | None = None
 
 
 @dataclass

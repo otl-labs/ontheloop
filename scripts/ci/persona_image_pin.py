@@ -6,8 +6,8 @@ labelled build of a reviewed main commit at or after the previous pin. update (s
 source_commit lines from the published main tag. check: reports whether the pin is the newest publish.
 
 Every pin PR is opened by an agent session (a GITHUB_TOKEN-opened PR starts no CI) and merges only on the operator's
-final-diff word (Decision 246 cl.4: a pin is a deploy). Stdlib plus load_pin and registry_record; every git, registry,
-gh or parse error exits 1 (fail closed, never a skip).
+final-diff word (Decision 246 cl.4: a pin is a deploy). Stdlib plus load_pin, registry_record and the commit map reader;
+every git, registry, gh, map or parse error exits 1 (fail closed, never a skip).
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 from scripts.ci import registry_record as rr
+from scripts.history_scrub import commit_map
 from src.persona_hosts import load_pin
 from src.persona_hosts.image_pin import PIN_PATH, ImagePin
 
@@ -91,21 +92,24 @@ def check_rules(
     run: Runner = _run,
     reader: Reader = rr.read_image,
 ) -> None:
-    """Rules (a)-(e); each failure is a PinError naming its rule."""
+    """Rules (a)-(e); each failure is a PinError naming its rule. Both pins' source_commit and the image revision label
+    read through the commit map at origin/main (a pre-rewrite SHA as its rewritten commit); a map error is ValueError."""
     if pin.digest is None or pin.source_commit is None:
         raise PinError("a", "digest and source_commit must both be set")
     if base_pin is not None and base_pin.digest == pin.digest:
         raise PinError("b", "a pin change must change the digest")
-    if not _is_ancestor(pin.source_commit, base, root, run):
+    new_for = commit_map.load(root).new_for
+    source = new_for(pin.source_commit)
+    if not _is_ancestor(source, base, root, run):
         raise PinError("c", f"source_commit {pin.source_commit[:12]} is not an ancestor of the base commit")
     if (
         base_pin is not None
         and base_pin.source_commit
-        and not _is_ancestor(base_pin.source_commit, pin.source_commit, root, run)
+        and not _is_ancestor(new_for(base_pin.source_commit), source, root, run)
     ):
         raise PinError("d", "the previous pin's source_commit is not an ancestor of the new one (no rollback pin)")
     record = reader(pin.image, pin.digest, token=None)
-    if record.revision != pin.source_commit:
+    if (new_for(record.revision) if record.revision else record.revision) != source:
         raise PinError("e", f"image revision label {record.revision!r} is not source_commit {pin.source_commit[:12]}")
 
 

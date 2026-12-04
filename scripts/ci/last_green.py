@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Shared full-tier resolver (Decision 254 cl.2): last-green ref, covered, full_tier_state and prev.
 
-Standard library plus scripts.ci.deploy_gate only, so a later rewire (rec-5108) may import it from the deploy channels.
+Standard library plus scripts.ci.deploy_gate and the stdlib-only commit map reader only, so a later rewire (rec-5108)
+may import it from the deploy channels. A run recorded against a commit's pre-rewrite SHA counts for the rewritten
+commit only when the run's head_commit.tree_id equals that commit's tree (run evidence, never a stored flag).
 `newest_green_sha` is re-exported unchanged (push runs, latest attempt; Decision 249 cl.2); `last_green_sha` is the wider
 reading used by `covered()` and prev widening, never by the deploy gate. No module-level I/O: api and git are injected.
 """
@@ -12,6 +14,7 @@ import urllib.parse
 from typing import Any, Optional
 
 from scripts.ci.deploy_gate import FULL_TIER_JOB, FULL_TIER_STEP, Git, GithubApi, newest_green_sha
+from scripts.history_scrub.commit_map import CommitMap
 
 __all__ = [
     "FAST_TIER_STEP",
@@ -32,10 +35,20 @@ EVENTS = ("push", "workflow_dispatch")
 _ABORTED = ("timed_out", "cancelled")
 
 
-def _runs(api: Any, sha: str, event: str) -> list[dict[str, Any]]:
-    query = urllib.parse.urlencode({"head_sha": sha, "event": event, "branch": "main"})
-    runs = api.get(f"actions/workflows/ci.yml/runs?{query}").get("workflow_runs", [])
-    return [r for r in runs if r.get("head_sha") == sha]
+def _runs(api: Any, sha: str, event: str, git: Optional[Git] = None) -> list[dict[str, Any]]:
+    """The commit's main runs for `event`, plus its pre-rewrite SHA's runs on an equal tree_id."""
+    git = git or Git()
+    found: list[dict[str, Any]] = []
+    for alias in CommitMap(git.cwd or ".").aliases(sha):
+        query = urllib.parse.urlencode({"head_sha": alias, "event": event, "branch": "main"})
+        runs = [
+            r for r in api.get(f"actions/workflows/ci.yml/runs?{query}").get("workflow_runs", []) if r.get("head_sha") == alias
+        ]
+        if alias != sha:
+            tree = git.out("rev-parse", f"{sha}^{{tree}}")
+            runs = [r for r in runs if (r.get("head_commit") or {}).get("tree_id") == tree]
+        found += runs
+    return found
 
 
 def _latest_job(api: Any, run: dict[str, Any]) -> Optional[dict[str, Any]]:
@@ -65,7 +78,7 @@ def last_green_sha(api: Any, git: Git, *, ref: str = "origin/main", limit: int =
     """Newest first-parent commit of `ref` whose main-validate run (push or dispatch) passed the full tier on any attempt."""
     for sha in git.out("rev-list", "--first-parent", "-n", str(limit), ref).split():
         for event in EVENTS:
-            if any(_passed_on_any_attempt(api, run) for run in _runs(api, sha, event)):
+            if any(_passed_on_any_attempt(api, run) for run in _runs(api, sha, event, git)):
                 return sha
     return None
 

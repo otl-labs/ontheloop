@@ -26,6 +26,7 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.verification import _implementation_merge, post_merge_proof, proof_file
+from scripts.history_scrub import commit_map
 from scripts.rec_trailer import parse_resolves_trailer
 from scripts.roadmap import approved_text, approved_text_github, review_page
 from scripts.roadmap import approved_text_provenance as provenance
@@ -106,7 +107,8 @@ def _sidecar_provenance(
     slug: str, sidecar: approved_text.Sidecar, root: Path, in_push: bool, deadline: provenance.Deadline
 ) -> tuple[provenance.Verdict | None, str, str | None]:
     """The core over the base sidecar with the GitHub lookup: (verdict, mode, info); verdict None when skipped."""
-    return approved_text_github.resolve(slug, sidecar, root, in_push, deadline, informational=True)
+    translate = commit_map.translator(root)
+    return approved_text_github.resolve(slug, sidecar, root, in_push, deadline, informational=True, translate=translate)
 
 
 def _head_sha(root: Path) -> str:

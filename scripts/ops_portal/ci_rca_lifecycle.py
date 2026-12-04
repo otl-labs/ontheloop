@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from scripts.checks.verification import proof_file
+from scripts.history_scrub.commit_map import CommitMap
 from scripts.ops_portal._common import ROOT
 from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, derive_ci_rca_priority, preventive_deficiency
 from scripts.ops_portal.closure_gate import changed_files, closure_stamps_applicable, confirmed_repair_track
@@ -208,14 +209,18 @@ def classify_closed_head(failing_sha: str, head: ChainRecord, cwd: Optional[str]
     FAILS CLOSED (Decision 55): a legacy closed head with NO fixed_by_sha (every rec closed
     before this change; any manual closure) cannot run the ancestry check at all -- `git
     merge-base --is-ancestor <x> <None>` is meaningless -- so it always classifies as a
-    REGRESSION rather than silently dropping a possibly-real recurrence.
+    REGRESSION rather than silently dropping a possibly-real recurrence. Both SHAs read through the commit map at
+    origin/main (a warehouse fixed_by_sha, or a rerun's head_sha, recorded before a history rewrite); an unmapped
+    unresolvable SHA still fails closed to REGRESSION.
     """
     if not head.fixed_by_sha:
         return _CLASSIFY_REGRESSION
     if not failing_sha:
         return _CLASSIFY_REGRESSION
-    _ensure_ancestry_history(failing_sha, head.fixed_by_sha, cwd=cwd)
-    return _CLASSIFY_DROP if _is_ancestor(failing_sha, head.fixed_by_sha, cwd=cwd) else _CLASSIFY_REGRESSION
+    mapping = CommitMap(cwd or ".")
+    failing, fixed = mapping.new_for(failing_sha), mapping.new_for(head.fixed_by_sha)
+    _ensure_ancestry_history(failing, fixed, cwd=cwd)
+    return _CLASSIFY_DROP if _is_ancestor(failing, fixed, cwd=cwd) else _CLASSIFY_REGRESSION
 
 
 def file_regression_record(fields: dict, context_v2_json: dict, head_id: str) -> tuple[dict, dict]:

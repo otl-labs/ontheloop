@@ -36,6 +36,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_hermeticity_flags",
         pre=True,
         pre_globs=(
+            "scripts/history_scrub/commit_map.py",
             "scripts/telemetry_capture/status_line.py",
             "src/row_rules/**",
             "scripts/contract_rules.py",
@@ -92,6 +93,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_verification_registry",
         pre=True,
         pre_globs=(
+            "scripts/history_scrub/commit_map.py",
             "scripts/telemetry_capture/status_line.py",
             "src/row_rules/**",
             "scripts/contract_rules.py",
@@ -142,6 +144,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_differential_gate_baseline",
         pre=True,
         pre_globs=(
+            "scripts/history_scrub/commit_map.py",
             "scripts/telemetry_capture/status_line.py",
             "src/row_rules/**",
             "scripts/contract_rules.py",
@@ -272,6 +275,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_merge_step",
         pre=True,
         pre_globs=(
+            "scripts/history_scrub/commit_map.py",
             "docs/plans/**",
             "scripts/roadmap/approved_text.py",
             "scripts/roadmap/approved_words.py",
@@ -324,6 +328,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         full_segment=None,
         pre_globs=(
+            "scripts/history_scrub/commit_map.py",
             "scripts/telemetry_capture/status_line.py",
             "src/row_rules/**",
             "scripts/contract_rules.py",
