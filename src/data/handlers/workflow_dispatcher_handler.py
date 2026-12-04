@@ -1,8 +1,12 @@
 """Lambda handler: agent-platform-workflow-dispatcher (Decision 267, rec-4233).
 
 An EventBridge rule per register row invokes this with {"schedule": "<row name>"}. The handler mints a short-lived
-token from the dispatcher's GitHub App, skips when the workflow already started inside the row's skip window, else
-starts it on main through workflow_dispatch, and revokes the token.
+token from the dispatcher's GitHub App, skips when a run that does the scheduled work already started inside the row's
+skip window, else starts it on main through workflow_dispatch, and revokes the token. Only a schedule or
+workflow_dispatch run on main whose conclusion is not skipped or cancelled counts (in progress counts); Decision 267
+clause 1's "a run" means that run. A feature-branch run, a workflow_run or push run, or a run whose jobs all stood down
+does not suppress the tick; a window holding more than 100 runs and none qualifying dispatches (a duplicate run is the
+safe side).
 
 Exemption from src/data/handlers/CLAUDE.md's force_{param} rule: a force field that skipped the window check would
 start a workflow inside the skip window, which Decision 267 clause 1 excludes; a re-run is simply the next tick. An
@@ -104,6 +108,14 @@ def handler(event: dict[str, Any], context: Any = None, api: github_app_token.Gi
     return result
 
 
+def _credits_tick(run: dict[str, Any]) -> bool:
+    return (
+        run.get("event") in ("schedule", "workflow_dispatch")
+        and run.get("head_branch") == "main"
+        and run.get("conclusion") not in ("skipped", "cancelled")
+    )
+
+
 def _skip_or_dispatch(
     api: github_app_token.GitHubApi, token: str, register: dict[str, Any], name: str, row: dict[str, Any]
 ) -> dict[str, Any]:
@@ -112,9 +124,10 @@ def _skip_or_dispatch(
     since = datetime.now(timezone.utc) - timedelta(seconds=row["skip_window_seconds"])
     stamp = since.strftime("%Y-%m-%dT%H:%M:%SZ")
     base = f"/repos/{repository}/actions/workflows/{workflow}"
-    _, runs = api.call("GET", f"{base}/runs?created=>={stamp}&per_page=1", token)
-    if runs.get("total_count"):
-        recent = runs["workflow_runs"][0]["id"] if runs.get("workflow_runs") else None
+    _, runs = api.call("GET", f"{base}/runs?created=>={stamp}&per_page=100", token)
+    qualifying = [r for r in runs.get("workflow_runs") or [] if _credits_tick(r)]
+    if qualifying:
+        recent = qualifying[0]["id"]
         _log("skipped", name, workflow, recent)
         return {"status": "skipped", "schedule": name, "workflow": workflow, "recent_run_id": recent}
     _, dispatched = api.call("POST", f"{base}/dispatches", token, {"ref": register["ref"], "return_run_details": True})

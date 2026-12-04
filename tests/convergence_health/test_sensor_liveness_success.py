@@ -91,7 +91,7 @@ class TestSuccessLegClassification:
             return {"workflow_runs": []}
 
         git = _git_runner(ts=int((NOW - timedelta(seconds=THRESHOLD * 5)).timestamp()))
-        sls.assess_success_leg(LOOP, CRONS, caller, git, NOW, "https://api.github.com/repos/x/y")
+        sls.assess_success_leg("reconcile.yml", CRONS, caller, git, NOW, "https://api.github.com/repos/x/y")
         assert len(captured) == 1
         assert "event=schedule" in captured[0]
         assert "status=success" in captured[0]

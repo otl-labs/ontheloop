@@ -176,4 +176,7 @@ def test_prod_smoke_job_freshness_and_smoke_cover_the_workflow_dispatcher() -> N
     assert f"--function-name {function}" in run
     assert "--payload '{}'" in run
     assert "d.get('status') == 'smoke'" in run
-    assert "d.get('schedules') == ['convergence-health', 'main-canary', 'terraform-drift']" in run
+    register = yaml.safe_load(
+        (_WORKFLOWS.parents[1] / "config/lambda/scheduled_workflow_dispatcher/schedules.yaml").read_text(encoding="utf-8")
+    )
+    assert "d.get('schedules') == " + repr(sorted(register["schedules"])) in run

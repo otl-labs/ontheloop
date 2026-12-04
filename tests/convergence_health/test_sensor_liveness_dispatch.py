@@ -53,7 +53,7 @@ def test_newer_schedule_run_wins() -> None:
 
 def test_non_register_loop_makes_no_call() -> None:
     caller, seen = _caller([], [])
-    assert sld.newer_cadence_run(SCHEDULE, "ghas-probe.yml", caller, API) is SCHEDULE
+    assert sld.newer_cadence_run(SCHEDULE, "reconcile.yml", caller, API) is SCHEDULE
     assert seen == []
 
 
