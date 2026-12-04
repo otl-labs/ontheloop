@@ -6,6 +6,7 @@ Decision 256 cl.3, Decision 237). Every predicate returns a problem list, so eac
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 from pathlib import Path
@@ -41,6 +42,13 @@ _OPERATOR_ONLY = (
     "cloudtrail:*",
 )
 _STAND_IN = "1" * 12
+_TFVARS_ARN = f"arn:aws:ssm:xx-xxxx-0:{_STAND_IN}:parameter/secret/agent-platform-terraform-organization-tfvars"
+_ROOT_TASK = "arn:aws:iam::aws:policy/root-task/IAMAuditRootUserCredentials"
+_PINNED = {
+    "AccountCreate": "organizations:CreateAccount",
+    "RootAudit": "sts:AssumeRoot",
+    "TfvarsWrite": "ssm:PutParameter",
+}
 _TOTAL_LIMIT = 10_240
 _OPS_LIMIT = 7_000
 
@@ -175,6 +183,9 @@ def grant_problems(files: dict[str, str]) -> list[str]:
         ssm.get("Resource", ""),
     ):
         problems.append("the SSM grant is not ssm:GetParameter alone on the one literal parameter ARN")
+    write = by_sid.get("TfvarsWrite", {})
+    if write.get("Resource") != _TFVARS_ARN or "Condition" in write:
+        problems.append("TfvarsWrite is not on the one literal parameter ARN, unconditioned")
     if any(a.startswith("iam:") and a.endswith("AssumeRolePolicy") for a in every):
         problems.append("a trust change is granted")
     ops = len(_compact(files["organization_admin.json.tftpl"]))
@@ -232,6 +243,9 @@ def sid_set_problems(files: dict[str, str]) -> list[str]:
             "iam:PutGroupPolicy",
             "iam:AddUserToGroup",
         },
+        "AccountCreate": {"organizations:CreateAccount"},
+        "RootAudit": {"sts:AssumeRoot"},
+        "TfvarsWrite": {"ssm:PutParameter"},
         "SelfRole": {
             "iam:GetRole",
             "iam:TagRole",
@@ -255,6 +269,30 @@ def sid_set_problems(files: dict[str, str]) -> list[str]:
     return problems
 
 
+def new_verb_problems(files: dict[str, str]) -> list[str]:
+    """PR 1 of PLAN-sit-account: the account-creation, root-audit and tfvars-write verbs sit only in their pinned Sids."""
+    stmts = _statements(files)
+    by_sid = {s["Sid"]: s for s in stmts}
+    problems = []
+    for sid in _PINNED:
+        if [s["Sid"] for s in stmts].count(sid) != 1:
+            problems.append(f"{sid} must appear exactly once")
+    if any("NotAction" in s for s in stmts if s["Effect"] == "Allow"):
+        problems.append("an Allow statement uses NotAction")
+    condition = by_sid.get("RootAudit", {}).get("Condition")
+    if condition != {"StringEquals": {"sts:TaskPolicyArn": _ROOT_TASK}}:
+        problems.append("RootAudit's Condition is not exactly StringEquals sts:TaskPolicyArn on IAMAuditRootUserCredentials")
+    if "organizations:MoveAccount" not in _actions(by_sid.get("OrgManage", {})):
+        problems.append("organizations:MoveAccount is not in OrgManage")
+    for sid, verb in _PINNED.items():
+        for stmt in stmts:
+            if stmt["Effect"] != "Allow" or stmt["Sid"] == sid:
+                continue
+            if any(fnmatch.fnmatchcase(verb.lower(), a.lower()) for a in _actions(stmt)):
+                problems.append(f"{stmt['Sid']} grants {verb}, which only {sid} may")
+    return problems
+
+
 def template_syntax_problems(files: dict[str, str]) -> list[str]:
     problems = []
     for name in _TEMPLATES:
@@ -266,7 +304,15 @@ def template_syntax_problems(files: dict[str, str]) -> list[str]:
     return problems
 
 
-_PREDICATES = (lane_problems, group_problems, trust_problems, grant_problems, sid_set_problems, template_syntax_problems)
+_PREDICATES = (
+    lane_problems,
+    group_problems,
+    trust_problems,
+    grant_problems,
+    sid_set_problems,
+    new_verb_problems,
+    template_syntax_problems,
+)
 
 
 @pytest.mark.parametrize("predicate", _PREDICATES, ids=lambda p: p.__name__)
@@ -359,6 +405,106 @@ _REDS: dict[str, tuple[Callable[[dict[str, str]], list[str]], Callable[[dict[str
         ),
     ),
     "tfvars grant widened": (grant_problems, _edit(_ADMIN, '"ssm:GetParameter"', '["ssm:GetParameter", "ssm:PutParameter"]')),
+    "tfvars write widened resource": (
+        grant_problems,
+        _edit(
+            _ADMIN,
+            '"Action": "ssm:PutParameter", "Resource": "arn:aws',
+            '"Action": "ssm:PutParameter", "Resource": "*", "X": "arn:aws',
+        ),
+    ),
+    "tfvars write trailing star": (
+        grant_problems,
+        _edit(_ADMIN, 'organization-tfvars"}\n  ]', 'organization-tfvars*"}\n  ]'),
+    ),
+    "account create widened": (
+        sid_set_problems,
+        _edit(
+            _ADMIN,
+            '"Action": "organizations:CreateAccount"',
+            '"Action": ["organizations:CreateAccount", "organizations:CloseAccount"]',
+        ),
+    ),
+    "root audit widened": (
+        sid_set_problems,
+        _edit(_ADMIN, '"Action": "sts:AssumeRoot"', '"Action": ["sts:AssumeRoot", "sts:AssumeRole"]'),
+    ),
+    "tfvars write widened verb": (
+        sid_set_problems,
+        _edit(_ADMIN, '"Action": "ssm:PutParameter"', '"Action": ["ssm:PutParameter", "ssm:DeleteParameter"]'),
+    ),
+    "root audit condition dropped": (
+        new_verb_problems,
+        _edit(
+            _ADMIN,
+            ', "Condition": {"StringEquals": {"sts:TaskPolicyArn": "' + _ROOT_TASK + '"}}',
+            "",
+        ),
+    ),
+    "root audit second task policy": (
+        new_verb_problems,
+        _edit(_ADMIN, "root-task/IAMAuditRootUserCredentials", "root-task/IAMDeleteRootUserCredentials"),
+    ),
+    "move account dropped": (new_verb_problems, _edit(_ADMIN, ', "organizations:MoveAccount"', "")),
+    "create account in org manage": (
+        new_verb_problems,
+        _edit(
+            _ADMIN,
+            '"organizations:TagResource", "organizations:UntagResource"',
+            '"organizations:TagResource", "organizations:CreateAccount"',
+        ),
+    ),
+    "assume root in org manage": (
+        new_verb_problems,
+        _edit(
+            _ADMIN,
+            '"organizations:TagResource", "organizations:UntagResource"',
+            '"organizations:TagResource", "sts:AssumeRoot"',
+        ),
+    ),
+    "sts wildcard in new sid": (
+        new_verb_problems,
+        _edit(
+            _ADMIN,
+            '"Sid": "TfvarsRead", "Effect": "Allow", "Action": "ssm:GetParameter"',
+            '"Sid": "TfvarsRead", "Effect": "Allow", "Action": ["ssm:GetParameter", "sts:*"]',
+        ),
+    ),
+    "organizations create wildcard in org manage": (
+        new_verb_problems,
+        _edit(
+            _ADMIN,
+            '"organizations:TagResource", "organizations:UntagResource"',
+            '"organizations:TagResource", "organizations:Create*"',
+        ),
+    ),
+    "ssm put wildcard in new sid": (
+        new_verb_problems,
+        _edit(
+            _ADMIN,
+            '"Sid": "TfvarsRead", "Effect": "Allow", "Action": "ssm:GetParameter"',
+            '"Sid": "TfvarsRead", "Effect": "Allow", "Action": ["ssm:GetParameter", "ssm:Put*"]',
+        ),
+    ),
+    "not action statement": (
+        new_verb_problems,
+        _edit(
+            _ADMIN,
+            '"Sid": "TfvarsRead", "Effect": "Allow", "Action": "ssm:GetParameter"',
+            '"Sid": "TfvarsRead", "Effect": "Allow", "NotAction": "ssm:GetParameter"',
+        ),
+    ),
+    "account create twice": (
+        new_verb_problems,
+        _edit(
+            _ADMIN,
+            '    {"Sid": "OrgTrustedAccessIam"',
+            '    {"Sid": "AccountCreate", "Effect": "Allow", "Action": "organizations:CreateAccount", "Resource": "*"},\n'
+            '    {"Sid": "OrgTrustedAccessIam"',
+        ),
+    ),
+    "root audit missing": (new_verb_problems, _edit(_ADMIN, '"Sid": "RootAudit"', '"Sid": "RootAuditX"')),
+    "tfvars write missing": (new_verb_problems, _edit(_ADMIN, '"Sid": "TfvarsWrite"', '"Sid": "TfvarsWriteX"')),
     "oversize": (
         grant_problems,
         _edit(_ADMIN, '"Version": "2012-10-17"', '"Version": "2012-10-17", "Pad": "' + "x" * 7000 + '"'),
