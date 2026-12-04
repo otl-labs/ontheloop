@@ -168,16 +168,23 @@ scope:
       _READ_VERB_PREFIXES, _DETECTOR_TARGETS, _policy_doc_statements, ci_statements, _mutating and ci_grant_problems.
       Not a test_ module, so the no-cross-test-import rule holds (the _platform_security_hcl.py and
       _platform_security_patterns.py precedent). _policy_doc_statements also records each statement's condition
-      blocks as {test, variable, values}. New detector_namespaces(): every namespace literal inside each
-      aws_cloudwatch_log_metric_filter and aws_cloudwatch_metric_alarm resource in terraform/bootstrap/*.tf whose
-      name or alarm_name starts platform-security- (the whole Decision 202 cl.3 family, so PlatformSecurity and
-      AgentPlatform/TelemetryContent today, from platform_security_alarms.tf and telemetry_content_reader.tf), read
-      from the HCL, never restated. ci_grant_problems judges cloudwatch:PutMetricData by namespace, because that
-      action takes no resource ARN and its reach is the namespace it writes (Decision 202 cl.1 and cl.3; Decision 285
-      cl.2): it is a problem unless the statement carries a condition with test exactly StringEquals and variable
-      exactly cloudwatch:namespace whose values are all plain literals (no ${, *, ? or empty string) and all outside
-      detector_namespaces(). Every other mutating action in the same statement keeps the existing resource-based
-      check, unchanged.
+      blocks as {test, variable, values}, parsed from the statement text after _strip_comments (a commented-out
+      block is not a condition); values is kept as the raw text inside values = [ ... ]. New
+      detector_namespaces() returns (namespaces, problems). Family resources: every aws_cloudwatch_log_metric_filter
+      and aws_cloudwatch_metric_alarm in terraform/bootstrap/*.tf that sits in a platform_security_*.tf file or
+      whose name or alarm_name literal starts platform-security- (the whole Decision 202 cl.3 family:
+      PlatformSecurity and AgentPlatform/TelemetryContent today, from platform_security_alarms.tf and
+      telemetry_content_reader.tf). Each namespace attribute inside a family resource (metric_transformation
+      included) must be one quoted literal; any other form is a problem naming the file and resource, never
+      silently dropped. ci_grant_problems judges only the literal action string cloudwatch:PutMetricData by
+      namespace, because that action takes no resource ARN and its reach is the namespace it writes (Decision 202
+      cl.1 and cl.3; Decision 285 cl.2); wildcard actions such as cloudwatch:* or cloudwatch:Put* stay
+      resource-judged as today. cloudwatch:PutMetricData is a problem unless the statement carries a condition with
+      test exactly StringEquals and variable exactly cloudwatch:namespace whose values text is a non-empty list
+      whose every comma-separated element is one quoted literal with no ${, * or ? and not empty, and whose every
+      literal is outside detector_namespaces(); a bare reference, an empty list or any unquoted token is a problem.
+      detector_namespaces() problems are reported by ci_grant_problems too, so test_out_of_ci_reach fails on them.
+      Every other mutating action in the same statement keeps the existing resource-based check, unchanged.
     new_imports: []
   - file: tests/checks/iam_tf/test_platform_role_iam_change_alarms.py
     action: Modify
@@ -188,11 +195,15 @@ scope:
       the node is absent, and on the branch without the helper change the heartbeat statement is flagged): (a) the
       parsed github_ci_branch statements include one whose actions are exactly cloudwatch:PutMetricData with the
       StringEquals cloudwatch:namespace condition captured (the parse is not vacuous); (b) detector_namespaces()
-      contains PlatformSecurity and AgentPlatform/TelemetryContent; (c) ci_grant_problems is non-empty for each
-      forged variant of that statement: no condition, the namespace value PlatformSecurity, the namespace value
-      AgentPlatform/TelemetryContent, the namespace values [AgentPlatform/ConvergenceHealth, PlatformSecurity], an
-      interpolated value ${local.ns}, a wildcard value Platform*, test StringLike, variable aws:RequestTag/x, and the
-      conditioned statement with cloudwatch:PutMetricAlarm added on "*".
+      contains PlatformSecurity and AgentPlatform/TelemetryContent and reports no problems; (c) ci_grant_problems is
+      non-empty for each forged variant of that statement: no condition, the namespace value PlatformSecurity, the
+      namespace value AgentPlatform/TelemetryContent, the namespace values [AgentPlatform/ConvergenceHealth,
+      PlatformSecurity], an interpolated value ${local.ns}, a wildcard value Platform*, a bare reference
+      values = [local.ns], values = var.namespaces, an empty list values = [], the good condition block commented
+      out with no live one, test StringLike, test StringEqualsIfExists, variable aws:RequestTag/x, and the
+      conditioned statement with cloudwatch:PutMetricAlarm added on "*"; (d) detector_namespaces() run on the
+      bootstrap texts with platform_security_alarms.tf's first namespace = "PlatformSecurity" replaced by
+      namespace = local.ns reports a problem.
     new_imports: [tests.checks.iam_tf._platform_security_ci_reach]
   - file: config/composite_action_body_baseline.yaml
     action: Modify
@@ -222,7 +233,7 @@ acceptance_criteria:
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: Run the acceptance node and the new isolation, exit-code and heartbeat nodes; each fails on origin/main and passes on HEAD.
+    action: Run the acceptance node and the new isolation, exit-code, heartbeat and detector nodes; the new nodes fail on origin/main and pass on HEAD; test_out_of_ci_reach is a regression node (green on main, green on HEAD with the grant present).
     command: >-
       bin/venv-python -m pytest
       tests/convergence_health/test_sensor_liveness.py::test_liveness_step_runs_when_an_earlier_leg_failed
@@ -503,7 +514,7 @@ context:
   - "plan_obligations lists PLAN-dispatched-loop-liveness-floor (rec-5126 closed) and PLAN-scheduled-workflow-dispatch (dispatcher live; 95 bot runs measured) as unbuilt; both are built, so no rebase order applies."
   - "selection_budget over the scope: breadth_waived (predicted test half 241.9-944.7 s)."
   - "Red overlap (scripts.ci_rca.red_overlap --plan, main 06a547ef, 2026-12-04 ~13:20Z): blocked on rec-5906 and rec-5936, slo_breached, no shared file; deferred as the sibling plans did (operator ruling 2026-12-02 15:02Z for rec-5906; Decision 226 cl.3)."
-  - "Amendment 1-2 (2026-12-04, build scope gaps reported by the build): test_out_of_ci_reach flagged the heartbeat grant because ci_grant_problems matched PutMetricData's resource * against the detector's alarm ARN and ignored the namespace condition; the detector's metrics live in namespace PlatformSecurity, so the namespace is the real reach. The guard now judges PutMetricData by its namespace condition. That admits one statement shape the old predicate flagged, so it is recorded as a planned-change weakening disposition (Decision 235 cl.1, Decision 299 cl.2: a predicate change is judged at plan time) and put to the operator by name (card 2026-12-04 ~15:55Z): a literal StringEquals cloudwatch:namespace condition whose every value is outside every platform-security-* family namespace. It is stricter elsewhere: an unconditioned PutMetricData is red whatever its resource. Scout round 3 (Decision 285 WARN) widened the protected set from platform_security_*.tf to the whole family and required literal values. The composite-action baseline row renames with the new step id. The graduated shard platform-role-iam-change-detector-declared keeps its class node id; the build records each line validate_weakening_candidates prints for the moved helpers in weakening_dispositions."
+  - "Amendment 1-2 (2026-12-04, build scope gaps reported by the build): test_out_of_ci_reach flagged the heartbeat grant because ci_grant_problems matched PutMetricData's resource * against the detector's alarm ARN and ignored the namespace condition; the detector's metrics live in namespace PlatformSecurity, so the namespace is the real reach. The guard now judges PutMetricData by its namespace condition. That admits one statement shape the old predicate flagged, so it is recorded as a planned-change weakening disposition (Decision 235 cl.1, Decision 299 cl.2: a predicate change is judged at plan time) and put to the operator by name (card 2026-12-04 ~15:55Z; operator answer: PENDING. This amendment PR does not merge until his answer replaces PENDING here, critique LSA1-03): a literal StringEquals cloudwatch:namespace condition whose every value is outside every platform-security-* family namespace. It is stricter elsewhere: an unconditioned PutMetricData is red whatever its resource. Scout round 3 (Decision 285 WARN) widened the protected set from platform_security_*.tf to the whole family and required literal values; critique LSA1-01/02 pinned the value grammar (non-empty quoted literals, comment-stripped conditions) and made a non-literal family namespace a problem. The weakening_dispositions row for test_out_of_ci_reach names no candidate validate_weakening_candidates will print (its assertion is unchanged); it lands with this docs/plans-only diff as the plan-time record and the build must not edit it (LSA1-05). Overlaps on the amended files (whoever builds second rebases, LSA1-07): PLAN-agent-proxy-signed-access on test_platform_role_iam_change_alarms.py; PLAN-bootstrap-ci-gated-apply, PLAN-bootstrap-trusted-pr-plan, PLAN-environment-gates-fail-closed, PLAN-merge-annotate-producer, PLAN-persona-call-reconcile, PLAN-persona-telemetry-send and PLAN-telemetry-content-edit-hook on composite_action_body_baseline.yaml. The composite-action baseline row renames with the new step id. The graduated shard platform-role-iam-change-detector-declared keeps its class node id; the build records each line validate_weakening_candidates prints for the moved helpers in weakening_dispositions."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b252f85f8fdfd39d3eeedc3de5b2e9cc2840e17ae4597b3f9fdee38011fee50c"}
   - gate: plan-critique
@@ -561,6 +572,19 @@ gate_rounds:
       - {id: "LSD4-04", severity: nit, origin: judgement, anchor: "scope[.github/workflows/convergence-health.yml].purpose", subject: "The header paragraph says a failed setup step also runs the four legs red with secondary errors, accepted: the run is already red", disposition: build-note}
       - {id: "LSD4-05", severity: nit, origin: judgement, anchor: "scope[tests/convergence_health/test_sensor_liveness.py].purpose", subject: "Optional: keep the acceptance node where rec-6000's stored acceptance names it; moving it needs the rec acceptance updated too", disposition: build-note}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0e99792acbeea899f2eb158a095d27267bb812370268e5744dddcc7f59283fc3"}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 3
+    nits: 4
+    findings:
+      - {id: "LSA1-01", severity: blocking, origin: judgement, anchor: "scope[tests/checks/iam_tf/_platform_security_ci_reach.py].purpose", subject: "namespace value grammar admits bare references, empty lists and commented-out conditions", disposition: fixed}
+      - {id: "LSA1-02", severity: blocking, origin: judgement, anchor: "scope[tests/checks/iam_tf/_platform_security_ci_reach.py].purpose", subject: "detector_namespaces silently drops a non-literal family namespace", disposition: fixed}
+      - {id: "LSA1-03", severity: blocking, origin: judgement, anchor: "context[0]", subject: "Decision 235 weakening needs the operator's recorded answer before merge", disposition: fixed}
+      - {id: "LSA1-04", severity: nit, origin: judgement, anchor: "verification_plan[0].action", subject: "test_out_of_ci_reach passes on main; it is a regression node", disposition: fixed}
+      - {id: "LSA1-05", severity: nit, origin: mechanical, anchor: "weakening_dispositions[0]", subject: "the plan-time weakening row names no printed candidate; the build must not edit it", disposition: fixed}
+      - {id: "LSA1-06", severity: nit, origin: judgement, anchor: "scope[tests/checks/iam_tf/_platform_security_ci_reach.py].purpose", subject: "only the literal PutMetricData action is namespace-judged; wildcards stay resource-judged", disposition: fixed}
+      - {id: "LSA1-07", severity: nit, origin: mechanical, anchor: "context", subject: "record new overlaps on the amended files", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
