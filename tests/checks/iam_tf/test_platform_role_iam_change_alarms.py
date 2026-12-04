@@ -509,6 +509,8 @@ class TestPlatformRoleIamChangeDetector:
         )
         indirect = {**boot, name: re.sub(r'(namespace\s*=\s*)"PlatformSecurity"', r"\1local.ns", boot[name], count=1)}
         assert ci_grant_problems(admitted, bootstrap_texts=indirect) != []
+        quoted = {**boot, name: re.sub(r'(namespace\s*=\s*)"PlatformSecurity"', r'\1"${local.ns}"', boot[name], count=1)}
+        assert ci_grant_problems(admitted, bootstrap_texts=quoted) != []
         taken = {**boot, name: re.sub(r'(namespace\s*=\s*)"PlatformSecurity"', rf'\1"{_NS}"', boot[name], count=1)}
         assert ci_grant_problems(admitted, bootstrap_texts=taken) != []
 

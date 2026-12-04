@@ -37,7 +37,8 @@ _DETECTOR_TARGETS = (
 )
 _ADMITTED_NAMESPACES = frozenset({"AgentPlatform/ConvergenceHealth"})
 _PMD = re.compile(r"putmetricdata", re.IGNORECASE)
-_NS_LITERAL = re.compile(r"\bnamespace\s*=\s*(\"[^\"$\\]*\"|[^\s]*)")
+_NS_LITERAL = re.compile(r"\bnamespace\s*=\s*([^\n]*)")
+_NS_QUOTED = re.compile(r'"([^"$\\]*)"\s*(?:#.*|//.*)?')
 _TEMPLATE = re.compile(
     r'\s*(?:sid\s*=\s*"[A-Za-z0-9]+"\s*)?'
     r'actions\s*=\s*\["cloudwatch:PutMetricData"\],?\s*'
@@ -98,9 +99,9 @@ def protected_namespaces(texts: dict[str, str] | None = None) -> tuple[set[str],
     problems: list[str] = []
     for fname, text in (texts if texts is not None else _bootstrap_texts()).items():
         for m in _NS_LITERAL.finditer(text):
-            token = m.group(1)
-            if token.startswith('"') and token.endswith('"') and len(token) >= 2:
-                found.add(token[1:-1])
+            quoted = _NS_QUOTED.fullmatch(m.group(1).strip())
+            if quoted:
+                found.add(quoted.group(1))
             else:
                 problems.append(f"{fname}: namespace assignment is not one quoted literal ({m.group(0).strip()})")
     return found, problems
