@@ -29,6 +29,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--seed", default="0")
     parser.add_argument("--n", type=int, default=20)
+    parser.add_argument("--decisive", action="store_true")
+    parser.add_argument("--planned", action="store_true")
     parser.add_argument("--profile", default=None)
     return parser
 
@@ -68,26 +70,39 @@ def execute(args: argparse.Namespace, directory: Path, root: Path) -> int:
         for hit in hits:
             print(hit)
     elif args.command == "sample":
-        print(f"sample {len(d.sample(directory, args.n, args.seed))}")
+        chosen = d.sample_decisive(directory, args.n, args.seed) if args.decisive else d.sample(directory, args.n, args.seed)
+        print(f"sample {len(chosen)}")
     elif args.command == "gate":
-        out = d.gate(directory, root)
-        line = f"gate {out['source']} judged {out['judged']} agreement {out['agreement']}"
-        print(f"{line} severity {out['severity_agreement']} {out['result']}")
-        for name, part in out["per_persona"].items():
-            print(f"  {name} judged {part['judged']} agreement {part['agreement']}")
+        out = d.run_gate(directory, root)
+        print(f"gate {out['result']} rubric {out['rubric']} demoted {len(out['demoted'])} rerun {len(out['rerun_now'])}")
+        for persona, classes in out["stats"].items():
+            for mark, s in classes.items():
+                kinds = " ".join(f"{k}={n}" for k, n in sorted(s["verified_by_kind"].items())) or "none"
+                print(
+                    f"  {persona} {mark} marks {s['marks']} verified {s['verified']} ({kinds}) "
+                    f"unverified {s['unverified']} demoted {s['demoted']}"
+                )
+        for name in out["rerun_now"]:
+            print(f"  rerun {name}")
+        for name in out["structural"]:
+            print(f"  structural {name}")
         return 0 if out["result"] == "PASS" else 1
     elif args.command == "records":
         d.require_gate(directory)
         for persona in personas:
             print(f"{persona} records {len(d.write_records(directory, persona, root))}")
     elif args.command == "coverage":
-        out = d.coverage(directory, args.persona, Path(args.readback), root, _new_files(root, args.persona))
+        out = d.coverage(directory, args.persona, Path(args.readback), root, _new_files(root, args.persona), args.planned)
         for label, n in sorted(out["counts"].items()):
-            print(label if label.startswith("undecided") else f"{label}", n)
+            print(label, n)
         print(f"unaccounted {out['unaccounted']}")
         print(f"new_files {out['new_files']}")
+        print(f"bound {out['bounded']} of {out['limit']} (floor of a quarter of {out['items']} items)")
+        if out["breach"]:
+            print("breach " + " ".join(out["breach"]))
+            return 1
     else:
-        d.report(directory, root)
+        d.write_report(directory, root)
         print(f"report {directory / 'REPORT.md'}")
     return 0
 

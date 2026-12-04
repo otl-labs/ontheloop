@@ -117,3 +117,21 @@ def sample(directory: Path, n: int = 20, seed: str = "0") -> list[dict[str, str]
     out = [{k: r[k] for k in ("persona", "input", "claim_id")} for r in chosen]
     (directory / "sample.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
     return out
+
+
+def sample_decisive(directory: Path, n: int = 20, seed: str = "0") -> list[dict[str, str]]:
+    """n decisive claims of the key, both personas, seeded; written to repeat-sample.json for the report-only repeat."""
+    pool: list[dict[str, str]] = []
+    for path in sorted(directory.glob("key-*.json")):
+        key = _json(path)
+        for it in key["items"]:
+            if it.get("status") != "judge":
+                continue
+            for cid in it["decisive"]:
+                entry = {"persona": key["persona"], "input": it["input"], "claim_id": cid}
+                if entry not in pool:
+                    pool.append(entry)
+    random.Random(f"{seed}:decisive").shuffle(pool)
+    out = pool[:n]
+    (directory / "repeat-sample.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    return out

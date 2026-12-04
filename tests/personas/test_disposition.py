@@ -6,13 +6,14 @@ import json
 import shutil
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 
 from scripts.personas.disposition import __main__ as cli
-from scripts.personas.disposition import derive, packets, screen
+from scripts.personas.disposition import derive, gate, packets, report, screen
 from scripts.personas.dual_run import pairing, records, registration
 from scripts.personas.dual_run.judge import Finding, HeadFacts, PrFacts, Review
 from scripts.personas.dual_run.judge import judge as judge_fn
@@ -181,8 +182,8 @@ def _cards(tmp_path: Path, **fields: Any) -> None:
     folder.mkdir(parents=True)
     card = {
         "claim_id": "C1",
-        "quotes": [],
-        "checks": [],
+        "anchor_quote": "",
+        "facts": [],
         "gloss": "",
         "for": "",
         "against": "",
@@ -203,7 +204,12 @@ def _cards(tmp_path: Path, **fields: Any) -> None:
 
 
 def test_tells_ignore_persona_words_in_verbatim_quotes(tmp_path: Path) -> None:
-    _cards(tmp_path, quotes=[{"source": "docs/x.yaml", "text": "the opus persona and the actions lane read this"}])
+    _cards(
+        tmp_path,
+        facts=[
+            {"id": "f1", "kind": "present", "path": "docs/x.yaml", "text": "the opus persona and the actions lane read this"}
+        ],
+    )
     assert screen.tells(tmp_path) == []
     (tmp_path / "cards" / "code_reviewer" / "in1.json").unlink()
     _cards2 = {"gloss": "Opus would say this"}
@@ -211,15 +217,15 @@ def test_tells_ignore_persona_words_in_verbatim_quotes(tmp_path: Path) -> None:
     _cards(tmp_path, **_cards2)
     assert any("lane_word" in h for h in screen.tells(tmp_path))
     shutil.rmtree(tmp_path / "cards")
-    _cards(tmp_path, quotes=[{"source": "s", "text": "run litellm:gha:1/2 here"}])
+    _cards(tmp_path, facts=[{"id": "f1", "kind": "present", "path": "s", "text": "run litellm:gha:1/2 here"}])
     assert any("litellm:" in h for h in screen.tells(tmp_path))
 
 
 def test_tells_flag_critique_id_shapes(tmp_path: Path) -> None:
-    _cards(tmp_path, quotes=[{"source": "s", "text": "fixed (DDP3-01) earlier"}])
+    _cards(tmp_path, anchor_quote="fixed (DDP3-01) earlier")
     assert any("critique_id" in h for h in screen.tells(tmp_path))
     shutil.rmtree(tmp_path / "cards")
-    _cards(tmp_path, checks=[{"command": "c", "output": "mentions I7-wxyz"}])
+    _cards(tmp_path, facts=[{"id": "f1", "kind": "absent", "path": "p", "text": "mentions I7-wxyz"}])
     assert any("finding_id" in h for h in screen.tells(tmp_path))
     shutil.rmtree(tmp_path / "cards")
     _cards(tmp_path, gloss="shows [redacted] text")
@@ -299,7 +305,7 @@ def _decide(kind: str, grouping: str, mark: str, judged_extra: dict[str, Any] | 
     groups = [["C1", "C2"]] if grouping != "none" else []
     judged = {"C1": {**JUDGED_ROWS[mark], "cause": "test_gap", **(judged_extra or {})}}
     item = {"kind": kind, "subject": "S", "status": "judge", "decisive": ["C1"], "collision": False}
-    return derive.decide(item, claims, judged, {}, groups, CR)
+    return derive.decide(item, claims, judged, groups, CR)
 
 
 @pytest.mark.parametrize(("kind", "grouping"), sorted(EXPECTED))
@@ -334,7 +340,7 @@ def test_aggregation_precedence() -> None:
         }
         judged = {c: {**JUDGED_ROWS[m], "cause": "test_gap"} for c, m in marks.items()}
         item = {"kind": "break", "subject": "verdict", "status": "judge", "decisive": list(marks), "collision": False}
-        return derive.decide(item, claims, judged, {}, groups or [], CR)
+        return derive.decide(item, claims, judged, groups or [], CR)
 
     assert run({"C1": "not", "C2": "holds_blocking"}).erring_lane == "actions_miss"
     assert run({"C1": "not", "C2": "either"}).erring_lane == "both_defensible"
@@ -359,26 +365,14 @@ def test_input_asymmetry_only_where_the_row_lists_it() -> None:
     claims = {"C1": {"lane": "x", "severity": "blocking"}}
     judged = {"C1": {"holds": "holds", "severity": "blocking", "cause": "test_gap", "needs_outside_repo": True}}
     item = {"kind": "break", "subject": "verdict", "status": "judge", "decisive": ["C1"], "collision": False}
-    assert derive.decide(item, claims, judged, {}, [], PC).cause_class == "input_asymmetry"
+    assert derive.decide(item, claims, judged, [], PC).cause_class == "input_asymmetry"
     judged["C1"]["severity"] = "High"
-    cr_item = derive.decide(item, {"C1": {"lane": "x", "severity": "High"}}, judged, {}, [], CR)
+    cr_item = derive.decide(item, {"C1": {"lane": "x", "severity": "High"}}, judged, [], CR)
     assert cr_item.cause_class == "out_of_reach"
 
 
-def test_operator_marks_replace_judge_holds_and_severity() -> None:
-    nit = {"holds": "holds", "severity": "Low"}
-    assert derive.mark_of(nit, "M", CR) == "holds_blocking" and derive.mark_of(nit, "N", CR) == "not"
-    assert derive.mark_of(nit, "T", CR) == "holds_nit" and derive.mark_of({"holds": "either"}, "C", CR) == "either"
-    assert derive.mark_of({"holds": "holds", "severity": "odd"}, None, CR) == "cannot"
-    assert derive.mark_of({"holds": "not"}, "M", CR) == "holds_blocking"
-    item = {"kind": "break", "subject": "verdict", "status": "judge", "decisive": ["C1"], "collision": False}
-    claims = {"C1": {"lane": "x", "severity": "High"}}
-    judged = {"C1": {"holds": "not", "cause": "test_gap"}}
-    assert derive.decide(item, claims, judged, {"C1": "M"}, [], CR).erring_lane == "actions_miss"
-
-
 def test_unhandled_kind_reads_undecided() -> None:
-    got = derive.decide({"kind": "unstable", "subject": "verdict", "status": "judge", "decisive": []}, {}, {}, {}, [], CR)
+    got = derive.decide({"kind": "unstable", "subject": "verdict", "status": "judge", "decisive": []}, {}, {}, [], CR)
     assert got.reason == "unhandled_kind"
     fetch = fetch_of([break_pr()], [item(kind="unstable")])
     assert statuses(fetch) == ["unhandled_kind"]
@@ -388,7 +382,7 @@ def test_masked_or_colliding_subjects_get_no_record() -> None:
     fetch = fetch_of([break_pr()], [item(subject="[redacted]"), item(subject="S"), item(subject="S")])
     assert statuses(fetch) == ["masked_subject", "name_collision", "name_collision"]
     for it in fetch["items"]:
-        assert derive.decide({**it, "decisive": []}, {}, {}, {}, [], CR).reason == it["status"]
+        assert derive.decide({**it, "decisive": []}, {}, {}, [], CR).reason == it["status"]
 
 
 def _stage(tmp_path: Path, gate_result: str | None = "PASS", sketch: str = "assert the guard") -> tuple[Path, Path]:
@@ -418,14 +412,17 @@ def _stage(tmp_path: Path, gate_result: str | None = "PASS", sketch: str = "asse
             }
             for cid in box["claims"]
         }
-        (work / "judgements").mkdir(exist_ok=True)
-        (work / "judgements" / f"{input_id}.json").write_text(json.dumps({"input": input_id, "claims": claims, "groups": []}))
+        (work / "judgements" / "code_reviewer").mkdir(parents=True, exist_ok=True)
+        (work / "judgements" / "code_reviewer" / f"{input_id}.json").write_text(
+            json.dumps({"input": input_id, "rubric": gate.RUBRIC, "claims": claims, "groups": []})
+        )
     heads = [{"head_sha": H1, "actions_run_ref": "litellm:gha:1/1", "in_session_run_ref": "i1"}]
     (work / "readback-code_reviewer.json").write_text(
         json.dumps({"registration_sha256": REG_SHA, "prs": [{"change_id": "1", "heads": heads}], "undisposed": fetch["items"]})
     )
     if gate_result:
-        (work / "gate.json").write_text(json.dumps({"result": gate_result}))
+        doc = {"result": gate_result, "rubric": gate.RUBRIC, "demoted": [], "stats": {}, "digest": gate.digest(work)}
+        (work / "gate.json").write_text(json.dumps(doc))
     return work, root
 
 
@@ -480,45 +477,9 @@ def test_check_sketch_refuses_title_text(tmp_path: Path) -> None:
         cid: {**c, "raw_title": "this check repeats plain t1 plain t2 plain t3 plain t4"} for cid, c in box["claims"].items()
     }
     (work / "key-code_reviewer.json").write_text(json.dumps(key))
+    (work / "gate.json").write_text(json.dumps({**json.loads((work / "gate.json").read_text()), "digest": gate.digest(work)}))
     with pytest.raises(ValueError, match="sketch_shares_title"):
         derive.write_records(work, "code_reviewer", root)
-
-
-def _gate_pass(tmp_path: Path, operator: dict[str, str], repeat_same: bool = True, count: int = 12) -> dict[str, Any]:
-    (tmp_path / "judgements").mkdir(parents=True)
-    (tmp_path / "judgements-repeat").mkdir()
-    root = tmp_path / "repo"
-    (root / "docs/contracts").mkdir(parents=True)
-    shutil.copy(ROOT / registration.PATH, root / registration.PATH)
-    sample = [{"persona": "code_reviewer", "input": "in1", "claim_id": f"C{n}"} for n in range(1, count + 1)]
-    holds = {"holds": "holds", "severity": "High"}
-    flip = holds if repeat_same else {"holds": "not"}
-    (tmp_path / "judgements" / "in1.json").write_text(json.dumps({"claims": {f"C{n}": holds for n in range(1, count + 1)}}))
-    (tmp_path / "judgements-repeat" / "in1.json").write_text(
-        json.dumps({"claims": {f"C{n}": flip for n in range(1, count + 1)}})
-    )
-    (tmp_path / "sample.json").write_text(json.dumps(sample))
-    (tmp_path / "marks.json").write_text(json.dumps({f"code_reviewer/in1/{k}": v for k, v in operator.items()}))
-    return derive.gate(tmp_path, root)
-
-
-def test_gate_counts_only_operator_judged_claims(tmp_path: Path) -> None:
-    marks = {f"C{n}": "M" for n in range(1, 11)} | {"C11": "T", "C12": "C"}
-    out = _gate_pass(tmp_path, marks)
-    assert out["source"] == "operator" and out["judged"] == 10 and out["agreement"] == 1.0 and out["result"] == "PASS"
-    low = _gate_pass(tmp_path / "b", {f"C{n}": "M" for n in range(1, 4)} | {f"C{n}": "N" for n in range(4, 12)})
-    assert low["source"] == "operator" and low["judged"] == 11 and low["result"] == "FAIL"
-    assert low["per_persona"]["code_reviewer"]["judged"] == 11 and low["per_persona"]["plan_critic"]["judged"] == 0
-
-
-def test_gate_falls_back_to_llm_repeat(tmp_path: Path) -> None:
-    few = _gate_pass(tmp_path, {f"C{n}": "M" for n in range(1, 10)} | {"C10": "T"})
-    assert (
-        few["source"] == "llm_repeat" and few["judged"] == 12 and few["result"] == "PASS" and few["severity_agreement"] == 1.0
-    )
-    split = _gate_pass(tmp_path / "x", {}, repeat_same=False)
-    assert split["source"] == "llm_repeat" and split["agreement"] == 0.0 and split["result"] == "FAIL"
-    assert json.loads((tmp_path / "x" / "gate.json").read_text())["result"] == "FAIL"
 
 
 def test_dir_inside_checkout_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -624,7 +585,7 @@ def test_in_session_reads_are_cached_per_day_and_skip_failed_days(tmp_path: Path
     assert calls == ["2026-12-01", "2026-12-02", "2026-12-02"]
 
 
-def test_marker_only_title_line_takes_the_claim_text_from_the_next_line() -> None:
+def test_title_reader_takes_claim_text_after_a_marker_line() -> None:
     text = (
         '1. **PC2-5b:shard-obligations** (blocking, mechanical: validate_x; anchor `context` "Kept shards")\n'
         "   - **Defect:** round 1 added a file to scope but did not name the graduated shards.\n"
@@ -638,4 +599,51 @@ def test_marker_only_title_line_takes_the_claim_text_from_the_next_line() -> Non
         == "(nit, judgement; anchor `scope[a.py]`) The retry loop hides the final failure."
     )
     bare = "1. **PC2-7:y** (nit, mechanical)\n\n2. **PC2-8:z** (nit)\n"
-    assert packets.title_from_text(bare, "PC2-7:y", "in_session") == "(nit, mechanical)"
+    assert packets.title_from_text(bare, "PC2-7:y", "in_session") is None
+    crit = "1. **PC2-7:y** (nit, mechanical)\n   Fixed earlier (DDP3-01) in the plan.\n"
+    assert packets.title_from_text(crit, "PC2-7:y", "in_session") is None
+    cross = "See PC2-9:q above.\n1. **PC2-9:q** (nit) The guard misses the empty case.\n"
+    assert packets.title_from_text(cross, "PC2-9:q", "in_session") == "(nit) The guard misses the empty case."
+    still = "1. **PC2-4:w** (nit)\n   (nit, mechanical: `x_y`)\n"
+    assert packets.title_from_text(still, "PC2-4:w", "in_session") is None
+    short = "- PC2-3:v Add test_x\n"
+    assert packets.title_from_text(short, "PC2-3:v", "in_session") == "Add test_x"
+
+
+def test_decisive_sample_is_seeded_and_decisive_only(tmp_path: Path) -> None:
+    items = [{"status": "judge", "input": "in1", "decisive": [f"C{n}"]} for n in range(1, 9)]
+    items += [{"status": "open", "input": "in1", "decisive": ["C99"]}, {"status": "judge", "input": "in2", "decisive": []}]
+    for persona in ("plan_critic", "code_reviewer"):
+        (tmp_path / f"key-{persona}.json").write_text(json.dumps({"persona": persona, "inputs": {}, "items": items}))
+    got = screen.sample_decisive(tmp_path, 5, "s")
+    assert len(got) == 5 and all(e["claim_id"] != "C99" for e in got)
+    assert screen.sample_decisive(tmp_path, 5, "s") == got != screen.sample_decisive(tmp_path, 5, "other")
+    assert json.loads((tmp_path / "repeat-sample.json").read_text()) == screen.sample_decisive(tmp_path, 5, "other")
+
+
+def test_coverage_exits_1_on_a_bound_breach(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    work, root = _stage(tmp_path)
+    readback = work / "readback-code_reviewer.json"
+    planned = derive.coverage(work, "code_reviewer", readback, root, 0, planned=True)
+    assert planned["counts"]["would-record"] == 1 and planned["breach"] == [] and planned["limit"] == 1
+    key = json.loads((work / "key-code_reviewer.json").read_text())
+    next(i for i in key["items"] if i["status"] == "already_recorded")["status"] = "open"
+    (work / "key-code_reviewer.json").write_text(json.dumps(key))
+    (work / "gate.json").write_text(json.dumps({**json.loads((work / "gate.json").read_text()), "digest": gate.digest(work)}))
+    assert derive.coverage(work, "code_reviewer", readback, root, 0, planned=True)["breach"] == ["bound"]
+    monkeypatch.setattr(cli, "paths", SimpleNamespace(current=lambda: SimpleNamespace(project_root=root)))
+    monkeypatch.setattr(cli, "_new_files", lambda *_a: 0)
+    args = ["coverage", "--dir", str(work), "--persona", "code_reviewer", "--readback", str(readback)]
+    assert cli.main([*args, "--planned"]) == 1
+    (work / "gate.json").write_text(json.dumps({"result": "FAIL"}))
+    assert cli.main([*args, "--planned"]) == 1 and derive.coverage(work, "code_reviewer", readback, root, 0)["breach"]
+
+
+def test_report_headline_splits_in_session_blocks(tmp_path: Path) -> None:
+    work, root = _stage(tmp_path)
+    rows = report.headline(work, "code_reviewer", root)
+    assert list(rows)[0] == "break" and sum(rows["break"].values()) == 5
+    assert rows["break"]["open"] == 1 and rows["break"]["actions_miss"] == 1
+    assert rows["break"]["excluded"] == 1 and rows["break"]["already_recorded"] == 1
+    text = report.report(work, root)
+    assert "single blind judge" in text and "no human gate" in text and "## Repeat diagnostic" in text

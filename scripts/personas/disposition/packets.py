@@ -50,20 +50,36 @@ def anchor_of(finding: Finding) -> str:
 
 
 _LABEL = re.compile(r"^\s*[-*]\s*(?:\*\*[^*]+\*\*\s*)?")
+_CRITIQUE_ID = re.compile(r"[A-Z]{2,6}[0-9]{1,2}-[0-9]{2}")
+_DEFINING = re.compile(r"^\s*(?:\d+[.)]\s*)?(?:[-*]\s*)?(?:\*\*)?\s*$")
 
 
-def _following_text(prose: list[str], at: int) -> str | None:
+def _carries_other_id(line: str, finding_id: str) -> bool:
+    if _CRITIQUE_ID.search(line):
+        return True
+    shape = re.sub(r"\d+", r"\\d+", re.escape(finding_id))
+    return any(m.group(0) != finding_id for m in re.finditer(shape, line))
+
+
+def _following_text(prose: list[str], at: int, finding_id: str = "") -> str | None:
     """The claim text under a marker-only title line: the next non-empty line, its bullet and bold label removed."""
     for line in prose[at + 1 : at + 4]:
         if not line.strip():
             continue
+        if finding_id and _carries_other_id(line, finding_id):
+            return None
         text = _LABEL.sub("", line).strip()
         return text if has_claim_text(text) else None
     return None
 
 
+def _definitional(line: str, at: re.Match[str]) -> bool:
+    """True when the id stands at a bullet or bold start, or is followed by ':' or ' ('."""
+    return bool(_DEFINING.match(line[: at.start()])) or line[at.end() :].startswith((":", " ("))
+
+
 def title_from_text(text: str | None, finding_id: str | None, lane: str) -> str | None:
-    """The raw title: an Actions '- <id>: <title>' line, or the rest of the first in-session line holding the id."""
+    """The raw title: an Actions '- <id>: <title>' line, or the rest of the in-session line defining the id."""
     if not text or not finding_id:
         return None
     if lane == "actions":
@@ -72,13 +88,18 @@ def title_from_text(text: str | None, finding_id: str | None, lane: str) -> str 
     prose = [ln for ln in text.splitlines() if not ln.lstrip().startswith(("{", '"', "PERSONA_RESULT"))]
     prefix = finding_id.rsplit(":", 1)[0] if finding_id.count(":") >= 2 else None
     for needle in (finding_id, prefix):
-        for line in prose if needle else []:
+        hits = []
+        for n, line in enumerate(prose if needle else []):
             at = re.search(rf"(?<![\w./-]){re.escape(str(needle))}(?:-\d+)?(?!\w|:\w)", line)
             if at:
-                rest = _LEAD.sub("", line[at.end() :]).strip()
-                if has_claim_text(rest):
-                    return rest
-                return _following_text(prose, prose.index(line)) or rest or None
+                hits.append((n, line, at))
+        if not hits:
+            continue
+        n, line, at = next((h for h in hits if _definitional(h[1], h[2])), hits[0])
+        rest = _LEAD.sub("", line[at.end() :]).strip()
+        if has_claim_text(rest):
+            return rest
+        return _following_text(prose, n, str(needle)) or None
     return None
 
 
