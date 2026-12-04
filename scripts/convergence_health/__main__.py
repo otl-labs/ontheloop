@@ -139,7 +139,6 @@ def main_sensor_liveness(profile: Optional[str] = None) -> int:
         )
         failed = True
     else:
-        failed = False
         print(f"[convergence_health] sensor_liveness result: {result}")
         unreadable = result.get("unreadable") or {}
         for loop, error in sorted(unreadable.items()):
