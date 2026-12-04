@@ -168,8 +168,8 @@ verification_plan:
     action: read the PR's trusted plan comment for the current head
     command: >-
       PR=$(gh api "repos/otl-labs/ontheloop/pulls?head=otl-labs:$(git branch --show-current)&state=open" --jq '.[0].number') && test -n "$PR" &&
-      HEAD=$(git rev-parse HEAD) && gh api "repos/otl-labs/ontheloop/issues/$PR/comments?per_page=100"
-      | jq -r --arg h "$HEAD" '[.[] | select(.body | contains("terraform/personal speculative plan (trusted")) | select(.body | contains($h))] | last | .body // "NO_COMMENT_FOR_HEAD"'
+      HEAD=$(git rev-parse HEAD) && gh api --paginate "repos/otl-labs/ontheloop/issues/$PR/comments?per_page=100"
+      | jq -rs --arg h "$HEAD" '[add[] | select(.body | contains("terraform/personal speculative plan (trusted")) | select(.body | contains($h))] | last | .body // "NO_COMMENT_FOR_HEAD"'
       | grep -E "NO_COMMENT_FOR_HEAD|^State:|^Predicted guard verdict:|to import, |^Reviewer digest fit:|^Unknown at plan time:|^Drift detected|^[|] aws_"
     expected: >-
       the comment naming PR head `<HEAD>` shows State: CHANGES, Predicted guard verdict: PASS, "0 to import, 61 to add,
@@ -304,7 +304,7 @@ verification_plan:
                   slots += 1
                   hit = [r for r in ok if t - dt.timedelta(seconds=900) <= when(r['t']) <= t + dt.timedelta(seconds=600)]
                   missing += not hit
-                  by_operator += bool(hit) and all(r['e'] == 'workflow_dispatch' and not r['a'].startswith('otl-workflow-dispatcher') for r in hit)
+                  by_operator += bool(hit) and all(r['e'] == 'workflow_dispatch' and not (r['a'] or '').startswith('otl-workflow-dispatcher') for r in hit)
               t += dt.timedelta(hours=1)
       print('ROWS', len(rows), 'SLOTS', slots, 'UNACCOUNTED', missing, 'OPERATOR_DISPATCH_CREDITED', by_operator)"
     expected: >-
@@ -382,12 +382,21 @@ test_obligations:
     test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatchStackRedCases
     red_green_expectation: each new red case fails against a helper that omits its finding, passes after
 weakening_dispositions:
-  - candidate: "[assertion-changed] tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch::test_each_register_cron_matches_its_github_cron_and_alarm_covers_the_period"
+  - candidate: "[test-removed] tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch::test_each_register_cron_matches_its_github_cron_and_alarm_covers_the_period"
     disposition: planned-change
     cite: "test_obligations[4]"
+  - candidate: "[test-removed] tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatchStackRedCases::test_pending_row_with_a_rule"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[test-removed] tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatchStackRedCases::test_row_dropped_from_pending_without_a_rule"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[test-removed] tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatchStackRedCases::test_pending_name_not_a_row"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
   - candidate: "[assertion-changed] tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::TestScheduledWorkflowDispatch::test_stack_matches_the_register_and_the_guards"
     disposition: planned-change
-    cite: "context[1]"
+    cite: "acceptance_criteria[0]"
 item_outcomes:
   pipeline: true
   denominator: >-
@@ -397,6 +406,9 @@ item_outcomes:
   outcomes:
     - {outcome: "dispatched: the bot starts the workflow on main", ends: delivered}
     - {outcome: "queued behind a same-minute tick (reserved concurrency 1, at most 4 ticks in one minute: 06:00Z on a Monday that is the 4th, such as 2027-01-04, carries main-canary, ci-rca-inactivity-sweep, codeql and cost-reconciliation) and run by Lambda's async retry within its event age, then dispatched or skipped as below; the 6 h maximum event age and 1 s to 5 min retry spacing are assumed from AWS's async-invocation docs (read 2026-12-04), the dispatcher's measured Duration is 7.0 s average and 11.3 s maximum over 831 invocations (2026-11-20 to 12-04); the async dropped-events alarm is the runtime check that fails when the assumption is wrong", ends: delivered}
+    - {outcome: "not fired at the slot (rule deleted or disabled, or EventBridge misses the slot) on one of the nine alarmed rows: its not-fired alarm turns red", ends: red}
+    - {outcome: "not fired at the slot on one of the eight weekly or monthly rows, which carry no not-fired alarm (the Decision 267 cl.6 gap the operator approved and rec-5974 re-reviews): terraform-drift reports a deleted or disabled rule within the hour, and a dead loop ages past its liveness floor", ends: named_loss, bound: {kind: age, limit: "the row's liveness floor (14 days weekly, 45 days monthly) since the last credited run", failing_step: 6}}
+    - {outcome: "fired but not delivered: EventBridge cannot invoke the dispatcher (permission removed or function throttled at the EventBridge side) and drops the event after its 24 h / 185-attempt retry; TriggeredRules still counts the slot, so no not-fired, Errors or dropped-events alarm turns red (no FailedInvocations alarm is added: the stack test holds each permission pre-merge and terraform-drift reports a removed one)", ends: named_loss, bound: {kind: age, limit: "the row's liveness floor (shared clamp(2 x period, 24 h, 45 d) until rec-5974 sets tight) since the last credited run", failing_step: 6}}
     - {outcome: "dropped from Lambda's async queue after 6 h of throttling or three failed attempts (Lambda's default two retries): the async dropped-events alarm turns red", ends: red}
     - {outcome: "skipped: a qualifying schedule or no-input workflow_dispatch run on main created inside the 900 s window does the tick's work", ends: delivered}
     - {outcome: "skipped for an operator workflow_dispatch on main with work-changing inputs inside the window (backlog-health and ci-rca-inactivity-sweep dry_run, ci-rca-watchdog lookback_hours, telemetry-verification quiet_day and skip_trees, cost-reconciliation month and invoice_s3_key)", ends: named_loss, bound: {kind: age, limit: "the row's liveness floor (shared clamp(2 x period, 24 h, 45 d) until rec-5974 sets tight) since the last credited run", failing_step: 6}}
@@ -454,6 +466,17 @@ gate_rounds:
       - {id: "PC2-VP-ORDER", severity: "nit", origin: "mechanical", anchor: "verification_plan", subject: "VP 8 and 10 name the 17 rows instead of register order", disposition: "fixed"}
       - {id: "PC2-AC3-SKIP", severity: "nit", origin: "judgement", anchor: "acceptance_criteria", subject: "AC3 admits the skip-covered tick", disposition: "fixed"}
       - {id: "PC2-OBLIG-STALE", severity: "nit", origin: "mechanical", anchor: "scope", subject: "plan_obligations names two built plans on the same files (stale heuristic); rebase note", disposition: "build-note"}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: "W3-LEDGER-EBSIDE", severity: "blocking", origin: "judgement", anchor: "item_outcomes", subject: "ledger lacks the not-fired and fired-but-not-delivered EventBridge outcomes", disposition: "fixed"}
+      - {id: "W3-WEAK-CAT", severity: "nit", origin: "mechanical", anchor: "weakening_dispositions", subject: "replaced node and three dropped red cases keyed test-removed", disposition: "fixed"}
+      - {id: "W3-VP5-PAGE", severity: "nit", origin: "mechanical", anchor: "verification_plan[5]", subject: "paginate the PR comments", disposition: "fixed"}
+      - {id: "W3-VP10-NULLACTOR", severity: "nit", origin: "mechanical", anchor: "verification_plan[10]", subject: "null triggering_actor", disposition: "fixed"}
+      - {id: "W3-OBLIG-STALE", severity: "nit", origin: "mechanical", anchor: "scope", subject: "plan_obligations stale heuristic; whichever plan builds second rebases", disposition: "build-note"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
