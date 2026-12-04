@@ -22,6 +22,7 @@ HANDLED = ("break", "divergent_high", "actions_only_high", "under_graded")
 STEP1_STATUSES = ("unjudgeable_claim", "no_decisive_claim", "outcome_mismatch")
 TitleOf = Callable[[str, str, str, str], str | None]
 _LEAD = re.compile(r"^[\s:\-*`|)\]]+")
+UNKNOWN_ANCHOR = "unknown"
 PREFIX = {"plan_critic": "pc", "code_reviewer": "cr"}
 
 
@@ -86,8 +87,9 @@ def title_from_text(text: str | None, finding_id: str | None, lane: str) -> str 
         found = re.search(rf"^\s*[-*]\s*{re.escape(finding_id)}\s*:\s*(.+)$", text, re.MULTILINE)
         return found.group(1).strip() or None if found else None
     prose = [ln for ln in text.splitlines() if not ln.lstrip().startswith(("{", '"', "PERSONA_RESULT"))]
-    prefix = finding_id.rsplit(":", 1)[0] if finding_id.count(":") >= 2 else None
-    for needle in (finding_id, prefix):
+    prefixes = [finding_id.rsplit(":", 1)[0] if finding_id.count(":") >= 2 else None]
+    prefixes.append(finding_id.split(":", 1)[0] if ":" in finding_id else None)
+    for needle in dict.fromkeys((finding_id, *prefixes)):
         hits = []
         for n, line in enumerate(prose if needle else []):
             at = re.search(rf"(?<![\w./-]){re.escape(str(needle))}(?:-\d+)?(?!\w|:\w)", line)
@@ -142,8 +144,9 @@ class _Input:
         for lane, review in reviews.items():
             for found in review.findings:
                 anchor = clean_anchor(anchor_of(found))
+                anchor = UNKNOWN_ANCHOR if anchor == REDACTED else anchor
                 raw = title_of(lane, head.sha, review.run_ref, found.finding_id or "")
-                if anchor == REDACTED or not has_claim_text(raw):
+                if not has_claim_text(raw):
                     continue
                 shape = (lane, anchor, raw)
                 if shape not in self.by_shape:

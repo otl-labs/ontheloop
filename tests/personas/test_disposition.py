@@ -99,9 +99,10 @@ def test_anchors_share_one_clean_rule_and_titleless_claims_drop() -> None:
     act = rev("litellm:gha:1/1", "PROCEED", [fnd("A1", file="ok.py", line=2), fnd("A2", file="d.py", line=3)])
     fetch = fetch_of([pr(1, [head(H1, 100.0, [ins], [act])])], [item()], title_of=titles({"A1"}))
     anchors = sorted(c["anchor"] for c in next(iter(fetch["inputs"].values()))["claims"])
-    assert anchors == ["c.py:5", "d.py:3"]
+    assert anchors == ["c.py:5", "d.py:3", "unknown"]
     unsafe = fetch_of([pr(1, [head(H1, 100.0, [ins], [act])])], [item()])
-    assert "[redacted]" not in json.dumps(unsafe["inputs"]) and statuses(unsafe) == ["unjudgeable_claim"]
+    assert "[redacted]" not in json.dumps(unsafe["inputs"]) and statuses(unsafe) == ["judge"]
+    assert statuses(fetch_of([break_pr()], [item()], title_of=titles({"I1", "I2"}))) == ["unjudgeable_claim"]
 
 
 def test_titleless_decisive_claim_reads_unjudgeable() -> None:
@@ -606,6 +607,8 @@ def test_title_reader_takes_claim_text_after_a_marker_line() -> None:
     assert packets.title_from_text(cross, "PC2-9:q", "in_session") == "(nit) The guard misses the empty case."
     still = "1. **PC2-4:w** (nit)\n   (nit, mechanical: `x_y`)\n"
     assert packets.title_from_text(still, "PC2-4:w", "in_session") is None
+    colon = '1. **XX3-01** (nit) The guard misses the empty case.\nPERSONA_RESULT: {"findings": [{"id": "XX3-01:scope[a]"}]}\n'
+    assert packets.title_from_text(colon, "XX3-01:scope[a]", "in_session") == "(nit) The guard misses the empty case."
     short = "- PC2-3:v Add test_x\n"
     assert packets.title_from_text(short, "PC2-3:v", "in_session") == "Add test_x"
 
