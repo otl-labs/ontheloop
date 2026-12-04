@@ -48,8 +48,14 @@ scope:
     purpose: >-
       PIN_PATH is deleted. pin_rel() returns role_rel("persona_image") at call time. load_pin(root) reads Path(root) /
       pin_rel() (the trusted checkout keyed_run passes, the build root, a tmp tree in tests; the role is resolved from
-      the active project, which run.py pins in the verdict lane); error messages name pin_rel()'s value. ImagePin is
-      unchanged.
+      the active project, which run.py pins in the verdict lane); error messages name pin_rel()'s value. load_pin
+      turns a role or project-resolution error (ProjectRootNotFound, a RuntimeError; PathRoleError) into ValueError
+      naming the persona_image role, so every caller's existing ValueError handling applies (deploy_gate._load_pin
+      catches ValueError, OSError and ImportError only). Callers, each with a resolvable project today: keyed_run.py:544
+      (under run.py's pinned OTL_PROJECT_ROOT), deploy_gate and persona_image_publish (workspace checkout as cwd),
+      scripts/ci/persona_image_pin.py (ci.yml, repository cwd), local_container/build.py, the two ci_guards checks.
+      Unlike rec-5960's trusted_base it accepts a cwd-marker project: none of these callers reads an untrusted tree.
+      ImagePin is unchanged.
     new_imports: [scripts.paths]
   - file: scripts/ci/persona_image_pin.py
     action: Modify
@@ -83,7 +89,9 @@ scope:
     purpose: >-
       validate_persona_github_agnosticism's pre_globs gain "scripts/paths/**", so a resolver edit that adds an import
       the image does not copy is caught in the fast tier (test__manifest's closure test requires it once build.copy
-      names scripts/paths/).
+      names scripts/paths/). The file is at 498/500 SLOC with three unbuilt plans also scoping it: the glob joins an
+      existing tuple line so the net SLOC change is zero, measured after any rebase; a crossing is decomposed (Decision
+      128), never raised.
     new_imports: []
   - file: docs/contracts/path-roles.yaml
     action: Modify
@@ -98,7 +106,10 @@ scope:
       "src.persona_hosts imports nothing under scripts, ..." gains ignore_imports for exactly
       src.persona_hosts.image_pin -> scripts.paths and src.persona_hosts.local_container.adapter -> scripts.paths, with
       a comment naming the reason (scripts.paths is the core path resolver Decision 292 makes the one read seam; a host
-      still never imports the backend or any other scripts module). forbidden_modules is unchanged.
+      still never imports the backend or any other scripts module) and the control that keeps it true with the edge
+      ignored (test_package_boundary.py::test_scripts_paths_imports_only_stdlib_yaml_and_itself). The exception is
+      transitional: it disappears when scripts.paths moves into the ontheloop package (Decision 292 cl.5).
+      forbidden_modules is unchanged.
     new_imports: []
   - file: tests/persona_hosts/test_package_boundary.py
     action: Modify
@@ -106,7 +117,10 @@ scope:
       test_no_import_of_scripts_or_backends_under_persona_hosts allows only the module scripts.paths (and names under
       it imported from scripts.paths), only in image_pin.py and local_container/adapter.py; any other scripts import,
       or scripts.paths from another file, still fails. test_importlinter_contract_forbids_backend_and_scripts also
-      asserts the contract's ignore_imports are exactly those two lines.
+      asserts the contract's ignore_imports are exactly those two lines. New
+      test_scripts_paths_imports_only_stdlib_yaml_and_itself: an AST walk of every .py under scripts/paths/ (the facade
+      and any future module included) finds only stdlib (sys.stdlib_module_names), __future__, yaml and scripts.paths.*
+      imports, so the ignored edge cannot carry the backend or another scripts module into the host.
     new_imports: []
   - file: tests/persona_hosts/test_adapter_reads_through_resolver.py
     action: Create
@@ -128,6 +142,12 @@ scope:
   - file: tests/persona_hosts/local_container/test_adapter.py
     action: Modify
     purpose: The adapter._ROOT patch (line 120) becomes a patched release root holding the tmp registry.
+    new_imports: []
+  - file: tests/ci/test_persona_image_pin.py
+    action: Modify
+    purpose: >-
+      The two pin.PIN_PATH reads (lines 305, 308; re-exported through persona_image_pin's import) become
+      image_pin.pin_rel() called at test time.
     new_imports: []
   - file: tests/personas/test_dual_run_code_reviewer.py
     action: Modify
@@ -166,7 +186,8 @@ verification_plan:
       tests/test_llm_litellm_cold_start.py tests/ci/test_persona_image_pin.py tests/personas/test_dual_run_code_reviewer.py
       tests/checks/ci_guards/test__manifest.py tests/checks/ci_guards/test_validate_persona_image_digest.py
       tests/checks/ci_guards/test_validate_persona_github_agnosticism.py tests/checks/contracts/test__path_roles.py
-      tests/test_paths_roles.py tests/persona_contracts/test_canary_persona.py -q
+      tests/test_paths_roles.py tests/persona_contracts/test_canary_persona.py tests/test_smoke_test_inference_credentials.py
+      tests/scripts/test_smoke_inference_credentials_ci.py tests/ci/test_deploy_gate.py tests/personas/test_keyed_run.py -q
     expected: All pass.
     fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
     hermetic: false
@@ -283,7 +304,7 @@ constraints:
   - Never register a new check name (config/ci_rca_taxonomy.yaml has no line headroom; rec-5275).
   - Agents in GitHub area (T4.32; rec-5577 ownership note, operator ruling 2026-11-24) -- the build posts a #1963 pre-merge notice before editing src/persona_hosts/, the image inputs and scripts/ci/persona_image_pin.py.
 context:
-  - "Decision-scout verdict: NO_FLAGS (round 3, origin/main 7df983fb; dec:235 now cited, and the persona_image literal-path constraint was added; round 1 FLAGS_FOUND D181 WARN was cleared in round 2: the .importlinter exception is in scope, limited to two edges, held exact by a test, and gated on the operator's approval as Decision 235 cl.1/cl.5 requires, since the contract guards a Decision 117 boundary path). CITE: 292, 296, 235. CONTRADICT: None. SPIRIT: None. RELATED: 181, 117, 185, 293, 212, 173, 224, 205, 234, 280, 263, 283, 288. Decisions triaged: 246 of 246. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.1 3/5 -- The persona compute host adapter and the tier resolver read engine contracts from the release side instead of the repository layout, so the port's adapter runs from an installed release in any project."
+  - "Decision-scout verdict: NO_FLAGS (round 4, origin/main 6e9607ee; Decision 299 now amends cited 235 cl.1 (pipeline outcomes; none here); round 1's D181 WARN was cleared in round 2: the .importlinter exception is in scope, limited to two edges, held exact by a test and bounded by test_scripts_paths_imports_only_stdlib_yaml_and_itself, and gated on the operator's approval as Decision 235 cl.1/cl.5 requires, since the contract guards a Decision 117 boundary path). CITE: 292, 296, 235. CONTRADICT: None. SPIRIT: None. RELATED: 181, 117, 185, 293, 212, 173, 224, 205, 234, 280, 263, 283, 288, 299, 128. Decisions triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.1 3/5 -- The persona compute host adapter and the tier resolver read engine contracts from the release side instead of the repository layout, so the port's adapter runs from an installed release in any project."
   - "Operator gate (Decision 235 cl.1, cl.5): the .importlinter exception and the narrowed boundary assertion need the operator's answer on the planning thread's card (2026-12-03 ~16:40Z; options: allow scripts.paths only (this plan), keep the boundary with residue, or inject a CLI argument). Unanswered at plan merge: the build waits. If the operator picks another option this plan is amended before the build. The build records a planned-change weakening disposition citing the .importlinter test obligation for the loosened test_package_boundary assertion."
   - "Shape: blind consult rec-5961/advisor-brief/ADVICE.md (Q1 copy scripts/paths into the image; Q2 run_persona residue; Q3 project role; Q4 traps) under decision-growth/release-boundary/resolver-migrations/ in the project folder; DESIGN rows 27-28 amend row 22."
   - "Depends on rec-5941 (contract_schema), rec-5954 (contract_schema with no project, contract_rel, role_rel, release_root), rec-5959 and rec-5960; builds after all four merge (rec-5960 edits keyed_run, which calls load_pin(root) unchanged here)."
@@ -293,14 +314,32 @@ context:
   - "validate_inference_provider_registry keeps calling tier_selection._load_one on target_dir copies (a project-tree read), unchanged."
   - "rec-5962 reuses DESIGN row 28: its stdlib egress modules cannot call role(), so they keep a literal pinned equal to the persona_image role by a test."
   - "Observed, out of scope: scripts.agent_sdk.mcp_server is not in build.copy though run_persona launches it (inferred: a warehouse_read persona would fail in the image; none uses it)."
+  - "rec-5951 and rec-5577 carry the same acceptance command as rec-5961 but stay open: rec-5951 closes with its last child rec-5962 (which flips T4.40 c20); rec-5577 closes when rec-5951 and rec-5949 have closed. Only rec-5961 is bundled."
+  - "scripts/paths/ becomes a persona image input (deploy_gate reads pin.inputs(); persona_image_changed too): every later resolver PR triggers the PR conformance image build, a republish and an operator pin PR (ADVICE F7)."
+  - "Build note (critique r1 N3): closes_criteria stays empty while the phase names T4.40 c20 (sibling precedent; rec-5962 closes it)."
   - "selection_budget over the scope: breadth_waived (256 selected, census 1438)."
   - "Red overlap (scripts.ci_rca.red_overlap --plan, main 00d8b02c, 2026-12-03 ~16:40Z): blocked on rec-5936 and rec-5944, slo_breached, no shared file. Deferred as the sibling plans did (Decision 226 cl.3): both are the main canary's validate_graduated_rerun red on backlog-health-package-suite; this plan touches no backlog_health file and no verification-registry record."
   - "Overlapping open recs on these files (untagged, no branch recorded): rec-5089, 5657, 5662 (tier_selection); rec-5346, 5505, 5556 (adapter); rec-5315, 5317, 5444 (persona_image_pin); rec-5541 (_manifest). Whichever builds second rebases."
-  - "Graduated shards kept unchanged (every node they name keeps its id; only the adapter's registry patch moves): persona-image-twin-adapter, persona-verdict-fallback-run-units, reviewer-no-pair-heads-units, inference-tier-selection-real-tree."
+  - "Graduated shards kept unchanged (every node they name keeps its id; only the adapter's registry patch moves): persona-image-twin-adapter, persona-verdict-fallback-run-units, reviewer-no-pair-heads-units, inference-tier-selection-real-tree, persona-image-pin-verify."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fb269cd819101e518efadd7db1a5a532f5f2d31166b3b81a132e9136fb5bdaf2"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:b3edfa9e3d3d14769be783ec5dd15f76b7ea62ac7bd878e5d1da2772d18a193f"}
   - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:499e0b68c2be7c6ac0a7e519f8a3d4bf6fef791a07d5fa268a6e3a9d8eadfd07"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    findings:
+      - {id: "8:scope[scripts/ci/persona_image_pin.py]", severity: blocking, origin: mechanical, anchor: "scope[scripts/ci/persona_image_pin.py].purpose; verification_plan[2]", subject: "tests/ci/test_persona_image_pin.py:305,308 read pin.PIN_PATH; removing the import breaks it; file outside scope, VP2 runs it", disposition: fixed}
+      - {id: "5c:scope[.importlinter].purpose", severity: blocking, origin: judgement, anchor: "scope[.importlinter].purpose; scope[tests/persona_hosts/test_package_boundary.py].purpose", subject: "ignored edge blinds the contract to scripts.paths imports; facade and new modules have no closure guard", disposition: fixed}
+      - {id: "12n:scope[scripts/checks/ci_guards/_manifest.py]", severity: nit, origin: mechanical, anchor: "scope[scripts/checks/ci_guards/_manifest.py].purpose", subject: "498/500 NEAR_CAP with three unbuilt plans scoping it; no relief step named", disposition: fixed}
+      - {id: "12k:bundled_recommendations", severity: nit, origin: judgement, anchor: "intent; bundled_recommendations", subject: "intent names open rec-5951 and rec-5577 (same acceptance command) unbundled; closer unstated", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "closes_criteria empty while phase names T4.40 c20 (sibling precedent)", disposition: build-note}
+      - {id: "10:scope[src/persona_hosts/image_pin.py].purpose", severity: nit, origin: judgement, anchor: "scope[src/persona_hosts/image_pin.py].purpose", subject: "load_pin(root) now needs an ambient project; ProjectRootNotFound escapes deploy_gate._load_pin; callers unlisted", disposition: fixed}
+      - {id: "10:scope[config/persona_image.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[config/persona_image.yaml].purpose; context", subject: "scripts/paths/ becomes a persona_image deploy and conformance input; republish churn unstated", disposition: fixed}
+      - {id: "12c:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "VP2 omits dependent suites (smoke inference, deploy_gate, keyed_run)", disposition: fixed}
+  - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:f0cc07e80c8e6a44f9cf4b276937c221f14e0a742ee660d73a037f475fd5aeb6"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
