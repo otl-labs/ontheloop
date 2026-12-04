@@ -24,6 +24,11 @@ cites:
 - dec:59
 amends: []
 introduces: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A verdict harness, not a pipeline. Each check in a batch ends red, green or a declared skip in the one full-tier
+    result, as each check of an unbatched run does today; nothing is queued, retried, deferred or dropped, and a leg that cannot
+    finish (clone failure, timeout, deadline) reds the run (fail closed).
 scope:
 - file: scripts/checks/_range_legs.py
   action: Create
@@ -300,17 +305,20 @@ verification_plan:
     Measured at the build about 25-30 min per window (validate_graduated_rerun about 380 s, validate_test_coverage about 75 s),
     so about 25 h serial, not the first estimate of 30-60 min. Run it as the 2026-12-03 probe ran: the fixture split into consecutive
     line ranges, each written to a chunk file of at most 3 windows (one 7200 s background task each, 19 chunks), up to four chunks at a time,
-    each in its own checkout of the build head (git worktree add) so leg and scratch trees never share a root; each runs this
-    command with the fixture path replaced by its chunk file (about 7-8 h wall-clock). The step passes when every chunk passes
-    and the chunks together cover all 56 lines.'
+    each in its own checkout of the build head (git worktree add); chunk files and worktrees live under one mktemp -d outside
+    the repository, so no untracked path reaches get_status_aware_diff, and each worktree gets the run root''s .venv symlinked
+    in, as leg trees do. Each runs this command with the fixture path replaced by its chunk file (about 7-8 h wall-clock).
+    The step passes when the chunks together cover all 56 lines and every chunk passes, where a RED line counts as passed only
+    if it is INHERITED under fix_if.'
   command: bash -c 'set -o pipefail; o=$(mktemp); bin/venv-python -m scripts.ci.range_replay --windows-file tests/fixtures/range_replay/probe_windows_2026-12-03.txt
     | tee "$o"; r=$?; echo "sweep=$r"; m=$(grep -c "^RED" "$o"); echo "reds=$m"; [ "$r" -eq 0 ] && [ "$m" -eq 0 ]'
   expected: sweep=0, reds=0 and exit status 0; any RESIDUAL line names dependencies_newer_than_commit and is listed in the build
     report.
   fix_if: 'A RED line: replay that window''s commit singly with its own code (the probe''s harness) to separate a real single-commit
-    red from a leg defect; a union-check RED that also reproduces in the window head''s single-merge run is INHERITED (as step
-    3), listed in the build report, not a leg defect;
-    a legs RED that reproduces in that commit''s own single-merge run today is listed with its owning rec and excluded (as step 3).'
+    red from a leg defect; a union-check RED is INHERITED only if range_replay --window <head8>^..<head8> prints a RED line for the
+    same check (e.g. validate_graduated_rerun at a head before rec-5936 and rec-5944 were fixed), and a legs RED only if that commit''s
+    own single-merge run prints a RED line for the same check; each INHERITED line is listed in the build report with its single-merge
+    line and owning rec (file one if none). Any other RED fails the chunk; no RED line is ever dropped without that pairing.'
   hermetic: false
   graduation: not-applicable
 - step: 5
@@ -439,7 +447,7 @@ constraints:
   are the CI currency; the fast tier's budget fails the run, Decisions 208 and 281).
 - No change to persona workflows or lane definitions (calibration windows).
 - No change to implement-scope-boundary.yaml (gated invariants) or to the logic of any existing check; the new validate_range_legs
-  check runs in both tiers from merge.
+  check runs in the full tier from merge (scope amendment 2026-12-04; never in --pre).
 - 'The legs are dormant until rec-5501 exports FULL_TIER_PREV: with it unset, main-validate''s dispatch is unchanged.'
 - No rescue agents or workaround loops (Decision 55).
 context:
@@ -944,6 +952,10 @@ gate_rounds:
   round: 8
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:7d7e028be2691682bb5baaa925fd2230b1b43d351f1d1e91d3ab634d95b395c3
+- gate: decision-scout
+  round: 9
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:b56a10c3ce077f9390fd86d1d85909601bb3fe850f13506fd9f33e50ac10333b
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
