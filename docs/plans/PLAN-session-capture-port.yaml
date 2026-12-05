@@ -1,0 +1,235 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: session-capture-port
+intent: >-
+  Register session capture as a port (session_capture) with its two implemented adapters (the Claude Code transcript
+  reader and the LiteLLM persona producer) and the pending Claude Code OpenTelemetry adapter, held to one
+  credential-free conformance suite whose scenarios, not any adapter, are the oracle, so a later runtime's adapter
+  (rec-6055 first) is born under the suite. No capture behaviour changes.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-session-capture-port.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6054, first child of rec-6049 (split 2026-12-05, Decision 247). No
+  tier_item is targeted and no exit criterion closes, so closes_criteria is empty.
+cites: [dec:184, dec:205, dec:212, dec:224, dec:228, dec:235, dec:279]
+scope:
+  - file: docs/contracts/ports.yaml
+    action: Modify
+    purpose: >-
+      (a) ports gains, after scheduling: {id: session_capture, required_verbs: [capture_pass], verbs_status:
+      provisional, adapters: [{id: claude_code_transcript, tier: supported, status: implemented, location:
+      src/turn_capture/record_turn.py}, {id: litellm_events, tier: supported, status: implemented, location:
+      src/turn_capture/litellm_producer.py}, {id: claude_code_otel, tier: supported, status: pending, owning_item:
+      rec-6055}], oracle: {kind: harness, ref: dec-NNN, status: present}, conformance_suite: {status: present, path:
+      tests/turn_capture/test_session_capture_conformance.py}}. (b) coupling_findings gains PC-16 (flow style, like
+      PC-10 to PC-15): ports [session_capture, run_persona], location src/turn_capture/litellm_producer.py, status
+      accepted, owning_item dec-NNN, description "litellm_events reads the litellm run_persona backend's schema-2
+      events file (src/persona_backends/events.py); another run_persona backend needs its own session_capture
+      adapter (Decision NNN cl.2)." PC-13 is not edited (tests/telemetry/test_litellm_producer_contract_notes.py pins
+      its ports). (c) semantics.oracle's harness sentence also admits a suite's own scenario set ("kind harness --
+      ref names the owning item of an emulator harness, or of a conformance suite's scenario set, that is the standing
+      oracle (orchestration_host: T4.20's moto harness, Decision 185 clause 1; session_capture: its suite's scenarios,
+      Decision NNN cl.3)"). (d) one amendment_log row, newest first. dec-NNN is the number the build fills into the
+      sidecar's {{N}}.
+  - file: docs/contracts/project-configuration.yaml
+    action: Modify
+    purpose: >-
+      The generic ports.<port>.adapter row's basis gains one clause: "session_capture names none: its adapter follows
+      each session's evidence (Decision NNN cl.4)". One amendment_log row, newest first. No new settings row, no
+      reader change (the key stays unset in ontheloop/project.yaml).
+  - file: tests/fixtures/session_capture_scenarios.py
+    action: Create
+    purpose: >-
+      The port's oracle, vendor neutral: SCENARIOS maps a scenario name to its expected facts, a frozen dict of
+      session_open and session_close (count of telemetry_sessions rows on the root entity with each event_kind; one
+      each), model_calls (count of telemetry_observations rows with observation_type model_call), tokens (sum per
+      class tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation over those rows) and
+      observation_types (the set of observation_type values present). Two scenarios: one_call (one prompt, one model
+      call of 100/20/5/3 tokens, the session ends normally) and two_calls (two model calls, 100/20/5/3 then 50/10/0/7,
+      sums 150/30/5/10). ENCODINGS maps (adapter id, scenario name) to a builder returning that adapter's evidence:
+      claude_code_transcript a files dict built with tests/fixtures/turn_capture_corpus.py's prompt, assistant and
+      make_files (usage keys input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens);
+      litellm_events an events dict plus host-run bytes built with src/persona_backends/events.py's header,
+      turn_record and end_record and tests/fixtures/turn_capture_litellm_cases.py's call, rec and HOST_RUN, the
+      CallRecord token fields set to the scenario's counts. GAPS maps adapter id to the frozenset of
+      facts its evidence cannot carry, each either session_close (a close is optional evidence, Decision 228 cl.3) or
+      an observation_type: claude_code_transcript none; litellm_events {turn} (LL-3: a persona run has no prompt
+      turns). A later adapter adds ENCODINGS and GAPS entries, never a scenario that only
+      it can meet. No test_ prefix (tests/CLAUDE.md, cross-test imports).
+  - file: tests/turn_capture/test_session_capture_conformance.py
+    action: Create
+    purpose: >-
+      The session_capture port's one gating suite (Decision 212 cl.1-2), an ordinary collected pytest file with no
+      credentials, network or Docker. ADAPTERS maps adapter id to a callable taking the adapter's evidence and
+      returning write-ordered batches: claude_code_transcript -> record_turn(MemTree(files), None,
+      project_ref=PROJECT_REF, session_final=True).batches; litellm_events -> map_run(events, host).batches (assert
+      Mapped). project() reduces batches to the scenario fact keys. Tests: test_registry_matches_the_suite (ADAPTERS
+      keys equal the implemented session_capture adapters in docs/contracts/ports.yaml, every pending adapter is
+      absent from ADAPTERS, and the port's oracle is kind harness); test_every_adapter_meets_every_scenario
+      (parametrised over adapter x scenario: project(rows) equals the scenario's facts with the adapter's GAPS removed,
+      an observation_type gap from observation_types and session_close from the compared keys);
+      test_declared_gaps_are_exact (an adapter's GAPS are absent from its rows on every scenario, and every expected
+      observation_type, and a session_close, it does not produce is in its GAPS; no adapter's GAPS holds both turn
+      and session_close, since Decision 228 then reads no session end); test_rows_meet_the_envelope
+      (every row's columns are within tests/fixtures/turn_capture_ducklake.load_specs()'s caller_known_columns and its
+      caller-known not-null columns are set; (table, external_ref) is unique per table; telemetry_sessions is the last
+      batch); test_capture_is_deterministic (two passes over the same evidence give equal rows);
+      test_suite_rejects_a_drifting_adapter (a wrapper around each implemented adapter that drops one model_call row
+      and one that adds a declared-gap observation type each fail the projection or the gap check, proving the legs
+      discriminate).
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      New Decision prepended and pointer notes on Decisions 212, 184 and 224, exactly as
+      docs/plans/approved/session-capture-port.yaml's four blocks (gated wording, Decisions 246 and 279; the operator
+      approves the run after critique PROCEED). {{N}} and {{DATE}} are filled at build per
+      docs/contracts/decision-entry.yaml number_assignment; that dec id is the one ports.yaml and
+      project-configuration.yaml name.
+  - file: docs/plans/approved/session-capture-port.yaml
+    action: Create
+    purpose: The approved-text sidecar carrying the Decision wording and the three pointer notes; lands with the plan.
+bundled_recommendations: [rec-6054]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - tests/turn_capture/test_session_capture_conformance.py passes, with both implemented adapters meeting both scenarios
+  - test_suite_rejects_a_drifting_adapter passes, so a dropped model call or a filled declared gap fails the suite
+  - validate_ports_contract passes with the session_capture port, its harness oracle and PC-16
+  - the Decision text in docs/DECISIONS.md equals the approved sidecar (validate_merge_step's approved-text leg)
+  - rec-6054's acceptance names the suite's pytest node and the rec closes on merge
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: run the suite's scenario leg, the rec's acceptance node
+    command: bin/venv-python -m pytest "tests/turn_capture/test_session_capture_conformance.py::test_every_adapter_meets_every_scenario" -q
+    expected: every adapter x scenario case passes; red before, since the file does not exist
+    fix_if: a case fails; fix the encoding or the projection, never a scenario's expected facts to fit an adapter (Decision 235)
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: session-capture-suite-scenarios
+  - step: 2
+    phase: pre-deploy
+    action: run the rest of the suite, including the leg that proves the suite discriminates
+    command: >-
+      bin/venv-python -m pytest "tests/turn_capture/test_session_capture_conformance.py::test_registry_matches_the_suite"
+      "tests/turn_capture/test_session_capture_conformance.py::test_declared_gaps_are_exact"
+      "tests/turn_capture/test_session_capture_conformance.py::test_rows_meet_the_envelope"
+      "tests/turn_capture/test_session_capture_conformance.py::test_capture_is_deterministic"
+      "tests/turn_capture/test_session_capture_conformance.py::test_suite_rejects_a_drifting_adapter" -q
+    expected: all five nodes pass
+    fix_if: any failure; fix the suite or the registry row, never loosen a leg
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: the file is a collected test the fast tier's pytest_diff runs whenever its inputs change; step 1 graduates the acceptance node
+  - step: 3
+    phase: pre-deploy
+    action: run the ports contract check and its mirror tests on the tree
+    command: >-
+      bin/venv-python -c "from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as v;
+      f = []; v(f); print('FAILED', f)" && bin/venv-python -m pytest tests/checks/contracts/test_validate_ports_contract.py
+      tests/telemetry/test_litellm_producer_contract_notes.py -q
+    expected: the check prints a PASS line naming 13 ports and FAILED []; both test files pass
+    expected_literals: ["FAILED []"]
+    fix_if: a finding names the session_capture row, PC-16 or a dec id that does not resolve; fix the row
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: validate_ports_contract already runs in both tiers on every change to ports.yaml
+  - step: 4
+    phase: pre-deploy
+    action: run the project configuration check after the basis edit
+    command: bin/venv-python -m pytest tests/checks/contracts -q -k "project_configuration"
+    expected: all selected tests pass
+    fix_if: a finding names the ports.<port>.adapter row; fix its shape
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: verify the Decision text equals the approved sidecar
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug session-capture-port --base origin/main
+    expected: every block verifies, the only differences the filled placeholders
+    fix_if: a block differs; restore the approved words, never edit the sidecar without a new approval run (Decision 246)
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: re-point rec-6054's acceptance at the suite's pytest node, and read it back
+    command: >-
+      bin/venv-python -m scripts.ops_data_portal --update-rec rec-6054 --acceptance
+      'bin/venv-python -m pytest "tests/turn_capture/test_session_capture_conformance.py::test_every_adapter_meets_every_scenario" -q'
+      && PYTHONPATH=. bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids as f;
+      print(f(make_reader(profile='agent_platform'), ['rec-6054'])[0][0]['acceptance'])"
+    expected: the read-back acceptance names tests/turn_capture/test_session_capture_conformance.py::test_every_adapter_meets_every_scenario
+    fix_if: the writer refuses; FAIL loudly and re-run after restoring connectivity (Decision 84 I-4)
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: pre-deploy
+    action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off (handoff_policy), started in the background from the top-level session with a 2 h limit
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 8
+    phase: post-deploy
+    action: after the squash merge, whose body carries the trailer Resolves rec-6054, the closure job in ci.yml closes the rec
+    command: >-
+      PYTHONPATH=. bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids;
+      rows, missing = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-6054']); print('REC_STATUS', rows[0]['status'] if rows else missing)"
+    expected: REC_STATUS closed
+    fix_if: still open after the closure job ran; read the job's log, re-run its acceptance and RCA, never close by hand without the acceptance passing (Decision 201)
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the closure job runs on main after the squash merge
+    after_merge_due_days: 1
+test_obligations:
+  - source: docs/contracts/ports.yaml
+    behavior: the session_capture port lists exactly the adapters the suite exercises as implemented, with a harness oracle
+    verification_step: 2
+    test_selector: tests/turn_capture/test_session_capture_conformance.py::test_registry_matches_the_suite
+    red_green_expectation: red before (no session_capture port), green after
+  - source: docs/contracts/project-configuration.yaml
+    behavior: the generic adapter row says session_capture names no adapter
+    verification_step: 4
+    command: bin/venv-python -m pytest tests/checks/contracts -q -k "project_configuration"
+    waiver_reason: a prose clause in a basis field that no reader parses; the selected checks guard the row's shape only
+constraints:
+  - No capture behaviour changes; record_turn.py, litellm_producer.py and every other src/ file stay untouched
+  - The scenarios are the oracle; never edit a scenario's expected facts to make an adapter pass, and a new GAPS entry on an implemented adapter is a weakening that needs Decision 235's human gate (Decision NNN cl.3)
+  - The Decision text is approved wording (Decisions 246, 279); the build copies the sidecar and fills only {{N}} and {{DATE}}
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Design: /mnt/project-files/capture-outage-rec-6049/APPROACH.md (operator yes 2026-12-05 20:42Z) and consult-r3/ADVICE.md Q1 (port at the mapper seam, verb capture_pass, oracle contested: harness if neutrality wins)."
+  - "Children after this plan: rec-6055 (claude_code_otel adapter, adds its ENCODINGS and GAPS entries and flips the row to implemented), rec-6056, rec-6057; rec-6050 depends on rec-6055."
+  - "Prototype 2026-12-05: record_turn and map_run over hand-built one-call evidence both emit one model_call row with the four token classes and two telemetry_sessions rows; record_turn also emits turn rows (hence litellm_events' turn gap)."
+  - "Selection budget 2026-12-05: breadth_waived (175 selected, predicted CI elapsed 250-899 s); scope kept and declared here."
+  - "red_overlap 2026-12-05: blocked by slo_breached reds sharing no scope file (rec-5906, rec-5936, rec-6033, rec-6042, rec-6047). Deferral: this plan touches none of their files; rec-6047's root cause is rec-6049, whose first child this plan is; rec-6042 is CI Reform's."
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 248 of 248; Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11; Serves: NS.1 5/5. CITE: 212, 184, 205. Flags resolved: 224 WARN (otl init writes every port) -> Decision cl.4 amends 224 cl.4 too, pointer block dec-224-pointer; 228 WARN (a close is optional evidence) -> scenario close is a gap-able fact (GAPS may name session_close), Decision cl.3 cites 228 cl.3; 205 NOTE (hosted sessions) -> cl.5 scopes by the user's own account wherever the runtime runs, hosted Claude Code on the web included."
+  - "Decision-scout r2 FLAGS_FOUND; Decisions triaged: 248 of 248; Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11; Serves: NS.1 5/5. CITE: 212, 184, 205, 224, 228. Resolved: 228 WARN (an adapter could pass with neither turns nor a close) -> the suite fails GAPS holding both turn and session_close, Decision cl.3 says so; 235 spirit NOTE -> constraint and Decision cl.3: a new gap on an implemented adapter needs Decision 235's gate; 212 NOTE (PC-13 describes litellm_events once the port exists) -> accepted as-is: PC-13 stays open under T4.15:c15, its ports pinned by tests/telemetry/test_litellm_producer_contract_notes.py; re-homing it is T4.23:c15's coupling audit. Wording r1 FAIL (validate_glossary: unqualified product) -> reworded to On The Loop's scope."
+  - "Decision-scout r3 FLAGS_FOUND; Decisions triaged: 248 of 248; Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11; Serves: NS.1 5/5. CITE: 212, 184, 205, 224, 228, 235, 279. One 228 NOTE (turn obligation vs a turn gap) -> Decision cl.3 now says a runtime with prompt turns carries them and one without, such as a persona run, carries the close."
+  - "Decision-scout r4 NO_FLAGS; Decisions triaged: 248 of 248; Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11; Serves: NS.1 5/5. CITE: 212, 184, 205, 224, 228, 235, 279. Its wording note (cl.1: whether the no-I/O rule binds the verb or the adapter) -> cl.1 now binds the verb and puts evidence-getting outside it."
+  - "Decision-scout r5 FLAGS_FOUND; Decisions triaged: 248 of 248; Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11; Serves: NS.1 5/5. CITE: 212, 184, 205, 224, 228, 235, 279. One 228 NOTE: its turn-evidence-lost condition reads as fired for project-thread sessions since 2026-12-04 (inferred from rec-6049: nothing at all is captured there, turns included). Disposal: rec-6049 owns it; its children restore turn evidence through claude_code_otel (rec-6055 sessions, rec-6056 turns), so 228 cl.1 is not re-decided here; this plan changes no capture."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3dc8e2b1133cab4f9f566e9a8fbe672ebdc3b2f989063adb518da9e1b82312ac"}
+  - {gate: wording-check, round: 1, verdict: FAIL, digest: 6ac3be52f297b93252ff77bb044c6fa7436ecbc5f96cf972dbab3ef35cb42c65, base: a63578a2e951a7d2b4013afff9c257e1c028dd3b, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:de977442c7afd3ce6d845df264ec9fdc0e2ec9dda4fd7f98c3016f7a491f468a"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:7b25fb3ca90f0bde5851cec18275a6b908f4c22d3d325aa6c02d5d9931970090"}
+  - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:890e7c720ef03ecdd315f6a5f3d2c8cdb9e13659166a9549ee002d09c3b17d1a"}
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3ba4b694a9d74eb0ebb9917e95381de871f7444a5b7eff977d096cd8bde04e32"}
+  - {gate: wording-check, round: 2, verdict: PASS, digest: e1aa7ab6af8610161cf3a7ba6cdec48c5b6e25a95d38951b9ed50fa1173c078f, base: a63578a2e951a7d2b4013afff9c257e1c028dd3b, selection: complete}  # pragma: allowlist secret
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Create tests/fixtures/session_capture_scenarios.py, then tests/turn_capture/test_session_capture_conformance.py, and run step 1 red before the ports row exists only for test_registry_matches_the_suite
+  - Copy the sidecar's blocks into docs/DECISIONS.md, filling {{N}} with MAX+1 after rebasing onto origin/main and {{DATE}} with the build date
+  - Edit docs/contracts/ports.yaml and docs/contracts/project-configuration.yaml with dec-NNN
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the squash commit; nothing reads the new port row at runtime.
