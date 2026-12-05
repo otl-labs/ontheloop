@@ -2,6 +2,245 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 299: Silencing a pipeline's red is weakening -- moving an item outcome from red to not red, or loosening its bound, needs Decision 235's human gate (amends Decision 235 clause 1) (Decided)
+
+```yaml
+number: 299
+status: Decided
+decided_date: "2026-12-03"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 adds every change that silences a pipeline red or loosens its bound to Decision 235 cl.1's
+    human-gated class; undone, such a change merges on an ordinary plan with no human gate.
+amends: [235]
+plan: item-outcome-ledger
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it widens Decision 235 cl.1, a ratified clause older than Decision 276 that changes only by an entry (cl.7);
+    a dated note on 235 (amendment_forms, considered) cannot change a clause's meaning, implement-scope-boundary.yaml
+    (considered) lists only the class a check derives and none derives this member yet, and Decision 279 cl.2 puts a
+    gate clause in its own entry, not in the item-outcome ledger's.
+```
+
+**Status:** Decided
+**Date:** 2026-12-03
+**Warehouse ID:** dec-299 (per Decision 84 backfill)
+
+**Problem:** On 2026-12-02 the persona telemetry sender (PLAN-persona-telemetry-send) delivered 1,145 of 4,361
+model calls while every sweep exited green. Each loss-adjacent finding in its review was fixed by turning a red into
+a silent count, and no gate treated that as weakening verification: Decision 235 cl.1's class held loosened checks,
+not silenced outcomes.
+
+**Intent:** Making a pipeline's losses quieter needs the same human gate as weakening a check.
+
+**Decision:**
+1. **Silence is weakening (amends Decision 235 cl.1).** A change that moves a pipeline's item outcome (an outcome
+   its plan's item_outcomes ledger lists, docs/contracts/item-outcomes.yaml) from red to not red, or loosens its
+   bound, is in Decision 235 cl.1's class and needs its human gate. A false red is fixed with a bound, never with
+   silence.
+2. **Coverage (Decision 181 cl.2).** No check derives clause 1's changes yet (validate_weakening_candidates sees only
+   a loosened numeric constant), so implement-scope-boundary.yaml's derived class is unchanged and a clause 1 change
+   is judged at plan time; rec-5991's critique loss walk owns this residual.
+
+**Options considered:** A clause in the item-outcome ledger's Decision -- rejected: Decision 279 cl.2 puts a gate
+clause in its own entry. A dated note on Decision 235 -- rejected: it would change cl.1's meaning, which only an
+entry may.
+
+```yaml reversal-conditions
+decision: 299
+review_by: 2027-06-30
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: gate-rubber-stamp
+    kind: manual
+    description: "In a quarter with at least five clause 1 changes put to the operator, every one is approved unrevised."
+```
+
+**Related:** Decisions 181, 235 (amended), 279; rec-5984, rec-5991.
+
+---
+
+## Decision 298: A plan that moves items accounts for every item -- each outcome delivered, red or a loss a Decision or rec accepts, its timings measured, its live proof a reconciled window (amends Decision 250 clause 1) (Decided)
+
+```yaml
+number: 298
+status: Decided
+decided_date: "2026-12-03"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 2 makes any item loss a pipeline does not bound need a Decision or a rec named in the plan the
+    operator confirms; undone, a plan may let items expire silently with nobody accepting the loss.
+amends: [250]
+plan: item-outcome-ledger
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it widens Decision 250 cl.1 from tables to the pipelines that feed them, a ratified clause older than
+    Decision 276 that changes only by an entry (cl.7); a dated note on 250 (amendment_forms, considered) cannot
+    change a clause's meaning, and item-outcomes.yaml (considered) holds the ledger's grammar and trigger, not the
+    commitment that an unaccounted item is a failure.
+```
+
+**Status:** Decided
+**Date:** 2026-12-03
+**Warehouse ID:** dec-298 (per Decision 84 backfill)
+
+**Problem:** On 2026-12-02 the persona telemetry sender (PLAN-persona-telemetry-send) delivered 1,145 of 4,361
+model calls while every sweep exited green. Runs past its per-sweep cap were deferred, "counted, never red", and
+their 1-day artifacts expired before GitHub's cron, which fires far less often than hourly (Decision 250 cl.3), ran
+it again. Four scout rounds, five critique rounds, a code review and live checks passed it: each gate checked that
+items arrive, none that every item reaches a final outcome before an outside deadline, and each loss-adjacent
+finding was fixed by turning a red into a silent count. Decision 250 binds tables, and the table's residual
+expectation (rec-4951) left the new stream with no outside count.
+
+**Intent:** Every item a pipeline takes in ends delivered, red, or as a loss a Decision or rec accepts, and its plan
+shows this before merge and proves it on a closed live window after.
+
+**Decision:** Clause 4 amends Decision 250 cl.1; the other clauses add to it.
+1. **Scope.** A pipeline takes items from a source and acts on each: it sends, files, closes, re-runs or holds them.
+   A plan that adds or changes one carries an item_outcomes ledger (docs/contracts/item-outcomes.yaml), or says in
+   one sentence why its scope is not a pipeline.
+2. **Every outcome ends.** The ledger lists every outcome an in-scope item can end in, each delivered, red or a
+   named loss. An outcome that is neither delivered nor red (deferred, skipped, capped, baselined) carries a bound,
+   a count or an age past which a named run fails, or names the Decision or rec that accepts the loss. Counted,
+   logged or "retried next tick" is not a bound.
+3. **Measured inputs.** Where an item must be handled before a deadline, the plan states the items arriving per day,
+   the items one pass completes, the passes per day and the deadline. Each outside number (schedule cadence,
+   retention, API cap, listing window, load) names its measurement and date and takes the worst measured value, the
+   worse where two sources disagree; an unmeasured number is marked assumed and gets a runtime check that fails when
+   it is wrong. If arrivals can outrun capacity before the deadline, the design changes, not the alarm.
+4. **Its own count (amends Decision 250 cl.1).** A residual or waived expectation never covers a new stream: a plan
+   that adds a stream into a table names, in its ledger, the count from outside the pipeline that says how many items
+   should arrive.
+5. **Completeness proof.** A pipeline plan's verification has an after-merge step that reconciles one closed window:
+   the items that outside count lists equal those delivered plus each named outcome that was not, with deferred and
+   unaccounted items at zero when the window closes. A sample row or "at least 1" proves arrival, not completeness.
+6. **Coverage (Decision 181 cl.2).** validate_plan_item_outcomes fails an added IMPLEMENTATION plan whose scope
+   creates, modifies or deletes a workflow whose purpose names a schedule, cron or workflow_run trigger, modifies or
+   deletes a workflow that has one on main, or names a workflow path that is not one file, unless it carries a
+   ledger whose outcomes that are neither delivered nor red are bounded or accepted and whose reconcile step is an
+   after-merge step, or a not-a-pipeline reason. Residuals, owned by rec-5991's critique loss walk: whether the ledger
+   is complete and its numbers true, which plan critique judges until then; any pipeline the check does not reach,
+   such as one that a push, pull-request or issue event, a workflow_call, a Lambda, an EventBridge rule or a manual
+   dispatch starts, one a Create row adds without naming its trigger, or one whose plan touches no workflow; and a
+   scope amendment that makes an already merged plan a pipeline plan.
+
+**Options considered:** A dated note on Decision 250 -- rejected: it would change cl.1's meaning, which only an
+entry may. The rule in data-modeling-standard.yaml -- rejected: that file is keyed to registry
+tables, and re-runs and merge holds write none. A check on pipeline code's outcome tokens -- deferred: hard to make
+general, and rec-5984 fixes this sender. A plan's own declaration as the only trigger -- rejected: leaving it out
+passes silently. A plan-critique step now -- deferred to rec-5991, so the persona calibration windows open
+undisturbed.
+
+```yaml reversal-conditions
+decision: 298
+review_by: 2027-06-30
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: ritual-na
+    kind: manual
+    description: "More than half of the plans the check triggers in a quarter answer not-a-pipeline."
+  - id: ledger-miss
+    kind: manual
+    description: "An item loss is found after merge in a pipeline whose plan carried a ledger that listed every outcome as bounded or accepted."
+```
+
+**Related:** Decisions 163, 181, 235, 250 (amended), 276, 279; rec-4951, rec-5984, rec-5986, rec-5990, rec-5991.
+
+---
+
+## Decision 297: How scheduled loops start is a project setting -- GitHub's best-effort cron by default, the AWS clock where a project chooses it -- over one schedule register every workflow's schedule matches (amends Decision 267 clauses 1, 3 and 6) (Decided)
+
+```yaml
+number: 297
+status: Decided
+decided_date: "2026-12-03"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 2 sets what every adopter gets by default and clause 4 changes when a workflow's GitHub cron
+    runs; undone, Decision 267's AWS clock stays wired in as the only way to start a loop on time and adopters
+    have no choice.
+amends: [267]
+serves: [NS.1, NS.3]
+plan: scheduling-port-adapter-choice
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decision 267 clauses 1, 3 and 6 are a ratified direction entry and change only by an entry (Decision 276
+    cl.7); a dated note on 267 (amendment_forms, considered) cannot add an adopter-facing default; ports.yaml and
+    project-configuration.yaml (considered) hold the adapter rows and the setting, not the rule that every
+    workflow keeps its schedule and stands down under the AWS clock.
+```
+
+**Status:** Decided
+**Date:** 2026-12-03
+**Warehouse ID:** dec-297 (per Decision 84 backfill)
+
+**Problem:** GitHub's cron is best effort: from 2026-11-26 to 12-03 the hourly workflows left on it ran 8 to 17
+times of about 184, while Decision 267's AWS clock missed no tick in 16 days. That clock is wired in as this
+repository's only way to start a loop on time, so an adopter without AWS has no supported choice, and moving the
+remaining loops onto it (rec-5113) would leave two sources of schedule truth, the workflow files and the register.
+
+**Intent:** An adopter chooses by one setting how its scheduled loops start, and each schedule is declared once.
+
+**Decision:**
+1. **Register.** config/lambda/scheduled_workflow_dispatcher/schedules.yaml is the scheduling port's declarative
+   input under every adapter: one row per scheduled workflow, an adapter-neutral cron and each adapter's fields
+   beside it. A workflow's on.schedule equals its row's cron, checked by validate_schedule_register. Decision 267
+   cl.1's rules become the eventbridge adapter's rendering of the rows.
+2. **Choice.** The setting ports.scheduling.adapter in the project settings file names one of the scheduling
+   port's implemented adapters (docs/contracts/ports.yaml). github_cron, rendered as each workflow's on.schedule,
+   is the built-in default while the local_cron adapter is pending, as Decision 224 cl.4's supported default, and
+   needs no cloud; eventbridge is Decision 267's clock. This repository chooses eventbridge.
+3. **GitHub side.** Actions jobs read the choice from a repository variable that Terraform writes from the setting
+   (Decision 283) and a check holds equal to it. The variable is GitHub-side gating, never the setting's home
+   (Decision 224 cl.5); unset, it reads as github_cron.
+4. **Schedules stay.** Every scheduled workflow keeps its on.schedule under both adapters. Under eventbridge its
+   schedule-triggered jobs stand down, except the watchdog that hosts the liveness sensor, which also keeps
+   GitHub's clock. This replaces Decision 267 cl.1's "keeps its on.schedule as the fallback" when rec-5974 lands;
+   until then the fallback stands.
+5. **Rows.** Under eventbridge every row is a rule and an allowlist entry (Decision 267 cl.3, unchanged in
+   substance). rec-5113's children add the remaining scheduled workflows as rows after rec-5126 lands, which
+   replaces Decision 267 cl.6's "only then does rec-5113 add rows". A row's tight liveness floor (rec-5126) is
+   allowed only under eventbridge.
+6. **Coupling.** Both adapters presume verdict_plane's github_actions adapter runs the workflows; ports.yaml
+   records it as accepted coupling PC-11 (Decision 212 cl.3), held by this entry.
+
+**Options considered:** eventbridge for every project (rejected: an adopter would need AWS and a GitHub App to run
+a loop); removing on.schedule under eventbridge (rejected: switching back would need an edit to every workflow,
+and the watchdog needs a clock of its own); a repository variable as the setting's home (rejected: Decision 224
+cl.5); an EventBridge-only register with cadence read from the workflows (rejected: two sources of schedule
+truth).
+
+**Coverage (Decision 181 cl.2):** cl.1, cl.2 and cl.5's floor gate -- validate_schedule_register; cl.2's setting and
+cl.6 -- validate_project_configuration and validate_ports_contract; cl.3 and cl.4 -- rec-5974's acceptance; cl.5's
+rows -- rec-5971's and rec-5972's acceptances.
+
+```yaml reversal-conditions
+decision: 297
+review_by: 2027-06-03
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: local-adapter-lands
+    kind: manual
+    description: "T4.24 c4 implements local_cron: re-decide clause 2's default against Decision 224 cl.4's local-adapter default."
+  - id: variable-drift
+    kind: manual
+    description: "The repository variable disagrees with the setting on a convergence-health tick: re-decide clause 3."
+  - id: github-cron-reliable
+    kind: manual
+    description: "GitHub's cron runs every hourly scheduled workflow within one period for 30 days: re-decide whether eventbridge is still needed here."
+```
+
+**Related:** Decisions 205, 212, 224, 250, 267 (amended), 276, 279, 283, 295; rec-5113, rec-5126, rec-5971,
+rec-5972, rec-5973, rec-5974, rec-4234.
+
+---
+
 ## Decision 296: The released-version rule binds per plane -- the cloud executor from its first autonomous run through the promotion train, this repository's shipped checks and hooks on a pinned build before any release, and only the operator merges a pin; Tier B's release work joins the MVP (amends Decision 185 clause 3 and Decision 196 clause 8) (Decided)
 
 ```yaml
@@ -2520,6 +2759,8 @@ conditions:
 
 > **Update (2026-11-30, PLAN-persona-placement-rerun, rec-5812):** Clause 5's accepted residual also covers another holder of repository-wide Actions write: the GITHUB_TOKEN of the one keyless job in .github/workflows/persona-placement-rerun.yml (terraform-apply-sandbox.yml's apply-sandbox and gated-apply jobs already hold it, outside this clause, to dispatch ci-rca.yml). It re-runs a failed persona-verdict.yml run's failed jobs only when every one stopped at its first egress self-check on an AWS placement (rec-5455) before its credential step, the pull request's head is unchanged and the run is below attempt 3. It holds no secret, Environment or id-token and runs only main's code. The same ticks hold it: off_register_run also counts as a breach, naming github-actions[bot], a re-run that bot started of any workflow but persona-verdict.yml, its re-run of persona-verdict.yml past attempt 3, and a dispatch by it of any workflow but ci-rca.yml (terraform-apply-sandbox.yml's existing fallback); its re-run of persona-verdict.yml below that cap but outside the signature, its dispatch of ci-rca.yml from any job and its re-run of a run created before the tick's three-hour window are not seen. Reversal: harden-runner filtering the default-route interface (step-security/harden-runner#721) ends the need and the job is removed. Any job holding Actions write acts as github-actions[bot], so a breach naming that bot does not show which job acted: the operator answers it by disabling persona-placement-rerun.yml and, at the operator's call, any other workflow whose job holds Actions write (today terraform-apply-sandbox.yml), not by deleting the App key, which the integrity-breach reversal condition keeps for a breach naming the dispatcher App; the disabled_workflow findings that follow are that answer, not new breaches; and the breach re-decides this paragraph with clause 5, as any other condition above does.
 
+> **Amended by Decision 297 (2026-12-03):** The register is the scheduling port's input under every adapter, and ports.scheduling.adapter in the project settings file picks github_cron (the default while the local_cron adapter is pending) or eventbridge; this repository chooses eventbridge. Clause 1's rules are the eventbridge adapter's rendering of the rows, and its "keeps its on.schedule as the fallback" gives way, when rec-5974 lands, to schedule-triggered jobs standing down under eventbridge except the watchdog; clause 3's allowlist is the register; clause 6's rows come from rec-5113's children after rec-5126 (Decision 297 cl.1, cl.2, cl.4 and cl.5).
+
 ---
 
 ## Decision 266: The 6-hourly merge_ops pass compacts each ops current table in place before merging, under a declared per-table verb, a proof that aborts the pass on mismatch, and a live-file ceiling (amends Decisions 88, 188, 191 and 192) (Decided)
@@ -3505,6 +3746,8 @@ conditions:
 
 > **Update (2026-11-20):** Clause 7's admin tier for terraform/organization runs as Decision 256 cl.3 directs: the operator pastes agent-prepared blocks into AWS CloudShell in the management account, the one-time seed as root and every later sitting signed in with MFA as the console-only IAM user org-admin-operator, switched in the console to role OrganizationAdmin; the apply comes only after deploy-paths.yaml pre_merge_live_plan, one sitting at a time and never beside another admin apply. No agent environment and no CI role holds a management-account identity. Outside Terraform those blocks run only the seed's IAM creates (the operator user, its group agent-platform-org-admin-operators with the group's inline policy and the user's membership, and the OrganizationAdmin role with its inline policy), the state bucket's create-bucket, the PROD invitation and an emergency detach-policy. The operator alone signs up an account, creates the tfvars parameter in the console, seeds the user, group and role as root, sets the user's password and MFA, accepts the invitation in PROD as the break-glass user, and removes or closes an account (deploy-paths.yaml admin_out_of_band.organization_provisioning; procedure in terraform/organization/CLAUDE.md; PLAN-sit-organization).
 
+> **Update (2026-12-03, PLAN-sit-tfvars-write-decision, rec-5975):** The 2026-11-20 Update's list of out-of-Terraform acts gains one: writing the value of the organization tfvars parameter /secret/agent-platform-terraform-organization-tfvars, an ssm put-parameter of that one SecureString under the aws/ssm key (Decision 237 cl.4), in a block the operator pastes as OrganizationAdmin, whose grant (Sid TfvarsWrite) names that parameter's ARN alone (Decision 237 cl.2). It covers every later edit of that value, not only the SIT account's e-mail. The block takes a new value at a prompt that does not echo it and prints names, counts and the parameter Version, never the value, which the operator still sets out of band (Decision 237 cl.3). Creating the parameter stays the operator's console act.
+
 ---
 
 ## Decision 251: The SIT restore rehearsal runs as one human-directed ADMIN-agent sitting on ephemeral functions and a throwaway Neon branch, never on a production function, catalog or prefix (amends Decisions 81, 126 and 237) (Decided)
@@ -3652,6 +3895,8 @@ conditions:
 **Related:** Decisions 55, 62, 83, 88, 167, 170, 181, 210, 215, 226, 236; rec-4233, rec-4439, rec-4734, rec-4939, rec-4940, rec-4949.
 
 > **Update (2026-11-12):** Clause 3's last sentence no longer holds for the threshold. PLAN-sensor-liveness-delivery-floor (rec-4931) raised the sweep's floor from 6 to 24 hours to fit up to 89 days of measured GitHub schedule delivery, whose worst sub-daily gap was 16 hours, so every sub-daily loop is judged at 24 hours and a dead one is found within a day. rec-4233 still owns delivery itself, and a tighter floor waits for it. telemetry-arrival, the one enforced expectation, was already judged at 24 hours.
+
+> **Amended by Decision 298 (2026-12-03):** Clause 1 now binds the pipelines that feed a table as well as the table: a residual or waived expectation never covers a new stream, and a plan that adds one names its own outside count in its item_outcomes ledger.
 
 ---
 
@@ -4814,6 +5059,8 @@ conditions:
 **Related:** Decisions 55, 92, 93, 189; CD.29; T3.4, T3.7, T4.4.
 
 > **Update (2026-11-02):** Promoted: this entry's intent is carried as NS.8 and NS.9 in docs/contracts/north-star.yaml; clauses unchanged.
+
+> **Amended by Decision 299 (2026-12-03):** Clause 1's class now also holds every change that moves a pipeline outcome from red to not red or loosens its bound.
 
 ---
 

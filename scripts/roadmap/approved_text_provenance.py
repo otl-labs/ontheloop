@@ -2,7 +2,8 @@
 
 A sidecar's approval is GitHub's record (read by scripts.roadmap.approved_text_github and injected as `lookup`),
 or the sidecar is grandfathered: on main at GRANDFATHER_REF with the same approved-words digest and its plan not yet
-implementation_declared there (git only, Decision 187). Imports only the standard library, yaml and approved_words.
+implementation_declared there (git only, Decision 187). Imports only the standard library, yaml and approved_words: a
+caller resolving SHAs across a history rewrite injects `translate` (old SHA to new; a ValueError is UNVERIFIED).
 """
 
 from __future__ import annotations
@@ -49,6 +50,11 @@ class Deadline:
 
 
 Lookup = Callable[[str, str], Verdict]
+Translate = Callable[[str], str]
+
+
+def _identity(sha: str) -> str:
+    return sha
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -66,9 +72,14 @@ def _plan_declared_at(plan_rel: str, root: Path, ref: str) -> bool:
     return isinstance(data, dict) and bool(data.get("implementation_declared"))
 
 
-def grandfather(slug: str, sidecar: approved_words.Sidecar, root: Path, ref: str | None = None) -> Verdict | None:
-    """GRANDFATHERED, UNVERIFIED (ref absent from the clone), or None (not grandfathered)."""
-    ref = ref or GRANDFATHER_REF
+def grandfather(
+    slug: str, sidecar: approved_words.Sidecar, root: Path, ref: str | None = None, translate: Translate | None = None
+) -> Verdict | None:
+    """GRANDFATHERED, UNVERIFIED (ref absent from the clone, or the translation failed), or None (not grandfathered)."""
+    try:
+        ref = (translate or _identity)(ref or GRANDFATHER_REF)
+    except ValueError as exc:
+        return Verdict(UNVERIFIED, f"commit map: {exc}")
     if _git(root, "cat-file", "-e", f"{ref}^{{commit}}").returncode != 0:
         return Verdict(UNVERIFIED, f"GRANDFATHER_REF {ref[:12]} is not in this clone (shallow history?)")
     shown = _git(root, "show", f"{ref}:{approved_words.sidecar_rel(slug)}")
@@ -85,9 +96,16 @@ def grandfather(slug: str, sidecar: approved_words.Sidecar, root: Path, ref: str
     return Verdict(GRANDFATHERED, f"at {ref[:12]}")
 
 
-def provenance(slug: str, sidecar: approved_words.Sidecar, root: Path, lookup: Lookup, ref: str | None = None) -> Verdict:
+def provenance(
+    slug: str,
+    sidecar: approved_words.Sidecar,
+    root: Path,
+    lookup: Lookup,
+    ref: str | None = None,
+    translate: Translate | None = None,
+) -> Verdict:
     """APPROVED (run id, approver) | GRANDFATHERED | MISSING | UNVERIFIED(reason)."""
-    pinned = grandfather(slug, sidecar, root, ref)
+    pinned = grandfather(slug, sidecar, root, ref, translate)
     if pinned is not None:
         return pinned
     return lookup(slug, approved_words.approved_digest(sidecar))

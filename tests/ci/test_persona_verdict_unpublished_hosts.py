@@ -15,7 +15,6 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 COVERED = sorted(WORKFLOWS.glob("persona-verdict*.yml"))
 SENDER = WORKFLOWS / "persona-telemetry-send.yml"
 HOST_FORM = re.compile(r"lambda-url|execute-api|on\.aws|telemetry_writer|telemetry-writer|telemetry/writer", re.IGNORECASE)
-GUARD = "(github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]')"
 SENDER_MODULES = re.compile(r"scripts\.personas\.telemetry_send|scripts\.telemetry_capture")
 
 
@@ -51,7 +50,7 @@ def test_the_sender_sits_outside_the_covered_glob_and_holds_no_key() -> None:
     assert "environment" not in job and doc["permissions"] == {"contents": "read"}
     assert set(re.findall(r"secrets\.([A-Z_]+)", text)) == {"AWS_ACCOUNT_ID", "AWS_ROLE_ID_ACCOUNT_PART"}
     assert "agent-platform-github-ci-branch" in text and "harden-runner" not in text
-    assert job["if"].startswith(GUARD + " && (") and "refs/heads/main" in job["if"]
+    assert "otl-workflow-dispatcher" not in job["if"] and "refs/heads/main" in job["if"]
     cron = doc[True]["schedule"][0]["cron"]
     assert cron_period_seconds(cron) == 3600
     steps = job["steps"]

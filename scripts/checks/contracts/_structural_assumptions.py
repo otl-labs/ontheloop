@@ -38,9 +38,17 @@ class StructuralAssumption(_Strict):
     location: str
     status: Literal["open", "accepted", "resolved"]
     owning_item: str
+    paths: list[str] | None = None
 
     @model_validator(mode="after")
     def _shape(self) -> "StructuralAssumption":
+        for entry in self.paths or []:
+            if not entry or entry.startswith("/") or any(c.isspace() or c in "*?[\\" for c in entry):
+                raise ValueError(f"structural assumption {self.id}: paths entry {entry!r} is not a plain repository path")
+            if ".." in entry.split("/"):
+                raise ValueError(f"structural assumption {self.id}: paths entry {entry!r} has a .. segment")
+        if self.paths is not None and len(set(self.paths)) != len(self.paths):
+            raise ValueError(f"structural assumption {self.id}: duplicate paths entry")
         if not re.match(r"^SA-\d{2,}$", self.id):
             raise ValueError(f"structural assumption id {self.id!r} must match SA-NN")
         if not self.assumption.strip():

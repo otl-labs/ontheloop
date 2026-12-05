@@ -541,7 +541,10 @@ class TestCloseRecsFromTrailerRefusalContract:
     @pytest.fixture(autouse=True)
     def _code_bearing_changed_set(self):
         # rec-3775's merge-leg gate would otherwise refuse on this class's fake "deadbeef" sha.
-        with patch("scripts.ops_portal.ci_rca_lifecycle.changed_files", return_value={"scripts/example.py"}):
+        with (
+            patch("scripts.ops_portal.ci_rca_lifecycle.changed_files", return_value={"scripts/example.py"}),
+            patch("scripts.ops_portal.ci_rca_lifecycle.proof_file.closing_refusal", return_value=[]),
+        ):
             yield
 
     def test_closure_refusal_skips_and_exits_zero(self, capsys: pytest.CaptureFixture) -> None:

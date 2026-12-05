@@ -25,6 +25,7 @@ from pathlib import Path  # noqa: F401  (kept for back-compat test patch targets
 from scripts.preflight import (
     _common,
     alerts,
+    awaiting_proof,
     aws_infra,
     ci_rca_gauges,
     ci_rca_signals,
@@ -403,6 +404,7 @@ def main(roadmap_detail: str = "slim") -> int:
     report["provisional_contracts_due"] = provisional_contracts_due
     report["decision_conditions"] = decision_conditions_bucket
     report["emergent_north_star"] = emergent_north_star.preflight_bucket()
+    report["awaiting_proof"] = awaiting_proof.preflight_bucket()
     report["non_automatable_softcap_breached"] = (
         recs_cache._check_non_automatable_softcap(non_automatable_count) if non_automatable_count is not None else None
     )

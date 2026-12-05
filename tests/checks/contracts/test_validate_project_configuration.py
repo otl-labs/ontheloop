@@ -23,11 +23,15 @@ from scripts.session.merge_checks import verdict_app_id
 
 _REPO = Path(__file__).resolve().parents[3]
 _CONTRACT = "docs/contracts/project-configuration.yaml"
+_ROLES = "docs/contracts/path-roles.yaml"
 _COPIED = (
     _CONTRACT,
     "docs/contracts/ports.yaml",
+    "docs/contracts/path-roles.yaml",
+    "docs/contracts/release-classification.yaml",
     "docs/contracts/executor-personas.yaml",
     "docs/contracts/inference-provider.yaml",
+    "docs/contracts/decision-entry.yaml",
     "docs/ROADMAP-PLATFORM.yaml",
     "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
     "docs/DECISIONS.md",
@@ -63,6 +67,14 @@ def root(tmp_path: Path) -> Path:
         shutil.copy(src, tmp_path / rel)
     for rel in _TOUCHED:
         _touch(tmp_path, rel)
+    files = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["files"]
+    (tmp_path / files["project_file"]).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / files["project_file"]).write_text("schema_version: 1\n", encoding="utf-8")
+    for row in yaml.safe_load((_REPO / _ROLES).read_text(encoding="utf-8"))["roles"].values():
+        if row["path"].endswith("/"):
+            (tmp_path / row["path"]).mkdir(parents=True, exist_ok=True)
+        else:
+            _touch(tmp_path, row["path"])
     return tmp_path
 
 
@@ -314,6 +326,20 @@ def test_real_contract_passes_rule_l(root: Path) -> None:
     assert failed == []
 
 
+def test_role_table_finding_fails_the_check(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _seed_every_reader(root)
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert failed == []
+    path = root / _ROLES
+    body = yaml.safe_load(path.read_text(encoding="utf-8"))
+    names = list(body["roles"])
+    names[-1], names[-2] = names[-2], names[-1]
+    body["roles"] = {n: body["roles"][n] for n in names}
+    path.write_text(yaml.safe_dump(body, sort_keys=False), encoding="utf-8")
+    _expect_failure(root, capsys, "path-roles: roles are not sorted by name")
+
+
 def test_rejects_missing_gates_row(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _mutate(root, lambda d: d["settings"].remove(_gates_row(d, "plan_critic")))
     _expect_failure(root, capsys, "gates.plan_critic.verdict_source row is missing")
@@ -361,7 +387,7 @@ def test_rejects_unparseable_project_file(root: Path, capsys: pytest.CaptureFixt
 
 
 def test_project_file_without_a_gates_key_passes(root: Path) -> None:
-    _project_file(root).write_text("other: 1\n", encoding="utf-8")
+    _project_file(root).write_text("schema_version: 1\nproject: {ref: demo}\n", encoding="utf-8")
     _seed_every_reader(root)
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
@@ -546,3 +572,102 @@ def test_local_state_hook_reads_the_index(tmp_path: Path) -> None:
     assert hook_rc("near", "100644", "ontheloop/.localfoo/q") == 0
     assert hook_rc("settings", "100644", "ontheloop/project.yaml") == 0
     assert hook_rc("empty", "", "") == 0
+
+
+def _swap(root: Path, row_id: str, **fields: Any) -> None:
+    _mutate(root, lambda d: _row(d, row_id).update(fields))
+
+
+def test_rows_carry_a_type_by_kind(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, lambda d: _row(d, "clouds.aws.region").pop("type"))
+    _expect_failure(root, capsys, "setting clouds.aws.region: a project or machine row with a file home needs a type")
+    _swap(root, "clouds.aws.region", type="string")
+    _swap(root, "ports.change_surface.github.token", type="string")
+    _expect_failure(root, capsys, "ports.change_surface.github.token: carries a type")
+    _mutate(root, lambda d: _row(d, "ports.change_surface.github.token").pop("type"))
+    _swap(root, "project.capability_class.members", variable="OTL_MEMBERS")
+    _expect_failure(root, capsys, "a mapping row takes no variable")
+    _swap(root, "project.capability_class.members", variable=None)
+    unique = "enum needs a non-empty list of unique strings"
+    for bad, needle in [({"enum": ["a", "a"]}, unique), ("float", "is not one of"), ({"enum": ["a"], "x": 1}, "Extra inputs")]:
+        _swap(root, "gates.plan_critic.advisory_runs", type=bad)
+        _expect_failure(root, capsys, needle)
+    _mutate(root, lambda d: d["settings_file"].update(versions=[]))
+    _expect_failure(root, capsys, "versions needs a non-empty list of positive integers")
+
+
+def test_defaults_conform_to_type(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    needle = "gates.verdict_app.app_id: defaults.local is not a value of the row's type"
+    for bad in ("5817535", True):
+        _mutate(root, lambda d, bad=bad: _row(d, "gates.verdict_app.app_id")["defaults"].update(local=bad, cloud=bad))
+        _expect_failure(root, capsys, needle)
+    _mutate(root, lambda d: _row(d, "gates.verdict_app.app_id")["defaults"].update(local=5817535, cloud=5817535))
+    _mutate(root, lambda d: _row(d, "gates.plan_critic.advisory_runs")["defaults"].update(local="maybe", cloud="maybe"))
+    _expect_failure(root, capsys, "gates.plan_critic.advisory_runs: defaults.local is not a value of the row's type")
+
+
+_GATE = "gates.plan_critic.verdict_source"
+_SUB = "layers.use must be a non-empty proper subsequence"
+_FULL = ["flag", "override_variable", "clone_file", "project_file", "built_in_default"]
+
+
+@pytest.mark.parametrize(
+    ("layers", "needle"),
+    [
+        ({"use": ["nonsense", "built_in_default"]}, _SUB),
+        ({"use": ["built_in_default", "project_file"]}, _SUB),
+        ({"use": ["project_file", "project_file"]}, _SUB),
+        ({"use": []}, _SUB),
+        ({"use": _FULL}, _SUB),
+        ({"use": ["built_in_default"]}, "layers.use omits ['project_file'], a file home the row names"),
+        ({"by": []}, "layers.by must be a non-empty list"),
+        ({"by": ["Decision 264 cl.4"]}, "does not match id_grammar.pattern"),
+        ({"by": ["dec-264#c4"]}, "must be an otl clause id"),
+        ({"by": ["otl-264"]}, "must be an otl clause id"),
+        ({"by": ["otl-224#c3"]}, "cites Decision 224"),
+        ({"by": ["otl-999#c1"]}, "names no existing Decision"),
+        ({"extra": 1}, "extra"),
+    ],
+)
+def test_layers_are_an_ordered_subset_of_precedence(
+    root: Path, capsys: pytest.CaptureFixture[str], layers: dict[str, Any], needle: str
+) -> None:
+    _mutate(root, lambda d: _row(d, _GATE).update(layers={**_row(d, _GATE)["layers"], **layers}))
+    _expect_failure(root, capsys, needle)
+
+
+def test_layers_on_a_secret_row_and_a_missing_grammar_fail(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    token = "ports.change_surface.github.token"
+    _swap(root, token, layers={"use": ["flag"], "by": ["otl-264#c4"]})
+    _expect_failure(root, capsys, "layers apply only to a project or machine row")
+    _mutate(root, lambda d: _row(d, token).pop("layers"))
+    grammar = root / "docs/contracts/decision-entry.yaml"
+    grammar.unlink()
+    _expect_failure(root, capsys, "id_grammar.pattern cannot be used for rule (q)")
+
+
+def test_rows_without_layers_pass_rule_q(root: Path) -> None:
+    _mutate(root, lambda d: [r.pop("layers", None) for r in d["settings"]])
+    _seed_every_reader(root)
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert failed == []
+
+
+def test_settings_file_ports_are_cross_checked(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _project_file(root).write_text(
+        "schema_version: 1\nports: {nosuchport: {adapter: x}, verdict_plane: {adapter: nope}}\n", encoding="utf-8"
+    )
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    out = capsys.readouterr().out
+    assert failed and "ports.nosuchport is not a port" in out and "ports.verdict_plane.adapter is not an adapter" in out
+
+
+def test_unreadable_settings_file_is_one_finding(
+    root: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, real = _project_file(root), Path.read_text
+    boom = lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied")) if self == target else real(self, *a, **k)  # noqa: E731
+    monkeypatch.setattr(Path, "read_text", boom)
+    _expect_failure(root, capsys, "cannot be read (PermissionError)")

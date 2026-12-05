@@ -45,8 +45,10 @@ def plan_at(ref: str, slug: str, root: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def expected_set(plan: dict[str, Any]) -> list[str]:
-    return list(plan.get("bundled_recommendations") or []) if plan.get("implementation_declared") else []
+def expected_set(plan: dict[str, Any], root: Path, base: str, head: str) -> list[str]:
+    from scripts.session import merge_step_proof  # noqa: PLC0415
+
+    return merge_step_proof.expected(plan, root, base, head)
 
 
 def undeclared_line(slug: str, ref: str) -> str:
@@ -213,11 +215,13 @@ def cmd_premerge(args: argparse.Namespace) -> int:
     if plan is None:
         print(f"PREMERGE ERROR no readable {_plan_rel(args.slug)} at HEAD")
         return 2
-    expected = expected_set(plan)
+    from scripts.session import merge_step_proof  # noqa: PLC0415
+
+    base = _git(root, "merge-base", "origin/main", "HEAD").stdout.strip() or "origin/main"
+    expected = expected_set(plan, root, base, "HEAD")
     message_text = Path(args.message_file).read_text(encoding="utf-8")
     parsed = _parsed_trailer(message_text)
     ok = True
-    base = _git(root, "merge-base", "origin/main", "HEAD").stdout.strip() or "origin/main"
     try:
         late = _late_route(args.slug, root, base, "HEAD")
     except Exception as exc:  # noqa: BLE001 -- LateClosureError: competing implementation merges
@@ -238,6 +242,7 @@ def cmd_premerge(args: argparse.Namespace) -> int:
 
             for remedy in trailer_remedy(expected, parsed):
                 print(f"  remedy: {remedy}")
+    ok = merge_step_proof.premerge_ok(plan, root, base, "HEAD", _fetch_rows) and ok
     from scripts.session import session_trailer  # noqa: PLC0415
 
     ok = session_trailer.premerge_attribution(root=root, base=base, message=message_text) and ok
@@ -252,7 +257,7 @@ def _readback_state(slug: str, sha: str, root: Path) -> tuple[list[str], list[st
     plan = plan_at(sha, slug, root)
     if plan is None:
         return None
-    expected = expected_set(plan)
+    expected = expected_set(plan, root, f"{sha}^", sha)
     parsed = _parsed_trailer(_git(root, "log", "-1", "--format=%B", sha).stdout)
     missing = [r for r in expected if r not in parsed]
     extra = [r for r in parsed if r not in expected]
@@ -318,7 +323,10 @@ def cmd_recover(args: argparse.Namespace) -> int:
     if late is not None:
         print(f"RECOVER refused: late closure, recs closed by {late.sha}")
         return 2
-    if not _common._plan_declared_at_ref(rel, root, sha) or _common._plan_declared_at_ref(rel, root, f"{sha}^"):
+    from scripts.session import merge_step_proof  # noqa: PLC0415
+
+    flips = _common._plan_declared_at_ref(rel, root, sha) and not _common._plan_declared_at_ref(rel, root, f"{sha}^")
+    if not (flips or merge_step_proof.recover_admits(args.slug, sha, root)):
         print(f"RECOVER refused: {sha} is not the merge that flipped {args.slug} to implementation_declared")
         return 2
     state = _readback_state(args.slug, sha, root)

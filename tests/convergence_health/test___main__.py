@@ -328,6 +328,16 @@ class TestMainSensorLiveness:
         assert "nothing buffered" in out
         assert "ducklake_writer unreachable" in out
 
+    def test_unreadable_peer_returns_one_and_names_it(self, _integrity: Any, capsys: pytest.CaptureFixture[str]) -> None:
+        with patch(
+            "scripts.convergence_health.__main__.detect_stale_loops",
+            return_value={"unreadable": {"x.yml": "RuntimeError: dead"}},
+        ):
+            rc = main_sensor_liveness()
+        assert rc == 1
+        assert "sensor_liveness UNREADABLE x.yml" in capsys.readouterr().out
+        _integrity.assert_called_once()
+
     def test_runs_dispatch_integrity_after_liveness(self, _integrity: Any) -> None:
         with patch("scripts.convergence_health.__main__.detect_stale_loops", return_value={}):
             assert main_sensor_liveness(profile="p") == 0

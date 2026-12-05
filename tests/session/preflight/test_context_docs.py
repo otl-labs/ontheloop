@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts.contract_rules import parse_yaml
+from scripts.history_scrub import commit_map
 from scripts.preflight import _common as preflight_common
 
 boto3 = pytest.importorskip("boto3")
@@ -371,7 +372,7 @@ class TestEndstateStampRefResolves:
 
     def test_stamp_ref_names_commit_hashing_to_the_stamped_fingerprint(self, tmp_path: Path) -> None:
         _result, recorded = self._drive_drift(tmp_path)
-        ref = self._recorded_show_ref(recorded)
+        ref = commit_map.load(self._repo_root()).new_for(self._recorded_show_ref(recorded))
         root = str(self._repo_root())
         self._assert_commit_present(root, ref)
         show = subprocess.run(

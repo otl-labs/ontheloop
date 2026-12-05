@@ -76,6 +76,7 @@ FIELD_CLASSES: dict[str, str] = {
     "PlanDocument.introduces": "hashed",
     "PlanDocument.principal": "excluded",
     "PlanDocument.gate_rounds": "excluded",
+    "PlanDocument.item_outcomes": "excluded",
     "ScopeEntry.file": "hashed",
     "ScopeEntry.action": "excluded",
     "ScopeEntry.purpose": "excluded",

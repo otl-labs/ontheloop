@@ -122,6 +122,43 @@ def reviews(
     return out
 
 
+_SCOUT_ITEM = re.compile(r"^(decision[- ])?scout\b", re.IGNORECASE)
+
+
+def plan_cites(plan: Any, tree: plan_fingerprint.Tree) -> tuple[str, ...] | None:
+    """The plan's cites as dec:N (clause suffix dropped) from Decision 288's extractor, None when it fails."""
+    try:
+        cites = plan_edges.extract_edges(plan, tree.edge_map).cites
+    except FP_ERRORS:
+        return None
+    return tuple(sorted({c.split("#", 1)[0] for c in cites}))
+
+
+def _leaves(node: Any) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [x for v in node.values() for x in _leaves(v)]
+    if isinstance(node, list):
+        return [x for v in node for x in _leaves(v)]
+    return []
+
+
+def final_plan_text(text: str | None) -> str | None:
+    """The plan's string leaves joined by newlines, without gate_rounds, cites or transcribed scout context items."""
+    try:
+        plan = yaml.safe_load(text) if text else None
+    except yaml.YAMLError:
+        return None
+    if not isinstance(plan, dict):
+        return None
+    body = {k: v for k, v in plan.items() if k not in ("gate_rounds", "cites")}
+    context = body.get("context")
+    if isinstance(context, list):
+        body["context"] = [c for c in context if not (isinstance(c, str) and _SCOUT_ITEM.match(c.strip()))]
+    return "\n".join(_leaves(body))
+
+
 def enrich(
     pr: PrFacts,
     row: Row,
@@ -166,6 +203,11 @@ def enrich(
             continue
         head.subject_key = key
         head.in_session = rounds.get(key, [])
+        if row.alignment_severities:
+            head.plan_cites = plan_cites(plan, tree)
+    if row.alignment_severities and len(paths) == 1 and pr.heads:
+        last = max(pr.heads, key=lambda h: h.committed_at)
+        pr.final_plan_text = final_plan_text(show_at(last.sha, paths[0]))
 
 
 def rescout_heads(gaps: list[dict[str, str]], persona: str) -> frozenset[str]:

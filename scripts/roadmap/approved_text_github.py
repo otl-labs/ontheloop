@@ -102,7 +102,11 @@ def _get(url: str, deadline: prov.Deadline) -> Any:
     return http_get(url, token(), min(float(REQUEST_TIMEOUT), max(deadline.remaining(), 0.1)))
 
 
-def _is_ancestor(root: Path, sha: str) -> bool:
+def _is_ancestor(root: Path, sha: str, translate: prov.Translate | None = None) -> bool:
+    try:
+        sha = translate(sha) if translate is not None else sha
+    except ValueError as exc:
+        raise GitHubError(f"commit map: {exc}") from exc
     result = subprocess.run(
         ["git", "merge-base", "--is-ancestor", sha, "origin/main"], cwd=root, capture_output=True, text=True, encoding="utf-8"
     )
@@ -155,12 +159,19 @@ def _approver(entries: list[dict[str, Any]]) -> str | None:
     return None
 
 
-def lookup(slug: str, approved: str, root: Path, deadline: prov.Deadline, repo: str | None = None) -> Verdict:
+def lookup(
+    slug: str,
+    approved: str,
+    root: Path,
+    deadline: prov.Deadline,
+    repo: str | None = None,
+    translate: prov.Translate | None = None,
+) -> Verdict:
     """APPROVED only for a main-dispatched run in the approval workflow's own runs list (newest first, read a page at a
     time) with this title, a successful approve job and an approved entry for approved-text; the first such run ends
     the lookup. At most CANDIDATE_RUNS viable runs are checked across pages; once spent no further page is read and
-    no further git placement is made. UNVERIFIED on any transport, deadline or git failure before a match; else
-    MISSING."""
+    no further git placement is made. A run's head_sha passes through `translate` before it is placed. UNVERIFIED on
+    any transport, deadline, git or translation failure before a match; else MISSING."""
     repo = repo or repo_identity.full_name()
     title = run_title(slug, approved)
     checked = 0
@@ -173,7 +184,7 @@ def lookup(slug: str, approved: str, root: Path, deadline: prov.Deadline, repo: 
                     and run.get("head_branch") == "main"
                     and not _cannot_hold_approval(run)
                     and isinstance(run.get("head_sha"), str)
-                    and _is_ancestor(root, run["head_sha"])
+                    and _is_ancestor(root, run["head_sha"], translate)
                 ):
                     continue
                 checked += 1
@@ -198,15 +209,19 @@ def resolve(
     *,
     informational: bool,
     event_name: str | None = None,
+    translate: prov.Translate | None = None,
 ) -> tuple[Verdict | None, str, str | None]:
-    """The two checks' shared seam: (verdict, mode, info). A push skips the lookup (verdict None)."""
+    """The two checks' shared seam: (verdict, mode, info). A push skips the lookup (verdict None). `translate` (old SHA
+    to new) reaches the grandfather ref and every approval run's head_sha."""
     event = os.environ.get("GITHUB_EVENT_NAME") if event_name is None else event_name
     check_mode = prov.mode(in_push, event == "pull_request")
     if check_mode == prov.SKIP:
         return None, check_mode, None
-    verdict = prov.provenance(slug, sidecar, root, lambda s, d: lookup(s, d, root, deadline))
+    verdict = prov.provenance(
+        slug, sidecar, root, lambda s, d: lookup(s, d, root, deadline, translate=translate), translate=translate
+    )
     if verdict.kind == prov.GRANDFATHERED and informational and check_mode == prov.ENFORCE:
-        seen = lookup(slug, approved_words.approved_digest(sidecar), root, deadline)
+        seen = lookup(slug, approved_words.approved_digest(sidecar), root, deadline, translate=translate)
         return verdict, check_mode, f"lookup (informational): {seen.kind} auth={auth_label()}"
     return verdict, check_mode, None
 

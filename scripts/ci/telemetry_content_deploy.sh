@@ -20,13 +20,21 @@ fail() {
   exit 1
 }
 
+# FIRST_BASE is a pre-rewrite SHA after a history rewrite: it reads through the commit map at origin/main (the reader
+# is stdlib-only, imported from this script's own repository), and a failed translation never falls back to the raw SHA.
+translate_first_base() {
+  PYTHONPATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" python3 -m scripts.history_scrub.commit_map new-for \
+    --root . "$FIRST_BASE"
+}
+
 summary() {
-  local out="${GITHUB_STEP_SUMMARY:-/dev/stdout}" base protective=() bundle=()
+  local out="${GITHUB_STEP_SUMMARY:-/dev/stdout}" base first protective=() bundle=()
+  first=$(translate_first_base) || fail "translate-range-start"
   mapfile -t protective <"${PROTECTIVE_PATHS_FILE:?}" || fail "read-protective-paths"
   mapfile -t bundle <"${BUNDLE_PATHS_FILE:?}" || fail "read-bundle-paths"
   base="${RECORD_SHA:-}"
   if [ -z "$base" ] || [ "$base" = "rebaseline" ]; then
-    base="$FIRST_BASE"
+    base="$first"
   fi
   git rev-parse --verify --quiet "${base}^{commit}" >/dev/null || fail "resolve-range-start"
   {
@@ -34,9 +42,9 @@ summary() {
     echo
     echo "### Why this asks you, and the evidence"
     if [ -z "${RECORD_SHA:-}" ]; then
-      echo "- First deploy of the reader: the range starts at ${FIRST_BASE}."
+      echo "- First deploy of the reader: the range starts at ${first}."
     elif [ "${RECORD_SHA}" = "rebaseline" ]; then
-      echo "- Rebaseline dispatch: the range starts at ${FIRST_BASE} and the baseline checks were skipped."
+      echo "- Rebaseline dispatch: the range starts at ${first} and the baseline checks were skipped."
     else
       echo "- Last recorded deploy: ${RECORD_SHA}"
     fi

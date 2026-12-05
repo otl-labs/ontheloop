@@ -24,6 +24,7 @@ import yaml
 from scripts.checks import _common
 from scripts.checks.decisions import _baseline
 from scripts.checks.decisions.append_only_rule import compare, prepare_lines
+from scripts.history_scrub.commit_map import CommitMap, CommitMapError
 
 ANCHOR = "7b67e21d70f733f7137875195a16e71f59822a9c"  # pragma: allowlist secret
 _FIXTURE_MERGE = "660d5b54cb841110a1ae375a66f26cd3bf67a50d"  # pragma: allowlist secret
@@ -93,16 +94,16 @@ def _block(bodies: dict[str, dict[int, str]], number: int) -> str:
     return bodies[_LIVE].get(number) or bodies[_ARCHIVE].get(number) or ""
 
 
-def _has_annotation(bodies: dict[str, dict[int, str]], number: int, short: str) -> bool:
+def _has_annotation(bodies: dict[str, dict[int, str]], number: int, shorts: tuple[str, ...]) -> bool:
     for rel in _CORPUS:
         block = bodies[rel].get(number)
-        if block and any(ln.startswith(_UPDATE_PREFIX) and short in ln for ln in block.splitlines()):
+        if block and any(ln.startswith(_UPDATE_PREFIX) and any(s in ln for s in shorts) for ln in block.splitlines()):
             return True
     return False
 
 
-def _commits(root: Path, head: str) -> list[tuple[str, str]]:
-    out = _git(root, ["log", "--first-parent", "--reverse", "--format=%H%x09%s", f"{ANCHOR}..{head}", "--", *_CORPUS])
+def _commits(root: Path, head: str, anchor: str) -> list[tuple[str, str]]:
+    out = _git(root, ["log", "--first-parent", "--reverse", "--format=%H%x09%s", f"{anchor}..{head}", "--", *_CORPUS])
     pairs = []
     for line in out.splitlines():
         sha, _, subject = line.partition("\t")
@@ -110,8 +111,8 @@ def _commits(root: Path, head: str) -> list[tuple[str, str]]:
     return pairs
 
 
-def _replay(root: Path, head: str, rows: list[dict]) -> tuple[Result, set[tuple[str, int]]]:
-    commits = _commits(root, head)
+def _replay(root: Path, head: str, rows: list[dict], mapping: CommitMap) -> tuple[Result, set[tuple[str, int]]]:
+    commits = _commits(root, head, mapping.new_for(ANCHOR))
     result = Result(merges=len(commits), replayed=[sha for sha, _ in commits])
     position = {sha: i for i, (sha, _) in enumerate(commits)}
     pending = {(r["merge"], r["decision"]) for r in rows if r["merge"] in position}
@@ -126,7 +127,8 @@ def _replay(root: Path, head: str, rows: list[dict]) -> tuple[Result, set[tuple[
             raise CensusError(f"cannot read corpus at {sha[:8]} or its parent")
         prev_sha, prev_bodies = sha, cur
         for merge, number in list(pending):
-            if position[merge] < idx and _has_annotation(cur, number, merge[:8]):
+            shorts = tuple(sha[:8] for sha in mapping.aliases(merge))
+            if position[merge] < idx and _has_annotation(cur, number, shorts):
                 satisfied.add((merge, number))
                 pending.discard((merge, number))
         by_number: dict[int, Finding] = {}
@@ -144,18 +146,27 @@ def _replay(root: Path, head: str, rows: list[dict]) -> tuple[Result, set[tuple[
 
 
 def census(root: Path, head: str = "HEAD") -> Result:
+    """The census over `head`; ANCHOR, the fixture merge and ledger rows read through the commit map at origin/main."""
+    try:
+        return _census(root, head, CommitMap(root))
+    except CommitMapError as exc:
+        raise CensusError(f"commit map unusable: {exc}") from exc
+
+
+def _census(root: Path, head: str, mapping: CommitMap) -> Result:
     if _common.run(
         ["git", "rev-parse", "--verify", "--quiet", f"{head}^{{commit}}"], capture_output=True, cwd=root
     ).returncode:
         raise CensusError(f"head {head} does not resolve to a commit")
-    anc = _common.run(["git", "merge-base", "--is-ancestor", ANCHOR, head], capture_output=True, cwd=root).returncode
+    anchor = mapping.new_for(ANCHOR)
+    anc = _common.run(["git", "merge-base", "--is-ancestor", anchor, head], capture_output=True, cwd=root).returncode
     if anc != 0:
         raise CensusError("anchor is not an ancestor of head (shallow clone or wrong head)")
-    rows = _ledger(root)
+    rows = [{**row, "merge": mapping.new_for(row["merge"])} for row in _ledger(root)]
     head_sha = _git(root, ["rev-parse", f"{head}^{{commit}}"]).strip()
-    result, satisfied = _replay(root, head, rows)
+    result, satisfied = _replay(root, head, rows, mapping)
     result.head = head_sha
-    fixture_merge, fixture_numbers = SELF_TEST_FIXTURE
+    fixture_merge, fixture_numbers = mapping.new_for(SELF_TEST_FIXTURE[0]), SELF_TEST_FIXTURE[1]
     flagged = {f.decision for f in result.findings if f.merge == fixture_merge}
     result.self_test_ok = set(fixture_numbers) <= flagged
     by_key = {(f.merge, f.decision): f for f in result.findings}

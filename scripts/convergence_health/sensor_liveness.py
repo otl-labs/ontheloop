@@ -12,11 +12,11 @@ anywhere (a second register over the same population is the drift-by-design NS6 
 on an empty result by DEFAULT -- the production chain `main_sensor_liveness -> detect_stale_loops
 -> derive_scheduled_peers` passes no override, so fail-loud is inherited, never opt-in.
 
-THRESHOLD IS DERIVED FROM EACH CRON: `cron_period_seconds` is a bounded 5-field shape matcher (no
-croniter) covering the four live shapes; anything else raises. `staleness_threshold_seconds`
-clamps 2x the nominal period into [24h, 45d] -- the floor tolerates best-effort scheduled delivery,
-the ceiling is the largest threshold whose first bucket [T, 2T) still fits the 90-day Actions
-run-retention window, so a `run:{id}` anchor never flips to `intro:{sha}` mid-bucket.
+THRESHOLD IS DERIVED FROM EACH CRON: `cron_period_seconds` is a bounded 5-field shape matcher (no croniter) covering the four
+live shapes; anything else raises. `staleness_threshold_seconds` clamps 2x the nominal period into [24h, 45d] -- the floor
+tolerates best-effort scheduled delivery, the ceiling is the largest threshold whose first bucket [T, 2T) still fits the 90-day
+Actions run-retention window, so a `run:{id}` anchor never flips to `intro:{sha}` mid-bucket. Register rows with liveness_floor
+tight use the tighter cadence floor in sensor_liveness_dispatch.py.
 
 EPISODE GRAIN: the open matcher keys on (loop, leg) -- cadence (schedule stopped firing) and
 success (fires on cadence, never succeeds; PLAN-monitor-liveness-sweep) resolve independently -- so
@@ -36,7 +36,7 @@ filed rec. FLEET COLLAPSE: `FLEET_COLLAPSE_MIN_STALE` simultaneously-stale peers
 `__fleet__` episode (per-loop episodes suppressed, never closed) whose bucket derives from its OWN
 anchor age -- never `min(bucket over stale peers)`, non-monotonic and able to silently mute an
 acknowledged fleet outage. FAIL LOUDLY, NO OUTBOX (Decision 84 I-4): every external dependency is
-injected, and a dead query raises rather than reporting an empty, reassuring population.
+injected, and a dead query is named per peer (sensor_liveness_peers) and reds the step -- never read as fresh.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ from scripts import repo_identity
 from scripts.convergence_health.approvals import _make_github_caller
 from scripts.convergence_health.code_drift import _assert_full_history
 from scripts.convergence_health.record import _parse_utc
-from scripts.convergence_health.sensor_liveness_dispatch import newer_cadence_run
+from scripts.convergence_health.sensor_liveness_dispatch import cadence_floor, fleet_floor, newer_cadence_run
 from scripts.convergence_health.sensor_liveness_episodes import (
     RESOLVED_REC_STATUSES as RESOLVED_REC_STATUSES,  # re-export: tests reach it via sl.RESOLVED_REC_STATUSES
 )
@@ -267,7 +267,7 @@ def _assess_peer(
     """One peer's threshold, anchor, age and bucket -- shared by detect_stale_loops and
     --liveness-probe so the two never compute staleness differently. `query_suffix` lets
     sensor_liveness_success.py reuse this arithmetic; the cadence default ("") is unchanged."""
-    threshold = _peer_threshold_seconds(crons)
+    threshold = cadence_floor(loop, _peer_threshold_seconds(crons), min(map(cron_period_seconds, crons)), query_suffix)
     run = newer_cadence_run(
         _query_last_run(loop, caller, api_base, query_suffix=query_suffix), loop, caller, api_base, query_suffix=query_suffix
     )
@@ -475,7 +475,7 @@ def _reconcile_leg(
     now = ctx["now"]
     if len(stale) >= FLEET_COLLAPSE_MIN_STALE:
         since_ts = max(info["anchor_ts"] for info in stale.values())
-        threshold = fleet_threshold_seconds(peers)
+        threshold = fleet_floor(fleet_threshold_seconds(peers), stale)
         age = (now - since_ts).total_seconds()
         fleet_info = {
             "loop": _FLEET_LOOP_KEY,
@@ -519,7 +519,7 @@ def detect_stale_loops(
     if peers is None:
         peers = derive_scheduled_peers()
 
-    from scripts.convergence_health.sensor_liveness_success import assess_success_leg  # noqa: PLC0415
+    from scripts.convergence_health.sensor_liveness_peers import assess_peers  # noqa: PLC0415
 
     token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
     caller = gh_caller or _make_github_caller(token)
@@ -528,18 +528,8 @@ def detect_stale_loops(
     api_base = f"https://api.github.com/repos/{owner}/{repo}"
     states = _query_workflow_states(caller, api_base)
 
-    cadence: dict[str, _Info] = {}
-    success: dict[str, _Info] = {}
-    for loop, crons in sorted(peers.items()):
-        c_info = _assess_peer(loop, crons, caller, runner, now, api_base)
-        c_info["state"] = states.get(loop)
-        c_info["leg"] = "cadence"
-        cadence[loop] = c_info
-
-        s_info = assess_success_leg(loop, crons, caller, runner, now, api_base)
-        s_info["state"] = states.get(loop)
-        s_info["leg"] = "success"
-        success[loop] = s_info
+    cadence, success, unreadable = assess_peers(peers, caller, runner, now, api_base, states)
+    readable = {loop: crons for loop, crons in peers.items() if loop not in unreadable}
 
     cadence_stale = {loop: info for loop, info in cadence.items() if info["bucket"] > 0}
     success_stale = {loop: info for loop, info in success.items() if info["bucket"] > 0}
@@ -547,6 +537,7 @@ def detect_stale_loops(
         "peers": len(peers),
         "stale": sorted(cadence_stale),
         "stale_success": sorted(success_stale),
+        "unreadable": unreadable,
         "filed": [],
         "updated": [],
         "unchanged": [],
@@ -569,8 +560,8 @@ def detect_stale_loops(
         "resolved_cache": {},
     }
 
-    _reconcile_leg("cadence", cadence_stale, peers, open_recs, resolved_recs, ctx, result)
-    _reconcile_leg("success", success_stale, peers, open_recs, resolved_recs, ctx, result)
+    _reconcile_leg("cadence", cadence_stale, readable, open_recs, resolved_recs, ctx, result)
+    _reconcile_leg("success", success_stale, readable, open_recs, resolved_recs, ctx, result)
 
     return result
 

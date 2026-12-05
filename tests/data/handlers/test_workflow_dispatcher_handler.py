@@ -22,6 +22,10 @@ JWT = "eyJFAKEJWTSECRET"
 TOKEN = "ghs_FAKETOKENSECRET"
 
 
+def _run(run_id: int, event: str = "schedule", branch: str = "main", conclusion: str | None = "success") -> dict[str, Any]:
+    return {"id": run_id, "event": event, "head_branch": branch, "conclusion": conclusion}
+
+
 class FakeApi:
     def __init__(self, runs: dict[str, Any], dispatch: Any = None, dispatch_error: Exception | None = None) -> None:
         self.runs = runs
@@ -88,7 +92,7 @@ def test_smoke_lists_schedules_and_reads_no_secret(monkeypatch: pytest.MonkeyPat
     boto3 = MagicMock()
     monkeypatch.setitem(__import__("sys").modules, "boto3", boto3)
     result = wdh.handler({}, None)
-    assert result == {"status": "smoke", "schedules": ["convergence-health", "main-canary", "terraform-drift"]}
+    assert result == {"status": "smoke", "schedules": sorted(wdh.load_register()["schedules"])}
     assert not boto3.client.called
 
 
@@ -128,7 +132,7 @@ def test_happy_path_dispatches_and_revokes(wired: dict[str, Any], caplog: pytest
     method, path, body = api.calls[1]
     assert (method, path) == ("POST", "/repos/otl-labs/ontheloop/actions/workflows/terraform-drift.yml/dispatches")
     assert body == {"ref": "main", "return_run_details": True}
-    assert re.search(r"/runs\?created=>=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ&per_page=1$", api.calls[0][1])
+    assert re.search(r"/runs\?created=>=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ&per_page=100$", api.calls[0][1])
     assert wired["revoked"] == [TOKEN]
     assert "status=dispatched schedule=terraform-drift workflow=terraform-drift.yml run_id=99" in caplog.text
     _no_secret_in_logs(caplog)
@@ -147,7 +151,7 @@ def test_200_without_run_id(wired: dict[str, Any]) -> None:
 @pytest.mark.parametrize("extra", [{}, {"force_dispatch": True}])
 def test_recent_run_skips_and_revokes(wired: dict[str, Any], caplog: pytest.LogCaptureFixture, extra: dict) -> None:
     caplog.set_level(logging.INFO, logger=wdh.__name__)
-    api = FakeApi({"total_count": 1, "workflow_runs": [{"id": 7}]})
+    api = FakeApi({"total_count": 1, "workflow_runs": [_run(7)]})
     result = wdh.handler({"schedule": "convergence-health", **extra}, None, api=api)
     assert result == {
         "status": "skipped",
@@ -162,7 +166,33 @@ def test_recent_run_skips_and_revokes(wired: dict[str, Any], caplog: pytest.LogC
 
 def test_recent_count_without_runs_list(wired: dict[str, Any]) -> None:
     result = wdh.handler({"schedule": "convergence-health"}, None, api=FakeApi({"total_count": 2}))
-    assert result["status"] == "skipped" and result["recent_run_id"] is None
+    assert result["status"] == "dispatched"
+
+
+def _dispatch_status(wired: dict[str, Any], runs: list[dict[str, Any]]) -> dict[str, Any]:
+    api = FakeApi({"total_count": len(runs), "workflow_runs": runs}, dispatch={"workflow_run_id": 5})
+    return wdh.handler({"schedule": "convergence-health"}, None, api=api)
+
+
+def test_a_workflow_run_event_run_in_the_window_does_not_skip_the_dispatch(wired: dict[str, Any]) -> None:
+    assert _dispatch_status(wired, [_run(1, event="workflow_run")])["status"] == "dispatched"
+
+
+def test_a_stood_down_schedule_run_does_not_skip_the_dispatch(wired: dict[str, Any]) -> None:
+    assert _dispatch_status(wired, [_run(1, conclusion="skipped")])["status"] == "dispatched"
+
+
+def test_an_in_progress_scheduled_run_skips(wired: dict[str, Any]) -> None:
+    result = _dispatch_status(wired, [_run(1, event="push"), _run(4, conclusion=None)])
+    assert result["status"] == "skipped" and result["recent_run_id"] == 4
+
+
+def test_a_feature_branch_dispatch_does_not_skip_the_dispatch(wired: dict[str, Any]) -> None:
+    assert _dispatch_status(wired, [_run(1, event="workflow_dispatch", branch="dev")])["status"] == "dispatched"
+
+
+def test_a_cancelled_schedule_run_does_not_skip_the_dispatch(wired: dict[str, Any]) -> None:
+    assert _dispatch_status(wired, [_run(1, conclusion="cancelled")])["status"] == "dispatched"
 
 
 def test_dispatch_422_raises_and_revokes(wired: dict[str, Any]) -> None:
@@ -185,7 +215,7 @@ def test_default_api_is_constructed(wired: dict[str, Any], monkeypatch: pytest.M
     built: list[FakeApi] = []
 
     def factory() -> FakeApi:
-        built.append(FakeApi({"total_count": 1, "workflow_runs": [{"id": 3}]}))
+        built.append(FakeApi({"total_count": 1, "workflow_runs": [_run(3)]}))
         return built[0]
 
     monkeypatch.setattr(gat, "GitHubApi", factory)
@@ -200,7 +230,13 @@ def test_read_key_refuses_outside_secret() -> None:
 
 def test_real_register_has_the_three_rows() -> None:
     register = wdh.load_register()
-    assert sorted(register["schedules"]) == ["convergence-health", "main-canary", "terraform-drift"]
+    assert {"convergence-health", "main-canary", "terraform-drift"} <= set(register["schedules"])
+    scheduled = {
+        p.name
+        for p in (wdh.REGISTER_PATH.parents[3] / ".github" / "workflows").glob("*.yml")
+        if "schedule" in ((lambda d: d.get("on", d.get(True)) or {})(yaml.safe_load(p.read_text(encoding="utf-8"))) or {})
+    }
+    assert {r["workflow"] for r in register["schedules"].values()} == scheduled
     assert register["repository"] == repo_identity.full_name()
 
 

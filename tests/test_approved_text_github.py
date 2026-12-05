@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import urllib.error
 from pathlib import Path
@@ -264,6 +265,28 @@ def test_a_sha_git_cannot_place_reads_unverified(repo, monkeypatch):
     root, _, _ = repo
     verdict, _ = _lookup([approval_run(SLUG, DIGEST, "0" * 40)], root, monkeypatch=monkeypatch)
     assert verdict.kind == prov.UNVERIFIED and "git cannot place" in verdict.detail
+
+
+def test_approval_run_head_sha_resolves_through_an_injected_translate(repo, monkeypatch):
+    root, main_sha, _ = repo
+    old = "ab" * 20
+    verdict, _ = _lookup([approval_run(SLUG, DIGEST, old)], root, monkeypatch=monkeypatch)
+    assert verdict.kind == prov.UNVERIFIED
+    assert "translate" in inspect.signature(gh.lookup).parameters, "lookup takes no injected translate"
+    monkeypatch.setattr(gh, "http_get", Api([approval_run(SLUG, DIGEST, old)]))
+    verdict = gh.lookup(SLUG, DIGEST, root, prov.Deadline(30), translate=lambda sha: main_sha if sha == old else sha)
+    assert verdict.kind == prov.APPROVED and "run 9100" in verdict.detail
+
+
+def test_a_head_sha_the_commit_map_cannot_translate_reads_unverified(repo, monkeypatch):
+    root, main_sha, _ = repo
+
+    def broken(sha: str) -> str:
+        raise ValueError("line 2: malformed")
+
+    monkeypatch.setattr(gh, "http_get", Api([approval_run(SLUG, DIGEST, main_sha)]))
+    verdict = gh.lookup(SLUG, DIGEST, root, prov.Deadline(30), translate=broken)
+    assert verdict == prov.Verdict(prov.UNVERIFIED, "commit map: line 2: malformed")
 
 
 def test_only_the_dedicated_token_variable_is_read(repo, monkeypatch):
@@ -533,6 +556,18 @@ class TestResolve:
         assert len(double.run_list_calls()) == 1
         verdict, _, info = gh.resolve(*args, informational=False, event_name="pull_request")
         assert verdict.kind == prov.GRANDFATHERED and info is None
+
+    def test_resolve_passes_the_translate_to_the_grandfather_ref_and_the_lookup(self, tmp_path, monkeypatch):
+        root, ref, sidecar = self._repo(tmp_path, monkeypatch)
+        old = "ab" * 20
+        monkeypatch.setattr(prov, "GRANDFATHER_REF", old)
+        double = Api([approval_run(SLUG, approved_words.approved_digest(sidecar), old)])
+        monkeypatch.setattr(gh, "http_get", double)
+        args = (SLUG, sidecar, root, False, prov.Deadline(30))
+        verdict, _, info = gh.resolve(
+            *args, informational=True, event_name="pull_request", translate=lambda sha: ref if sha == old else sha
+        )
+        assert verdict.kind == prov.GRANDFATHERED and info == "lookup (informational): APPROVED auth=anonymous"
 
 
 class TestCliErrors:

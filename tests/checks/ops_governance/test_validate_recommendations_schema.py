@@ -3,7 +3,10 @@
 import json
 import sys
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
+
+import pytest
 
 from scripts.checks import registry
 from scripts.checks.ops_governance.validate_recommendations_schema import validate_recommendations_schema
@@ -94,16 +97,24 @@ class TestValidateRecommendationsSchema:
             validate_recommendations_schema(failed)
         assert "Recommendations schema validation" in failed
 
-    def test_fails_on_oserror_reading_jsonl(self, tmp_path: Path) -> None:
+    def test_fails_on_oserror_reading_jsonl(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """An OSError raised while reading the (existing) JSONL file is reported, not raised."""
-        self._write_jsonl(tmp_path, [self._VALID_REC])
+        jsonl = self._write_jsonl(tmp_path, [self._VALID_REC])
+        real_read_text = Path.read_text
+
+        def read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+            if self == jsonl:
+                raise OSError("disk error")
+            return real_read_text(self, *args, **kwargs)
+
         with (
             patch("scripts.checks._common.ROOT", tmp_path),
-            patch("pathlib.Path.read_text", side_effect=OSError("disk error")),
+            patch.object(Path, "read_text", autospec=True, side_effect=read_text),
         ):
             failed: list[str] = []
             validate_recommendations_schema(failed)
         assert "Recommendations schema validation" in failed
+        assert "Could not read JSONL file: disk error" in capsys.readouterr().out
 
     def test_fails_when_acceptance_contains_python_c(self, tmp_path: Path) -> None:
         """An acceptance field containing 'python -c' triggers a schema error."""

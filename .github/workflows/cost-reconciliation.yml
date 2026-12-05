@@ -26,7 +26,6 @@ permissions:
 
 jobs:
   reconcile:
-    if: (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -56,12 +55,15 @@ jobs:
 
       - name: Resolve month + invoice key
         id: resolve
+        env:
+          INPUT_MONTH: ${{ inputs.month }}
+          INPUT_INVOICE_S3_KEY: ${{ inputs.invoice_s3_key }}
         run: |
-          MONTH="${{ inputs.month }}"
+          MONTH="$INPUT_MONTH"
           if [ -z "$MONTH" ]; then
             MONTH=$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)
           fi
-          KEY="${{ inputs.invoice_s3_key }}"
+          KEY="$INPUT_INVOICE_S3_KEY"
           if [ -z "$KEY" ]; then
             KEY="${MONTH}.json"
           fi
@@ -70,15 +72,17 @@ jobs:
 
       - name: Download monthly invoice snapshot
         id: download
+        env:
+          INVOICE_KEY: ${{ steps.resolve.outputs.invoice_key }}
         run: |
           mkdir -p /tmp/cost-reconciliation
-          if aws s3 cp "s3://agent-platform-data-lake/cost-invoices/${{ steps.resolve.outputs.invoice_key }}" \
+          if aws s3 cp "s3://agent-platform-data-lake/cost-invoices/${INVOICE_KEY}" \
               /tmp/cost-reconciliation/snapshot.json; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "### cost-reconciliation: no invoice snapshot found" >> "$GITHUB_STEP_SUMMARY"
-            echo "Export invoices to s3://agent-platform-data-lake/cost-invoices/${{ steps.resolve.outputs.invoice_key }} and re-run via workflow_dispatch." >> "$GITHUB_STEP_SUMMARY"
+            echo "Export invoices to s3://agent-platform-data-lake/cost-invoices/${INVOICE_KEY} and re-run via workflow_dispatch." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Run cost reconciliation
@@ -88,17 +92,20 @@ jobs:
         if: steps.download.outputs.present == 'true'
         env:
           DUCKLAKE_WRITER_URL: ${{ secrets.DUCKLAKE_WRITER_URL }}
+          MONTH: ${{ steps.resolve.outputs.month }}
         shell: bash
         run: |
           set -o pipefail
           .venv/bin/python -m scripts.cost_reconciliation \
             --invoice /tmp/cost-reconciliation/snapshot.json \
-            --month "${{ steps.resolve.outputs.month }}" \
+            --month "$MONTH" \
             --report-out /tmp/cost-reconciliation/report.md \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload private report to S3
         if: steps.download.outputs.present == 'true'
+        env:
+          MONTH: ${{ steps.resolve.outputs.month }}
         run: |
           aws s3 cp /tmp/cost-reconciliation/report.md \
-            "s3://agent-platform-data-lake/cost-reconciliation-reports/${{ steps.resolve.outputs.month }}.md"
+            "s3://agent-platform-data-lake/cost-reconciliation-reports/${MONTH}.md"

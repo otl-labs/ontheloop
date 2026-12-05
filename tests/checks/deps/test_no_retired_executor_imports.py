@@ -14,6 +14,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import yaml
+
 _REPO = Path(__file__).resolve().parents[3]
 _ROOTS = ("scripts", "src", "tests")
 _DELETED_PATHS = (
@@ -49,12 +51,19 @@ _HISTORY = (
 )
 # path -> reason. Each must still match the pattern, or the test fails so the exemption leaves with the fix.
 _EXEMPT: dict[str, str] = {
-    ".github/prompts/scheduled/rec-curator.prompt.md": "Lambda-packaged (data-pipeline); follow-on rec owns the edit",
     "config/agent/verification_registry/entries/rec-3219-life1-tree-paths-rehomed.yaml": "evidence asserts roadmap text",
     "config/agent/verification_registry/entries/roadmap-exr050809-concept-coverage.yaml": "evidence asserts roadmap text",
     "config/agent/verification_registry/entries/t414-offline-persona-eval-lane.yaml": "evidence asserts roadmap text",
     "scripts/test_coverage_checker.py": "the fixed rec-2709 roster of 23 historical test homes",
 }
+# tier item id -> reason. Each listed entry must still match the pattern, so a fixed item forces its exemption out.
+_ROADMAP_EXEMPT: dict[str, str] = {
+    "T1.5": "rec-5916 re-grounds its deleted-path scope entries",
+    "T2.29": "rec-5916 re-grounds its deleted-path scope entries",
+    "T2.30": "rec-5916 re-grounds its deleted-path scope entries",
+    "T4.21": "a planned new test_executor_boundary_guard.py, not a deleted path",
+}
+_DEAD_STATUSES = frozenset({"complete", "reserved"})
 
 
 def _absolute_module(node: ast.ImportFrom, package: tuple[str, ...]) -> str | None:
@@ -167,3 +176,38 @@ def test_every_reference_form_is_caught(tmp_path: Path) -> None:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text, encoding="utf-8")
     assert sorted(live_offenders(tmp_path)) == sorted(forms)
+
+
+def _live_scope_hits(roadmap: Path) -> dict[str, list[str]]:
+    items = yaml.safe_load(roadmap.read_text(encoding="utf-8"))["tier_items"]
+    hits: dict[str, list[str]] = {}
+    for item in items:
+        if item.get("status") in _DEAD_STATUSES:
+            continue
+        matched = [str(e) for e in (item.get("files_in_scope") or []) if re.search(_TEXT_PATTERN, str(e))]
+        if matched:
+            hits[str(item["id"])] = matched
+    return hits
+
+
+def test_no_live_tier_item_scopes_a_deleted_path() -> None:
+    hits = _live_scope_hits(_REPO / "docs" / "ROADMAP-PLATFORM.yaml")
+    assert set(hits) - set(_ROADMAP_EXEMPT) == set(), "a live tier item scopes a deleted executor path: re-point it"
+    assert set(_ROADMAP_EXEMPT) - set(hits) == set(), (
+        "an exempted tier item no longer scopes a deleted path: drop its exemption"
+    )
+
+
+def test_live_scope_reader_handles_missing_null_and_unknown_status(tmp_path: Path) -> None:
+    roadmap = tmp_path / "r.yaml"
+    roadmap.write_text(
+        "tier_items:\n"
+        "  - {id: A, status: complete, files_in_scope: [scripts/executor/x.py]}\n"
+        "  - {id: B, status: reserved, files_in_scope: [scripts/executor/x.py]}\n"
+        "  - {id: C, status: weird, files_in_scope: [scripts/executor/x.py]}\n"
+        "  - {id: D, status: open, files_in_scope: null}\n"
+        "  - {id: E, status: open}\n"
+        "  - {id: F, status: open, files_in_scope: [config/agent/executor/capabilities.yaml]}\n",
+        encoding="utf-8",
+    )
+    assert _live_scope_hits(roadmap) == {"C": ["scripts/executor/x.py"]}
