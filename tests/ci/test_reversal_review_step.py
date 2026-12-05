@@ -23,7 +23,8 @@ def _step() -> dict[str, Any]:
 
 def test_step_runs_the_sensor_before_the_capacity_steps() -> None:
     names = [s.get("name") for s in _steps()]
-    assert names.index(NAME) == names.index("Assert scheduled loop liveness (LSA-02)") + 1
+    heartbeat = "Record liveness sweep heartbeat (rec-6000)"
+    assert names.index(NAME) == names.index(heartbeat) + 1 == names.index("Assert scheduled loop liveness (LSA-02)") + 2
     assert names.index(NAME) < names.index("Measure Actions capacity (rec-5022)")
 
 
