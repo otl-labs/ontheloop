@@ -26,11 +26,12 @@ scope:
       repos/{repo}/pulls/N. Detection reads repos/{repo}/commits/{sha}/check-suites (every page until total_count is
       read) and keeps suites whose app slug is github-actions and conclusion is startup_failure; it never uses a
       filtered run listing for detection (those lag, rec-5909). Each kept suite is resolved to its run by
-      repos/{repo}/actions/runs?head_sha={sha}&per_page=100 matched client-side on check_suite_id; an unmatched suite
+      repos/{repo}/actions/runs?head_sha={sha}&per_page=100, paged until total_count is read (a short page exits 2, as
+      for detection), matched client-side on check_suite_id; an unmatched suite
       is still reported, as run unlisted with a line saying the run index can lag and to re-run in 10 minutes. Per run
       it prints one STARTUP_FAILURE line (run id, workflow path, event, run URL), one hint line labelled inferred, not
       the reason (a fixed table keyed on event: pull_request_target names GitHub's default event-policy block in public
-      repositories and rec-6037; any other event prints "hint: none" in the same line shape), and one line telling the agent to WebFetch the
+      repositories and rec-6037; any other event prints the literal "hint: none"), and one line telling the agent to WebFetch the
       run URL and quote its annotation verbatim as the reason. Last line "startup_failure runs: N". Exit 0 when N is 0,
       1 when N > 0, 2 when any read fails or a page is short of total_count (never 0 on an incomplete read). Every
       GitHub call goes through one injectable GET helper: unauthenticated public REST over urllib to api.github.com,
@@ -40,7 +41,7 @@ scope:
   - file: tests/ci/test_startup_failure_reason.py
     action: Create
     purpose: >-
-      Unit nodes over a fake gh helper (listing, hint table, unlisted run, none found, incomplete or failed read,
+      Unit nodes (none parametrized, so step 1 counts 8) over a fake GET helper (listing, hint table, unlisted run, none found, incomplete or failed read,
       --pr resolution), one node over the recorded fixture of commit 366f5dd1, and one pin that git-ops.yaml's
       wake_signals.ci_green_comment names the reader's command.
   - file: tests/fixtures/startup_failure_reason/check_suites_366f5dd1.json
@@ -58,19 +59,21 @@ scope:
     purpose: >-
       push_pr_ci_merge_flow.wake_signals.ci_green_comment: replace the closing sentence "Unverified: confirm check runs
       via mcp__github__pull_request_read (get_status / get_check_runs) before merging." (the merge gate's
-      required-check leg, Decision 264 cl.1, now does that) with "Before merging, run `bin/venv-python -m
+      required-check leg, Decision 264 cl.1, now does that) with "Before merging, or when no CI wake arrives, run `bin/venv-python -m
       scripts.ci.startup_failure_reason --pr <n>`: a startup_failure run has no check run and no wake, so exit 1 lists
       each with its run URL; WebFetch that URL and quote its annotation verbatim as the reason." Add one terse amendment_log
-      row naming only the plan and rec, and compact one more selectable full row in the same change (Decision 282
-      cl.1 and cl.4; validate_contract_drift enforces both). The file is 308 bytes under its byte budget (config/structural_size_budgets.yaml, 54542): the net change
-      must fit; measure at build time and relieve in Decision 275 cl.3's order (amendment_log rows first), never a raise.
+      row naming only the plan and rec (Decision 282 cl.4). No referenced_repo_paths row: the sentence names a module,
+      which validate_git_ops_contract does not require, and the bytes are needed. The file is 308 bytes under its byte budget (config/structural_size_budgets.yaml, 54542): the net change
+      must fit (critique r1 estimate about +300 B). Re-measure at build time; amendment_compact selects no row today
+      (hypothesis, selected_rows returned []), so if over, relieve by Decision 275 cl.3's next valve (move detail to
+      this plan by citation), never a raise.
 bundled_recommendations: [rec-6048]
-followon_recs: [rec-6051]
+followon_recs: [rec-6051, rec-6053]
 infrastructure_dependencies: []
 acceptance_criteria:
   - A head with a startup_failure check suite is listed with its run id, workflow path, event and run URL, and the CLI exits 1 (rec-6048 acceptance file).
   - >-
-    A pull_request_target run gets the inferred event-policy hint; any other event prints "hint none"; no hint is ever
+    A pull_request_target run gets the inferred event-policy hint; any other event prints "hint: none"; no hint is ever
     printed as the reason.
   - A startup_failure suite whose run is not yet in the run listing is still reported and still exits 1.
   - >-
@@ -169,14 +172,18 @@ context:
   - >-
     Fork settled by a blind Fable consult (/mnt/project-files/trusted-plan-startup-failure/advisor-brief/ADVICE.md):
     session-side reader (this plan) over an Actions workflow_run reporter, which rests on an undocumented trigger for
-    startup_failure and on scraping page markup. Wake: ci.yml's CI-green comment always arrives on an agent PR, so the
-    reader runs at that wake even though the startup_failure run itself sends none.
+    startup_failure and on scraping page markup. Wake: the reader runs at ci.yml's CI-green wake, which arrives on an
+    agent PR unless ci.yml itself ends startup_failure; then no wake arrives at all, and the contract sentence's "or
+    when no CI wake arrives" clause is advisory only. That residual (a wake for a ci.yml startup failure) is rec-6053.
   - >-
     Operator sign-off 2026-12-05 16:27Z ("write the plan"), after asking whether the tool should be an MCP tool or
     Lambda verb: a CLI, because the ducklake-reads MCP server and Lambda verbs serve warehouse reads only, and GitHub
     reads elsewhere (merge gate, merge_step, CI RCA watchdog) are repo code; one GET helper keeps a later move behind
     the change_surface port (T4.1) small.
-  - rec-5999 (ws-ci-reform) reconciles startup_failure runs on main in the CI RCA watchdog; this plan touches no watchdog file and reads PR heads only.
+  - >-
+    rec-5999 (ws-ci-reform) reconciles startup_failure runs on main in the CI RCA watchdog; this plan touches no
+    watchdog file and reads PR heads only. rec-6048's main-side half lands there: the watchdog can call this reader's
+    --sha mode (rec-6048 context narrowed to the PR flow, 2026-12-05).
   - >-
     Related-work check (red_overlap, 2026-12-05, main 88ac2c00): blocked, rule slo_breached only, no shared paths, by
     rec-5906, rec-5936, rec-6033, rec-6047 (product_regression) and rec-6042 (test_defect). Deferral: this plan neither
@@ -184,6 +191,21 @@ context:
     proceeds; the build re-runs red_overlap --plan before its PR and waits on any blocking red (Decision 226).
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5ad9763032c5a6d0dc1197e7a7f3b5f8e8727831c0492c591cffbfdf81774630"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    category_consistency: []
+    findings:
+      - {id: "2b:context.wake", severity: blocking, origin: judgement, anchor: "context[2]", subject: "ci.yml startup_failure gives no CI-green wake; the consult's must-have trigger was dropped", disposition: fixed}
+      - {id: "12n:scope[4].compaction", severity: nit, origin: mechanical, anchor: "scope[4].purpose", subject: "amendment_compact selects no row; relief starts at valve 2", disposition: fixed}
+      - {id: "11:rec-6048.scope_split", severity: nit, origin: judgement, anchor: bundled_recommendations, subject: "main-side half unowned", disposition: fixed}
+      - {id: "11:acceptance_criteria[1].hint_literal", severity: nit, origin: mechanical, anchor: "acceptance_criteria[1]", subject: "hint none vs hint: none", disposition: fixed}
+      - {id: "8:scope[1].fake_gh", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "fake gh helper vs urllib GET helper", disposition: fixed}
+      - {id: "11:scope[0].runs_paging", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "run listing paging rule unstated", disposition: fixed}
+      - {id: "12c:vp[1].expected_literals", severity: nit, origin: judgement, anchor: "verification_plan[0]", subject: "keep the 8 nodes unparametrized", disposition: fixed}
+      - {id: "8:scope[4].referenced_repo_paths", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "decide the referenced_repo_paths row explicitly", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
