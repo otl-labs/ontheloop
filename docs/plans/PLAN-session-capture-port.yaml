@@ -56,13 +56,14 @@ scope:
       false: the next turn's prompt releases the first turn under record_turn's frontier rule D-1; the events file's
       header and first turn record with no end record, the LL-3 prefix rule). ENCODINGS maps (adapter id, scenario
       name) to a builder returning that adapter's evidence: claude_code_transcript a files dict built with
-      tests/fixtures/turn_capture_corpus.py's prompt, assistant and make_files, one prompt then one assistant record
-      per model call and no Stop witness or other hook record (a witness adds a process_event observation, outside the
+      tests/fixtures/turn_capture_corpus.py's prompt, assistant and make_files, per model call one prompt then its
+      assistant record, and no Stop witness or other hook record (a witness adds a process_event observation, outside the
       scenario's observation_types), ended true (usage keys input_tokens, output_tokens, cache_read_input_tokens,
       cache_creation_input_tokens);
       litellm_events an events dict plus host-run bytes built with src/persona_backends/events.py's header,
       turn_record and end_record and tests/fixtures/turn_capture_litellm_cases.py's call, rec and HOST_RUN, the
-      CallRecord token fields set to the scenario's counts. GAPS maps adapter id to the frozenset of
+      CallRecord token fields set to the scenario's counts and reasoning_tokens None (rec()'s default of 30 exceeds
+      tokens_output 20 and 10 and breaks telemetry_observations' at_most row rule). GAPS maps adapter id to the frozenset of
       facts its evidence cannot carry, each either session_close (a close is optional evidence, Decision 228 cl.3) or
       an observation_type: claude_code_transcript none; litellm_events {turn} (LL-3: a persona run has no prompt
       turns). A later adapter adds ENCODINGS and GAPS entries, never a scenario that only
@@ -86,9 +87,12 @@ scope:
       test_declared_gaps_are_exact (an adapter's GAPS are absent from its rows on every scenario, and every expected
       observation_type, and a session_close, it does not produce is in its GAPS; no adapter's GAPS holds both turn
       and session_close, since Decision 228 then reads no session end); test_rows_meet_the_envelope
-      (every row's columns are within tests/fixtures/turn_capture_ducklake.load_specs()'s caller_known_columns and its
-      caller-known not-null columns, external_ref and event_timestamp are set (the fields
-      src/telemetry/append.py's row derivation needs); (table, external_ref) is unique per table; telemetry_sessions is the last
+      (every batch passes the write boundary's pure gate: src/telemetry/append.prepare_batch(load_specs()[table],
+      as_written(rows, threshold), tenant_id=TENANT, project_id=PROJECT), with load_specs from
+      tests/fixtures/turn_capture_ducklake.py, as_written from tests/fixtures/telemetry_blob_fakes.py and TENANT and
+      PROJECT from tests/fixtures/turn_capture_corpus.py, as tests/turn_capture/test_litellm_producer.py's
+      test_rows_pass_kernel does, so columns, not-null fields, required refs and Decision 210's row rules are the
+      writer's own; (table, external_ref) is unique per table; telemetry_sessions is the last
       batch; diagnostics values are non-negative ints); test_capture_is_deterministic (two passes over the same
       evidence give equal rows); test_incremental_capture_equals_full (per adapter, on two_calls: a pass over
       PREFIXES' evidence with cursor None, which must emit at least one model_call row (non-vacuity), then a pass over
@@ -159,7 +163,7 @@ verification_plan:
       bin/venv-python -c "from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as v;
       f = []; v(f); print('FAILED', f)" && bin/venv-python -m pytest tests/checks/contracts/test_validate_ports_contract.py
       tests/telemetry/test_litellm_producer_contract_notes.py -q
-    expected: the check prints a PASS line naming 13 ports and FAILED []; both test files pass
+    expected: the check prints a PASS line naming one more port than origin/main's ports.yaml at build time (13 today) and FAILED []; both test files pass
     expected_literals: ["FAILED []"]
     fix_if: a finding names the session_capture row, PC-16 or a dec id that does not resolve; fix the row
     hermetic: true
@@ -286,6 +290,16 @@ gate_rounds:
       - {id: 12c1-prefix-assert, severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "the incremental leg asserts the prefix is a literal prefix", disposition: fixed}
       - {id: 11-envelope-notnull, severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "envelope leg also requires external_ref and event_timestamp", disposition: fixed}
       - {id: 8-exec-step1-wording, severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "step 1's red-before is the absent file; the registry leg is step 2", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 2
+    category_consistency: [{entry: "Session capture is a port -- each agent runtime's session evidence becomes telemetry rows through a registered adapter, held to one conformance suite whose scenarios, not any adapter, are the oracle (amends Decision 184 clause 4, Decision 212 clauses 2, 6 and 8 and Decision 224 clause 4) (Decided)", verdict: PASS}]
+    findings:
+      - {id: 12c1-envelope-gate, severity: blocking, origin: judgement, anchor: "scope[3].purpose", subject: "envelope leg skipped the writer's row rules; it now runs prepare_batch, and the litellm encoding sets reasoning_tokens None", disposition: fixed}
+      - {id: 11-encoding-wording, severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "per model call, one prompt then its assistant record", disposition: fixed}
+      - {id: 12c-ports-count, severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "port count read against origin/main at build", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
