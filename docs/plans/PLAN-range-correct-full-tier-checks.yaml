@@ -365,15 +365,28 @@ verification_plan:
   graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
 - step: 7
   phase: post-deploy
-  action: rec-5987 closed by the merge's Resolves trailer.
-  command: bin/venv-python -c "from src.common import ducklake_reader_client as rc; rows,_=rc.fetch_recs_by_ids(rc.make_reader(profile='agent_platform'),['rec-5987']);
-    [print(r['id'], r['status']) for r in rows]"
-  expected: Prints rec-5987 closed.
-  fix_if: 'Still open: check the squash commit body carries ''Resolves: rec-5987'' and the trailer-closure job''s run on that merge.'
+  action: 'Proof row (scope amendment 2026-12-05): the build merge passes main''s full tier, which runs validate_range_legs and
+    every per_commit check on main (legs dormant until rec-5501). The first completed main-validate job, oldest first, on a main
+    head that contains the build''s implementation merge concludes success; the proof file docs/plans/proof/range-correct-full-tier-checks.yaml
+    records it (post-merge-proof.yaml), and that proof PR''s squash body carries ''Resolves: rec-5987''.'
+  command: >-
+    bash -c 'set -o pipefail; M=$(git log origin/main --format=%H -1 -G "^implementation_declared: true"
+    -- docs/plans/PLAN-range-correct-full-tier-checks.yaml); [ -n "$M" ] || exit 2; gh api -X GET
+    repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs -f branch=main -f event=push -f per_page=100 --jq
+    ".workflow_runs[] | select(.status == \"completed\") | \"\(.id) \(.head_sha)\"" | tac | { while read -r r h; do
+    git merge-base --is-ancestor "$M" "$h" || continue; c=$(gh api repos/otl-labs/ontheloop/actions/runs/$r/jobs --jq
+    ".jobs[] | select(.name == \"main-validate\") | \"\(.conclusion) \(.html_url)\""); case "$c" in success*|failure*)
+    echo "M=${M:0:8} head=${h:0:8} $c"; [ "${c%% *}" = success ]; exit $?;; esac; done; exit 3; }'
+  expected: 'One line ''M=<8> head=<8> success <job url>'' and exit status 0; the proof row for step 7 is PASS with that head as
+    sha and that job url as evidence_url.'
+  fix_if: 'failure: read the job''s GATE-FAILURE lines; a check this plan creates or classifies per_commit failing is a defect,
+    fixed forward on a new PR, and the next completed run proves it; a failure that also reds main-validate on the build merge''s
+    parent is inherited, so wait for the next completed run within the due days. Exit 2: the implementation flip is not on
+    origin/main (fetch). Exit 3: no completed run yet, or the merge is older than the newest 100 runs (add -f page=2).'
   hermetic: false
   graduation: not-applicable
   after_merge: true
-  after_merge_reason: The rec closes only when the build's squash merge lands on main and its trailer-closure job runs.
+  after_merge_reason: The build merge must land on main and main's own full tier must run on it.
   after_merge_due_days: 2
 - step: 8
   phase: pre-deploy
@@ -385,6 +398,17 @@ verification_plan:
     assert not f, f; print('size-ok')"
   expected: Prints relief-ok and size-ok.
   fix_if: A parsed difference beyond the new row and that one rationale, a dropped pointer, or the file over its cap.
+  hermetic: false
+  graduation: not-applicable
+- step: 9
+  phase: post-deploy
+  action: 'rec-5987 reads back closed after the first all-PASS proof merge, whose squash body carries ''Resolves: rec-5987''
+    (post-merge-proof.yaml trailer and closer rules). A read reported after that merge, not a proof row (scope amendment 2026-12-05).'
+  command: bin/venv-python -c "from src.common import ducklake_reader_client as rc; rows,_=rc.fetch_recs_by_ids(rc.make_reader(profile='agent_platform'),['rec-5987']);
+    [print(r['id'], r['status']) for r in rows]"
+  expected: Prints rec-5987 closed.
+  fix_if: 'Still open: check the proof merge''s squash body carries ''Resolves: rec-5987'', the proof file is all-PASS, and the
+    trailer-closure job''s run on that merge (a PROOF-GATED refusal names the reason; never the manual-close fallback).'
   hermetic: false
   graduation: not-applicable
 test_obligations:
@@ -470,7 +494,8 @@ constraints:
 - 'The legs are dormant until rec-5501 exports FULL_TIER_PREV: with it unset, main-validate''s dispatch is unchanged.'
 - No rescue agents or workaround loops (Decision 55).
 context:
-- 'rec-5987 (primary, bundled; the build''s squash body carries ''Resolves: rec-5987''). rec-5501 (batched main-validate vehicle)
+- 'rec-5987 (primary, bundled; the plan is proof-gated, so the build PR carries no trailer and the first all-PASS proof PR''s
+  squash body carries ''Resolves: rec-5987''). rec-5501 (batched main-validate vehicle)
   depends on it and its build reuses scripts/ci/range_replay.py (interface agreed with that planning thread 2026-12-03).'
 - 'Evidence: /mnt/project-files/range-correct-checks/ (56-window probe, critique r2 PC-SCB-01 of PLAN-batched-main-validate-vehicle,
   blind consult ADVICE.md).'
@@ -492,6 +517,11 @@ context:
   by name; NOTE dec:298, item_outcomes added; NOTE dec:59, chunk trees outside the repository; SPIRIT NOTE dec:299, step 4 pairing
   rule); r10 FLAGS_FOUND (CONTRADICT NOTE dec:296 only, unchanged and handed to rec-5593; CITE dec:298 added). Decisions triaged:
   248 of 248. Roadmap items intersected: 19; CONFLICT: 0; RELATED: 19. Serves: mission 3/5.'
+- 'Scope amendment 2026-12-05 (build fork, settled by the planner): step 7 carried after_merge_due_days, which made the plan
+  proof-gated once post-merge-proof.yaml landed (#2778, after this plan merged), yet its check was rec-5987 closed, which only the
+  all-PASS proof merge can do: a circular row. Step 7 now proves the merge on main''s own full tier (same mark, reason reworded,
+  due days unchanged), and the rec-closed read moves unchanged to step 9 as a post-deploy read without an after_merge mark, as
+  PLAN-sit-account amendment 1 records for its VP 10. No assertion is dropped or loosened; one is added.'
 - 'Decision 142: fingerprint.py scrubs 8-hex runs in log-tail signatures (_HEX_RE), so the ''[range leg <sha8>]'' prefix keeps
   one fingerprint per detail-free check; only signature_for_declared_detail would split per leg, and no per_commit check declares
   failure_detail today.'
@@ -1067,5 +1097,6 @@ execution_steps:
 - Create scripts/ci/range_replay.py and the windows fixture; add the tests.
 - Execute the Verification Plan (steps 4 and 6 as background tasks); loop until pass; on an unrecoverable failure stop and RCA
   (Decision 55).
-- 'Squash-merge with ''Resolves: rec-5987'' in the body; run step 7 after merge.'
+- 'Squash-merge with no Resolves trailer (proof-gated plan). After merge, run step 7 and open the proof PR (docs/plans/proof/range-correct-full-tier-checks.yaml,
+  one PASS row for step 7) whose squash body carries ''Resolves: rec-5987''; after it merges, run step 9.'
 - 'Report: what was implemented, verification results, any RESIDUAL lines from step 4.'
