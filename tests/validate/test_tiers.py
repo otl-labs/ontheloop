@@ -535,3 +535,30 @@ class TestRoadmapGuardSubsumption:
 
     def test_special_case_function_no_longer_exists(self) -> None:
         assert not hasattr(_validate, "select_roadmap_guard_tests")
+
+
+def test_only_full_tier_enables_range_legs(monkeypatch) -> None:
+    import inspect
+
+    from scripts.checks import _range_legs, validation_result
+
+    monkeypatch.setenv("FULL_TIER_PREV", "abc")
+    enabled: list[object] = []
+    monkeypatch.setattr(validation_result, "enable_range_legs", enabled.append)
+    monkeypatch.setattr(registry, "full_sequence", list)
+    failed: list[str] = []
+    _validate.run_python_checks(failed)
+    assert enabled == [_range_legs.wrap] and failed == []
+
+    monkeypatch.delenv("FULL_TIER_PREV")
+    _validate.run_python_checks(failed)
+    assert enabled == [_range_legs.wrap]
+
+    source = inspect.getsource(_validate)
+    assert source.count("_enable_range_legs(") == 2 and "range_legs" not in inspect.getsource(_validate.main)
+
+    monkeypatch.setenv("FULL_TIER_PREV", "abc")
+    monkeypatch.setitem(sys.modules, "scripts.checks._range_legs", None)
+    monkeypatch.delattr(sys.modules["scripts.checks"], "_range_legs")
+    _validate.run_python_checks(failed)
+    assert failed == ["[range legs] load failed"] and len(enabled) == 1
