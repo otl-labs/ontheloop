@@ -74,6 +74,12 @@ name: convergence-health
 # invariants: no workflow_dispatch, no workflow, plan or runner change, red only on a portal write failure (every
 # verdict and every GitHub or warehouse read failure exits 0), never a required check (Decision 83 non-wedging).
 #
+# Every sensor leg runs unless the tick is cancelled (rec-6000, audit SL-03): the four legs after the first carry
+# !cancelled(), so a red earlier leg no longer skips the liveness sweep (a failed setup step also runs them red with
+# secondary errors, accepted: the run is already red). The sweep's own success is watched from AWS: a heartbeat metric
+# is put after a green sweep on main and a CloudWatch dead-man alarm fires when none lands for two 3600 s periods.
+# Alarm-only, never a required check (Decision 83 non-wedging).
+#
 # Also runs the rec-5264 reversal-review sensor before the capacity steps: for every reversal stanza that is overdue,
 # fired or unreadable it files exactly one reversal_review rec unless an open "Review Decision N" or "Supersede Decision
 # N" rec already owns it. Alarm-only: it files and never closes or edits a rec, goes red only on a portal or reader
@@ -142,6 +148,7 @@ jobs:
           .venv/bin/python -m scripts.convergence_health
 
       - name: Detect DuckLake code drift (T2.38 / Decision 125/126)
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -149,6 +156,7 @@ jobs:
           .venv/bin/python -m scripts.convergence_health --ducklake-drift
 
       - name: Detect prod-class code drift (T2.43 / Decision 125/126)
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -156,6 +164,7 @@ jobs:
           .venv/bin/python -m scripts.convergence_health --prod-drift
 
       - name: Ingest CI fast-tier budget breaches (rec-3288)
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -163,11 +172,19 @@ jobs:
           .venv/bin/python -m scripts.convergence_health --budget-ingest
 
       - name: Assert scheduled loop liveness (LSA-02)
+        id: liveness
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           .venv/bin/python -m scripts.convergence_health --sensor-liveness
+
+      - name: Record liveness sweep heartbeat (rec-6000)
+        if: ${{ !cancelled() && steps.liveness.outcome == 'success' && github.ref == 'refs/heads/main' }}
+        run: |
+          set -euo pipefail
+          aws cloudwatch put-metric-data --namespace AgentPlatform/ConvergenceHealth --metric-name LivenessSweepSucceeded --value 1 --unit Count
 
       - name: File reversal reviews (rec-5264)
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
