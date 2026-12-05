@@ -52,7 +52,8 @@ scope:
       scenarios: one_call (one prompt, one model
       call of 100/20/5/3 tokens, the session ends normally) and two_calls (two model calls, 100/20/5/3 then 50/10/0/7,
       sums 150/30/5/10). PREFIXES maps (adapter id, two_calls) to a builder of a prefix of that evidence: the first
-      call only, the session not ended (the transcript's first prompt and assistant records, ended false; the events file's header
+      call only, the session not ended (the transcript's first prompt and assistant records and a Stop witness record
+      (turn_capture_corpus.witness), ended false, so record_turn's frontier rule D-1 releases the first turn; the events file's header
       and first turn record with no end record, the LL-3 prefix rule). ENCODINGS maps (adapter id, scenario name) to a builder returning that adapter's evidence:
       claude_code_transcript a files dict built with tests/fixtures/turn_capture_corpus.py's prompt, assistant and
       make_files (usage keys input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens);
@@ -86,11 +87,13 @@ scope:
       caller-known not-null columns are set; (table, external_ref) is unique per table; telemetry_sessions is the last
       batch; diagnostics values are non-negative ints); test_capture_is_deterministic (two passes over the same
       evidence give equal rows); test_incremental_capture_equals_full (per adapter, on two_calls: a pass over
-      PREFIXES' evidence with cursor None, then a pass over the full evidence from the returned cursor; the union of both passes' rows keyed by (table, external_ref) equals a single full pass's, key
+      PREFIXES' evidence with cursor None, which must emit at least one model_call row (non-vacuity), then a pass over
+      the full evidence from the returned cursor; the union of both passes' rows keyed by (table, external_ref) equals a single full pass's, key
       and value; a stateful adapter, one returning a non-None cursor, re-emits no key in the second pass, while a
       stateless one's repeats collapse on the key; prototyped 2026-12-05: equal for both, record_turn re-emits none);
       test_oracle_is_pinned (SCENARIOS, PREFIXES' scenario set and every implemented adapter's GAPS equal literals
-      written in this test file, so changing the oracle or adding a gap is an assertion edit that
+      written inline in its assert expressions, never module-level constants, since validate_weakening_candidates
+      fingerprints only assert nodes, so changing the oracle or adding a gap is an assertion edit that
       validate_weakening_candidates lists for Decision 235's gate); test_suite_rejects_a_drifting_adapter (wrappers
       around each implemented adapter each fail a leg, proving the legs discriminate: dropping one model_call row
       fails the projection for both; claude_code_transcript dropping its turn rows (an undeclared gap) fails the gap
@@ -225,7 +228,7 @@ constraints:
 context:
   - "Design: /mnt/project-files/capture-outage-rec-6049/APPROACH.md (operator yes 2026-12-05 20:42Z) and consult-r3/ADVICE.md Q1 (port at the mapper seam, verb capture_pass, oracle contested: harness if neutrality wins)."
   - "Children after this plan: rec-6055 (claude_code_otel adapter, adds its ENCODINGS and GAPS entries and flips the row to implemented), rec-6056, rec-6057; rec-6050 depends on rec-6055."
-  - "Prototype 2026-12-05 (scratch, not committed): record_turn and map_run over hand-built evidence emit the scenario facts exactly (one open and one close on a root entity with no parent_session_ref; 1 model_call 100/20/5/3, 2 summing 150/30/5/10); record_turn also emits turn rows (hence litellm_events' turn gap). Incremental: record_turn over the first call (session_final False) then the full tree from its cursor equals one full pass, keys and values, with no key re-emitted; map_run over header plus first turn gives a key subset of the full run with equal values."
+  - "Prototype 2026-12-05 (scratch, not committed): record_turn and map_run over hand-built evidence emit the scenario facts exactly (one open and one close on a root entity with no parent_session_ref; 1 model_call 100/20/5/3, 2 summing 150/30/5/10); record_turn also emits turn rows (hence litellm_events' turn gap). Incremental: record_turn over the first call (session_final False) then the full tree from its cursor equals one full pass, keys and values, and no key re-emitted, provided the prefix releases the first turn: prompt plus assistant alone emits 0 rows (frontier_withheld 1), prompt, assistant and a Stop witness emits 7 rows with 1 model_call, and a pass that ignores the cursor then re-emits all 7; map_run over header plus first turn gives a key subset of the full run with equal values."
   - "T3.22 c1 overlap: T3.22 c1 (open; rec-4417) owns a producer-agnostic conformance suite in tests/telemetry/conformance/ over one obligations index, and config/telemetry/parser_versions.yaml registers producers. This suite owns the port's scenario, gap, cursor and oracle-pin legs; its envelope, uniqueness, write-order and determinism legs are interim, and T3.22 c1's suite absorbs them when it lands, reusing session_capture_scenarios.py's ENCODINGS as inputs. ports.yaml lists adapters, parser_versions.yaml producers: no second producer registry."
   - "T4.24 c14 and c15 (deferred: the project file names the adapter per port; otl init writes every port) read against Decision NNN cl.4: session_capture is the exception, so a T4.24 build adds no session_capture adapter key."
   - "Selection budget 2026-12-05: breadth_waived (175 selected, predicted CI elapsed 250-899 s); scope kept and declared here."
@@ -257,6 +260,15 @@ gate_rounds:
       - {id: 10-gap-gate, severity: nit, origin: judgement, anchor: "constraints[1]", subject: "test_oracle_is_pinned makes a gap or oracle change an assertion edit", disposition: fixed}
       - {id: 12o-step4, severity: nit, origin: mechanical, anchor: "verification_plan[4]", subject: "steps 4 and 5 re-disposed as waive; step 4 hermetic", disposition: fixed}
       - {id: 9-t424, severity: nit, origin: judgement, anchor: "context", subject: "T4.24 c14 and c15 read against Decision cl.4 in context", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 1
+    category_consistency: [{entry: "Session capture is a port -- each agent runtime's session evidence becomes telemetry rows through a registered adapter, held to one conformance suite whose scenarios, not any adapter, are the oracle (amends Decision 184 clause 4, Decision 212 clauses 2, 6 and 8 and Decision 224 clause 4) (Decided)", verdict: PASS}]
+    findings:
+      - {id: 12c1-prefix, severity: blocking, origin: judgement, anchor: "scope[2].purpose", subject: "the transcript prefix emitted 0 rows (frontier withheld), so the cursor leg was vacuous; prefix adds a Stop witness and the leg asserts a model_call", disposition: fixed}
+      - {id: 10-pin-inline, severity: nit, origin: mechanical, anchor: "scope[3].purpose", subject: "pinned literals sit inline in test_oracle_is_pinned's asserts", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
