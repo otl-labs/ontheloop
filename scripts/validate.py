@@ -130,6 +130,16 @@ def _should_run_in_pre(pre_globs: tuple[str, ...] | None, changed_paths, derivat
     return any(_pre_glob_match(path, glob) for path in changed_paths for glob in pre_globs)
 
 
+def _enable_range_legs(failed: list[str]) -> None:
+    try:
+        import importlib  # noqa: PLC0415
+
+        legs = importlib.import_module("scripts.checks._range_legs")
+        validation_result.enable_range_legs(legs.wrap)
+    except Exception:  # noqa: BLE001 -- fail closed: one attributed label, the tier runs without legs
+        failed.append("[range legs] load failed")
+
+
 def run_python_checks(failed: list[str]) -> None:
     """Dispatch the ENTIRE full (default) tier by iterating registry.full_sequence() -- every
     check and non-check scaffold step, from lint through the all-files precommit run. This is
@@ -164,6 +174,9 @@ def run_python_checks(failed: list[str]) -> None:
         "ensure_fresh_dq": _scaffold_ensure_fresh_dq,
         "precommit_all_files": _scaffold_precommit_all_files,
     }
+
+    if os.environ.get(_common.FULL_TIER_PREV_ENV, "").strip():
+        validation_result.run_scaffold("range_legs_load", failed, lambda: _enable_range_legs(failed))
 
     for step in registry.full_sequence():
         if step.kind == "check":

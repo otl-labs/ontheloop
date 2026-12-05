@@ -548,3 +548,37 @@ def test_print_failure_summary_prints_labels_then_markers(capsys: pytest.Capture
 def test_print_failure_summary_without_markers_prints_labels_only(capsys: pytest.CaptureFixture[str]) -> None:
     validation_result.print_failure_summary(["lbl"])
     assert capsys.readouterr().out == "Failed checks:\n  - lbl\n"
+
+
+def test_dispatch_recording_routes_through_range_legs() -> None:
+    validation_result.clear()
+    calls: list[str] = []
+
+    def wrap(name, fn):
+        calls.append(name)
+
+        def replaced(failed):
+            failed.append("from wrap")
+
+        return replaced
+
+    validation_result.enable_range_legs(wrap)
+    failed: list[str] = []
+    validation_result.dispatch_recording("some_check", failed, lambda f: f.append("original"))
+    assert calls == ["some_check"] and failed == ["from wrap"]
+    validation_result.clear()
+    failed = []
+    validation_result.dispatch_recording("some_check", failed, lambda f: f.append("original"))
+    assert calls == ["some_check"] and failed == ["original"]
+
+
+def test_clear_resets_the_injected_wrapper_and_its_cache() -> None:
+    resets: list[int] = []
+
+    def wrap(name, fn):
+        return fn
+
+    wrap.reset = lambda: resets.append(1)  # type: ignore[attr-defined]
+    validation_result.enable_range_legs(wrap)
+    validation_result.clear()
+    assert resets == [1] and validation_result._RANGE_WRAP is None
