@@ -253,7 +253,7 @@ acceptance_criteria:
 - validate_range_legs fails on an unclassified diff-aware check (direct or transitive), a plan-reading check in union, a malformed
   range_legs block, or a per_commit name dropped against the base ref.
 - Every malformed contract, leg-setup failure and leg exception appends a failure label; none skips silently.
-- rec-5987 is closed after merge.
+- rec-5987 is closed after the first all-PASS proof merge (the plan is proof-gated; step 9 reads it back).
 verification_plan:
 - step: 1
   phase: pre-deploy
@@ -366,23 +366,33 @@ verification_plan:
 - step: 7
   phase: post-deploy
   action: 'Proof row (scope amendment 2026-12-05): the build merge passes main''s full tier, which runs validate_range_legs and
-    every per_commit check on main (legs dormant until rec-5501). The first completed main-validate job, oldest first, on a main
-    head that contains the build''s implementation merge concludes success; the proof file docs/plans/proof/range-correct-full-tier-checks.yaml
+    every per_commit check on main (legs dormant until rec-5501). Oldest first, a main-validate job whose full tier ran, on a main
+    head that contains the build''s implementation merge, concludes success, any earlier full-tier failure being paired as expected says; the proof file docs/plans/proof/range-correct-full-tier-checks.yaml
     records it (post-merge-proof.yaml), and that proof PR''s squash body carries ''Resolves: rec-5987''.'
   command: >-
-    bash -c 'set -o pipefail; M=$(git log origin/main --format=%H -1 -G "^implementation_declared: true"
-    -- docs/plans/PLAN-range-correct-full-tier-checks.yaml); [ -n "$M" ] || exit 2; gh api -X GET
-    repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs -f branch=main -f event=push -f per_page=100 --jq
-    ".workflow_runs[] | select(.status == \"completed\") | \"\(.id) \(.head_sha)\"" | tac | { while read -r r h; do
-    git merge-base --is-ancestor "$M" "$h" || continue; c=$(gh api repos/otl-labs/ontheloop/actions/runs/$r/jobs --jq
-    ".jobs[] | select(.name == \"main-validate\") | \"\(.conclusion) \(.html_url)\""); case "$c" in success*|failure*)
-    echo "M=${M:0:8} head=${h:0:8} $c"; [ "${c%% *}" = success ]; exit $?;; esac; done; exit 3; }'
-  expected: 'One line ''M=<8> head=<8> success <job url>'' and exit status 0; the proof row for step 7 is PASS with that head as
-    sha and that job url as evidence_url.'
-  fix_if: 'failure: read the job''s GATE-FAILURE lines; a check this plan creates or classifies per_commit failing is a defect,
-    fixed forward on a new PR, and the next completed run proves it; a failure that also reds main-validate on the build merge''s
-    parent is inherited, so wait for the next completed run within the due days. Exit 2: the implementation flip is not on
-    origin/main (fetch). Exit 3: no completed run yet, or the merge is older than the newest 100 runs (add -f page=2).'
+    bash -c 'set -o pipefail; P=docs/plans/PLAN-range-correct-full-tier-checks.yaml; M=$(bin/venv-python -c "import sys;
+    from pathlib import Path; from scripts.checks.verification.post_merge_proof import implementation_flip as f;
+    print(f(sys.argv[1], Path(\".\"), \"origin/main\") or \"\")" "$P"); [ -n "$M" ] || exit 2; T=$(TZ=UTC git show -s
+    --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$M"); gh api -X GET
+    repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs -f branch=main -f event=push -f per_page=100 -f created=">=$T"
+    --jq ".workflow_runs[] | select(.status == \"completed\") | \"\(.id) \(.head_sha)\"" | tac | { f=0; while read -r r h;
+    do git merge-base --is-ancestor "$M" "$h" || continue; read -r jc fc pc u < <(gh api
+    "repos/otl-labs/ontheloop/actions/runs/$r/jobs?filter=latest&per_page=100" --jq ".jobs[] | select(.name ==
+    \"main-validate\") | \"\(.conclusion) \([.steps[] | select(.name | startswith(\"Validate full tier\")) | .conclusion][0]
+    // \"none\") \([.steps[] | select(.name | startswith(\"Validate fast tier\")) | .conclusion][0] // \"none\")
+    \(.html_url)\""); if [ "$jc" = success ] && [ "$fc" = success ]; then echo "PASS $M $h $u"; exit 0; fi; if [ "$jc" =
+    failure ] && { [ "$pc" = none ] || [ "$pc" = skipped ]; }; then echo "FAIL $M $h $u"; f=1; fi; done; [ "$f" = 1 ] &&
+    exit 1; exit 3; }'
+  expected: 'The last line is ''PASS <M> <head> <job url>'' (full 40-hex shas) and exit status 0, where the job succeeded and
+    its ''Validate full tier'' step succeeded (deploy_gate._full_tier_passed''s rule, so a plans-only fast-tier run never counts).
+    The proof row for step 7 is PASS with that head as sha and that job url as evidence_url. Every ''FAIL'' line printed above
+    it (a full-tier main-validate failure on an earlier head containing M) appears in the proof PR body with a disposition:
+    inherited (the same check''s GATE-FAILURE line on the last full-tier main-validate run on a first-parent ancestor of M) or
+    a defect plus the fix-forward PR that the PASS head contains; an unpaired FAIL line fails the step.'
+  fix_if: 'Exit 1 (FAIL lines, no PASS yet): read each job''s GATE-FAILURE lines; a check this plan creates or classifies per_commit
+    failing is a defect, fixed forward on a new PR (Decision 281); an inherited red needs no fix; rerun the step after the next
+    full-tier main-validate run on main completes, within the due days. Exit 2: the implementation flip is not on origin/main
+    (git fetch origin main). Exit 3: no full-tier main-validate run on a head containing M has completed yet; rerun later.'
   hermetic: false
   graduation: not-applicable
   after_merge: true
@@ -406,7 +416,8 @@ verification_plan:
     (post-merge-proof.yaml trailer and closer rules). A read reported after that merge, not a proof row (scope amendment 2026-12-05).'
   command: bin/venv-python -c "from src.common import ducklake_reader_client as rc; rows,_=rc.fetch_recs_by_ids(rc.make_reader(profile='agent_platform'),['rec-5987']);
     [print(r['id'], r['status']) for r in rows]"
-  expected: Prints rec-5987 closed.
+  expected: Prints rec-5987 closed. The build''s VP compliance table lists this step as pending (after the proof merge), never FAIL,
+    since it cannot run before that merge (an after_merge mark would gate it and recreate the circle).
   fix_if: 'Still open: check the proof merge''s squash body carries ''Resolves: rec-5987'', the proof file is all-PASS, and the
     trailer-closure job''s run on that merge (a PROOF-GATED refusal names the reason; never the manual-close fallback).'
   hermetic: false
@@ -1082,6 +1093,54 @@ gate_rounds:
     origin: judgement
     anchor: verification_plan[step=5].command
     subject: TIMING legs span undefined
+    disposition: applied-wording
+- gate: plan-critique
+  round: 12
+  verdict: REVISE
+  blocking: 2
+  nits: 5
+  findings:
+  - id: 12c:verification_plan[7].command-B1
+    severity: blocking
+    origin: judgement
+    anchor: verification_plan[7].command
+    subject: a failed first run blocks PASS forever
+    disposition: fixed
+  - id: 12c:verification_plan[7].command-B2
+    severity: blocking
+    origin: judgement
+    anchor: verification_plan[7].command
+    subject: fast-tier run can supply the PASS
+    disposition: fixed
+  - id: 12c:verification_plan[7].expected-N1
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[7].expected
+    subject: proof sha must be 40-hex
+    disposition: applied-wording
+  - id: 12c:verification_plan[7].fix_if-N2
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[7].fix_if
+    subject: page=2 alters the command
+    disposition: applied-wording
+  - id: 12c:verification_plan[7].command-N3
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[7].command
+    subject: M not from the canonical resolver
+    disposition: fixed
+  - id: 12k:verification_plan[9]-N4
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[9]
+    subject: unmarked post-deploy step reads pending
+    disposition: applied-wording
+  - id: 11:acceptance_criteria[7]-N5
+    severity: nit
+    origin: judgement
+    anchor: acceptance_criteria[7]
+    subject: closed after the proof merge
     disposition: applied-wording
 pre_implementation_checklist:
 - Branch confirmed not on main
