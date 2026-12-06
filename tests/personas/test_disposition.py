@@ -447,6 +447,20 @@ def test_records_validate_against_row_vocabularies(tmp_path: Path) -> None:
         derive.write_records(work, "code_reviewer", root)
 
 
+def test_records_pragma_only_hash_and_ref_lines(tmp_path: Path) -> None:
+    work, root = _stage(tmp_path)
+    (name,) = derive.write_records(work, "code_reviewer", root, date(2026, 12, 4))
+    text = (root / "audits/dual-run/code_reviewer" / name).read_text()
+    marked = {ln.split(":", 1)[0] for ln in text.splitlines() if ln.endswith("# pragma: allowlist secret")}
+    assert marked == {"head_sha", "in_session_run_ref", "actions_run_ref", "registration_sha256"}
+    rec = records.Record.model_validate(yaml.safe_load(text))
+    assert rec.head_sha == H1 and rec.in_session_run_ref == "i1" and rec.actions_run_ref == "litellm:gha:1/1"
+    assert yaml.safe_load(text)["registration_sha256"] == REG_SHA
+    assert "pragma" not in "".join(
+        ln for ln in text.splitlines() if ln.split(":", 1)[0] in ("subject", "check_sketch", "change_id")
+    )
+
+
 def test_registration_sha_comes_from_the_readback(tmp_path: Path) -> None:
     work, root = _stage(tmp_path)
     (name,) = derive.write_records(work, "code_reviewer", root)

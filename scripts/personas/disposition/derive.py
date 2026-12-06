@@ -199,9 +199,19 @@ def write_records(directory: Path, persona: str, root: Path, today: date | None 
         raise ValueError("record_exists")
     folder.mkdir(parents=True, exist_ok=True)
     for path, rec in built:
-        path.write_text(yaml.safe_dump(rec.model_dump(mode="json"), sort_keys=True), encoding="utf-8")
+        path.write_text(dump_record(rec), encoding="utf-8")
         written.append(path.name)
     return written
+
+
+HASH_KEYS = ("head_sha", "in_session_run_ref", "actions_run_ref", "registration_sha256")
+PRAGMA = "  # pragma: allowlist secret"
+
+
+def dump_record(rec: Any) -> str:
+    """The record as sorted YAML; only the hash and run-ref lines carry the detect-secrets pragma."""
+    lines = yaml.safe_dump(rec.model_dump(mode="json"), sort_keys=True).splitlines()
+    return "\n".join(f"{ln}{PRAGMA}" if ln.split(":", 1)[0] in HASH_KEYS else ln for ln in lines) + "\n"
 
 
 UNDECIDED_BOUND = ("unjudgeable_claim", "no_decisive_claim", "unhandled_kind", "cannot_determine")
