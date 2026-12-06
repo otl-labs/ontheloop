@@ -183,6 +183,7 @@ class _Input:
                 raw = title_of(lane, head.sha, review.run_ref, found.finding_id or "")
                 if not has_claim_text(raw):
                     continue
+                raw = str(raw)
                 shape = (lane, anchor, raw)
                 if shape not in self.by_shape:
                     self.by_shape[shape] = len(self.claims)

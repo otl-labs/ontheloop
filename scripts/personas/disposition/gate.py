@@ -148,6 +148,28 @@ def _refs_of(mark: dict[str, Any]) -> list[Any] | None:
     return None
 
 
+def _facts_of(card: dict[str, Any], misses: list[str]) -> dict[str, Any]:
+    facts: dict[str, Any] = {}
+    for fact in card.get("facts") or []:
+        if fact.get("id") in facts:
+            misses.append("duplicate_fact")
+        facts[fact.get("id")] = fact
+    return facts
+
+
+def _count_refs(root: Path, head: str, facts: dict[str, Any], refs: list[Any], bucket: dict[str, Any]) -> bool:
+    """Evaluate each cited fact at the head, tally it into the bucket; True when any ref is unverified."""
+    bad = False
+    for ref in refs:
+        ok = fact_holds(root, head, facts[ref])
+        bad |= not ok
+        bucket["verified" if ok else "unverified"] += 1
+        if ok:
+            kind = str(facts[ref].get("kind"))
+            bucket["verified_by_kind"][kind] = bucket["verified_by_kind"].get(kind, 0) + 1
+    return bad
+
+
 def _check_input(
     directory: Path, root: Path, persona: str, input_id: str, row: Any, tally: _Tally
 ) -> tuple[list[str], list[str]]:
@@ -174,12 +196,7 @@ def _check_input(
     unverified: list[str] = []
     for cid in sorted(ids & set(marks)):
         mark = marks[cid]
-        card = cards.get(cid, {})
-        facts: dict[str, Any] = {}
-        for fact in card.get("facts") or []:
-            if fact.get("id") in facts:
-                misses.append("duplicate_fact")
-            facts[fact.get("id")] = fact
+        facts = _facts_of(cards.get(cid, {}), misses)
         if mark.get("holds") not in HOLDS or (
             mark.get("holds") == "holds" and severity_class(mark.get("severity"), row) is None
         ):
@@ -192,15 +209,7 @@ def _check_input(
         klass = mark_of(mark, row)
         bucket = tally.stats[persona][klass]
         bucket["marks"] += 1
-        bad = False
-        for ref in refs:
-            ok = fact_holds(root, head, facts[ref])
-            bad |= not ok
-            bucket["verified" if ok else "unverified"] += 1
-            if ok:
-                kind = str(facts[ref].get("kind"))
-                bucket["verified_by_kind"][kind] = bucket["verified_by_kind"].get(kind, 0) + 1
-        if bad:
+        if _count_refs(root, head, facts, refs, bucket):
             unverified.append(cid)
     return misses, unverified
 
