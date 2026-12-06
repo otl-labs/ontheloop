@@ -5,10 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from scripts.personas.disposition.derive import decisions, judgement
+from scripts.personas.disposition.derive import UNCHECKED, decisions, judgement
 from scripts.personas.disposition.gate import MARKS, PERSONAS, mark_of, read_json, require_gate, row_of
 
 KINDS = ("break", "divergent_high", "under_graded", "actions_only_high")
+UNCHECKED_LABEL = "unchecked: evidence outside the repository"
 LABEL = "single blind judge (Sonnet 5.5 for plan_critic, Opus 5.5 for code_reviewer), no human gate"
 DEVELOPMENT = "2026-12-04 development (earlier rubric, no evidence gate): llm_repeat agreement 0.20 on 20 claims, FAIL"
 
@@ -90,7 +91,10 @@ def report(directory: Path, root: Path) -> str:
             if decision is None:
                 continue
             if decision.reason:
-                undecided.append(f"{item['index']} {decision.reason}")
+                note = ""
+                if (item["kind"], decision.reason) == UNCHECKED:
+                    note = f" PR {item['change_id']} head {str(item['head_sha'])[:12]} kind {item['kind']}: {UNCHECKED_LABEL}"
+                undecided.append(f"{item['index']} {decision.reason}{note}")
                 continue
             card = _card(directory, persona, item["input"], str(decision.cause_claim))
             key = f"{decision.erring_lane} area={card.get('area')} impact={card.get('impact')}"
@@ -108,7 +112,8 @@ def report(directory: Path, root: Path) -> str:
         "- cards never read gate_rounds or finding-naming context rows of the plan",
         "- critique-id citations inside quoted plan text are elided as [finding-ref]",
         "- unknown anchors are unevenly distributed between the lanes (in-session anchors fail the SAFE rule more often)",
-        "- bound: floor of a quarter of a persona's read-back items, excludes included (code_reviewer 7 allows 1)",
+        "- bound: plan_critic a quarter of its read-back items (floor, excludes included)",
+        "- bound: code_reviewer 3 items, at most 1 other than an unchecked actions_only_high cannot_determine item",
         "- a code_reviewer bound breach stops the whole PR",
     ]
     text = "\n".join(lines) + "\n"

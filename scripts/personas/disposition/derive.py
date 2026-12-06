@@ -206,6 +206,22 @@ def write_records(directory: Path, persona: str, root: Path, today: date | None 
 
 UNDECIDED_BOUND = ("unjudgeable_claim", "no_decisive_claim", "unhandled_kind", "cannot_determine")
 BOUND_SHARE = 4
+CODE_REVIEWER_LIMIT = 3
+CODE_REVIEWER_OTHER_LIMIT = 1
+UNCHECKED = ("actions_only_high", "cannot_determine")
+
+
+class NoLimit(ValueError):
+    """A persona with no item_outcomes bound entry; there is no default."""
+
+
+def bound_of(persona: str, items: int) -> int:
+    """The combined bound of a persona: plan_critic a quarter of its items (floor), code_reviewer 3 (operator 2026-12-06)."""
+    if persona == "plan_critic":
+        return items // BOUND_SHARE
+    if persona == "code_reviewer":
+        return CODE_REVIEWER_LIMIT
+    raise NoLimit("no_limit_entry")
 
 
 def coverage(
@@ -213,10 +229,12 @@ def coverage(
 ) -> dict[str, Any]:
     """Each read-back item as recorded (would-record when planned), undecided with its reason, excluded or open.
 
-    The bound is the floor of a quarter of the read-back items (excludes included): the combined unjudgeable_claim,
-    no_decisive_claim, unhandled_kind, cannot_determine and open count may not exceed it; unaccounted and
-    outcome_mismatch must be 0. breach lists what failed.
+    The bound is the persona's own (bound_of): the combined unjudgeable_claim, no_decisive_claim, unhandled_kind,
+    cannot_determine and open count may not exceed it, and for code_reviewer at most one of them may be other than an
+    actions_only_high cannot_determine item; unaccounted and outcome_mismatch must be 0. breach lists what failed.
     """
+    if persona not in ("plan_critic", "code_reviewer"):
+        raise NoLimit("no_limit_entry")
     if planned:
         require_gate(directory)
     listed = read_json(readback)["undisposed"]
@@ -224,14 +242,18 @@ def coverage(
         (i["change_id"], i["head_sha"], i["subject"], i["kind"]): (i, d) for i, d, _ in decisions(directory, persona, root)
     }
     counts: dict[str, int] = {}
+    other = 0
     for entry in listed:
         item, decision = by_id.get((entry["change_id"], entry["head_sha"], entry["subject"], entry["kind"]), (None, None))
         if item is None:
             label = "unaccounted"
         elif item["status"] in ("excluded", "open", "already_recorded"):
             label = item["status"]
+            other += item["status"] == "open"
         elif decision is not None and decision.reason:
             label = f"undecided {decision.reason}"
+            if decision.reason in UNDECIDED_BOUND and (item["kind"], decision.reason) != UNCHECKED:
+                other += 1
         elif planned:
             label = "would-record"
         elif (root / records.ROOT_DIR / persona / item["name"]).exists():
@@ -239,14 +261,14 @@ def coverage(
         else:
             label = "unaccounted"
         counts[label] = counts.get(label, 0) + 1
-    limit = len(listed) // BOUND_SHARE
+    limit = bound_of(persona, len(listed))
     soft = counts.get("open", 0) + sum(counts.get(f"undecided {r}", 0) for r in UNDECIDED_BOUND)
     breach = [
         name
         for name, bad in (
             ("unaccounted", counts.get("unaccounted", 0) > 0),
             ("outcome_mismatch", counts.get("undecided outcome_mismatch", 0) > 0),
-            ("bound", soft > limit),
+            ("bound", soft > limit or (persona == "code_reviewer" and other > CODE_REVIEWER_OTHER_LIMIT)),
         )
         if bad
     ]
@@ -257,5 +279,6 @@ def coverage(
         "items": len(listed),
         "limit": limit,
         "bounded": soft,
+        "other": other,
         "breach": breach,
     }

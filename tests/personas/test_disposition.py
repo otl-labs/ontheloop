@@ -624,22 +624,70 @@ def test_decisive_sample_is_seeded_and_decisive_only(tmp_path: Path) -> None:
     assert json.loads((tmp_path / "repeat-sample.json").read_text()) == screen.sample_decisive(tmp_path, 5, "other")
 
 
+def _fake_cov(monkeypatch: pytest.MonkeyPatch, persona: str, specs: list[tuple[str, str, str | None]], extra: int = 0):
+    """coverage over crafted items (kind, status, undecided reason); extra pads the read-back with excluded items."""
+    listed, triples = [], []
+    for n, (kind, status, reason) in enumerate(specs):
+        entry = {"change_id": str(n), "head_sha": f"h{n}", "subject": f"s{n}", "kind": kind}
+        listed.append(entry)
+        item = {**entry, "status": status, "name": f"n{n}"}
+        triples.append((item, SimpleNamespace(reason=reason) if reason else None, None))
+    for n in range(extra):
+        entry = {"change_id": f"x{n}", "head_sha": f"x{n}", "subject": "s", "kind": "break"}
+        listed.append(entry)
+        triples.append(({**entry, "status": "excluded", "name": "x"}, None, None))
+    monkeypatch.setattr(derive, "decisions", lambda *_a: triples)
+    monkeypatch.setattr(derive, "read_json", lambda _p: {"undisposed": listed})
+    monkeypatch.setattr(derive, "require_gate", lambda *_a: {})
+    return lambda planned=True: derive.coverage(Path("."), persona, Path("rb.json"), Path("."), 0, planned=planned)
+
+
 def test_coverage_exits_1_on_a_bound_breach(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     work, root = _stage(tmp_path)
     readback = work / "readback-code_reviewer.json"
     planned = derive.coverage(work, "code_reviewer", readback, root, 0, planned=True)
-    assert planned["counts"]["would-record"] == 1 and planned["breach"] == [] and planned["limit"] == 1
-    key = json.loads((work / "key-code_reviewer.json").read_text())
-    next(i for i in key["items"] if i["status"] == "already_recorded")["status"] = "open"
-    (work / "key-code_reviewer.json").write_text(json.dumps(key))
-    (work / "gate.json").write_text(json.dumps({**json.loads((work / "gate.json").read_text()), "digest": gate.digest(work)}))
-    assert derive.coverage(work, "code_reviewer", readback, root, 0, planned=True)["breach"] == ["bound"]
+    assert planned["counts"]["would-record"] == 1 and planned["breach"] == [] and planned["limit"] == 3
     monkeypatch.setattr(cli, "paths", SimpleNamespace(current=lambda: SimpleNamespace(project_root=root)))
     monkeypatch.setattr(cli, "_new_files", lambda *_a: 0)
     args = ["coverage", "--dir", str(work), "--persona", "code_reviewer", "--readback", str(readback)]
-    assert cli.main([*args, "--planned"]) == 1
+    assert cli.main([*args, "--planned"]) == 0
     (work / "gate.json").write_text(json.dumps({"result": "FAIL"}))
     assert cli.main([*args, "--planned"]) == 1 and derive.coverage(work, "code_reviewer", readback, root, 0)["breach"]
+    monkeypatch.undo()
+
+
+def test_coverage_bounds_per_persona(monkeypatch: pytest.MonkeyPatch) -> None:
+    unchecked = ("actions_only_high", "undecided", "cannot_determine")
+    run = _fake_cov(monkeypatch, "code_reviewer", [unchecked] * 3, extra=4)
+    assert run()["breach"] == [] and run()["limit"] == 3 and run()["other"] == 0
+    run = _fake_cov(monkeypatch, "code_reviewer", [unchecked] * 4, extra=3)
+    assert run()["breach"] == ["bound"]
+    run = _fake_cov(monkeypatch, "code_reviewer", [unchecked, ("break", "undecided", "no_decisive_claim")], extra=5)
+    assert run()["breach"] == [] and run()["other"] == 1
+    run = _fake_cov(
+        monkeypatch,
+        "code_reviewer",
+        [unchecked, ("break", "undecided", "no_decisive_claim"), ("divergent_high", "open", None)],
+        extra=4,
+    )
+    assert run()["breach"] == ["bound"] and run()["other"] == 2
+    run = _fake_cov(monkeypatch, "plan_critic", [("break", "open", None)] * 2, extra=6)
+    assert run()["limit"] == 2 and run()["breach"] == []
+    run = _fake_cov(monkeypatch, "plan_critic", [("break", "open", None)] * 3, extra=5)
+    assert run()["breach"] == ["bound"]
+    with pytest.raises(derive.NoLimit):
+        derive.coverage(Path("."), "scout", Path("rb.json"), Path("."), 0, planned=True)
+
+
+def test_cli_exits_2_for_a_persona_with_no_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_a: object) -> None:
+        raise derive.NoLimit("no_limit_entry")
+
+    monkeypatch.setattr(cli, "paths", SimpleNamespace(current=lambda: SimpleNamespace(project_root=tmp_path / "repo")))
+    monkeypatch.setattr(cli.d, "coverage", refuse)
+    monkeypatch.setattr(cli, "_new_files", lambda *_a: 0)
+    args = ["coverage", "--dir", str(tmp_path / "pass"), "--persona", "plan_critic", "--readback", "rb.json"]
+    assert cli.main(args) == 2
 
 
 def test_report_headline_splits_in_session_blocks(tmp_path: Path) -> None:
@@ -650,6 +698,8 @@ def test_report_headline_splits_in_session_blocks(tmp_path: Path) -> None:
     assert rows["break"]["excluded"] == 1 and rows["break"]["already_recorded"] == 1
     text = report.report(work, root)
     assert "single blind judge" in text and "no human gate" in text and "## Repeat diagnostic" in text
+    assert report.UNCHECKED_LABEL == "unchecked: evidence outside the repository"
+    assert "bound: code_reviewer 3 items, at most 1 other than an unchecked actions_only_high" in text
 
 
 def _result(*ids: str) -> str:

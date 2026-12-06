@@ -97,7 +97,7 @@ def execute(args: argparse.Namespace, directory: Path, root: Path) -> int:
             print(label, n)
         print(f"unaccounted {out['unaccounted']}")
         print(f"new_files {out['new_files']}")
-        print(f"bound {out['bounded']} of {out['limit']} (floor of a quarter of {out['items']} items)")
+        print(f"bound {out['bounded']} of {out['limit']} ({out['items']} items; {out['other']} beyond the unchecked kind)")
         if out["breach"]:
             print("breach " + " ".join(out["breach"]))
             return 1
@@ -116,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         return execute(args, directory, root)
+    except d.NoLimit:
+        print("error: NoLimit no_limit_entry", file=sys.stderr)
+        return 2
     except Exception as exc:  # noqa: BLE001 -- the error line names a class, never a message or finding text
         print(
             f"error: {type(exc).__name__} {exc if isinstance(exc, (d.PacketError, ValueError)) else ''}".strip(),

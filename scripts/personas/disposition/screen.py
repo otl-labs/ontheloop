@@ -15,6 +15,7 @@ from scripts.personas.findings_record import REDACTED, SAFE
 LANE_WORDS = re.compile(
     r"\b(actions|in_session|in-session|deepseek|claude|opus|sonnet|haiku|fable|served_model|lane)\b", re.IGNORECASE
 )
+ID_LIKE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*[0-9][A-Za-z0-9_-]*")
 CRITIQUE_ID = re.compile(r"[A-Z]{2,6}[0-9]{1,2}-[0-9]{2}")
 FIXED_TOKENS = ("litellm:", "toolu_", "actions_only_high", "divergent_high", "under_graded", REDACTED, "[REDACTED:")
 CARD_OWN_FIELDS = ("gloss", "for", "against", "area", "impact")
@@ -42,7 +43,10 @@ def _ids(directory: Path) -> set[str]:
             for c in box["claims"].values():
                 for ref in c["refs"]:
                     if ref[1]:
-                        out |= {str(ref[1]), lookup_prefix(str(ref[1])) or str(ref[1])}
+                        out.add(str(ref[1]))
+                        prefix = lookup_prefix(str(ref[1])) if c.get("lane") != "actions" else None
+                        if prefix and ID_LIKE.fullmatch(prefix):
+                            out.add(prefix)
     return out
 
 
