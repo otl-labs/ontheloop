@@ -53,6 +53,7 @@ ADAPTERS: dict[str, Callable[[dict[str, Any], Any, str], Pass]] = {
     "claude_code_transcript": _transcript,
     "litellm_events": _litellm,
 }
+STATEFUL = frozenset({"claude_code_transcript"})
 CASES = [(adapter, scenario) for adapter in ADAPTERS for scenario in sc.SCENARIOS]
 
 
@@ -61,6 +62,8 @@ def _rows(batches: Batches, table: str) -> list[dict[str, Any]]:
 
 
 def project(batches: Batches) -> dict[str, Any]:
+    """Reduce write batches to the scenario fact keys: root-entity open and close counts, model_call count and token sums,
+    and the set of observation types."""
     sessions = _rows(batches, "telemetry_sessions")
     roots = {row["entity_ref"] for row in sessions if not row.get("parent_session_ref")}
     kinds = Counter(row["event_kind"] for row in sessions if row["entity_ref"] in roots)
@@ -75,6 +78,7 @@ def project(batches: Batches) -> dict[str, Any]:
 
 
 def expected(scenario: str, gaps: frozenset[str]) -> dict[str, Any]:
+    """A scenario's facts with the adapter's declared gaps removed."""
     facts = dict(sc.SCENARIOS[scenario])
     if "session_close" in gaps:
         del facts["session_close"]
@@ -87,12 +91,14 @@ def run(adapter: Callable[..., Pass], name: str, scenario: str) -> Pass:
 
 
 def projection_problems(adapter: Callable[..., Pass], name: str, scenario: str) -> list[str]:
+    """Facts the adapter's rows get wrong for a scenario; empty when it meets it."""
     facts = project(run(adapter, name, scenario).batches)
     want = expected(scenario, sc.GAPS[name])
     return [f"{key}: {facts.get(key)!r} != {value!r}" for key, value in want.items() if facts.get(key) != value]
 
 
 def gap_problems(adapter: Callable[..., Pass], name: str) -> list[str]:
+    """Declared gaps that are filled and undeclared facts that are missing, per scenario; empty when GAPS is exact."""
     declared = sc.GAPS[name]
     problems = (
         [f"undeclared gap kinds {sorted(declared - {'turn', 'session_close'})}"]
@@ -127,6 +133,7 @@ def _literal_prefix(name: str, prefix: dict[str, Any], full: dict[str, Any]) -> 
 
 
 def incremental_problems(adapter: Callable[..., Pass], name: str) -> list[str]:
+    """Cursor-leg failures: a prefix pass then a cursor pass must equal one full pass; empty when it does."""
     scenario = "two_calls"
     prefix, full = sc.PREFIXES[(name, scenario)](), sc.ENCODINGS[(name, scenario)]()
     if not _literal_prefix(name, prefix, full):
@@ -134,6 +141,8 @@ def incremental_problems(adapter: Callable[..., Pass], name: str) -> list[str]:
     first = adapter(prefix, None, PROJECT_REF)
     if not any(r["observation_type"] == "model_call" for r in _rows(first.batches, "telemetry_observations")):
         return ["the prefix pass emits no model_call row"]
+    if name in STATEFUL and first.next_cursor is None:
+        return ["a stateful adapter returned no cursor, so the cursor leg would be vacuous"]
     second = adapter(full, first.next_cursor, PROJECT_REF)
     single = adapter(full, None, PROJECT_REF)
     problems = []
@@ -190,21 +199,20 @@ def test_incremental_capture_equals_full(name):
 
 
 def test_oracle_is_pinned():
-    types = frozenset({"model_call", "turn"})
     assert sc.SCENARIOS == {
         "one_call": {
             "session_open": 1,
             "session_close": 1,
             "model_calls": 1,
             "tokens": {"tokens_input": 100, "tokens_output": 20, "tokens_cache_read": 5, "tokens_cache_creation": 3},
-            "observation_types": types,
+            "observation_types": frozenset({"model_call", "turn"}),
         },
         "two_calls": {
             "session_open": 1,
             "session_close": 1,
             "model_calls": 2,
             "tokens": {"tokens_input": 150, "tokens_output": 30, "tokens_cache_read": 5, "tokens_cache_creation": 10},
-            "observation_types": types,
+            "observation_types": frozenset({"model_call", "turn"}),
         },
     }
     assert {scenario for _, scenario in sc.PREFIXES} == {"two_calls"}
