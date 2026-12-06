@@ -1,0 +1,174 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: arrival-thread-capture-outage-window
+intent: >-
+  Clear the Critical telemetry-arrival red rec-6047 by recording the project-thread capture outage (since
+  2026-12-04T18:28:49Z, owner rec-6049) as a lost window, so the arrival oracle's denominator counts only sessions that
+  could have been captured while the session_capture rebuild (rec-6054 to rec-6057) is under way. The operator accepted
+  the outage's sessions as a loss (2026-12-06). No oracle code change and no backfill.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-arrival-thread-capture-outage-window.yaml
+phase: >-
+  ci_rca (soft-warn exception category): Track B repair of rec-6047 under docs/contracts/red-main-recovery.yaml
+  (Decision 226). Names no tier_item, so the Tier Item Freshness Gate is skipped; closes_criteria is empty.
+closes_criteria: []
+cites: [dec:201, dec:226, dec:235, dec:250, dec:299]
+amends: []
+introduces: []
+scope:
+  - file: config/telemetry/arrival.yaml
+    action: Modify
+    purpose: >-
+      lost_windows gains `- {from: "2026-12-04T18:28:49Z", to: "2026-12-09T00:00:00Z", owner: rec-6049, reason:
+      "project-thread sessions keep no transcript in the container, capture rebuilt by rec-6055 which moves this end to
+      its go-live, no backfill"}` after the rec-5144 row. Nothing else in the file changes. from is the newest captured
+      root session's session_started_at before the gap; to is a bound end that rec-6055's plan replaces with its
+      first captured project-thread session.
+    new_imports: []
+  - file: tests/telemetry_verify/test_session_presence.py
+    action: Modify
+    purpose: >-
+      New node test_the_shipped_config_records_the_rec_6049_lost_window after the rec-5144 window node and in its
+      shape: load_config(ROOT) passes check_config; a lost_windows row with owner rec-6049 starts at
+      2026-12-04T18:28:49Z and its to is later than 2026-12-05T16:28:54Z, never asserted to an exact value, so rec-6055
+      moving the end to its go-live keeps this graduated claim true (Decision 244 cl.4; no assertion on the row count or
+      position); with
+      the shipped config, two lone uncaptured commits whose PRs were created at the two red PRs' creation times
+      (2026-12-05T06:07:21Z #2800, 2026-12-05T16:28:54Z #2801) read lost_window=2 missing=0 and not red; a PR created
+      at the row's from reads lost_window=1 and one created one second before the row's to (read from the row) reads
+      lost_window=1. Negative controls in the same node: no other lost_windows row contains either creation time; a
+      config holding only this row reads missing=1 for a PR created exactly at the row's to, and missing=1 for one
+      created one second before its from
+      (sp.judge without pr_key_authored_at, so the author-date rule cannot confound it). Existing nodes byte-identical.
+    new_imports: []
+bundled_recommendations: [rec-6047]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "config/telemetry/arrival.yaml records a lost window from 2026-12-04T18:28:49Z to 2026-12-09T00:00:00Z (an end rec-6055 later moves to its go-live) owned by rec-6049, and the shipped config turns the two red PRs' creation times into lost_window=2 missing=0."
+  - "After the merge, telemetry-arrival on main lists neither 88ac2c003ba8 nor a63578a2e951 in ARRIVAL_MISSING and reads missing=0 unless a new sha is missing, and rec-6047 closes through the squash's Resolves trailer."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The shipped config records the rec-6049 lost window.
+    command: bin/venv-python -m pytest "tests/telemetry_verify/test_session_presence.py::test_the_shipped_config_records_the_rec_6049_lost_window" -q
+    expected: exit 0; red before (node absent, and with the node but no config row, the row assertion fails and missing=2).
+    fix_if: lost_window stays 0 (a bound typo, or the owner refused by check_config)
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: arrival-config-records-rec-6049-lost-window
+  - step: 2
+    phase: pre-deploy
+    action: The whole oracle suite still passes (no existing node edited).
+    command: bin/venv-python -m pytest tests/telemetry_verify/test_session_presence.py tests/telemetry_verify/test_session_presence_authored.py -q
+    expected: exit 0
+    fix_if: an existing node fails; the edit touched more than the one row and the one node
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: waive
+    graduation_waiver_reason: >-
+      Duplicates the two files' already-graduated nodes and the full tier's run of both files; step 1 graduates the new
+      node.
+  - step: 3
+    phase: pre-deploy
+    action: On the build branch, the arrival check against the live warehouse with the new row.
+    command: AWS_PROFILE=agent_platform bin/venv-python -m scripts.telemetry_verify arrival
+    expected: >-
+      no ARRIVAL_MISSING line names 88ac2c003ba8 or a63578a2e951, and the ARRIVAL line reads lost_window at least 1 for
+      each still inside judge_days with missing=0 unless another sha is missing; record the line in the PR body. At plan
+      write the live run on main a00e5425 read status=red judged=56 captured=54 missing=2 lost_window=0.
+    fix_if: >-
+      status=unreadable is a reader or config problem (fix, re-run); a missing sha whose PR was created outside the
+      window is a new red: read its PR creation time and key author dates against the windows, then stop and report to
+      the coordinator, never widen the row here
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: rec-6047's operator-confirmed replacement acceptance and closure_artifact are written and read back before the squash (Decisions 186, 201).
+    command: >-
+      AWS_PROFILE=agent_platform bin/venv-python -c "import json; from src.common.ducklake_reader_client import
+      fetch_recs_by_ids, make_reader; rows, _ = fetch_recs_by_ids(make_reader(), ['rec-6047']); r = rows[0];
+      print(r['status']); print(r['acceptance']); print(json.loads(r['context_v2_json'] or '{}').get('closure_artifact'))"
+    expected: >-
+      prints open, then the VP 1 pytest command for test_the_shipped_config_records_the_rec_6049_lost_window, then
+      shard:arrival-config-records-rec-6049-lost-window
+    fix_if: >-
+      the acceptance is still the live arrival probe or closure_artifact is unset: stop and report to the coordinator;
+      never squash on the live-probe acceptance
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy); start it from the top-level session, backgrounded with a 2 h limit, and read only the attestation.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion), and step 1 carries the durable regression.
+  - step: 6
+    phase: post-deploy
+    action: The arrival oracle is no longer red on main.
+    command: AWS_PROFILE=agent_platform bin/venv-python -m scripts.telemetry_verify arrival
+    expected: >-
+      no ARRIVAL_MISSING line names 88ac2c003ba8 or a63578a2e951; the ARRIVAL line reads lost_window at least 1 while
+      either is inside judge_days, missing=0 unless another sha is missing; record the next telemetry-arrival workflow
+      run id on main and its status (a workflow_dispatch run on main counts when the scheduled run is late).
+    fix_if: "missing>0 on another sha is a new red: read its PR creation time and key author dates against the windows first; ci-rca files it"
+    hermetic: false
+  - step: 7
+    phase: post-deploy
+    action: rec-6047 is closed by the merge's Resolves trailer.
+    command: >-
+      AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids,
+      make_reader; rows, _ = fetch_recs_by_ids(make_reader(), ['rec-6047']); print(rows[0]['id'], rows[0]['status'])"
+    expected: prints rec-6047 closed after the closure job runs on the merge commit; record that run id.
+    fix_if: >-
+      still open: read the closure job's log for a ClosureArtifactRequired or acceptance refusal marker; fix the cause
+      and re-run the closure route, never a direct status write after a Decision 186 refusal.
+    hermetic: false
+test_obligations:
+  - source: config/telemetry/arrival.yaml
+    behavior: the project-thread capture outage is an owner-bound lost window with an exclusive end
+    verification_step: 1
+    test_selector: tests/telemetry_verify/test_session_presence.py::test_the_shipped_config_records_the_rec_6049_lost_window
+    red_green_expectation: red before (missing=2), green after
+  - source: tests/telemetry_verify/test_session_presence.py
+    behavior: the new node is itself the obligation's evidence
+    verification_step: 1
+    command: bin/venv-python -m pytest "tests/telemetry_verify/test_session_presence.py::test_the_shipped_config_records_the_rec_6049_lost_window" -q
+    waiver_reason: test file; its node is the evidence for the config row above
+constraints:
+  - "The arrival oracle's code and missing semantics are unchanged (Decision 250 cl.5): scripts/telemetry_verify/** is out of scope."
+  - "Earlier lost_windows and excused_sessions rows keep their bounds; no excused_sessions row is added (the mistyped 88ac2c00 key is covered by the window through its PR creation time)."
+  - "The window is the operator's accepted loss (Decision 235 cl.1: his card answer 2026-12-06T01:23Z and this plan's confirmation); a change to its bounds other than rec-6055 moving the end to its go-live is a plan amendment that goes to him first."
+  - "No backfill of the outage's sessions (operator ruling 2026-11-05: capture gaps are not backfilled)."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Decision-scout verdict FLAGS_FOUND (round 1; Decisions triaged: 248 of 248; Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1; Serves: NS.9 3/5). CITE: 226 (Track B; cl.3 the red never blocks its repair plan), 235 (cl.1 as amended by 299: the window needs the human-confirmed plan naming it; the red predates this change), 250 (cl.5 the denominator the row corrects; cl.2 unreadable stays red), 299 (cl.1: the red is true, the data is missing; the loss is operator-accepted and the window is bounded, never silence for a false red), 201 (rec-6047's acceptance swapped to the hermetic node so the closure job can judge it). Flags: 244 NOTE fixed (the node never asserts the exact to, so rec-6055 moving it keeps the graduated claim true); 226 NOTE fixed (rec-6047 corrective_action and preventive_action rewritten via correct_rec_context and read back 2026-12-06: preventive = rec-6054..rec-6057 capture rebuild plus rec-6050 trailer stamping); 250 SPIRIT WARN answered: the operator's confirmation names the non-thread exposure below, and the end is bounded at the end of Tuesday 2026-12-08 UTC (operator 2026-12-06T01:40Z: OTel capture expected live within a day or two)."
+  - "Red: telemetry-arrival run 47495532006 status=red missing=1 (88ac2c003ba8, PR #2800); rec-6047 (ci_rca, Critical, ws-agents-in-github). Live run at main a00e5425 2026-12-06: status=red judged=56 captured=54 missing=2 (88ac2c003ba8 PR #2800 created 2026-12-05T06:07:21Z; a63578a2e951 PR #2801 created 2026-12-05T16:28:54Z)."
+  - "Cause: rec-6049 (Critical): project-thread sessions since 2026-12-04T18:28:49Z run a runtime that keeps no transcript in the container, so the Stop-hook capture has nothing to read; no telemetry_root_sessions row started after that moment. 88ac2c00's trailer is also mistyped (rec-6050), which the window covers through the PR's creation time. Rebuild: rec-6054 (port, plan merged #2802), rec-6055 (claude_code_otel v1, ends this window at its go-live), rec-6056, rec-6057."
+  - "Bound end: lost_windows rows require `to` (session_presence.check_config); 2026-12-09T00:00:00Z (end of Tuesday 2026-12-08 UTC) is the operator-set end (2026-12-06T01:40Z: OTel capture expected live within a day or two); rec-6055 moves it to its go-live, and an extension if rec-6055 slips goes to the operator. Exposure while open (named in the operator's confirmation): a non-thread session (local CLI, Actions claude -p) that fails to capture with its PR created in the window is also counted lost_window rather than missing, so an unrelated capture failure would not red inside the SLA until the end moves."
+  - "rec-6047 acceptance is swapped at plan write (operator-confirmed with this plan) from the live probe to VP 1's node with closure_artifact shard:arrival-config-records-rec-6049-lost-window; written and read back 2026-12-06T01:45Z; VP 4 reads both back again. arrival.yaml is outside approval-routing.yaml's gated set since Decision 279, so no approved-text sidecar."
+  - "Precedents: PLAN-arrival-access-outage-window (rec-5144), PLAN-plugin-hooks-locate-checkout (rec-5055)."
+  - "Approvals (Decision 235 cl.1 as amended by 299): the operator answered the lost-window card 'accept it as a loss' (2026-12-06T01:23Z, Fix red main thread) and, shown this draft with the non-thread exposure named, set the end to Tuesday (2026-12-06T01:40Z, project chat), which is his write-the-plan for this plan, the window row and rec-6047's acceptance swap."
+  - "Graduated shards kept unchanged (tests/telemetry_verify/test_session_presence.py gains one node, the claims hold): arrival-config-excuses-07cb0d3b-session, arrival-config-excuses-reopened-rec-5055-session, arrival-config-excuses-rec-5004-key, arrival-config-excuses-rec-5194-session, arrival-config-records-rec-5055-lost-window, arrival-config-records-rec-5144-lost-window, session-presence-normalise-key, telemetry-arrival-oracle."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:842ac6e3e3119b1269fc9db065a8812464dce3769618056e8607cecbdbb91e45"}  # pragma: allowlist secret
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Decisions 186, 226, 235 and 250 sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Config: add the lost_windows row; add the session_presence node; run VP 1 and 2."
+  - "Add the graduated shard config/agent/verification_registry/entries/arrival-config-records-rec-6049-lost-window.yaml (VP 1's graduation, same shape as arrival-config-records-rec-5144-lost-window.yaml)."
+  - "CLOSURE (implement skill Commit Flows): set implementation_declared: true; commit with Resolves: rec-6047; rebase on origin/main; VP 3; VP 4; VP 5 (full tier backgrounded, then --verify-head); push; open the PR (body: the window row's weakening disposition, planned-change citing acceptance_criteria[0], rec-6047 the authorising rec); code review in a fresh context; merge on PROCEED and green CI with Resolves: rec-6047 in the squash body; then VP 6 and 7."
+  - "Report: what was implemented, verification results"
+rollback: Revert the build PR; arrival turns red again on 88ac2c00 and a63578a2 until they leave the judge window (a63578a2 last, about 2026-12-08T17:06Z).
