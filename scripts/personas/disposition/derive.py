@@ -194,6 +194,8 @@ def write_records(directory: Path, persona: str, root: Path, today: date | None 
         )
         if not records.in_vocabulary(rec, vocab):
             raise ValueError("record_not_in_vocabulary")
+        if not field_shapes_ok(rec):
+            raise ValueError("record_field_shape")
         built.append((folder / records.record_name(rec.head_sha, rec.subject), rec))
     if any(path.exists() for path, _ in built):
         raise ValueError("record_exists")
@@ -204,8 +206,25 @@ def write_records(directory: Path, persona: str, root: Path, today: date | None 
     return written
 
 
-HASH_KEYS = ("head_sha", "in_session_run_ref", "actions_run_ref", "registration_sha256")
+HASH_KEYS = ("head_sha", "in_session_run_ref", "registration_sha256")
 PRAGMA = "  # pragma: allowlist secret"
+FIELD_SHAPES = {
+    "head_sha": (re.compile(r"[0-9a-f]{40}"), False),
+    "registration_sha256": (re.compile(r"[0-9a-f]{64}"), False),
+    "in_session_run_ref": (re.compile(r"toolu_[A-Za-z0-9]{24}"), True),
+    "actions_run_ref": (re.compile(r"litellm:gha:[0-9]+/[0-9]+/run/[0-9]+/run"), True),
+}
+
+
+def field_shapes_ok(rec: Any) -> bool:
+    """True when the four hash and run-ref fields match their closed grammar (null allowed on the two run refs)."""
+    for name, (pattern, nullable) in FIELD_SHAPES.items():
+        value = getattr(rec, name)
+        if value is None and nullable:
+            continue
+        if not isinstance(value, str) or not pattern.fullmatch(value):
+            return False
+    return True
 
 
 def dump_record(rec: Any) -> str:

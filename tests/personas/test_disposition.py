@@ -24,6 +24,7 @@ CR = registration.parse_row(REG_TEXT, "code_reviewer")
 PC = registration.parse_row(REG_TEXT, "plan_critic")
 H1, H2, H3 = "1" * 40, "2" * 40, "3" * 40
 REG_SHA = "ab" * 32
+IN_REF, ACT_REF = "toolu_" + "A1b2" * 6, "litellm:gha:12345678901/1/run/2/run"
 
 
 def fnd(fid: str, severity: str = "High", file: str = "a.py", line: int | None = 10) -> Finding:
@@ -417,7 +418,7 @@ def _stage(tmp_path: Path, gate_result: str | None = "PASS", sketch: str = "asse
         (work / "judgements" / "code_reviewer" / f"{input_id}.json").write_text(
             json.dumps({"input": input_id, "rubric": gate.RUBRIC, "claims": claims, "groups": []})
         )
-    heads = [{"head_sha": H1, "actions_run_ref": "litellm:gha:1/1", "in_session_run_ref": "i1"}]
+    heads = [{"head_sha": H1, "actions_run_ref": ACT_REF, "in_session_run_ref": IN_REF}]
     (work / "readback-code_reviewer.json").write_text(
         json.dumps({"registration_sha256": REG_SHA, "prs": [{"change_id": "1", "heads": heads}], "undisposed": fetch["items"]})
     )
@@ -442,7 +443,7 @@ def test_records_validate_against_row_vocabularies(tmp_path: Path) -> None:
     doc = yaml.safe_load((root / "audits/dual-run/code_reviewer" / names[0]).read_text())
     rec = records.Record.model_validate(doc)
     assert records.in_vocabulary(rec, records.vocabularies(CR.disposition))
-    assert rec.in_session_run_ref == "i1" and rec.actions_run_ref == "litellm:gha:1/1" and rec.deterministic_candidate is True
+    assert rec.in_session_run_ref == IN_REF and rec.actions_run_ref == ACT_REF and rec.deterministic_candidate is True
     with pytest.raises(ValueError, match="record_exists"):
         derive.write_records(work, "code_reviewer", root)
 
@@ -452,9 +453,9 @@ def test_records_pragma_only_hash_and_ref_lines(tmp_path: Path) -> None:
     (name,) = derive.write_records(work, "code_reviewer", root, date(2026, 12, 4))
     text = (root / "audits/dual-run/code_reviewer" / name).read_text()
     marked = {ln.split(":", 1)[0] for ln in text.splitlines() if ln.endswith("# pragma: allowlist secret")}
-    assert marked == {"head_sha", "in_session_run_ref", "actions_run_ref", "registration_sha256"}
+    assert marked == {"head_sha", "in_session_run_ref", "registration_sha256"}
     rec = records.Record.model_validate(yaml.safe_load(text))
-    assert rec.head_sha == H1 and rec.in_session_run_ref == "i1" and rec.actions_run_ref == "litellm:gha:1/1"
+    assert rec.head_sha == H1 and rec.in_session_run_ref == IN_REF and rec.actions_run_ref == ACT_REF
     assert yaml.safe_load(text)["registration_sha256"] == REG_SHA
     assert "pragma" not in "".join(
         ln for ln in text.splitlines() if ln.split(":", 1)[0] in ("subject", "check_sketch", "change_id")
