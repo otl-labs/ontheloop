@@ -90,6 +90,11 @@ scope:
       in_session_miss, the v_evidence High rec-5753's context asks to record), each at the path, with the fields and
       vocabularies, the row's disposition block names; registration_sha256 is origin/main's persona-dual-run.yaml sha256
       on the disposal day; check_sketch at most 200 characters, no finding text beyond the subject (public repository).
+      detect-secrets (as rec-5994's #2809): the builder writes a record only when head_sha fullmatches ^[0-9a-f]{40}$,
+      registration_sha256 ^[0-9a-f]{64}$ and in_session_run_ref is null or fullmatches ^toolu_[A-Za-z0-9]{24}$, each
+      copied from the read-back; exactly those three top-level lines carry the inline comment "# pragma: allowlist
+      secret" (null run ref: no pragma), no other line does, and .secrets.baseline, the hook and the Record schema stay
+      untouched. A value outside its grammar is not written and is routed to this planner.
 bundled_recommendations: [rec-5753]
 followon_recs: []
 infrastructure_dependencies: []
@@ -287,9 +292,16 @@ verification_plan:
     phase: pre-deploy
     action: The disposition records parse and cover the read-back's undisposed list plus PR 2610 and PR 2639 (AC4).
     command: |-
-      bin/venv-python -m pytest tests/personas/test_dual_run.py::test_committed_registration_and_records_parse -q && ls audits/dual-run/code_reviewer/ | grep -c '^befa777a4b9c-\|^21d13c37bdd1-'
-    expected: 1 passed, then 2 (one record each for PR 2610 and PR 2639; each undisposed item of step 6's read-back has its own record by the same path rule).
-    fix_if: A record fails to parse or one is missing; write it per the row's disposition block.
+      bin/venv-python -m pytest tests/personas/test_dual_run.py::test_committed_registration_and_records_parse -q && git diff --quiet origin/main -- .secrets.baseline && bin/venv-python -c "import pathlib, re; G={'head_sha': r'[0-9a-f]{40}', 'registration_sha256': r'[0-9a-f]{64}', 'in_session_run_ref': r'toolu_[A-Za-z0-9]{24}'}; P='# pragma: allowlist secret'; bad=[f'{f}:{l}' for f in pathlib.Path('audits/dual-run/code_reviewer').glob('*.yaml') for l in f.read_text().splitlines() if P in l and not (l.split(':')[0] in G and re.fullmatch(G[l.split(':')[0]], l.split(':',1)[1].split('#')[0].strip().strip(chr(34)+chr(39))))]; assert not bad, bad; print('pragma-ok')" && ls audits/dual-run/code_reviewer/ | grep -c '^befa777a4b9c-\|^21d13c37bdd1-'
+    expected: >-
+      1 passed, pragma-ok (every pragma sits on a top-level head_sha, registration_sha256 or in_session_run_ref line whose
+      value matches its grammar, and .secrets.baseline is unchanged), then 2 (one record each for PR 2610 and PR 2639;
+      each undisposed item of step 6's read-back has its own record by the same path rule). The records commit passes the
+      detect-secrets pre-commit hook.
+    fix_if: >-
+      A record fails to parse or one is missing; write it per the row's disposition block. A detect-secrets hit or a
+      changed .secrets.baseline means a hash or ref line lacks the pragma: fix the record, never regenerate or hand-edit
+      the baseline or exclude the directory (Decision 235 cl.1).
     hermetic: false
     graduation: waive
     graduation_waiver_reason: which heads need records is a one-time fact of this window's read-back; the parse half is already graduated in code-reviewer-dual-run-units
@@ -506,6 +518,12 @@ context:
   - "Decision 205 cl.1 burden: the build PR body states the step-5 re-runs' total job-minutes, for T4.15 c10's burden measure (scout r2 NOTE)."
   - "Decision 79 / CD.16: compute_affected_artifacts maps docs/ROADMAP-PLATFORM.yaml to data-pipeline (active), a data-only asset; no build, deploy or smoke test is owed (PCD1-07, CDR1-06 precedent)."
   - "Siblings: rec-5805 (plan_critic calibration, PR #2647), rec-5809 (decision_scout). rec-5751 (seed bank) now gates the c6 flip."
+  - >-
+    Amendment 2026-12-06 (detect-secrets, relayed from rec-5994's #2809): disposition records trip the detect-secrets
+    pre-commit hook (hex entropy on head_sha and registration_sha256 in every record, base64 entropy on toolu_ run refs
+    in about 60%). As in #2809, a line is exempted with the inline allowlist pragma only after its value fullmatches a
+    closed non-secret grammar, so the pragma never hides an arbitrary value; regenerating .secrets.baseline or excluding
+    audits/dual-run/ would loosen a check and needs the operator (Decision 235 cl.1). No other row changes.
   - >-
     Amendment 2026-12-05 (capture outage, rec-6049; matches rec-5805's #2701): no project-thread session telemetry is
     captured since 2026-12-04T18:28Z, so the in-session lane (step 4's repeats, in_session_revise pairs, the 10-pair
