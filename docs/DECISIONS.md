@@ -2,6 +2,94 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 300: Session capture is a port -- each agent runtime's session evidence becomes telemetry rows through a registered adapter, held to one conformance suite whose scenarios, not any adapter, are the oracle (amends Decision 184 clause 4, Decision 212 clauses 2, 6 and 8 and Decision 224 clause 4) (Decided)
+
+```yaml
+number: 300
+status: Decided
+decided_date: "2026-12-06"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 5 puts capture of a user's own agent-runtime sessions within On The Loop's scope and clause 1 changes what an
+    adopter on another runtime can plug in; undone, capture stays wired to Claude Code's local transcript and
+    stops wherever a runtime keeps none.
+amends: [184, 212, 224]
+serves: [NS.1]
+plan: session-capture-port
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decision 212 cl.6 admits a port only for a verb surface a ratified Decision bounds, and the scope line
+    of Decision 184 cl.4 changes only by an entry; ports.yaml (considered) holds the row, not the rule; a dated
+    note on 212 (amendment_forms, considered) cannot also move 184's scope line.
+```
+
+**Status:** Decided
+**Date:** 2026-12-06
+**Warehouse ID:** dec-300 (per Decision 84 backfill)
+
+**Problem:** Session capture has no port. Two producers are wired in: record_turn reads Claude Code's local
+transcript and the litellm producer reads run_persona's events file. Since 2026-12-04T18:28Z, Claude Code sessions
+in claude.ai project threads keep no local transcript, so none of them is captured (rec-6049), and an adopter on
+another agent runtime has no supported way in. Decision 212 cl.6 admits a port only for a verb surface a ratified
+Decision bounds, and Decision 184 cl.4 kept operator use of Claude Code outside On The Loop's scope.
+
+**Intent:** Any agent runtime's sessions can be captured by adding one adapter that passes one suite, and no
+runtime's format is the reference.
+
+**Decision:**
+1. **Port.** session_capture is a port (Decision 212 cl.6). In: one runtime's session evidence, a cursor and the
+   project ref. Out: rows for the telemetry tables, a next cursor and counted diagnostics. Its verb, capture_pass,
+   is provisional (docs/contracts/ports.yaml) and makes no network call, file write or writer call. Getting the
+   evidence (reading a file, running a receiver) is the adapter's own work outside the verb; delivering rows stays
+   with ops_verbs and content_blobs.
+2. **Adapters.** claude_code_transcript (record_turn) and litellm_events (the litellm producer) are implemented;
+   claude_code_otel is pending (rec-6055). litellm_events reads the litellm run_persona backend's events file, an
+   accepted coupling held by this clause (Decision 212 cl.3).
+3. **Oracle (amends 212 cl.2).** The suite's scenarios are the port's oracle, not any adapter. Each scenario
+   states the facts an adapter must produce (the session's open, its model-call count, its token sums per class,
+   and its close where the evidence carries an end, a close being optional evidence under Decision 228 cl.3), and
+   each adapter encodes it in its own evidence. An adapter declares the facts its evidence cannot carry; the suite
+   fails an undeclared gap and a declared gap the adapter fills, and an adapter that declares both the close and
+   turns, since Decision 228 then has nothing to read the session's end from: a runtime with prompt turns carries
+   them (228 cl.3), and one without them, such as a persona run, carries the close. A new gap on an implemented adapter
+   weakens the suite and needs Decision 235's human gate. The suite runs in PR CI with no credentials.
+4. **Selection (amends 212 cl.8 and 224 cl.4).** The adapter follows the evidence a session leaves, so one project
+   runs several at once; the project file names no session_capture adapter and `otl init` writes none.
+5. **Scope (amends 184 cl.4).** Capturing the sessions of an agent runtime the user runs under their own account,
+   wherever it runs (a hosted session such as Claude Code on the web included), is within On The Loop's scope. Capture holds no
+   credential of that runtime and reads only evidence the runtime hands to the user's own environment; Decision
+   205's credential rule stands.
+
+**Options considered:** claude_code_transcript as oracle (rejected: one vendor's private format would be the
+reference, and that format is gone where this repository's sessions now run); turning OpenTelemetry events into a
+synthetic transcript for record_turn (rejected: it doubles the coupling to an undocumented format and claims a
+provenance the rows do not have); a project setting naming the adapter (rejected: the evidence decides, and this
+repository needs all three adapters at once).
+
+**Coverage (Decision 181 cl.2):** cl.1, cl.2 and the coupling -- validate_ports_contract; cl.3 --
+tests/turn_capture/test_session_capture_conformance.py; cl.4 -- the ports.<port>.adapter row of
+docs/contracts/project-configuration.yaml (advisory); cl.5 -- advisory.
+
+```yaml reversal-conditions
+decision: 300
+review_by: 2027-06-05
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: gaps-outnumber-facts
+    kind: manual
+    description: "An adapter declares more gaps than the scenario facts it produces: re-decide the port boundary (Decision 212's suite-cannot-be-shared)."
+  - id: transcript-export-returns
+    kind: manual
+    description: "Claude Code's remote runtime offers a transcript export: re-decide whether claude_code_otel is still needed."
+```
+
+**Related:** Decisions 184 (amended), 199, 205, 206, 207, 212 (amended), 224 (amended), 228, 239; rec-6049, rec-6054, rec-6055,
+rec-6056, rec-6057.
+
+---
+
 ## Decision 299: Silencing a pipeline's red is weakening -- moving an item outcome from red to not red, or loosening its bound, needs Decision 235's human gate (amends Decision 235 clause 1) (Decided)
 
 ```yaml
@@ -5883,6 +5971,8 @@ conditions:
 
 > **Amended by Decision 295 (2026-12-01):** Clauses 2 to 5 read `ontheloop/project.yaml` for `ontheloop/platform.yaml` and platform.yaml, and `ontheloop/.local/config.yaml` for `.ontheloop/config.yaml`; both paths are docs/contracts/project-configuration.yaml `files`, changed with the operator's approval (Decision 295 cl.1, cl.2 and cl.4). Homes, precedence and kinds are unchanged.
 
+> **Amended by Decision 300 (2026-12-06):** Clause 4 does not reach session_capture: its adapter follows each session's evidence, so `otl init` writes none for it (Decision 300 cl.4).
+
 ---
 
 ## Decision 222: The smoke catalog's owner-login table step may add a declared nullable column an existing telemetry table lacks (amends Decision 216 clauses 2 and 3) (Decided)
@@ -6575,6 +6665,8 @@ conditions:
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
 
 > **Amended by Decision 295 (2026-12-01):** Clause 8's declaration file is `ontheloop/project.yaml`; `ontheloop/platform.yaml` is retired before it exists, and the path is docs/contracts/project-configuration.yaml `files.project_file`, changed with the operator's approval (Decision 295 cl.1 and cl.4).
+
+> **Amended by Decision 300 (2026-12-06):** session_capture is a port (clause 6); its oracle is its conformance suite's scenarios, not an adapter (clause 2), and its adapter follows each session's evidence, so the project file names none (clause 8) (Decision 300 cl.1, cl.3 and cl.4).
 
 ---
 
@@ -8647,6 +8739,8 @@ conditions:
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
 
 > **Amended by Decision 289 (2026-11-26):** clause 5's open Additional Use Grant carve-out is never widened: it lapses at the Apache-2.0 flip, which precedes the first release and any services client; after the flip, clause 1's BUSL-1.1 reads Apache-2.0.
+
+> **Amended by Decision 300 (2026-12-06):** Clause 4's "out of product scope" no longer covers session capture: capturing the sessions of an agent runtime the user runs under their own account is within On The Loop's scope, through the session_capture port; capture holds no credential of that runtime (Decision 300 cl.5).
 
 ---
 
