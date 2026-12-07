@@ -31,11 +31,11 @@ If the result is `main`, STOP.
 
 The plan path is provided as `$ARGUMENTS` from the `/plan` handoff (e.g. `docs/plans/PLAN-web-workflow-migration.yaml`). If an argument was given, resolve it:
 ```bash
-bin/venv-python scripts/roadmap/find_plan.py <path-from-arguments>
+bin/venv-python -m scripts.roadmap.find_plan <path-from-arguments>
 ```
 If no argument was given, fall back to auto-discovery:
 ```bash
-bin/venv-python scripts/roadmap/find_plan.py
+bin/venv-python -m scripts.roadmap.find_plan
 ```
 If either command prints `NOT_FOUND`, list `docs/plans/PLAN-*.yaml` and ask the human which plan to implement.
 

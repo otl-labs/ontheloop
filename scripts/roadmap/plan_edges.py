@@ -14,11 +14,11 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import role_rel
 from scripts.roadmap import platform_roadmap
 from scripts.roadmap.plan_document import _DECISION_TOKEN_RE
 
 _ITEM_ID_RE = re.compile(r"^T-?[0-9]+(\.[0-9]+)+[a-z]?$")
-_ROADMAP_REL = "docs/ROADMAP-PLATFORM.yaml"
 
 
 class PlanEdgesError(Exception):
@@ -97,7 +97,7 @@ def extract_edges(
 
 
 def load_roadmap(root: Path) -> Any:
-    path = Path(root) / _ROADMAP_REL
+    path = Path(root) / role_rel("roadmap")
     try:
         return platform_roadmap.load(path)
     except (OSError, yaml.YAMLError, ValueError) as exc:

@@ -1,19 +1,15 @@
 """Tests for scripts/roadmap/plan_audit.py -- plan file detection, scope audit, and PR URL audit."""
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-_SCRIPT_PATH = Path(__file__).parent.parent / "scripts" / "roadmap" / "plan_audit.py"
-_spec = importlib.util.spec_from_file_location("plan_audit", _SCRIPT_PATH)
-_plan_audit = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
-_spec.loader.exec_module(_plan_audit)  # type: ignore[union-attr]
-sys.modules["plan_audit"] = _plan_audit  # register so patch() can find it
+from scripts.roadmap import plan_audit as plan_audit_module
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
+_plan_audit = plan_audit_module
 find_plan_file = _plan_audit.find_plan_file
 parse_scope = _plan_audit.parse_scope
 parse_scope_table = _plan_audit.parse_scope_table
@@ -25,8 +21,11 @@ audit_pr_urls = _plan_audit.audit_pr_urls
 _verify_rec_in_git = _plan_audit._verify_rec_in_git
 _run_scope_drift_audit = _plan_audit._run_scope_drift_audit
 main = _plan_audit.main
-ROOT = _plan_audit.ROOT
-RECS_LOG = _plan_audit.RECS_LOG
+
+
+@pytest.fixture(autouse=True)
+def _active_project(fixture_project: Path) -> Path:  # noqa: F811
+    return fixture_project
 
 
 class TestFindPlanFile:
@@ -37,18 +36,18 @@ class TestFindPlanFile:
     """
 
     def test_find_plan_file_returns_path_when_plan_exists(self, tmp_path: Path) -> None:
-        """plan_audit.find_plan_file() returns the plan path when one exists."""
+        """scripts.roadmap.plan_audit.find_plan_file() returns the plan path when one exists."""
         plan_file = tmp_path / "PLAN-test.md"
         plan_file.write_text("# Plan", encoding="utf-8")
 
-        with patch("plan_audit.find_plan_file", return_value=plan_file):
+        with patch("scripts.roadmap.plan_audit.find_plan_file", return_value=plan_file):
             result = _plan_audit.find_plan_file()
 
         assert result == plan_file
 
     def test_find_plan_file_returns_none_when_no_plan(self, tmp_path: Path) -> None:
-        """plan_audit.find_plan_file() returns None when no plan exists."""
-        with patch("plan_audit.find_plan_file", return_value=None):
+        """scripts.roadmap.plan_audit.find_plan_file() returns None when no plan exists."""
+        with patch("scripts.roadmap.plan_audit.find_plan_file", return_value=None):
             result = _plan_audit.find_plan_file()
 
         assert result is None
@@ -103,7 +102,7 @@ class TestGetChangedFiles:
         mock_result.returncode = 0
         mock_result.stdout = "src/config.py\ntests/test_config.py\n"
 
-        with patch("plan_audit.subprocess.run", return_value=mock_result) as mock_run:
+        with patch("scripts.roadmap.plan_audit.subprocess.run", return_value=mock_result) as mock_run:
             result = get_changed_files()
 
             assert result == ["src/config.py", "tests/test_config.py"]
@@ -119,7 +118,7 @@ class TestGetChangedFiles:
         mock_success.returncode = 0
         mock_success.stdout = "src/config.py\n"
 
-        with patch("plan_audit.subprocess.run", side_effect=[mock_fail, mock_success]) as mock_run:
+        with patch("scripts.roadmap.plan_audit.subprocess.run", side_effect=[mock_fail, mock_success]) as mock_run:
             result = get_changed_files()
 
             assert result == ["src/config.py"]
@@ -136,7 +135,7 @@ class TestFileExistedOnMain:
         mock_result.returncode = 0
         mock_result.stderr = ""
 
-        with patch("plan_audit.subprocess.run", return_value=mock_result):
+        with patch("scripts.roadmap.plan_audit.subprocess.run", return_value=mock_result):
             result = file_existed_on_main("src/config.py")
 
             assert result is True
@@ -147,7 +146,7 @@ class TestFileExistedOnMain:
         mock_result.returncode = 128
         mock_result.stderr = "fatal: path 'src/config.py' does not exist"
 
-        with patch("plan_audit.subprocess.run", return_value=mock_result):
+        with patch("scripts.roadmap.plan_audit.subprocess.run", return_value=mock_result):
             result = file_existed_on_main("src/config.py")
 
             assert result is False
@@ -196,8 +195,8 @@ class TestMainArgparse:
     def test_no_flags_runs_scope_drift(self) -> None:
         """No flags delegates to _run_scope_drift_audit."""
         with (
-            patch("plan_audit.sys.argv", ["plan_audit"]),
-            patch("plan_audit._run_scope_drift_audit") as mock_scope,
+            patch("scripts.roadmap.plan_audit.sys.argv", ["plan_audit"]),
+            patch("scripts.roadmap.plan_audit._run_scope_drift_audit") as mock_scope,
         ):
             main()
             mock_scope.assert_called_once()
@@ -206,10 +205,10 @@ class TestMainArgparse:
         """--check-pr-urls delegates to audit_pr_urls."""
         with (
             patch(
-                "plan_audit.sys.argv",
+                "scripts.roadmap.plan_audit.sys.argv",
                 ["plan_audit", "--check-pr-urls"],
             ),
-            patch("plan_audit.audit_pr_urls") as mock_audit,
+            patch("scripts.roadmap.plan_audit.audit_pr_urls") as mock_audit,
         ):
             main()
             mock_audit.assert_called_once()
@@ -224,7 +223,7 @@ class TestVerifyRecInGit:
         mock_result.returncode = 0
         mock_result.stdout = "abc1234 close rec-100\n"
 
-        with patch("plan_audit.subprocess.run", return_value=mock_result) as mock_run:
+        with patch("scripts.roadmap.plan_audit.subprocess.run", return_value=mock_result) as mock_run:
             assert _verify_rec_in_git("rec-100") is True
             cmd = mock_run.call_args[0][0]
             assert "--grep=rec-100" in cmd
@@ -236,7 +235,7 @@ class TestVerifyRecInGit:
         mock_result.returncode = 0
         mock_result.stdout = ""
 
-        with patch("plan_audit.subprocess.run", return_value=mock_result):
+        with patch("scripts.roadmap.plan_audit.subprocess.run", return_value=mock_result):
             assert _verify_rec_in_git("rec-999") is False
 
     def test_missing_when_git_fails(self) -> None:
@@ -245,7 +244,7 @@ class TestVerifyRecInGit:
         mock_result.returncode = 128
         mock_result.stdout = ""
 
-        with patch("plan_audit.subprocess.run", return_value=mock_result):
+        with patch("scripts.roadmap.plan_audit.subprocess.run", return_value=mock_result):
             assert _verify_rec_in_git("rec-999") is False
 
 
@@ -255,14 +254,15 @@ class TestAuditPrUrls:
     @staticmethod
     def _make_recs_file(tmp_path: Path, recs: list[dict[str, object]]) -> Path:
         """Write a temporary recommendations JSONL file."""
-        recs_file = tmp_path / ".recommendations-log.jsonl"
+        recs_file = tmp_path / "project" / "logs" / ".recommendations-log.jsonl"
+        recs_file.parent.mkdir(parents=True, exist_ok=True)
         lines = [json.dumps(r) for r in recs]
         recs_file.write_text("\n".join(lines), encoding="utf-8")
         return recs_file
 
     def test_safe_compound_branch(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Compound execution_result is classified as SAFE."""
-        recs_file = self._make_recs_file(
+        self._make_recs_file(
             tmp_path,
             [
                 {
@@ -273,7 +273,6 @@ class TestAuditPrUrls:
             ],
         )
         with (
-            patch.object(_plan_audit, "RECS_LOG", recs_file),
             pytest.raises(SystemExit) as exc_info,
         ):
             audit_pr_urls()
@@ -284,7 +283,7 @@ class TestAuditPrUrls:
 
     def test_verified_when_git_finds_commit(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Success rec verified via git log is VERIFIED."""
-        recs_file = self._make_recs_file(
+        self._make_recs_file(
             tmp_path,
             [
                 {
@@ -299,9 +298,8 @@ class TestAuditPrUrls:
         mock_git.stdout = "aaa1111 implement rec-301\n"
 
         with (
-            patch.object(_plan_audit, "RECS_LOG", recs_file),
             patch(
-                "plan_audit.subprocess.run",
+                "scripts.roadmap.plan_audit.subprocess.run",
                 return_value=mock_git,
             ),
             pytest.raises(SystemExit) as exc_info,
@@ -314,7 +312,7 @@ class TestAuditPrUrls:
 
     def test_missing_when_no_git_evidence(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Success rec with no git evidence is MISSING."""
-        recs_file = self._make_recs_file(
+        self._make_recs_file(
             tmp_path,
             [
                 {
@@ -329,9 +327,8 @@ class TestAuditPrUrls:
         mock_git.stdout = ""
 
         with (
-            patch.object(_plan_audit, "RECS_LOG", recs_file),
             patch(
-                "plan_audit.subprocess.run",
+                "scripts.roadmap.plan_audit.subprocess.run",
                 return_value=mock_git,
             ),
             pytest.raises(SystemExit) as exc_info,
@@ -344,7 +341,7 @@ class TestAuditPrUrls:
 
     def test_skips_recs_with_existing_pr_url(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Recs that already have execution_pr_url are not candidates."""
-        recs_file = self._make_recs_file(
+        self._make_recs_file(
             tmp_path,
             [
                 {
@@ -356,7 +353,6 @@ class TestAuditPrUrls:
             ],
         )
         with (
-            patch.object(_plan_audit, "RECS_LOG", recs_file),
             pytest.raises(SystemExit) as exc_info,
         ):
             audit_pr_urls()
@@ -366,7 +362,7 @@ class TestAuditPrUrls:
 
     def test_skips_non_closed_recs(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Open recs are not candidates."""
-        recs_file = self._make_recs_file(
+        self._make_recs_file(
             tmp_path,
             [
                 {
@@ -377,7 +373,6 @@ class TestAuditPrUrls:
             ],
         )
         with (
-            patch.object(_plan_audit, "RECS_LOG", recs_file),
             pytest.raises(SystemExit) as exc_info,
         ):
             audit_pr_urls()
@@ -387,9 +382,7 @@ class TestAuditPrUrls:
 
     def test_no_recs_file_exits_zero(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Missing recs file prints message and exits 0."""
-        missing = tmp_path / "nonexistent.jsonl"
         with (
-            patch.object(_plan_audit, "RECS_LOG", missing),
             pytest.raises(SystemExit) as exc_info,
         ):
             audit_pr_urls()
@@ -399,7 +392,7 @@ class TestAuditPrUrls:
 
     def test_mixed_candidates(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Mix of compound, verified, and missing in one run."""
-        recs_file = self._make_recs_file(
+        self._make_recs_file(
             tmp_path,
             [
                 {
@@ -432,9 +425,8 @@ class TestAuditPrUrls:
             return result
 
         with (
-            patch.object(_plan_audit, "RECS_LOG", recs_file),
             patch(
-                "plan_audit.subprocess.run",
+                "scripts.roadmap.plan_audit.subprocess.run",
                 side_effect=_git_side_effect,
             ),
             pytest.raises(SystemExit) as exc_info,
@@ -453,7 +445,7 @@ class TestRunScopeDriftAudit:
     def test_scope_drift_no_plan_exits_zero(self, capsys: pytest.CaptureFixture[str]) -> None:
         """No plan file prints skip message and exits 0."""
         with (
-            patch("plan_audit.find_plan_file", return_value=None),
+            patch("scripts.roadmap.plan_audit.find_plan_file", return_value=None),
             pytest.raises(SystemExit) as exc_info,
         ):
             _run_scope_drift_audit()
@@ -481,16 +473,16 @@ class TestRunScopeDriftAudit:
         mock_branch.stdout = "agent/test"
 
         with (
-            patch("plan_audit.find_plan_file", return_value=plan_file),
+            patch("scripts.roadmap.plan_audit.find_plan_file", return_value=plan_file),
             patch(
-                "plan_audit.subprocess.run",
+                "scripts.roadmap.plan_audit.subprocess.run",
                 side_effect=[
                     mock_git_diff,
                     mock_git_show,
                     mock_branch,
                 ],
             ),
-            patch("plan_audit.append_jsonl"),
+            patch("scripts.roadmap.plan_audit.append_jsonl"),
             pytest.raises(SystemExit) as exc_info,
         ):
             _run_scope_drift_audit()
