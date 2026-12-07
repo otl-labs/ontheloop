@@ -23,8 +23,9 @@ scope:
       unchanged in order and text (_check_tldr, then per block _check_block_file and the block id/file/before/after
       code-point check), raising RenderRefused with render's existing messages. _validate_render_inputs keeps its slug,
       digest and fingerprint checks and then calls check_renderable, so the render job's refusals are unchanged and
-      every write-time caller runs the same function; _TLDR_MAX_CHARS stays the one 600 constant. Standard library
-      only (the render job's import closure, Decision 246 cl.1). CODEOWNERS path.
+      every write-time caller runs the same function; _TLDR_MAX_CHARS stays the one 600 constant. No new imports, so
+      the render job's import closure is unchanged (Decision 246 cl.1). The 1 MiB page cap stays in render_page (it
+      needs the rendered page). CODEOWNERS path.
   - file: scripts/roadmap/plan_wording_check.py
     action: Modify
     new_imports: [scripts.roadmap.approved_words]
@@ -43,7 +44,8 @@ scope:
     new_imports: [scripts.roadmap.approved_words]
     purpose: >-
       New leg _render_refusals(path, doc, base): for a schema_version >= 5 plan whose sidecar the diff adds or changes
-      (approved_text.sidecar_state in added/changed, the read _changed_sidecar_digest already makes), load it and run
+      (approved_text.sidecar_state in added/changed, read once per plan and shared with _changed_sidecar_digest, not a
+      second sidecar_state sweep, which measures ~1.7 s over 590 plans), load it and run
       check_renderable; a RenderRefused is one message naming the plan, the sidecar path and render's text. Called when
       a merge base resolves, appended to errors (a FAIL in every context, local --pre, pr-validate and push), never to
       the gaps that _gate_round_gaps routing turns advisory off the plan PR: the check is deterministic and
@@ -70,6 +72,20 @@ scope:
       characters returns 2, prints the APPROVED-TEXT ERROR line with render's text and prints no digest= line. Existing
       record callers in this file get a sidecar with a tldr in this file; tests/fixtures/merge_step_repos.py is not
       changed.
+  - file: tests/test_approved_text_provenance.py
+    action: Modify
+    purpose: >-
+      Its record test (lines 96-100) calls record on HISTORY[OWN] from tests/fixtures/approved_text/sidecar-history.yaml,
+      which carries no tldr; the test gives that sidecar a tldr in this file before record, so record still returns 0.
+      The code-owned fixture file is not changed. CODEOWNERS path.
+  - file: tests/test_wording_check_clone.py
+    action: Modify
+    purpose: >-
+      _sidecar_text (lines 82-83) gains a short tldr so the pwc.run nodes (lines 241-276) keep reaching the rehearsal and
+      their PASS assertions; no assertion changes.
+  - file: tests/test_plan_decision_projection.py
+    action: Modify
+    purpose: The inline sidecar (lines 43-63) gains a short tldr so pwc.run still reaches the rehearsal and its echo; no assertion changes.
   - file: tests/checks/roadmap/test_validate_plan_documents_render_refusal.py
     action: Create
     purpose: >-
@@ -79,11 +95,12 @@ scope:
       test_unchanged_sidecar_is_not_read (an unchanged sidecar with no tldr passes, the legacy case);
       test_changed_sidecar_within_cap_passes.
 bundled_recommendations:
+  - rec-5692
   - rec-5115
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - check_renderable refuses exactly what the render job refuses about a sidecar, with the same text, and render_page still refuses it (test_check_renderable_refuses_what_render_refuses).
+  - check_renderable refuses exactly what the render job refuses about the sidecar itself (everything but the slug, digest and fingerprint inputs and the 1 MiB rendered-page cap), with the same text, and render_page still refuses it (test_check_renderable_refuses_what_render_refuses).
   - plan_wording_check returns FAIL with render's text for a sidecar the render job would refuse, before running the fast tier (rec-5692 acceptance node).
   - approved_text record exits 2 with render's text and prints no digest for such a sidecar (rec-5115 acceptance node).
   - validate_plan_documents fails, on and off the plan PR, a plan whose added or changed sidecar the render job would refuse; an unchanged sidecar is never read.
@@ -95,7 +112,8 @@ verification_plan:
     action: The new nodes and every existing node in the four touched test files pass.
     command: >-
       bin/venv-python -m pytest tests/test_approved_words.py tests/test_plan_wording_check.py tests/test_approved_text.py
-      tests/checks/roadmap/test_validate_plan_documents_render_refusal.py tests/checks/roadmap/test_validate_plan_documents.py -q
+      tests/checks/roadmap/test_validate_plan_documents_render_refusal.py tests/checks/roadmap/test_validate_plan_documents.py
+      tests/test_approved_text_provenance.py tests/test_wording_check_clone.py tests/test_plan_decision_projection.py -q
     expected: All nodes pass, including the six new ones.
     fix_if: Any node fails; fix the code, never the assertion (Decision 235).
     hermetic: false
@@ -115,7 +133,7 @@ verification_plan:
       "$W"; bin/venv-python -m pytest tests/test_plan_wording_check.py::test_render_refusal_fails_the_wording_check
       tests/test_approved_text.py::test_record_refuses_tldr_over_render_cap
       tests/checks/roadmap/test_validate_plan_documents_render_refusal.py::test_changed_sidecar_over_render_cap_fails_everywhere -q
-    expected: Three RED_EXIT lines, each non-zero, then the three nodes pass on the branch.
+    expected: Three lines RED_EXIT=1 (a test failure, not a collection error, which exits 2 or 4), then the three nodes pass on the branch.
     fix_if: A node passes against origin/main (it does not discriminate) or fails on the branch.
     hermetic: false
     graduation: not-applicable
@@ -125,10 +143,10 @@ verification_plan:
     command: >-
       bin/venv-python -c "import glob; from scripts.roadmap import approved_words as a;
       docs = [a.parse_sidecar(open(f, encoding='utf-8').read()) for f in glob.glob('docs/plans/approved/*.yaml')];
-      print('OVER', sum(1 for s in docs if s.tldr is not None and len(s.tldr) > a._TLDR_MAX_CHARS))" && grep -rn "600"
+      print('OVER', sum(1 for s in docs if s.tldr is not None and len(s.tldr) > a._TLDR_MAX_CHARS))" && grep -rnw "600"
       scripts/roadmap/approved_words.py scripts/roadmap/approved_text.py scripts/roadmap/plan_wording_check.py
-      scripts/checks/roadmap/validate_plan_documents.py
-    expected: Prints OVER 0, and the grep shows 600 only on the _TLDR_MAX_CHARS line of approved_words.py.
+      scripts/checks/roadmap/validate_plan_documents.py | grep -v "ATTRIBUTION_TIMEOUT_S"
+    expected: Prints OVER 0, and the filtered grep prints one line, the _TLDR_MAX_CHARS line of approved_words.py (plan_wording_check.py's ATTRIBUTION_TIMEOUT_S = 600 is a timeout, filtered out).
     fix_if: A sidecar on main is over the cap, or a second 600 literal appears.
     hermetic: false
     graduation: not-applicable
@@ -174,19 +192,19 @@ test_obligations:
 constraints:
   - One refusal function (approved_words.check_renderable); no caller restates the cap or the checks (DRY, operator 2026-12-07).
   - The approval workflow, its render job's refusals and messages, the sidecar schema and both digests are unchanged; no gated wording, no Decision, no approval run.
-  - Only added or changed sidecars are checked; no sweep of sidecars on main, no exemption list.
+  - Only added or changed sidecars are checked; no sweep of sidecars on main, no exemption list. A changed legacy sidecar with no tldr (an anchor-only re-anchor keeps its approval, Decision 246 cl.2) now fails until it gains a tldr; adding one is free, since the tldr is outside both digests.
   - Size relief by decomposition (a sibling test file), never a budget raise (Decisions 128, 130).
   - No rescue agents or workaround loops (Decision 55); never loosen a test to get green (Decision 235).
 context:
-  - "Decision-scout r3 FLAGS_FOUND (r1 Decision 130 WARN adopted: sibling test file; r2/r3 Decision 128 NOTE accepted: the rec-5692 node fits tests/test_plan_wording_check.py's 15-SLOC headroom; if it does not, the build reports a plan defect for an amendment moving it to a sibling file, never a raise); CITE dec:163, dec:246, dec:281 (Decisions triaged: 249 of 249; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves NS.9 2/5)."
+  - "Decision-scout r3 FLAGS_FOUND (r1 Decision 130 WARN adopted: sibling test file; r2/r3 Decision 128 NOTE accepted: the rec-5692 node fits tests/test_plan_wording_check.py's 15-SLOC headroom; if it does not, the build compacts inside that file, since rec-5692's acceptance pins the node there, never a raise); CITE dec:163, dec:246, dec:281 (Decisions triaged: 249 of 249; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves NS.9 2/5)."
   - "Incidents: rec-5115 (2026-11-12, two plans lost a run), rec-5692 (run 45888178283, an 840-character tldr passed the wording check four times), PLAN-bootstrap-trusted-pr-plan (run 47159536833), and rec-6101's run on 2026-12-07."
   - "The tldr sits outside both digests (approved_words.digest, approved_digest), so a wording-check PASS and an unchanged approved digest say nothing about it; only a read of the changed sidecar does."
   - "The wording check's rehearsal clone commits the sidecar into its own origin/main (wording_check_clone.rehearsal_clone), so the fast-tier leg alone never fires inside the wording check: both legs are needed."
   - "Measured on origin/main a1b43325: 178 sidecars, 44 with no tldr (written before #1939), 0 over 600 characters, 0 with an unsafe code point."
-  - "CODEOWNERS (Decision 246 cl.4): scripts/roadmap/approved_words.py and tests/test_approved_words.py, so the build merge needs the operator's final-diff word."
+  - "CODEOWNERS (Decision 246 cl.4): scripts/roadmap/approved_words.py, tests/test_approved_words.py and tests/test_approved_text_provenance.py, so the build merge needs the operator's final-diff word."
   - "Decision 246 cl.6 residual (rec-2827): this PR edits validate_plan_documents itself, so its own copy judges it; the new leg only adds a failure."
   - "File overlap: rec-5480 (ws-ci-reform, open, unplanned) also targets plan_wording_check.py's run(), at the fast-tier step, not the sidecar read this plan edits."
-  - "Graduated shards approved-text-review-page, approved-text-tests, wording-check-baseline-companion and wording-check-plan-created-evaluator are kept (no existing node renamed or removed)."
+  - "Graduated shards approved-text-review-page, approved-text-tests, approved-text-provenance, wording-check-baseline-companion, wording-check-plan-created-evaluator, wording-check-clone-mirrors-the-tree-index, wording-check-rehearses-on-a-plan-pr-clone and wording-check-reports-overflowing-annotation are kept (no existing node renamed or removed)."
   - "Unbuilt plans on the same files: PLAN-approved-text-resolver (approved_words.py, approved_text.py, plan_wording_check.py and their tests) and PLAN-misc-roadmap-ops-checks-onto-resolver (validate_plan_documents.py); whichever builds second rebases."
   - "No planning skill text names the 600 cap: its Step 8b section is gated wording (approval-routing.yaml); the check's own message tells the planner what to fix."
   - "Related-work check (scripts.ci_rca.red_overlap, 2026-12-07 18:1x UTC): blocked (slo_breached) by rec-6033 (telemetry_send 5xx red, ws-release-prep, its plan merged #2844); shared paths none. Deferral rationale: the red touches no scope file and this plan is not its repair. The build re-runs red_overlap before it starts and waits for any red that blocks it (Decision 226)."
@@ -194,6 +212,22 @@ gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:a8067f3adaf8a3845379a82d082e962e870228e29789896571e92cefea894082'}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:bc025dfb3817cf7fa7262ebab3e4b5551d941ca673feb8787c9ec8ab929d7748'}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:80b0bb16f769888269b37a3692900f817562082d70fb2e5fec920d9a70f5153d'}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: ARC1-01, severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: "primary rec-5692 added so the Resolves trailer can close it", disposition: fixed}
+      - {id: ARC1-02, severity: blocking, origin: judgement, anchor: "scope[tests/*]", subject: "three breaking tests (approved_text_provenance, wording_check_clone, plan_decision_projection) added with in-file tldrs; step 1 runs them", disposition: fixed}
+      - {id: ARC1-03, severity: blocking, origin: mechanical, anchor: "verification_plan[3].expected", subject: "grep -w with ATTRIBUTION_TIMEOUT_S filtered; one line expected", disposition: fixed}
+      - {id: ARC1-04, severity: nit, origin: judgement, anchor: "context[0]", subject: "NEAR_CAP fallback is in-file compaction, not a sibling file", disposition: fixed}
+      - {id: ARC1-05, severity: nit, origin: judgement, anchor: "scope[scripts/checks/roadmap/validate_plan_documents.py].purpose", subject: "one sidecar_state read shared with _changed_sidecar_digest", disposition: fixed}
+      - {id: ARC1-06, severity: nit, origin: judgement, anchor: "constraints[2]", subject: "changed legacy no-tldr sidecar now fails until it gains a tldr (free, outside digests)", disposition: fixed}
+      - {id: ARC1-07, severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "1 MiB page cap excluded explicitly", disposition: fixed}
+      - {id: ARC1-08, severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/approved_words.py].purpose", subject: "no new imports, not standard library only", disposition: fixed}
+      - {id: ARC1-09, severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "RED_EXIT=1 expected, not any non-zero", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
