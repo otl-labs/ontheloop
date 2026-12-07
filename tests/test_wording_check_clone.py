@@ -80,7 +80,7 @@ def _plan_text(*entries: dict[str, str], extra: str = "") -> str:
 
 
 def _sidecar_text(blocks: list[dict[str, str]]) -> str:
-    return yaml.safe_dump({"schema_version": 1, "slug": _SLUG, "blocks": blocks})
+    return yaml.safe_dump({"schema_version": 1, "slug": _SLUG, "tldr": "Why.", "blocks": blocks})
 
 
 @pytest.fixture
