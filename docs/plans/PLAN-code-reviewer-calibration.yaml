@@ -346,7 +346,7 @@ verification_plan:
       After merge: the read-back over the merge day reads status counting with n set and counting_starts after the merge
       commit.
     command: |-
-      bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from "$(git log -1 --format=%cs <merge sha>)" --day-to "$(git log -1 --format=%cs <merge sha>)" --profile agent_platform
+      GH_TOKEN="$(gh auth token)" bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from "$(git log -1 --format=%cs <merge sha>)" --day-to "$(git log -1 --format=%cs <merge sha>)" --profile agent_platform
     expected: >-
       status counting, n equal to the merged row's n, registration_sha256 equal to the sha256 of origin/main's
       persona-dual-run.yaml, and no window PR counted whose heads' Actions runs precede the merge commit.
@@ -359,16 +359,24 @@ verification_plan:
     after_merge_due_days: 3
   - step: 14
     phase: post-deploy
-    action: rec-5753 closed by the merge's Resolves trailer (pending after merge).
+    action: >-
+      rec-5753's acceptance passes on main at the implementation merge, so the first all-PASS proof PR
+      (docs/plans/proof/code-reviewer-calibration.yaml, post-merge-proof.yaml), which alone carries Resolves: rec-5753
+      (the build PR carries none), can close it; whether it closed is read by that proof merge's merge_step readback (implement skill Commit Flow),
+      outside the proof rows. Steps 13 and 14 are session reads, so their PASS rows cite a pr_comment evidence_url
+      carrying the output.
     command: |-
-      bin/venv-python -c "from src.common.ducklake_reader_client import make_reader; r=make_reader(profile='agent_platform'); print(r.named('recs_by_ids', ids='rec-5753')[0]['status'])"
-    expected: The printed status is closed.
-    fix_if: Still open; read the closure job's run on the merge commit.
-    hermetic: false
+      bin/venv-python -m pytest tests/personas/test_dual_run.py::test_registration_counts_only_after_n_lock tests/personas/test_dual_run_code_reviewer.py::test_code_reviewer_row_is_counting_with_n_at_least_20 -q && grep -q 'status: counting' docs/contracts/persona-dual-run.yaml && echo counting
+    expected: >-
+      2 passed (the acceptance node plus the code_reviewer row node, since the file-wide grep also passes once plan_critic
+      counts), then counting, on a checkout of the implementation merge, or of the fix-forward commit when fix_if fired
+      (the row's sha)
+    fix_if: The node fails or the row is not counting on main; fix forward in a new PR before the proof PR, never by editing the acceptance.
+    hermetic: true
     graduation: waive
-    graduation_waiver_reason: a one-time post-merge read of warehouse state
+    graduation_waiver_reason: a one-time read at the implementation merge; the node itself runs in the regular suite
     after_merge: true
-    after_merge_reason: the Resolves trailer closes rec-5753 only on the squash merge
+    after_merge_reason: the acceptance must hold on the merged main the proof PR's trailer closes against
     after_merge_due_days: 2
 test_obligations:
   - source: docs/contracts/persona-dual-run.yaml
@@ -430,7 +438,8 @@ constraints:
     D0 + 21 days, where the first D0 is the first after the new M (the void 2026-12-05 window starts no cap).
   - >-
     Stop trips (any one: no lock PR, the row stays calibrating, file a rec named for the trip, report to the coordinator
-    and this planner; rec-5753 stays open): (1) the window closes at the latest D0 + 7 days, or the first D0 + 21 days, without every window minimum;
+    and this planner; rec-5753 stays open, and as this proof-gated plan bundles it, only an amendment here that unbundles it
+    releases it to a successor plan): (1) the window closes at the latest D0 + 7 days, or the first D0 + 21 days, without every window minimum;
     (2) a ceiling breached; (3) step 6's read-back prints variance.untrusted true (more than max_changed_heads, 1, of the
     30 repeated heads across both lanes changed); (4) intentionally unused, kept so trip numbers match rec-5805's; (5) a
     concluded job re-run that is not a placement stop gives no fresh verdict, a head placement-stops twice, or step 3
@@ -521,6 +530,12 @@ context:
   - "Decision 205 cl.1 burden: the build PR body states the step-5 re-runs' total job-minutes, for T4.15 c10's burden measure (scout r2 NOTE)."
   - "Decision 79 / CD.16: compute_affected_artifacts maps docs/ROADMAP-PLATFORM.yaml to data-pipeline (active), a data-only asset; no build, deploy or smoke test is owed (PCD1-07, CDR1-06 precedent)."
   - "Siblings: rec-5805 (plan_critic calibration, PR #2647), rec-5809 (decision_scout). rec-5751 (seed bank) now gates the c6 flip."
+  - >-
+    Amendment 2026-12-06 (post-merge proof, relayed from rec-5994's amendment 5, #2811): steps 13 and 14 carry
+    after_merge_due_days, so this plan is proof-gated under post-merge-proof.yaml (rec-5854), which landed after it was
+    written. Step 14 was 'rec-5753 closed', a proof row that could never read PASS before the diff carrying the closing
+    trailer; it now proves rec-5753's acceptance on main at the implementation merge, due days kept. The build PR
+    carries no Resolves trailer; Resolves: rec-5753 rides the first all-PASS proof PR. No other row changes.
   - >-
     Amendment 2026-12-06 (detect-secrets, relayed from rec-5994's #2809): disposition records trip the detect-secrets
     pre-commit hook (hex entropy on head_sha and registration_sha256 in every record, base64 entropy on toolu_ run refs
@@ -659,6 +674,18 @@ gate_rounds:
     category_consistency: []
     findings:
       - {id: CRB2-01, severity: nit, origin: judgement, anchor: "verification_plan[9].graduation_waiver_reason", subject: "writer test guards the path once rec-5994's build merges, not #2809 (plan-only)", disposition: applied-wording}
+  - gate: plan-critique
+    round: 10
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: CRD1-01, severity: nit, origin: judgement, anchor: "verification_plan[14].command", subject: "step 14 adds the code_reviewer row node; the file-wide grep passes once plan_critic counts", disposition: applied-wording}
+      - {id: CRD1-02, severity: nit, origin: judgement, anchor: "verification_plan[14].expected", subject: "row sha is the implementation merge or the fix-forward commit", disposition: applied-wording}
+      - {id: CRD1-03, severity: nit, origin: judgement, anchor: "verification_plan[14].action", subject: "closure read by the proof merge's merge_step readback; session-read rows cite a pr_comment", disposition: applied-wording}
+      - {id: CRD1-04, severity: nit, origin: judgement, anchor: "verification_plan[13].command", subject: "GH_TOKEN prefix as step 6", disposition: applied-wording}
+      - {id: CRD1-05, severity: nit, origin: judgement, anchor: "constraints[Stop trips]", subject: "after a trip only an unbundling amendment here releases rec-5753", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
