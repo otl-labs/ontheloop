@@ -1,0 +1,395 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-telemetry-transient-streak
+intent: Stop the hourly persona telemetry sweep from going red on a GitHub 5xx or network blip that outlasts its one in-sweep
+  retry, by reding a transient-class unreadable run only when the same run is still unreadable on the next sweep, and account
+  for every run the sweep lists (a per-run end line and an after-merge reconcile against GitHub and the warehouse, Decision
+  298), so the loss alarm on verdict persona telemetry (T4.32) stays trustworthy and rec-6033's red on main clears.
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-telemetry-transient-streak.yaml
+phase: T4.32 (ci_rca repair of rec-5551's sweep, regression of rec-5842). Closes no criterion; soft-warn category ci_rca.
+cites:
+- dec:226
+- dec:235
+- dec:250
+- dec:290
+- dec:298
+- dec:299
+- dec:55
+amends: []
+introduces: []
+scope:
+- file: scripts/personas/telemetry_send.py
+  action: Modify
+  purpose: 'Transient streak: new constant TRANSIENT_CLASSES = {"http_5xx", "network"}; Sweep.bad counts a transient-class
+    unreadable under a new non-red counter transient and prints "transient run=<id> attempt=<n> stage=<s> class=<c> tries=<t>"
+    when the run id has no streak entry in the loaded cursor, else counts unreadable and prints the unreadable line as today;
+    either way it writes the run''s streak entry. Every other class (http_4xx, body, row) counts unreadable on first sight,
+    unchanged. Sweep.record drops the run''s streak entry, so a later good read clears it. Streak runs first: run_sweep orders
+    runs with streak run ids ahead of the rest (newest first within each group); a streak run that one() would defer (GET_CAP
+    or budget) is counted unreadable through Sweep.bad with stage=deferred class=streak tries=0, so a transient never ends
+    deferred. Per-run end line: for every listed run one() acts on that is not already handled, one line "end run=<id>
+    attempt=<n> outcome=<token>", token = the highest of the counters one() added for that run in the fixed order unreadable,
+    transient, unsent, invalid, producer_failed, expired_unseen, no_artifact, sent, no_rows, empty, no_upload, baselined,
+    foreign, deferred (taken from the Counter delta around the run). COUNTERS gains transient after unreadable; run_sweep''s
+    red sum is unchanged. The listing (listing=incomplete) and the in-sweep retry are unchanged. Cursor helpers move to
+    telemetry_send_cursor and are imported back under their current names. The module docstring names the streak and the
+    end line.'
+  new_imports:
+  - scripts.personas.telemetry_send_cursor
+- file: scripts/personas/telemetry_send_cursor.py
+  action: Create
+  purpose: 'SLOC relief (telemetry_send.py 455 of 500 at planning): load_cursor and save_cursor moved unchanged in behaviour,
+    plus the "unreadable" streak map (run id -> {attempt, class, recorded_at}): load_cursor sets it to {} when absent or not
+    a dict (old cursors keep loading, present stays true); save_cursor writes it beside runs and prunes both maps by recorded_at
+    at PRUNE_AGE through one helper. Keeps only run ids, attempts, class tokens and stamps (Decision 290 cl.2).'
+  new_imports: []
+- file: scripts/personas/telemetry_send_reconcile.py
+  action: Create
+  purpose: 'The ledger''s reconcile (Decision 298 cl.5), an entry point python -m scripts.personas.telemetry_send_reconcile
+    --repo R --from T0 --to T1 (UTC stamps). D = main''s completed persona-verdict.yml runs created in [T0, T1) from the
+    Actions listing (paginated, via scripts.personas.resolve_pr.request with GH_TOKEN), kept only when they pass the sweep''s
+    admit fields (repository id = head_repository id = repo id, head_branch main, path persona-verdict.yml, event workflow_run).
+    W = run ids parsed from host_run_ref (gha:<rid>/) of telemetry_root_sessions for each UTC day T0..T1+1 through
+    scripts.telemetry_capture.read_route.make_routed_reader(agent_platform). L = the last end-line token per run id across
+    the job logs of every persona-telemetry-send.yml run on main created from T0 to now (logs fetched with the sweep''s
+    no-token redirect helpers). Per run of D: in W or token sent -> delivered (token sent and not in W counts sent_missing);
+    no_upload, empty, no_rows -> delivered_nothing; unreadable, invalid, producer_failed, unsent, expired_unseen -> red;
+    no_artifact -> loss rec-5785; baselined -> loss rec-6124; deferred -> deferred_at_close; transient -> transient_at_close;
+    foreign -> foreign_listed; no token and not in W -> unaccounted. Prints one line "PERSONA_TELEMETRY_RECONCILE window=<T0>..<T1>
+    listed=N warehouse=N" plus every class count, then one "unaccounted run=<id>" line per unaccounted run; exit 1 when
+    deferred_at_close, transient_at_close, sent_missing, foreign_listed or unaccounted is nonzero or any read fails, else
+    0. Prints only fixed tokens, counts, run ids and stamps (Decision 290 cl.2).'
+  new_imports:
+  - scripts.personas.resolve_pr
+  - scripts.personas.telemetry_send
+  - scripts.telemetry_capture.read_route
+- file: tests/personas/telemetry_send_fakes.py
+  action: Modify
+  purpose: 'SLOC relief and DRY: move the sweep() and count() helpers and the bodies of the api and writer fixtures (as
+    plain functions taking monkeypatch) out of test_telemetry_send.py unchanged, so every sweep test file shares one copy.'
+  new_imports: []
+- file: tests/personas/test_telemetry_send.py
+  action: Modify
+  purpose: 'Use the moved helpers (thin api/writer fixtures calling them). Planned change (Decision 235 cl.1, operator-confirmed
+    2026-12-07) of the assertions that pin "a two-try transient read reds in the same sweep" to the two-sweep contract, each
+    keeping its persistent-failure strength: test_unreadable_provenance_and_listing_red_and_retry (artifacts_500, jobs_500,
+    urlerror) first asserts exit 0, transient=1, unreadable=0 and the transient line, then a second sweep asserts every
+    original assertion unchanged (exit 1, the exact unreadable line, the run out of the cursor, the request count); test_unreadable_persistent_read_reds_and_prints_its_run
+    the same over two sweeps; test_unreadable_retry_bounds asserts transient=7, then on the second sweep the original unreadable=7,
+    7 lines and 7 + RETRY_CAP requests; test_unreadable_cut_or_list_body_counts_and_sweep_continues keeps the body case red
+    at once and runs the network (cut) case over two sweeps. No other assertion changes. Add rec-6033''s acceptance node
+    test_transient_unreadable_reds_only_when_it_persists_across_sweeps here (the rec''s acceptance names this file): runs
+    801 and 802 get jobs 5xx on both tries in sweep 1 (exit 0, transient=2, unreadable=0, both transient lines, both ids
+    in the cursor''s unreadable map); in sweep 2 run 801 reads fine and 802 still fails (exit 1, unreadable=1, the exact
+    unreadable line for 802, 801 recorded in runs and gone from the map, 802 still in it).'
+  new_imports:
+  - tests.personas.telemetry_send_fakes
+- file: tests/personas/test_telemetry_send_streak.py
+  action: Create
+  purpose: 'test_non_transient_unreadable_still_reds_on_first_sight (a jobs 403 reds in one sweep, transient=0); test_transient_streak_survives_old_cursors_and_is_pruned
+    (a cursor without the map loads as present and a transient does not red; an entry older than PRUNE_AGE is dropped on
+    save); test_streak_run_is_read_first_and_never_deferred (with GET_CAP lowered so the sweep defers, a streak run is read
+    ahead of newer runs, and a streak run the cap still defers counts unreadable stage=deferred class=streak, exit 1); test_every_acted_run_prints_one_end_line
+    (a sweep mixing sent, no_upload, foreign, baselined, deferred, transient and invalid runs prints exactly one end line
+    per non-handled listed run, with the precedence token, and none for handled runs).'
+  new_imports:
+  - tests.personas.telemetry_send_fakes
+- file: tests/personas/test_telemetry_send_reconcile.py
+  action: Create
+  purpose: 'Offline reconcile over fakes for the listing, the routed reader and job logs: test_reconcile_accounts_every_listed_run
+    (each class lands in its count, exit 0 when nothing is open); test_reconcile_fails_on_open_or_missing_runs (one each
+    of deferred last, transient last, sent not in the warehouse, a foreign line on a listed run and a run with no token
+    and no rows: exit 1 and one unaccounted line for the last); test_reconcile_admit_filter_and_last_token_wins (foreign-shaped
+    listing rows stay out of D; a later sweep''s token replaces an earlier one); test_reconcile_read_failure_is_red (a 5xx
+    or reader error exits 1, never 0); output carries no :// and no token.'
+  new_imports:
+  - scripts.personas.telemetry_send_reconcile
+  - tests.personas.telemetry_send_fakes
+item_outcomes:
+  pipeline: true
+  outcomes:
+  - {outcome: "sent: every rows document of the run sent; its telemetry_agents rows land under host_run_ref gha:<rid>/", ends: delivered}
+  - {outcome: "nothing to send: no_upload (no successful upload step), empty (valid document, no rows) or no_rows (no telemetry member); recorded", ends: delivered}
+  - {outcome: "unreadable: http_4xx, body or row on first sight; http_5xx or network still unreadable at the run's next sweep; a streak run the cap would defer", ends: red}
+  - {outcome: "invalid, producer_failed, unsent or expired_unseen", ends: red}
+  - outcome: "transient: http_5xx or network after the in-sweep retry, first sweep for that run; streak saved, read first next sweep"
+    ends: named_loss
+    bound: {kind: count, limit: "1 sweep per run: the run's next sweep reads it first and it ends delivered or red (unreadable, including stage=deferred class=streak)", failing_step: 1}
+  - {outcome: "no_artifact: young run whose upload succeeded but lists no artifact; recorded", ends: named_loss, accepted_by: rec-5785}
+  - {outcome: "deferred past GET_CAP or the budget (never a streak run)", ends: named_loss, accepted_by: rec-5984}
+  - {outcome: "baselined: older than the cursor baseline after a lost cursor; recorded unsent", ends: named_loss, accepted_by: rec-6124}
+  drain:
+    arrival_per_day: "330 main persona-verdict runs a day (990 listed in 72 h)"
+    capacity_per_pass: "GET_CAP 200 GETs a sweep at 2 to 3 GETs a run, about 66 to 100 runs; handled runs cost none"
+    passes_per_day: "24 hourly sweeps started by the EventBridge scheduling adapter (Decision 297)"
+    deadline: "23 h from run creation (RETENTION 1 day minus MARGIN 1 h); a streak run's next sweep is about 1 h later"
+    measured:
+    - "990 runs-listed-in-72h-PERSONA_TELEMETRY_SEND-line-of-run-47361154333 2026-12-04"
+    - "611 deferred-runs-same-sweep-run-47361154333 2026-12-04"
+    - "24 assumed -> the reconcile step's deferred_at_close and unaccounted counts fail when sweeps are missed"
+  denominator: >-
+    The GitHub Actions listing of main's completed persona-verdict.yml runs created in the reconcile window, filtered on
+    the admit fields, read by the reconcile step itself, not by the sweep. It is the sweep's own listing source, so a run
+    GitHub never lists is outside it.
+  reconcile_step: 9
+bundled_recommendations:
+- rec-6033
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- rec-6033's node tests/personas/test_telemetry_send.py::test_transient_unreadable_reds_only_when_it_persists_across_sweeps
+  passes, and fails against origin/main's telemetry_send.py.
+- A transient-class read still failing on the run's next sweep, a streak run the cap would defer, and any http_4xx, body
+  or row unreadable on first sight each exit 1 and print their run line; every changed persistent-failure assertion holds
+  over two sweeps.
+- Every listed run a sweep acts on, other than a handled one, prints exactly one end line with its outcome token.
+- The reconcile exits 1 on any open (deferred or transient last), missing (sent not in the warehouse), foreign or unaccounted
+  run of its window and on any read failure, and 0 only when every listed run is delivered, red or an accepted loss.
+- .github/workflows/persona-telemetry-send.yml, .github/workflows/persona-verdict.yml and scripts/personas/resolve_pr.py are
+  unchanged against origin/main.
+- After merge, a dispatched persona-telemetry-send run on main prints transient= and end lines, rec-6033 reads back closed,
+  and one closed window is reconciled (VP 9).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The new and changed sweep and reconcile nodes pass.
+  command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_transient_unreadable_reds_only_when_it_persists_across_sweeps
+    tests/personas/test_telemetry_send.py::test_unreadable_provenance_and_listing_red_and_retry tests/personas/test_telemetry_send.py::test_unreadable_persistent_read_reds_and_prints_its_run
+    tests/personas/test_telemetry_send.py::test_unreadable_retry_bounds tests/personas/test_telemetry_send.py::test_unreadable_cut_or_list_body_counts_and_sweep_continues
+    tests/personas/test_telemetry_send_streak.py tests/personas/test_telemetry_send_reconcile.py -q
+  expected: exit 0, no failures or errors
+  fix_if: a node fails; fix the code, never the assertion
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: waive
+  graduation_waiver_reason: these are the test_obligations selectors pr-validate already runs on every PR; a registry row
+    would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: Red-before - the acceptance node fails against origin/main's sweep.
+  command: D=$(mktemp -d) && git fetch origin main --quiet && git show origin/main:scripts/personas/telemetry_send.py > "$D/ts.py"
+    && cp scripts/personas/telemetry_send.py "$D/new.py" && cp "$D/ts.py" scripts/personas/telemetry_send.py && (bin/venv-python
+    -m pytest tests/personas/test_telemetry_send.py::test_transient_unreadable_reds_only_when_it_persists_across_sweeps
+    -q; echo "rc=$?"); cp "$D/new.py" scripts/personas/telemetry_send.py
+  expected: the pytest run fails and prints a nonzero rc, then the branch file is restored (git diff shows only the planned
+    change)
+  fix_if: the node passes on main's code; it does not discriminate, so tighten it to assert exit 0 on the first sweep
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 3
+  phase: pre-deploy
+  action: Every sweep suite and the keyed-shape guards pass; every scope Python file stays under 500 SLOC.
+  command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py tests/personas/test_telemetry_send_streak.py tests/personas/test_telemetry_send_reconcile.py
+    tests/checks/ci_guards/test_validate_persona_verdict_chain.py -q && for f in scripts/personas/telemetry_send.py scripts/personas/telemetry_send_cursor.py
+    scripts/personas/telemetry_send_reconcile.py tests/personas/test_telemetry_send.py tests/personas/test_telemetry_send_streak.py
+    tests/personas/test_telemetry_send_reconcile.py tests/personas/telemetry_send_fakes.py; do echo "$f $(grep -v -E '^\s*(#|$)'
+    $f | wc -l)"; done
+  expected: exit 0 and every printed count below 500
+  fix_if: a node fails (fix the code, never the assertion) or a count reaches 500 (decompose further, never raise)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: whole-file suites already in the fast and full tiers
+- step: 4
+  phase: pre-deploy
+  action: The workflows and the shared request helper are untouched.
+  command: git fetch origin main --quiet && git diff --quiet origin/main -- .github/workflows/persona-verdict.yml .github/workflows/persona-telemetry-send.yml
+    scripts/personas/resolve_pr.py && echo unchanged
+  expected: prints unchanged, exit 0
+  fix_if: a diff exists; revert it (this plan edits none of them)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 5
+  phase: pre-deploy
+  action: Read-only live dry run against main's real persona-verdict runs with a baseline 3 days back (no send, no cursor
+    save).
+  command: 'D=$(mktemp -d) && printf ''{"baseline_at": "%s", "runs": {}}'' "$(date -u -d ''-3 days'' +%Y-%m-%dT%H:%M:%SZ)"
+    > "$D/cursor.json" && GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.telemetry_send --repo otl-labs/ontheloop
+    --cursor "$D/cursor.json" --dry-run'
+  expected: a PERSONA_TELEMETRY_SEND line carrying transient= and listing=complete; one end line per non-handled run; every
+    transient or unreadable it counts has its run= line; run with a Bash timeout of at least 700000 ms or as a background
+    task
+  fix_if: a count without its lines is a defect, fix the line emission; if gh holds no token the step is BLOCKED and recorded
+    in the PR body
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a live probe of runs and artifacts that expire within a day
+- step: 6
+  phase: post-deploy
+  action: Real-run proof - a persona-telemetry-send run dispatched on main after the merge.
+  command: gh api -X POST repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/dispatches -f ref=main &&
+    sleep 20 && R=$(gh api 'repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&per_page=1'
+    --jq '.workflow_runs[0].id') && gh api repos/otl-labs/ontheloop/actions/runs/$R --jq '[.id,.head_sha,.status,.conclusion]
+    | @tsv' && J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs --jq '.jobs[0].id') && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
+    | grep -E 'transient run=|unreadable run=|end run=|PERSONA_TELEMETRY_SEND '
+  expected: the printed head_sha equals the merge sha or a later main sha and status is completed (re-run the read-back half,
+    from R= on, until it is); the summary carries transient=; its transient and unreadable counts equal their run= lines;
+    end lines are printed; with no red counter the conclusion is success
+  fix_if: a count without lines is a defect, fix forward on a new branch; a cross-sweep transient cannot be forced live,
+    so the streak stays proven by VP 1 only (recorded as such)
+  hermetic: false
+- step: 7
+  phase: post-deploy
+  action: rec-6033 reads back closed after the merge's Resolves trailer and its acceptance node passes on main.
+  command: bin/venv-python -m pytest tests/personas/test_telemetry_send.py::test_transient_unreadable_reds_only_when_it_persists_across_sweeps
+    -q && bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids; rows,_=fetch_recs_by_ids(make_reader('agent_platform'),['rec-6033']);
+    print(sorted((r['id'],r['status']) for r in rows))"
+  expected: the node passes and the print shows rec-6033 with status closed
+  fix_if: still open; follow git-ops.yaml resolves_trailer's conditional fallback with the merge sha after its node passes
+    on main
+  hermetic: false
+- step: 8
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a timeout of at least 30 minutes (a timeout is a block,
+    never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+- step: 9
+  phase: post-deploy
+  action: 'Reconcile one closed window (Decision 298 cl.5): T0 = the first full UTC hour after the first post-merge sweep
+    that printed end lines, T1 = T0 + 24 h, read at least 25 h after T1 so every artifact has expired and no run is pending.'
+  command: GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.telemetry_send_reconcile --repo otl-labs/ontheloop
+    --from "$T0" --to "$T1"
+  expected: exit 0 and a PERSONA_TELEMETRY_RECONCILE line with deferred_at_close=0, transient_at_close=0, sent_missing=0,
+    foreign_listed=0 and unaccounted=0; T0 and T1 are recorded in the PR follow-up
+  fix_if: transient_at_close or a streak run ending deferred is a defect of this plan, fix forward; deferred_at_close or
+    baselined-driven gaps are rec-5984's and rec-6124's open losses, recorded on those recs with the run ids, never explained
+    away; sent_missing goes to a new rec on the writer path
+  hermetic: false
+  after_merge: true
+  after_merge_reason: needs a 24 h window of real post-merge sweeps and a further 25 h for every artifact to expire
+  after_merge_due_days: 4
+test_obligations:
+- source: scripts/personas/telemetry_send.py
+  behavior: a transient-class unreadable run does not red on first sight, reds when the same run is still unreadable on
+    the next sweep, and a later good read clears its streak
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send.py::test_transient_unreadable_reds_only_when_it_persists_across_sweeps
+  red_green_expectation: red before (first sweep exits 1 with unreadable=2, no transient counter), green after
+- source: scripts/personas/telemetry_send.py
+  behavior: an http_4xx unreadable still reds on first sight
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send_streak.py::test_non_transient_unreadable_still_reds_on_first_sight
+  red_green_expectation: red before (summary has no transient= token, count() raises), green after
+- source: scripts/personas/telemetry_send.py
+  behavior: a streak run is read ahead of newer runs and is never left deferred
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send_streak.py::test_streak_run_is_read_first_and_never_deferred
+  red_green_expectation: red before (no streak map; the run is deferred, exit 0), green after
+- source: scripts/personas/telemetry_send.py
+  behavior: every acted-on run prints exactly one end line with its precedence token
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send_streak.py::test_every_acted_run_prints_one_end_line
+  red_green_expectation: red before (no end lines), green after
+- source: scripts/personas/telemetry_send_cursor.py
+  behavior: a cursor without the unreadable map loads as present and stale streak entries prune at PRUNE_AGE
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send_streak.py::test_transient_streak_survives_old_cursors_and_is_pruned
+  red_green_expectation: red before (module absent), green after
+- source: scripts/personas/telemetry_send_reconcile.py
+  behavior: every listed run of the window is classed once; open, missing, foreign or unaccounted runs and read failures
+    exit 1
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send_reconcile.py::test_reconcile_fails_on_open_or_missing_runs
+  red_green_expectation: red before (module absent), green after
+- source: tests/personas/telemetry_send_fakes.py
+  behavior: the moved helpers and fixture bodies, unchanged
+  verification_step: 3
+  test_selector: tests/personas/test_telemetry_send.py
+  waiver_reason: a test helper module exercised by every sweep node; no behavior of its own beyond the helpers it carries
+- source: tests/personas/test_telemetry_send.py
+  behavior: the existing sweep cases keep passing, persistent failures over two sweeps
+  verification_step: 3
+  test_selector: tests/personas/test_telemetry_send.py
+  waiver_reason: a test file guarding the source rows above; its changed assertions are the planned two-sweep contract
+- source: tests/personas/test_telemetry_send_streak.py
+  behavior: the new cross-sweep and end-line nodes
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send_streak.py
+  waiver_reason: the test file is itself the evidence for the telemetry_send.py rows above
+- source: tests/personas/test_telemetry_send_reconcile.py
+  behavior: the reconcile nodes
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send_reconcile.py
+  waiver_reason: the test file is itself the evidence for the telemetry_send_reconcile.py row above
+constraints:
+- persona-verdict.yml, persona-telemetry-send.yml and scripts/personas/resolve_pr.py are never edited.
+- The sweep and the reconcile stay keyless toward the artifact host and print only fixed tokens, counts, run ids and stamps
+  (Decision 290 cl.2); the cursor holds only run ids, attempts, class tokens and stamps.
+- Only http_5xx and network are transient; http_4xx, body and row red on first sight; the listing and its incomplete red
+  are unchanged; the in-sweep retry (RETRY_DELAY_S, RETRY_CAP, budget guard) is unchanged.
+- telemetry_send.py stays under 500 SLOC (455 at planning; the cursor move frees about 20); every new file under 500; re-measure
+  at build; a crossing decomposes, never raises.
+- Never skip, disable or loosen a test or check to get green (Decision 235); every changed assertion keeps its persistent-failure
+  red, one sweep later.
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Decision-scout r1 FLAGS_FOUND; CITE dec:299,298,250,235,226,55,290. Decisions triaged: 249 of 249. Roadmap items
+  intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 2/5. WARN dec:298 resolved by item_outcomes (operator card
+  16:54Z). Decision 299 cl.1 / Decision 235 cl.1 weakening, human-confirmed: first-sight http_5xx/network moves from red
+  to not red under a one-sweep bound; operator confirmed on the thread card 2026-12-07 16:53Z.'
+- 'Root cause (verified in code at 3e93b40a): Sweep.get retries a 5xx or network failure once after 2 s, then _Unreadable
+  (telemetry_send.py:165-189); run_sweep reds on any unreadable (487-489); the run is not recorded, so the next sweep re-reads
+  it. rec-6033 context_v2 carries the log lines (run 47361154333); regression of rec-5842, fixed partially by c6ac4a2e (#2638).'
+- 'Operator rulings 2026-12-07: 16:42Z "write the plan" on /mnt/project-files/rec-6033/APPROACH.md (cursor streak); 16:54Z
+  card "Full per-run accounting in this fix" after a blind Fable consult (/mnt/project-files/rec-6033/advisor-brief/ADVICE.md,
+  option C: per-run end lines, streak runs first, set reconcile). Adopted from the consult: streak runs read ahead of the
+  cap and never deferred; streak entries under PRUNE_AGE 96 h (longer than the 72 h listing); reconcile as a tested module,
+  not an inline command. Contested and left to critique: no_upload, empty and no_rows classed delivered (liveness-sweep
+  precedent).'
+- 'PLAN-persona-telemetry-unreadable''s blind consult rejected a cursor streak for rec-5842 (red after retention; cache eviction
+  resets it): answered by hourly EventBridge sweeps (Decision 297) and the streak-first rule; a lost cursor resets streaks
+  and baselines, the loss rec-6124 owns (filed 2026-12-07 by this planner, read back open).'
+- 'Decision 250 cl.2 (unreadable is red) holds: a transient run is never recorded as handled; it reds when still unreadable
+  at its next sweep. The reconcile will likely be red at first on deferred runs (611 deferred in one sweep on 2026-12-04):
+  that is rec-5984''s open loss surfacing, recorded on it, never explained away.'
+- 'Out of scope (named): rec-6033''s preventive_action (one shared transient rule across GitHub-API alarm clients; deploy_gate''s
+  retry landed for rec-5879); listing failures still red at once; download() unsent has no retry.'
+- 'Same-file unbuilt plan PLAN-persona-telemetry-aged-out (rec-5984, ws-agents-in-github, no build PR at planning) scopes
+  telemetry_send.py and its tests and reorders the same sweep: whichever builds second rebases; the build posts the pre-merge
+  file-edit notice (coordinator.yaml cross_workspace.non_rec_notices). plan_obligations'' unbuilt PLAN-persona-telemetry-send
+  is a false positive (built in #2569).'
+- 'red_overlap 2026-12-07 on 3e93b40a (draft): clear; rec-6033 repairs_this_red, rec-6042 track_a_in_slo, shared none.'
+- 'Owner: this planning thread (Fix the telemetry send 5xx red), Release Prep; rec-6033 tagged ws-release-prep.'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:facbfe68ed7580777a61cd8241af93357fae47e76116b307c205121fec112798
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+- Re-run bin/venv-python -m scripts.ci_rca.red_overlap --plan docs/plans/PLAN-persona-telemetry-transient-streak.yaml before
+  starting
+execution_steps:
+- 'Pre: re-measure SLOC of every scope file against main. Post: numbers in the PR body.'
+- 'tests/personas/telemetry_send_fakes.py: move sweep(), count() and the api/writer fixture bodies unchanged; switch test_telemetry_send.py
+  to them; run the suite green before any source change.'
+- 'scripts/personas/telemetry_send_cursor.py + telemetry_send.py per scope: cursor move, TRANSIENT_CLASSES, streak rule
+  in Sweep.bad, clearing in Sweep.record, streak-first order and streak-deferred red, end lines, transient counter. A
+  draft of the streak half and its test changes (before the helper move) is at /mnt/project-files/rec-6033/draft-fix.patch:
+  59 sweep nodes pass with it, 9 fail without it.'
+- 'scripts/personas/telemetry_send_reconcile.py and its tests per scope.'
+- Execute the Verification Plan; VP 5 under the session's gh token (BLOCKED and recorded if none); on an unrecoverable failure
+  stop and RCA (Decision 55).
+- 'Before merging, stamp closure_artifact pytest:tests/personas/test_telemetry_send.py::test_transient_unreadable_reds_only_when_it_persists_across_sweeps
+  on rec-6033 (red-main-recovery.yaml procedure); merge with ''Resolves: rec-6033'' in the squash body; then VP 6 and 7,
+  and VP 9 once its window has closed (a self-wake, about 3 days after merge).'
+- 'Report: what was implemented, verification results'
+rollback: 'Revert the build PR: the sweep goes back to reding on any unreadable after its in-sweep retry and prints no end
+  lines; the reconcile module goes with it. An unreadable map left in a cursor is ignored by the old load_cursor and dropped
+  at its next save; no infrastructure or workflow to undo.'
