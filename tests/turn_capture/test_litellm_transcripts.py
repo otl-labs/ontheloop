@@ -312,3 +312,8 @@ def test_refused_and_deferred_match_map_run(tmp_path):
     early["attempts"] = [ev.attempt_dict(dataclasses.replace(call(), outcome="error", started_at_ms=PIN - 5000))]
     with pytest.raises(lp.ProducerHalt):
         lt.map_transcripts(_events([early]), HOST, None)
+
+
+def test_an_empty_content_line_yields_no_row(tmp_path):
+    content = _log(tmp_path, [({"role": "tool", "tool_call_id": "c", "content": ""}, 1)])
+    assert _map(_events([_turn(1)]), content).rows == []

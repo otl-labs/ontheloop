@@ -190,7 +190,7 @@ def map_transcripts(events: Any, host_run: bytes | None, content: str | None) ->
     keyed: list[tuple[tuple[int, int, int, int], dict[str, Any]]] = []
     for turn in (t for t in events.get("turns") or [] if isinstance(t, dict) and isinstance(t.get("message"), dict)):
         number = turn.get("turn")
-        entry = refs.turns.get(number) if _is_int(number) else None
+        entry = refs.turns.get(number) if type(number) is int else None
         if entry is None:
             diag["assistant_turn_unmapped"] += 1
             continue
