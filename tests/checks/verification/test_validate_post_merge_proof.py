@@ -258,3 +258,35 @@ def test_unreadable_inputs_fail_closed(tmp_path, monkeypatch):
     fx.write(gated, pr.ROADMAP, yaml.safe_dump(junk))
     pr.commit(gated, "junk criterion")
     assert _run(gated, [pr.ROADMAP], base="HEAD") == []
+
+
+def _circular_branch(tmp_path, monkeypatch, command):
+    repo, _ = pr.make_built_repo(tmp_path, monkeypatch)
+    fx.branch(repo, "amend")
+    plan = pr.plan_mapping(declared=True)
+    plan["verification_plan"][0]["command"] = command
+    fx.write(repo, pr.PLAN, yaml.safe_dump(plan, sort_keys=False))
+    pr.commit(repo, "amend step")
+    return repo
+
+
+def test_gated_step_reading_own_bundled_rec_closed_fails(tmp_path, monkeypatch):
+    repo = _circular_branch(tmp_path, monkeypatch, "bin/venv-python read_status rec-1 closed")
+    text = " ".join(_run(repo, [pr.PLAN]))
+    assert pr.PLAN in text and "step 1" in text and "rec-1" in text
+    assert "only at the first all-PASS proof merge" in text
+    assert "post-deploy step without after_merge" in text
+    ok = _circular_branch(_sub(tmp_path, "ok"), monkeypatch, "pytest tests/test_x.py::test_y")
+    assert _run(ok, [pr.PLAN]) == []
+
+
+def test_gated_step_grepping_own_resolves_trailer_fails(tmp_path, monkeypatch):
+    repo = _circular_branch(tmp_path, monkeypatch, "git log --grep 'Resolves.*rec-1' origin/main")
+    assert any("rec-1" in e and "step 1" in e for e in _run(repo, [pr.PLAN]))
+    contract = yaml.safe_load((fx.REAL_ROOT / pr.CONTRACT).read_text(encoding="utf-8"))
+    assert "validate_post_merge_proof" in contract["authoring"]
+
+
+def test_unchanged_circular_plan_is_not_examined(tmp_path, monkeypatch):
+    repo = _circular_branch(tmp_path, monkeypatch, "bin/venv-python read_status rec-1 closed")
+    assert _run(repo, []) == []
