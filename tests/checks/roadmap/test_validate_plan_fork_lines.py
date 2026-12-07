@@ -47,7 +47,7 @@ def _plan(*lines: str) -> str:
 
 
 def _files(**extra: str) -> dict[str, str]:
-    return {engine.CONTRACT: CONTRACT_TEXT, engine.DECISIONS_INDEX: INDEX, **extra}
+    return {engine.CONTRACT: CONTRACT_TEXT, engine.decisions_index_rel(): INDEX, **extra}
 
 
 def _run(changed, base: dict[str, str], head: dict[str, str]) -> list[str]:
@@ -95,7 +95,7 @@ class TestOnlyNewLinesAreJudged:
 
     def test_warn_does_not_fail(self, capsys) -> None:
         rows = [{"number": 10, "currency": "superseded_pointer", "live": True, "status": "x", "superseded_by": 11}]
-        head = _files(**{P: _plan(GOOD), engine.DECISIONS_INDEX: json.dumps({"decisions": rows})})
+        head = _files(**{P: _plan(GOOD), engine.decisions_index_rel(): json.dumps({"decisions": rows})})
         assert _run([("A", P)], {}, head) == []
         assert "WARN" in capsys.readouterr().out
 
@@ -113,7 +113,7 @@ class TestBoundedReads:
         GOOD,
     )
     BASE_PLAN = _plan(_line(precedent="PLAN-only-base-cites fork 1", precedent_kind="answered-fork"))
-    EXPECTED = {P, engine.CONTRACT, engine.DECISIONS_INDEX, "docs/plans/PLAN-ref.yaml"}
+    EXPECTED = {P, engine.CONTRACT, engine.decisions_index_rel(), "docs/plans/PLAN-ref.yaml"}
 
     def _tree(self) -> dict[str, str]:
         return _files(**{P: self.DIFF_PLAN, **self.PLANS})
@@ -232,7 +232,11 @@ class TestAccounting:
 
     def test_main_replays_through_git_show(self, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
         shown: list[str] = []
-        tree = {f"HEAD1:{engine.CONTRACT}": CONTRACT_TEXT, f"HEAD1:{P}": _plan(BAD), f"HEAD1:{engine.DECISIONS_INDEX}": INDEX}
+        tree = {
+            f"HEAD1:{engine.CONTRACT}": CONTRACT_TEXT,
+            f"HEAD1:{P}": _plan(BAD),
+            f"HEAD1:{engine.decisions_index_rel()}": INDEX,
+        }
 
         def fake_run(cmd, **_k):
             if cmd[:2] == ["git", "diff"]:

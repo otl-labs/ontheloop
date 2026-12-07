@@ -502,7 +502,7 @@ class TestMainCli:
 def _report(tmp_path: Path, plan: dict, *, gating: dict[str, bool] | None = None) -> str:
     fx.write_contract(tmp_path, gating=gating)
     path = _write(tmp_path, plan)
-    with patch.object(plan_obligations, "ROOT", tmp_path), patch("scripts.roadmap.plan_lint.ROOT", tmp_path):
+    with patch.object(plan_obligations, "ROOT", tmp_path):
         return plan_obligations.build_report(path)
 
 

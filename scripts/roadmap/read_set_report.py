@@ -1,6 +1,6 @@
 """Measure-only report of the bytes a planning run and an implementing run are sent to read, by band.
 
-Reads the band table at config/agent/read_sets.yaml; fails nothing and gates nothing (rec-5256).
+Reads the band table at the read_sets role; fails nothing and gates nothing (rec-5256).
 """
 
 from __future__ import annotations
@@ -13,11 +13,23 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import CONTRACTS_REL, current, role_rel
+
 BANDS = ("always_read", "gate_subagent", "on_demand")
 READINGS = ("primary", "alternative")
-DEFAULT_CONFIG = "config/agent/read_sets.yaml"
+
+
+def default_config() -> str:
+    return role_rel("read_sets")
+
+
 _TARGET_SUFFIXES = (".md", ".yaml", ".yml", ".json")
-_SKIPPED_PREFIXES = ("docs/plans/", "logs/")
+
+
+def _skipped_prefixes() -> tuple[str, ...]:
+    return (role_rel("plans"), "logs/")
+
+
 _PATH_RE = re.compile(r"[A-Za-z0-9_./-]+\.(?:md|yaml|yml|json)")
 _SKILL_RE = re.compile(r"(?<![\w-])([a-z][a-z0-9-]*)`? skill\b")
 
@@ -84,8 +96,8 @@ def _read_text(root: Path, rel: str, ref: str | None) -> str:
 def named_paths(text: str, tracked: set[str] | dict[str, int]) -> set[str]:
     found: set[str] = set()
     for tok in _PATH_RE.findall(text):
-        for cand in (tok, f"docs/contracts/{tok}"):
-            if cand in tracked and cand.endswith(_TARGET_SUFFIXES) and not cand.startswith(_SKIPPED_PREFIXES):
+        for cand in (tok, f"{CONTRACTS_REL}/{tok}"):
+            if cand in tracked and cand.endswith(_TARGET_SUFFIXES) and not cand.startswith(_skipped_prefixes()):
                 found.add(cand)
                 break
     for name in _SKILL_RE.findall(text):
@@ -151,7 +163,7 @@ def _run_lines(name: str, run: dict[str, Any], root: Path, sizes: dict[str, int]
 
 
 def build_read_set_report(root: Path, ref: str | None = None, files: bool = False, config: Path | None = None) -> str:
-    data, error = load_read_sets(config or root / DEFAULT_CONFIG)
+    data, error = load_read_sets(config or root / default_config())
     if data is None:
         return f"read_set_report: config error: {error}"
     try:
@@ -171,9 +183,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ref", default=None)
     parser.add_argument("--files", action="store_true")
     parser.add_argument("--config", type=Path, default=None)
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--root", type=Path, default=None)
     args = parser.parse_args(argv)
-    print(build_read_set_report(args.root, args.ref, args.files, args.config))
+    root = args.root if args.root is not None else current().project_root
+    print(build_read_set_report(root, args.ref, args.files, args.config))
     return 0
 
 

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.paths import current
 from scripts.roadmap import plan_fingerprint as pf
 from scripts.roadmap.approved_words import Sidecar
 from scripts.roadmap.plan_document import PlanDocument, ScopeEntry
@@ -368,7 +369,7 @@ def test_malformed_decisions_row_raises(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_load_tree_at_equals_load_tree_over_the_same_files() -> None:
-    root = pf._REPO_ROOT
+    root = current().project_root
 
     def show(rel: str) -> str | None:
         path = root / rel
@@ -385,4 +386,4 @@ def test_load_tree_at_equals_load_tree_over_the_same_files() -> None:
 def test_tree_files_equal_the_merge_gate_literal() -> None:
     from scripts.session import merge_scout_inputs
 
-    assert pf.TREE_FILES == merge_scout_inputs.TREE_FILES
+    assert pf.tree_files() == merge_scout_inputs.TREE_FILES
