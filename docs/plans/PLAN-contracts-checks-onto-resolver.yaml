@@ -17,7 +17,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category: rec-6021, a split child of rec-5575 filed 2026-12-04; T4.40 c18 flips with
   the parent once every child lands, so closes_criteria is empty and the Tier Item Freshness Gate is skipped).
 closes_criteria: []
-cites: [dec:243, dec:292, dec:296]
+cites: [dec:243, dec:292, dec:296, dec:301]
 amends: []
 introduces: []
 scope:
@@ -133,7 +133,11 @@ scope:
     action: Modify
     purpose: >-
       The contracts_dir default is scripts.paths.contracts_dir(); the source_of_truth and evaluator_module probes join
-      onto current().project_root instead of _common.ROOT (one root source).
+      onto current().project_root instead of _common.ROOT (one root source). _resolve_live_field drops its unreachable
+      trailing return (str.split always yields a last part, and the loop returns on it) by a behaviour-preserving
+      restructure: `*heads, last = dotted_key.split(".")`, the loop walks heads only (unknown segment -> None,
+      Optional unwrap, non-model segment -> None, descend), then `return fields.get(last)`; ruff RET503 and mypy
+      warn_no_return stay clean, and no pragma is added.
     new_imports: [scripts.paths]
   - file: scripts/checks/contracts/validate_contract_drift.py
     action: Modify
@@ -313,8 +317,9 @@ scope:
       TestDottedProjectionFieldResolution close the per-file coverage gap the build's edit surfaces (missing on main
       2f94abcc: _resolve_live_field's typing.Union unwrap, the non-model-segment return None and the nested descent),
       calling _resolve_live_field on synthetic pydantic models: test_optional_nested_model_dotted_key_resolves (an
-      Optional[Nested] segment unwraps and the leaf resolves) and test_dotted_key_through_non_model_segment_is_none (an
-      intermediate str segment returns None). No existing assertion changes.
+      Optional[Nested] segment unwraps and the leaf resolves), test_dotted_key_through_non_model_segment_is_none (an
+      intermediate str segment returns None) and test_unknown_intermediate_segment_is_none ("nope.x" returns None).
+      With the source row's restructure, the file reaches 100%. No existing assertion changes.
     new_imports: [tests.fixtures.project_root]
   - file: tests/checks/contracts/test_validate_north_star.py
     action: Modify
@@ -358,9 +363,14 @@ verification_plan:
     graduation_check_id: resolver-contracts-checks
   - step: 2
     phase: pre-deploy
-    action: Run every contracts suite, the role-rule suites, the tiers suite and the range-legs suite.
-    command: bin/venv-python -m pytest tests/checks/contracts tests/test_paths_roles.py tests/validate/test_tiers.py tests/checks/hygiene/test_validate_declaring_coverage.py tests/checks/deps/test_validate_range_legs.py -q
-    expected: All pass.
+    action: Run every contracts suite, the role-rule suites, the tiers suite and the range-legs suite, then measure per-file coverage of the two sources amendment 2 names (seconds, before the full tier).
+    command: >-
+      bin/venv-python -m pytest tests/checks/contracts tests/test_paths_roles.py tests/validate/test_tiers.py
+      tests/checks/hygiene/test_validate_declaring_coverage.py tests/checks/deps/test_validate_range_legs.py -q &&
+      bin/venv-python -c "from pathlib import Path; from scripts.test_coverage_checker import check_per_file_coverage as c;
+      e = c([Path('scripts/checks/contracts/validate_ci_rca_lifecycle_projection.py'), Path('scripts/checks/contracts/validate_north_star.py')]);
+      assert not e, e; print('PER_FILE_COVERAGE_OK')"
+    expected: All pass, then PER_FILE_COVERAGE_OK.
     fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
     hermetic: false
     graduation: waive
@@ -438,7 +448,7 @@ test_obligations:
     behavior: An Optional nested model segment unwraps and resolves; a non-model intermediate segment returns None; validate_ci_rca_lifecycle_projection.py reaches 100% per-file coverage.
     verification_step: 2
     test_selector: tests/checks/contracts/test_validate_ci_rca_lifecycle_projection.py::TestDottedProjectionFieldResolution::test_optional_nested_model_dotted_key_resolves
-    red_green_expectation: regression guard (passes on main; it covers lines 53-54 and 59, with test_dotted_key_through_non_model_segment_is_none covering 57)
+    red_green_expectation: regression guard (passes on main; it covers the Optional unwrap, main l.53-54; test_dotted_key_through_non_model_segment_is_none covers the non-model return, main l.57, and test_unknown_intermediate_segment_is_none the restructured loop's unknown-segment return; main l.59 is the unreachable tail the restructure removes)
   - source: docs/contracts/path-roles.yaml
     behavior: Each new role resolves to today's literal and passes the role rules.
     verification_step: 1
@@ -467,7 +477,7 @@ test_obligations:
   - source: scripts/checks/contracts/_shared.py
     behavior: prompt_compliance loads through its role under the active project.
     verification_step: 2
-    test_selector: tests/checks/contracts/test__shared.py::test_missing_module_returns_none
+    test_selector: tests/checks/contracts/test__shared.py::TestLoadPromptCompliance::test_missing_module_returns_none
     red_green_expectation: regression guard (the moved patch keeps its assertion; it proves the loader reads the active project's module, not the checkout's)
   - source: scripts/checks/contracts/_rule_ratchet.py
     behavior: registry_rel() and field_semantics_rel() name the registry and field semantics by role, byte-identical.
@@ -608,6 +618,7 @@ constraints:
   - No role for logs/ (untracked); no new check name (config/ci_rca_taxonomy.yaml has no headroom).
   - No rescue agents or workaround loops (Decision 55).
 context:
+  - "Decision-scout r5 (amendment 2): FLAGS_FOUND, two NOTEs disposed here. CITE 301 added (decided 2026-12-07; cl.5: a file read by a shipping module gets a path-roles row and its readers read through the role, which is this plan's role rows). D301 cl.3 NOTE: the docs_claude_md key carries the harness's file stem because Claude Code fixes that filename (recorded like the .claude/skills/ structural-assumptions row), and venv_python is named residue rec-6027 deletes; neither is renamed here. D163 SPIRIT NOTE: timeout disposition (a) states the isolated re-run is diagnostic only. Decisions triaged: 250 of 250. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 4/5."
   - "Decision-scout r4 (amendment): NO_FLAGS. CITE 243, 292, 296 (D296 cl.3 also anchors the range_legs leg_rule; D254 RELATED: the dynamic_loads row follows the persona_contracts.schema precedent) (D296 cl.3: repository-only checks run the working tree; the guard is untouched and its legs read the diff base). Decision 196 RELATED: the adopter-side Tier A enforcer is deferred to T4.24 (operator accepted 2026-12-07; follow-on rec-6131), matching cl.8 as amended by 296 cl.8. RELATED 117, 295, 211, 212, 234, 184, 235, 187, 281, 169, 181, 168, 282, 275, 247, 297 (precedent: repository_only until T4.24). Decisions triaged: 249 of 249. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.7 4/5."
   - "Census on 6823e961 (scripts.checks.hygiene._repo_paths._all_sites, gated and unexcused, shipping modules directly under scripts/checks/contracts/): 29 modules / 88 sites, matching rec-6020's post-triage figure (rec-6021's context gives the pre-triage 108/37). root_sites finds no module-location root there. Per-module counts are in the scope rows."
   - "Acceptance: rec-6021's node is test_contracts_domain_holds_zero_sites. rec-6021's context also has this plan create rec-5575's node test_no_file_location_root_in_contracts_domain in the same file; rec-5575 stays open until every split child lands (Decision 247), so it is not bundled."
@@ -615,13 +626,13 @@ context:
   - "Tier A guard fork settled by a blind consult (Fable): reclassify repository_only, file untouched. Migrating it breaks its narrowing leg one PR later (base_protected literal_evals PROTECTED) and edits a CODEOWNERS path. rec-6023 (PLAN-misc-roadmap-ops-checks-onto-resolver, merged #2837) depends on this row."
   - "Shared conventions (sibling plans PLAN-decisions-checks-onto-resolver, PLAN-misc-roadmap-ops-checks-onto-resolver): contract reads through contract/contract_rel/contracts_dir/CONTRACTS_REL; other reads through role/role_rel at call time; root defaults are current().project_root; a _common.ROOT test patch that reaches a migrated read moves to use_project over make_fixture_project; stored-command vocabulary (bin/venv-python generator head) stays as a structural-assumption residue owned by rec-6027."
   - "Parallel siblings (rec-6022, rec-6023, rec-6025, rec-6026) and rec-5949's build also add path-roles.yaml, release-classification.yaml and structural-assumptions.yaml rows: keep every row on rebase, take the next free SA ids at build time; data_quality is added once by whichever build lands first. executor_capabilities came with rec-5948's build (#2846). Unbuilt PLAN-existence-step-and-tool-input-link also edits validate_data_model_standard.py: whichever builds second rebases, and once this plan lands scripts/checks/contracts/ is zero-locked, so it must add no gated literal."
-  - "NEAR_CAP watch: release-classification.yaml is 448 of 500 effective lines on origin/main 8db44de4 (445 on 6823e961; +3 from rec-6100) and siblings also add rows; this plan adds about 4. Relief if a crossing appears at build is terse amendment_log rows, measured on main; never a cap raise. tests/validate/test_tiers.py is 459 of 500 SLOC: the one edit there is net-neutral."
+  - "NEAR_CAP watch: release-classification.yaml is 466 of 500 effective lines on origin/main 2f94abcc (448 on 8db44de4) and siblings also add rows; this plan adds about 4. Relief if a crossing appears at build is terse amendment_log rows, measured on main; never a cap raise. tests/validate/test_tiers.py is 459 of 500 SLOC: the one edit there is net-neutral."
   - "Graduated shards kept, not edited (their nodes keep their names; only patches inside other tests move): ci-rca-lifecycle-projection-prints-pass-line, contracts-evaluator-must-read-its-contract, evaluator-coverage-live-surfaces, pre-driver-pin-only-diff-lints-whole-tree, pre-tier-registry-isolation-guard, rule-grammar-advisory-leg, rule-ratchet-loosening-and-narrowing, temporary-exemption-review-date, actions-capacity-evaluator-and-steps, contract-pointer-evaluators-mirror-tests, ducklake-partition-spec-preglob-closure (test__manifest.py only gains a node), north-star-boundary-pattern, north-star-carried-by-resolves, north-star-ids-never-removed, north-star-partial-order-ids, north-star-readme-projection, north-star-roadmap-pointer (test_validate_north_star.py only gains a node)."
   - "Related recs (scripts.recs_related on the scope, 2026-12-07): 39 direct hits, none owned by another workspace; rec-5915 (offered to Agents in GitHub) appends its own structural-assumptions row. rec-4816 (glossary stock legs assume this Decision corpus; T4.24 c9) and rec-5706 (persona contracts decomposition) are related, not bundled. tests/validate/test_tiers.py hits rec-6041 and rec-3073, untagged."
   - "Red overlap (scripts.ci_rca.red_overlap --plan, 2026-12-07 on 6823e961): blocked, rule slo_breached only, shared paths none, on rec-5906 (due-days check; operator ruling 2026-12-02 lets every thread defer it), rec-6033 (persona telemetry_send on a GitHub 5xx; its fix plan PLAN-persona-telemetry-transient-streak merged, build pending) and rec-6042 (fixed by #2847, closed). Deferred: this plan touches none of their files or affected nodes, and a build reaching hand-off during a red still needs a green full tier (Decision 163)."
   - "Amendment 2026-12-07, range-legs dynamic load (plan-defect report from the rec-6021 build): routing the _shared.py prompt_compliance load through role('prompt_compliance') makes its spec_from_file_location path non-literal, so tests/checks/deps/test_validate_range_legs.py::test_live_contract_classifies_every_diff_aware_check failed with an undeclared dynamic load for three checks. Fix: one full-tier-range.yaml dynamic_loads row (scope above). Verified on 6affe17e with the _shared change simulated: 3 findings without the row, 27 of 27 range-legs tests pass with it; the row alone on main is refused as stale, so both land together."
   - "Amendment 2 2026-12-07, full-tier coverage (plan-defect report from the rec-6021 build, full tier on 7bffcec4): validate_test_coverage holds every changed source at 100% per file, which surfaces two gaps already on main 2f94abcc (validate_ci_rca_lifecycle_projection.py 96.3%, lines 53-54, 57, 59; validate_north_star.py 99.1%, line 76; no other of the 29 sources is short). Fix: test_validate_north_star.py joins scope and both test files gain coverage nodes (scope rows above); no assertion changes."
-  - "Timeout dispositions (amendment 2), measured on idle main 2f94abcc with the gate's settings (COVERAGE_CORE=sysmon): (a) validate_contract_drift.py's coverage subprocess: its mirror package takes 206 s against the 300 s cap, so the build's timeout is load on a thin margin, not this plan's code; the build re-runs validate_test_coverage on its own and records the pass, and rec-6149 (Medium) shares one real-tree run across the package (six whole-check real-tree nodes at about 50 s each). (b) graduated record decomposed-sources-route-to-test-packages: not load. It runs the whole-diff validate_test_coverage inside validate_graduated_rerun's 300 s record cap, and this plan's 29 sources take 434 s to measure, so it times out in the pool and alone on any diff this size, and is expected (inferred) to do the same on main's post-merge full tier. rec-6148 (High) scopes the record to its own two sources; the build hands off only once rec-6148 has merged (never via known_red.yaml, which only shrinks, and never a record edit here)."
+  - "Timeout dispositions (amendment 2), measured on idle main 2f94abcc with the gate's settings (COVERAGE_CORE=sysmon): (a) validate_contract_drift.py's coverage subprocess: its mirror package takes 206 s against the 300 s cap, so the build's timeout is load on a thin margin, not this plan's code; an isolated validate_test_coverage re-run is diagnostic evidence only (Decision 163: hand-off still needs a completed full tier and a validation_result --verify-head pass, so a timed-out tier is re-run whole, never replaced by the isolated pass), and rec-6149 (Medium) shares one real-tree run across the package (six whole-check real-tree nodes at about 50 s each under the default coverage core, 525 s in all there; the rec's planner re-measures under sysmon with --durations). (b) graduated record decomposed-sources-route-to-test-packages: not load. It runs the whole-diff validate_test_coverage inside validate_graduated_rerun's 300 s record cap, and this plan's 29 sources take 434 s to measure, so it times out in the pool and alone on any diff this size, and is expected (inferred) to do the same on main's post-merge full tier. rec-6148 (High) scopes the record to its own two sources; the build hands off only once rec-6148 has merged (never via known_red.yaml, which only shrinks, and never a record edit here)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1239e34e5fd5228a57a143f9db978ae7d3e480a921b7f52b542a1560571dbe2b"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:7eedd92d455a21302a9027ddfcf981295635408beeb1bda7cdff3e917956b9db"}
@@ -683,6 +694,23 @@ gate_rounds:
       - {id: "5d:AMEND-LOG-ORDER-1", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/full-tier-range.yaml].purpose", subject: "full-tier-range.yaml amendment_log is oldest-first: append the row last", disposition: build-note}
       - {id: "10:TARGET-DANGLE-1", severity: nit, origin: judgement, anchor: "scope[docs/contracts/full-tier-range.yaml]", subject: "validate_range_legs accepts an unresolvable dynamic_loads target (pre-existing, out of scope): file a rec, never inline", disposition: build-note}
       - {id: "5d:UNTRACED-1", severity: nit, origin: judgement, anchor: "verification_plan[3,5,6]", subject: "steps 3, 5, 6 need the build tree; untraced here", disposition: build-note}
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:95f4122604bd63e151d81594ce7af6043c53c742719b35cae7bd19a5f05b5ab3"}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 9
+    findings:
+      - {id: "5d:CIRCA-L59-1", severity: blocking, origin: mechanical, anchor: "test_obligations[tests/checks/contracts/test_validate_ci_rca_lifecycle_projection.py]", subject: "main l.59 is an unreachable tail; behaviour-preserving restructure in the source row plus an unknown-intermediate node", disposition: fixed}
+      - {id: "12c-1:COV-VP-1", severity: nit, origin: judgement, anchor: "verification_plan", subject: "VP 2 ends with check_per_file_coverage on the two sources", disposition: fixed}
+      - {id: "Phase1:TIMEOUT-A-1", severity: nit, origin: judgement, anchor: "context[Timeout dispositions (amendment 2)]", subject: "isolated re-run is diagnostic only; a timed-out tier is re-run whole", disposition: fixed}
+      - {id: "10:REC6148-DEP-1", severity: nit, origin: judgement, anchor: "pre_implementation_checklist", subject: "execution step: rebase onto rec-6148's merge before VP 5", disposition: fixed}
+      - {id: "12n:RC-HEADROOM-1", severity: nit, origin: mechanical, anchor: "context[NEAR_CAP watch]", subject: "466 of 500 on 2f94abcc", disposition: fixed}
+      - {id: "10:REC6149-ARITH-1", severity: nit, origin: judgement, anchor: "followon_recs[rec-6149]", subject: "per-node figures were default-core; the rec's planner re-measures under sysmon", disposition: fixed}
+      - {id: "12c-1:SHARED-SELECTOR-3", severity: nit, origin: mechanical, anchor: "test_obligations[scripts/checks/contracts/_shared.py].test_selector", subject: "TestLoadPromptCompliance class named", disposition: fixed}
+      - {id: "12l:CLOSES-5", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "keep empty: c18 flips with rec-5575's last child", disposition: build-note}
+      - {id: "12k:CLOSURE-5", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "read rec-6021 closed after the first all-PASS proof merge", disposition: build-note}
+      - {id: "5d:UNTRACED-2", severity: nit, origin: judgement, anchor: "verification_plan[3,5,6]", subject: "post-build coverage of the other 27 sources needs the build tree; the full tier measures it", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - scripts.paths exports role, role_rel, contract, contract_rel, contracts_dir and CONTRACTS_REL (rec-5941, rec-5954 built)
@@ -696,6 +724,7 @@ execution_steps:
   - Migrate the shipping contracts modules as their scope rows say, keeping every string byte-identical; the _shared.py change and the full-tier-range.yaml dynamic_loads row land together in the squash commit (range legs run per first-parent commit on main; never rewrite branch history for this).
   - Move the _common.ROOT patches in test__shared.py, test_tiers.py, test_validate_ci_rca_lifecycle_projection.py and test_evaluator_resolution.py to use_project; write the acceptance file.
   - 'The build squash commit carries no Resolves trailer; the first all-PASS proof PR carries "Resolves: rec-6021" (post-merge-proof.yaml trailer).'
+  - Before VP 5, rebase onto a main that holds rec-6148's merge (the graduated decomposed-sources record otherwise times out on this diff; rec-6148 narrows a record command, a Decision 235 question, so the wait may be operator-bound).
   - Execute Verification Plan -- run each step; loop until pass (Decision 55).
   - 'Report: what was implemented, verification results'
 rollback: Revert the squash commit; the role, classification and assumption rows are additive, and the migrated reads resolve to today's literals.
