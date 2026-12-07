@@ -1,7 +1,8 @@
 # Scheduled workflow dispatcher stack (Decision 267, rec-4233; PLAN-scheduled-workflow-dispatch PR 3).
 #
-# Three EventBridge rules start terraform-drift.yml, convergence-health.yml and main-canary.yml from AWS through
-# one Lambda, agent-platform-workflow-dispatcher, which mints a short-lived GitHub App token and starts the workflow on
+# Every register row has an EventBridge rule (Decision 297 cl.5): the first three (terraform-drift, convergence-health,
+# main-canary) are here and the rest live in the scheduled_workflow_dispatch_<cadence>.tf siblings (rec-5972). Each rule starts its
+# workflow from AWS through one Lambda, agent-platform-workflow-dispatcher, which mints a short-lived GitHub App token and starts the workflow on
 # main with workflow_dispatch. Each workflow keeps its GitHub cron as the fallback. The SIT copy is switched off three
 # ways: rules DISABLED, the function returns before any secret read (WORKFLOW_DISPATCH_ENABLED=false) and the alarms'
 # actions are off.
@@ -14,6 +15,10 @@
 # TRUSTED-PLAN HCL SCREEN (Decision 238 cl.4, scripts/ci/terraform_hcl_screen.py): no count, for_each, ? operator or
 # file read, so every rule, target, permission and alarm is written out literally. Each row's cron, name and alarm
 # period repeat config/lambda/scheduled_workflow_dispatcher/schedules.yaml; the stack test holds them equal.
+#
+# A row whose two periods exceed CloudWatch's 7-day evaluation cap (weekly and monthly) has no not-fired alarm. Rows that fire in
+# the same minute queue behind reserved concurrency 1 in Lambda's async retry (up to 6 h, 1 s to 5 min apart); the dropped-events
+# alarm below turns a lost tick red.
 
 locals {
   workflow_dispatcher_function = "agent-platform-workflow-dispatcher"
@@ -266,5 +271,29 @@ resource "aws_cloudwatch_metric_alarm" "workflow_dispatch_not_fired_main_canary"
 
   tags = {
     Name = "Workflow Dispatch Not Fired main-canary"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "workflow_dispatcher_async_events_dropped" {
+  alarm_name          = "agent-platform-workflow-dispatcher-async-events-dropped"
+  alarm_description   = "An async event for the workflow dispatcher was dropped after throttling or retries (Decision 267, Decision 297)."
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 1
+  metric_name         = "AsyncEventsDropped"
+  namespace           = "AWS/Lambda"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    FunctionName = aws_lambda_function.workflow_dispatcher.function_name
+  }
+
+  actions_enabled = local.workflow_dispatch_production
+  alarm_actions   = [aws_sns_topic.alerts.arn]
+
+  tags = {
+    Name = "Workflow Dispatcher Async Events Dropped Alarm"
   }
 }
