@@ -293,3 +293,9 @@ def test_no_trees_when_none_mounted(tmp_path, monkeypatch):
     monkeypatch.setattr(run_persona, "run_persona", fake)
     assert run_persona.main(_args(tmp_path)) == 0
     assert seen["trees"] is None
+
+
+def test_content_log_is_closed_and_absent_when_nothing_is_sent(tmp_path, monkeypatch):
+    _patch(monkeypatch, [])
+    assert run_persona.main(_args(tmp_path, {"change_id": "c"})) == 0
+    assert not (tmp_path / "content.jsonl").exists()

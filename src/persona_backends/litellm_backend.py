@@ -77,7 +77,10 @@ class _Run:
         head: dict[str, Any],
         tools: list[dict[str, Any]],
         role: str | None = None,
+        on_message: Callable[[dict[str, Any], int, int], None] | None = None,
     ) -> None:
+        self.on_message = on_message
+        self.logged = 0
         self.loaded = loaded
         self.blobs = {name: materialised_input[name] for name in loaded.blob_names if name in materialised_input}
         self.transport = transport
@@ -193,6 +196,7 @@ class _Run:
         started = self.now_ms()
         upper = allowed + 1 + allowed if fail_over else allowed
         capture = ev.Capture()
+        self.log_messages()
         try:
             result = await asyncio.wait_for(
                 self.transport(
@@ -221,6 +225,14 @@ class _Run:
             return self.on_transport_error(kind, attempts, fail_over, allowed, upper, started, exc)
         self.first = False
         return await self.on_result(result, started)
+
+    def log_messages(self) -> None:
+        if self.on_message is None:
+            return
+        turn = len([e for e in self.events if "turn" in e]) + 1
+        for message in self.messages[self.logged :]:
+            self.on_message(message, turn, self.revisions)
+        self.logged = len(self.messages)
 
     def timed_out(self, capture: ev.Capture, upper: int, started: int) -> None:
         if not capture.filled:
@@ -401,6 +413,7 @@ async def run_persona(
     mcp_errlog: TextIO | None = None,
     role: str | None = None,
     trees: Mapping[str, Path] | None = None,
+    on_message: Callable[[dict[str, Any], int, int], None] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Run a persona; a given role pins the run to it (no in-process fail-over).
 
@@ -428,7 +441,7 @@ async def run_persona(
         int(wall() * 1000),
         ev.tools_sha256(tools),
     )
-    run = _Run(loaded, materialised_input, transport, on_event, max_tokens, clock, wall, head, tools, role)
+    run = _Run(loaded, materialised_input, transport, on_event, max_tokens, clock, wall, head, tools, role, on_message)
     refusal = _input_check(loaded, materialised_input)
     if refusal is not None:
         return run.end(refusal), run.events

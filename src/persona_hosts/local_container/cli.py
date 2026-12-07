@@ -89,6 +89,9 @@ def main(argv: list[str] | None = None) -> int:
     (args.out / "result.json").write_text(json.dumps(run.result, sort_keys=True) + "\n", encoding="utf-8")
     (args.out / "events.json").write_text(json.dumps(run.events, sort_keys=True) + "\n", encoding="utf-8")
     (args.out / "host_run.json").write_bytes(run.host_run or b"")
+    if run.content is not None:
+        (args.out / "content.jsonl").write_text(run.content, encoding="utf-8")
+    (args.out / "content_status.txt").write_text(run.content_status + "\n", encoding="utf-8")
     if run.stderr:
         print(run.stderr, file=sys.stderr, end="")
     return run.exit_code
