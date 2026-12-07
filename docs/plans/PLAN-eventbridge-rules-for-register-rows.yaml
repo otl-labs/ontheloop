@@ -265,8 +265,9 @@ verification_plan:
     phase: post-deploy
     action: >-
       reconcile one closed 7-day window of the 16 new hourly, 6-hourly, 12-hourly, daily and weekly rows (item_outcomes
-      reconcile_step): every cron slot has a schedule or workflow_dispatch run on main not concluded skipped or cancelled
-      created from 900 s before the slot (the skip window) to 600 s after it (the dispatch)
+      reconcile_step): every cron slot has either a dispatcher-bot workflow_dispatch run on main created from the slot to
+      600 s after it, whatever that run's conclusion (item_outcomes, dispatched), or a schedule or workflow_dispatch run on
+      main not concluded skipped or cancelled created from 900 s before the slot (the skip window) to 600 s after it (skipped)
     command: |-
       gh api rate_limit --jq .resources.core.remaining >/dev/null && git fetch -q origin main && bin/venv-python -c "
       import json, subprocess, datetime as dt, yaml
@@ -288,7 +289,7 @@ verification_plan:
           hour = t.hour % int(h[2:]) == 0 if h.startswith('*/') else h == '*' or int(h) == t.hour
           return hour and (dow == '*' or int(dow) % 7 == (t.weekday() + 1) % 7)
       since = (start - dt.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
-      slots = missing = by_operator = 0
+      slots = missing = by_operator = not_green = 0
       for wf, cron in rows.items():
           got = []
           for page in range(1, 11):
@@ -297,40 +298,60 @@ verification_plan:
               got += batch
               if len(batch) < 100:
                   break
-          ok = [r for r in got if r['e'] in ('schedule', 'workflow_dispatch') and r['b'] == 'main' and r['c'] not in ('skipped', 'cancelled')]
+          main = [r for r in got if r['e'] in ('schedule', 'workflow_dispatch') and r['b'] == 'main']
+          ok = [r for r in main if r['c'] not in ('skipped', 'cancelled')]
+          bot = [r for r in main if r['e'] == 'workflow_dispatch' and (r['a'] or '').startswith('otl-workflow-dispatcher')]
           t = start.replace(minute=int(cron.split()[0]))
           while t < now:
               if t >= start and due(cron, t):
                   slots += 1
-                  hit = [r for r in ok if t - dt.timedelta(seconds=900) <= when(r['t']) <= t + dt.timedelta(seconds=600)]
+                  sent = [r for r in bot if t <= when(r['t']) <= t + dt.timedelta(seconds=600)]
+                  hit = sent + [r for r in ok if r not in sent and t - dt.timedelta(seconds=900) <= when(r['t']) <= t + dt.timedelta(seconds=600)]
+                  not_green += bool(sent) and all(r['c'] != 'success' for r in sent)
                   missing += not hit
                   by_operator += bool(hit) and all(r['e'] == 'workflow_dispatch' and not (r['a'] or '').startswith('otl-workflow-dispatcher') for r in hit)
               t += dt.timedelta(hours=1)
-      print('ROWS', len(rows), 'SLOTS', slots, 'UNACCOUNTED', missing, 'OPERATOR_DISPATCH_CREDITED', by_operator)"
+      print('ROWS', len(rows), 'SLOTS', slots, 'UNACCOUNTED', missing, 'OPERATOR_DISPATCH_CREDITED', by_operator, 'DISPATCHED_NOT_SUCCESS', not_green)"
     expected: >-
       ROWS 16, SLOTS 581 (168 x 3 + 28 + 14 + 7 x 4 + 7), UNACCOUNTED 0, and OPERATOR_DISPATCH_CREDITED printed (each
-      is delivered when that run had no inputs, else item_outcomes' named loss); the assert fails with
-      WINDOW_BEFORE_APPLY when the window starts before the apply
+      is delivered when that run had no inputs, else item_outcomes' named loss), and DISPATCHED_NOT_SUCCESS printed
+      (slots whose dispatched runs all ended other than success or were still running: the dispatch is delivered and the
+      run's own result is that workflow's, not this pipeline's); the assert fails with WINDOW_BEFORE_APPLY when the
+      window starts before the apply
     fix_if: >-
       UNACCOUNTED above 0 names a slot neither dispatched nor covered; read the dispatcher log group for that minute and
-      RCA (Decision 55), never widen the windows. If gh api rate_limit fails, run the same reads through the GitHub MCP
-      tools as the session's identity, never an admin or App credential
+      RCA (Decision 55), never widen the windows. DISPATCHED_NOT_SUCCESS above 0 is not this step's failure: the run's own
+      workflow owns it (reconciling cancelled and timed-out runs of watched workflows is rec-5999). If gh api rate_limit
+      fails, run the same reads through the GitHub MCP tools as the session's identity, never an admin or App credential
     hermetic: false
     after_merge: true
     after_merge_reason: needs seven full days of the applied rules' ticks
     after_merge_due_days: 10
   - step: 11
     phase: post-deploy
-    action: after the squash merge, whose body carries the trailer Resolves rec-5972, the closure job in ci.yml closes it
+    action: >-
+      proof row: the build's implementation merge passes main's own full tier; ci.yml's main-validate job on that merge
+      commit's push run concludes success and its 'Validate full tier' step concludes success (a fast-tier-only run never
+      counts). The rec-closed read is step 13, which carries no after_merge (docs/contracts/post-merge-proof.yaml authoring)
     command: >-
-      PYTHONPATH=. bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids;
-      rows, missing = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5972']);
-      print('REC_STATUS', sorted((r['id'], r['status']) for r in rows), missing)"
-    expected: rec-5972 closed and none missing
-    fix_if: still open after the closure job ran; read the job's log, re-run its acceptance and RCA, never close by hand without the acceptance passing (Decision 201)
+      gh api rate_limit --jq .resources.core.remaining >/dev/null && git fetch -q origin main &&
+      MERGE_SHA=$(git log origin/main --format='%H %s' | grep -v ' plan(' | grep -m1 'eventbridge-rules-for-register-rows' | cut -d' ' -f1) &&
+      test -n "$MERGE_SHA" &&
+      read -r JOB JC URL <<< "$(gh api "repos/otl-labs/ontheloop/commits/$MERGE_SHA/check-runs?check_name=main-validate"
+      --jq '.check_runs[0] | "\(.id) \(.conclusion) \(.html_url)"')" &&
+      FULL=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB" --jq '[.steps[] | select(.name | startswith("Validate full tier")) | .conclusion][0] // "none"') &&
+      echo "MAIN_VALIDATE $MERGE_SHA job=$JC full=$FULL $URL" && test "$JC" = success && test "$FULL" = success
+    expected: >-
+      exit 0 and one line 'MAIN_VALIDATE <implementation merge sha> job=success full=success <job url>'; the proof row for
+      step 11 is PASS with that sha and that job url as evidence_url
+    fix_if: >-
+      a non-zero exit with job or full other than success: read the job's GATE-FAILURE lines and RCA (Decision 55); a
+      defect is fixed forward on a new PR, a red that is not this plan's needs its owning rec; never close a rec by hand
+      without its acceptance passing (Decision 201). If gh api rate_limit fails, run the same reads as the session's
+      identity through the GitHub MCP tools, never an admin or App credential
     hermetic: false
     after_merge: true
-    after_merge_reason: the closure job runs on main after the squash merge
+    after_merge_reason: the build merge must land on main and main's own full tier must run on it
     after_merge_due_days: 1
   - step: 12
     phase: post-deploy
@@ -338,10 +359,13 @@ verification_plan:
     command: >-
       gh api rate_limit --jq .resources.core.remaining >/dev/null && gh api
       "repos/otl-labs/ontheloop/actions/workflows/cost-reconciliation.yml/runs?branch=main&per_page=20" --jq '.workflow_runs[]
-      | select(.event == "schedule" or .event == "workflow_dispatch") | select(.conclusion != "skipped" and .conclusion != "cancelled")
-      | "\(.created_at) \(.event) \(.triggering_actor.login)"' | grep -E "^[0-9]{4}-[0-9]{2}-04T(05:4[5-9]|05:5[0-9]|06:0[0-9]|06:10)" | head -3
+      | select(.event == "schedule" or .event == "workflow_dispatch")
+      | select(((.event == "workflow_dispatch") and ((.triggering_actor.login // "") | startswith("otl-workflow-dispatcher"))) or (.conclusion != "skipped" and .conclusion != "cancelled"))
+      | "\(.created_at) \(.event) \(.triggering_actor.login) \(.conclusion)"' | grep -E "^[0-9]{4}-[0-9]{2}-04T(05:4[5-9]|05:5[0-9]|06:0[0-9]|06:10)" | head -3
     expected: >-
-      at least one line on the first 4th of a month after the apply, created from 05:45Z to 06:10Z (900 s before to 600 s
+      at least one line on the first 4th of a month after the apply: a dispatcher-bot workflow_dispatch created from
+      06:00Z to 06:10Z whatever its conclusion (dispatched; a conclusion other than success is the workflow's own result),
+      or a schedule or workflow_dispatch run not skipped or cancelled created from 05:45Z to 06:10Z (900 s before to 600 s
       after the 06:00Z slot); record it on the merged PR
     fix_if: >-
       no line on that 4th: read the dispatcher log group for 06:00Z that day and the rule's TriggeredRules, then RCA
@@ -350,6 +374,17 @@ verification_plan:
     after_merge: true
     after_merge_reason: the monthly slot falls on the 4th after the apply
     after_merge_due_days: 32
+  - step: 13
+    phase: post-deploy
+    action: read back that rec-5972 is closed; it closes at the first all-PASS proof merge, whose branch commits carry the trailer Resolves rec-5972 (the plan is proof-gated, so the build squash-merge carries none)
+    command: >-
+      PYTHONPATH=. bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids;
+      rows, missing = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5972']);
+      print('REC_STATUS', sorted((r['id'], r['status']) for r in rows), missing)"
+    expected: rec-5972 closed and none missing
+    fix_if: still open after the proof merge's closure job ran; read the job's log, re-run its acceptance and RCA, never close by hand without the acceptance passing (Decision 201)
+    hermetic: false
+    graduation: not-applicable
 test_obligations:
   - source: terraform/personal/scheduled_workflow_dispatch.tf
     behavior: the dispatcher has an errors alarm and an async dropped-events alarm, both production-only
@@ -435,6 +470,7 @@ context:
   - "Unproven until VP 8-9: that AsyncEventsDropped is published for this function when nothing is dropped (missing data is notBreaching, so absence is safe)."
   - "Red-overlap (red_overlap 2026-12-04 17:45Z, verdict blocked, slo_breached, shared none): deferred. rec-5906 (plan-critic-calibration after_merge_due_days, another project's open amendment) and rec-5936 (Main Canary validate_graduated_rerun, another project's repair) share no file with this plan; rec-6033 is disjoint."
   - "Amendment 1 (2026-12-04, from build PR #2790): VP 3 drops its terraform fmt half. VP 3 is hermetic, so pr-validate replays it, and that runner has no terraform binary (exit 127). CI's terraform-validate job already runs fmt -check on terraform/personal on every PR (ci.yml, scripts.validate --terraform-only), and VP 6's full tier runs the same fmt check locally before hand-off, so no check is lost; the register check and its FINDINGS 0 literal stay replayed. This is outside Decision 235 cl.1: the identical fmt command still blocks on the same head and the checked literal set is unchanged. Making VP 3 non-hermetic instead would drop that literal (expected_literals is only valid on a hermetic step)."
+  - "Amendment 2 (2026-12-07): VP 10 and VP 12 credit a dispatcher-bot workflow_dispatch in [slot, slot+600 s] whatever its conclusion and VP 10 prints DISPATCHED_NOT_SUCCESS; the skip-credit filter (not skipped or cancelled) stays on covering runs only. The same defect failed rec-5971's VP 12 (main-canary's 60-minute timeout reports cancelled; rec-6002), fixed there in #2843 (eeadb1b1). Touching the plan runs validate_post_merge_proof's authoring rule (#2832, rec-6038), which refuses gated VP 11's read of rec-5972: VP 11 now proves the merge passed main's full tier (number, after_merge and due days unchanged) and the rec-closed read moves to step 13 without after_merge. Changing a gated proof step is a loosened assertion under Decision 235 cl.1: operator approval on a decision card (cited by message id below once given)."
   - "Dual-run disclosure: the PR subscription delivered the persona-verdict wake headline for b0ca9800 (plan_critic REVISE) at 2026-12-04 17:54Z, after the in-session critique r1 had returned and its fixes were committed, and the same headline for 36d88c7c (plan_critic REVISE) at 18:07Z, after critique r2 had returned and its fixes were committed, and for 7bf3ff99 (plan_critic PROCEED with nits) at 18:18Z, after critique r3 had returned and its fixes were committed; no run was read and none informs a fix or the gate."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:32102a1a45af6acc46b474a5180bdaff81f6e22e071c2d8d6361847181ae7e1a"}
@@ -511,7 +547,7 @@ execution_steps:
   - Terraform - write the three cadence files and the dropped-events alarm per their scope rows; run terraform fmt
   - Stack test - multi-file read, rules over every row, alarm-shape rule, tight-pending constant, acceptance node, replaced cadence node and red cases; run VP 1 and VP 2
   - Run VP 6; open the PR, then VP 4 and VP 5 on its head before merging; before merging, tell the operator through the thread that about nine one-off not-fired alarm emails follow the apply
-  - Squash-merge with the trailer Resolves rec-5972; then VP 7, 8, 9, 10, 11 (Decision 55 on any unrecoverable failure)
+  - Squash-merge with no Resolves trailer (the plan is proof-gated); then VP 7, 8, 9, 11, and VP 10 and 12 when due; once every gated step passes, write the proof file in a PR whose commits carry Resolves rec-5972, then VP 13 (Decision 55 on any unrecoverable failure)
   - 'Report: what was implemented, verification results'
 rollback: >-
   Revert the squash commit; the merge-time apply then destroys the 61 resources (a destroy routes to tf-gated-apply,
