@@ -8,7 +8,10 @@ import warnings
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from scripts.personas import telemetry_send as ts
 from scripts.personas.execute import registry_key
@@ -17,6 +20,7 @@ from scripts.telemetry_capture.transport import Budget
 ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 AGENT = registry_key(ROOT, "code_reviewer")
+BASELINE = "2026-11-25T00:00:00Z"
 
 
 def make_zip(members: dict[str, bytes], duplicate: str | None = None) -> bytes:
@@ -134,3 +138,40 @@ class FakeWriter:
         self.payloads.append(payload)
         status = self.statuses.pop(0) if self.statuses else 200
         return status, {"ok": True, "tables": {}} if status == 200 else {"error_type": "boom"}
+
+
+def install_api(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
+    fake = FakeGitHub()
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setenv("GH_TOKEN", "gh-token-value")
+    monkeypatch.setattr(ts, "request", fake.request)
+    monkeypatch.setattr(ts, "_fetch_redirect", fake.fetch_redirect)
+    monkeypatch.setattr(ts, "_fetch_body", fake.fetch_body)
+    monkeypatch.setattr(ts, "_utcnow", lambda: NOW)
+    monkeypatch.setattr(ts.time, "sleep", lambda _s: None)
+    return fake
+
+
+def install_writer(monkeypatch: pytest.MonkeyPatch) -> FakeWriter:
+    client = FakeWriter()
+    protocol = SimpleNamespace(max_items=10, inline_threshold_bytes=100000, cap_bytes=1000000)
+    monkeypatch.setattr(ts, "make_client", lambda env, state, budget: client)
+    monkeypatch.setattr(ts, "_describe", lambda c: (protocol, "catalog"))
+    return client
+
+
+def sweep(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], *, cursor: bool = True, dry: bool = False
+) -> tuple[int, str, str]:
+    path = tmp_path / "cursor.json"
+    if cursor and not path.exists():
+        path.write_text(json.dumps({"baseline_at": BASELINE, "runs": {}}), encoding="utf-8")
+    argv = ["--repo", "otl-labs/ontheloop", "--cursor", str(path)] + (["--dry-run"] if dry else [])
+    code = ts.main(argv)
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def count(out: str, name: str) -> int:
+    line = next(x for x in out.splitlines() if x.startswith("PERSONA_TELEMETRY_SEND runs="))
+    return int(next(p for p in line.split() if p.startswith(f"{name}=")).split("=")[1])
