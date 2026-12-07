@@ -149,3 +149,39 @@ def write_atomic(path: Path, head: dict[str, Any], turns: list[dict[str, Any]], 
     tmp = Path(f"{path}.tmp")
     tmp.write_text(json.dumps(document, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)
+
+
+def content_path(events_path: Path) -> Path:
+    return Path(events_path).with_name("content.jsonl")
+
+
+class ContentLog:
+    """Append-only content.jsonl writer: flushed per line, never raises, disables itself on the first failure."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self.seq = 0
+        self.disabled = False
+        self._handle: Any = None
+
+    def append(self, message: dict[str, Any], turn: int, revision: int) -> None:
+        if self.disabled:
+            return
+        try:
+            line = json.dumps({"seq": self.seq + 1, "turn": turn, "revision": revision, "message": message})
+            if self._handle is None:
+                self._handle = self.path.open("a", encoding="utf-8")
+            self._handle.write(line + "\n")
+            self._handle.flush()
+            self.seq += 1
+        except Exception:  # noqa: BLE001 -- capture never fails a run: any error disables the log
+            self.disabled = True
+            self.close()
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle is not None:
+            try:
+                handle.close()
+            except Exception:  # noqa: BLE001, S110 -- closing a broken log is best effort
+                pass

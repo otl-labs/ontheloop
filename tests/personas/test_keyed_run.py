@@ -309,3 +309,36 @@ def test_run_ordinal_without_route_or_malformed_defers() -> None:
         assert keyed_run.retry_ordinal(env) is None
         assert keyed_run.sidecar_bytes(env, ROOT, "decision_scout") is None
         assert keyed_run.run_ref(env) is None
+
+
+def test_record_reads_large_result_and_records_content_status_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import sys
+
+    from scripts.personas import egress_launcher
+
+    assert keyed_run.MAX_STDIN >= (
+        4 * egress_launcher.MAX_RESULT + 6 * egress_launcher.MAX_RESULT + egress_launcher.MAX_CONTENT_ENCODED + 4 * 1024 * 1024
+    )
+    work = tmp_path / "work"
+    (work / "prepared").mkdir(parents=True)
+    (work / "prepared" / "routes.json").write_text(json.dumps({"routes": [ROUTE], "plan_paths": []}))
+    (work / "prepared" / f"input-{ROUTE}.json").write_text(json.dumps(GOOD))
+    monkeypatch.setattr(keyed_run, "_telemetry", lambda *a: None)
+    monkeypatch.chdir(work)
+    payload = "PRIVATE-BODY-" + "x" * (40 * 1024 * 1024)
+    for status, want in (("ok", "ok"), ("weird", None)):
+        body = {
+            "exit_code": 0,
+            "timed_out": False,
+            "stdout": "{}",
+            "events": EVENTS,
+            "content": payload,
+            "content_status": status,
+        }
+        monkeypatch.setattr(sys, "stdin", type("S", (), {"buffer": io.BytesIO(json.dumps(body).encode())})())
+        monkeypatch.setattr(keyed_run.os, "environ", dict(ENV))
+        assert keyed_run.record_main() == 0
+        text = (work / "results" / f"{ROUTE}.json").read_text()
+        got = json.loads(text)
+        assert got["exit_code"] == 0 and got["content_status"] == want and "PRIVATE-BODY" not in text
