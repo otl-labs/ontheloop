@@ -80,6 +80,33 @@ scope:
   - file: config/agent/verification_registry/entries/deprecated/inference-provider-scheduled-agents-api-lane.yaml
     action: Create
     purpose: the git mv destination of the row above, content unchanged
+  - file: config/agent/verification_registry/entries/git-ops-relocation-no-path-loss.yaml
+    action: Delete
+    purpose: >-
+      git mv to entries/deprecated/ (Decision 244 cl.5; operator approved by name 2026-12-07 18:21Z, amendment 1): its command requires every
+      path named after AGENTS.md's Git-ops heading on origin/main to survive in git-ops.yaml or AGENTS.md, and the
+      approved AGENTS.md wording removes .github/agents/schedule.yaml with the file; a one-time relocation claim
+      (Decision 244 cl.4)
+  - file: config/agent/verification_registry/entries/deprecated/git-ops-relocation-no-path-loss.yaml
+    action: Create
+    purpose: the git mv destination of the row above, content unchanged
+  - file: config/agent/verification_registry/known_red.yaml
+    action: Modify
+    purpose: >-
+      drop ontheloop-file-router-registration, which passes once file-router.yaml drops the retired routes
+      (validate_graduated_rerun's known-red leg, full tier, fails a listed record that passes)
+  - file: config/agents.yaml
+    action: Modify
+    purpose: >-
+      drop the scheduled_agent_dispatcher surface row and scripts.llm.github_models_client from transports (rec-6100's
+      build merged first, #2852, so this plan removes the row as agreed); hosts keep aws_lambda
+  - file: tests/test_dead_code_detector.py
+    action: Modify
+    purpose: >-
+      add coverage tests so the touched scripts/dead_code_detector.py meets the full tier's touched-module coverage
+      gate (89.8% today): an unreadable grep surface is skipped (93-94), a node that is neither module nor symbol and
+      a symbol node under module granularity are not candidates (119, 121), and main() prints detect()'s JSON for
+      --granularity (173, 177-189)
   - file: .claude/settings.json
     action: Modify
     purpose: drop the scheduled_agent_log_only.py PreToolUse registration
@@ -366,7 +393,8 @@ verification_plan:
       tests/convergence_health/code_drift/test_prod.py tests/hooks tests/s3_log_store
       tests/test_coverage_checker tests/test_dependency_graph.py tests/test_github_pat_retirement.py
       tests/test_retired_employer_profile.py tests/checks/registry/test_manifest_contracts.py
-      tests/checks/contracts/test_approval_routing_contract.py tests/checks/contracts/test_write_time_enforcement_conformance.py -q
+      tests/checks/contracts/test_approval_routing_contract.py tests/checks/contracts/test_write_time_enforcement_conformance.py
+      tests/test_dead_code_detector.py tests/checks/misc/test_validate_capture_coverage.py -q
     expected: all pass; the three named nodes are red before
     fix_if: a failure; fix the scope file or the test's fixture, never skip or loosen a leg (Decision 235)
     hermetic: false
@@ -484,8 +512,8 @@ verification_plan:
     action: >-
       rec-6086's acceptance node passes on main at the implementation merge, so the first all-PASS proof PR
       (docs/plans/proof/retire-scheduled-agent-surfaces.yaml, post-merge-proof.yaml), which alone carries Resolves:
-      rec-6086 (the build PR carries none), can close it; whether it closed is read after that proof merge, outside
-      the proof rows, since a proof row cannot read PASS before the diff carrying its closing trailer.
+      rec-6086 (the build PR carries none), can close it; closure itself is the trailer-closure job's (post-merge-proof.yaml authoring), so no step
+      reads it.
     command: bin/venv-python -m pytest "tests/build_lambda_deploy/test_update_functions.py::TestUpdateLambdaFunctions::test_retired_scheduled_agent_functions_are_not_deployed" -q
     expected: passes on a checkout of the implementation merge
     fix_if: The node fails on main; fix forward in a new PR before the proof PR, never by editing the acceptance (Decision 235).
@@ -514,18 +542,6 @@ verification_plan:
     after_merge: true
     after_merge_reason: the recs' subject is deleted only once the build merges
     after_merge_due_days: 1
-  - step: 12
-    phase: post-deploy
-    action: >-
-      After the first all-PASS proof PR merges with its Resolves trailer, read rec-6086 back (post-merge-proof.yaml
-      authoring: the bundled rec is read here, on a step without after_merge, never on a gated step)
-    command: >-
-      PYTHONPATH=. bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids as f;
-      print(f(make_reader(profile='agent_platform'), ['rec-6086'])[0][0]['status'])"
-    expected: closed
-    fix_if: the rec is still open after the proof merge; read ci.yml's closure job on that merge and fix forward, never close it by hand around the trailer gate
-    hermetic: false
-    graduation: not-applicable
 test_obligations:
   - source: scripts/build_lambda_config.py
     behavior: neither retired function is deployed, packaged or listed as a prod function
@@ -617,6 +633,21 @@ test_obligations:
     verification_step: 8
     command: bin/venv-python -m scripts.validate --pre
     waiver_reason: a git mv of an unchanged record; the verification-registry checks in --pre read the deprecated directory's shape
+  - source: config/agent/verification_registry/entries/deprecated/git-ops-relocation-no-path-loss.yaml
+    behavior: the record moves to deprecated unchanged
+    verification_step: 8
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: a git mv of an unchanged record; the verification-registry checks in --pre read the deprecated directory's shape
+  - source: config/agent/verification_registry/known_red.yaml
+    behavior: the known-red list no longer holds a record that passes
+    verification_step: 8
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: validate_graduated_rerun's known-red leg runs in step 8's full tier and fails while a passing record stays listed
+  - source: config/agents.yaml
+    behavior: no surface row names the deleted handler (the transport entry is dropped with it; no check reads a stale transport)
+    verification_step: 2
+    test_selector: tests/checks/misc/test_validate_capture_coverage.py::test_repository_registry_passes
+    red_green_expectation: red if the row is left (L3 modules stale, its module is gone), green after
   - source: .importlinter
     behavior: one ignore line for a deleted module is gone
     verification_step: 8
@@ -707,7 +738,7 @@ constraints:
   - >-
     The build PR merges only on the operator's word on its final diff for what no sidecar binds (Decision 246 cl.4;
     coordinator standing_authorisation): the scheduled_agent_log_only hook's deletion with its two registrations,
-    the three demotions, the handoff-gate-registered and manifest-registry-bijection-holds node edits and the tests deleted with their subjects (Decision 235 cl.1 and cl.5: validate_prompt_files
+    the three demotions, the handoff-gate-registered and manifest-registry-bijection-holds node edits, the git-ops-relocation-no-path-loss record move and the tests deleted with their subjects (Decision 235 cl.1 and cl.5: validate_prompt_files
     and validate_cli_tools_in_prompts guard a Decision 117 boundary path). He approved the hook deletion, the
     demotions and the deleted tests in principle at plan time; the two graduated-node edits were added at critique
     (rounds 4 and 6) and are covered by this final-diff word alone. The build asks once, naming all of them, after code
@@ -722,12 +753,14 @@ constraints:
     files, so step 5's sweep stays exact
   - No rescue agents or workaround loops (Decision 55)
 context:
+  - "Decision-scout r6 FLAGS_FOUND; Decisions triaged: 249 of 249; Roadmap items intersected: 14; CONFLICT: 0; RELATED: 13; Serves: NS.4 3/5. CITE unchanged. Flag resolved: 235 NOTE (the git-ops-relocation-no-path-loss move is red on this change) -> the operator approved it by name at 18:21Z, recorded in the Amendment 1 line and the scope row."
+  - "Amendment 1 (2026-12-07, build plan-defect report after review PROCEED; full tier): tests/test_dead_code_detector.py gains coverage tests for the touched detector; known_red.yaml drops ontheloop-file-router-registration, which now passes; graduated record git-ops-relocation-no-path-loss moves to deprecated (Decision 244 cl.4 and cl.5; the operator approved the move by name on 2026-12-07 at 18:21Z in the project thread, knowing the record is green at base and red on this change because the approved AGENTS.md wording removes .github/agents/schedule.yaml; Decision 235 cl.1; the build PR's weakening disposition for it cites this ruling); config/agents.yaml drops the scheduled_agent_dispatcher row and the github_models_client transport (rec-6100 merged first, #2852); step 12 (rec-6086 closed read) is removed: the human-confirmed PLAN-closure-step-shapes (rec-6123, merged #2870, d326b608) names this plan's step 12 and directs its planner to drop it (its context on dropping own-rec post-deploy reads), which is the Decision 235 cl.1 authority; post-merge-proof.yaml step_shapes marks the shape (post-deploy, no after_merge, names its own rec) legal false, since it can never pass, and its authoring rule says closure needs no step because a proof-gated plan's recs close on the first all-PASS proof merge. The operator card on it was withdrawn."
   - "Design: /mnt/project-files/retire-scheduled-agent-lambda/ (advisor-brief/ADVICE.md, PRESENTATION.md, PRESENTATION-rec-6086.md). Operator 2026-12-07 12:57Z: remove the never-used scheduled-agent Lambda and build anew later; 13:25Z chose the four-rec split; 13:36Z 'write the plan' for rec-6086."
   - "Split (rec-6080 umbrella, deps on all four): rec-6086 (this) -> rec-6087 deletes the three checks, the prompts dir, their taxonomy and accounting rows, the sched-agent-log-uses-origin-main record and instruction-architecture's scheduled rows, and marks T4.12 cF met; rec-6088 destroys prod_lambdas.tf through tf-gated-apply, drops the ProdLambdaInvokeCI ARNs, validate_deploy_channel_conformance's _PROD_TF_GLOBS entry, the pat-retirement terraform half, environment-taxonomy prose and T4.12 cA with its graduated record; rec-6089 prunes the literal role ARNs in oidc.tf and bootstrap after rec-6088 applies."
   - "Between this merge and rec-6088's apply, the two Lambdas keep their last deployed code and no channel updates them. Invocations Sep-Dec 2026 were deploy smokes only (CloudWatch Invocations metric, read 2026-12-07); the schedule rule is disabled; the findings processor's S3 trigger fires only on agents/ objects, which only the dispatcher wrote. UNPROVEN: the live S3 notification state (the session cannot reach the Lambda or S3 APIs); rec-6088's plan probes it before destroy."
   - "Workflow dispatcher bundle: its handler imports only src.data.handlers.github_app_token, yaml and stdlib (read 2026-12-07), so dropping the two handlers, the runner and the GitHub Models client from the zip cannot break it; step 4 lists the bundle and step 9 reads the governed smoke."
   - "Decision 187: cl.4 authorizes a demotion only by a Decision whose body names the check; cl.5 retires a sequenced check mark-then-drop across two PRs; Decision 279 cl.5 needs that entry to be direction. The new Decision is direction and names all three in cl.2. validate_tier_demotion_markers reads head docs/DECISIONS.md, so the marker and the Decision land in one PR. First use of the marker in this repo (no prior instance in git history)."
-  - "Decision 244 cl.5: the two record moves to entries/deprecated need human approval; the operator's 'write the plan' (2026-12-07 13:36Z) covered the four always-ask items presented with it, the record moves among them. retired-employer-profile-defaults stays unchanged here (critique r2): rec-6087 retires or re-targets it."
+  - "Decision 244 cl.5: the record moves to entries/deprecated need human approval; the operator's 'write the plan' (2026-12-07 13:36Z) covered the four always-ask items presented with it, the first two record moves among them, and the third (git-ops-relocation-no-path-loss) was approved by name at amendment 1. retired-employer-profile-defaults stays unchanged here (critique r2): rec-6087 retires or re-targets it."
   - "Overlap: Decision Growth's rec-5868 edits docs/contracts/inference-provider.yaml (other blocks, after the code_reviewer flip); whichever merges second rebases its rows. rec-6079 (capture Decision) may take the next Decision number first; {{N}} is filled at build (number_assignment), and a renumber keeps the approval."
   - "Graduated shards kept (their nodes are untouched or only gain nodes): actions-capacity-evaluator-and-steps, backlog-health-package-suite, source-registry-guard-producer-scan (test_check_source_registry.py: the producer-module tests stay), checks-registry-membership-floor-detects-removal, checks-registry-scaffold-anchor-order-full, pre-glob-closure-self-gate-fixed-point, tier-demotion-gate-fixed-point-raise (test_sequences.py), deploy-gate-wiring (test_deploy_gate_wiring.py), github-pat-secret-retired (test_github_pat_retirement.py: the terraform half stays), telemetry-writer-smoke-gate (test_update_functions.py). Graduated shard edited, record unchanged and node id kept: handoff-gate-registered (test_handoff_evidence_gate.py: its PreToolUse[0] count of 4 becomes a property, never_on_main.py present and every command's script exists). Kept untouched in the same file: handoff-gate-shim-fails-closed (test_shim_fails_closed_when_adapter_crashes). Graduated shard edited, record unchanged: manifest-registry-bijection-holds (test_manifest_contracts.py::TestBijection: exactly one unsequenced Entry becomes validate_terraform_try plus marked demotions). Kept untouched in the same file: affected-set-retains-driver-tests-under-synthetic-diff and manifest-driver-edges-match-entry-modules. Kept, node untouched and green after the notice.surfaces edit: approval-routing-map-integrity (test_approval_routing_contract.py). The build confirms each shard's node id still resolves."
   - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 249 of 249; Roadmap items intersected: 14; CONFLICT: 0; RELATED: 13; Serves: NS.4 3/5. CITE: 187, 279, 246, 235, 244, 138, 61, 116, 122, 48, 79, 283, 205, 117, 173. Flags resolved: 187 NOTE (reversal c2, an unsequenced Entry lingering past one merge, trips once the three demotions sit on main; first live use of the marker, 3 of c1's 5) -> constraint: rec-6087's drop PR follows promptly and reviews c2; 246 NOTE (cl.4 keeps the final-diff word for hooks, security code and deploys no sidecar binds) -> constraint: the build merges on the operator's final-diff word for the hook deletion, the demotions and the deleted tests (the deploy runs through the reviewed CI channel, which standing_authorisation covers); T1.5 RELATED (files_in_scope names run_scheduled_agent.py) -> step 5's kept list names the roadmap's historical files_in_scope lists; dec:79 added to cites. Decisions 129, 257 and 277 stay cited for the split's later children (rec-6088, rec-6089), which this plan's context names."
@@ -843,6 +876,31 @@ gate_rounds:
       - {id: "scope:sidecar-block-count", severity: nit, origin: mechanical, anchor: "scope[docs/plans/approved/retire-scheduled-agent-surfaces.yaml]", subject: "purpose said 17 blocks; the sidecar holds 19", disposition: applied-wording}
       - {id: "scope:source-registry-header", severity: nit, origin: judgement, anchor: "scope[config/agent/data_quality/source_registry.yaml]", subject: "header comment line 4 names the schedule.yaml leg check_source_registry drops; edit it with line 209", disposition: build-note}
       - {id: "12k:scope[tests/test_retired_employer_profile.py]", severity: nit, origin: mechanical, anchor: "scope[tests/test_retired_employer_profile.py]", subject: "module docstring line 1 names scripts/run_scheduled_agent.py; edit it too or step 5 lists the file", disposition: build-note}
+  - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e4691a0479481c4813b5e21f0339c4a28159a9b19699b75c3c44b122aa5bed7f"}
+  - gate: plan-critique
+    round: 8
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: [{entry: "Retire the dormant scheduled-agent dispatcher and its repository surfaces; scheduled agents return only as a registered, fully captured rebuild under T4.12 (amends Decision 138) (Decided)", verdict: PASS}]
+    findings:
+      - {id: "12k:verification_plan[11]", severity: blocking, origin: judgement, anchor: "verification_plan (step 12 removed); acceptance_criteria[7]", subject: "removing step 12 (rec-6086 closed read) is a Decision 235 cl.1 item; put to the operator (drop it, or restore it and hold the build merge on rec-6123)", disposition: fixed}
+      - {id: "5d:test_obligations[known_red.yaml]", severity: nit, origin: judgement, anchor: "test_obligations[config/agent/verification_registry/known_red.yaml]", subject: "a passing listed row fails validate_graduated_rerun (full tier), not validate_known_red_shrinks; obligation now names step 8's full tier", disposition: fixed}
+      - {id: "12c1:test_obligations[config/agents.yaml]", severity: nit, origin: judgement, anchor: "test_obligations[config/agents.yaml]", subject: "the transport half is untested; the obligation now claims only the row", disposition: fixed}
+      - {id: "scope:execution_steps[3]", severity: nit, origin: judgement, anchor: "execution_steps[3]", subject: "three record moves; execution steps name the known_red, agents.yaml and detector-test edits", disposition: fixed}
+      - {id: "12c1:scope[tests/test_dead_code_detector.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_dead_code_detector.py]", subject: "the main() test monkeypatches detect and sys.argv so it never walks the real repository", disposition: build-note}
+      - {id: "scope:scope[release-classification.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/release-classification.yaml]", subject: "'424 today' is line 427 after #2852; the build finds the text by key", disposition: build-note}
+  - gate: plan-critique
+    round: 9
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    category_consistency: [{entry: "Retire the dormant scheduled-agent dispatcher and its repository surfaces; scheduled agents return only as a registered, fully captured rebuild under T4.12 (amends Decision 138) (Decided)", verdict: PASS}]
+    findings:
+      - {id: "12k:context[amendment-1]", severity: nit, origin: judgement, anchor: "context[Amendment 1]", subject: "the cl.1 authority for dropping step 12 is PLAN-closure-step-shapes, which names it; own_rec_read_steps skips unchanged base steps", disposition: applied-wording}
+      - {id: "5d:verification_plan[step 10].action", severity: nit, origin: judgement, anchor: "verification_plan[step 10].action", subject: "step 10 still said closure is read after the proof merge; closure is the trailer job's", disposition: applied-wording}
+      - {id: "5d:scope[tests/test_dead_code_detector.py]", severity: nit, origin: mechanical, anchor: "scope[tests/test_dead_code_detector.py]", subject: "coverage not measured; the build re-measures with the full tier's coverage leg (lines shift up 1 after line 26 goes)", disposition: build-note}
+      - {id: "5d:gate_rounds[decision-scout r6]", severity: nit, origin: mechanical, anchor: "gate_rounds[decision-scout round 6]", subject: "fingerprint matches on the branch, not recomputed on origin/main (roadmap moved, cited Decisions did not); the rescout barrier re-checks", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -853,7 +911,7 @@ execution_steps:
   - Add the three new test nodes and the edited test_lambda_function_names_constant, and see steps 1 and 2's named nodes red
   - Copy the sidecar's blocks into their files, filling {{N}} with MAX+1 after bringing origin/main in and {{DATE}} with the build date
   - Edit the build, deploy, drift and workflow surfaces (build_lambda_config.py, build-lambda.yaml, the data-pipeline manifest, code_drift.py, deploy-prod-lambdas.yml), then delete the handlers, runner, client, schedule.yaml and their tests
-  - Remove the hook file and both registrations, the findings helpers and their tests, and the remaining references the scope lists; git mv the two records (retired-employer-profile-defaults stays unchanged for rec-6087)
+  - Remove the hook file and both registrations, the findings helpers and their tests, and the remaining references the scope lists; git mv the three records (retired-employer-profile-defaults stays unchanged for rec-6087); drop known_red.yaml's ontheloop-file-router-registration and the config/agents.yaml row and transport; add the dead-code detector coverage tests
   - Demote the three checks with dec-NNN markers and update the manifest and sequence tests
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
