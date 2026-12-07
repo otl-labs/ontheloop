@@ -133,4 +133,18 @@ ENTRIES: tuple[Entry, ...] = (
         ),
         full_segment="full_after_lint",
     ),
+    # PLAN-agent-surface-registry (rec-6100): the review_by calendar leg is full tier only (Decision 210 cl.3 precedent).
+    Entry(
+        name="validate_capture_coverage",
+        module="scripts.checks.misc.validate_capture_coverage",
+        attr="validate_capture_coverage",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
+        name="validate_capture_review_by",
+        module="scripts.checks.misc.validate_capture_coverage",
+        attr="validate_capture_review_by",
+        full_segment="full_after_lint",
+    ),
 )
