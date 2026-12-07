@@ -14,6 +14,7 @@ from typing import Any, Callable, Optional
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from scripts.convergence_health import sensor_liveness as sl
 
@@ -433,8 +434,9 @@ class TestAntiMasking:
 
     def test_dead_run_query_raises(self) -> None:
         gh = _gh_caller(runs={LOOP: _DEAD})
-        with pytest.raises(RuntimeError, match="no payload"):
-            sl.detect_stale_loops(peers=PEERS, now=NOW, gh_caller=gh, open_recs=[], resolved_recs=[])
+        result = sl.detect_stale_loops(peers=PEERS, now=NOW, gh_caller=gh, open_recs=[], resolved_recs=[])
+        assert list(result["unreadable"]) == [LOOP] and result["unreadable"][LOOP].startswith("RuntimeError: ")
+        assert "no payload" in result["unreadable"][LOOP] and not result["stale"]
 
     def test_query_is_filtered_to_scheduled_runs(self) -> None:
         captured: list[str] = []
@@ -471,8 +473,9 @@ class TestAntiMasking:
     def test_shallow_clone_raises_before_fallback(self) -> None:
         git = _git_runner(shallow=True)
         gh = _gh_caller(runs={})
-        with pytest.raises(RuntimeError, match="shallow"):
-            sl.detect_stale_loops(peers=PEERS, now=NOW, gh_caller=gh, git_runner=git, open_recs=[], resolved_recs=[])
+        result = sl.detect_stale_loops(peers=PEERS, now=NOW, gh_caller=gh, git_runner=git, open_recs=[], resolved_recs=[])
+        assert list(result["unreadable"]) == [LOOP] and result["unreadable"][LOOP].startswith("RuntimeError: ")
+        assert "shallow" in result["unreadable"][LOOP] and not result["filed"]
 
     def test_disabled_inactivity_state_refines_remediation(self) -> None:
         created_at = NOW - timedelta(seconds=THRESHOLD * 2)
@@ -542,8 +545,12 @@ class TestAntiMasking:
             return "" if cmd[:2] == ["git", "log"] else git(cmd)
 
         gh = _gh_caller(runs={})
-        with pytest.raises(RuntimeError, match="no commit history"):
-            sl.detect_stale_loops(peers=PEERS, now=NOW, gh_caller=gh, git_runner=no_history, open_recs=[], resolved_recs=[])
+        calls, portal = _portal_spy()
+        result = sl.detect_stale_loops(
+            peers=PEERS, now=NOW, gh_caller=gh, git_runner=no_history, open_recs=[], resolved_recs=[], portal_caller=portal
+        )
+        assert list(result["unreadable"]) == [LOOP] and result["unreadable"][LOOP].startswith("RuntimeError: ")
+        assert "no commit history" in result["unreadable"][LOOP] and calls == []
 
     def test_detect_stale_loops_defaults_now_and_fetches_open_recs_live(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Covers now=None and open_recs=None together; the run is pinned far in the PAST so it is
@@ -567,56 +574,30 @@ class TestInternals:
         assert sl._as_utc("2026-01-01T00:00:00Z") == datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
-class TestStalePeersForProbe:
-    # --liveness-probe's backing oracle, exercised directly since main_liveness_probe (__main__.py)
-    # is only a thin exception-to-exit-code wrapper around it.
+def test_liveness_step_runs_when_an_earlier_leg_failed() -> None:
+    path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "convergence-health.yml"
+    steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["health-check"]["steps"]
+    flags = ("--ducklake-drift", "--prod-drift", "--budget-ingest", "--sensor-liveness")
+    legs = [st for st in steps if any(f in str(st.get("run", "")) for f in flags)]
+    assert len(legs) == len(flags)
+    for st in legs:
+        cond = str(st.get("if", ""))
+        assert "!cancelled()" in cond, st["name"]
+        assert not any(tok in cond for tok in ("success()", "failure()", "steps.")), st["name"]
 
-    def test_fresh_peer_is_not_reported_stale(self) -> None:
-        gh = _gh_caller(runs={LOOP: _run(1, NOW)})
+
+class TestProbeOracle:
+    def test_classifies_each_leg_and_narrows_to_a_workflow(self) -> None:
+        old = _run(1, NOW - timedelta(seconds=THRESHOLD * 2))
+        gh = _gh_caller(runs={LOOP: _run(1, NOW)}, success_runs={LOOP: old})
         assert sl.stale_peers_for_probe(peers=PEERS, now=NOW, gh_caller=gh) == []
-
-    def test_stale_peer_is_reported(self) -> None:
-        created_at = NOW - timedelta(seconds=THRESHOLD * 2)
-        gh = _gh_caller(runs={LOOP: _run(1, created_at)})
-        assert sl.stale_peers_for_probe(peers=PEERS, now=NOW, gh_caller=gh) == [LOOP]
-
-    def test_named_workflow_narrows_to_one_peer(self) -> None:
-        peers = {"a.yml": [CRON], "b.yml": [CRON]}
-        created_at = NOW - timedelta(seconds=THRESHOLD * 2)
-        gh = _gh_caller(runs={"a.yml": _run(1, created_at), "b.yml": _run(2, NOW)})
-        assert sl.stale_peers_for_probe("a.yml", peers=peers, now=NOW, gh_caller=gh) == ["a.yml"]
-
-    def test_unknown_workflow_raises(self) -> None:
+        assert sl.stale_peers_for_probe(LOOP, "success", peers=PEERS, now=NOW, gh_caller=gh) == [LOOP]
         with pytest.raises(ValueError, match="not a derived scheduled peer"):
-            sl.stale_peers_for_probe("nope.yml", peers=PEERS, now=NOW, gh_caller=_gh_caller())
+            sl.stale_peers_for_probe("nope.yml", peers=PEERS, now=NOW, gh_caller=gh)
 
     def test_defaults_peers_and_now_when_omitted(self) -> None:
-        # peers=None derives from the live tree; now=None defaults to the real clock -- both
-        # exercised together against a live-tree workflow.
         gh = _gh_caller(runs={"convergence-health.yml": _run(1, datetime.now(timezone.utc))})
         assert sl.stale_peers_for_probe("convergence-health.yml", gh_caller=gh) == []
-
-    def test_success_leg_selector_routes_to_the_success_classifier(self) -> None:
-        gh = _gh_caller(runs={LOOP: _run(1, NOW)}, success_runs={})
-        git = _git_runner(sha="cafebabe", ts=0)
-        assert sl.stale_peers_for_probe(LOOP, "success", peers=PEERS, now=NOW, gh_caller=gh, git_runner=git) == [LOOP]
-
-
-class TestWorkflowWiring:
-    def _workflow_text(self) -> str:
-        path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "convergence-health.yml"
-        return path.read_text(encoding="utf-8")
-
-    def test_step_invokes_sensor_liveness_with_gh_token(self) -> None:
-        text = self._workflow_text()
-        assert "Assert scheduled loop liveness (LSA-02)" in text
-        assert "--sensor-liveness" in text
-
-    def test_header_states_alarm_only_invariants(self) -> None:
-        text = self._workflow_text()
-        assert "LSA-02" in text
-        assert "no schedule edit" in text
-        assert "no workflow_dispatch of a stale peer" in text
 
 
 class TestResolvedRecStatusesPin:

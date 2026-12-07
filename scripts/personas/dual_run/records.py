@@ -120,3 +120,29 @@ def load_records(
         out.valid.append(record)
         out.names.add(line.rsplit("/", 1)[-1])
     return out
+
+
+def strengths(valid: list[Record], found: list[dict[str, str]], vocab: dict[str, list[str]]) -> dict[str, Any]:
+    """Disposed disagreements by erring_lane and cause_class, kind and coverage: what the records say each lane is weak at."""
+    lanes, causes = vocab["erring_lane"], vocab["cause_class"]
+    by_cause: dict[str, dict[str, int]] = {lane: dict.fromkeys(causes, 0) for lane in lanes}
+    by_kind: dict[str, dict[str, int]] = {kind: dict.fromkeys(lanes, 0) for kind in vocab["kind"]}
+    for rec in valid:
+        by_cause.setdefault(rec.erring_lane, dict.fromkeys(causes, 0))
+        by_cause[rec.erring_lane][rec.cause_class] = by_cause[rec.erring_lane].get(rec.cause_class, 0) + 1
+        by_kind.setdefault(rec.kind, dict.fromkeys(lanes, 0))
+        by_kind[rec.kind][rec.erring_lane] = by_kind[rec.kind].get(rec.erring_lane, 0) + 1
+    disposed = {record_name(r.head_sha, r.subject) for r in valid}
+    coverage: dict[str, dict[str, int]] = {kind: {"listed": 0, "disposed": 0} for kind in vocab["kind"]}
+    for item in found:
+        cell = coverage.setdefault(item["kind"], {"listed": 0, "disposed": 0})
+        cell["listed"] += 1
+        cell["disposed"] += record_name(item["head_sha"], item["subject"]) in disposed
+    return {
+        "erring_lane_by_cause_class": by_cause,
+        "kind_by_erring_lane": by_kind,
+        "coverage": coverage,
+        "distinct_subjects": len({(r.change_id, r.subject) for r in valid}),
+        "deterministic_candidates": sum(r.deterministic_candidate for r in valid),
+        "all_records": len(valid),
+    }

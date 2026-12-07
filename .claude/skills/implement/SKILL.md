@@ -126,7 +126,7 @@ If the Verification Plan contains V3 post-deploy steps, execute the full sequenc
 2. Present the deploy output.
 3. WAIT for human confirmation of deployment success.
 4. Execute post-deploy VP steps.
-5. **Meet the [v3 evidence] rule of docs/contracts/personas/code_reviewer.yaml before merge** (both review lanes read it from main): post each unmarked post-deploy step's evidence (live output AND a real run URL; for an admin-only root, its pre-merge plan evidence per deploy-paths.yaml admin_out_of_band.pre_merge_live_plan; Decision 103) to the PR, and paste the output of bin/venv-python -m scripts.roadmap.vp_evidence --plan <plan> into the PR body for the after_merge steps. Do NOT merge while that rule raises a finding. Never set after_merge on your own plan (validate_scope_boundary refuses it); an unmarked step that cannot run before merge is a plan defect for the planner. After merge, run each after_merge step you can and report the results to the coordinator.
+5. **Meet the [v3 evidence] rule of docs/contracts/personas/code_reviewer.yaml before merge** (both review lanes read it from main): post each unmarked post-deploy step's evidence (live output AND a real run URL; for an admin-only root, its pre-merge plan evidence per deploy-paths.yaml admin_out_of_band.pre_merge_live_plan; Decision 103) to the PR, and paste the output of bin/venv-python -m scripts.roadmap.vp_evidence --plan <plan> into the PR body for the after_merge steps. Do NOT merge while that rule raises a finding. Never set after_merge on your own plan (validate_scope_boundary refuses it); an unmarked step that cannot run before merge is a plan defect. After merge, run each after_merge step you can and report the results to the coordinator; a proof-gated plan follows Commit Flow item 6.
 Only when ALL steps pass can you proceed to code review.
 
 
@@ -294,48 +294,43 @@ rule. Do not re-author it here.
 ## Commit Flows (Workflow Step 7 -- MANDATORY)
 **Execute the commit flow autonomously once Step 6 completes -- the plan was approved during /plan.**
 
-This workflow runs on Claude Code on the web: the harness assigns this session its own branch (e.g. `claude/...`), the `gh` CLI is NOT available, and the container hibernates between turns. All GitHub operations use the GitHub MCP tools (`mcp__github__*`). Branch protection is LIVE; the squash-merge-after-CI gate transport is the GitHub MCP `merge_pull_request` tool (Decision 76). Git-ops flow: `docs/contracts/git-ops.yaml#push_pr_ci_merge_flow`.
+This workflow runs on Claude Code on the web: the harness assigns this session its own branch, the `gh` CLI is NOT available, and the container hibernates between turns. All GitHub operations use the GitHub MCP tools (`mcp__github__*`); branch protection is LIVE and the squash-merge-after-CI transport is `merge_pull_request` (Decision 76). Git-ops flow: `docs/contracts/git-ops.yaml#push_pr_ci_merge_flow`.
 
 ### Run the full gate locally first (in order)
 
 1. Run `bin/venv-python -m scripts.session.github_readiness`. States are independent: `unknown` is unproven, never PASS; fetch/API PASS never authorizes push/PR.
-2. Run `bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage`. Repair failures; this is a diagnostic, not an overall gate.
-3. Set `implementation_declared: true` in the plan file, now that the graduation walk above wrote its registry rows.
-4. Run `bin/venv-python -m scripts.validate --pre`. The full tier `bin/venv-python -m scripts.validate` runs once per push in the Commit Flow, on the committed, rebased, clean tree: exit 0, final `Validation Summary (scope: all)` PASS, then `--verify-head` exit 0 (`git-ops.yaml#handoff_sequence`). Child output, mypy, CI, and stale evidence cannot substitute. Any incomplete/mismatched result is BLOCKED; fix, commit, rerun.
-5. Create `/tmp/implementation-retrospective.json` with the ten `scripts.session.postflight_evidence.CATEGORIES` keys. Values are bounded fact-string lists (`[]` if none); exclude credentials/raw output. Run `bin/venv-python -m scripts.session.postflight --evidence /tmp/implementation-retrospective.json` and confirm its gitignored output. `--auto` stops with `evidence_failed` before commit when invalid.
+2. Run `bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage`; repair failures (diagnostic only).
+3. Set `implementation_declared: true` in the plan file (the graduation walk above has written its registry rows).
+4. Run `bin/venv-python -m scripts.validate --pre`. The full tier `bin/venv-python -m scripts.validate` runs once per push in the Commit Flow, on the committed, rebased, clean tree: exit 0, final `Validation Summary (scope: all)` PASS, then `--verify-head` exit 0 (`git-ops.yaml#handoff_sequence`). Child output, mypy, CI and stale evidence cannot substitute; an incomplete result is BLOCKED: fix, commit, rerun.
+5. Create `/tmp/implementation-retrospective.json` with the ten `scripts.session.postflight_evidence.CATEGORIES` keys. Values are bounded fact-string lists (`[]` if none); no credentials/raw output. Run `bin/venv-python -m scripts.session.postflight --evidence /tmp/implementation-retrospective.json` and confirm its gitignored output. `--auto` stops with `evidence_failed` before commit when invalid.
 
 Report readiness, validator verdicts, evidence, review, and real push/PR outcome separately.
 
 ### Wait-for-CI: event-driven, never polled
-Wait for the PR-tier CI (fast `--pre` tier; Decision 73) via subscription, never polling -- the wake mechanism is canonical in `git-ops.yaml#push_pr_ci_merge_flow`, not restated here.
+Wait for the PR-tier CI (fast `--pre`; Decision 73) via subscription, never polling (mechanism: `git-ops.yaml#push_pr_ci_merge_flow`).
 
-**On wake**, always confirm check runs via `mcp__github__pull_request_read` (`get_status` / `get_check_runs`) BEFORE merging, then branch on status:
-   - **All green** -> for an IMPLEMENTATION PR, Commit Flow step 4 (premerge, squash-merge, readback); otherwise `mcp__github__merge_pull_request(owner, repo, pullNumber, merge_method="squash")`. Then `mcp__github__unsubscribe_pr_activity(...)`. Report the merge with its sha. **Carve-out:** for a PR touching `terraform/personal/**`, do NOT unsubscribe here -- defer to the "Hold subscription through apply" section below (the real outcome is the post-merge apply, not the merge).
-   - **Any red** -> diagnose, fix, re-run the Commit Flow (re-triggers PR CI). Stay subscribed and end the turn. Per `ci-rca-lifecycle.yaml` trigger_scope no rec is filed; the existing 3-fix-attempt STOP and VF-08 rules above govern the loop (Decision 55). Never weaken a check to obtain green -- `docs/contracts/implement-scope-boundary.yaml`'s CONTENT invariant is canonical; cited here, not restated. `executor-rca` is out of scope here -- Step 8's RCA-First Protocol is separate, session-end friction capture.
-   - **Still running** -> end the turn; a later event wakes you.
+**On wake**, confirm check runs via `mcp__github__pull_request_read` (`get_status`/`get_check_runs`) BEFORE merging:
+   - **All green** -> for an IMPLEMENTATION PR, Commit Flow step 4 (premerge, squash-merge, readback); otherwise `mcp__github__merge_pull_request(owner, repo, pullNumber, merge_method="squash")`. Then unsubscribe. Report the merge sha. **Carve-out:** for a PR touching `terraform/personal/**`, do NOT unsubscribe here -- defer to the "Hold subscription through apply" section below (the real outcome is the post-merge apply, not the merge).
+   - **Any red** -> diagnose, fix, re-run the Commit Flow (re-triggers PR CI). Stay subscribed and end the turn. Per `ci-rca-lifecycle.yaml` trigger_scope no rec is filed; the existing 3-fix-attempt STOP and VF-08 rules above govern the loop (Decision 55). Never weaken a check to obtain green -- `docs/contracts/implement-scope-boundary.yaml`'s CONTENT invariant is canonical; cited here, not restated. `executor-rca` is out of scope here -- Step 8's RCA-First Protocol is separate.
+   - **Still running** -> end the turn.
 
 ### Hold subscription through apply (terraform/personal PRs -- CD.35 / T2.20)
-For a PR that touches `terraform/personal/**`, the sandbox CD apply runs **post-merge** on `main`
-(`terraform-apply-sandbox.yml`), and that apply -- not the merge -- is the real outcome (it writes the
-convergence record green/red). After the squash-merge, **do not unsubscribe**: hold the PR subscription so
-the apply job's best-effort post-merge SHA->PR wake (it resolves the PR from the merge commit SHA, since
-`workflow_run.pull_requests[]` is empty for push) can re-engage this session. The wake is best-effort and
-likely fights the `subscribe_pr_activity` contract (unsubscribe-at-merge, open-PR-scoped); **the
-authoritative baseline is the next planning session's convergence-record re-check** -- poll-free, never a
-`sleep`/`/loop` (Decision 76). If the apply reds the record, `ci-rca` files a `source=ci_rca` rec; clear red
-only via the `workflow_dispatch` acknowledge-and-retry path (naming the red commit/rec) after the rec is
-reviewed -- never an inline workaround (Decision 55). Unsubscribe once the record is green (apply converged)
-or the next planning session has assumed the baseline.
+For a PR touching `terraform/personal/**`, the sandbox CD apply runs **post-merge** on `main`
+(`terraform-apply-sandbox.yml`); that apply, not the merge, is the real outcome (it writes the
+convergence record). After the squash-merge, **do not unsubscribe**: the apply job's
+post-merge SHA->PR wake can wake this session; **the baseline is the next planning session's convergence-record
+re-check** -- never a `sleep`/`/loop` (Decision 76). If the apply reds the record, `ci-rca` files a
+`source=ci_rca` rec; clear red only via the `workflow_dispatch` acknowledge-and-retry path (naming the red
+commit/rec) after the rec is reviewed -- never an inline workaround (Decision 55). Unsubscribe once the record
+is green or the next planning session has the baseline.
 
 **Gated set (out-of-budget IAM / trust / destroy -- CD.35 Wave 3 / T2.22 + T2.25 narrowing):** if the
-change hits the guard's gated set (guard exits 2), the post-merge path routes to the `gated-apply` job rather
-than auto-applying. In-budget IAM inline-policy/attachment UPDATEs on managed boundary-carrying CI roles
-(T2.25 / Decision 92 point 5) now exit 0 and auto-apply; role CREATES, trust diffs, destroys, and
-out-of-budget IAM still exit 2 and route here. The job declares `environment: tf-gated-apply` and **blocks
+change hits the guard's gated set (guard exits 2), the post-merge path routes to the `gated-apply` job instead of
+auto-applying. In-budget IAM inline-policy/attachment UPDATEs on managed boundary-carrying CI roles
+(T2.25 / Decision 92 point 5) exit 0 and auto-apply; role CREATES, trust diffs, destroys and out-of-budget IAM exit 2 and route here. The job declares `environment: tf-gated-apply` and **blocks
 until benjamin-blake approves in GitHub Actions** (Actions tab -> select the run -> Review pending deployments
 -> Approve). This is NOT a PR required status check -- the PR merges normally; the gated apply is a separate
-post-merge job. After approval, the gated-apply job applies the same saved plan.bin and writes the convergence
-record. The gated apply gates the JOB, never from a laptop.
+post-merge job that, once approved, applies the same saved plan.bin and writes the convergence record.
 
 ### Pre-Push Rebase
 See `docs/contracts/git-ops.yaml#rebase_phase_distinction.commit_flow_time`; once pushed, use
@@ -351,9 +346,10 @@ bin/venv-python -m scripts.validate
 bin/venv-python -m scripts.checks.validation_result --verify-head
 git push -u origin HEAD   # its own tool call
 ```
-After this push and after every later push to the PR (a fix, a bookkeeping commit or a merge of main), run implement.md's "### Dual-run head review (T4.28 c5 trial)" on that head before step 1 or anything else; when its PERSONA_RESULT line has no subject_sha, one that differs from the pushed head, or subject_dirty true, restore the clean pushed head and dispatch the review again once (a second miss is a rec).
+A proof-gated plan (post-merge-proof.yaml) carries no `Resolves:` trailer on its build commit, PR body or squash message and makes no criterion flip; both ride its first all-PASS proof PR (the contract's trailer and bookkeeping keys); step 4's "trailer included" reads with it.
+After this push and every later push to the PR (a fix, a bookkeeping commit or a merge of main), run implement.md's "### Dual-run head review (T4.28 c5 trial)" on that head before step 1 or anything else; when its PERSONA_RESULT line has no subject_sha, one that differs from the pushed head, or subject_dirty true, restore the clean pushed head and dispatch the review again once (a second miss is a rec).
 Then via GitHub MCP (owner/repo from `git remote get-url origin`):
-1. Build the PR body, repeating the commit's `Resolves:` trailer block (`docs/contracts/git-ops.yaml#resolves_trailer`; `ci.yml`'s trailer jobs close each named rec after merge). Under a clear heading (e.g. `## VP Compliance`), append the VP compliance table to the PR body -- the same bounded table produced by the VP Compliance Gate, including the Attempts column and any NONDETERMINISTIC markers -- so the executed proof lands in the PR/merge record instead of vanishing chat (Decision 115: this PR-body table is PR-scoped ephemeral evidence, not the durable record -- the durable record is the tier_item criterion closure in the roadmap, staged by the bookkeeping walk below).
+1. Build the PR body, repeating the commit's `Resolves:` trailer block (`docs/contracts/git-ops.yaml#resolves_trailer`; `ci.yml`'s trailer jobs close each named rec after merge). Under a heading (e.g. `## VP Compliance`), append the VP Compliance Gate's bounded table (Attempts column, NONDETERMINISTIC markers) to the PR body so the executed proof lands in the PR record (Decision 115: PR-scoped ephemeral evidence; the durable record is the bookkeeping walk's criterion closure).
 2. `mcp__github__create_pull_request(owner, repo, head=<this branch>, base="main", title="feat({slug}): {brief-description}", body=<body from step 1>)`
 3. `mcp__github__subscribe_pr_activity(...)`; end the turn (see "Wait-for-CI").
 4. On green wake: write the squash commit message (the implementation commit's body, trailer included) to a file and
@@ -363,9 +359,9 @@ Then via GitHub MCP (owner/repo from `git remote get-url origin`):
    expectedHeadSha=<the HEAD premerge printed>)`, `bin/venv-python -m scripts.session.merge_step readback --slug
    {slug} --sha <merge sha>`, and unsubscribe.
 5. **Post-merge closeout fallback (Decision 201, conditional).** WAIT for the
-   `trailer-closure` job (`mcp__github__actions_list` by merge sha -> `get_job_logs`, never
-   `$GITHUB_STEP_SUMMARY`) to CONCLUDE, then follow the conditional fallback in
+   `trailer-closure` job (`mcp__github__actions_list` by merge sha -> `get_job_logs`) to CONCLUDE, then follow the conditional fallback in
    `docs/contracts/git-ops.yaml#resolves_trailer`: an acceptance-verdict refusal takes that clause's
    route, a Decision 186 refusal stays open and is reported, a `TRAILER-RANGE` line waits, a
-   merge-leg refusal or other per-rec log line permits the fallback, a missing trailer goes to
-   `merge_step recover` (no fallback); anything else waits.
+   merge-leg refusal or the job's own writer-transport error permits the fallback (`resolves_trailer` FALLBACK), a missing trailer goes to
+   `merge_step recover` (no fallback); a PROOF-GATED refusal leaves the rec open for its first all-PASS proof merge and never takes the fallback; anything else waits.
+6. **Proof PR (proof-gated plan, `docs/contracts/post-merge-proof.yaml`).** After merge skip step 5's wait; run each gated after_merge step runnable now and write `docs/plans/proof/<slug>.yaml` per file_shape (UNPROVEN for a step not yet runnable, naming its filed open rec). Open it as its own PR through this Commit Flow from the commit on; at its merge run steps 4-5 (`premerge --slug`, readback, closeout).

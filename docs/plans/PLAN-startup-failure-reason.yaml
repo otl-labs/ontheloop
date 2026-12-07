@@ -1,0 +1,283 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: startup-failure-reason
+implementation_declared: true
+intent: >-
+  An agent that pushes a PR learns, before it merges, every workflow run on the PR head that ended startup_failure,
+  with the run URL, an inferred hint where the event gives one, and the instruction to read GitHub's annotation from
+  the run page, so a run that never started is seen and diagnosed instead of guessed at (rec-6048; the 2026-12-04
+  trusted-plan block, rec-6037). Read-only: one CLI, one contract sentence, no workflow, job or table.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-startup-failure-reason.yaml
+phase: >-
+  ad_hoc_rec (soft-warn category ad_hoc_rec; rec-6048, High, ws-agents-in-github). Names no tier_item, so the Tier
+  Item Freshness Gate is skipped; closes no criterion.
+closes_criteria: []
+cites: [dec:264, dec:275, dec:282]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ci/startup_failure_reason.py
+    action: Create
+    purpose: >-
+      CLI `bin/venv-python -m scripts.ci.startup_failure_reason (--pr N | --sha SHA)`; --pr resolves the head SHA from
+      repos/{repo}/pulls/N. Detection reads repos/{repo}/commits/{sha}/check-suites (every page until total_count is
+      read) and keeps suites whose app slug is github-actions and conclusion is startup_failure; it never uses a
+      filtered run listing for detection (those lag, rec-5909). Each kept suite is resolved to its run by
+      repos/{repo}/actions/runs?head_sha={sha}&per_page=100, paged until total_count is read (a short page exits 2, as
+      for detection), matched client-side on check_suite_id; an unmatched suite
+      is still reported, as run unlisted with a line saying the run index can lag and to re-run in 10 minutes. Per run
+      it prints one STARTUP_FAILURE line (run id, workflow path, event, run URL), one hint line labelled inferred, not
+      the reason (a fixed table keyed on event: pull_request_target names GitHub's default event-policy block in public
+      repositories and rec-6037; any other event prints the literal "hint: none"), and one line telling the agent to WebFetch the
+      run URL, ask it for the annotation text exactly, and cite that quote as the reason (a paraphrase is not evidence). Last line "startup_failure runs: N". Exit 0 when N is 0,
+      1 when N > 0, 2 when any read fails or a page is short of total_count (never 0 on an incomplete read). Every
+      GitHub call goes through one injectable GET helper: unauthenticated public REST over urllib to api.github.com,
+      the read surface .claude/hooks/merge_gate.py uses (Decision 264 cl.3), so no gh login or token is needed in a
+      session or a runner. Imports stdlib and scripts.repo_identity only.
+    new_imports: [scripts.repo_identity]
+  - file: tests/ci/test_startup_failure_reason.py
+    action: Create
+    purpose: >-
+      Unit nodes (none parametrized, so step 1 counts 8) over a fake GET helper, plus further nodes outside step 1
+      that drive the real urllib helper (monkeypatched urlopen: HTTPError, URLError, timeout) and the CLI entry, so the
+      new file meets validate_test_coverage's 100% for an unbaselined file (listing, hint table, unlisted run, none found, incomplete or failed read,
+      --pr resolution), one node over the recorded fixture of commit 366f5dd1, and one pin that git-ops.yaml's
+      wake_signals.ci_green_comment still holds the get_check_runs confirmation and names the reader's command.
+  - file: tests/fixtures/startup_failure_reason/check_suites_366f5dd1.json
+    action: Create
+    purpose: >-
+      Recorded from the live REST read of commits/366f5dd143ab6a8c908f61c4364ae5837d1fe7d5/check-suites, trimmed to
+      total_count and each suite's id, app.slug, conclusion and head_sha (no other field).
+  - file: tests/fixtures/startup_failure_reason/runs_366f5dd1.json
+    action: Create
+    purpose: >-
+      Recorded from actions/runs?head_sha=366f5dd143ab6a8c908f61c4364ae5837d1fe7d5, trimmed to total_count and each
+      run's id, check_suite_id, path, event, conclusion and html_url.
+  - file: docs/contracts/git-ops.yaml
+    action: Modify
+    purpose: >-
+      push_pr_ci_merge_flow.wake_signals.ci_green_comment: keep every existing sentence, including "Unverified: confirm
+      check runs via mcp__github__pull_request_read (get_status / get_check_runs) before merging." (it covers every
+      check run on the head; the merge gate's Decision 264 cl.1 leg covers only the ruleset's required checks and
+      actions-row persona checks), and append "Before merging, also run `bin/venv-python -m
+      scripts.ci.startup_failure_reason --pr <n>`; on exit 1 WebFetch each listed run URL and quote its annotation as
+      the reason; exit 2 is unknown, never clean." Add one terse amendment_log row naming only the plan and rec (Decision 282 cl.4). No
+      referenced_repo_paths row: the sentence names a module, which validate_git_ops_contract does not require. Byte
+      budget: the file is 308 B under 54542 (config/structural_size_budgets.yaml) and amendment_compact selects no row
+      (critique r1 and r2 measured compactable=0), so relief is Decision 275 cl.3's valve 2, applied in this same
+      change: in wake_signals.merge_conflict replace the evidence sentence "2026-09-15 conflict-wake-probe (rec-3874,
+      n=1): no native wake was observed for a blocked -> dirty transition, so this sweep is the only reliable conflict
+      path and must be retained." with "Retain it: no native wake fires for a blocked -> dirty transition (rec-3874)."
+      (the evidence detail stays on rec-3874). Re-measure after the edit; never a raise.
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      One compact row (next free SA id, within row_limit.max_bytes 800) for scripts/ci/startup_failure_reason.py: it
+      assumes GitHub's commit check-suites REST (app slug github-actions, conclusion startup_failure), the
+      actions/runs head_sha listing joined on check_suite_id, unauthenticated public REST on a public repository, and
+      the run page carrying the startup reason as an annotation. location scripts/ci/startup_failure_reason.py,
+      status open, owning_item T4.1 (the change_surface port's github adapter), in the form the contract's checks
+      accept (SA-04 and SA-05 are the precedent), and one terse amendment_log row naming PLAN-startup-failure-reason
+      and rec-6048 (Class D contract; amendment_compact reports compactable=0, so no decay is owed). Three unbuilt plans
+      also add rows here: take the next free id at rebase time.
+bundled_recommendations: [rec-6048]
+followon_recs: [rec-6051, rec-6053]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A head with a startup_failure check suite is listed with its run id, workflow path, event and run URL, and the CLI exits 1 (rec-6048 acceptance file).
+  - >-
+    A pull_request_target run gets the inferred event-policy hint; any other event prints "hint: none"; no hint is ever
+    printed as the reason.
+  - A startup_failure suite whose run is not yet in the run listing is still reported and still exits 1.
+  - >-
+    A head with no startup_failure suite prints the zero count line and exits 0.
+  - A failed read, or a listing short of its total_count, exits 2, never 0.
+  - Against the live API, commit 366f5dd1 lists run 47410479545 (terraform-plan-trusted, pull_request_target) and exits 1.
+  - >-
+    git-ops.yaml's ci_green_comment keeps its check-run confirmation and also tells agents to run the reader before
+    merging and to read the reason by WebFetch of the run URL; structural-assumptions.yaml carries the reader's row.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The reader behaves as the acceptance criteria say, over fakes and the recorded fixture.
+    command: >-
+      bin/venv-python -m pytest
+      tests/ci/test_startup_failure_reason.py::test_startup_failure_suite_is_listed_with_run_url_and_exit_1
+      tests/ci/test_startup_failure_reason.py::test_pull_request_target_gets_inferred_hint_and_other_events_none
+      tests/ci/test_startup_failure_reason.py::test_unlisted_run_is_still_reported_and_exits_1
+      tests/ci/test_startup_failure_reason.py::test_no_startup_failure_exits_0
+      tests/ci/test_startup_failure_reason.py::test_incomplete_or_failed_read_exits_2
+      tests/ci/test_startup_failure_reason.py::test_pr_resolves_head_sha
+      tests/ci/test_startup_failure_reason.py::test_recorded_366f5dd1_lists_run_47410479545
+      tests/ci/test_startup_failure_reason.py::test_git_ops_ci_green_comment_names_the_reader -q
+    expected: Eight passed, none skipped.
+    fix_if: A node fails, is skipped or is missing.
+    hermetic: true
+    expected_literals: [8 passed]
+    graduation: graduate
+    graduation_check_id: startup-failure-reason-units
+  - step: 2
+    phase: pre-deploy
+    action: Live positive read of the 2026-12-04 trusted-plan head.
+    command: >-
+      bin/venv-python -m scripts.ci.startup_failure_reason --sha 366f5dd143ab6a8c908f61c4364ae5837d1fe7d5; echo "exit=$?"
+    expected: >-
+      A STARTUP_FAILURE line naming run 47410479545, .github/workflows/terraform-plan-trusted.yml and
+      pull_request_target, the inferred hint line, "startup_failure runs: 1", and exit=1.
+    fix_if: Exit 0 or 2, the run missing, or a hint printed as the reason.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live read of GitHub history; step 1's recorded-fixture node guards the same shape
+  - step: 3
+    phase: pre-deploy
+    action: Live negative read of a main commit with no startup failure.
+    command: >-
+      bin/venv-python -m scripts.ci.startup_failure_reason --sha 88ac2c003ba89c2f2ad5470cd118cfe0301025ce; echo "exit=$?"
+    expected: '"startup_failure runs: 0" and exit=0.'
+    fix_if: Any STARTUP_FAILURE line or a non-zero exit.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a live read of GitHub history; step 1's none-found node guards the behaviour
+  - step: 4
+    phase: pre-deploy
+    action: Full tier on the committed tree (git-ops contract checks and byte budget included).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: Exit 0, final Validation Summary (scope all) PASS, verify-head exit 0.
+    fix_if: Any check fails or the attestation does not match HEAD.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: rec-6048 closed by the merge's Resolves trailer.
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import make_reader; r = make_reader(profile='agent_platform'); print(r.named('recs_by_ids', ids='rec-6048')[0]['status'])"
+    expected: closed (after the covering run binds the junit verdict).
+    fix_if: Still open after the covering run; follow git-ops.yaml resolves_trailer (recover), never a manual close.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a one-time post-merge read of warehouse state
+test_obligations:
+  - source: scripts/ci/startup_failure_reason.py
+    behavior: lists every startup_failure suite on a head with its run URL and exits 1; never exits 0 on an incomplete read
+    verification_step: 1
+    test_selector: tests/ci/test_startup_failure_reason.py::test_startup_failure_suite_is_listed_with_run_url_and_exit_1
+    red_green_expectation: red before (no module), green after
+  - source: scripts/ci/startup_failure_reason.py
+    behavior: never exits 0 on a failed or short read
+    verification_step: 1
+    test_selector: tests/ci/test_startup_failure_reason.py::test_incomplete_or_failed_read_exits_2
+    red_green_expectation: red before (no module), green after
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: the reader's GitHub assumptions are recorded
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: the structural-assumptions contract checks in the full tier validate the row's shape, size and location
+  - source: docs/contracts/git-ops.yaml
+    behavior: ci_green_comment keeps the check-run confirmation and names the reader and the WebFetch read of the run URL
+    verification_step: 1
+    test_selector: tests/ci/test_startup_failure_reason.py::test_git_ops_ci_green_comment_names_the_reader
+    red_green_expectation: red before (sentence absent), green after
+constraints:
+  - Read-only unauthenticated public REST; no workflow, job, table, secret, IAM or spend (job slots are the CI currency).
+  - No HTML scraping of github.com; the annotation is read by the agent's WebFetch, quoted verbatim and cited as evidence.
+  - A hint is labelled inferred and never printed as the reason.
+  - Size relief by compaction, never a budget raise (Decisions 128, 166).
+  - No rescue agents or workaround loops (Decision 55); never loosen a test to get green (Decision 235).
+context:
+  - >-
+    Decision-scout verdict + CITE list: r1 FLAGS_FOUND fp v1:5ad97630..., r2 (scope moved after critique r2) FLAGS_FOUND fp v1:00367213..., same flags; CITE dec:264, dec:275, dec:282. Decisions
+    triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: mission 3/5. NOTE dec:76
+    (session scripts prefer MCP): a Python CLI cannot call MCP; settled by using merge_gate.py's public REST read.
+    SPIRIT dec:163 (prose-only obligation): operator chose 2026-12-05 16:24Z to keep this plan advisory; merge-gate enforcement is follow-on rec-6051.
+  - >-
+    Cause evidence (rec-6037 context): run 47410479545's public page annotation reads "GitHub restricts
+    pull_request_target on public repositories by default. To allow the event trigger, configure an Actions policy."
+    REST gives no reason (0 jobs, 0 check runs, logs 404). The run is recorded against the PR head SHA (head_sha
+    366f5dd1), checked 2026-12-05.
+  - >-
+    Fork settled by a blind Fable consult (/mnt/project-files/trusted-plan-startup-failure/advisor-brief/ADVICE.md):
+    session-side reader (this plan) over an Actions workflow_run reporter, which rests on an undocumented trigger for
+    startup_failure and on scraping page markup. Wake: the reader runs at ci.yml's CI-green wake, which arrives on an
+    agent PR unless ci.yml itself ends startup_failure (it then posts no CI-green comment); that residual is rec-6053.
+  - >-
+    Operator sign-off 2026-12-05 16:27Z ("write the plan"), after asking whether the tool should be an MCP tool or
+    Lambda verb: a CLI, because the ducklake-reads MCP server and Lambda verbs serve warehouse reads only, and GitHub
+    reads elsewhere (merge gate, merge_step, CI RCA watchdog) are repo code; one GET helper keeps a later move behind
+    the change_surface port (T4.1) small.
+  - >-
+    rec-5999 (ws-ci-reform) reconciles startup_failure runs on main in the CI RCA watchdog; this plan touches no
+    watchdog file and reads PR heads only. rec-6048's main-side half lands there: the watchdog can call this reader's
+    --sha mode (rec-6048 context narrowed to the PR flow, 2026-12-05).
+  - >-
+    Related-work check (red_overlap, 2026-12-05, main 88ac2c00): blocked, rule slo_breached only, no shared paths, by
+    rec-5906, rec-5936, rec-6033, rec-6047 (product_regression) and rec-6042 (test_defect). Deferral: this plan neither
+    repairs nor touches any of their paths (rec-6047's red main is the "Fix red main" thread's), so the plan PR
+    proceeds; the build re-runs red_overlap --plan before its PR and waits on any blocking red (Decision 226).
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5ad9763032c5a6d0dc1197e7a7f3b5f8e8727831c0492c591cffbfdf81774630"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    category_consistency: []
+    findings:
+      - {id: "2b:context.wake", severity: blocking, origin: judgement, anchor: "context[2]", subject: "ci.yml startup_failure gives no CI-green wake; the consult's must-have trigger was dropped", disposition: fixed}
+      - {id: "12n:scope[4].compaction", severity: nit, origin: mechanical, anchor: "scope[4].purpose", subject: "amendment_compact selects no row; relief starts at valve 2", disposition: fixed}
+      - {id: "11:rec-6048.scope_split", severity: nit, origin: judgement, anchor: bundled_recommendations, subject: "main-side half unowned", disposition: fixed}
+      - {id: "11:acceptance_criteria[1].hint_literal", severity: nit, origin: mechanical, anchor: "acceptance_criteria[1]", subject: "hint none vs hint: none", disposition: fixed}
+      - {id: "8:scope[1].fake_gh", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "fake gh helper vs urllib GET helper", disposition: fixed}
+      - {id: "11:scope[0].runs_paging", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "run listing paging rule unstated", disposition: fixed}
+      - {id: "12c:vp[1].expected_literals", severity: nit, origin: judgement, anchor: "verification_plan[0]", subject: "keep the 8 nodes unparametrized", disposition: fixed}
+      - {id: "8:scope[4].referenced_repo_paths", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "decide the referenced_repo_paths row explicitly", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: "6:scope[4].dropped_check_confirmation", severity: blocking, origin: judgement, anchor: "scope[4].purpose", subject: "deleting the get_check_runs confirmation drops non-required check coverage; Decision 264 cl.1 overclaimed", disposition: fixed}
+      - {id: "12n:scope[4].byte_margin", severity: nit, origin: mechanical, anchor: "scope[4].purpose", subject: "name the valve-2 passage", disposition: fixed}
+      - {id: "12c-1:test_obligations[0].selector", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "link the exit-2 node", disposition: fixed}
+      - {id: "AGENTS:scope[0].structural_assumption", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "record the reader's forge assumptions", disposition: fixed}
+      - {id: "11:scope[4].no_wake_claim", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "no-wake claim unevidenced in the contract sentence", disposition: fixed}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0036721303190c031cc7ba87098b5f46355eac618395d04c8ecb5c472c71a85c"}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: "5b:scope[5].amendment_log", severity: blocking, origin: mechanical, anchor: "scope[5].purpose", subject: "Class D structural-assumptions.yaml row purpose must name a new amendment_log entry", disposition: fixed}
+      - {id: "12c-1:scope[1].coverage", severity: nit, origin: mechanical, anchor: "scope[1].purpose", subject: "real GET helper and CLI entry need nodes for 100% coverage", disposition: fixed}
+      - {id: "11:scope[4].exit_semantics", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "contract sentence silent on exit 2", disposition: fixed}
+      - {id: "10:context[0].webfetch_verbatim", severity: nit, origin: judgement, anchor: "constraints[1]", subject: "WebFetch is model-processed; ask for exact text, paraphrase is not evidence", disposition: fixed}
+      - {id: "unbuilt_same_file:scope[5].sa_id", severity: nit, origin: mechanical, anchor: "scope[5].purpose", subject: "next free SA id at rebase", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 2
+    category_consistency: []
+    findings:
+      - {id: "12n:scope[4].byte_margin", severity: nit, origin: mechanical, anchor: "scope[4].purpose", subject: "simulated git-ops edit lands at 54462 of 54542 B (80 B margin): keep the amendment summary to plan + rec only and re-measure; extra wording must be paid by more valve-2 trimming, never a raise", disposition: build-note}
+      - {id: "11:scope[4].exit_disposition", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "if bytes allow add a short disposition (report the quoted reason before merging; re-run on exit 2), else leave it to rec-6051", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Record the two fixtures from the live REST reads named in scope, trimmed to the named fields.
+  - Write scripts/ci/startup_failure_reason.py and tests/ci/test_startup_failure_reason.py.
+  - Append the reader sentence to ci_green_comment, shorten the merge_conflict evidence sentence (valve 2), add the git-ops amendment_log row, and add the structural-assumptions row with its own terse amendment_log row.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the reader writes nothing.
