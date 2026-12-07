@@ -241,6 +241,7 @@ class TestBundleAbsentFailLoud:
         flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
         with (
+            use_portal_root(tmp_path),
             caplog.at_level(logging.WARNING, logger="scripts.ops_data_portal"),
         ):
             p._run_ci_rca_cross_check(ctx)  # must not raise

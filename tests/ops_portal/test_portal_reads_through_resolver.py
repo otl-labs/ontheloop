@@ -107,3 +107,10 @@ def test_capabilities_cache_is_keyed_on_path(fixture_project: Path, monkeypatch:
     with use_project(REPO):
         assert risk_scoring.load_capabilities().get("boundary_patterns")
     assert contract("glossary.yaml").parent == fixture_project / "docs" / "contracts"
+
+
+def test_artifact_resolution_fails_closed_without_a_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert closure_gate.artifact_exists("shard:anything") is False
+    assert closure_gate.resolve_closure_artifact("shard:anything", "0" * 40) is False

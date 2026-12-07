@@ -250,14 +250,14 @@ def get_rec_write_guidance(
 
     glossary = glossary_path or _default_glossary()
     if glossary.is_file():
-        contract = yaml.safe_load(glossary.read_text(encoding="utf-8"))
-        words = contract["relative_words"]
+        glossary_doc = yaml.safe_load(glossary.read_text(encoding="utf-8"))
+        words = glossary_doc["relative_words"]
         guidance["glossary"] = {
             "description": "Names to use in rec text (docs/contracts/glossary.yaml).",
             "semantics": words["rule"],
             "terms": {
                 key: {field: term[field] for field in ("written", "reserved_meaning", "do_not_use_for")}
-                for key, term in contract["terms"].items()
+                for key, term in glossary_doc["terms"].items()
             },
             "relative_words": {word: words[word]["say_instead"] for word in ("platform", "product")},
         }

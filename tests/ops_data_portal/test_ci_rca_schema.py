@@ -202,6 +202,7 @@ class TestCiRcaSchemaEnforcement:
         flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: warn\n", encoding="utf-8")
         with (
+            use_portal_root(tmp_path),
             patch("scripts.ops_data_portal._ducklake_write", return_value={"key": "rec-9002"}),
             patch("scripts.ops_data_portal._sync_table"),
             patch("scripts.ops_data_portal.RECS_JSONL", recs_file),
