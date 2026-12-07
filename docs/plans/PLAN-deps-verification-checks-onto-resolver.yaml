@@ -60,7 +60,10 @@ scope:
       that is not an existing directory is dropped (pytest skips it too); duplicates are removed and a root nested
       under another declared root collapses into it, so roots never overlap and a census over them is a union. Also
       defines TestRootsError (a ValueError) and require_test_roots(project_root), which returns the roots or raises
-      TestRootsError with the reason. A pyproject holding only a native [tool.pytest] testpaths (pytest 9 native
+      TestRootsError with the reason. PYPROJECT_REL = "pyproject.toml" is the module's one literal, and
+      roots_from_pyproject_text(text, project_root) applies the same rules to a given pyproject text (the
+      merge-base copy), checking existence in the working tree; declared_test_roots reads the file and calls it.
+      A pyproject holding only a native [tool.pytest] testpaths (pytest 9 native
       mode) is undeclared with a reason saying native mode is not read (rec-6132 owns it). The one pyproject.toml
       literal is excused by the new scripts/checks/
       structural-assumptions row. Reading pytest's other config files is rec-6132's.
@@ -93,8 +96,15 @@ scope:
   - file: scripts/checks/deps/affected_tests.py
     action: Modify
     purpose: >-
-      derive_affected_tests resolves the roots once (require_test_roots inside its existing try) and passes them to
-      every predicate and channel. The root conftest test (lines 212, 241, 377) becomes "<any declared root>/conftest.py";
+      derive_affected_tests calls declared_test_roots (never raising) once before its existing try, so the edited set
+      can use it, then require_test_roots semantics inside the try (a TestRootsError there takes the fallback), and
+      passes the roots to every predicate and channel. Selection only grows across a testpaths edit: when the diff
+      adds, modifies, renames or deletes _testpaths.PYPROJECT_REL, the roots are the collapsed union of the HEAD
+      roots and the merge-base roots (git merge-base HEAD origin/main, then git show <base>:pyproject.toml parsed by
+      roots_from_pyproject_text: the read module_cost_table.read_at_base_ref makes, Decision 208's base-read
+      precedent), and a base read that fails raises TestRootsError, so the loud fallback runs (fail closed); a base
+      with no testpaths contributes nothing. The edited set, channels and forced scope use that union. The census
+      stays HEAD-only: a narrower census only lowers min(n, census), which tightens the allowance. The root conftest test (lines 212, 241, 377) becomes "<any declared root>/conftest.py";
       a changed one sets full_suite_forced and the selection then holds every test module under every declared root,
       so the forced scope covers all roots (with one root, identical to today's tests/conftest.py subtree). When the
       roots are undeclared or invalid and the diff is non-empty, TestRootsError takes the existing loud edited-set
@@ -102,7 +112,9 @@ scope:
       budget allowance collapsed to its base: Decision 153's fail-closed read); full_suite_forced is never set for that
       cause. The edited set is computed before the try with edited_test_re(roots) when declared, and otherwise with
       pytest's default python_files patterns (test_*.py, *_test.py) on the basename, so the fallback keeps Decision
-      281 cl.2's edited-set floor. The declared path keeps test_*.py (this repository's python_files); reading an
+      281 cl.2's edited-set floor. A conftest.py above a declared root (for example at the project root) is not a
+      forced-scope trigger, as today; a named residual for adopter layouts (pytest loads ancestor conftests). The
+      declared path keeps test_*.py (this repository's python_files); reading an
       adopter's python_files is rec-6132's.
     new_imports: [scripts.checks._testpaths]
   - file: docs/contracts/fast-tier.yaml
@@ -139,10 +151,12 @@ scope:
     purpose: >-
       INSTALL_REQUIREMENTS is deleted; installs iterate fast_tier_harness_support.requirement_rels(). REPO_ROOT is
       deleted: the environment is built for scripts.paths.current().project_root read at call time, and the re-exec of
-      -m scripts.validate runs with cwd = scripts.paths.release_root() and child_env adding
-      env[scripts.paths.ENV_VAR] = the project root (the running engine stays importable; the child resolves the same
+      -m scripts.validate runs with cwd = scripts.paths.release_root() and child_env gaining an optional
+      keyword project_root (default None leaves the env as today, so TestChildEnv's calls hold) that the re-exec
+      passes, adding env[scripts.paths.ENV_VAR] = the project root (the running engine stays importable; the child resolves the same
       project PR CI resolves from its cwd, so the pin changes no behaviour: an accepted, documented difference from
-      the CI env). Same for main(). ProjectRootNotFound and PathRoleError (UnknownRole included) raised by current() or
+      the CI env; every pytest a re-exec'd --pre spawns inherits the pin, so a VP 4 red from a cwd-discovery test
+      is this plan's to fix in scope). Same for main(). ProjectRootNotFound and PathRoleError (UnknownRole included) raised by current() or
       role_rel inside ensure_env are re-raised as FastTierEnvError, so the existing "[ERROR] ... Remedy" exit 1
       path reports them. Module docstring's stdlib-only line names pyyaml (scripts.paths reads it; every validate
       job carries it).
@@ -153,7 +167,8 @@ scope:
       TABLE_RELATIVE_PATH becomes table_relative_path() = role_rel("module_costs"), and _REGENERATE_COMMAND becomes
       _regenerate_command() building the same text at call time; the git ls-tree and show reads (102, 107) call it
       inside read_at_base_ref's existing try, which also maps ProjectRootNotFound (and PathRoleError) to its
-      "unreadable" result, so Decision 208's read stays fail-closed.
+      "unreadable" result, so Decision 208's read stays fail-closed. The module docstring's "Stdlib only at module
+      scope" line names pyyaml (scripts.paths reads it; the --terraform-only job installs it).
     new_imports: [scripts.paths]
   - file: scripts/checks/deps/validate_check_manifests.py
     action: Modify
@@ -339,7 +354,10 @@ scope:
       channel (the text channels scan the suite/ root); is_extra_tree_py("suite/helper.py", ("suite",)) is False and
       is_extra_tree_py("tests/x.py", ("suite",)) is True; with testpaths = ["suite", "more"] a changed
       more/conftest.py selects both roots' test modules and sets full_suite_forced.
-      test_undeclared_testpaths_falls_back_loudly_and_the_cli_fails: with no testpaths, derive_affected_tests
+      test_a_diff_that_narrows_testpaths_keeps_the_base_roots: in a git fixture whose origin/main commit declares
+      testpaths ["tests", "other"], a working tree that narrows it to ["tests"] and edits other/test_b.py still
+      selects other/test_b.py (union with the merge-base roots); with origin/main unresolvable and pyproject.toml in
+      the diff, the manifest fallback is true. test_undeclared_testpaths_falls_back_loudly_and_the_cli_fails: with no testpaths, derive_affected_tests
       returns manifest fallback true, a fallback_reason naming testpaths, full_suite_forced false and the edited
       tests/test_x.py selected (pytest default pattern); count_test_modules returns 0 and selection_budget main()
       returns 2 naming testpaths. test_edited_test_re_matches_todays_pattern_on_every_tracked_path:
@@ -418,6 +436,7 @@ verification_plan:
       tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_gated_sites_are_zero_but_the_named_head_residue
       tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_selection_follows_declared_testpaths
       tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_undeclared_testpaths_falls_back_loudly_and_the_cli_fails
+      tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_a_diff_that_narrows_testpaths_keeps_the_base_roots
       tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_edited_test_re_matches_todays_pattern_on_every_tracked_path
       tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_reexec_runs_from_the_release_root_with_the_project_pinned
       tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_role_reads_resolve_under_fixture_project
@@ -530,6 +549,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_undeclared_testpaths_falls_back_loudly_and_the_cli_fails
     red_green_expectation: red before (an undeclared project selects as if tests/ existed, no fallback), green after
+  - source: scripts/checks/deps/affected_tests.py
+    behavior: A diff that narrows testpaths selects over the union of the merge-base and HEAD roots; an unreadable base falls back loudly.
+    verification_step: 1
+    test_selector: tests/checks/deps/test_deps_verification_domains_read_through_resolver.py::test_a_diff_that_narrows_testpaths_keeps_the_base_roots
+    red_green_expectation: red before (roots_from_pyproject_text absent; the narrowed root's edited test is dropped), green after
   - source: docs/contracts/fast-tier.yaml
     behavior: A declared test root's conftest forces the full suite over every declared root; undeclared testpaths never set the flag.
     verification_step: 1
@@ -662,6 +686,7 @@ context:
   - "Absent-path behaviour (no requirements files, no scripts/verifiers/) is rec-6044's and rec-6043's; both depend on rec-6025. The new roles are required: true for this repository."
   - "Agreed with rec-6026 (PR #2842): one pyproject.toml SA row at scripts/checks/; rec-6026's validate_no_cross_test_imports calls declared_test_roots; an empty testpaths list is invalid, not undeclared."
   - "Open recs on the same files (rebase only): rec-5771 (Agents in GitHub, rebases on this change), rec-5987 (CI Reform), rec-6027 (head residue)."
+  - "Measured breadth (selection_budget --plan on 11e17927): scope 50 paths, n_selected 134 (census 1475), test-execution allowance 548s, predicted CI test half 143.4-547.8s, predicted outcome breadth_waived, no escalation to --all-files. Declared: the scope is kept and the waiver is expected."
   - "Sibling rec-6021 matches its stored-command heads through a new venv_python path role (its blind consult, option A). This plan keeps _PYTEST_HEADS as residue instead, so the two do not collide (one role per target); rec-6027 unwinds both. A later change that moves this head onto a role reuses the name venv_python."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:467891c0ba29b3bb7c9ba91fc5fc48770e639eaf8403cde368290af685b34e9b"}
@@ -672,6 +697,7 @@ gate_rounds:
   - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 2, nits: 6, findings: [{id: PCR2-01, severity: blocking, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_first_party_packages.py]", subject: "its test declares a missing root, which the helper drops; test file put in scope (directory created), behaviour change stated, the waiver replaced by a new red-before node", disposition: fixed}, {id: PCR2-02, severity: blocking, origin: judgement, anchor: "test_obligations[source=scripts/checks/deps/affected_channels.py]", subject: "the selection node did not exercise a text channel over a non-tests root; data_edge and is_extra_tree_py assertions added, red-before corrected", disposition: fixed}, {id: PCR2-03, severity: nit, origin: judgement, anchor: "verification_plan[step=1].graduation", subject: "the residue claim is restated as at most the named head (Decision 244 cl.4)", disposition: fixed}, {id: PCR2-04, severity: nit, origin: mechanical, anchor: "scope[tests/checks/deps/test_selection_budget.py]", subject: "NEAR_CAP: measured growth about 2 SLOC stated, with a fixture-helper relief if it would cross", disposition: fixed}, {id: PCR2-05, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "empty while T4.40 is in_progress; c18 closes with rec-5575, as every sibling", disposition: build-note}, {id: PCR2-06, severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/module_cost_table.py]", subject: "table_relative_path is called inside read_at_base_ref's try with ProjectRootNotFound mapped to unreadable; selection_budget docstrings named", disposition: fixed}, {id: PCR2-07, severity: nit, origin: judgement, anchor: "scope[scripts/checks/_testpaths.py]", subject: "non-table sections, unreadable pyproject, symlink escape and backslash entries named invalid and parametrised", disposition: fixed}, {id: PCR2-08, severity: nit, origin: judgement, anchor: "scope[tests/checks/deps/test_affected_channels.py]", subject: "scan_test_texts, scan_reference_channels and is_extra_tree_py take a required roots parameter", disposition: fixed}]}
   - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d491a36e56049ffd23fe4dee94a01e92be74ee083a6c2a574ef2ed2cdcd55343"}
   - {gate: plan-critique, round: 3, verdict: REVISE, blocking: 3, nits: 5, findings: [{id: PC3-01, severity: blocking, origin: judgement, anchor: "scope[scripts/checks/deps/affected_graph.py]; verification_plan[step=1]", subject: "_file_to_module maps only src/scripts/tests; the helper channel now uses a repo-relative dotted mapping, pinned equal to it on every tracked tests/ path", disposition: fixed}, {id: PC3-02, severity: blocking, origin: judgement, anchor: "scope[scripts/checks/_testpaths.py]", subject: "interior . / .. / empty segments and inside-project symlinks came out declared; bad_path shape rule plus resolve equality make them invalid, parametrised", disposition: fixed}, {id: PC3-03, severity: blocking, origin: judgement, anchor: "context[Decision-scout r1]; scope[tests/checks/deps/test_deps_verification_domains_read_through_resolver.py]", subject: "the 208 pin was not selected on a path-roles.yaml diff; the acceptance file quotes the contract path and asserts its own selection", disposition: fixed}, {id: PC3-04, severity: nit, origin: judgement, anchor: "scope[scripts/checks/_testpaths.py]", subject: "native [tool.pytest] testpaths reads undeclared with a reason naming native mode (rec-6132)", disposition: applied-wording}, {id: PC3-05, severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/affected_tests.py]", subject: "declared edited set keeps test_*.py; adopter python_files routed to rec-6132", disposition: applied-wording}, {id: PC3-06, severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/selection_budget.py]", subject: "count_test_modules(None) returns 0 on ProjectRootNotFound", disposition: applied-wording}, {id: PC3-07, severity: nit, origin: judgement, anchor: "scope[tests/checks/deps/test_deps_verification_domains_read_through_resolver.py]", subject: "the no-project test deletes OTL_PROJECT_ROOT and leaves the project cwd", disposition: applied-wording}, {id: PC3-08, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "empty while T4.40 is in_progress; c18 closes with rec-5575", disposition: build-note}]}
+  - {gate: plan-critique, round: 4, verdict: REVISE, blocking: 1, nits: 7, findings: [{id: PC4-01, severity: blocking, origin: judgement, anchor: "scope[scripts/checks/_testpaths.py]; scope[scripts/checks/deps/affected_tests.py]", subject: "a PR narrowing testpaths shrank its own selection; a pyproject.toml diff now selects over the union of merge-base and HEAD roots, an unreadable base falls back loudly; red-before node added", disposition: fixed}, {id: PC4-02, severity: nit, origin: mechanical, anchor: "context", subject: "measured breadth (breadth_waived, 134 selected) declared", disposition: applied-wording}, {id: PC4-03, severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/module_cost_table.py]", subject: "its stdlib-only docstring line names pyyaml", disposition: applied-wording}, {id: PC4-04, severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/fast_tier_env.py]", subject: "child_env gains an optional project_root keyword", disposition: applied-wording}, {id: PC4-05, severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/affected_tests.py]", subject: "a conftest above a declared root is not a forced trigger, as today; named residual", disposition: applied-wording}, {id: PC4-06, severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "the pin reaches every pytest a re-exec'd --pre spawns; a VP 4 red from it is in scope", disposition: applied-wording}, {id: PC4-07, severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/affected_tests.py]", subject: "declared_test_roots before the try, require semantics inside it", disposition: applied-wording}, {id: PC4-08, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "empty while T4.40 is in_progress; c18 closes with rec-5575", disposition: build-note}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - scripts.paths exports role_rel, contract_rel, CONTRACTS_REL, ENV_VAR and release_root (rec-5941, rec-5954 built)
