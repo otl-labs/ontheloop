@@ -70,19 +70,9 @@ def test_max_turns_counts_retried_attempts():
 
 
 def test_fail_over_attempts_stay_within_max_turns(tmp_path):
-    import shutil
-
-    import yaml
-
     for max_turns, over, expect_attempts in [(3, True, 1), (5, True, 2), (2, False, 2)]:
-        root = tmp_path / str(max_turns)
-        (root / "rendered").mkdir(parents=True)
-        data = yaml.safe_load(fakes.FIXTURE.read_text(encoding="utf-8"))
-        data["budget"]["max_turns"] = max_turns
-        (root / "fixture_persona.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
-        shutil.copy(fakes.FIXTURE.parent / "rendered" / "fixture_persona.txt", root / "rendered" / "fixture_persona.txt")
         t = T([final()])
-        drive(t, contract=root / "fixture_persona.yaml")
+        drive(t, contract=fakes.budget_contract(tmp_path / str(max_turns), max_turns))
         assert t.calls[0]["fail_over"] is over and t.calls[0]["max_attempts"] == expect_attempts
 
 
@@ -671,3 +661,10 @@ def test_read_tree_refusal_dispatch_and_cap(tmp_path):
     with pytest.raises(RunRefused, match="needs a mounted tree"):
         drive(T([final()]), contract=kw["contract"])
     assert drive(T([fakes.RT_LIST] * 2 + [final()]), **kw)[0]["failure"] == "review_incomplete"
+
+
+def test_on_message_sink_is_called_before_each_transport_call():
+    seen: list[tuple[int, int, str]] = []
+    t = T([tool(READ), final()])
+    drive(t, on_message=lambda m, n, r: seen.append((len(t.calls), n, m["role"])))
+    assert seen == [(0, 1, "system"), (0, 1, "user"), (1, 2, "assistant"), (1, 2, "tool")]

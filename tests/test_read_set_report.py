@@ -183,7 +183,7 @@ def test_entry_file_missing_reads_as_empty(repo: Path, capsys: pytest.CaptureFix
 
 
 def test_real_config_has_three_bands_per_run() -> None:
-    data, error = rsr.load_read_sets(REPO / rsr.DEFAULT_CONFIG)
+    data, error = rsr.load_read_sets(REPO / rsr.default_config())
     assert error is None and data is not None
     assert set(data["runs"]) == {"planning", "implementing"}
     for run in data["runs"].values():
@@ -191,7 +191,7 @@ def test_real_config_has_three_bands_per_run() -> None:
 
 
 def test_stored_baselines_match_recompute() -> None:
-    data, _ = rsr.load_read_sets(REPO / rsr.DEFAULT_CONFIG)
+    data, _ = rsr.load_read_sets(REPO / rsr.default_config())
     assert data is not None
     new_for = commit_map.load(REPO).new_for
     for name, run in data["runs"].items():

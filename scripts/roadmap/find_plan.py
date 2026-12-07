@@ -6,7 +6,8 @@ PLAN-{slug}.yaml file, falls back to the deprecated PLAN-{slug}.md / legacy PLAN
 or returns None if no plan exists.
 
 Usage:
-    bin/venv-python scripts/roadmap/find_plan.py [docs/plans/PLAN-slug.yaml]
+    bin/venv-python -m scripts.roadmap.find_plan [docs/plans/PLAN-slug.yaml]
+    # Runs only as a module: a run by file path puts scripts/roadmap on sys.path, not the repository root.
     # Prints the plan file path, or NOT_FOUND if no plan exists.
     # Always exits 0.
     # With an explicit path: returns that path if it exists, NOT_FOUND otherwise (no fallback).
@@ -19,7 +20,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent.parent
+from scripts.paths import current, role
+
 logger = logging.getLogger(__name__)
 
 _MD_DEPRECATION = (
@@ -44,33 +46,35 @@ def find_plan_file(explicit: str | None = None) -> Path | None:
     if explicit is not None:
         candidate = Path(explicit)
         if not candidate.is_absolute():
-            candidate = ROOT / candidate
+            candidate = current().project_root / candidate
         if candidate.exists() and candidate.suffix == ".md":
             logger.warning(_MD_DEPRECATION, candidate)
         return candidate if candidate.exists() else None
 
+    root = current().project_root
+    plans = role("plans")
     result = subprocess.run(
         ["git", "branch", "--show-current"],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=ROOT,
+        cwd=root,
     )
     if result.returncode == 0:
         branch = result.stdout.strip()
         # Detached HEAD returns empty string -- skip branch-specific lookup
         if branch and branch.startswith("agent/"):
             slug = branch[len("agent/") :]
-            branch_plan_yaml = ROOT / "docs" / "plans" / f"PLAN-{slug}.yaml"
+            branch_plan_yaml = plans / f"PLAN-{slug}.yaml"
             if branch_plan_yaml.exists():
                 return branch_plan_yaml
-            branch_plan_md = ROOT / "docs" / "plans" / f"PLAN-{slug}.md"
+            branch_plan_md = plans / f"PLAN-{slug}.md"
             if branch_plan_md.exists():
                 logger.warning(_MD_DEPRECATION, branch_plan_md)
                 return branch_plan_md
     # Fallback to legacy
-    legacy = ROOT / "docs" / "plans" / "PLAN.md"
+    legacy = plans / "PLAN.md"
     if legacy.exists():
         logger.warning(_MD_DEPRECATION, legacy)
         return legacy

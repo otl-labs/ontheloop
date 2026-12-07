@@ -1,8 +1,8 @@
 """Plan fork-line engine (rec-3530): judges context[] fork lines against overseer-dispatch.yaml record_grammar.
 
-Pure: no git and no direct filesystem access. Every file it needs (docs/decisions-index.json, a cited contract, a
-referenced plan) is requested by repo-relative path through a caller-supplied `read(rel) -> str | None`, and it never
-lists a directory. It never raises on bad input; it returns findings.
+No git and no direct filesystem access. Every file it needs (the decisions index, a cited contract, a
+referenced plan) is requested by repo-relative key through a caller-supplied `read(rel) -> str | None`, and it never
+lists a directory; the keys come from the active project's role table. It never raises on bad input; it returns findings.
 
 The contract's record_grammar stays the one rule source (Decision 210 clause 3): the constants below are asserted equal
 to its template by `grammar_mismatches` (Decision 169 derive-and-assert).
@@ -20,6 +20,8 @@ from typing import Any, Callable
 
 import yaml
 
+from scripts.paths import contract_rel, current, role_rel
+
 Reader = Callable[[str], "str | None"]
 
 FIELDS = ("fork", "chosen", "class", "precedent", "precedent_kind", "reversible", "persisted")
@@ -27,8 +29,7 @@ CLASS = ("consistency-only", "asked")
 PRECEDENT_KIND = ("decision", "contract", "answered-fork", "none")
 REVERSIBLE = ("yes", "no")
 
-CONTRACT = "docs/contracts/overseer-dispatch.yaml"
-DECISIONS_INDEX = "docs/decisions-index.json"
+CONTRACT = contract_rel("overseer-dispatch.yaml")
 _NONE_SENTENCE = "precedent: none | precedent_kind: none is legal ONLY on a class: asked line"
 _ENUMS = {"class": CLASS, "precedent_kind": PRECEDENT_KIND, "reversible": REVERSIBLE}
 _TEMPLATE_HINT = (
@@ -224,8 +225,12 @@ def _load_yaml(text: str | None) -> Any:
         return None
 
 
+def decisions_index_rel() -> str:
+    return role_rel("decisions_index")
+
+
 def _decision_rows(read: Reader) -> dict[int, dict[str, Any]] | None:
-    raw = read(DECISIONS_INDEX)
+    raw = read(decisions_index_rel())
     if raw is None:
         return None
     try:
@@ -258,12 +263,12 @@ def _decision_findings(precedent: str, read: Reader) -> list[Finding]:
         return [_fail("pointer-missing", "precedent_kind decision needs a 'Decision NNN' pointer")]
     rows = _decision_rows(read)
     if rows is None:
-        return [_fail("pointer-unresolved", f"cannot read {DECISIONS_INDEX} to resolve Decision {numbers[0]}")]
+        return [_fail("pointer-unresolved", f"cannot read {decisions_index_rel()} to resolve Decision {numbers[0]}")]
     findings: list[Finding] = []
     for number in dict.fromkeys(numbers):
         row = rows.get(number)
         if row is None:
-            findings.append(_fail("pointer-unresolved", f"Decision {number} does not exist in {DECISIONS_INDEX}"))
+            findings.append(_fail("pointer-unresolved", f"Decision {number} does not exist in {decisions_index_rel()}"))
         elif _is_superseded(row):
             findings.append(
                 _fail("pointer-superseded", f"Decision {number} is superseded; cite {_successor(number, row, rows)}")
@@ -294,7 +299,7 @@ def _contract_findings(precedent: str, read: Reader) -> list[Finding]:
         return [_fail("pointer-missing", "precedent_kind contract needs a docs/contracts/<name>.yaml pointer")]
     findings: list[Finding] = []
     for name, anchor in pointers:
-        rel = f"docs/contracts/{name}"
+        rel = contract_rel(name)
         text = read(rel)
         if text is None:
             findings.append(_fail("pointer-unresolved", f"{rel} does not exist"))
@@ -316,9 +321,11 @@ def _answered_findings(precedent: str, plan_path: str, read: Reader) -> list[Fin
         if slug == own:
             findings.append(_fail("pointer-self", f"{label} is the plan being judged; cite another plan's asked fork"))
             continue
-        doc = _load_yaml(read(f"docs/plans/PLAN-{slug}.yaml"))
+        doc = _load_yaml(read(f"{role_rel('plans')}PLAN-{slug}.yaml"))
         if not isinstance(doc, dict):
-            findings.append(_fail("pointer-unresolved", f"docs/plans/PLAN-{slug}.yaml does not exist or does not parse"))
+            findings.append(
+                _fail("pointer-unresolved", f"{role_rel('plans')}PLAN-{slug}.yaml does not exist or does not parse")
+            )
             continue
         forks = [e for e in doc.get("context") or [] if isinstance(e, str) and e.strip().startswith("fork:")]
         if not 1 <= n <= len(forks):
@@ -374,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Judge every context[] fork line of the named plans (rec-3530).")
     parser.add_argument("plans", nargs="+", help="repo-relative PLAN-*.yaml paths")
     args = parser.parse_args(argv)
-    root = Path(__file__).resolve().parents[2]
+    root = current().project_root
     read = cached(_worktree_reader(root))
     failures = 0
     for plan_path in args.plans:

@@ -14,11 +14,12 @@ from typing import Any
 
 import yaml
 
-MAP_REL = "docs/contracts/approval-routing.yaml"
+from scripts.paths import contract_rel, role_rel
+
+MAP_REL = contract_rel("approval-routing.yaml")
 _HEADING = re.compile(r"^(#{1,6})\s")
 _ITEM = re.compile(r"^\s*\d+[a-z]*\.\s")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_PLAN = re.compile(r"^docs/plans/PLAN-(.+)\.yaml$")
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -231,7 +232,7 @@ def _structure_exempt(file: str, base: dict, head: dict) -> bool:
         if not all(_row_file(r) for r in h_dem["rows"][len(b_dem["rows"]) :]):
             return False
         return _prefix_or_equal(base.get("amendment_log"), head.get("amendment_log"))
-    if file == "config/agent/executor/capabilities.yaml":
+    if file == role_rel("executor_capabilities"):
         return _appended(base.get("boundary_patterns"), head.get("boundary_patterns"))
     return False
 
@@ -271,7 +272,7 @@ def notice_changes(m: dict, root: Path, base: str, head: str | None, changed: li
 
 
 def bound_files(root: Path, ref: str, slug: str) -> set[str]:
-    data = _load_yaml(text_at(root, ref, f"docs/plans/approved/{slug}.yaml"))
+    data = _load_yaml(text_at(root, ref, f"{role_rel('plans')}approved/{slug}.yaml"))
     blocks = _as_list(data.get("blocks")) if data else []
     return {b["file"] for b in blocks if isinstance(b, dict) and isinstance(b.get("file"), str)}
 
@@ -279,7 +280,7 @@ def bound_files(root: Path, ref: str, slug: str) -> set[str]:
 def declared_plan(root: Path, sha: str) -> str | None:
     names = _git(root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", sha)
     for rel in (names or "").splitlines():
-        found = _PLAN.match(rel)
+        found = re.match(rf"^{re.escape(role_rel('plans'))}PLAN-(.+)\.yaml$", rel)
         if not found:
             continue
         after = _load_yaml(text_at(root, sha, rel))

@@ -36,7 +36,7 @@ PROJECT_CONFIGURATION = "docs/contracts/project-configuration.yaml"
 KEY_ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
 JOB_ROLES = {"run": "primary", "run-fallback": "warm_fetched_escape_hatch"}
 SETTINGS = Path(".claude") / "settings.json"
-MAX_STDIN = 8 * 1024 * 1024
+MAX_STDIN = 96 * 1024 * 1024
 MAX_READS = 2000
 TREE_CHUNK = 1 << 20
 ROUTE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -542,6 +542,7 @@ def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, An
         "timed_out": result["timed_out"],
         "stdout": result["stdout"],
         "image_digest": image_pin.load_pin(root).digest,
+        "content_status": c if (c := result.get("content_status")) in ("ok", "absent", "oversize_or_unreadable") else None,
     }
     if guidance:
         recorded["guidance"] = guidance

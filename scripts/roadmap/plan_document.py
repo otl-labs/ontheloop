@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_serializer, model_validator
 
 from scripts.contract_rules import parse_yaml
+from scripts.paths import role
 from scripts.roadmap.plan_gate_rounds import _GATE_VERDICTS, GateRound, version_errors
 from scripts.roadmap.plan_item_outcomes import ItemOutcomes
 from scripts.roadmap.vp_literals import (
@@ -561,7 +562,7 @@ def validate_paths(paths: list[Path]) -> list[tuple[Path, str]]:
 
 
 def main(argv: list[str] | None = None, plans_root: Path | None = None) -> int:
-    root = plans_root if plans_root is not None else Path(__file__).resolve().parent.parent.parent / "docs" / "plans"
+    root = plans_root if plans_root is not None else role("plans")
     parser = argparse.ArgumentParser(description="Plan document validator (PLAN-*.yaml)")
     parser.add_argument(
         "paths",

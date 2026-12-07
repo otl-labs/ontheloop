@@ -26,6 +26,7 @@ if _ROOT not in sys.path:
 
 from scripts.llm import litellm_transport  # noqa: E402
 from src.persona_backends import RunAborted, RunRefused, run_persona, write_atomic  # noqa: E402
+from src.persona_backends.events import ContentLog, content_path  # noqa: E402
 
 MCP_SERVER_MODULE = "scripts.agent_sdk.mcp_server"
 TREES_ROOT = Path("/trees")
@@ -99,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
         print("unreadable input: not a JSON object", file=sys.stderr)
         return 2
     sink = _EventsFile(args.events)
+    content = ContentLog(content_path(args.events))
     try:
         result, _ = asyncio.run(
             run_persona(
@@ -112,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
                 mcp_server=server_parameters,
                 role=args.role,
                 trees=mounted_trees() or None,
+                on_message=content.append,
             )
         )
     except RunRefused as exc:
@@ -120,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
     except RunAborted as exc:
         print(json.dumps({"error": exc.kind}), file=sys.stderr)
         return 4
+    finally:
+        content.close()
     print(json.dumps(result, sort_keys=True))
     return 0
 

@@ -21,8 +21,9 @@ from typing import Any
 import yaml
 
 from scripts.decisions_md import parse_decisions_md
+from scripts.paths import contract_rel, current, role_rel
 from scripts.roadmap import plan_edges
-from scripts.roadmap.approved_words import ApprovedTextError, Sidecar, parse_sidecar, words
+from scripts.roadmap.approved_words import ApprovedTextError, Sidecar, parse_sidecar, sidecar_rel, words
 from scripts.roadmap.plan_edges import PlanEdgesError
 from scripts.roadmap.scope_projection import project_items
 
@@ -43,7 +44,6 @@ PAYLOAD_KEYS: tuple[str, ...] = (
     "approved_blocks",
     "north_star",
 )
-HASHED_BLOCK_FILES = frozenset({"docs/DECISIONS.md", "docs/ROADMAP-PLATFORM.yaml", "docs/contracts/north-star.yaml"})
 FIELD_CLASSES: dict[str, str] = {
     "PlanDocument.schema_version": "excluded",
     "PlanDocument.slug": "derived",
@@ -83,16 +83,20 @@ FIELD_CLASSES: dict[str, str] = {
     "ScopeEntry.new_imports": "excluded",
 }
 _SLUG_RE = re.compile(r"[A-Za-z0-9._-]+")
-_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-TREE_FILES: tuple[str, ...] = (
-    "docs/DECISIONS.md",
-    "docs/DECISIONS_ARCHIVE.md",
-    "docs/ROADMAP-PLATFORM.yaml",
-    "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
-    "docs/contracts/north-star.yaml",
-)
+def tree_files() -> tuple[str, ...]:
+    return (
+        role_rel("decisions"),
+        role_rel("decisions_archive"),
+        role_rel("roadmap"),
+        role_rel("roadmap_archive"),
+        contract_rel("north-star.yaml"),
+    )
+
+
+def hashed_block_files() -> frozenset[str]:
+    return frozenset({role_rel("decisions"), role_rel("roadmap"), contract_rel("north-star.yaml")})
 
 
 class FingerprintError(Exception):
@@ -109,10 +113,10 @@ class Tree:
 
 def load_tree(root: Path) -> Tree:
     root = Path(root)
-    decisions_md = root / "docs" / "DECISIONS.md"
+    decisions_md = root / role_rel("decisions")
     if not decisions_md.is_file():
         raise FingerprintError(f"cannot read decisions file {decisions_md}")
-    rows = parse_decisions_md(paths=[decisions_md, root / "docs" / "DECISIONS_ARCHIVE.md"])
+    rows = parse_decisions_md(paths=[decisions_md, root / role_rel("decisions_archive")])
     hashes: dict[int, str] = {}
     for row in rows:
         try:
@@ -121,7 +125,7 @@ def load_tree(root: Path) -> Tree:
             raise FingerprintError(f"decisions row without a usable decision_id and content_hash: {exc!r}") from exc
         hashes[number] = content_hash
     roadmap = plan_edges.load_roadmap(root)
-    north_star = root / "docs" / "contracts" / "north-star.yaml"
+    north_star = root / contract_rel("north-star.yaml")
     return Tree(
         decision_hashes=hashes,
         roadmap=roadmap,
@@ -131,9 +135,9 @@ def load_tree(root: Path) -> Tree:
 
 
 def load_tree_at(show: Callable[[str], str | None]) -> Tree:
-    """load_tree over a self-deleting temp copy (outside the repository) of each TREE_FILES path as show(path) returns it."""
+    """load_tree over a self-deleting temp copy (outside the repository) of each tree_files() path as show(path) returns it."""
     with tempfile.TemporaryDirectory() as base:
-        for rel in TREE_FILES:
+        for rel in tree_files():
             text = show(rel)
             if text is None:
                 continue
@@ -178,7 +182,7 @@ def _approved_blocks(sidecar: Sidecar | None) -> list[str]:
     digests = {
         hashlib.sha256(json.dumps([b.file, words(b.before), words(b.after)]).encode("utf-8")).hexdigest()
         for b in sidecar.blocks
-        if b.file in HASHED_BLOCK_FILES
+        if b.file in hashed_block_files()
     }
     return sorted(digests)
 
@@ -233,7 +237,7 @@ def _read_sidecar(root: Path, plan: Mapping[str, Any]) -> Sidecar | None:
     slug = plan.get("slug")
     if not isinstance(slug, str) or not _SLUG_RE.fullmatch(slug):
         raise FingerprintError("plan has no usable 'slug' (the sidecar lookup needs it)")
-    path = root / "docs" / "plans" / "approved" / f"{slug}.yaml"
+    path = root / sidecar_rel(slug)
     if not path.exists():
         return None
     try:
@@ -244,7 +248,7 @@ def _read_sidecar(root: Path, plan: Mapping[str, Any]) -> Sidecar | None:
 
 
 def _run(args: argparse.Namespace) -> str:
-    root = Path(args.root)
+    root = Path(args.root) if args.root else current().project_root
     plan = _read_plan(Path(args.plan))
     extra = [t for t in args.with_cites.split(",") if t] if args.with_cites else []
     payload = projection(plan, load_tree(root), _read_sidecar(root, plan), extra)
@@ -256,7 +260,7 @@ def _run(args: argparse.Namespace) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compute a plan's scout-input fingerprint.")
     parser.add_argument("--plan", required=True)
-    parser.add_argument("--root", default=str(_REPO_ROOT))
+    parser.add_argument("--root", default=None)
     parser.add_argument("--with-cites", default="")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
