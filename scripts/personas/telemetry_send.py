@@ -2,8 +2,11 @@
 
 Lists main's persona-verdict.yml runs, admits each from GitHub's own run record, downloads its results artifact without
 forwarding the token, validates the rows document and sends it through the capture transport and runner. A cursor of handled
-runs makes a sweep idempotent. Prints counts and fixed tokens only: never a URL, host, response body or exception message
-(Decision 290 cl.2). Exit 1 when a run was unreadable, invalid, unsent or lost, or the listing was incomplete.
+runs makes a sweep idempotent; it also keeps a streak per run unreadable for a transient class, so a passing GitHub 5xx or
+network error reds only when the same run is still unreadable on the next sweep (rec-6033). Every acted-on run
+ends with one line "end run=<id> attempt=<n> outcome=<token>". Prints counts and fixed tokens
+only: never a URL, host, response body or exception message (Decision 290 cl.2). Exit 1 when a run was unreadable, invalid,
+unsent or lost, or the listing was incomplete.
 """
 
 from __future__ import annotations
@@ -29,6 +32,14 @@ from typing import Any
 
 from scripts.personas.execute import registry_key
 from scripts.personas.resolve_pr import request
+from scripts.personas.telemetry_send_cursor import (  # noqa: F401 -- PRUNE_AGE is read by tests
+    PRUNE_AGE,
+    _parse,
+    _stamp,
+    _young,
+    load_cursor,
+    save_cursor,
+)
 from scripts.telemetry_capture.ci_pass import project_ref_home
 from scripts.telemetry_capture.runner import _describe, _Sender, _Stop
 from scripts.telemetry_capture.state import CaptureState
@@ -55,10 +66,10 @@ STOP_TAKING_S = 120.0
 RETRY_DELAY_S = 2.0
 RETRY_CAP = 5
 TRANSIENT = frozenset({500, 502, 503, 504})
+TRANSIENT_CLASSES = frozenset({"http_5xx", "network"})
 BASELINE_AGE = timedelta(hours=24)
 RETENTION = timedelta(days=1)
 MARGIN = timedelta(hours=1)
-PRUNE_AGE = timedelta(hours=96)
 TABLES = (
     ("telemetry_observations", frozenset(OBSERVATION_COLUMNS)),
     ("telemetry_agents", frozenset(AGENT_COLUMNS)),
@@ -68,9 +79,14 @@ DOC_KEYS = frozenset({"batches", "diagnostics", "parser_version", "producer", "p
 ROUTE = re.compile(r"telemetry-([A-Za-z0-9_-]+)\.json")
 STATUS = re.compile(r"telemetry-[A-Za-z0-9_-]+\.status")
 COUNTERS = (
-    "handled foreign unreadable baselined no_upload no_artifact expired_unseen deferred sent rows empty no_rows invalid "
-    "producer_failed unsent"
+    "handled foreign unreadable transient baselined no_upload upload_failed no_artifact expired_unseen deferred sent rows "
+    "empty no_rows invalid producer_failed unsent"
 ).split()
+END_ORDER = (
+    "unreadable transient unsent invalid producer_failed expired_unseen upload_failed no_artifact no_rows sent would_send "
+    "empty no_upload baselined foreign deferred"
+).split()
+NOT_OUTCOMES = frozenset({"handled", "rows"})
 
 
 class _Unreadable(Exception):
@@ -86,17 +102,6 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-def _stamp(value: datetime) -> str:
-    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _parse(value: Any) -> datetime | None:
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(UTC)
-    except ValueError:
-        return None
 
 
 def _fetch_redirect(url: str, token: str) -> tuple[int, str | None]:
@@ -117,28 +122,6 @@ def _fetch_body(url: str, cap: int) -> tuple[int, bytes]:
             return resp.status, resp.read(cap + 1)
     except urllib.error.HTTPError as exc:
         return exc.code, b""
-
-
-def load_cursor(path: Path, now: datetime) -> tuple[dict[str, Any], bool]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if _parse(data["baseline_at"]) is None or not isinstance(data["runs"], dict):
-            raise ValueError
-        return data, True
-    except (OSError, ValueError, KeyError, TypeError):
-        return {"baseline_at": _stamp(now), "runs": {}}, False
-
-
-def save_cursor(path: Path, cursor: dict[str, Any], now: datetime) -> None:
-    keep = {}
-    for rid, entry in cursor["runs"].items():
-        when = _parse(entry.get("recorded_at")) if isinstance(entry, dict) else None
-        if when is not None and now - when <= PRUNE_AGE:
-            keep[rid] = entry
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(f"{path}.tmp")
-    tmp.write_text(json.dumps({"baseline_at": cursor["baseline_at"], "runs": keep}, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, path)
 
 
 @dataclass
@@ -208,6 +191,7 @@ class Sweep:
 
     def record(self, rid: str, attempt: int) -> None:
         self.cursor["runs"][rid] = {"attempt": attempt, "recorded_at": _stamp(self.now)}
+        self.cursor.setdefault("unreadable", {}).pop(rid, None)
 
     def handled(self, rid: str, attempt: int) -> bool:
         entry = self.cursor["runs"].get(rid)
@@ -249,7 +233,10 @@ class Sweep:
             self.record(rid, attempt)
             return
         if self.gets >= GET_CAP or self.budget.remaining() < STOP_TAKING_S:
-            self.counts["deferred"] += 1
+            if rid in self.cursor.get("unreadable", {}):
+                self.bad(rid, attempt, _Unreadable("deferred", "streak", 0))
+            else:
+                self.counts["deferred"] += 1
             return
         try:
             if self.admit(run) == "foreign":
@@ -263,9 +250,38 @@ class Sweep:
         if outcome:
             self.record(rid, attempt)
 
+    def act(self, run: dict[str, Any], baseline_at: datetime) -> None:
+        """One run, plus its end line: the highest outcome counter the run added."""
+        before = Counter(self.counts)
+        self.one(run, baseline_at)
+        self.end_line(str(run.get("id")), run.get("run_attempt"), self.counts - before)
+
+    def end_line(self, rid: str, attempt: Any, delta: Counter[str]) -> None:
+        tokens = [t for t in delta if t not in NOT_OUTCOMES]
+        if tokens:
+            top = min(tokens, key=lambda t: END_ORDER.index(t) if t in END_ORDER else -1)
+            self.lines.append(f"end run={rid} attempt={attempt} outcome={top}")
+
     def bad(self, rid: str, attempt: Any, exc: _Unreadable) -> None:
-        self.counts["unreadable"] += 1
-        self.lines.append(f"unreadable run={rid} attempt={attempt} stage={exc.stage} class={exc.cls} tries={exc.tries}")
+        """A transient class reds only when the same run was already unreadable for one on the previous sweep."""
+        token = "unreadable"
+        if exc.cls in TRANSIENT_CLASSES and rid.isdigit():
+            streaks = self.cursor.setdefault("unreadable", {})
+            if not isinstance(streaks.get(rid), dict):
+                token = "transient"
+            streaks[rid] = {"attempt": attempt, "class": exc.cls, "recorded_at": _stamp(self.now)}
+        self.counts[token] += 1
+        self.lines.append(f"{token} run={rid} attempt={attempt} stage={exc.stage} class={exc.cls} tries={exc.tries}")
+
+    def unlisted(self, listed: set[str]) -> None:
+        """A streak whose run left a complete listing reds once and is dropped, never ending silently."""
+        for rid, entry in _young(self.cursor.get("unreadable", {}), self.now).items():
+            if rid not in listed:
+                attempt = entry.get("attempt") if isinstance(entry, dict) else "unknown"
+                before = Counter(self.counts)
+                self.bad(rid, attempt, _Unreadable("unlisted", "streak", 0))
+                self.end_line(rid, attempt, self.counts - before)
+                self.cursor["unreadable"].pop(rid, None)
 
     def artifacts(self, rid: str, attempt: int, run: dict[str, Any], old: bool) -> bool:
         """True when the run is finished with (recorded)."""
@@ -299,7 +315,21 @@ class Sweep:
             for j in jobs
         )
         if not uploaded:
-            self.counts["no_upload"] += 1
+            failed = any(
+                isinstance(j, dict)
+                and j.get("name") in wanted
+                and any(
+                    isinstance(s, dict)
+                    and s.get("name") == wanted[j["name"]]
+                    and s.get("conclusion") in ("failure", "cancelled")
+                    for s in j.get("steps", [])
+                )
+                for j in jobs
+            )
+            token = "upload_failed" if failed else "no_upload"
+            self.counts[token] += 1
+            if failed:
+                self.lines.append(f"upload_failed run={rid} attempt={attempt}")
         elif old:
             self.counts["baselined"] += 1
         else:
@@ -378,6 +408,7 @@ class Sweep:
             self.counts["empty"] += 1
             return True
         if self.dry_run:
+            self.counts["would_send"] += 1
             return True
         if not self.send(items):
             self.counts["unsent"] += 1
@@ -450,7 +481,7 @@ def _agent_bound(row: dict[str, Any], rid: str, job: str, agent: str | None) -> 
 def summary(sweep: Sweep, runs: int, listing_ok: bool, cursor_present: bool) -> str:
     c = sweep.counts
     head = f"PERSONA_TELEMETRY_SEND runs={runs} " + " ".join(f"{name}={c[name]}" for name in COUNTERS)
-    valid = f" valid={sweep.valid}" if sweep.dry_run else ""
+    valid = f" valid={sweep.valid} would_send={c['would_send']}" if sweep.dry_run else ""
     listing = "complete" if listing_ok else "incomplete"
     return f"{head}{valid} listing={listing} cursor={'present' if cursor_present else 'missing'}"
 
@@ -471,9 +502,13 @@ def run_sweep(args: argparse.Namespace) -> int:
     except (_Unreadable, KeyError, TypeError, ValueError) as exc:
         sweep.bad("none", "none", exc if isinstance(exc, _Unreadable) else _Unreadable("repo", "body", sweep.last_tries))
         runs = []
+    streaks = cursor["unreadable"]
     try:
-        for run in sorted(runs, key=lambda r: str(r.get("created_at")), reverse=True):
-            sweep.one(run, baseline_at)
+        newest = sorted(runs, key=lambda r: str(r.get("created_at")), reverse=True)
+        for run in sorted(newest, key=lambda r: str(r.get("id")) not in streaks):
+            sweep.act(run, baseline_at)
+        if listing_ok and sweep.repo_id is not None:
+            sweep.unlisted({str(r.get("id")) for r in runs})
     finally:
         if not args.dry_run:
             save_cursor(cursor_path, cursor, now)
