@@ -323,12 +323,13 @@ def _copy_problems(root: Path, doc: dict[str, Any]) -> list[str]:
     return out
 
 
-def coverage_problems(root: Path, today: dt.date | None = None) -> list[str]:
+def coverage_problems(root: Path, today: dt.date | None = None, files: list[str] | None = None) -> list[str]:
+    """Every problem of the registry against the tree; files is the tracked non-test .py list when the caller holds it."""
     doc, problems = _registry(root)
     if doc is None:
         return problems
     today = today or dt.datetime.now(dt.UTC).date()
-    files = _py_files(root)
+    files = _py_files(root) if files is None else files
     return (
         _shape_problems(root, doc, today)
         + _anchor_problems(root, doc)
@@ -367,8 +368,9 @@ def validate_capture_coverage(failed: list[str]) -> None:
     """
     print("\n=== agent surface registry coverage ===")
     root = _common.ROOT
-    registry.examined(_flagged_jobs(root)[1] + len(_py_files(root)), unit="capture_files")
-    problems = coverage_problems(root)
+    files = _py_files(root)
+    registry.examined(_flagged_jobs(root)[1] + len(files), unit="capture_files")
+    problems = coverage_problems(root, files=files)
     for problem in problems:
         print(f"  FAIL: {problem}")
         failed.append(f"capture coverage: {problem}")
