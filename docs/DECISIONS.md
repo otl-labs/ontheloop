@@ -2,6 +2,75 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 302: Retire the dormant scheduled-agent dispatcher and its repository surfaces; scheduled agents return only as a registered, fully captured rebuild under T4.12 (amends Decision 138) (Decided)
+
+```yaml
+number: 302
+status: Decided
+decided_date: "2026-12-07"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 removes an agent surface On The Loop shipped and clause 3 sets the terms of its return; undone,
+    the dispatcher stays to be retrofitted for full content capture.
+amends: [138]
+plan: retire-scheduled-agent-surfaces
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decision 187 cl.4 authorizes a tier demotion only by a Decision whose body names the check, and
+    Decision 279 cl.5 needs that entry to be direction; build-lambda.yaml (considered) can drop the functions
+    but cannot authorize the demotions; a dated note on Decision 61 (amendment_forms, considered) cannot either.
+```
+
+**Status:** Decided
+**Date:** 2026-12-07
+**Warehouse ID:** dec-302 (per Decision 84 backfill)
+
+**Problem:** The scheduled-agent dispatcher and the findings processor it alone feeds have never run an agent in
+this account: the schedule is disabled, the GitHub Models token was deleted on 2026-10-26, and only deploy smokes
+invoke them. rec-6079 requires every model-calling surface to capture everything its agent does or cite an
+exemption. Retrofitting a surface that never ran costs more than rebuilding it where T4.12 already places it.
+
+**Intent:** No scheduled-agent code, configuration or guard remains until T4.12 rebuilds scheduled agents as a
+registered, fully captured surface.
+
+**Decision:**
+1. **Retire.** The dispatcher and findings-processor handlers and Lambdas, scripts/run_scheduled_agent.py,
+   scripts/llm/github_models_client.py, .github/agents/schedule.yaml, .github/prompts/scheduled/ and the
+   scheduled_agent_log_only hook are removed, with their AWS resources (rec-6086 to rec-6089). This carries out
+   Decision 61's deferred retirement of the findings processor.
+2. **Checks.** validate_scheduled_agent_logs, validate_prompt_files and validate_cli_tools_in_prompts lose their only
+   subjects and retire mark-then-drop (Decision 187 cl.5): demoted to unsequenced citing this entry, then deleted.
+   check_source_registry drops its schedule.yaml leg and keeps its producer-module scan.
+3. **Rebuild.** Scheduled agents return only through T4.12, on Decision 205 cl.3-4's placement and lane, as a
+   surface in rec-6079's capture registry. The rule the hook held, that an unattended agent writes only its own
+   logs, becomes a T4.12 criterion, not retained code (amends Decision 138's "scheduled_agent_log_only.py stays").
+4. **Kept.** Decision 117's boundary_patterns for these paths stay, so a rebuild meets the same executor leash.
+   Objects already in S3 stay.
+
+**Options considered:** retrofitting the dispatcher for full capture (rejected: it never ran, its token is gone,
+and Decision 205 cl.3 already moves scheduled agents elsewhere); keeping the three checks for a rebuild (rejected: a
+guard with no subject is dead code, and the rebuild brings its own).
+
+**Coverage (Decision 181 cl.2):** cl.1 -- the plan's stale-reference sweep; cl.2 -- validate_tier_demotion_markers
+and, after rec-6087, the checks' absence; cl.3 and cl.4 -- advisory.
+
+```yaml reversal-conditions
+decision: 302
+review_by: 2027-06-07
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: rebuild-needs-old-code
+    kind: manual
+    description: "T4.12's rebuild needs the retired dispatcher's code: restore it from git history through a plan and re-decide."
+```
+
+**Related:** Decisions 48, 61, 116, 117, 122, 138 (amended), 173, 187, 205, 244; rec-6079, rec-6080, rec-6086,
+rec-6087, rec-6088, rec-6089.
+
+---
+
 ## Decision 301: This repository configures itself the way an adopter will -- each config file has one home by who would own it in an adopter's repository, recorded in one destinations ledger; names follow ports, every shared list lives once and is referenced by id, and the engine pin is a hash-locked requirement set (amends Decision 296 clauses 3 and 6) (Decided)
 
 ```yaml
@@ -11505,6 +11574,8 @@ Supersedes CIRCA-03's grouping-fingerprint contract; resolves rec-2710 and rec-2
 
 **Related:** CD.5 (this ratifies it), T0.10 (gated item, complete; scope-(c) exemption discharged by this Decision), CD.4 / Decision 139 (sibling portability-hedge ratification in the same wave), Decision 84 (DECISIONS.md canonical + portal backfill), Decision 105 (candidate-decision ratification lane).
 
+> **Update (2026-12-07):** Decision 302 amends this entry: scheduled_agent_log_only.py is deleted with the scheduled agents it guarded; the never_on_main and pre-commit layers this entry keeps are unchanged.
+
 ---
 
 ## Decision 137: Ratify CD.9 -- partition-every-table uniform rule (substance already ratified by proxy via Decisions 78/81; this closes the locus gap) (Decided)
@@ -12371,6 +12442,8 @@ Decision-121 layer reconciliation stand.]
 
 > **Update (2026-09-28):** Decision 206 clause 3 records the clarified reading of this entry's LiteLLM rule, not an amendment: every AI API call On The Loop code makes goes through LiteLLM, and a Claude Code run under an end user's own subscription is not such a call, so the claude_cli backend is subscription-only and every API key, BYOK included, runs on the litellm backend. This is the commitment, realized at T4.2 for the executor and at T4.12 for the github-models scheduled-agent and findings-processor path (Decision 173 clause 5). Tiers, roles and reversal conditions are unchanged.
 
+> **Update (2026-12-07):** Decision 302 removes the github-models scheduled-agent and findings-processor path, so its realization at T4.12 is a rebuild, not a migration.
+
 ---
 
 ## Decision 121: Retire docs/contracts/cli-json-output.md rather than convert it -- T-1.17 exempted from the CD.25 conversion wave (Decided)
@@ -12692,6 +12765,8 @@ and owes a further dated annotation here.]
 > **Amended by Decision 205 (2026-09-28):** Every unattended agent in a deployment On The Loop operates routes to the LiteLLM API-key lane, so the judgment agents (rec-curator, transcript-review, prompt-quality) no longer route to claude -p there; realization stays with T4.12. The claude -p lane survives as the user-owned CLI backend class (Decision 205 clause 4); ci-rca and subagent-plan-review keep it until T4.26. copilot-sdk and gemini stay retired.
 
 > **Update (2026-09-28):** Decision 206 specifies the user-owned CLI backend class that Decision 205 clause 4 keeps this entry's claude -p lane as -- one end user's own subscription on user-owned substrate, never the hosted paid plane; moving ci-rca and subagent-plan-review off claude -p stays T4.26's.
+
+> **Update (2026-12-07):** Decision 302 deletes scheduled_agent_handler.py and schedule.yaml, so this entry's realization text is historical; routing for rebuilt scheduled agents follows Decision 205 cl.4 under T4.12.
 
 ---
 
@@ -14776,6 +14851,8 @@ Specific consequences:
 
 **Related:** `docs/plans/PLAN-cc-scheduled-agents.md` (strategic plan), `docs/plans/PLAN-cc-scheduled-agents-phase-1.md` (this implementation), Decision 51 (Local-First Outbox, superseded by Decision 78), Decision 50 (Iceberg ops data store, superseded by Decision 78)
 
+> **Update (2026-12-07):** Decision 302 carries out this entry's deferred retirement of the findings-processor Lambda, together with the dispatcher; the source-field rule stands for scheduled agents rebuilt under T4.12.
+
 ---
 
 ## Decision 89: GitHub Branch Protection Not Available -- CI Enforcement as the Only Merge Gate (Decided)
@@ -15002,6 +15079,8 @@ The rec-curator pipeline (rec-448 through rec-451) shipped with passing acceptan
 [Amendment 2026-09-26, audit criterion-shape-forks-9d25d918 Q2: automated detection exists since T3.17 -- validate_tier_floor (--pre, scripts/checks/roadmap/validate_tier_floor.py) computes this entry's highest-tier-wins floor over a plan's scope paths -- but it evaluates schema_version-2 plans only (7 of 474 at 74cecbf7); schema_version 3-5 plans are unmeasured and every new plan must be schema_version 5, so this Limitation remains live for current authoring. Widening the check is rec-3285. No criterion-grain tier exists or is claimed (Decision 197 clause-8 walk input Q2: drop-the-field).]
 
 **Decision status:** Decided -- April 2026
+
+> **Update (2026-12-07):** Decision 302 retires .github/agents/schedule.yaml, .github/prompts/scheduled/ and the scheduled-agent handlers; their rows in this entry's V3 trigger list are historical.
 
 ## Decision 44: Executor Self-Modification Boundary (Decided)
 

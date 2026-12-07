@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -415,15 +416,18 @@ def test_settings_registers_gate_on_push_and_remote_write_tools() -> None:
 
     original_entry = pre_tool_use[0]
     assert original_entry["matcher"] == "Edit|Write|MultiEdit|NotebookEdit|Bash"
-    assert len(original_entry["hooks"]) == 4
+    commands = [h["command"] for h in original_entry["hooks"]]
+    assert any("never_on_main.py" in c for c in commands)
+    for command in commands:
+        script = re.search(r"\.claude/hooks/\w+\.py", command)
+        assert script is not None, command
+        assert (_SETTINGS_PATH.parents[1] / script.group(0)).is_file(), command
 
     gate_entries = [e for e in pre_tool_use if any("handoff_evidence_gate.sh" in h["command"] for h in e["hooks"])]
     assert len(gate_entries) == 1
     gate_entry = gate_entries[0]
     matcher = gate_entry["matcher"]
     assert matcher.startswith("^") and matcher.endswith("$")
-
-    import re
 
     pattern = re.compile(matcher)
     expected_names = [
