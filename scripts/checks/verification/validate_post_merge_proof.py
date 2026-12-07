@@ -229,6 +229,15 @@ def _done_invariant(root: Path, base: str) -> tuple[list[str], int]:
     return errors, count
 
 
+def _circular_errors(root: Path, changed_files: list[str]) -> list[str]:
+    errors: list[str] = []
+    for plan_path in _common.plan_paths_from_changed(changed_files):
+        plan = _plan_disk(root, Path(plan_path).stem.removeprefix("PLAN-"))
+        if plan is not None:
+            errors += [f"{plan_path}: {m}" for m in pmp.circular_steps(plan)]
+    return errors
+
+
 @registry.register("validate_post_merge_proof", owner="platform")
 def validate_post_merge_proof(
     failed: list[str],
@@ -257,6 +266,7 @@ def validate_post_merge_proof(
             errors += [f"{plan_path}: {m}" for m in pmp.gated_set_change(before, now)]
             if (root / proof_file.proof_rel(slug)).exists():
                 slugs.add(slug)
+    errors += _circular_errors(root, changed_files)
     for deleted in _deleted(root, diff_base, _plans()):
         slug = Path(deleted).stem.removeprefix("PLAN-")
         if deleted.startswith(f"{_plans()}PLAN-") and _gated_declared_at(root, diff_base, slug):
