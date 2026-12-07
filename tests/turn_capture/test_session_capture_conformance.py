@@ -4,6 +4,7 @@ Credential-free, network-free."""
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,7 @@ import yaml
 
 from src.telemetry.append import prepare_batch
 from src.turn_capture import litellm_producer as lp
+from src.turn_capture import litellm_transcripts as lt
 from src.turn_capture.host_run import parse_persona_host_run
 from src.turn_capture.record_turn import record_turn
 from src.turn_capture.transcript import MemTree
@@ -46,14 +48,23 @@ def _litellm(evidence: dict[str, Any], cursor: Any, project_ref: str) -> Pass:
         raise ValueError("project_ref is not the host-run's")
     mapped = lp.map_run(evidence["events"], evidence["host"])
     assert isinstance(mapped, lp.Mapped)
-    return Pass(mapped.batches, None, dict(mapped.diagnostics))
+    done = lt.map_transcripts(evidence["events"], evidence["host"], evidence.get("content"))
+    assert isinstance(done, lt.Transcripts)
+    by_table = dict(mapped.batches)
+    batches = [
+        ("telemetry_observations", by_table["telemetry_observations"]),
+        ("telemetry_transcripts", done.rows),
+        ("telemetry_agents", by_table["telemetry_agents"]),
+        ("telemetry_sessions", by_table["telemetry_sessions"]),
+    ]
+    return Pass(batches, None, dict(mapped.diagnostics + done.diagnostics))
 
 
 ADAPTERS: dict[str, Callable[[dict[str, Any], Any, str], Pass]] = {
     "claude_code_transcript": _transcript,
     "litellm_events": _litellm,
 }
-STATEFUL = frozenset({"claude_code_transcript"})
+STATEFUL = frozenset(name for name, stateful in sc.STATEFUL.items() if stateful)
 CASES = [(adapter, scenario) for adapter in ADAPTERS for scenario in sc.SCENARIOS]
 
 
@@ -61,9 +72,9 @@ def _rows(batches: Batches, table: str) -> list[dict[str, Any]]:
     return [row for name, rows in batches for row in rows if name == table]
 
 
-def project(batches: Batches) -> dict[str, Any]:
+def project(batches: Batches, classes: frozenset[str] = frozenset()) -> dict[str, Any]:
     """Reduce write batches to the scenario fact keys: root-entity open and close counts, model_call count and token sums,
-    and the set of observation types."""
+    the set of observation types, and the content multiset (purpose, origin, text) over the stated classes."""
     sessions = _rows(batches, "telemetry_sessions")
     roots = {row["entity_ref"] for row in sessions if not row.get("parent_session_ref")}
     kinds = Counter(row["event_kind"] for row in sessions if row["entity_ref"] in roots)
@@ -72,14 +83,23 @@ def project(batches: Batches) -> dict[str, Any]:
         "session_open": kinds["open"],
         "session_close": kinds["close"],
         "model_calls": len(calls),
-        "tokens": {token: sum(row[token] for row in calls) for token in sc._TOKENS},
+        "tokens": {token: sum(row[token] for row in calls) for token in sc.TOKENS},
         "observation_types": frozenset(row["observation_type"] for row in _rows(batches, "telemetry_observations")),
+        "content": sorted(
+            (
+                (row["purpose"], None if row["purpose"] == "prompt" else row["origin"], row.get("content"))
+                for row in _rows(batches, "telemetry_transcripts")
+                if row["purpose"] in classes
+            ),
+            key=repr,
+        ),
     }
 
 
 def expected(scenario: str, gaps: frozenset[str]) -> dict[str, Any]:
     """A scenario's facts with the adapter's declared gaps removed."""
     facts = dict(sc.SCENARIOS[scenario])
+    del facts["content_classes"]
     if "session_close" in gaps:
         del facts["session_close"]
     facts["observation_types"] = facts["observation_types"] - gaps
@@ -92,7 +112,7 @@ def run(adapter: Callable[..., Pass], name: str, scenario: str) -> Pass:
 
 def projection_problems(adapter: Callable[..., Pass], name: str, scenario: str) -> list[str]:
     """Facts the adapter's rows get wrong for a scenario; empty when it meets it."""
-    facts = project(run(adapter, name, scenario).batches)
+    facts = project(run(adapter, name, scenario).batches, sc.SCENARIOS[scenario]["content_classes"])
     want = expected(scenario, sc.GAPS[name])
     return [f"{key}: {facts.get(key)!r} != {value!r}" for key, value in want.items() if facts.get(key) != value]
 
@@ -100,11 +120,8 @@ def projection_problems(adapter: Callable[..., Pass], name: str, scenario: str) 
 def gap_problems(adapter: Callable[..., Pass], name: str) -> list[str]:
     """Declared gaps that are filled and undeclared facts that are missing, per scenario; empty when GAPS is exact."""
     declared = sc.GAPS[name]
-    problems = (
-        [f"undeclared gap kinds {sorted(declared - {'turn', 'session_close'})}"]
-        if declared - {"turn", "session_close"}
-        else []
-    )
+    kinds = {"turn", "session_close", "tool_call"}
+    problems = [f"undeclared gap kinds {sorted(declared - kinds)}"] if declared - kinds else []
     if {"turn", "session_close"} <= declared:
         problems.append("declares both turn and session_close")
     for scenario in sc.SCENARIOS:
@@ -124,8 +141,16 @@ def _literal_prefix(name: str, prefix: dict[str, Any], full: dict[str, Any]) -> 
     if name == "litellm_events":
         head, whole = prefix["events"], full["events"]
         turns = len(head["turns"])
-        return head["header"] == whole["header"] and head["turns"] == whole["turns"][:turns] and not head.get("end")
+        lines, logged = prefix["content"].splitlines(), full["content"].splitlines()
+        return (
+            head["header"] == whole["header"]
+            and head["turns"] == whole["turns"][:turns]
+            and not head.get("end")
+            and lines == logged[: len(lines)]
+        )
     for path, text in prefix["files"].items():
+        if path not in full["files"]:
+            return False
         lines, whole = text.splitlines(), full["files"][path].splitlines()
         if lines != whole[: len(lines)]:
             return False
@@ -199,25 +224,82 @@ def test_incremental_capture_equals_full(name):
 
 
 def test_oracle_is_pinned():
+    first = {"tokens_input": 100, "tokens_output": 20, "tokens_cache_read": 5, "tokens_cache_creation": 3}
+    both = {"tokens_input": 150, "tokens_output": 30, "tokens_cache_read": 5, "tokens_cache_creation": 10}
+    base = {"session_open": 1, "session_close": 1}
     assert sc.SCENARIOS == {
         "one_call": {
-            "session_open": 1,
-            "session_close": 1,
+            **base,
             "model_calls": 1,
-            "tokens": {"tokens_input": 100, "tokens_output": 20, "tokens_cache_read": 5, "tokens_cache_creation": 3},
+            "tokens": first,
             "observation_types": frozenset({"model_call", "turn"}),
+            "content_classes": frozenset({"system", "prompt", "thinking", "response"}),
+            "content": sorted(
+                [
+                    ("system", "harness", "You are the persona."),
+                    ("prompt", None, "prompt 1"),
+                    ("thinking", "agent", "pondering 1"),
+                    ("response", "agent", "reply 1"),
+                ],
+                key=repr,
+            ),
         },
         "two_calls": {
-            "session_open": 1,
-            "session_close": 1,
+            **base,
             "model_calls": 2,
-            "tokens": {"tokens_input": 150, "tokens_output": 30, "tokens_cache_read": 5, "tokens_cache_creation": 10},
+            "tokens": both,
             "observation_types": frozenset({"model_call", "turn"}),
+            "content_classes": frozenset({"thinking", "response"}),
+            "content": sorted(
+                [
+                    ("thinking", "agent", "pondering 1"),
+                    ("response", "agent", "reply 1"),
+                    ("thinking", "agent", "pondering 2"),
+                    ("response", "agent", "reply 2"),
+                ],
+                key=repr,
+            ),
+        },
+        "tool_round": {
+            **base,
+            "model_calls": 2,
+            "tokens": both,
+            "observation_types": frozenset({"model_call", "turn", "tool_call"}),
+            "content_classes": frozenset({"system", "prompt", "thinking", "response", "tool_input", "tool_result"}),
+            "content": sorted(
+                [
+                    ("system", "harness", "You are the persona."),
+                    ("prompt", None, "prompt 1"),
+                    ("thinking", "agent", "pondering 1"),
+                    ("tool_input", "agent", '{"blob":"notes","mode":"lines"}'),
+                    ("tool_result", "tool", "file text"),
+                    ("response", "agent", "reply 2"),
+                ],
+                key=repr,
+            ),
         },
     }
     assert {scenario for _, scenario in sc.PREFIXES} == {"two_calls"}
     assert sc.GAPS["claude_code_transcript"] == frozenset()
-    assert sc.GAPS["litellm_events"] == frozenset({"turn"})
+    assert sc.GAPS["litellm_events"] == frozenset({"turn", "tool_call"})
+    assert sc.STATEFUL == {"claude_code_transcript": True, "litellm_events": False}
+
+
+def test_adapter_statefulness_is_declared():
+    ports = yaml.safe_load((ROOT / "docs/contracts/ports.yaml").read_text(encoding="utf-8"))["ports"]
+    port = next(p for p in ports if p["id"] == "session_capture")
+    implemented = {a["id"] for a in port["adapters"] if a["status"] == "implemented"}
+    assert set(sc.STATEFUL) == implemented == set(ADAPTERS)
+    assert all(type(value) is bool for value in sc.STATEFUL.values())
+    assert STATEFUL == {name for name, stateful in sc.STATEFUL.items() if stateful}
+
+
+def test_the_litellm_prefix_is_a_literal_log_prefix():
+    prefix, full = sc.PREFIXES[("litellm_events", "two_calls")](), sc.ENCODINGS[("litellm_events", "two_calls")]()
+    assert _literal_prefix("litellm_events", prefix, full)
+    assert not _literal_prefix("litellm_events", {**prefix, "content": "{}\n"}, full)
+    transcript = sc.PREFIXES[("claude_code_transcript", "two_calls")]()
+    assert not _literal_prefix("claude_code_transcript", {"files": {"missing.jsonl": "x"}}, {"files": transcript["files"]})
 
 
 def _drop_first_call(adapter):
@@ -270,3 +352,82 @@ def test_suite_rejects_a_drifting_adapter():
     assert gap_problems(_filter_observations(transcript, lambda r: r["observation_type"] != "turn"), "claude_code_transcript")
     assert gap_problems(_add_turn_row(ADAPTERS["litellm_events"]), "litellm_events")
     assert incremental_problems(_ignore_cursor(transcript), "claude_code_transcript")
+
+
+def _without_transcripts(adapter):
+    def wrapped(evidence, cursor, project_ref):
+        done = adapter(evidence, cursor, project_ref)
+        return Pass(
+            [(t, [] if t == "telemetry_transcripts" else rows) for t, rows in done.batches], done.next_cursor, done.diagnostics
+        )
+
+    return wrapped
+
+
+def _swap_content(adapter):
+    """Other text under a valid digest: the row still hashes, but it is not what the agent said."""
+
+    def wrapped(evidence, cursor, project_ref):
+        done = adapter(evidence, cursor, project_ref)
+        batches = []
+        for table, rows in done.batches:
+            if table == "telemetry_transcripts":
+                swapped = []
+                for row in rows:
+                    text = "swapped " + row.get("content", "")
+                    swapped.append(
+                        {
+                            **row,
+                            "content": text,
+                            "content_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                            "content_bytes": len(text.encode("utf-8")),
+                        }
+                    )
+                rows = swapped
+            batches.append((table, rows))
+        return Pass(batches, done.next_cursor, done.diagnostics)
+
+    return wrapped
+
+
+def _withhold_everything(adapter):
+    def wrapped(evidence, cursor, project_ref):
+        done = adapter(evidence, cursor, project_ref)
+        batches = []
+        for table, rows in done.batches:
+            if table == "telemetry_transcripts":
+                rows = [
+                    {
+                        **{k: v for k, v in row.items() if k != "content"},
+                        "content_omitted_reason": "withheld_by_policy",
+                        "content_sha256": hashlib.sha256(b"").hexdigest(),
+                        "content_bytes": 0,
+                    }
+                    for row in rows
+                ]
+            batches.append((table, rows))
+        return Pass(batches, done.next_cursor, done.diagnostics)
+
+    return wrapped
+
+
+@pytest.mark.parametrize("name", list(ADAPTERS))
+def test_suite_rejects_a_counts_only_adapter(name):
+    adapter = ADAPTERS[name]
+    for scenario in sc.SCENARIOS:
+        assert projection_problems(adapter, name, scenario) == []
+        for mutant in (_without_transcripts, _swap_content, _withhold_everything):
+            assert projection_problems(mutant(adapter), name, scenario), (scenario, mutant.__name__)
+
+
+@pytest.mark.parametrize(("name", "scenario"), CASES)
+def test_withheld_policy_stores_no_content(name, scenario):
+    evidence = sc.withheld(name, sc.ENCODINGS[(name, scenario)]())
+    done = ADAPTERS[name](evidence, None, PROJECT_REF)
+    rows = _rows(done.batches, "telemetry_transcripts")
+    classes = sc.SCENARIOS[scenario]["content_classes"]
+    assert {row["purpose"] for row in rows} >= classes
+    assert all(
+        row["content_omitted_reason"] == "withheld_by_policy" and "content" not in row and row["content_bytes"] == 0
+        for row in rows
+    )
