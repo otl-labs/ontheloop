@@ -496,8 +496,10 @@ verification_plan:
     phase: post-deploy
     action: >-
       reconcile one closed 24 h window of the three ruled rows (item_outcomes reconcile_step): every cron slot of
-      terraform-drift, convergence-health and main-canary has a schedule or workflow_dispatch run on main not concluded
-      skipped or cancelled created from 900 s before the slot (the skip window) to 600 s after it (the dispatch)
+      terraform-drift, convergence-health and main-canary has either a dispatcher-bot workflow_dispatch run on main created
+      from the slot to 600 s after it, whatever that run's conclusion (item_outcomes outcomes[0], dispatched), or a
+      schedule or workflow_dispatch run on main not concluded skipped or cancelled created from 900 s before the slot (the
+      skip window) to 600 s after it (outcomes[1], skipped)
     command: |-
       gh api rate_limit --jq .resources.core.remaining >/dev/null && git fetch -q origin main && bin/venv-python -c "
       import json, subprocess, datetime as dt
@@ -519,28 +521,36 @@ verification_plan:
       assert start >= deployed, f'WINDOW_BEFORE_DEPLOY start={start} deployed={deployed}'
       rows = {'terraform-drift.yml': (17, 1), 'convergence-health.yml': (37, 1), 'main-canary.yml': (0, 3)}
       since = (start - dt.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
-      slots = missing = by_operator = 0
+      slots = missing = by_operator = not_green = 0
       for wf, (minute, step) in rows.items():
           got = gh(f'repos/otl-labs/ontheloop/actions/workflows/{wf}/runs?created=>={since}&per_page=100',
               '[.workflow_runs[] | {e: .event, b: .head_branch, c: .conclusion, t: .created_at, a: .triggering_actor.login}]')
-          ok = [r for r in got if r['e'] in ('schedule', 'workflow_dispatch') and r['b'] == 'main' and r['c'] not in ('skipped', 'cancelled')]
+          main = [r for r in got if r['e'] in ('schedule', 'workflow_dispatch') and r['b'] == 'main']
+          ok = [r for r in main if r['c'] not in ('skipped', 'cancelled')]
+          bot = [r for r in main if r['e'] == 'workflow_dispatch' and r['a'].startswith('otl-workflow-dispatcher')]
           t = start.replace(minute=minute)
           while t < now:
               if t >= start and t.hour % step == 0:
                   slots += 1
-                  hit = [r for r in ok if t - dt.timedelta(seconds=900) <= when(r['t']) <= t + dt.timedelta(seconds=600)]
+                  sent = [r for r in bot if t <= when(r['t']) <= t + dt.timedelta(seconds=600)]
+                  hit = sent + [r for r in ok if r not in sent and t - dt.timedelta(seconds=900) <= when(r['t']) <= t + dt.timedelta(seconds=600)]
                   missing += not hit
+                  not_green += bool(sent) and all(r['c'] != 'success' for r in sent)
                   by_operator += bool(hit) and all(r['e'] == 'workflow_dispatch' and not r['a'].startswith('otl-workflow-dispatcher') for r in hit)
               t += dt.timedelta(hours=1)
-      print('SLOTS', slots, 'UNACCOUNTED', missing, 'OPERATOR_DISPATCH_CREDITED', by_operator)"
+      print('SLOTS', slots, 'UNACCOUNTED', missing, 'OPERATOR_DISPATCH_CREDITED', by_operator, 'DISPATCHED_NOT_SUCCESS', not_green)"
     expected: >-
       SLOTS 56 (24 + 24 + 8), UNACCOUNTED 0, and OPERATOR_DISPATCH_CREDITED printed (slots credited only by a
       workflow_dispatch the operator started: each is delivered when it ran without inputs, else item_outcomes' named loss
-      bounded by VP 13); the assert fails with WINDOW_BEFORE_DEPLOY when the window starts before VP 9's covering deploy
+      bounded by VP 13), and DISPATCHED_NOT_SUCCESS printed (slots whose dispatched runs all ended other than success or
+      were still running, such as main-canary's 60-minute job timeout, which GitHub reports as cancelled (rec-6002): the dispatch is delivered
+      and the run's own result is that workflow's, not this pipeline's); the assert fails with WINDOW_BEFORE_DEPLOY when
+      the window starts before VP 9's covering deploy
     fix_if: >-
       UNACCOUNTED above 0 names a tick that was neither dispatched nor covered by a qualifying run; read the dispatcher's
       log group for that minute (status=skipped with its recent_run_id, or an error) and RCA (Decision 55), never widen
-      the windows
+      the windows. DISPATCHED_NOT_SUCCESS above 0 is not this step's failure: the run's own workflow owns it (main-canary
+      timeouts are rec-6002; reconciling cancelled and timed-out runs of watched workflows is rec-5999)
       If gh api rate_limit fails, the container has no GitHub token: run the same reads as the session's identity
       through the GitHub MCP tools (list_workflow_runs, list_workflow_jobs, get_job_logs), never an admin or App
       credential.
@@ -780,6 +790,7 @@ context:
   - "Scope amendment 2026-12-04 (after merge of #2770): the build found that config/composite_action_body_baseline.yaml keys the smoke step's run body by its name slug, so the planned step rename left an unregistered 6-line body in the fast tier. The planner ruled to rename the key with its ceiling unchanged (not a loosening) rather than keep the stale step name; plan-text-only amendment per implement-scope-boundary amendment_procedure."
   - "Decision-scout r4 (scope amendment) FLAGS_FOUND; Decisions triaged: 248 of 248; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves: NS.1 3/5. CITE: 162, 297, 267, 235, 205, 250, 283, 298. 162 added to cites (its R3 ratchet owns the baseline; a re-key at the measured ceiling is neither a raise nor a loosening, precedent #2427 and #2471). 235 NOTE is the r2/r3 pending-set edge, deferral unchanged. Build note: keep the 20-name list on the smoke step's existing single python3 -c line so the body stays at 6 effective lines."
   - "Build note from critique r7 (PROCEED): the smoke step's 6-line body gets a behavioural edit (3 names to 20) at its unchanged ceiling; the baseline header's touch-it-fix-it clause is read as satisfied by no growth (as r5 N4 reads the env-move bodies), and the build PR states that reading; extracting the smoke assertion to scripts/ci/ is left to a follow-on rec if the operator wants it."
+  - "Scope amendment 2026-12-07 (after the build merged #2781): VP 12's first run (window to 2026-12-05 17:00Z) read SLOTS 56, UNACCOUNTED 2. Both were main-canary slots (12-04 18:00Z run 47393141921, 12-05 00:00Z run 47451187643) the dispatcher bot started on time; each job hit main-canary.yml timeout-minutes 60 (annotation: exceeded the maximum execution time of 1h0m0s), which GitHub reports as run conclusion cancelled. The command applied the skip-credit filter (not skipped or cancelled) to the dispatched run too, against item_outcomes outcomes[0] (dispatched ends delivered). VP 12 now credits a bot workflow_dispatch created from the slot to 600 s after it whatever its conclusion and prints DISPATCHED_NOT_SUCCESS; the skip window and its filter are unchanged and no item_outcomes row moves. The amended command on the same window read SLOTS 56 UNACCOUNTED 0 OPERATOR_DISPATCH_CREDITED 0 DISPATCHED_NOT_SUCCESS 2. A changed after_merge proof step is a loosened assertion (Decision 235 cl.1): the operator approved this fix on a decision card 2026-12-07 16:43Z. The canary timeout itself is rec-6002."
   - "Red-overlap (red_overlap 2026-12-04 ~12:40Z, verdict blocked, slo_breached, shared none): deferred. rec-5906 (plan-critic-calibration after_merge_due_days, another project's open amendment) and rec-5936 (Main Canary validate_graduated_rerun, another project's repair) share no file with this plan."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9d0b0a59c64d8e53bacdfaf55999ee0692a203e439a0444bc071fc97ec5b3025"}
