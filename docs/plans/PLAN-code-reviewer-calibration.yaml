@@ -178,17 +178,19 @@ verification_plan:
       subject_dirty false; the repeat's own PERSONA_RESULT, kept in the repeat thread's notes and passed to the build session, is the per-head count (the
       read-back prints one run ref per lane per head). A repeat whose
       definition_sha256 or served model differs from the original review's is excluded and replaced by the next merged
-      PR; the build checks before each dispatch that its code-review subagent's model and the in-session definition hash
+      PR; the repeat thread checks before each dispatch that its code-review subagent's model and the in-session definition hash
       match the original review's (the tool cannot exclude a mismatched row, which would read unstable), and dispatches
       only on a match; an unstable head's report names input drift (main moved since the review) as a possible cause.
       The repeats run in one repeat thread started on or after the current D0 (UTC), since step 6 selects in-session
-      roots by session start day: the build session started earlier, so it asks the coordinator for that thread, whose
-      brief carries no Actions result; the thread reads no Actions check and no original verdict, and makes the model and
-      definition match above. Capture gate, run as a background task (each read day loads every root tree), printing the
+      roots by session start day: the build session started earlier, so it asks the coordinator for that thread. The
+      build makes the picks (presence only) and sends the thread <n>, <head> and the current D0, never an Actions
+      result; the thread reads no Actions check and no original verdict, and makes the model and definition match
+      above. Capture gate, run as a background task (each read day loads every root tree), printing the
       head's code-review run count and (definition_sha256, served_model) pairs, never a verdict, from the current D0
-      through the day of the read (never wider than step 6 reads): bin/venv-python -c "from scripts.persona_contracts import findings_read as f; from scripts.telemetry_capture import read_route as r; p='agent_platform'; rows=[x for x in f.read_in_session(r.make_routed_reader(p).named, r.content_reader(p), '<D0>', '<today>') if x.agent_type == 'code-review' and x.subject_sha == '<head>']; print(len({x.agent_run_id for x in rows}), sorted({(x.definition_sha256, x.served_model) for x in rows}))". Before a dispatch the
+      through the day of the read (never wider than step 6 reads): bin/venv-python -c "from scripts.persona_contracts import findings_read as f; from scripts.telemetry_capture import read_route as r; p='agent_platform'; rows=[x for x in f.read_in_session(r.make_routed_reader(p).named, r.content_reader(p), '<D0>', '<today>') if x.agent_type == 'code-review' and x.subject_sha == '<head>']; print(len({x.agent_run_id for x in rows}), sorted({(x.definition_sha256, x.served_model) for x in rows}, key=str))". Before a dispatch the
       original review must give a count of at least 1 (else the head may give no pair in step 6 and is skipped for the
-      next merged PR); at least 15 minutes after each repeat (telemetry lag) the count must be one higher, and for the
+      next merged PR; an original from a thread started on or after D0 that still reads 0 at least 15 minutes after its
+      review means capture is dark: route to this planner); at least 15 minutes after each repeat (telemetry lag) the count must be one higher, and for the
       first repeat before any step-5 re-run is issued (the same gate as rec-5805's #2701 step 3). The gate proves the
       repeat thread is captured, nothing of other threads' reviews (constraints[Window]); a later repeat that does not
       raise the count means capture went dark again: stop as for the first.
@@ -441,10 +443,13 @@ constraints:
     from it carries over. D0 starts as the UTC day after M's day, so the tool's day-granular run index holds no run older
     than M; in steps 3 to 6 D0 is the current D0. Straddlers: the tool reads each listed PR whole, so a code PR created
     before M (gh REST pulls/<n> created_at) with a run in the window brings pre-M heads in. Before every step-4 or
-    step-5 pick the build lists open code PRs created before M and the created_at of their persona-verdict runs
-    (presence only, no check or comment text) and sets the current D0 to the UTC day after the latest such run; heads
-    are picked only from code PRs created after M whose first code_reviewer Actions run is on or after the current D0;
-    step 6 then confirms (a straddler its read-back still holds moves D0 the same way and step 6 is read again). Segment
+    step-5 pick, and once more at window close before D1 is fixed and step 6 runs, the build lists every code PR, in
+    any state, with a persona-verdict run created on or after the current D0 (dual_run window_pr_numbers over the
+    current D0 through today, plus gh REST pulls/<n> created_at and changed paths; presence only, no check or comment
+    text), and for those created before M sets the current D0 to the UTC day after their latest such run; heads are
+    picked only from code PRs created after M whose first code_reviewer Actions run is on or after the current D0, so
+    step 6 only confirms. At window start the build also asks the coordinator to keep open code PRs created before M
+    from receiving pushes until the read-back (merge them as they are, or close them and continue on a new PR). Segment
     rule: a change on main during the window to a reset source that changes what a lane does (the image digest, either
     lane's definition or served model, thinking or effort, the implement.md trial subsection hash) restarts the window:
     M becomes that change's merge commit, straddlers are measured against it, D0 is the UTC day after, step 3 re-runs
@@ -454,7 +459,7 @@ constraints:
     Re-application: every D0 move before the first read-back replaces a repeat thread started before the new D0 (the
     fresh thread repeats every step-4 head still in the window), asks the coordinator again for the hand-off below, reads
     the capture gates from the new D0, and replaces any pick the move drops; a move found at or after the first
-    read-back re-applies nothing, and any shortfall trips. Unread originals: step 6 selects in-session roots by session
+    read-back re-applies nothing, and its shortfall routes as step 6's fix_if says. Unread originals: step 6 selects in-session roots by session
     start day, from 2 days before the window's earliest head run (dual_run lookback_day), so a head whose original review
     ran in a session started earlier, or before R or resumed from such a session, reads no_pair; that counts toward
     unpaired_share (code_reviewer ceiling 0.3), whose breach is stop trip 2, never cured by changing the window.
@@ -763,6 +768,21 @@ gate_rounds:
       - {id: CRF1-05, severity: nit, origin: judgement, anchor: "constraints[Pin churn]", subject: "re-pin timing against rec-5805 is the coordinator's", disposition: fixed}
       - {id: CRF1-06, severity: nit, origin: judgement, anchor: "verification_plan[4].fix_if", subject: "an unread repeat thread is not relied on", disposition: fixed}
       - {id: CRF1-07, severity: nit, origin: mechanical, anchor: pre_implementation_checklist, subject: "checklist names the passing re-pin; execution step names the repeat thread and hand-off", disposition: fixed}
+  - gate: plan-critique
+    round: 13
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    category_consistency: []
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator
+    findings:
+      - {id: CRG1-01, severity: blocking, origin: judgement, anchor: "constraints[Window]", subject: "straddlers listed in any state from the tool's window listing, again at window close; pre-M PRs held from pushes; late-move shortfall routes as step 6", disposition: fixed}
+      - {id: CRG1-02, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "build picks and sends <n>, <head>, D0; repeat thread makes the match", disposition: fixed}
+      - {id: CRG1-03, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "an uncaptured original from a thread started on or after D0 routes as dark capture", disposition: fixed}
+      - {id: CRG1-04, severity: nit, origin: mechanical, anchor: "verification_plan[4].expected", subject: "gate sorts with key=str", disposition: fixed}
+      - {id: CRG1-05, severity: nit, origin: judgement, anchor: "context[Amendment 2026-12-07]", subject: "rec-5805 has the same open-only listing; routed to the coordinator", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
