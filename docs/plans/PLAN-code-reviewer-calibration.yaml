@@ -18,7 +18,8 @@ phase: >-
   (count fixes), rec-5851 (one v3-evidence rule for both lanes), the persona image re-pin carrying code_reviewer
   contract v6, and prerequisites rec-5904 (the /implement merge hold on the advisory run), rec-5905 (the in-session
   pairing fix), both filed at sign-off, rec-5901 (the read-back prints the N rule's inputs), rec-5909 (the holds read unfiltered
-  run listings) and rec-6057 (in-session persona runs captured again after the 2026-12-04 capture outage, rec-6049). c5 stays open until the flip plan reads N consecutive counted code PRs.
+  run listings), and the in-session lane's capture, back for sessions started from 2026-12-05T18:00:28Z after the 2026-12-04 outage
+  (rec-6049; rec-6055..6057 held as a fallback, operator 2026-12-07). c5 stays open until the flip plan reads N consecutive counted code PRs.
 closes_criteria: []
 cites: [dec:205, dec:221, dec:229, dec:235, dec:247]
 amends: []
@@ -120,17 +121,16 @@ verification_plan:
   - step: 2
     phase: pre-deploy
     action: >-
-      The prerequisites are on the branch's base: rec-5904, rec-5905, rec-5909 and rec-6057 acceptance nodes pass, and the pinned image's
+      The prerequisites are on the branch's base: rec-5904, rec-5905 and rec-5909 acceptance nodes pass, and the pinned image's
       source_commit contains bb294000 (code_reviewer contract v6) with no persona-image input changed between it and
       origin/main. Graduation is not this plan's: the nodes are the prerequisite builds' own.
     command: |-
-      git fetch origin main --quiet && git merge-base --is-ancestor origin/main HEAD && bin/venv-python -m pytest tests/personas/test_dual_run_code_reviewer.py::test_implement_holds_the_merge_until_the_heads_advisory_run_completes tests/personas/test_dual_run_code_reviewer.py::test_a_persona_image_pin_pr_reads_no_in_session_lane tests/personas/test_dual_run_plan_critic.py::test_the_read_back_prints_the_n_rule_inputs tests/personas/test_dual_run_code_reviewer.py::test_run_hold_reads_unfiltered_run_listings tests/turn_capture/test_claude_code_otel_personas.py -q && S="$(sed -n 's/^source_commit: "\([0-9a-f]*\)".*/\1/p' config/persona_image.yaml)" && git merge-base --is-ancestor bb294000 "$S" && [ "$(git show <M>:config/persona_image.yaml | grep '^digest:')" = "$(grep '^digest:' config/persona_image.yaml)" ] && echo prerequisites-ok
+      git fetch origin main --quiet && git merge-base --is-ancestor origin/main HEAD && bin/venv-python -m pytest tests/personas/test_dual_run_code_reviewer.py::test_implement_holds_the_merge_until_the_heads_advisory_run_completes tests/personas/test_dual_run_code_reviewer.py::test_a_persona_image_pin_pr_reads_no_in_session_lane tests/personas/test_dual_run_plan_critic.py::test_the_read_back_prints_the_n_rule_inputs tests/personas/test_dual_run_code_reviewer.py::test_run_hold_reads_unfiltered_run_listings -q && S="$(sed -n 's/^source_commit: "\([0-9a-f]*\)".*/\1/p' config/persona_image.yaml)" && git merge-base --is-ancestor bb294000 "$S" && [ "$(git show <M>:config/persona_image.yaml | grep '^digest:')" = "$(grep '^digest:' config/persona_image.yaml)" ] && echo prerequisites-ok
     expected: >-
-      prerequisites-ok (node names as the rec-5904, rec-5905, rec-5909 and rec-6057 builds landed them, read from those recs' acceptance
+      prerequisites-ok (node names as the rec-5904, rec-5905 and rec-5909 builds landed them, read from those recs' acceptance
       fields after their builds merge; rec-5901's merged node must include a code_pr case for the code_reviewer row, read
       in its test source, else stop and route to this planner, since n_rule_inputs is the only source of a and b;
-      rec-6057's merged test source must likewise hold a code-review (registry_key code-review) persona case, else stop
-      and route to this planner before the window opens; <M> is the window-start main commit, constraints[Window]). At the build's start,
+      <M> is the window-start main commit, constraints[Window]). At the build's start,
       before M is known, the same command runs with <M> = origin/main and also requires that the pin was made after the
       last persona-image input change (git diff --quiet "$S" origin/main -- <config/persona_image.yaml build.copy and build.files paths>);
       at handoff only the digest comparison against M applies, since an input changed on main without a re-pin does not
@@ -182,13 +182,19 @@ verification_plan:
       only on a match; an unstable head's report names input drift (main moved since the review) as a possible cause.
       The first repeat must also have its own in-session capture row before any step-5 re-run is issued: the lane's own
       reader, findings_read.read_in_session over the repeat's UTC day filtered to <head>, returns at least one row with a
-      final text beyond the original review's (counts only, no verdict read; the same gate as rec-5805's #2701 step 3);
-      a later repeat with no captured row is replaced by the next merged PR, as a definition mismatch is.
+      final text beyond the original review's (counts only, no verdict read; the same gate as rec-5805's #2701 step 3).
+      The gate proves the session running the repeats is captured; it says nothing of other threads' original reviews,
+      whose heads read unpaired when their session was not captured (constraints[Window]). Every repeat runs in the same
+      session, so a later repeat with no captured row means capture went dark again: stop as for the first. Before a
+      dispatch, the same counts-only read over the original review's UTC day must return a row for <head>; a head whose
+      original review was not captured gives no pair, so it is skipped for the next merged PR.
     fix_if: >-
       The first repeat's PERSONA_RESULT lacks subject_sha equal to <head> with subject_dirty false (read from the repeat's
       own output, not a window read-back), <head> cannot be fetched (git cat-file fails after the fetch), or the first
-      repeat has no capture row (rec-6057's capture is not working); stop, issue no step-5 re-run, and route the defect
-      to this planner before more.
+      repeat has no capture row; stop and issue no step-5 re-run. A session started before 2026-12-05T18:00:28Z, or resumed from
+      one, stays uncaptured: the build asks the coordinator for a fresh thread, which runs the repeats and repeats this
+      check. A fresh thread's repeat with no row, or a later repeat with none, means capture is dark again: route to this
+      planner (rec-6049's held fallback is the operator's call) before more.
     hermetic: false
     graduation: not-applicable
   - step: 5
@@ -419,11 +425,17 @@ constraints:
     "the operator picks N from the read-back": the rule was in the presentation the operator answered with "write the
     plan" (2026-12-02 14:30 UTC), the same rule he chose for plan_critic on 2026-12-01 (rec-5805).
   - >-
-    Window: M is the latest of the rec-5904, rec-5905, rec-5901, rec-5909 and rec-6057 build merges and the merge of the
-    pin PR whose source_commit first contains bb294000 (step 2); rec-5901 prints the N rule's inputs and changes the
-    dual_run tree, and rec-6057 restores the in-session lane's capture, so both land before M. The window opened
-    2026-12-05 (M f69f9914, re-pin #2741) is void, since no in-session run after 2026-12-04T18:28Z is captured; nothing
-    from it carries over. D0 starts as the UTC day after M's day, so the tool's day-granular
+    Window: M is the first main commit whose committer time is at or after both the latest of the rec-5904, rec-5905,
+    rec-5901 and rec-5909 build merges and the merge of the pin PR whose source_commit first contains bb294000 (step 2),
+    and the capture-restored point R = 2026-12-05T18:00:28Z, the first harness-keyed telemetry_root_sessions row after the
+    2026-12-04T18:28Z outage (read 2026-12-07; rec-6049). rec-5901 prints the N rule's inputs and changes the dual_run
+    tree, so it lands before M; R postdates every listed merge, so M is the first main commit after R and D0 is
+    2026-12-06 unless a reset source (segment rule) or a straddler moves it. The window opened 2026-12-05 (M f69f9914,
+    re-pin #2741) is void, since sessions started before R are not captured; nothing from it carries over. A window
+    head whose original in-session review ran in a session started before R (or resumed from one) reads unpaired; it is
+    not a defect, it only lowers b, and trip 1 stops a window that cannot reach the minimums. Window PRs merged before
+    the build resumes get their step-4 repeats as soon as it does, still before any read-back; step 5's under-24-hour
+    rule simply passes over heads whose runs are older. D0 starts as the UTC day after M's day, so the tool's day-granular
     run index holds no run older than M. The tool reads each listed PR whole, so a straddler, a code PR in step 6's prs[]
     created before M (gh REST pulls/<n> created_at), would bring pre-M heads in; while step 6's read-back holds one, D0
     moves to the UTC day after that straddler's last code_reviewer Actions run and step 6 is read again. Segment rule: a
@@ -516,8 +528,8 @@ context:
   - "Blind consult: /mnt/project-files/code-reviewer-calibration/advisor-brief/ADVICE.md (answers 1-7 adopted)."
   - >-
     Image: #2672 pinned source_commit eadc730c (code_reviewer v5); v6 (#2668, bb294000) landed after it, so a re-pin is a
-    window precondition (Decision 296: the operator merges pins); re-pin #2741 (f69f9914, 2026-12-03) carries v6. A re-pin
-    forced by the rec-6057 chain moves M again (constraints[Window]). rec-5868 (Decision Growth) may edit
+    window precondition (Decision 296: the operator merges pins); re-pin #2741 (f69f9914, 2026-12-03) carries v6. A later
+    re-pin is a segment reset (constraints[Window]). rec-5868 (Decision Growth) may edit
     docs/contracts/inference-provider.yaml, an image input, only before counting: it lands before the re-pin or waits
     for the flip (asked of that workspace at sign-off).
   - >-
@@ -530,6 +542,15 @@ context:
   - "Decision 205 cl.1 burden: the build PR body states the step-5 re-runs' total job-minutes, for T4.15 c10's burden measure (scout r2 NOTE)."
   - "Decision 79 / CD.16: compute_affected_artifacts maps docs/ROADMAP-PLATFORM.yaml to data-pipeline (active), a data-only asset; no build, deploy or smoke test is owed (PCD1-07, CDR1-06 precedent)."
   - "Siblings: rec-5805 (plan_critic calibration, PR #2647), rec-5809 (decision_scout). rec-5751 (seed bank) now gates the c6 flip."
+  - >-
+    Amendment 2026-12-07 (capture restored, relayed from the build): capture is back for sessions started from 2026-12-05T18:00:28Z
+    (first harness-keyed telemetry_root_sessions row after the outage, read 2026-12-07), and the operator held
+    rec-6055..6057 as a fallback (2026-12-07 10:17Z), so no rec-6057 build is coming. rec-6057 leaves the prerequisites,
+    M and step 2, and rec-5753's dependencies; R joins M (constraints[Window]), giving D0 2026-12-06 unless a reset
+    source or straddler moves it. Step 4's first-repeat capture gate stays and now names what it covers (the repeating
+    session only); an uncaptured build session hands the repeats to a fresh thread; a later uncaptured repeat stops
+    instead of being replaced, since it can only mean capture went dark again (cause of the restore unknown). The
+    2026-12-05 amendment's other terms stand (void window, PR 2797/2800 repeats count for nothing, PR 2751).
   - >-
     Amendment 2026-12-06 (post-merge proof, relayed from rec-5994's amendment 5, #2811): steps 13 and 14 carry
     after_merge_due_days, so this plan is proof-gated under post-merge-proof.yaml (rec-5854), which landed after it was
@@ -690,7 +711,7 @@ pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
-  - rec-5904, rec-5905, rec-5901, rec-5909 and rec-6057 builds merged on main and the v6 re-pin merged (step 2)
+  - rec-5904, rec-5905, rec-5901 and rec-5909 builds merged on main and the v6 re-pin merged (step 2)
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
