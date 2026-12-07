@@ -47,8 +47,9 @@ scope:
     purpose: >-
       validate_plan_documents' render-refusal leg, kept out of that file so its branches are covered from its own
       mirror test (the _plan_sidecar_approval and _plan_category_verdicts precedent; validate_test_coverage measures a
-      source only through its mirror). refusals(plan_name, slug, root) -> list[str]: read
-      docs/plans/approved/<slug>.yaml under root, parse it and run approved_words.check_renderable; a RenderRefused is
+      source only through its mirror). run(path, doc, root, sidecar_slugs) -> list[str] owns the filter: [] unless
+      doc.schema_version >= 5 and doc.slug is in sidecar_slugs; then refusals(plan_name, slug, root) reads
+      docs/plans/approved/<slug>.yaml under root, parses it and runs approved_words.check_renderable; a RenderRefused is
       one message naming the plan, the sidecar path and render's text; a missing, unreadable or unparseable sidecar
       returns [] (the wording-check leg already reports an unreadable sidecar). This catches a tldr edited after the
       wording check's PASS, which neither digest sees.
@@ -56,9 +57,11 @@ scope:
     action: Modify
     new_imports: [scripts.checks.roadmap._plan_render_refusal]
     purpose: >-
-      One call per schema_version >= 5 plan whose slug is in sidecar_slugs (_plan_category_verdicts.changed_sidecar_slugs,
-      already read once per run: sidecars the diff adds, modifies or leaves untracked, so an unstaged local edit counts),
-      with no extra git read and no merge base needed; its messages go to errors (a FAIL in every context, local --pre,
+      One unconditional call per plan, errors += _plan_render_refusal.run(path, doc, _common.ROOT, sidecar_slugs), as
+      _plan_category_verdicts.run is called, so the existing mirror covers the line (the helper owns the filter).
+      sidecar_slugs is _plan_category_verdicts.changed_sidecar_slugs, already read once per run: sidecars the diff adds,
+      modifies or leaves untracked, so an unstaged local edit counts; no extra git read and no merge base needed. Its
+      messages go to errors (a FAIL in every context, local --pre,
       pr-validate and push), never to the gaps that _gate_round_gaps routing turns advisory off the plan PR: the check is
       deterministic and exceptionless (Decision 163 cl.1), and a push-context red is fixed forward (Decision 281 cl.4).
       _changed_sidecar_digest's signature and its test seams are untouched.
@@ -107,7 +110,10 @@ scope:
       (the slug not in the seam: a sidecar with no tldr passes, the legacy case); test_refusals_branches (refusals returns
       [] for a renderable, a missing and an unparseable sidecar, and one message for a refused one). The file stubs
       _plan_sidecar_approval.sidecar_provenance and _plan_rescout_wiring.run itself, as test_validate_plan_documents.py
-      does at lines 17-25, so no GitHub lookup runs under the socket guard.
+      does at lines 17-25, so no GitHub lookup runs under the socket guard. Module scope imports only
+      validate_plan_documents (and _plan_sidecar_approval, _plan_rescout_wiring for the stubs), all on main;
+      _plan_render_refusal is imported inside test_refusals_branches, so on origin/main the other two nodes collect and
+      fail as tests (exit 1), not at collection.
 bundled_recommendations:
   - rec-5692
   - rec-5115
@@ -123,12 +129,12 @@ acceptance_criteria:
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: The new nodes and every existing node in the four touched test files pass.
+    action: The new nodes and every existing node in the eight touched or regression test files pass.
     command: >-
       bin/venv-python -m pytest tests/test_approved_words.py tests/test_plan_wording_check.py tests/test_approved_text.py
       tests/checks/roadmap/test__plan_render_refusal.py tests/checks/roadmap/test_validate_plan_documents.py
       tests/test_approved_text_provenance.py tests/test_wording_check_clone.py tests/test_plan_decision_projection.py -q
-    expected: All nodes pass, including the seven new ones.
+    expected: All nodes pass, including the six new ones.
     fix_if: Any node fails; fix the code, never the assertion (Decision 235).
     hermetic: false
     graduation: waive
@@ -161,11 +167,16 @@ verification_plan:
       docs = [a.parse_sidecar(open(f, encoding='utf-8').read()) for f in glob.glob('docs/plans/approved/*.yaml')];
       print('OVER', sum(1 for s in docs if s.tldr is not None and len(s.tldr) > a._TLDR_MAX_CHARS))" && grep -rnw "600"
       scripts/roadmap/approved_words.py scripts/roadmap/approved_text.py scripts/roadmap/plan_wording_check.py
-      scripts/checks/roadmap/validate_plan_documents.py | grep -v "ATTRIBUTION_TIMEOUT_S"
+      scripts/checks/roadmap/validate_plan_documents.py scripts/checks/roadmap/_plan_render_refusal.py | grep -v
+      "ATTRIBUTION_TIMEOUT_S"
     expected: Prints OVER 0, and the filtered grep prints one line, the _TLDR_MAX_CHARS line of approved_words.py (plan_wording_check.py's ATTRIBUTION_TIMEOUT_S = 600 is a timeout, filtered out).
     fix_if: A sidecar on main is over the cap, or a second 600 literal appears.
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: >-
+      A one-off build-time snapshot (sidecar count and a grep over five files); the standing guard is the new
+      validate_plan_documents leg, which fails any added or changed over-cap sidecar, and a registry shard pinning one
+      literal's location would break on any unrelated 600.
   - step: 4
     phase: pre-deploy
     action: Full tier on the committed tree.
@@ -265,6 +276,18 @@ gate_rounds:
       - {id: PCR-05, severity: nit, origin: judgement, anchor: "scope[tests/test_approved_text.py].purpose", subject: "tldr written before the fixture's base commit", disposition: fixed}
       - {id: PCR-06, severity: nit, origin: judgement, anchor: "scope[tests/checks/roadmap/test__plan_render_refusal.py].purpose", subject: "mirror stubs sidecar_provenance and rescout run itself", disposition: fixed}
   - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:597288b6161d7e762df98d7de2bf31eb39c9ca81b7e66ced8156aeb5945d18af'}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: PC3-01, severity: blocking, origin: judgement, anchor: "verification_plan[2].expected", subject: "mirror imports _plan_render_refusal only inside test_refusals_branches, so the red node collects on main and exits 1", disposition: fixed}
+      - {id: PC3-02, severity: nit, origin: mechanical, anchor: "verification_plan[1].expected", subject: "six new nodes; eight test files", disposition: fixed}
+      - {id: PC3-03, severity: nit, origin: judgement, anchor: "scope[scripts/checks/roadmap/validate_plan_documents.py].purpose", subject: "helper run() owns the filter; one unconditional call line", disposition: fixed}
+      - {id: PC3-04, severity: nit, origin: mechanical, anchor: "verification_plan[3].graduation", subject: "waive with concrete reason", disposition: fixed}
+      - {id: PC3-05, severity: nit, origin: mechanical, anchor: "verification_plan[3].command", subject: "grep includes _plan_render_refusal.py", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -274,6 +297,6 @@ pre_implementation_checklist:
 execution_steps:
   - approved_words.py - add check_renderable per its scope row; _validate_render_inputs calls it.
   - plan_wording_check.py, approved_text.py, validate_plan_documents.py - call it per their scope rows.
-  - Tests - the six nodes across the four test files, and the tldr the existing wording-check and record fixtures need.
+  - Tests - the six new nodes across four test files, and the tldr the existing wording-check and record fixtures need in three more.
   - Execute Verification Plan - run each step; loop until pass (Decision 55)
   - 'Report: what was implemented, verification results'
