@@ -1,0 +1,234 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: gated-step-own-rec-closed
+intent: >-
+  A proof-gated plan whose gated after_merge step depends on one of its own bundled recs (reads it closed, or finds
+  the merge by its Resolves trailer) can never reach all-PASS, because the rec closes and the trailer lands only at the
+  all-PASS proof merge. validate_post_merge_proof fails such a plan when it is
+  authored or changed, with a message that says why the step can never pass and what to write instead, so
+  proof-gated plans can always close. The guidance lives in the check's failure, not the planning skill (operator
+  2026-12-07 11:32Z: same defence, no standing context load).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-gated-step-own-rec-closed.yaml
+phase: >-
+  ad_hoc_rec (soft-warn category ad_hoc_rec; rec-6038, High, ws-agents-in-github + ws-ci-reform). Names no tier_item, so
+  the Tier Item Freshness Gate is skipped. Depends on rec-5854 (closed; post-merge-proof.yaml merged #2778).
+cites: [dec:163, dec:181, dec:282]
+scope:
+  - file: scripts/checks/verification/post_merge_proof.py
+    action: Modify
+    purpose: >-
+      New pure helper circular_steps(plan) -> list[str]: one message per gated step (proof_file.gated_steps) whose
+      command names one of the plan's own bundled_recommendations as a whole token (rec-N not followed by a digit). On
+      main every such command reads the rec's status or finds the merge by its Resolves trailer, and both happen only at
+      the proof merge. Each message is self-explaining, in this order: what (step N's command names its own bundled
+      rec(s) <ids>); why (a proof-gated plan's bundled recs close, and its Resolves trailer lands, only at the first
+      all-PASS proof merge, which needs this step's PASS first, so the step cannot pass by this plan's own proof route);
+      fix (keep the step's number, after_merge and after_merge_due_days, make it prove the merge with a check on main
+      such as the acceptance node passing on origin/main at the implementation merge, and move any rec-closed read to a
+      post-deploy step without after_merge; post-merge-proof.yaml authoring). A plan that is not proof-gated, or has no
+      bundled recs, returns []. Malformed input fails closed with one message each, never a skip: a
+      bundled_recommendations that is present but not a list of strings, and a gated step whose command is not a string
+      (the plan cannot be checked). A CLI `bin/venv-python -m scripts.checks.verification.post_merge_proof --circular
+      <plan path>...` prints each message and exits 1 on any message, 0 when none, 2 on a missing or unparseable plan;
+      the per-plan amendment recs use it as their acceptance.
+  - file: scripts/checks/verification/validate_post_merge_proof.py
+    action: Modify
+    purpose: >-
+      New authoring leg, both pull-request and push contexts: every changed docs/plans/PLAN-*.yaml present and parseable
+      at HEAD gets pmp.circular_steps (a deleted plan is the deletion leg's; an unparseable one fails validate_plan_documents); each message is a FAIL prefixed with the plan path. Changed plans only (a ratchet:
+      plans already on main fail when next edited, their build flip included); no exemption list.
+  - file: tests/checks/verification/test_validate_post_merge_proof.py
+    action: Modify
+    purpose: >-
+      Nodes: test_gated_step_reading_own_bundled_rec_closed_fails (the rec's acceptance: a changed gated plan whose gated
+      step reads its bundled rec closed fails, naming the plan, step and rec, and the message carries the why clause
+      'only at the first all-PASS proof merge' and the fix clause 'post-deploy step without after_merge');
+      test_gated_step_grepping_own_resolves_trailer_fails (a Resolves.*rec-N grep with no word closed; also asserts the
+      contract's authoring key names the rule's evaluator); test_unchanged_circular_plan_is_not_examined.
+  - file: tests/checks/verification/test_post_merge_proof.py
+    action: Modify
+    purpose: >-
+      The coverage mirror of post_merge_proof.py (scripts.test_coverage_checker.map_source_to_test; validate_test_coverage
+      measures the helper and CLI only through this file). Nodes: test_circular_steps_flags_only_own_bundled_rec_names
+      (flags a gated status read and a gated Resolves grep; passes the known-good shape, a gated read of a rec the plan
+      does not bundle, and an ungated plan reading its own rec on any step); test_circular_steps_fails_closed_on_malformed_input
+      (bundled_recommendations a bare string, a gated command None or a list); test_circular_cli_exit_codes (1 on a
+      circular plan, 0 on the known-good shape, 2 on a missing file).
+  - file: docs/contracts/post-merge-proof.yaml
+    action: Modify
+    purpose: >-
+      New key authoring: a gated step's command names none of its plan's own bundled recs (circular: the rec closes and
+      the trailer lands only on the all-PASS proof merge); prove the merge with a check on main and read the rec on a
+      post-deploy step without after_merge. Evaluated on changed plans. One residuals row (Decision 181 cl.2): plans on
+      main not in a diff are unexamined until edited (24 match on main 52dbdc83: 13 owned by rec-6060..rec-6072, one by PR
+      2796, and 10 bundling only recs already closed: they block no closure but fail on their next edit, fixed by the same
+      command amendment; owner rec-6073's scheduled sweep). A second row: a rec named
+      indirectly (a shell variable, a file read, a slug or subject grep) passes the authoring rule; owner rec-6073, whose
+      sweep files a rec for any proof overdue past its due days whatever the cause. One terse amendment_log row (field_add,
+      no semantic break; Decision 282 cl.4).
+bundled_recommendations:
+  - rec-6038
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A changed proof-gated plan whose gated step's command names one of its own bundled recs (a status read or a Resolves grep) fails validate_post_merge_proof naming the plan, step and rec.
+  - The known-good shape (gated step proves the merge on main; rec read on a post-deploy step without after_merge) and a gated read of a rec the plan does not bundle pass.
+  - A plan not in the diff is not examined (test_unchanged_circular_plan_is_not_examined); an ungated plan is unaffected (test_circular_steps_flags_only_own_bundled_rec_names).
+  - Malformed bundled_recommendations or a non-string gated command fails closed (test_circular_steps_fails_closed_on_malformed_input).
+  - The --circular CLI exits 1 on a circular plan, 0 on a clean one and 2 on an unreadable one.
+  - Each circular-step failure says what is circular, why the step cannot pass by the plan's own proof route, and the fix, so a planner needs no skill text to repair it.
+  - rec-6038 is closed by the build merge's Resolves trailer (this plan is not proof-gated).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new nodes and both whole mirrors pass.
+    command: bin/venv-python -m pytest tests/checks/verification/test_validate_post_merge_proof.py tests/checks/verification/test_post_merge_proof.py -q
+    expected: All nodes pass, including the six new ones.
+    fix_if: Any node fails; fix the code, never the assertion.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Both files are whole mirror modules the full tier already runs; a shard would duplicate them.
+  - step: 2
+    phase: pre-deploy
+    action: Red before, green after on the acceptance node (the new test file in a worktree of origin/main, then on the branch).
+    command: >-
+      R=$(git rev-parse --show-toplevel) && W=$(mktemp -d) && git worktree add -q --detach "$W" origin/main && cp
+      tests/checks/verification/test_validate_post_merge_proof.py "$W/tests/checks/verification/" && (cd "$W" &&
+      "$R/bin/venv-python" -m pytest
+      tests/checks/verification/test_validate_post_merge_proof.py::test_gated_step_reading_own_bundled_rec_closed_fails -q;
+      echo "RED_EXIT=$?"); git worktree remove --force "$W"; bin/venv-python -m pytest
+      tests/checks/verification/test_validate_post_merge_proof.py::test_gated_step_reading_own_bundled_rec_closed_fails -q
+    expected: RED_EXIT=1 printed, then the node passes.
+    fix_if: The node passes against main's check (it does not discriminate).
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The helper flags the corpus case that found the rec and passes its amended forms: PLAN-range-correct-full-tier-checks
+      at build merge c38831a5 (step 7 reads rec-5987 closed) is flagged; PLAN-liveness-sweep-dead-man at origin/main
+      (gated, amended by PR 2814) is not; each of the 13 follow-on recs' plans is flagged at 52dbdc83 (their
+      acceptance discriminates).
+    command: >-
+      bin/venv-python -c "import subprocess, yaml; from scripts.checks.verification import post_merge_proof as m;
+      show = lambda ref: yaml.safe_load(subprocess.run(['git', 'show', ref], capture_output=True, text=True, check=True).stdout);
+      a = m.circular_steps(show('c38831a5:docs/plans/PLAN-range-correct-full-tier-checks.yaml'));
+      b = m.circular_steps(show('origin/main:docs/plans/PLAN-liveness-sweep-dead-man.yaml'));
+      s = 'approved-text-resolver batched-main-validate-vehicle dual-run-repository-only eventbridge-rules-for-register-rows ops-portal-sync-onto-resolver persona-call-reconcile persona-chain-onto-resolver persona-entry-egress-onto-resolver persona-host-onto-resolver persona-telemetry-aged-out personal-detail-commit-guards preflight-reads-through-resolver roadmap-plan-tooling-resolver'.split();
+      miss = [x for x in s if not m.circular_steps(show('52dbdc83:docs/plans/PLAN-' + x + '.yaml'))];
+      assert len(a) == 1 and 'step 7' in a[0] and 'rec-5987' in a[0], a; assert b == [], b; assert not miss, miss; print('CORPUS_OK')"
+    expected: Prints CORPUS_OK.
+    fix_if: The circular step is missed, the known-good plan is flagged, or a follow-on plan is not flagged.
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Full tier on the committed tree.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: Exit 0, final Validation Summary PASS, verify-head exit 0.
+    fix_if: Any check fails or the attestation does not match HEAD.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: rec-6038 closed by the build merge's Resolves trailer (this plan is not proof-gated, so this read is no proof row).
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids; rows, _ =
+      fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-6038']); print(rows[0]['id'], rows[0]['status'])"
+    expected: rec-6038 closed (after the covering run binds the junit verdict).
+    fix_if: Still open after the covering run; follow git-ops.yaml resolves_trailer (recover), never a manual close.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/checks/verification/post_merge_proof.py
+    behavior: circular_steps flags a gated step whose command names its own bundled rec, and nothing else
+    verification_step: 1
+    test_selector: tests/checks/verification/test_post_merge_proof.py::test_circular_steps_flags_only_own_bundled_rec_names
+    red_green_expectation: red before (no helper), green after
+  - source: tests/checks/verification/test_post_merge_proof.py
+    behavior: the --circular CLI exit codes the follow-on recs' acceptance relies on
+    verification_step: 1
+    test_selector: tests/checks/verification/test_post_merge_proof.py::test_circular_cli_exit_codes
+    red_green_expectation: red before (no CLI), green after
+  - source: scripts/checks/verification/validate_post_merge_proof.py
+    behavior: the authoring leg fails a changed circular plan
+    verification_step: 2
+    test_selector: tests/checks/verification/test_validate_post_merge_proof.py::test_gated_step_reading_own_bundled_rec_closed_fails
+    red_green_expectation: red before, green after
+  - source: docs/contracts/post-merge-proof.yaml
+    behavior: the contract states the authoring rule its evaluator enforces
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_post_merge_proof.py::test_gated_step_grepping_own_resolves_trailer_fails
+    red_green_expectation: red before, green after
+constraints:
+  - Changed plans only; never a repo-wide sweep or an exemption list, and no plan other than this one is amended here (one plan one rec; affected plans get their own recs).
+  - No new check, workflow, job, table or spend; validate_post_merge_proof's registration, contract binding and range_legs classification are unchanged.
+  - Size relief by compaction, never a budget raise (Decisions 128, 275).
+  - No rescue agents or workaround loops (Decision 55); never loosen a test to get green (Decision 235).
+context:
+  - "Decision-scout r4 FLAGS_FOUND (SPIRIT NOTE 66 accepted by the operator, next line; r2 NOTE 181 folded as the residuals rows); CITE dec:163, dec:181, dec:282 (Decisions triaged: 249 of 249; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves NS.6 3/5)."
+  - "Decision 66 deferral (operator 2026-12-07 11:32Z): the rule rides the check's failure message, not skill text, saving standing context at the same defence; the planning skill's Closure Obligation line (asks for a rec-closed step, silent on gating) is unchanged, so a planner may meet the rule first as a plan-PR FAIL."
+  - rec-6038 (found by the rec-5987 build); parent rec-5854 closed, contract docs/contracts/post-merge-proof.yaml (#2778).
+  - Known-good shape - PR 2796 (range-correct-full-tier-checks step 7 and new step 9) and PLAN-liveness-sweep-dead-man (PR 2814).
+  - gated_set_change compares only after_merge and after_merge_due_days, so an amendment rewriting a gated step's command passes it.
+  - "Amendments not touched here: PR 2796 in flight; 2811, 2812, 2813, 2814 merged (all pass the predicate)."
+  - selection_budget breadth_waived - 233 selected, test half 195-739s within the 739s allowance (measured 2026-12-07).
+  - Graduated shards post-merge-proof-check-units and post-merge-proof-merge-units are kept (no existing node renamed or removed).
+  - "No skill or prose edit (operator 2026-12-07 11:32Z); the planning skill's Closure Obligation line stays, and the check's message carries the fix."
+  - "Related-work check (scripts.ci_rca.red_overlap, 2026-12-07 11:4x UTC): blocked (slo_breached) by rec-6033 (telemetry_send reds on a GitHub 5xx) and rec-6042 (validate_range_legs dedupe guard has no unit test); shared paths none. Deferral rationale: neither red touches a scope file and this plan is not their repair. The build re-runs red_overlap before it starts and waits for any red that blocks it (Decision 226)."
+  - "Long-term scheduled sweep for recs that did not close: rec-6073 (operator 2026-12-07 11:38Z)."
+  - "Follow-on amendment recs rec-6060..rec-6072 (one per affected unbuilt plan whose bundled recs are open; the 2 unbuilt and 8 declared matching plans whose recs are all closed get none, see the residuals row; acceptance = the --circular CLI, depend on rec-6038); Decision Growth's 8 tagged ws-agents-in-github (operator card 2026-12-07)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:1073ccce3f17e6a980f38bd3680592dda3872319e2664682edc0087e751d8c35'}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:9aa5c0b79b00d3b6626d00cbbb962cfe046e07e8ce8528084b3210d515371258'}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:92a3652bcdf0fff4effe14c9c35780a6045e47c6ae4472cd2e377d7152cb62cf'}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: GSR1-01, severity: blocking, origin: mechanical, anchor: "scope[scripts/checks/verification/post_merge_proof.py]", subject: "coverage mirror test_post_merge_proof.py added to scope; helper and CLI nodes live there", disposition: fixed}
+      - {id: GSR1-02, severity: blocking, origin: judgement, anchor: "scope[docs/contracts/post-merge-proof.yaml].purpose", subject: "residuals row names all 24 matching plans; 10 closed-rec plans owned by rec-6073", disposition: fixed}
+      - {id: GSR1-03, severity: blocking, origin: judgement, anchor: "scope[scripts/checks/verification/post_merge_proof.py].purpose", subject: "malformed input fails closed with a node; indirect-reference residual owned by rec-6073", disposition: fixed}
+      - {id: GSR1-04, severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "known-good arm uses gated PLAN-liveness-sweep-dead-man; 13 follow-on plans asserted flagged", disposition: fixed}
+      - {id: GSR1-05, severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/post_merge_proof.py].purpose", subject: "why clause: cannot pass by this plan's own proof route", disposition: applied-wording}
+      - {id: GSR1-06, severity: nit, origin: judgement, anchor: test_obligations, subject: "obligations re-pointed to positive-assertion nodes", disposition: fixed}
+      - {id: GSR1-07, severity: nit, origin: mechanical, anchor: "verification_plan[0].graduation", subject: "waive with reason", disposition: fixed}
+      - {id: GSR1-08, severity: nit, origin: judgement, anchor: "verification_plan[1].command", subject: "red arm in a worktree of origin/main", disposition: fixed}
+      - {id: GSR1-09, severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "nodes named for both halves", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 9
+    category_consistency: []
+    findings:
+      - {id: GSR2-01, severity: nit, origin: mechanical, anchor: "scope[scripts/checks/verification/post_merge_proof.py].purpose", subject: "build note: absent command key left to validate_plan_documents, not failed here (fixture gated step has none); keep test_push_context_range_with_build_and_proof_merges_passes green", disposition: build-note}
+      - {id: GSR2-02, severity: nit, origin: judgement, anchor: "verification_plan[2].graduation", subject: "build note: step 3 graduation waive (fixed historical shas a shallow CI clone may lack; a corpus snapshot, not a standing guard)", disposition: build-note}
+      - {id: GSR2-03, severity: nit, origin: mechanical, anchor: "test_obligations[1].source", subject: "build note: CLI obligation source is scripts/checks/verification/post_merge_proof.py", disposition: build-note}
+      - {id: GSR2-04, severity: nit, origin: judgement, anchor: "scope[tests/checks/verification/test_validate_post_merge_proof.py].purpose", subject: "build note: the authoring key carries the literal validate_post_merge_proof and the node asserts it", disposition: build-note}
+      - {id: GSR2-05, severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/post_merge_proof.py].purpose", subject: "build note: bundled_recommendations null or absent means no recs ([]); rec matching is case-sensitive (rec ids are lowercase by grammar)", disposition: build-note}
+      - {id: GSR2-06, severity: nit, origin: judgement, anchor: "scope[docs/contracts/post-merge-proof.yaml].purpose", subject: "closed-rec plans fail on next edit, same command amendment", disposition: applied-wording}
+      - {id: GSR2-07, severity: nit, origin: judgement, anchor: "context[5]", subject: "in-flight list refreshed", disposition: applied-wording}
+      - {id: GSR2-08, severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "narrowed to circular-step failures", disposition: applied-wording}
+      - {id: GSR2-09, severity: nit, origin: judgement, anchor: "scope[tests/checks/verification/test_post_merge_proof.py].purpose", subject: "build note: test_circular_cli_exit_codes calls main(argv) in-process so validate_test_coverage counts the CLI body", disposition: build-note}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:4a6751f0a5870b0dd7719bbbe4493073add3a2af1e233fab6c600aeb4e520fd4'}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - post_merge_proof.py - add circular_steps per its scope row.
+  - validate_post_merge_proof.py - add the authoring leg over changed plans.
+  - post-merge-proof.yaml - add the authoring key and amendment_log row.
+  - Tests - the six nodes across both mirrors.
+  - Execute Verification Plan - run each step; loop until pass (Decision 55)
+  - 'Report: what was implemented, verification results'
