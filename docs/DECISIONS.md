@@ -2,6 +2,106 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 301: This repository configures itself the way an adopter will -- each config file has one home by who would own it in an adopter's repository, recorded in one destinations ledger; names follow ports, every shared list lives once and is referenced by id, and the engine pin is a hash-locked requirement set (amends Decision 296 clauses 3 and 6) (Decided)
+
+```yaml
+number: 301
+status: Decided
+decided_date: "2026-12-07"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 decides where every configuration file of this repository and of an adopter's lives, and clause 7
+    changes how the engine pin is written and installed; undone, config/ stays a catch-all that no adopter has and
+    the pin stays a format no package tool reads.
+amends: [296]
+serves: [NS.1, NS.4, NS.9]
+plan: config-layout-direction
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: clause 7 amends Decision 296 cl.3 and cl.6, which name the pin's file and change only by an entry;
+    release-classification.yaml (considered) holds the ledger rows, not the rule; config/CLAUDE.md (considered)
+    binds only this repository's folder, not where an adopter's equivalent lives; a dated note on Decision 296
+    (amendment_forms, considered) cannot carry the sorting, naming and registry rules, which amend no prior entry.
+```
+
+**Status:** Decided
+**Date:** 2026-12-07
+**Warehouse ID:** dec-301 (per Decision 84 backfill)
+
+**Problem:** config/ holds 47 hand-edited files and 2,006 verification-registry entries with no rule for what
+belongs there. Settings, instance lists, shipped defaults, this repository's deployment files and generated
+schema sit side by side; the same list is kept in several files (agent ids in five, each schedule in four, table
+names and enums in contracts and code), and folders carry vendor names for port functions. An adopter will have
+none of this layout: its settings live in ontheloop/project.yaml (Decisions 224, 295) and its instance content
+under ontheloop/ (Decision 211 cl.5). Decision 296 cl.6 writes the engine pin in a format of its own, which no
+package tool installs or bumps.
+
+**Intent:** This repository is configured the way an adopter will be, so every file it keeps has one obvious
+home, every fact is written once, and the release is exercised on the adopter's path before it ships.
+
+**Decision:**
+1. **Homes.** Each configuration file has the home its adopter equivalent would have: an adopter setting in
+   ontheloop/project.yaml (Decision 224); adopter instance content under ontheloop/<area>/ (the resolver's instance
+   root); a shipped default or schema as release package data (Decision 292 cl.7); one clone's state under
+   ontheloop/.local/ (Decision 295); this repository's own deployment and development files outside ontheloop/,
+   in config/ or beside their reader. A file holding two kinds splits.
+2. **Ledger.** docs/contracts/release-classification.yaml `destinations` names the home of every tracked file under
+   config/ before it moves, and a file docs/contracts/project-configuration.yaml names as a setting's current home is
+   listed under a home that holds settings; a new file there takes an entry in the change that adds it, and a move
+   updates its entry in the change that moves it. Moves are T4.40's criteria, one plan each.
+3. **Names.** A folder, file or key names the port or On The Loop concept it serves; a vendor name appears only as
+   an adapter id that equals the docs/contracts/ports.yaml id, one level down. Deployed resource names stay frozen
+   (Decision 290 cl.7).
+4. **One list.** Each concept (agents, schedules, tables, enums, pins, ratchets) has one registry, and other files
+   reference its ids. A copy is allowed only where its reader cannot read the registry (Terraform, a Lambda bundle,
+   an image, a workflow expression), and then it is generated with a drift check or held equal by an existing
+   check. This binds code constants and workflow literals as well as configuration files.
+5. **Path roles.** A file that ships, is read by a shipping module, or whose ledger home differs from its place has
+   a docs/contracts/path-roles.yaml row before it moves, and its readers read through the role. Other files keep
+   literal paths.
+6. **Old paths.** A ratified Decision that quotes a config/ path keeps its wording (Decision 177) and reads as the
+   same file at its new place, which its path-roles row (clause 5) or its moving plan's dated note names; for a
+   split file, as the part that holds what the Decision names (Decision 297 cl.1's register reads as the
+   register's new home, Decision 117's boundary_patterns as the one resolved list).
+7. **Engine pin (amends Decision 296 cl.3 and cl.6).** The pin is a requirement set of its own that names the
+   build's version and the wheel's sha256 and hash-locks the wheel's dependencies too; it is installed with hash
+   checking into an isolated environment, the way an adopter's CI installs the release, and its header records the
+   source commit. It is not this repository's own lock, which installs the package editable (Decision 292 cl.3). It
+   joins Decision 117 boundary_patterns when created; an agent may open a pin change, only the operator merges one,
+   and the pin it replaces judges it. Where Decision 296 cl.3 and its note on Decision 185 cl.3 name
+   config/engine_pin.yaml, they read as this pin.
+
+**Options considered:** grouping config/ by kind of file (rejected: an adopter has no config/, so the layout would
+be exercised nowhere else); a new contract for the ledger (rejected: a second per-path table beside
+release-classification.yaml); recording each destination on its path-roles row (rejected: a role names where a file
+is now); moving this repository's deployment files beside their readers now (rejected: they stay repository_only,
+and Decisions and about ten workflows quote their paths); keeping cl.6's custom YAML pin (rejected by the operator,
+2026-12-07: no package tool reads it and it pins the wheel but not its dependencies).
+
+**Coverage (Decision 181 cl.2):** cl.2 -- validate_release_classification (destinations leg); cl.5 --
+validate_file_location_roots for shipping modules, advisory for other readers until their criterion lands; cl.1,
+cl.3, cl.4 and cl.6 -- T4.40 c41 to c51; cl.7 -- T4.40 c37 (rec-5594) and T4.24 c3.
+
+```yaml reversal-conditions
+decision: 301
+review_by: 2027-06-30
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: adopter-layout-diverges
+    kind: manual
+    description: "otl init writes an adopter layout that differs from the homes in clause 1: re-decide clause 1 against init's layout."
+  - id: pin-install-unworkable
+    kind: manual
+    description: "No hash-checked install of the pinned wheel works in this repository's CI before a PyPI release: re-decide clause 7."
+```
+
+**Related:** Decisions 117, 177, 185, 197, 211, 212, 224, 290, 292, 295, 296, 297; T4.40, T4.24;
+audits/release-boundary-79f93f087.yaml K22.
+
+---
+
 ## Decision 300: Session capture is a port -- each agent runtime's session evidence becomes telemetry rows through a registered adapter, held to one conformance suite whose scenarios, not any adapter, are the oracle (amends Decision 184 clause 4, Decision 212 clauses 2, 6 and 8 and Decision 224 clause 4) (Decided)
 
 ```yaml
@@ -420,6 +520,8 @@ conditions:
 
 **Related:** Decisions 79, 83, 93, 117, 143, 181, 184, 185, 196, 205, 229, 240, 252, 276, 279, 292, 294; rec-5562,
 rec-5593, rec-5594, rec-5683, rec-5849; T2.58, T4.1, T4.21, T4.22, T4.24.
+
+> **Amended by Decision 301 (2026-12-07):** Clauses 3 and 6 name no config/engine_pin.yaml: the pin is a requirement set that hash-locks the build's wheel and its dependencies, installed with hash checking into an isolated environment; its operator-only merge and boundary_patterns entry are unchanged (Decision 301 cl.7).
 
 ---
 
