@@ -21,23 +21,21 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-REQUIREMENTS_PATH = ROOT / "requirements.in"
+from scripts.paths import role
+
+
+def requirements_path() -> Path:
+    return role("requirements_in")
+
+
+_default_requirements_path = requirements_path
 
 
 def _get_pinned_version() -> str:
     """Read the pinned version from the SSOT (avoids importing ducklake_version at module scope)."""
-    import importlib.util  # noqa: PLC0415
+    from src.common.ducklake_version import pinned_duckdb_version  # noqa: PLC0415
 
-    spec = importlib.util.spec_from_file_location(
-        "src.common.ducklake_version",
-        ROOT / "src" / "common" / "ducklake_version.py",
-    )
-    if not (spec and spec.loader):
-        raise RuntimeError(f"Cannot load src.common.ducklake_version from {ROOT / 'src' / 'common' / 'ducklake_version.py'}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    return mod.pinned_duckdb_version()
+    return pinned_duckdb_version()
 
 
 _FLOOR_COMMENT = (
@@ -61,7 +59,7 @@ def sync(check_only: bool = False, requirements_path: Path | None = None) -> boo
     Returns True if the file is already in sync (or was successfully rewritten).
     Returns False (and exits non-zero in --check mode) if drift is detected.
     """
-    req_path = requirements_path or REQUIREMENTS_PATH
+    req_path = requirements_path or _default_requirements_path()
     version = _get_pinned_version()
     expected_line = _expected_floor_line(version)
 

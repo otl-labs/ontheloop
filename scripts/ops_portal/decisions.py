@@ -32,15 +32,17 @@ import logging
 import os
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Optional, cast
 
 import yaml
 
-from scripts.ops_portal._common import DECISIONS_JSONL, ROOT
+from scripts.ops_portal._common import DECISIONS_JSONL
 from scripts.ops_portal.cache import _refresh_cache_after_write, _sanitize_record, _sync_table
 from scripts.ops_portal.reader_transient import is_reader_unavailable
 from scripts.ops_portal.write_validators import carry_forward, gate_write
 from scripts.ops_portal.writer_transport import _ducklake_write
+from scripts.paths import role
 from src.schemas.decision import DecisionRecord
 
 if TYPE_CHECKING:
@@ -65,8 +67,14 @@ _DECISION_BACKFILL_COLS = (
     "intent",
 )
 
-_FIDELITY_BASELINE_PATH = ROOT / "config" / "agent" / "data_quality" / "decisions" / "fidelity_baseline.yaml"
-_ORPHAN_BASELINE_PATH = ROOT / "config" / "agent" / "data_quality" / "decisions" / "orphan_baseline.yaml"
+
+def _fidelity_baseline_path() -> Path:
+    return role("data_quality") / "decisions" / "fidelity_baseline.yaml"
+
+
+def _orphan_baseline_path() -> Path:
+    return role("data_quality") / "decisions" / "orphan_baseline.yaml"
+
 
 _ISO_DATE_PREFIX_RE = re.compile(r"^\d{4}-\d{2}(?:-\d{2})?")
 
@@ -77,9 +85,9 @@ def _load_fidelity_baseline() -> set[int]:
     Allowlist-diff, not a zero-assertion: baselined pre-77-band entries (e.g. dec-067) are
     known-unrecoverable at the parser's current fidelity and never trip the tripwire.
     """
-    if not _FIDELITY_BASELINE_PATH.exists():
+    if not _fidelity_baseline_path().exists():
         return set()
-    doc = yaml.safe_load(_FIDELITY_BASELINE_PATH.read_text(encoding="utf-8")) or {}
+    doc = yaml.safe_load(_fidelity_baseline_path().read_text(encoding="utf-8")) or {}
     return {int(e["decision_id"]) for e in doc.get("known_bad_live_entries", [])}
 
 
@@ -121,9 +129,9 @@ def _load_orphan_baseline() -> set[str]:
     dec-010, a leaked test row with no header ever written) never trips the divergence guard.
     Mirrors _load_fidelity_baseline's shape and read-then-set-comprehension pattern.
     """
-    if not _ORPHAN_BASELINE_PATH.exists():
+    if not _orphan_baseline_path().exists():
         return set()
-    doc = yaml.safe_load(_ORPHAN_BASELINE_PATH.read_text(encoding="utf-8")) or {}
+    doc = yaml.safe_load(_orphan_baseline_path().read_text(encoding="utf-8")) or {}
     return {str(e["decision_id"]) for e in doc.get("known_orphaned_current_rows", [])}
 
 
@@ -194,7 +202,7 @@ def _assert_no_orphaned_current_rows(profile: Optional[str] = None, reader: Opti
         raise RuntimeError(
             f"[PORTAL] DCG-03 divergence guard: {len(orphans)} NEW orphaned ops_decisions "
             f"current-projection row(s) with no matching DECISIONS.md/DECISIONS_ARCHIVE.md header "
-            f"and absent from the checked-in baseline ({_ORPHAN_BASELINE_PATH}): {sorted(orphans)}. "
+            f"and absent from the checked-in baseline ({_orphan_baseline_path()}): {sorted(orphans)}. "
             "Investigate before allowlisting -- a genuine orphan is never silently baselined "
             "(Decision 55)."
         )
@@ -383,7 +391,7 @@ def backfill_decisions_from_md(profile: Optional[str] = None, orphan_reader: Opt
     if regressions:
         raise RuntimeError(
             f"[PORTAL] backfill_decisions_from_md fidelity tripwire: {len(regressions)} NEW live-entry "
-            f"regression(s) not present in the checked-in baseline ({_FIDELITY_BASELINE_PATH}): "
+            f"regression(s) not present in the checked-in baseline ({_fidelity_baseline_path()}): "
             f"{regressions}. written={written} failed={failed} skipped={skipped}"
         )
 

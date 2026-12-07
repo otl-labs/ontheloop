@@ -20,6 +20,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.fixtures.project_root import fixture_project  # noqa: F401
+
 _VALID_FIELDS = {
     "title": "Test Decision",
     "status": "Decided",
@@ -251,12 +253,10 @@ class TestFetchDecisionFromReader:
 class TestFidelityHelpers:
     """Direct unit coverage for the small helpers backfill_decisions_from_md composes."""
 
-    def test_load_fidelity_baseline_returns_empty_set_when_file_missing(self, tmp_path: Path) -> None:
+    def test_load_fidelity_baseline_returns_empty_set_when_file_missing(self, fixture_project: Path) -> None:  # noqa: F811
         from scripts.ops_portal.decisions import _load_fidelity_baseline
 
-        missing = tmp_path / "missing-baseline.yaml"
-        with patch("scripts.ops_portal.decisions._FIDELITY_BASELINE_PATH", missing):
-            assert _load_fidelity_baseline() == set()
+        assert _load_fidelity_baseline() == set()
 
     def test_live_decision_ids_returns_empty_set_when_live_file_missing(self, tmp_path: Path) -> None:
         from scripts.ops_portal.decisions import _live_decision_ids

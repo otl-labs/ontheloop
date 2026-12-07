@@ -21,11 +21,14 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fixtures.project_root import fixture_project  # noqa: F401
+
 duckdb = pytest.importorskip("duckdb")
 
 from src.common import ducklake_runtime as rt  # noqa: E402
 from src.common.ducklake_scd2_schema import load_field_semantics, resolve_table_spec  # noqa: E402
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS  # noqa: E402
+from tests.fixtures.portal_project import use_portal_root  # noqa: E402
 
 _CI_RCA_FIELDS = {
     **_VALID_FIELDS,
@@ -126,21 +129,21 @@ class TestCiRcaSchemaEnforcement:
 
         p._ci_rca_strict_mode_cache = None  # reset the module-level cache before each test
 
-    def test_flag_default_is_warn(self, tmp_path: Path) -> None:
+    def test_flag_default_is_warn(self, fixture_project: Path) -> None:  # noqa: F811
         """get_ci_rca_strict_mode() returns 'warn' when the key is absent or file is missing."""
         import scripts.ops_data_portal as p
 
-        with patch.object(p, "_FEATURE_FLAGS_YAML", tmp_path / "nonexistent.yaml"):
-            result = p.get_ci_rca_strict_mode()
+        result = p.get_ci_rca_strict_mode()
         assert result == "warn"
 
     def test_flag_reads_yaml(self, tmp_path: Path) -> None:
         """get_ci_rca_strict_mode() reads CI_RCA_STRICT_MODE from the feature flags YAML."""
         import scripts.ops_data_portal as p
 
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: warn\n", encoding="utf-8")
-        with patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file):
+        with use_portal_root(tmp_path):
             result = p.get_ci_rca_strict_mode()
         assert result == "warn"
 
@@ -148,9 +151,10 @@ class TestCiRcaSchemaEnforcement:
         """get_ci_rca_strict_mode() raises ValueError for unrecognised flag values."""
         import scripts.ops_data_portal as p
 
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: debug\n", encoding="utf-8")
-        with patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file):
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="CI_RCA_STRICT_MODE"):
                 p.get_ci_rca_strict_mode()
 
@@ -194,10 +198,10 @@ class TestCiRcaSchemaEnforcement:
 
         recs_file = tmp_path / "recs.jsonl"
         deficient_ctx = {**_VALID_CONTEXT_V2, "why_chain": ["short", "also short", "still short"]}
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: warn\n", encoding="utf-8")
         with (
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
             patch("scripts.ops_data_portal._ducklake_write", return_value={"key": "rec-9002"}),
             patch("scripts.ops_data_portal._sync_table"),
             patch("scripts.ops_data_portal.RECS_JSONL", recs_file),
@@ -217,9 +221,10 @@ class TestCiRcaSchemaEnforcement:
         import scripts.ops_data_portal as p
 
         deficient_ctx = {"schema_version": 1}
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: warn\n", encoding="utf-8")
-        with patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file):
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="at least 80 stripped characters"):
                 p.file_rec({**_CI_RCA_FIELDS, "context": ""}, context_v2_json=deficient_ctx)
 
@@ -230,9 +235,10 @@ class TestCiRcaSchemaEnforcement:
         import scripts.ops_data_portal as p
 
         deficient_ctx = {"schema_version": 1}
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: warn\n", encoding="utf-8")
-        with patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file):
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="at least 80 stripped characters"):
                 p.file_rec({**_CI_RCA_FIELDS, "context": "too short"}, context_v2_json=deficient_ctx)
 
@@ -256,9 +262,10 @@ class TestCiRcaSchemaEnforcement:
         import scripts.ops_data_portal as p
 
         deficient_ctx = {**_VALID_CONTEXT_V2, "why_chain": ["short", "also short", "still short"]}
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
-        with patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file):
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="CI_RCA_STRICT_MODE=strict"):
                 p.file_rec(dict(_CI_RCA_FIELDS), context_v2_json=deficient_ctx)
 

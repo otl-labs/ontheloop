@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fixtures.portal_project import use_project_at
+
 duckdb = pytest.importorskip("duckdb")
 
 
@@ -101,7 +103,7 @@ class TestComputeRisk:
         )
         with (
             patch("scripts.ops_data_portal.subprocess.run", return_value=self._radon_mock("file.py\n    F 1:0 f - A (1)\n")),
-            patch("scripts.ops_portal.risk_scoring._COVERAGE_XML", coverage_xml),
+            use_project_at(tmp_path),
         ):
             from scripts.ops_data_portal import compute_risk
 

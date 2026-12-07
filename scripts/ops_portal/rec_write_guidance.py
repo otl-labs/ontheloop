@@ -17,11 +17,19 @@ from typing import Any
 
 import yaml
 
-from scripts.ops_portal._common import ROOT as _ROOT
+from scripts.paths import contract, role
 
-_DEFAULT_REGISTRY = _ROOT / "config" / "agent" / "data_quality" / "source_registry.yaml"
-_DEFAULT_OPS_YAML = _ROOT / "config" / "agent" / "data_quality" / "ops.yaml"
-_DEFAULT_GLOSSARY = _ROOT / "docs" / "contracts" / "glossary.yaml"
+
+def _default_registry() -> Path:
+    return role("data_quality") / "source_registry.yaml"
+
+
+def _default_ops_yaml() -> Path:
+    return role("data_quality") / "ops.yaml"
+
+
+def _default_glossary() -> Path:
+    return contract("glossary.yaml")
 
 
 @lru_cache(maxsize=4)
@@ -32,7 +40,7 @@ def _load_registry_cached(registry_path: Path) -> tuple[dict, ...]:
 
 def load_source_registry(registry_path: Path | None = None) -> list[dict]:
     """Return all entries from source_registry.yaml as a list of dicts."""
-    path = registry_path or _DEFAULT_REGISTRY
+    path = registry_path or _default_registry()
     return list(_load_registry_cached(path))
 
 
@@ -93,7 +101,7 @@ def get_rec_write_guidance(
         source = ops_yaml_path
         ops_yaml_path = None
 
-    ops_path = ops_yaml_path or _DEFAULT_OPS_YAML
+    ops_path = ops_yaml_path or _default_ops_yaml()
     data = yaml.safe_load(ops_path.read_text(encoding="utf-8"))
 
     guidance: dict[str, dict[str, Any]] = {}
@@ -240,7 +248,7 @@ def get_rec_write_guidance(
             ),
         }
 
-    glossary = glossary_path or _DEFAULT_GLOSSARY
+    glossary = glossary_path or _default_glossary()
     if glossary.is_file():
         contract = yaml.safe_load(glossary.read_text(encoding="utf-8"))
         words = contract["relative_words"]

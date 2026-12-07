@@ -11,10 +11,12 @@ import pytest
 from scripts import contract_rules
 from scripts.ops_portal import write_validators as wv
 from scripts.ops_portal.write_validators import LintResult, gate_write
+from scripts.paths import contract, use_project
 from tests.fixtures.ducklake_fakes import ops_rec_fields
 from tests.fixtures.ops_portal_records import VALID_FIELDS
 from tests.fixtures.ops_rec_rows import reader_rec_row, writer_stand_in
 from tests.fixtures.portal_gate import assert_portal_gate_clean
+from tests.fixtures.project_root import make_fixture_project
 
 _BAD_TITLE = "Fix the platform runner for retries"
 
@@ -54,11 +56,13 @@ def test_every_advisory_finding_is_collected() -> None:
 
 def test_unloadable_glossary_is_an_error_result(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     for i, content in enumerate([None, "", "- just\n- a list\n", "relative_words: {platform: {}}\n"]):
-        path = tmp_path / f"glossary{i}.yaml"
-        if content is not None:
-            path.write_text(content, encoding="utf-8")
+        project = make_fixture_project(tmp_path / f"p{i}")
         wv._load_glossary.cache_clear()
-        with patch.object(wv, "_GLOSSARY_PATH", path):
+        with use_project(project):
+            if content is not None:
+                path = contract("glossary.yaml")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
             results = gate_write("ops_recommendations", {**ops_rec_fields(), "title": _BAD_TITLE}, insert=True)
         assert _by_column(results, "title").outcome == "error", content
         assert "glossary_lint error" in capsys.readouterr().err
