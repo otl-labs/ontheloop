@@ -15,7 +15,7 @@ plan_path: docs/plans/PLAN-plan-critic-calibration.yaml
 phase: >-
   T4.29 c4 (DUAL-RUN): the calibration and N lock rec-5805 owns, after rec-5762 (row registered), rec-5761 (read_tree
   opt-in), rec-5766 (count fixes), rec-5858 (the tool reads calibration inputs as registered), rec-5859 (/plan holds
-  the next push until the previous head's run completes) rec-5878 (cancelled_by_push timed from the next push) and rec-5901 (the read-back prints the N rule's inputs). c4 stays open until the flip plan reads N consecutive
+  the next push until the previous head's run completes) rec-5878 (cancelled_by_push timed from the next push), rec-5901 (the read-back prints the N rule's inputs), rec-5909 (the push hold reads the unfiltered run listing), in-session capture back after the 2026-12-04 outage, and a persona-image re-pin made after it (constraints[Window]). c4 stays open until the flip plan reads N consecutive
   counted plan PRs.
 closes_criteria: []
 cites: [dec:205, dec:221, dec:229, dec:235, dec:247]
@@ -84,13 +84,20 @@ verification_plan:
   - step: 2
     phase: pre-deploy
     action: >-
-      The prerequisites are on the branch's base (rec-5858, rec-5859, rec-5878 and rec-5901 acceptance nodes). Graduation is not this
-      plan's: the nodes are the prerequisite builds' own and graduate with them.
-    command: git fetch origin main --quiet && git merge-base --is-ancestor origin/main HEAD && bin/venv-python -m pytest tests/persona_contracts/test_findings_read.py::test_head_check_listing_reads_every_attempt tests/personas/test_dual_run_count.py::test_neutral_heads_sit_in_no_share_denominator tests/personas/test_dual_run_count.py::test_an_unstable_in_session_head_counts_as_a_changed_variance_head tests/personas/test_dual_run_plan_critic.py::test_a_rescout_required_check_reads_not_routed tests/personas/test_dual_run_plan_critic.py::test_plan_md_holds_the_next_push_until_the_previous_heads_run_completes tests/personas/test_dual_run_plan_critic.py::test_a_head_whose_run_ended_before_the_next_push_is_not_cancelled_by_push tests/personas/test_dual_run_plan_critic.py::test_the_read_back_prints_the_n_rule_inputs -q
+      The prerequisites are on the branch's base (rec-5858, rec-5859, rec-5878, rec-5901 and rec-5909 acceptance nodes). Graduation is not this
+      plan's: the nodes are the prerequisite builds' own and graduate with them. Then the capture check
+      (constraints[Window]) over the three UTC days ending on M's day, and the pin start check: no persona-image
+      input (config/persona_image.yaml build.files and build.copy) changed between the pin's source_commit and origin/main.
+    command: >-
+      git fetch origin main --quiet && git merge-base --is-ancestor origin/main HEAD && bin/venv-python -m pytest tests/persona_contracts/test_findings_read.py::test_head_check_listing_reads_every_attempt tests/personas/test_dual_run_count.py::test_neutral_heads_sit_in_no_share_denominator tests/personas/test_dual_run_count.py::test_an_unstable_in_session_head_counts_as_a_changed_variance_head tests/personas/test_dual_run_plan_critic.py::test_a_rescout_required_check_reads_not_routed tests/personas/test_dual_run_plan_critic.py::test_plan_md_holds_the_next_push_until_the_previous_heads_run_completes tests/personas/test_dual_run_plan_critic.py::test_a_head_whose_run_ended_before_the_next_push_is_not_cancelled_by_push tests/personas/test_dual_run_plan_critic.py::test_the_read_back_prints_the_n_rule_inputs tests/personas/test_dual_run_plan_critic.py::test_push_hold_reads_unfiltered_run_listings -q && bin/venv-python -m scripts.persona_contracts.findings_read --day-from <M day - 2> --day-to <M day> --lane in_session --profile agent_platform | grep -cE '"agent_type":[ ]"plan-critique"' && S="$(sed -n 's/^source_commit: "\([0-9a-f]*\)".*/\1/p' config/persona_image.yaml)" && git diff --quiet "$S" origin/main -- $(bin/venv-python -c "import yaml; b=yaml.safe_load(open('config/persona_image.yaml'))['build']; print(' '.join(b['files'] + b['copy']))") && echo pin-current
     expected: >-
-      The branch contains origin/main and seven passed (node names as the rec-5858, rec-5859, rec-5878 and rec-5901 builds landed
-      them, read from those recs' acceptance fields after their builds merge).
-    fix_if: A node is missing; a prerequisite has not merged, so the calibration has not started; wait for it.
+      The branch contains origin/main, eight passed (node names as the rec-5858, rec-5859, rec-5878, rec-5901 and rec-5909 builds landed
+      them, read from those recs' acceptance fields after their builds merge), and the capture check prints a count of at
+      least 1 (in-session plan-critique rows; checked 2026-12-07 over 2026-12-05: 24, 2026-12-06: 0, 2026-12-07: 0, so the three-day span), then pin-current
+      (checked 2026-12-07 against the #2741 pin: stale, requirements-persona.txt and project-configuration.yaml changed).
+    fix_if: >-
+      A node is missing or the pin is stale; the calibration has not started. Wait for the prerequisite, or ask the
+      coordinator for the re-pin (an agent opens it, the operator merges it, Decision 296; shared with rec-5753's window).
     hermetic: false
     graduation: not-applicable
   - step: 3
@@ -100,8 +107,16 @@ verification_plan:
       build's wake is a send_later check every 2 hours from D0 that lists newly merged plan PRs, which also feeds step
       4's 24-hour bound): for
       each of the first 10 merged plan PRs of the window by merge time whose round-1 head carries a clean in-session
-      critique, one fresh-context repeat critique of that head in a clean detached worktree. $SCRATCH is the build
-      session's scratchpad directory, <n> the PR number. The build session dispatches each repeat as the interim
+      critique, one fresh-context repeat critique of that head in a clean detached worktree. The repeats run in one
+      session started on or after D0 (UTC), because the in-session lane selects roots by session start day: the build
+      session started earlier, so at window start it asks the coordinator for a fresh repeat thread, which runs every
+      repeat and the capture gates below. A repeat thread started before D0, or resumed from such a session, is not read:
+      the coordinator starts another fresh thread, which repeats every head done so far. Capture gates read
+      findings_read.read_in_session from D0 through the day of the read, filtered to the head, counts only, no verdict
+      read: before a dispatch the original round-1 critique must return a row (else the head gives no pair and is
+      skipped for the next merged PR); after each repeat, a row with a final text beyond the original's must return.
+      $SCRATCH is the repeat
+      session's scratchpad directory, <n> the PR number. The repeat session dispatches each repeat as the interim
       coordinator (Decision 229 cl.1), as /plan dispatches critique. The dispatch is the planning skill's standard critique text
       with exactly one substitution: the worktree is the repository root, every command the critic runs runs there,
       and the plan path is the worktree's copy. The worktree's .venv is a symlink to the main checkout's; .gitignore's
@@ -116,8 +131,9 @@ verification_plan:
       since the round) as a possible cause.
     fix_if: >-
       The first repeat's PERSONA_RESULT lacks subject_sha equal to the head with subject_dirty false, or its own
-      in-session capture row is missing (findings_read.read_in_session over the repeat's day, filtered to that head;
-      no Actions lane, not a window read-back); stop and route the defect to this planner before more.
+      in-session capture row is missing (findings_read.read_in_session from D0 through the day of the read, filtered to
+      that head; no Actions lane, not a window read-back); stop and route the defect to this planner before more. A later
+      repeat with no row means capture went dark again: stop as for the first.
     hermetic: false
     graduation: not-applicable
   - step: 4
@@ -133,7 +149,8 @@ verification_plan:
       egress filter" (placement_rerun.py's SELF_CHECK_STEP signature, which that workflow does not re-run on a merged
       PR) is a placement stop: re-run it once more, not trip 5. While step 3 still has repeats due, the build session
       reads only the presence and conclusion of step-4 attempts, never verdict or finding text, and none on a PR whose
-      round-1 head is still due a repeat. gh REST is the route because thread sessions have no
+      round-1 head is still due a repeat. No step-4 re-run is issued before step 3's first repeat has passed its fix_if
+      (its own in-session capture row read), so job slots are not spent on heads that cannot pair. gh REST is the route because thread sessions have no
       GitHub MCP server (2026-11-30 ruling) and the job re-run endpoint is REST.
     command: gh api -X POST repos/otl-labs/ontheloop/actions/jobs/<run job id>/rerun
     expected: >-
@@ -225,15 +242,18 @@ verification_plan:
     after_merge_due_days: 2
   - step: 12
     phase: post-deploy
-    action: rec-5805 closed by the merge's Resolves trailer (pending after merge).
-    command: bin/venv-python -c "from src.common.ducklake_reader_client import make_reader; r=make_reader(profile='agent_platform'); print(r.named('recs_by_ids', ids='rec-5805')[0]['status'])"
-    expected: The printed status is closed.
-    fix_if: Still open; read the closure job's run on the merge commit.
-    hermetic: false
+    action: >-
+      rec-5805's acceptance node passes on main at the implementation merge, so the first all-PASS proof PR
+      (docs/plans/proof/plan-critic-calibration.yaml, post-merge-proof.yaml), which alone carries Resolves: rec-5805 (the
+      build PR carries none), can close it; whether it closed is read after that proof merge, outside the proof rows.
+    command: bin/venv-python -m pytest tests/personas/test_dual_run_plan_critic.py::test_plan_critic_row_is_counting_with_n_at_least_20 -q
+    expected: 1 passed on a checkout of the implementation merge
+    fix_if: The node fails on main; fix forward in a new PR before the proof PR, never by editing the acceptance.
+    hermetic: true
     graduation: waive
-    graduation_waiver_reason: a one-time post-merge read of warehouse state
+    graduation_waiver_reason: the node is test_obligations[0]'s, graduated by the build; this step only re-reads it on the merged main
     after_merge: true
-    after_merge_reason: the Resolves trailer closes rec-5805 only on the squash merge
+    after_merge_reason: the acceptance must hold on the merged main the proof PR's trailer closes against
     after_merge_due_days: 2
 test_obligations:
   - source: docs/contracts/persona-dual-run.yaml
@@ -250,15 +270,19 @@ constraints:
     paired_prs, which rec-5901's tool prints over closed window PRs), never derived by the build.
     The break count, divergent_high count and any Actions-lane verdict share are never inputs (Decision 221 cl.4).
   - >-
-    Window: M is the latest of the rec-5858, rec-5859, rec-5878 and rec-5901 build merge commits. D0 starts as the UTC day after M's day, so
+    Window: M is the merge commit of the persona-image pin PR that passes step 2's pin start check, merged after the rec-5858, rec-5859, rec-5878, rec-5901 and rec-5909 build merges and after the capture-restored point R = 2026-12-05T18:00:28Z (the first harness-keyed telemetry_root_sessions row after the 2026-12-04T18:28Z outage); the #2741 pin is stale (image inputs changed after it), so the build asks the coordinator for the re-pin, timed with rec-5753's window, which shares it; no window day precedes M. Planner threads that critique window plan PRs start on or after D0 (new dispatches are); an original round read as no_pair because its session started before the lane's lookback is a no-pair head, never cured by changing the window. Capture check: findings_read --lane in_session over the three UTC days ending on M's day prints at least one plan-critique row (step 2); while it prints none, no window opens and the build routes to this planner (rec-6055 to rec-6057 are the held fallback). D0 starts as the UTC day after M's day, so
     the tool's day-granular run index (dual_run --day-from) holds no run older than M. The tool reads each listed PR
     whole, so a straddler, a plan PR in step 5's prs[] created before M (gh REST pulls/<n> created_at), would bring
     pre-M heads in; while step 5's read-back holds one, D0 moves to the UTC day after that straddler's last plan_critic
     Actions run and step 5 is read again (a pre-registered window rule, not a cure). The same move is tracked
-    verdict-free before every step-3 or step-4 head pick: the build lists open plan PRs created before M and the
-    created_at of their persona-verdict runs (presence only, no check or comment text) and sets the current D0 to the
-    UTC day after the latest such run, so heads are picked only from plan PRs created after M whose first plan_critic
-    Actions run is on or after the current D0. A pick a later move drops is replaced, step-3 repeats included, until
+    verdict-free before every step-3 or step-4 head pick, and once more at window close before D1 is fixed and step 5
+    runs: the build lists every plan PR, in any state, with a persona-verdict run created on or after the current D0
+    (dual_run window_pr_numbers over the current D0 through today, plus gh REST pulls/<n> created_at; presence only, no
+    check or comment text), and for those created before M sets the current D0 to the UTC day after their latest such
+    run (the maximum over the run index entries of the PR's commits), so heads are picked only from plan PRs created after M whose first plan_critic
+    Actions run is on or after the current D0. At window start the build also asks the coordinator to keep open plan
+    PRs created before M from receiving pushes until the read-back (merge them as they are, or close them and continue on
+    a new PR). A pick a later move drops is replaced, step-3 repeats included, until
     the first read-back; step 5 then confirms the window rather than discovering it. The window is then exactly the
     plan PRs step 5's final read-back lists, all created after M, and every trip and window minimum reads that final
     read-back's own figures. D1 and the D0 + 7 cap count from the first D0. The window closes on the first day
@@ -334,6 +358,9 @@ context:
     reports them as pending after merge, not as missing pre-merge evidence.
   - "rec-5878 (filed 12-01 by the rec-5859 planner): pairing.actions_loss times cancelled_by_push from the next head's commit, which the push hold makes earlier than its push; added as a prerequisite because it moves no_verdict_share (trip 6)."
   - "rec-5901 (filed 2026-12-02 from PCC7-01): the read-back prints per-head in_session_revise and n_rule_inputs, so a and b are read, not derived; a dual_run tree change, so it lands before the window (it moves M)."
+  - "rec-5909 (filed 2026-12-02 from the rec-5904 build): filtered Actions run listings lag 10+ minutes, so the rec-5859 push hold saw no run and went ahead; added as a prerequisite because the window measures the hold (cancelled_by_push, trip 6), and it moves M."
+  - "Capture outage (rec-6049): no project-thread session was captured from 2026-12-04T18:28Z to about 2026-12-05T18:00Z, so the in-session lane paired no head and the 2026-12-05 window is void; picks made before the new M (the #2801 repeat) count for nothing. Amendment 2026-12-05 made rec-6057 a prerequisite; fresh threads capture again since 2026-12-05T18:00Z and the operator held rec-6055 to rec-6057 as a fallback (2026-12-07 10:17Z), so amendment 2026-12-07 replaces that prerequisite with the capture check (constraints[Window]) and this amendment's merge in M. Step 3's first-repeat capture row and the step-4 gate stay the live proof. Amendment 2026-12-07 (2), relayed from the build with rec-5753's #2822: M is the next persona-image re-pin merge after R, since the #2741 pin is stale and a re-pin inside the window is a reset; repeats run in a fresh thread started on or after D0, since the in-session lane selects sessions by start day. Amendment 2026-12-07 (3), from rec-5753's critique CRG1-05 (#2822): straddlers are listed in any state from the tool's window listing (dual_run window_pr_numbers), before every pick and again at window close, not from open PRs only; pre-M open plan PRs are held from pushes."
+  - "Proof gating (post-merge-proof.yaml, rec-5854; amendment 2026-12-06): steps 11 and 12 carry after_merge_due_days, so this plan is proof-gated: the build PR carries no Resolves trailer, and Resolves: rec-5805 rides the first all-PASS proof PR. Step 12 was 'rec-5805 closed', which as a proof row could never read PASS before the diff carrying the closing trailer; it now proves the acceptance node passes on main (as rec-5994 amendment 5)."
   - "Siblings not in scope: rec-5753 (code_reviewer calibration), rec-5809 (decision_scout calibration)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8c34e7843f9af7af08834c01c794e28d0a50b5cf4b4ef6167195e927589f5195"}
@@ -461,7 +488,7 @@ pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
-  - rec-5858, rec-5859, rec-5878 and rec-5901 builds merged on main (step 2)
+  - rec-5858, rec-5859, rec-5878, rec-5901 and rec-5909 builds merged on main, and the capture check passes (step 2)
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:

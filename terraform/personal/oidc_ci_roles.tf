@@ -259,6 +259,19 @@ data "aws_iam_policy_document" "github_ci_branch" {
     resources = ["arn:aws:cloudwatch:${var.aws_region}:${var.account_id}:alarm:platform-security-*"]
   }
 
+  # rec-6000: the convergence-health liveness sweep heartbeat metric. The metric API has no resource-level scoping, so the
+  # grant is constrained to the heartbeat namespace by condition (ducklake_maintenance.tf precedent).
+  statement {
+    sid       = "ConvergenceHealthHeartbeatPut"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["AgentPlatform/ConvergenceHealth"]
+    }
+  }
+
   statement {
     sid       = "SecurityDetectorLivenessTopicRead"
     effect    = "Allow"

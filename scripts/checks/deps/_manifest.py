@@ -57,6 +57,14 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_range_legs",
+        module="scripts.checks.deps.validate_range_legs",
+        attr="validate_range_legs",
+        # Full tier only: the census reads every module of every full-tier check's closure, so a --pre selection
+        # would need a repo-wide glob (Decision 235 cl.1 forbids loosening the paydown guard for it).
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_pre_glob_closure",
         module="scripts.checks.deps.validate_pre_glob_closure",
         attr="validate_pre_glob_closure",
@@ -93,6 +101,8 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_precommit_scope.py",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
+            "scripts/checks/_range_legs.py",
+            "scripts/checks/verification/_graduation_git.py",
             "scripts/checks/_budget_recs.py",
             "scripts/checks/_terraform.py",
             "scripts/checks/validation_result.py",

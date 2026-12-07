@@ -3,6 +3,7 @@ handoff_policy:
   full_validation_required_before_commit: true
   timeout_disposition: blocked
 slug: dual-run-disposition-pass
+implementation_declared: true
 intent: >-
   Dispose the plan_critic and code_reviewer dual-run backlog (read-back window 2026-11-30..2026-12-03, about 140 items)
   through evidence cards a blind judge marks claim by claim without learning which lane made a claim (a "holds" needs
@@ -23,14 +24,14 @@ scope:
   - file: scripts/personas/disposition/__init__.py
     action: Create
     purpose: >-
-      Facade package (Decision 80/104/124 pattern) re-exporting the public surface of packets, derive and gate. Lives outside
+      Facade package (Decision 80/104/124 pattern) re-exporting the public surface of packets, derive, report and gate. Lives outside
       scripts/personas/dual_run/, whose git tree hash is a registered reset source, so later fixes to the pass tooling
       never reset a count.
   - file: scripts/personas/disposition/__main__.py
     action: Create
     purpose: >-
       CLI `bin/venv-python -m scripts.personas.disposition <subcommand> --dir <pass dir>` with subcommands packets,
-      tells, sample, gate, records, coverage (with --planned) and report (behaviour in packets.py, screen.py, gate.py and derive.py). --dir must
+      tells, sample, gate, records, coverage (with --planned) and report (behaviour in packets.py, screen.py, gate.py, derive.py and report.py). --dir must
       resolve (Path.resolve, symlinks followed) outside the repository checkout, the checkout root read through
       scripts.paths (current().project_root, never Path(__file__).parents[N], which validate_file_location_roots
       counts), refused otherwise with exit 2, because packets, cards, keys, texts and judgements hold
@@ -157,13 +158,23 @@ scope:
       deterministic_candidate and check_sketch (at most 200 characters, no finding text: records refuses a sketch
       sharing a run of 6 or more words with the claim's raw or normalised title) from the cause-giving claim's judge
       mark, disposed_on today and registration_sha256 the read-back JSON's own registration_sha256 (the registration
-      the item was found under; refused when the read-back lacks it); it never rewrites an existing file. coverage
+      the item was found under; refused when the read-back lacks it); it never rewrites an existing file. Before writing, records refuses
+      (exit 1, no file written) unless head_sha fullmatches ^[0-9a-f]{40}$, registration_sha256 ^[0-9a-f]{64}$,
+      in_session_run_ref is null or fullmatches ^toolu_[A-Za-z0-9]{24}$, and actions_run_ref is null or fullmatches
+      ^litellm:gha:[0-9]+/[0-9]+/run/[0-9]+/run$. Only then does the top-level line (^<field>: in the yaml.safe_dump output) of
+      head_sha, registration_sha256 and in_session_run_ref end with the inline comment "# pragma: allowlist secret"
+      (repository precedent: config/telemetry/arrival.yaml), so the detect-secrets pre-commit hook passes with
+      .secrets.baseline unchanged and the pragma only ever exempts a value of a closed hash/ref grammar over values copied from the read-back; no other line
+      carries it (actions_run_ref does not trip the hook), so subject and check_sketch are still
+      scanned, and the parsed record is unchanged. coverage
       lists every read-back item as recorded, undecided (masked_subject, name_collision, unhandled_kind,
       unjudgeable_claim, no_decisive_claim, outcome_mismatch or cannot_determine), excluded, open or already_recorded,
       and prints "unaccounted <n>", one "undecided <reason> <n>" line per reason, and "new_files <n>" (git diff --name-only --diff-filter=A origin/main...HEAD under
       audits/dual-run/<persona>/); it exits 1 when unaccounted is above 0, outcome_mismatch above 0, or the combined
-      unjudgeable_claim, no_decisive_claim, unhandled_kind, cannot_determine and open count above 25% of the persona's
-      read-back items (the item_outcomes bounds), tested by test_coverage_exits_1_on_a_bound_breach. coverage --planned
+      unjudgeable_claim, no_decisive_claim, unhandled_kind, cannot_determine and open count above the persona's limit
+      (the item_outcomes bounds: plan_critic 25% of its read-back items, floor; code_reviewer 3 items, operator 2026-12-06,
+      of which at most 1 may be other than an actions_only_high cannot_determine item); a persona with no limit entry is
+      a typed error (exit 2, no default); tested by test_coverage_exits_1_on_a_bound_breach. coverage --planned
       computes every item's decision from the judgements and gate.json without writing (refusing as records does on a
       missing, non-PASS or stale gate.json), reads would-record in place of
       recorded and applies the same bounds, so a breach stops the pass before any record exists. report writes <dir>/REPORT.md, labelled "single blind judge
@@ -175,7 +186,8 @@ scope:
       Loop; then the report-only repeat diagnostic (a same-model re-judge of the 20 decisive claims in <dir>/repeat-sample.json
       under the same rubric, per-class agreement, never authorizing records) beside the 2026-12-04 development figures;
       then erring_lane by area (cost, taste, risk, technical) and by impact (approach, local) per persona, the
-      undecided list, and the three blindness residuals (the unknown anchor falls unevenly by lane, a frequency signal the judge is never
+      undecided list (each code_reviewer cannot_determine item named by PR, head and kind, labelled "unchecked: evidence outside
+      the repository"), and the three blindness residuals (the unknown anchor falls unevenly by lane, a frequency signal the judge is never
       told to read; cards never read gate_rounds or finding-naming context rows;
       critique-id citations inside quoted plan text are elided as [finding-ref]).
   - file: scripts/personas/disposition/gate.py
@@ -203,7 +215,7 @@ scope:
       judge or card writer re-runs that input once; still failing is stop trip 2); unverified refs on an input not
       listed in a previous gate.json's rerun list -> RERUN, listing those inputs (the build re-runs card writer and
       judge for them once); unverified refs on an input that was listed -> that mark is demoted to cannot (decide reads
-      cannot_determine, inside the 25% bound) and listed; otherwise PASS. It prints per persona and mark class the
+      cannot_determine, inside the persona's item_outcomes bound) and listed; otherwise PASS. It prints per persona and mark class the
       marks, verified refs, unverified refs and demotions, and writes <dir>/gate.json with the outcome, the rerun list,
       the demoted claim ids and a sha256 digest over judgements/<persona>/, cards/<persona>/, packets/<persona>/,
       key-<persona>.json and titles.json; records and coverage --planned both refuse (exit 1) when gate.json is
@@ -238,7 +250,8 @@ scope:
   - file: tests/personas/test_disposition.py
     action: Create
     purpose: >-
-      Nodes: test_packets_carry_no_lane_tell, test_seeded_shuffle_and_key_round_trip,
+      Node descriptions for both test files: the ten nodes the test_disposition_records.py row names live in that file
+      and every other node below lives here. Nodes: test_packets_carry_no_lane_tell, test_seeded_shuffle_and_key_round_trip,
       test_decide_table (parametrised over all 50 cells of derive's grid, asserting erring_lane and cause_class), test_input_asymmetry_only_where_the_row_lists_it,
       test_records_validate_against_row_vocabularies, test_no_record_for_open_excluded_recorded_or_undecided_items,
       test_masked_or_colliding_subjects_get_no_record, test_records_refuse_without_a_passing_gate,
@@ -251,7 +264,11 @@ scope:
       test_registration_sha_comes_from_the_readback, test_decisive_claims_match_judge_unmatched_in_session (break and
       divergent_high fixtures: the decisive set equals judge.judge's unmatched_in_session, and a matched in-session
       blocking claim the judge did not group with its Actions match is not decisive), test_cause_override_spares_severity_cells, test_tells_flag_critique_id_shapes,
-      test_sample_leans_to_cost_taste_risk, test_sample_keeps_code_reviewer_floor, test_title_reader_takes_claim_text_after_a_marker_line
+      test_sample_leans_to_cost_taste_risk, test_sample_keeps_code_reviewer_floor,
+      test_records_pragma_only_hash_and_ref_lines (the pragma sits on exactly the top-level head_sha,
+      in_session_run_ref and registration_sha256 lines, never on actions_run_ref, subject, check_sketch or change_id, and
+      yaml.safe_load of the file equals the Record; a head_sha, registration_sha256 or either run ref outside its grammar,
+      such as a token-shaped string, is refused with exit 1 and no file written), test_title_reader_takes_claim_text_after_a_marker_line
       (a marker-only title line takes the next line's claim text; a next line carrying another finding id drops the
       claim; an earlier cross-reference to the id is passed over for its definitional line; an id written as
       <id>:<anchor> in the result is found by its part before the first ":", and never on the PERSONA_RESULT line;
@@ -279,6 +296,19 @@ scope:
       the gate). The build branch's operator-mark nodes (test_operator_marks_replace_judge_holds_and_severity,
       test_gate_counts_only_operator_judged_claims, test_gate_falls_back_to_llm_repeat) are deleted; they exist only
       on the unmerged build branch, so no merged assertion is weakened.
+  - file: scripts/personas/disposition/report.py
+    action: Create
+    purpose: >-
+      The report subcommand's REPORT.md and PR-body figures, split out of derive.py to keep it under 500 SLOC; behaviour
+      exactly as the derive.py row's report text (headline, undecided list with the unchecked label, residuals).
+  - file: tests/personas/test_disposition_records.py
+    action: Create
+    purpose: >-
+      The records, coverage and report nodes, split out of test_disposition.py for the 500-SLOC limit (Decision 128):
+      test_records_validate_against_row_vocabularies, test_no_record_for_open_excluded_recorded_or_undecided_items, test_masked_or_colliding_subjects_get_no_record, test_records_refuse_without_a_passing_gate, test_check_sketch_refuses_title_text, test_registration_sha_comes_from_the_readback, test_records_pragma_only_hash_and_ref_lines, test_committed_records_parse, test_coverage_exits_1_on_a_bound_breach, test_report_headline_splits_in_session_blocks,
+      plus the build's own test_coverage_bounds_per_persona and test_cli_exits_2_for_a_persona_with_no_limit, which share the
+      coverage helper; the helpers these nodes use move with them and are never imported from another test module
+      (Decision 131 cl.2); each node's behaviour is as the test_disposition.py row and test_obligations describe it.
   - file: audits/dual-run/plan_critic/
     action: Create
     purpose: >-
@@ -288,8 +318,116 @@ scope:
     purpose: >-
       One record per decided code_reviewer backlog item, written by the records subcommand, except PR 2610 head
       befa777a4b9c and PR 2639 head 21d13c37bdd1, whose records PLAN-code-reviewer-calibration (rec-5753) writes.
+  - {file: audits/dual-run/code_reviewer/4786d15b79cc-370e6b2357b9.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/code_reviewer/b4ef6e6141dc-04228ac952f3.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/020e58a0ec3e-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/05940056083f-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/0b3ba292a7f7-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/0da4bfa0bbde-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/0da4bfa0bbde-6a99db04d6f1.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/0da4bfa0bbde-6aa0c8da04af.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/0da4bfa0bbde-87b7ebe017d8.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/0da4bfa0bbde-8e141c683971.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/0da4bfa0bbde-b833b2c0ec3e.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/0da4bfa0bbde-ebb7f18550ec.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/1123fa577442-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/1123fa577442-2d19a6472e66.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/1123fa577442-687f6b30bbce.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/12b1ab1e7cf8-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/12b1ab1e7cf8-8b2a001fed3a.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/12b1ab1e7cf8-b833b2c0ec3e.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/157b1981979e-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/157b1981979e-70953206107a.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/157b1981979e-a9d0ce2a1527.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/157b1981979e-baf1c1cb0e5e.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/1791191dbdbc-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/194aac2d5177-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/249944f3ea9b-00a821ace9fe.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/249944f3ea9b-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/249944f3ea9b-72d3c9cb8508.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/249944f3ea9b-8be313d1aedf.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/282c7b48007a-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/282c7b48007a-87efa1cf40e4.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/2caa66b99706-6647132cfa53.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/38c6dc3e96e8-431da732842c.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/3a677e3ace22-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/3a677e3ace22-83dc955a3894.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/3a677e3ace22-e53e38374c70.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/3bc6432d4667-e042b29c7f15.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/3dac19d1ad94-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/3dac19d1ad94-3b74578eb7fb.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/49910eb4335e-9b345f49d425.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/50bd3465d38a-b833b2c0ec3e.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/59fdcc35a7e5-1f866ce0570e.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/5cb2f2597da6-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/5cb2f2597da6-17421ba88694.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/5cb2f2597da6-5bd682668259.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/7313f1e4080a-b833b2c0ec3e.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/7deb049f360a-10c705e60b9d.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/851cc53b1e38-99f0e33ac8b8.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/860b9bd1ddd6-210c52e2ea59.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/92ff5f08cac8-919de55af3d9.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/92ff5f08cac8-b833b2c0ec3e.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/95ceac39cec9-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/95ceac39cec9-13eb1eac20c8.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/95ceac39cec9-33c96b7a7b17.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/97831e832578-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/97831e832578-a56a2da86e00.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/97831e832578-d4a2cd3ec4bd.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/99eefda18f17-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/99eefda18f17-7d6ce3ecd04b.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/99eefda18f17-bdc3d6194393.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a26c5b63f8bf-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a26c5b63f8bf-13eb1eac20c8.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a26c5b63f8bf-83e2a34e765c.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a26c5b63f8bf-93fd88b504e3.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a26c5b63f8bf-b7ed081ddf4f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a26c5b63f8bf-be268a1291f1.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a55a3fc1e5f0-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a72ea0db4e90-509b68a197cb.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a72ea0db4e90-8f1362230915.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a86d405ee967-00c870ea14e2.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a86d405ee967-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a86d405ee967-1bc5b0597689.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a8cbecea8eb6-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a8cbecea8eb6-d808aaaf8599.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/a8cbecea8eb6-deeea23f0f10.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/b2a9d2c3e476-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/b2a9d2c3e476-19b0dbfa22c9.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/b2a9d2c3e476-6aa0c8da04af.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/b4c43625a2c6-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/b4c43625a2c6-58a39bff80ec.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/b4c517a22d1d-c42498cae37d.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/b81cb1af643b-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/b81cb1af643b-eba9b3f8d8ee.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/bc6b0da74cef-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/bc6b0da74cef-270ac2c3e6b5.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/bc6b0da74cef-c5de4f72067d.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/c2e56c37f466-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/c2e56c37f466-deeea23f0f10.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/cb43e91773c1-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/d112085c2890-00c870ea14e2.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/d112085c2890-0e36d2c92e8d.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/d112085c2890-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/d112085c2890-5f925f53ff5c.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/d112085c2890-cf2e87a2cf90.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/d3f6af4ba80d-eef72f65cf72.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/da3a968e2cb4-043ba1f12c4d.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/da3a968e2cb4-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/da3a968e2cb4-2984d60d35d2.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/e06eb953a157-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/e06eb953a157-aece441e5b6f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/e06eb953a157-db5370f8629f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/ea71e23c1ba5-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/ea71e23c1ba5-33c96b7a7b17.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/f8c2c2c25c78-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/f8c2c2c25c78-f4e8b4a96bf2.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/faa04e64de7e-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/fdcbdfcae0bd-11e221bd1b7f.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/fdcbdfcae0bd-5bd682668259.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
+  - {file: audits/dual-run/plan_critic/fdcbdfcae0bd-cd48df2b515c.yaml, action: Create, purpose: "one disposition record written by records (records.record_name), listed because the scope check matches exact paths"}
 bundled_recommendations: [rec-5994]
-followon_recs: [rec-6032]
+followon_recs: [rec-6032, rec-6038]
 infrastructure_dependencies: []
 acceptance_criteria:
   - The dual-run read-back prints strengths with erring_lane by cause_class per persona (rec-5994 acceptance node).
@@ -309,27 +447,30 @@ verification_plan:
       tests/personas/test_disposition.py::test_cannot_guard_precedes_grouping
       tests/personas/test_disposition.py::test_cause_override_spares_severity_cells
       tests/personas/test_disposition.py::test_cells_key_set_is_complete
-      tests/personas/test_disposition.py::test_check_sketch_refuses_title_text
-      tests/personas/test_disposition.py::test_committed_records_parse tests/personas/test_disposition.py::test_decide_table
+      tests/personas/test_disposition_records.py::test_check_sketch_refuses_title_text
+      tests/personas/test_disposition_records.py::test_committed_records_parse tests/personas/test_disposition.py::test_decide_table
       tests/personas/test_disposition.py::test_decisive_claims_match_judge_unmatched_in_session
       tests/personas/test_disposition.py::test_dir_inside_checkout_is_refused
       tests/personas/test_disposition_gate.py::test_gate_requires_evidence_for_every_holds
       tests/personas/test_disposition_gate.py::test_gate_requires_a_judgement_per_input
       tests/personas/test_disposition.py::test_input_asymmetry_only_where_the_row_lists_it
-      tests/personas/test_disposition.py::test_masked_or_colliding_subjects_get_no_record
-      tests/personas/test_disposition.py::test_no_record_for_open_excluded_recorded_or_undecided_items
+      tests/personas/test_disposition_records.py::test_masked_or_colliding_subjects_get_no_record
+      tests/personas/test_disposition_records.py::test_no_record_for_open_excluded_recorded_or_undecided_items
       tests/personas/test_disposition.py::test_title_reader_takes_claim_text_after_a_marker_line
-      tests/personas/test_disposition.py::test_report_headline_splits_in_session_blocks
+      tests/personas/test_disposition_records.py::test_report_headline_splits_in_session_blocks
       tests/personas/test_disposition_gate.py::test_gate_requires_evidence_for_not_and_two_for_either
       tests/personas/test_disposition_gate.py::test_gate_refuses_a_judgement_of_another_rubric
       tests/personas/test_disposition_gate.py::test_gate_evaluates_card_facts_at_head
       tests/personas/test_disposition_gate.py::test_records_refuse_a_stale_gate
       tests/personas/test_disposition.py::test_decisive_sample_is_seeded_and_decisive_only
-      tests/personas/test_disposition.py::test_coverage_exits_1_on_a_bound_breach
+      tests/personas/test_disposition_records.py::test_coverage_exits_1_on_a_bound_breach
+      tests/personas/test_disposition_records.py::test_coverage_bounds_per_persona
+      tests/personas/test_disposition_records.py::test_cli_exits_2_for_a_persona_with_no_limit
       tests/personas/test_disposition.py::test_packets_carry_no_lane_tell
-      tests/personas/test_disposition.py::test_records_refuse_without_a_passing_gate
-      tests/personas/test_disposition.py::test_records_validate_against_row_vocabularies
-      tests/personas/test_disposition.py::test_registration_sha_comes_from_the_readback
+      tests/personas/test_disposition_records.py::test_records_refuse_without_a_passing_gate
+      tests/personas/test_disposition_records.py::test_records_pragma_only_hash_and_ref_lines
+      tests/personas/test_disposition_records.py::test_records_validate_against_row_vocabularies
+      tests/personas/test_disposition_records.py::test_registration_sha_comes_from_the_readback
       tests/personas/test_disposition.py::test_sample_keeps_code_reviewer_floor
       tests/personas/test_disposition.py::test_sample_leans_to_cost_taste_risk
       tests/personas/test_disposition.py::test_seeded_shuffle_and_key_round_trip
@@ -381,8 +522,8 @@ verification_plan:
       for p in plan_critic code_reviewer; do bin/venv-python -m scripts.personas.disposition coverage --planned
       --dir /mnt/project-files/dual-run-disposition-pass/run --persona "$p"
       --readback "/mnt/project-files/dual-run-disposition-pass/run/readback-$p.json" || exit 1; done
-    expected: each persona prints unaccounted 0 and undecided outcome_mismatch 0, its unjudgeable_claim, no_decisive_claim, unhandled_kind, cannot_determine and open counts together at most 25% of its read-back items (the item_outcomes bound), and any no_decisive_claim item is a break (divergent_high has at least one unmatched in-session claim by judge.py's definition) and is listed in the PR body
-    fix_if: the 25% bound is exceeded, write no further record, stop and report to this plan's planner; an item is unaccounted, fix the cause in code (never relabel it to clear the count) and re-run; an outcome_mismatch above 0, or a divergent_high item reading no_decisive_claim, means packets' recomputation disagrees with the read-back, so write no further record, stop and report to this plan's planner for an amendment
+    expected: each persona prints unaccounted 0 and undecided outcome_mismatch 0, its unjudgeable_claim, no_decisive_claim, unhandled_kind, cannot_determine and open counts together within its item_outcomes bound (plan_critic at most 25% of its read-back items, floor; code_reviewer at most 3, of which at most 1 is other than an actions_only_high cannot_determine item), and any no_decisive_claim item is a break (divergent_high has at least one unmatched in-session claim by judge.py's definition) and is listed in the PR body
+    fix_if: the bound is exceeded, write no further record, stop and report to this plan's planner; an item is unaccounted, fix the cause in code (never relabel it to clear the count) and re-run; an outcome_mismatch above 0, or a divergent_high item reading no_decisive_claim, means packets' recomputation disagrees with the read-back, so write no further record, stop and report to this plan's planner for an amendment
     hermetic: false
     graduation: waive
     graduation_waiver_reason: reads transient pass-directory state on the shared network mount, outside the repository; it cannot run as a CI regression guard
@@ -401,9 +542,9 @@ verification_plan:
   - step: 7
     phase: pre-deploy
     action: No pass material is tracked in the repository.
-    command: git diff --name-only origin/main...HEAD | grep -vE '^(scripts/personas/disposition/[a-z_]+\.py|scripts/personas/dual_run/(records|__main__)\.py|tests/personas/test_(dual_run_strengths|disposition|disposition_gate)\.py|docs/contracts/release-classification\.yaml|docs/plans/PLAN-dual-run-disposition-pass\.yaml|config/agent/verification_registry/entries/dual-run-disposition-pass-units\.yaml|audits/dual-run/(plan_critic|code_reviewer)/[0-9a-f]{12}-[0-9a-f]{12}\.yaml)$' | wc -l
+    command: git diff --name-only origin/main...HEAD | grep -vE '^(scripts/personas/disposition/[a-z_]+\.py|scripts/personas/dual_run/(records|__main__)\.py|tests/personas/test_(dual_run_strengths|disposition|disposition_gate|disposition_records)\.py|docs/contracts/release-classification\.yaml|docs/plans/PLAN-dual-run-disposition-pass\.yaml|config/agent/verification_registry/entries/dual-run-disposition-pass-units\.yaml|audits/dual-run/(plan_critic|code_reviewer)/[0-9a-f]{12}-[0-9a-f]{12}\.yaml)$' | wc -l
     expected: prints 0
-    fix_if: a packet, card, key, text or other file is tracked; remove it from the branch
+    fix_if: a packet, card, key, text or other file is tracked; remove it from the branch. A changed .secrets.baseline means a record line lacks the pragma; fix the writer and rewrite the uncommitted records, never regenerate or hand-edit the baseline
     hermetic: false
     graduation: waive
     graduation_waiver_reason: PR-relative diff against origin/main; it collapses to nothing on main, so it cannot stand as a regression guard
@@ -427,19 +568,132 @@ verification_plan:
     fix_if: the read fails on the reader HTTP 500 three times; mark the step UNPROVEN linked to rec-5913; a wrong count is a defect in strengths
     hermetic: false
     after_merge: true
-    after_merge_reason: load_records reads records from origin/main only, so the window's records count only after the merge
+    after_merge_reason: load_records reads records from origin/main only, so the window's records count only after the merge; the proof row's evidence_url is a comment on the proof PR (post-merge-proof.yaml pr_comment shape) carrying this step's printed counts per persona and the main sha read, counts only, no finding text
     after_merge_due_days: 3
   - step: 10
     phase: post-deploy
-    action: rec-5994 is closed by the merge's Resolves trailer.
-    command: bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader; print(fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5994'])[0][0]['status'])"
-    expected: prints closed
-    fix_if: still open; read the closure job's run and its acceptance result
-    hermetic: false
+    action: rec-5994's acceptance node passes on main at the implementation merge, so the first all-PASS proof PR (docs/plans/proof/dual-run-disposition-pass.yaml, post-merge-proof.yaml), which alone carries Resolves rec-5994 (the build PR carries none), can close it. After that proof merge the proof PR's session expects the proof merge's own trailer-closure run to print TRAILER-RANGE DEFERRED for rec-5994 (a docs/plans-only push runs the fast tier and writes no junit, so a junit-routed rec waits for its covering run; this is not a refusal), names the covering push with bin/venv-python -m scripts.ci.trailer_range covering --sha <proof merge sha> (it prints that push's head sha; the session reports that sha's ci.yml push run URL; on COVERING pending it waits for the next full-tier push to main and re-runs; on exit 2 it reports the output and leaves the rec open under rec-6038), and after that run's trailer-closure job reads rec-5994's status with the reader (fetch_recs_by_ids, profile agent_platform) and expects closed; it never closes the rec by hand. If the proof merge itself ran the full tier (its diff reached outside docs/plans/), its own trailer-closure job closes rec-5994 and no covering lookup is needed. This read is not a proof row (residual owned by rec-6038).
+    command: bin/venv-python -m pytest tests/personas/test_dual_run_strengths.py::test_read_back_prints_erring_lane_by_cause_class -q
+    expected: 1 passed; evidence_url is the main-validate job of the ci.yml push run at the implementation merge sha, which runs this node
+    fix_if: the node fails on main; fix forward in a new PR before the proof PR, never by editing the acceptance
+    hermetic: true
     after_merge: true
-    after_merge_reason: the closure job runs on the merge commit
+    after_merge_reason: the acceptance must hold on the merged main the proof PR's trailer closes against
     after_merge_due_days: 1
 test_obligations:
+  - {source: audits/dual-run/code_reviewer/4786d15b79cc-370e6b2357b9.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/code_reviewer/b4ef6e6141dc-04228ac952f3.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/020e58a0ec3e-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/05940056083f-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/0b3ba292a7f7-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/0da4bfa0bbde-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/0da4bfa0bbde-6a99db04d6f1.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/0da4bfa0bbde-6aa0c8da04af.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/0da4bfa0bbde-87b7ebe017d8.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/0da4bfa0bbde-8e141c683971.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/0da4bfa0bbde-b833b2c0ec3e.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/0da4bfa0bbde-ebb7f18550ec.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/1123fa577442-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/1123fa577442-2d19a6472e66.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/1123fa577442-687f6b30bbce.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/12b1ab1e7cf8-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/12b1ab1e7cf8-8b2a001fed3a.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/12b1ab1e7cf8-b833b2c0ec3e.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/157b1981979e-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/157b1981979e-70953206107a.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/157b1981979e-a9d0ce2a1527.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/157b1981979e-baf1c1cb0e5e.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/1791191dbdbc-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/194aac2d5177-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/249944f3ea9b-00a821ace9fe.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/249944f3ea9b-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/249944f3ea9b-72d3c9cb8508.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/249944f3ea9b-8be313d1aedf.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/282c7b48007a-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/282c7b48007a-87efa1cf40e4.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/2caa66b99706-6647132cfa53.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/38c6dc3e96e8-431da732842c.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/3a677e3ace22-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/3a677e3ace22-83dc955a3894.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/3a677e3ace22-e53e38374c70.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/3bc6432d4667-e042b29c7f15.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/3dac19d1ad94-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/3dac19d1ad94-3b74578eb7fb.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/49910eb4335e-9b345f49d425.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/50bd3465d38a-b833b2c0ec3e.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/59fdcc35a7e5-1f866ce0570e.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/5cb2f2597da6-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/5cb2f2597da6-17421ba88694.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/5cb2f2597da6-5bd682668259.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/7313f1e4080a-b833b2c0ec3e.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/7deb049f360a-10c705e60b9d.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/851cc53b1e38-99f0e33ac8b8.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/860b9bd1ddd6-210c52e2ea59.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/92ff5f08cac8-919de55af3d9.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/92ff5f08cac8-b833b2c0ec3e.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/95ceac39cec9-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/95ceac39cec9-13eb1eac20c8.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/95ceac39cec9-33c96b7a7b17.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/97831e832578-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/97831e832578-a56a2da86e00.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/97831e832578-d4a2cd3ec4bd.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/99eefda18f17-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/99eefda18f17-7d6ce3ecd04b.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/99eefda18f17-bdc3d6194393.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a26c5b63f8bf-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a26c5b63f8bf-13eb1eac20c8.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a26c5b63f8bf-83e2a34e765c.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a26c5b63f8bf-93fd88b504e3.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a26c5b63f8bf-b7ed081ddf4f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a26c5b63f8bf-be268a1291f1.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a55a3fc1e5f0-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a72ea0db4e90-509b68a197cb.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a72ea0db4e90-8f1362230915.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a86d405ee967-00c870ea14e2.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a86d405ee967-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a86d405ee967-1bc5b0597689.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a8cbecea8eb6-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a8cbecea8eb6-d808aaaf8599.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/a8cbecea8eb6-deeea23f0f10.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/b2a9d2c3e476-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/b2a9d2c3e476-19b0dbfa22c9.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/b2a9d2c3e476-6aa0c8da04af.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/b4c43625a2c6-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/b4c43625a2c6-58a39bff80ec.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/b4c517a22d1d-c42498cae37d.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/b81cb1af643b-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/b81cb1af643b-eba9b3f8d8ee.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/bc6b0da74cef-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/bc6b0da74cef-270ac2c3e6b5.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/bc6b0da74cef-c5de4f72067d.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/c2e56c37f466-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/c2e56c37f466-deeea23f0f10.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/cb43e91773c1-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/d112085c2890-00c870ea14e2.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/d112085c2890-0e36d2c92e8d.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/d112085c2890-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/d112085c2890-5f925f53ff5c.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/d112085c2890-cf2e87a2cf90.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/d3f6af4ba80d-eef72f65cf72.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/da3a968e2cb4-043ba1f12c4d.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/da3a968e2cb4-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/da3a968e2cb4-2984d60d35d2.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/e06eb953a157-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/e06eb953a157-aece441e5b6f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/e06eb953a157-db5370f8629f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/ea71e23c1ba5-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/ea71e23c1ba5-33c96b7a7b17.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/f8c2c2c25c78-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/f8c2c2c25c78-f4e8b4a96bf2.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/faa04e64de7e-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/fdcbdfcae0bd-11e221bd1b7f.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/fdcbdfcae0bd-5bd682668259.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - {source: audits/dual-run/plan_critic/fdcbdfcae0bd-cd48df2b515c.yaml, behavior: the record parses in its row's vocabulary with its name rule, verification_step: 1, test_selector: "tests/personas/test_disposition_records.py::test_committed_records_parse", waiver_reason: data written by records; the parse node guards every committed record}
+  - source: scripts/personas/disposition/derive.py
+    behavior: records refuses (no file) a head_sha, registration_sha256 or run ref outside its closed grammar; each written record carries the detect-secrets allowlist pragma on exactly its top-level head_sha, in_session_run_ref and registration_sha256 lines, and parses to the same Record
+    verification_step: 1
+    test_selector: tests/personas/test_disposition_records.py::test_records_pragma_only_hash_and_ref_lines
+    red_green_expectation: red before (those lines carry no pragma and no grammar check refuses), green after; the hook-level proof is the records commit passing the detect-secrets pre-commit hook (the commit hook and VP 8; VP 7 catches any baseline change)
   - source: scripts/personas/dual_run/records.py
     behavior: strengths counts records by erring_lane and cause_class, kind and coverage
     verification_step: 1
@@ -463,12 +717,12 @@ test_obligations:
   - source: scripts/personas/disposition/derive.py
     behavior: records refuses without a PASS gate.json
     verification_step: 1
-    test_selector: tests/personas/test_disposition.py::test_records_refuse_without_a_passing_gate
+    test_selector: tests/personas/test_disposition_records.py::test_records_refuse_without_a_passing_gate
     red_green_expectation: red before (module absent), green after
   - source: scripts/personas/disposition/derive.py
     behavior: coverage accounts every item as recorded, undecided with its reason, excluded, open or already_recorded
     verification_step: 1
-    test_selector: tests/personas/test_disposition.py::test_no_record_for_open_excluded_recorded_or_undecided_items
+    test_selector: tests/personas/test_disposition_records.py::test_no_record_for_open_excluded_recorded_or_undecided_items
     red_green_expectation: red before (module absent), green after
   - source: scripts/personas/disposition/packets.py
     behavior: a claim whose cleaned anchor is [redacted] is kept in both lanes with packet anchor unknown; a titleless claim drops
@@ -526,14 +780,14 @@ test_obligations:
     test_selector: tests/personas/test_disposition.py::test_title_reader_takes_claim_text_after_a_marker_line
     red_green_expectation: red before (an <id>:<anchor> result id finds no title; marker line kept as the title), green after
   - source: scripts/personas/disposition/derive.py
-    behavior: coverage, and coverage --planned before any record, exit 1 on a bound breach; --planned refuses a missing, non-PASS or stale gate.json
+    behavior: coverage, and coverage --planned before any record, exit 1 on a bound breach at each persona's own limit (plan_critic 25% floor; code_reviewer 3, so 3 actions_only_high cannot_determine items of 7 pass, 4 exit 1, and 2 bounded items of another kind or reason exit 1; a persona with no limit entry exits 2); --planned refuses a missing, non-PASS or stale gate.json
     verification_step: 1
-    test_selector: tests/personas/test_disposition.py::test_coverage_exits_1_on_a_bound_breach
-    red_green_expectation: red before (no bound check), green after
-  - source: scripts/personas/disposition/derive.py
-    behavior: the report headline rows sum to each kind's item count, break on its own row
+    test_selector: tests/personas/test_disposition_records.py::test_coverage_exits_1_on_a_bound_breach
+    red_green_expectation: red before (no bound check; or code_reviewer read at 25%, where 3 bounded items of 7 exit 1), green after
+  - source: scripts/personas/disposition/report.py
+    behavior: "the report headline rows sum to each kind's item count, break on its own row; each code_reviewer cannot_determine item appears in the undecided list with PR, head, kind and the label 'unchecked: evidence outside the repository'"
     verification_step: 1
-    test_selector: tests/personas/test_disposition.py::test_report_headline_splits_in_session_blocks
+    test_selector: tests/personas/test_disposition_records.py::test_report_headline_splits_in_session_blocks
     red_green_expectation: red before (no headline), green after
   - source: scripts/personas/disposition/__main__.py
     behavior: a pass dir inside the checkout is refused
@@ -553,12 +807,12 @@ test_obligations:
   - source: audits/dual-run/plan_critic/
     behavior: every committed record parses in its row's vocabulary with its name rule
     verification_step: 1
-    test_selector: tests/personas/test_disposition.py::test_committed_records_parse
+    test_selector: tests/personas/test_disposition_records.py::test_committed_records_parse
     waiver_reason: green on an empty directory by construction before the pass writes records; it guards the written records after
   - source: audits/dual-run/code_reviewer/
     behavior: every committed record parses in its row's vocabulary with its name rule
     verification_step: 1
-    test_selector: tests/personas/test_disposition.py::test_committed_records_parse
+    test_selector: tests/personas/test_disposition_records.py::test_committed_records_parse
     waiver_reason: green on the existing directory by construction before the pass writes records; it guards the written records after
 item_outcomes:
   pipeline: true
@@ -572,7 +826,7 @@ item_outcomes:
     - {outcome: "excluded: PR 2610 head befa777a4b9c or PR 2639 head 21d13c37bdd1, whose records PLAN-code-reviewer-calibration writes", ends: named_loss, accepted_by: "rec-5753"}
     - {outcome: "undecided masked_subject or name_collision: a [redacted] subject or a record name shared by two items", ends: named_loss, accepted_by: "rec-5996"}
     - {outcome: "undecided outcome_mismatch: the recomputed outcome differs from the read-back's kind", ends: named_loss, bound: {kind: count, limit: "0 per persona", failing_step: 5}}
-    - {outcome: "undecided unjudgeable_claim, no_decisive_claim, unhandled_kind or cannot_determine, or open (PR not merged or closed): no record; the item stays listed as undisposed in every later read-back", ends: named_loss, bound: {kind: count, limit: "at most 25% of the persona's read-back items, these reasons combined", failing_step: 5}}
+    - {outcome: "undecided unjudgeable_claim, no_decisive_claim, unhandled_kind or cannot_determine, or open (PR not merged or closed): no record; the item stays listed as undisposed in every later read-back", ends: named_loss, bound: {kind: count, limit: "these reasons combined: plan_critic at most 25% of its read-back items (floor, 33 of 135); code_reviewer at most 3 items, of which at most 1 is other than an actions_only_high cannot_determine item (operator 2026-12-06)", failing_step: 5}}
   reconcile_step: 9
 constraints:
   - No persona prompt, image (config/persona_image.yaml), lane definition or docs/contracts/persona-dual-run.yaml change; tuning the table justifies is separate work, during calibration, never after N locks.
@@ -587,12 +841,17 @@ context:
   - "Decision-scout r3 FLAGS_FOUND (fp v1:ccc34d82...): CITE 229, 239; no contradiction; SPIRIT NOTE 231 (accepted residual below; nothing since r2 widens it). Decisions triaged: 245 of 245. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5. r2 (fp v1:393c8e29...) and r1 (earlier draft, fp v1:6c1ce36f..., SPIRIT WARN 231, resolved by the operator's blind-mark gate) FLAGS_FOUND."
   - "Amendment 2026-12-04 (operator direction in the planner thread at 14:32 and 14:38 UTC, after build stop trip 2; escalation choice 'one more round, nothing executed' 15:44 UTC, cmsg_013uUnYHc1Muc8Nd9vFP7qXyMGQTUWjP4B6VsHoE614fM1; round 9 escalation choice 'fix all, merge without re-critique' 17:34 UTC, cmsg_013uUnYHc1Muc8Nd9vFP7qXyL3zS7h7EbJzDjpKa3pHpjf, which is also his OK on the amendment): the operator-mark gate failed as an instrument (his marks meant 'valid to raise?', and on a blind walkthrough he agreed with the judge on every card where they clashed, having taken claims at face value). What matters for the flip is whether the Actions lane misses real blocking findings the in-session lane catches; false blocks are inefficiency for Feedback Loop. So a single blind judge decides every item, a holds needs card evidence, the agreement gate and operator marks are removed, and the report leads with that headline. Judge family bias (every judge is a Claude model; inferred, not measured) would lean towards upholding in-session claims, which inflates Actions misses; random judge error cuts both ways (a wrong not on an in-session decisive claim hides an Actions miss, on an Actions-only claim it hides an in-session miss), which the evidence rule on holds, not and either narrows but does not remove; if the real-miss count ever decides a flip against the Actions lane, a cross-family check on just those items (the operator offered OpenAI credits) is the follow-up, owned by rec-6032 (conditional). Blind Fable consult on the failed gate: /mnt/project-files/dual-run-disposition-pass/gate-consult/ADVICE.md (adopted: a same-model repeat never authorizes records; routing is report-only; not adopted, by operator direction: its main recommendation, a per-class precision gate on a stratified 30-claim owner hold-out). Since no human gate checks card text, the gate evaluates every cited card fact against the repository at the input's head itself (no card-written command runs) and demotes a mark it cannot verify to cannot after one re-run."
   - "Amendment 2026-12-04 (2) after build stop trip 4 (plan_critic 46 of 135 items in the bounded classes against a limit of 33: 40 unjudgeable_claim, 6 open), measured by the build as counts only: of the missing decisive claims, 33 in-session ids had no prose line (32 because the result id was <id>:<anchor> while the prose names <id>; 1 other), 19 in-session and 5 Actions claims had a [redacted] anchor; no Actions title line was missing. Projected plan_critic bounded count after the fix: up to 6 open + 1 other + 24 items whose kept unknown-anchor claims (19 in-session, 5 Actions) might all read cannot = 31 of 33, plus any of the 32 the whole-token uniqueness rule drops and any cannot_determine the re-judge adds; this is a projection, not a bound. Re-measured under the strict prefix rule (counts only, 2026-12-04 20:33 UTC): 23 of the 33 claims resolve on their line, 9 are marker-only there and rest on the next-line rule, 1 has no whole-token line, 0 are not unique. Before cards, the build counts open plus items still unjudgeable after packets are rebuilt; if that definite count exceeds 33 it stops and reports (stop trip 4). Cannot outcomes on kept unknown-anchor claims are caught by VP 5 before any record. Fix: the id fallback and the keep-as-unknown anchor rule in the packets row. The 25% bound is unchanged (widening it would weaken verification, Decisions 235 and 299). Amendment critique is a fresh series; its rounds number from 10."
+  - "Amendment 2026-12-06 (3) after build stop trip 4 on code_reviewer (counts only: 7 read-back items, 2 would-record, 2 excluded, 3 cannot_determine against a limit of 1; gate PASS first time, 0 demotions; plan_critic inside its bound, 11 of 33). All 3 are actions_only_high items (Highs only the Actions lane raised); the judge marked their 3 claims cannot with needs_outside_repo (the evidence is a PR body or a run result, which cards cannot quote); a re-run with fuller cards was judged unlikely to settle them. They cannot move the flip headline (real in-session blocks the Actions lane missed). Operator choice 2026-12-06 01:34 UTC (cmsg_013uUnYHc1Muc8Nd9vFP7qXy4aDtJJHDeRhHfWxKH5oKEg, card cmsg_013uUnYHc1Muc8Nd9vFP7qXyGxWCL6iXLsgpSKdUgLYQW6 option A): code_reviewer bound is 3 items for this pass; plan_critic stays 25% (floor). This widens a bound, which weakens verification (Decisions 235 and 299), so it rests on his words; REPORT.md names each of the 3 as unchecked. For code_reviewer this supersedes the statements in context[2], context[7] and context[8] that the 25% bound is unchanged and that no bound loosens; plan_critic's bound and every other outcome are unchanged. Amendment critique is a fresh series; its rounds number from 12."
+  - "Amendment 2026-12-06 (4), a plan gap found at the records commit: every record trips the detect-secrets pre-commit hook (build measurement over the 108 records with the pragma removed: hex high entropy on head_sha and registration_sha256 in 108, base64 high entropy on in_session_run_ref in 62, actions_run_ref in 0; every value matched the grammars in the derive.py row), and no record was on main before, so nothing had hit it. Options weighed: regenerate .secrets.baseline (hundreds of entries, growing with every later record commit, and a regeneration could allow-list a real leak, mechanical-conflicts.yaml); exclude audits/dual-run/ from the hook (loosens a check, Decision 235 cl.1); an inline allowlist pragma on the hash and run-ref lines only (chosen: narrowest, has repository precedent, leaves the hook and baseline untouched, and still scans subject and check_sketch). Critique round 13 (DDD1-01) required the value check: the writer exempts a line only after its value fullmatches a closed non-secret grammar, so the pragma never hides an arbitrary value and loosens no check (Decision 235 cl.1, 299). The 108 records written on 2026-12-06 are uncommitted, so the build deletes them from its working tree and re-runs records; the append-only rule binds records on main. rec-5753 and rec-5805 write records through their own plans and will meet the same hook; each of those plans owns its writer's handling (the Record schema stays frozen, constraints[0]), and the coordinator tells their planners. No other row changes. Rounds number from 13."
+  - "Amendment 2026-12-06 (5), four full-tier failures on the build branch, all plan gaps: (1) the build split the report into scripts/personas/disposition/report.py to keep derive.py under 500 SLOC, so it gets a Create row; (2) validate_scope_boundary matches exact scope paths, so the two directory rows never matched a record: the 108 records (106 plan_critic, 2 code_reviewer; final set measured by the build, nothing re-runs) each get a Create row, and the directory rows stay as the description of the set; (3) tests/personas/test_disposition.py was 627 SLOC, so the records, coverage and report nodes move to tests/personas/test_disposition_records.py (448 and 229 SLOC after the move), with VP 1, test_obligations and the VP 7 allowlist updated; no assertion changes; (4) the plan became proof-gated when post-merge-proof.yaml (rec-5854) landed after it was written, so the build PR carries no Resolves trailer and Resolves: rec-5994 rides the first all-PASS proof PR. The build moves to a fresh branch with the trailer dropped from its first commit (open PRs are never rebased or force-pushed) and closes #2764; that branch takes this amendment from main (merge main in after it lands) so the record rows and VP 10 are in its base, never prohibited edits. VP 10 was 'rec-5994 closed' with after_merge_due_days 1, which as a proof row could never read PASS before the all-PASS diff that carries the closing trailer; it now proves rec-5994's acceptance node passes on main at the implementation merge (PASS-able before the proof merge, keeps its deadline), and the close is read by the proof PR's session after the proof merge and reported, outside the proof rows (merge_step readback confirms only the trailer). Narrowing VP 10 from the closed status to the acceptance node is a Decision 235 cl.1 loosening; it rests on the operator's approval (card cmsg_013uUnYHc1Muc8Nd9vFP7qXyEc3sCr1vYJeV5Wxgq3ZDHY). Residual: after the proof merge no plan step asserts the close, the close is deferred to the covering run (a docs/plans-only proof merge runs no full tier), and a closer refusal is loud-not-red; owner rec-6038 (post-merge-proof closure-step rule), which also covers the same row in other plans. Records and report.py each get a test obligation (validate_plan_documents matches exact paths). No approach change. Rounds number from 15."
+  - "Actions-lane plan_critic REVISE on d00a694e (dual-run, 2026-12-07): VP 9 had no stated evidence shape for its proof row -> after_merge_reason now names a proof-PR comment (pr_comment shape), fixed; VP 10 close read outside the proof rows -> the operator-gated residual owned by rec-6038; the judge reading gate_rounds at a backlog head and the rollback/records_epoch and check_sketch rubric points concern rows this amendment does not change (judging already ran; residual named in REPORT.md); VP 8 graduation not-applicable needs no reason under the schema."
   - "Scout r4 (amendment) flags resolved: CONTRADICT WARN 298 (a pipeline plan carries an item_outcomes ledger; Decision 298 landed after this plan merged) -> item_outcomes added, every coverage state an outcome, reconcile on VP 9 (VP 8 before a step was inserted); SPIRIT WARN 231 (no human gate now) -> the operator's widened accepted residual below, label kept on every report and citing edit."
   - "Amendment critique is a fresh series (planning Amendment mode); its rounds number from 6 after the original series' rounds 1-5."
   - "Decision-scout r5 FLAGS_FOUND (fp v1:66a176b0...): CITE 229, 239, 298; CONTRADICT NOTE 298 (is open a cl.5 deferral?) -> open is a bounded named loss, not a deferral: this is a one-off pass over a closed window, nothing in this plan defers the item to a later run, and the item stays visible as undisposed in every dual_run read-back (the durable source the calibration windows read); coverage now exits 1 on a bound breach. SPIRIT NOTE 231 -> accepted residual below. Decisions triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5."
   - "Decision-scout r6 FLAGS_FOUND (fp v1:c8c78e2d...): CITE 229, 239, 298; no contradiction (298 now CITE only); SPIRIT NOTE 231 -> accepted residual below; RELATED 299 (the fidelity demotion lands inside the unchanged 25% bound, no red moves to not-red). Decisions triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5."
   - "Decision-scout r7 FLAGS_FOUND (fp v1:070717ef...): CITE 229, 239, 298; no contradiction; SPIRIT NOTE 231 -> accepted residual below; RELATED 299 (RERUN then demote moves no outcome from red and loosens no bound). Decisions triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5."
   - "Decision-scout r8 FLAGS_FOUND (fp v1:61451562...): CITE 229, 239, 298; no contradiction; SPIRIT NOTE 231 -> accepted residual below; RELATED 299, 235 (the gate-test split weakens no merged assertion). Decisions triaged: 248 of 248. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5."
+  - "Decision-scout r9 FLAGS_FOUND (fp v1:a98447c7...): CITE 229, 239, 298; CONTRADICT NOTE 131 (moved test nodes sharing helpers could tempt a cross-test import) -> the test_disposition_records.py row says its helpers move with its nodes and are never imported from another test module; SPIRIT NOTE 231 -> accepted residual below; RELATED 128/130, 59, 201, 235/299, 282, 290, 271, 288. Decisions triaged: 249 of 249. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5."
   - "Accepted residual (Decision 231 cl.1-2, operator 2026-12-03, widened 2026-12-04): every record is decided by a single LLM judge with no human gate; REPORT.md, the PR body and the squash commit body say so, and no persona edit cites these records without that label beside them. read_back's strengths carries no label because records from other plans (rec-5753) share the directories and the Record schema is frozen (constraints[0])."
   - "SUPERSEDED by the 2026-12-04 amendment (no operator marks, no llm_repeat gate). Operator sign-off 2026-12-03 18:58 UTC ('write the plan', 'I agree to your recommendations'): LLM judge plus the operator's blind marks on about 20 sample claims; evidence cards with verbatim quotes and command-checked facts, for and against; his mark is matters (cost, taste or acceptable risk) / technical, not my call / doesn't hold / can't tell; technical-only fallback is llm_repeat, labelled; a trial he may stop, after which the pass finishes llm_repeat-gated and labelled."
   - "Backlog: /mnt/project-files/persona-telemetry-analysis/evidence/readback-{plan_critic,code_reviewer}-1130-1203.json (135 and 7 undisposed items). Design consult: /mnt/project-files/dual-run-disposition-pass/advisor-brief/ADVICE.md (adopted: per-claim judging, derived erring_lane, script outside the reset tree, merged-or-closed only; adapted 2026-12-04: no tie-break and no sample gate; one judge with the evidence rule)."
@@ -785,6 +1044,82 @@ gate_rounds:
       - {id: DDB2-03, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_disposition.py].purpose", subject: "title-reader cases: prefix outside definitional position drops; full id on a prose line wins; no PERSONA_RESULT line drops the prefix; tells reads lookup ids; normaliser input carries unknown", disposition: build-note}
       - {id: DDB2-04, severity: nit, origin: mechanical, anchor: "execution_steps[1]", subject: "normaliser shown title and packet anchor only", disposition: applied-wording}
       - {id: DDB2-05, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "REPORT.md and PR body count decided items whose cause-giving claim had anchor unknown, per persona, kind and erring_lane", disposition: build-note}
+  - gate: plan-critique
+    round: 12
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: DDC1-01, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[6].bound.limit", subject: "the widened code_reviewer limit admits any bounded item; at most 1 may be other than an actions_only_high cannot_determine item", disposition: fixed}
+      - {id: DDC1-02, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "a persona with no limit entry is a typed error, no default; test case added", disposition: fixed}
+      - {id: DDC1-03, severity: nit, origin: judgement, anchor: "test_obligations", subject: "report obligation asserts the unchecked label on each code_reviewer cannot_determine item", disposition: fixed}
+      - {id: DDC1-04, severity: nit, origin: judgement, anchor: "context[2]", subject: "new row says it supersedes the unchanged-bound statements in context[2], context[7] and context[8] for code_reviewer", disposition: fixed}
+  - gate: plan-critique
+    round: 13
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    category_consistency: []
+    findings:
+      - {id: DDD1-01, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "the pragma must exempt only values of a closed non-secret grammar; records refuses any other value", disposition: fixed}
+      - {id: DDD1-02, severity: nit, origin: judgement, anchor: "context[4]", subject: "actions_run_ref trips the hook in 0 of 108 records; pragma dropped from it, measurement stated", disposition: fixed}
+      - {id: DDD1-03, severity: nit, origin: judgement, anchor: "test_obligations[0].red_green_expectation", subject: "red case is placement, not a hook run; hook-level proof is the records commit (VP 7)", disposition: fixed}
+      - {id: DDD1-04, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "pragma attaches to the top-level field line only", disposition: fixed}
+  - gate: plan-critique
+    round: 14
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    category_consistency: []
+    findings:
+      - {id: DDD2-01, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "the grammar check lives in this pass's writer only; rec-5753 and rec-5805 plans own their writers, coordinator told", disposition: applied-wording}
+      - {id: DDD2-02, severity: nit, origin: mechanical, anchor: "test_obligations[0].red_green_expectation", subject: "hook-level proof is the commit hook and VP 8; VP 7 catches a baseline change", disposition: fixed}
+      - {id: DDD2-03, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/derive.py].purpose", subject: "grammar is a hash/ref shape over read-back values; subject and check_sketch are still scanned", disposition: applied-wording}
+  - {gate: decision-scout, round: 9, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a98447c7a56e87056b7c97f57bee6211d7d1dda68aa2aefa20405290de892550"}
+  - gate: plan-critique
+    round: 15
+    verdict: REVISE
+    blocking: 3
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: DDE1-01, severity: blocking, origin: mechanical, anchor: "test_obligations", subject: "each record scope row needs its own obligation; one per record linking test_committed_records_parse", disposition: fixed}
+      - {id: DDE1-02, severity: blocking, origin: mechanical, anchor: "scope[scripts/personas/disposition/report.py]", subject: "report.py obligation linking the report headline node", disposition: fixed}
+      - {id: DDE1-03, severity: blocking, origin: mechanical, anchor: "verification_plan[step=10]", subject: "VP 10 cannot drop its deadline nor stay a closed-rec proof row; now proves the acceptance node on main with due days kept", disposition: fixed}
+      - {id: DDE1-04, severity: nit, origin: mechanical, anchor: "context", subject: "re-scout r9 recorded at the new fingerprint", disposition: fixed}
+      - {id: DDE1-05, severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/__init__.py]", subject: "facade, __main__ and test_disposition rows name the split layout", disposition: applied-wording}
+      - {id: DDE1-06, severity: nit, origin: judgement, anchor: "context[5]", subject: "fresh build branch takes this amendment from main before declaring", disposition: applied-wording}
+      - {id: DDE1-07, severity: nit, origin: judgement, anchor: "verification_plan[step=1].command", subject: "the build's two helper-sharing nodes added to VP 1", disposition: fixed}
+  - gate: plan-critique
+    round: 16
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: DDE2-01, severity: blocking, origin: judgement, anchor: "verification_plan[step=10]", subject: "narrowing VP 10 is a Decision 235 cl.1 loosening; operator approval cited, readback text corrected, post-proof close read named, residual owned by rec-6038", disposition: fixed}
+      - {id: DDE2-02, severity: nit, origin: mechanical, anchor: "context[5]", subject: "stale not-a-proof-row sentence removed; VP 10 is a gated proof row", disposition: fixed}
+      - {id: DDE2-03, severity: nit, origin: judgement, anchor: "verification_plan[step=10].command", subject: "evidence_url is the main-validate job at the implementation merge", disposition: fixed}
+      - {id: DDE2-04, severity: nit, origin: judgement, anchor: "test_obligations", subject: "report-headline obligation re-sourced to report.py, duplicate dropped", disposition: fixed}
+      - {id: DDE2-05, severity: nit, origin: judgement, anchor: "context[5]", subject: "systemic closure-step gap owned by rec-6038 (rec-6059 filed this session was its duplicate, superseded), not fixed here", disposition: fixed}
+  - gate: plan-critique
+    round: 17
+    verdict: REVISE
+    blocking: 1
+    nits: 0
+    category_consistency: []
+    findings:
+      - {id: DDE3-01, severity: blocking, origin: judgement, anchor: "verification_plan[step=10].action", subject: "the proof merge defers rec-5994 to its covering run; the post-proof read names the deferral, the covering run and no manual close", disposition: fixed}
+  - gate: plan-critique
+    round: 18
+    verdict: PROCEED
+    blocking: 0
+    nits: 2
+    category_consistency: []
+    findings:
+      - {id: DDE4-01, severity: nit, origin: judgement, anchor: "verification_plan[step=10].action", subject: "covering prints a push head sha; report its ci.yml run URL; pending and exit 2 handled", disposition: applied-wording}
+      - {id: DDE4-02, severity: nit, origin: judgement, anchor: "verification_plan[step=10].action", subject: "a full-tier proof merge closes rec-5994 itself", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read

@@ -50,6 +50,7 @@ IN_MOUNT = "/run/persona/in"
 EVENTS_MOUNT = "/run/persona/events"
 MAX_REQUEST = 64 * 1024 * 1024
 MAX_RESULT = 4 * 1024 * 1024
+MAX_CONTENT, MAX_CONTENT_ENCODED = 16 * 1024 * 1024, 48 * 1024 * 1024
 MAX_COUNTS_LINES = 4096
 MAX_COUNTS_LINE = 256
 COUNT_KEYS = {"ok", "outage", "inflight"}
@@ -72,11 +73,9 @@ def refuse(reason: str) -> NoReturn:
 
 
 def _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in out:
-            raise Refused("duplicate key")
-        out[key] = value
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise Refused("duplicate key")
     return out
 
 
@@ -149,9 +148,7 @@ def counts_line(raw: bytes) -> dict[str, int] | None:
         value = json.loads(raw.decode("utf-8"))
     except ValueError:
         return None
-    if not isinstance(value, dict) or set(value) != COUNT_KEYS:
-        return None
-    if any(type(v) is not int or v < 0 for v in value.values()):
+    if not isinstance(value, dict) or set(value) != COUNT_KEYS or any(type(v) is not int or v < 0 for v in value.values()):
         return None
     return {k: int(value[k]) for k in sorted(COUNT_KEYS)}
 
@@ -203,26 +200,42 @@ def container_argv(
     ]  # fmt: skip
 
 
-def read_events(events_dir: str) -> dict[str, Any] | None:
-    path = os.path.join(events_dir, "events.json")
+def _guarded_read(path: str, cap: int) -> tuple[bytes | None, bool]:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        return None
+    except OSError as exc:
+        return None, isinstance(exc, FileNotFoundError)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_RESULT:
-            return None
-        data = os.read(fd, MAX_RESULT)
+        return (os.read(fd, cap) if stat.S_ISREG(info.st_mode) and info.st_size <= cap else None), False
     except OSError:
-        return None
+        return None, False
     finally:
         os.close(fd)
+
+
+def read_events(events_dir: str) -> dict[str, Any] | None:
+    data, _ = _guarded_read(os.path.join(events_dir, "events.json"), MAX_RESULT)
+    if data is None:
+        return None
     try:
         value = json.loads(data.decode("utf-8"))
     except ValueError:
         return None
     return value if isinstance(value, dict) else None
+
+
+def read_content(events_dir: str) -> tuple[str | None, str]:
+    data, missing = _guarded_read(os.path.join(events_dir, "content.jsonl"), MAX_CONTENT)
+    if missing:
+        return None, "absent"
+    try:
+        text = None if data is None else data.decode("utf-8")
+    except ValueError:
+        text = None
+    if text is None or len(json.dumps(text)) > MAX_CONTENT_ENCODED:
+        return None, "oversize_or_unreadable"
+    return text, "ok"
 
 
 def kill_container() -> None:
@@ -510,8 +523,9 @@ def serve(mode: str, session: Session) -> int:
         print(json.dumps({"exit_code": code, "events": events}))
     else:
         text = stdout.decode("utf-8", errors="replace")
+        content, content_status = read_content(events_dir)
         result = {"exit_code": code, "timed_out": code is None, "stdout": text, "events": events, "upstream": session.upstream}
-        print(json.dumps(result))
+        print(json.dumps({**result, "content": content, "content_status": content_status}))
     if code is None:
         return 1
     if mode == "probe":

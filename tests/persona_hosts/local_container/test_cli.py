@@ -112,3 +112,19 @@ def test_tree_arguments_reach_run_image(tmp_path: Path, monkeypatch: pytest.Monk
     bad += [["--tree", f"head={tmp_path / 'absent'}"], ["--tree", f"head={tmp_path}/a:b"], ["--tree", f"head={tmp_path}/a,b"]]
     for extra in bad:
         assert cli.main([*_argv(tmp_path, out=tmp_path / "out2"), *extra]) == 2, extra
+
+
+def test_cli_writes_content_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _input(tmp_path)
+    monkeypatch.setattr(
+        cli,
+        "run_image",
+        lambda *a, **k: RunImageResult(0, {"outcome": "success"}, {"header": {}}, "", SIDECAR, '{"seq": 1}\n', "ok"),
+    )
+    assert cli.main(_argv(tmp_path)) == 0
+    out = tmp_path / "out"
+    assert (out / "content.jsonl").read_text() == '{"seq": 1}\n' and (out / "content_status.txt").read_text() == "ok\n"
+    monkeypatch.setattr(cli, "run_image", lambda *a, **k: RunImageResult(0, None, None, "", SIDECAR, None, "absent"))
+    assert cli.main(_argv(tmp_path, out=tmp_path / "out2")) == 0
+    assert not (tmp_path / "out2" / "content.jsonl").exists()
+    assert (tmp_path / "out2" / "content_status.txt").read_text() == "absent\n"

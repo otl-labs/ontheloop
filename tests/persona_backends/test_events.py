@@ -78,3 +78,32 @@ def test_turn_record_writes_reads_only_when_non_empty():
     args = {n: 0 for n, p in params.items() if p.default is inspect.Parameter.empty}
     assert "reads" not in ev.turn_record(**args) and "reads" not in ev.turn_record(**args, reads=[])
     assert ev.turn_record(**args, reads=reads)["reads"] == reads
+
+
+def test_content_log_lines_creation_and_disablement(tmp_path):
+    path = tmp_path / "events.json"
+    assert ev.content_path(path) == tmp_path / "content.jsonl"
+    log = ev.ContentLog(ev.content_path(path))
+    assert not (tmp_path / "content.jsonl").exists()
+    log.append({"role": "system", "content": "é"}, 1, 0)
+    log.append({"role": "user", "content": object()}, 1, 0)
+    log.append({"role": "user", "content": "later"}, 2, 1)
+    log.close()
+    log.close()
+    lines = [json.loads(x) for x in (tmp_path / "content.jsonl").read_text().splitlines()]
+    assert lines == [{"seq": 1, "turn": 1, "revision": 0, "message": {"role": "system", "content": "é"}}]
+    assert log.disabled
+    blocked = ev.ContentLog(tmp_path / "no" / "content.jsonl")
+    blocked.append({"role": "user", "content": "x"}, 1, 0)
+    assert blocked.disabled
+
+
+def test_content_log_close_survives_a_broken_handle(tmp_path):
+    class Broken:
+        def close(self):
+            raise OSError("boom")
+
+    log = ev.ContentLog(tmp_path / "content.jsonl")
+    log._handle = Broken()
+    log.close()
+    assert log._handle is None

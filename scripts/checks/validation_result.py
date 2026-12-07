@@ -64,6 +64,15 @@ _FAILURE_DETAILS: dict[str, list[str]] = {}
 _START_HEAD_TREE: str | None = None
 _START_TREE_CLEAN: bool = False
 
+# Optional per-check dispatch wrapper injected by the full tier (rec-5987); None keeps dispatch byte-identical.
+_RANGE_WRAP: Callable[[str, Callable[[list[str]], None]], Callable[[list[str]], None]] | None = None
+
+
+def enable_range_legs(wrap: Callable[[str, Callable[[list[str]], None]], Callable[[list[str]], None]]) -> None:
+    """Inject the wrapper dispatch_recording passes each check's fn through (scripts/validate.py's full path only)."""
+    global _RANGE_WRAP
+    _RANGE_WRAP = wrap
+
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat()
@@ -112,7 +121,11 @@ def clear(path: Path | None = None) -> None:
     _OUTCOMES.clear()
     _SCAFFOLD_FAILURES.clear()
     _FAILURE_DETAILS.clear()
-    global _START_HEAD_TREE, _START_TREE_CLEAN
+    global _RANGE_WRAP, _START_HEAD_TREE, _START_TREE_CLEAN
+    reset_wrap = getattr(_RANGE_WRAP, "reset", None)
+    if callable(reset_wrap):
+        reset_wrap()
+    _RANGE_WRAP = None
     _START_HEAD_TREE = _head_tree()
     _START_TREE_CLEAN = _tree_clean()
 
@@ -140,6 +153,8 @@ def dispatch_recording(name: str, failed: list[str], fn: Callable[[list[str]], N
     the existing failed-label attribution.
     """
     before = len(failed)
+    if _RANGE_WRAP is not None:
+        fn = _RANGE_WRAP(name, fn)
     with registry.outcome_scope(name, kind="check"):
         fn(failed)
     appended = failed[before:]

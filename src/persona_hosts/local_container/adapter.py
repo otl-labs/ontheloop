@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import uuid
@@ -37,6 +38,30 @@ class RunImageResult:
     events: dict[str, Any] | None
     stderr: str
     host_run: bytes | None = None
+    content: str | None = None
+    content_status: str = "absent"
+
+
+_MAX_CONTENT = 16 * 1024 * 1024
+
+
+def _read_content(events_dir: str) -> tuple[str | None, str]:
+    """content.jsonl through a guarded open: the events dir is container-owned, so a link, FIFO or oversize file is typed."""
+    try:
+        fd = os.open(os.path.join(events_dir, "content.jsonl"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError:
+        return None, "oversize_or_unreadable"
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_CONTENT:
+            return None, "oversize_or_unreadable"
+        return os.read(fd, _MAX_CONTENT).decode("utf-8"), "ok"
+    except (OSError, ValueError):
+        return None, "oversize_or_unreadable"
+    finally:
+        os.close(fd)
 
 
 def _load(relative: str) -> dict[str, Any]:
@@ -175,7 +200,8 @@ def run_image(
             raise RuntimeError(f"docker unreachable: {proc.stderr.strip()}")
         events_file = Path(events_dir) / "events.json"
         events = _parse_json(events_file.read_text(encoding="utf-8")) if events_file.exists() else None
-        return RunImageResult(proc.returncode, _parse_json(proc.stdout), events, proc.stderr, sidecar)
+        content, content_status = _read_content(events_dir)
+        return RunImageResult(proc.returncode, _parse_json(proc.stdout), events, proc.stderr, sidecar, content, content_status)
     finally:
         shutil.rmtree(in_dir, ignore_errors=True)
         shutil.rmtree(events_dir, ignore_errors=True)

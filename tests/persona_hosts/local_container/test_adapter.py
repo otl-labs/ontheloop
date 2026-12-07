@@ -185,3 +185,39 @@ def test_run_argv_mounts_trees_read_only() -> None:
     argv = run_argv(REF, "p", "/i", "/e", key_variable=None, trees={"main": "/m", "head": "/h"})
     at = plain.index(REF)
     assert argv == [*plain[:at], "-v", "/h:/trees/head:ro", "-v", "/m:/trees/main:ro", *plain[at:]]
+
+
+def _run_with_content(monkeypatch: pytest.MonkeyPatch, make: Any) -> Any:
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        events_dir = argv[argv.index("-v", argv.index("-v") + 1) + 1].split(":")[0]
+        make(Path(events_dir))
+        return subprocess.CompletedProcess(argv, 0, stdout='{"outcome": "success"}\n', stderr="")
+
+    monkeypatch.setattr(adapter.subprocess, "run", fake_run)
+    return run_image(REF, "plan_critic", {"a": 1}, key_variable=KEY)
+
+
+def test_run_image_returns_content_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = _run_with_content(monkeypatch, lambda d: (d / "content.jsonl").write_text('{"seq": 1}\n', encoding="utf-8"))
+    assert (out.content, out.content_status) == ('{"seq": 1}\n', "ok")
+    absent = _run_with_content(monkeypatch, lambda d: None)
+    assert (absent.content, absent.content_status) == (None, "absent")
+
+
+def test_symlinked_content_log_is_not_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    secret = tmp_path / "secret.txt"
+    secret.write_text("HOST-SECRET")
+    bad = "oversize_or_unreadable"
+    link = _run_with_content(monkeypatch, lambda d: os.symlink(secret, d / "content.jsonl"))
+    assert (link.content, link.content_status) == (None, bad)
+    dangling = _run_with_content(monkeypatch, lambda d: os.symlink(tmp_path / "gone", d / "content.jsonl"))
+    assert dangling.content_status == bad
+    fifo = _run_with_content(monkeypatch, lambda d: os.mkfifo(d / "content.jsonl"))
+    assert fifo.content_status == bad
+    directory = _run_with_content(monkeypatch, lambda d: (d / "content.jsonl").mkdir())
+    assert directory.content_status == bad
+    invalid = _run_with_content(monkeypatch, lambda d: (d / "content.jsonl").write_bytes(b"\xff"))
+    assert invalid.content_status == bad
+    monkeypatch.setattr(adapter, "_MAX_CONTENT", 3)
+    big = _run_with_content(monkeypatch, lambda d: (d / "content.jsonl").write_text("abcd"))
+    assert big.content_status == bad

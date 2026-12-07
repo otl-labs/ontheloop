@@ -36,7 +36,7 @@ filed rec. FLEET COLLAPSE: `FLEET_COLLAPSE_MIN_STALE` simultaneously-stale peers
 `__fleet__` episode (per-loop episodes suppressed, never closed) whose bucket derives from its OWN
 anchor age -- never `min(bucket over stale peers)`, non-monotonic and able to silently mute an
 acknowledged fleet outage. FAIL LOUDLY, NO OUTBOX (Decision 84 I-4): every external dependency is
-injected, and a dead query raises rather than reporting an empty, reassuring population.
+injected, and a dead query is named per peer (sensor_liveness_peers) and reds the step -- never read as fresh.
 """
 
 from __future__ import annotations
@@ -519,7 +519,7 @@ def detect_stale_loops(
     if peers is None:
         peers = derive_scheduled_peers()
 
-    from scripts.convergence_health.sensor_liveness_success import assess_success_leg  # noqa: PLC0415
+    from scripts.convergence_health.sensor_liveness_peers import assess_peers  # noqa: PLC0415
 
     token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
     caller = gh_caller or _make_github_caller(token)
@@ -528,18 +528,8 @@ def detect_stale_loops(
     api_base = f"https://api.github.com/repos/{owner}/{repo}"
     states = _query_workflow_states(caller, api_base)
 
-    cadence: dict[str, _Info] = {}
-    success: dict[str, _Info] = {}
-    for loop, crons in sorted(peers.items()):
-        c_info = _assess_peer(loop, crons, caller, runner, now, api_base)
-        c_info["state"] = states.get(loop)
-        c_info["leg"] = "cadence"
-        cadence[loop] = c_info
-
-        s_info = assess_success_leg(loop, crons, caller, runner, now, api_base)
-        s_info["state"] = states.get(loop)
-        s_info["leg"] = "success"
-        success[loop] = s_info
+    cadence, success, unreadable = assess_peers(peers, caller, runner, now, api_base, states)
+    readable = {loop: crons for loop, crons in peers.items() if loop not in unreadable}
 
     cadence_stale = {loop: info for loop, info in cadence.items() if info["bucket"] > 0}
     success_stale = {loop: info for loop, info in success.items() if info["bucket"] > 0}
@@ -547,6 +537,7 @@ def detect_stale_loops(
         "peers": len(peers),
         "stale": sorted(cadence_stale),
         "stale_success": sorted(success_stale),
+        "unreadable": unreadable,
         "filed": [],
         "updated": [],
         "unchanged": [],
@@ -569,8 +560,8 @@ def detect_stale_loops(
         "resolved_cache": {},
     }
 
-    _reconcile_leg("cadence", cadence_stale, peers, open_recs, resolved_recs, ctx, result)
-    _reconcile_leg("success", success_stale, peers, open_recs, resolved_recs, ctx, result)
+    _reconcile_leg("cadence", cadence_stale, readable, open_recs, resolved_recs, ctx, result)
+    _reconcile_leg("success", success_stale, readable, open_recs, resolved_recs, ctx, result)
 
     return result
 
