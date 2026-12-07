@@ -30,7 +30,9 @@ scope:
     when the run id has no streak entry in the loaded cursor, else counts unreadable and prints the unreadable line as today;
     either way it writes the run''s streak entry. Every other class (http_4xx, body, row) counts unreadable on first sight,
     unchanged. The streak applies only to a run whose id one() parsed: the repo-id read (run=none) and listing_row (run=unknown)
-    stay red on first sight and never write a streak entry, like the listing (B1 r1). Sweep.record drops the run''s streak entry, so a later good read clears it. Streak runs first: run_sweep orders
+    stay red on first sight and never write a streak entry, like the listing (B1 r1). Sweep.record drops the run''s streak entry, so a later good read clears it. Unlisted streaks (B1 r2): when the listing is complete and the repo read succeeded, each loaded streak run id not among
+    the listed run ids counts unreadable through Sweep.bad with stage=unlisted class=streak and its end line, so a streak
+    never ends silently when its run leaves the 72 h listing. Streak runs first: run_sweep orders
     runs with streak run ids ahead of the rest (within each group the order main''s sweep has at build time); a streak run that one() would defer (GET_CAP
     or budget) is counted unreadable through Sweep.bad with stage=deferred class=streak tries=0, so a transient never ends
     deferred. Per-run end line: for every listed run one() acts on that is not already handled, one line "end run=<id>
@@ -39,7 +41,9 @@ scope:
     baselined, foreign, deferred (taken from the Counter delta around the run; a red token any sibling plan adds at build
     time, such as aged_out, ranks with the reds). upload_failed (B2 r1): lost() counts a run whose wanted job has its upload
     step with conclusion failure or cancelled as a new non-red counter upload_failed with an "upload_failed run=<id> attempt=<n>"
-    line, instead of no_upload; no_upload keeps an absent or skipped upload step. COUNTERS gains transient after unreadable and upload_failed after no_upload; run_sweep''s
+    line, instead of no_upload; no_upload keeps an absent or skipped upload step. In --dry-run a valid non-empty document counts
+    under a dry-run-only counter would_send (never in the red sum, printed only with --dry-run), which ranks with sent, so
+    every acted-on run still has an end token (N2 r2). COUNTERS gains transient after unreadable and upload_failed after no_upload; run_sweep''s
     red sum is unchanged. The listing (listing=incomplete) and the in-sweep retry are unchanged. Cursor helpers move to
     telemetry_send_cursor and are imported back under their current names. The module docstring names the streak and the
     end line.'
@@ -67,7 +71,9 @@ scope:
     (or a red token a sibling plan adds) -> red, whatever W holds (N9 r1); no_upload, empty -> delivered_nothing; upload_failed,
     no_rows -> loss rec-6128; no_artifact -> loss rec-5785; baselined -> loss rec-6124; deferred -> deferred_at_close; transient
     -> transient_at_close; foreign -> foreign_listed; sent -> delivered if in W, else sent_missing; no token -> delivered
-    if in W, else unaccounted; any other token -> unaccounted (fails closed, N3 r1). Prints one line "PERSONA_TELEMETRY_RECONCILE window=<T0>..<T1>
+    if in W, else unaccounted; any other token -> unaccounted (fails closed, N3 r1). Fails closed on an incomplete read
+    (N3 r2): a runs listing that collects fewer runs than its total_count, a job log over BODY_CAP, or a jobs listing read
+    without filter=all (every sweep attempt is read). Its test fakes use GitHub''s timestamp-prefixed log line shape. Prints one line "PERSONA_TELEMETRY_RECONCILE window=<T0>..<T1>
     listed=N warehouse=N" plus every class count, then one "unaccounted run=<id>" line per unaccounted run; exit 1 when
     deferred_at_close, transient_at_close, sent_missing, foreign_listed or unaccounted is nonzero or any read fails, else
     0. Prints only fixed tokens, counts, run ids and stamps (Decision 290 cl.2).'
@@ -100,6 +106,8 @@ scope:
   action: Create
   purpose: 'test_non_transient_unreadable_still_reds_on_first_sight (a jobs 403 reds in one sweep, transient=0; a repo read
     failing 502 on both tries reds in one sweep with run=none and leaves no "none" entry in the cursor''s unreadable map);
+    test_unlisted_streak_reds_once_the_listing_is_complete (a cursor streak for a run id absent from a complete listing
+    counts unreadable stage=unlisted class=streak, exit 1; an incomplete listing leaves it alone);
     test_upload_failed_is_not_no_upload (a run whose upload step concluded failure counts upload_failed with its line and
     end token, one whose upload step was skipped counts no_upload; neither reds); test_transient_streak_survives_old_cursors_and_is_pruned
     (a cursor without the map loads as present and a transient does not red; an entry older than PRUNE_AGE is dropped on
@@ -130,7 +138,7 @@ item_outcomes:
   - {outcome: "invalid, producer_failed, unsent or expired_unseen", ends: red}
   - outcome: "transient: http_5xx or network after the in-sweep retry, first sweep for that run; streak saved, read first next sweep"
     ends: named_loss
-    bound: {kind: count, limit: "1 sweep per run: the run's next sweep reads it first and it ends delivered or red (unreadable, including stage=deferred class=streak)", failing_step: 1}
+    bound: {kind: count, limit: "1 sweep per run: the next sweep with a complete listing reads it first and it ends delivered or red (unreadable, including stage=deferred or stage=unlisted class=streak); a lost cursor resets the streak (a run under 24 h gets one more first sight, an older one is baselined, rec-6124)", failing_step: 1}
   - {outcome: "no_artifact: young run whose upload succeeded but lists no artifact; recorded", ends: named_loss, accepted_by: rec-5785}
   - {outcome: "deferred past GET_CAP or the budget (never a streak run)", ends: named_loss, accepted_by: rec-5984}
   - {outcome: "baselined: older than the cursor baseline after a lost cursor; recorded unsent", ends: named_loss, accepted_by: rec-6124}
@@ -175,6 +183,7 @@ verification_plan:
     tests/personas/test_telemetry_send.py::test_unreadable_retry_bounds tests/personas/test_telemetry_send.py::test_unreadable_cut_or_list_body_counts_and_sweep_continues
     tests/personas/test_telemetry_send_streak.py::test_non_transient_unreadable_still_reds_on_first_sight
     tests/personas/test_telemetry_send_streak.py::test_upload_failed_is_not_no_upload
+    tests/personas/test_telemetry_send_streak.py::test_unlisted_streak_reds_once_the_listing_is_complete
     tests/personas/test_telemetry_send_streak.py::test_transient_streak_survives_old_cursors_and_is_pruned
     tests/personas/test_telemetry_send_streak.py::test_streak_run_is_read_first_and_never_deferred
     tests/personas/test_telemetry_send_streak.py::test_every_acted_run_prints_one_end_line
@@ -197,8 +206,9 @@ verification_plan:
     --quiet && cp tests/personas/test_telemetry_send.py tests/personas/telemetry_send_fakes.py "$W/tests/personas/" && (cd
     "$W" && "$R/bin/venv-python" -m pytest tests/personas/test_telemetry_send.py::test_transient_unreadable_reds_only_when_it_persists_across_sweeps
     -q; echo "rc=$?"); git worktree remove --force "$W"
-  expected: the pytest run fails against the merge-base sweep and prints a nonzero rc; the temporary worktree is removed
-    and the checkout is untouched
+  expected: pytest reports 1 failed and no error (an import or collection error does not count) against the merge-base sweep,
+    the failure being the first sweep's exit-code assertion, and prints a nonzero rc; the temporary worktree is removed and
+    the checkout is untouched
   fix_if: the node passes on main's code; it does not discriminate, so tighten it to assert exit 0 on the first sweep
   hermetic: false
   graduation: waive
@@ -283,7 +293,9 @@ verification_plan:
     "$TOK" && GH_TOKEN="$TOK" bin/venv-python -m scripts.personas.telemetry_send_reconcile --repo otl-labs/ontheloop --from
     "$T0" --to "$T1"'
   expected: exit 0 and a PERSONA_TELEMETRY_RECONCILE line with deferred_at_close=0, transient_at_close=0, sent_missing=0,
-    foreign_listed=0 and unaccounted=0; T0 and T1 are recorded in the PR follow-up
+    foreign_listed=0 and unaccounted=0; T0 and T1 are recorded in the PR follow-up. T0 is taken after the first sweep the
+    EventBridge rule dispatches once PR 2790 is live, if it is by then; a red due only to deferred_at_close keeps this
+    step BLOCKED (recorded on rec-5984 with the run ids), never passed
   fix_if: no gh token or no T0 is BLOCKED, recorded in the follow-up, never a pass; transient_at_close or a streak run ending
     deferred is a defect of this plan, fix forward; deferred_at_close or
     baselined-driven gaps are rec-5984's and rec-6124's open losses, recorded on those recs with the run ids, never explained
@@ -309,6 +321,11 @@ test_obligations:
   verification_step: 1
   test_selector: tests/personas/test_telemetry_send_streak.py::test_upload_failed_is_not_no_upload
   red_green_expectation: red before (no upload_failed counter), green after
+- source: scripts/personas/telemetry_send.py
+  behavior: a streak whose run left a complete listing reds instead of ending silently
+  verification_step: 1
+  test_selector: tests/personas/test_telemetry_send_streak.py::test_unlisted_streak_reds_once_the_listing_is_complete
+  red_green_expectation: red before (no streak map, nothing printed), green after
 - source: scripts/personas/telemetry_send.py
   behavior: a streak run is read ahead of newer runs and is never left deferred
   verification_step: 1
@@ -386,7 +403,9 @@ context:
 - 'Critique r1 accepted-loss owners: rec-6128 (upload_failed, no_rows; filed 2026-12-07, operator acceptance asked on the
   thread card); rec-5785 (closed) accepts no_artifact: PLAN-persona-telemetry-no-artifact made a young upload-succeeded,
   artifact-absent run non-red by design. rec-6033''s preventive_action (shared transient rule across GitHub-API alarm
-  clients) stays owed through rec-4441, the Decision 226 cl.5 class tally.'
+  clients) stays owed through rec-4441, the Decision 226 cl.5 class tally. Critique r2 N5: the listing is at 990 of its
+  1000-run cap (PAGE_CAP x PAGE_SIZE), owned by rec-6129 (filed 2026-12-07); a listing=incomplete red from volume is outside
+  this plan.'
 - 'Decision 250 cl.2 (unreadable is red) holds: a transient run is never recorded as handled; it reds when still unreadable
   at its next sweep. The reconcile will likely be red at first on deferred runs (611 deferred in one sweep on 2026-12-04):
   that is rec-5984''s open loss surfacing, recorded on it, never explained away.'
@@ -484,6 +503,60 @@ gate_rounds:
   round: 3
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:459165075d9279c2ff7c6584d25a8e2e2f9416cfe32952d3510003c1e4bc0efc
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 2
+  nits: 6
+  findings:
+  - id: B1
+    severity: blocking
+    origin: judgement
+    anchor: item_outcomes.outcomes[5].bound
+    subject: a streak whose run leaves the 72 h listing never reds; unlisted streak ids red (stage=unlisted), node added, bound reworded
+    disposition: fixed
+  - id: B2
+    severity: blocking
+    origin: judgement
+    anchor: context[0]
+    subject: rec-6128 and rec-6124 acceptances and the capacity deferral need recorded operator answers (cards posted)
+    disposition: fixed
+  - id: N1
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[8].expected
+    subject: VP 9 picks T0 after the first dispatched sweep once PR 2790 is live; a deferral-only red keeps it BLOCKED
+    disposition: fixed
+  - id: N2
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: dry-run counts a valid non-empty document as would_send so every acted run has an end token
+    disposition: fixed
+  - id: N3
+    severity: nit
+    origin: judgement
+    anchor: scope[2].purpose
+    subject: reconcile fails closed on a short runs listing, an oversize log, or a jobs read without filter=all; real log-line shape in fakes
+    disposition: fixed
+  - id: N4
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[1].expected
+    subject: VP 2 requires 1 failed and no error, the failure on the first sweep's exit code
+    disposition: fixed
+  - id: N5
+    severity: nit
+    origin: judgement
+    anchor: item_outcomes.drain.measured[0]
+    subject: listing at 990 of its 1000 cap filed as rec-6129 and named in context
+    disposition: fixed
+  - id: N6
+    severity: nit
+    origin: judgement
+    anchor: item_outcomes.outcomes[5].bound.limit
+    subject: the lost-cursor exception is named in the transient bound
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
