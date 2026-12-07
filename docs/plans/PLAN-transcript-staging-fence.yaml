@@ -20,27 +20,29 @@ cites: [dec:192, dec:230, dec:235, dec:239, dec:258, dec:263, dec:277, dec:279]
 amends: [dec:230, dec:258, dec:263, dec:270, dec:291]
 introduces: []
 scope:
-  - file: terraform/personal/transcript_staging.tf
-    action: Create
+  - file: terraform/personal/ducklake_lambdas.tf
+    action: Modify
     purpose: >-
-      The staging prefix's one home. Locals: transcript_staging_data_prefix = "transcript-staging" (the *_data_prefix
-      naming the lifecycle guard keys on), transcript_staging_persona_verdict_prefix =
-      "${local.transcript_staging_data_prefix}/persona-verdict", and one local object per bucket-policy statement, each
-      Effect Deny, Principal "*", Resource "${aws_s3_bucket.data_lake.arn}/${local.transcript_staging_data_prefix}/*":
-      DenyTranscriptStagingRead (Action s3:GetObject*, ArnNotLike aws:PrincipalArn the telemetry writer role's arn);
-      DenyTranscriptStagingPut (Action s3:PutObject*, ArnNotLike aws:PrincipalArn the persona-verdict role's arn);
-      DenyTranscriptStagingOverwrite (Action s3:PutObject, Condition Null s3:if-none-match = "true");
-      DenyTranscriptStagingDelete (Action s3:DeleteObject*, ArnNotLike aws:PrincipalArn
-      arn:aws:iam::${var.account_id}:role/PlatformAdmin). Role arns come from the role resources (the writer's and the
-      persona-verdict role's), never a literal account id (Decision 290). A header comment names Decision NNN and the
-      residual. No function the trusted-plan HCL screen refuses (scripts/ci/terraform_hcl_screen_policy.py: no concat).
-      With one surface the Put Deny excepts its role over the whole root; the plan that adds a second surface replaces it
-      with one Put Deny per surface sub-prefix, each excepting only that surface's role (Decision NNN cl.3).
+      The staging prefix's one home, in the first locals block beside telemetry_blob_data_prefix (where the pin guards'
+      locals parse reads them): transcript_staging_data_prefix = "transcript-staging" (the *_data_prefix naming the
+      lifecycle guard keys on) and transcript_staging_persona_verdict_prefix =
+      "${local.transcript_staging_data_prefix}/persona-verdict", with a one-line comment naming Decision NNN.
   - file: terraform/personal/main.tf
     action: Modify
     purpose: >-
-      aws_s3_bucket_policy.data_lake_https_only: Statement becomes the list literal [DenyNonHTTPS unchanged, then the
-      four staging locals]. aws_s3_bucket_lifecycle_configuration.data_lake gains rule transcript-staging-expiry: filter
+      aws_s3_bucket_policy.data_lake_https_only: its Statement list literal keeps DenyNonHTTPS unchanged and gains four
+      inline statement objects (inline, so the fail-closed IAM scanner in tests/checks/iam_tf/_ci_platform_role_iam.py
+      parses them), each Effect Deny, Principal "*", Resource
+      "${aws_s3_bucket.data_lake.arn}/${local.transcript_staging_data_prefix}/*": DenyTranscriptStagingRead (Action
+      s3:GetObject*, ArnNotLike aws:PrincipalArn the telemetry writer role's arn); DenyTranscriptStagingPut (Action
+      s3:PutObject*, ArnNotLike aws:PrincipalArn the persona-verdict role's arn); DenyTranscriptStagingOverwrite (Action
+      s3:PutObject, Condition Null s3:if-none-match = "true"); DenyTranscriptStagingDelete (Action s3:DeleteObject*,
+      ArnNotLike aws:PrincipalArn arn:aws:iam::${var.account_id}:role/PlatformAdmin). Role arns come from the role
+      resources, never a literal account id (Decision 290); a comment names Decision NNN and the residual; no function
+      the trusted-plan HCL screen refuses (scripts/ci/terraform_hcl_screen_policy.py: no concat). With one surface the
+      Put Deny excepts its role over the whole root; the plan that adds a second surface replaces it with one Put Deny
+      per surface sub-prefix, each excepting only that surface's role (Decision NNN cl.3).
+      aws_s3_bucket_lifecycle_configuration.data_lake gains rule transcript-staging-expiry: filter
       prefix "${local.transcript_staging_data_prefix}/", expiration { days = 7 }, noncurrent_version_expiration {
       noncurrent_days = 1 }, abort_incomplete_multipart_upload { days_after_initiation = 1 }; no
       expired_object_delete_marker (S3 refuses it beside days, and the Expiration action already removes a delete
@@ -72,9 +74,9 @@ scope:
       excepts exactly the writer role; red on a second excepted principal or a dropped action);
       test_staging_overwrite_is_refused (the Null s3:if-none-match = "true" Deny on s3:PutObject over the root);
       test_staging_delete_is_platform_admin_only; test_bucket_policy_keeps_https_deny_and_holds_the_four_staging_denies
-      (Statement lists DenyNonHTTPS plus exactly the four locals);
-      test_no_other_grant_names_the_staging_prefix (outside transcript_staging.tf, only TranscriptStagingPut,
-      TranscriptStagingRead and the lifecycle rule mention the prefix local, and no literal "transcript-staging" appears
+      (Statement lists DenyNonHTTPS plus exactly the four staging Denies);
+      test_no_other_grant_names_the_staging_prefix (outside the ducklake_lambdas.tf locals, only the four Denies,
+      TranscriptStagingPut, TranscriptStagingRead and the lifecycle rule mention the prefix locals, and no literal "transcript-staging" appears
       elsewhere in terraform/); test_grants_depend_on_the_bucket_policy (both role policies carry the depends_on).
       Each Deny's own shape is pinned too: every one of the four is red when its Resource widens to the bucket arn or
       "${arn}/*", when it gains a bucket-level or policy-management action (s3:PutBucketPolicy, s3:DeleteBucketPolicy,
@@ -164,7 +166,7 @@ verification_plan:
     phase: pre-deploy
     action: Provider-free Terraform checks on the touched files (Decision 119), the trusted-plan HCL screen and the tag charset.
     command: >-
-      terraform fmt -check terraform/personal/transcript_staging.tf terraform/personal/main.tf
+      terraform fmt -check terraform/personal/ducklake_lambdas.tf terraform/personal/main.tf
       terraform/personal/oidc_persona_verdict_role.tf terraform/personal/ducklake_telemetry_writer.tf &&
       bin/venv-python scripts/ci/terraform_hcl_screen.py screen --root terraform/personal &&
       bin/venv-python -m scripts.checks.iam_tf.validate_terraform_tag_charset
@@ -249,13 +251,13 @@ verification_plan:
     after_merge_reason: The acceptance must hold on the merged main the proof PR's trailer closes against.
     after_merge_due_days: 3
 test_obligations:
-  - source: terraform/personal/transcript_staging.tf
-    behavior: the four bucket-policy Denies fence reads to the writer, puts to the persona-verdict role with If-None-Match, and deletes to PlatformAdmin
+  - source: terraform/personal/ducklake_lambdas.tf
+    behavior: the staging prefix locals are the one place the prefix is named
     verification_step: 1
-    test_selector: tests/checks/iam_tf/test_transcript_staging_fence.py::test_staging_read_is_writer_only
-    red_green_expectation: red before (no file), green after
+    test_selector: tests/checks/iam_tf/test_transcript_staging_fence.py::test_no_other_grant_names_the_staging_prefix
+    red_green_expectation: red before (no locals), green after
   - source: terraform/personal/main.tf
-    behavior: the bucket policy carries DenyNonHTTPS plus the four staging Denies, and the staging lifecycle rule is exact
+    behavior: the bucket policy carries DenyNonHTTPS plus the four staging Denies, fencing reads to the writer, puts to the persona-verdict role with If-None-Match, and deletes to PlatformAdmin
     verification_step: 1
     test_selector: tests/checks/iam_tf/test_transcript_staging_fence.py::test_bucket_policy_keeps_https_deny_and_holds_the_four_staging_denies
     red_green_expectation: red before (no staging statements), green after
@@ -278,7 +280,8 @@ constraints:
   - >-
     Three test changes are named under Decision 235 cl.1 and approved by the operator (2026-12-07, planning thread, "write
     the plan" for the bucket-policy option after the presentation named the lifecycle exemption and the persona role's
-    put grant; the third is named again in the approval-run request): the lifecycle guard exempts exactly the rule
+    put grant; the third is put to him with the approval run, and his words confirming it are recorded here with their
+    time before the plan merges): the lifecycle guard exempts exactly the rule
     naming transcript_staging_data_prefix from the no-current-expiration and SNAPSHOT_RETAIN_DAYS assertions, every
     other rule and the bucket-wide scan unchanged; the persona-verdict role's exact Sid set gains TranscriptStagingPut;
     and that role's forbidden "s3:" text admits s3: only inside TranscriptStagingPut (scope test_persona_verdict_role.py).
@@ -295,7 +298,7 @@ context:
   - "Operator choice 2026-12-07 13:33Z (planning thread): bucket policy only ('it isn't ideal but it gets the job done'), then 'write the plan'; he asked for rec-6090 (split the boundary by role family, before the RDS swap) and rec-6091 (add this fence to the boundary later); both filed and read back."
   - "Design: /mnt/project-files/transcript-staging-fence/PRESENTATION.md; consults /mnt/project-files/persona-transcripts-ducklake/consult/ADVICE.md (shape) and staging-fence-consult/ADVICE.md (fence placement, naming, If-None-Match, checks). Scope: persona-transcripts-ducklake/SCOPE.md (R3)."
   - "Measured 2026-12-07: boundary renders 5,812 of 6,144 B minified (terraform console over the locals block), pinned at 5812 in tests/checks/iam_tf/test_telemetry_content_reader_iam.py:32; a read/delete boundary Sid costs 279 B, with puts 360 B. The guard's resource_policy_blocked row (scripts/terraform_apply_guard.py:57,127; environment-taxonomy.yaml:290) routes any aws_s3_bucket_policy change to tf-gated-apply."
-  - "Build notes for the siblings (not this plan): rec-6085 uploads with a single put_object carrying IfNoneMatch='*' (the overwrite Deny also refuses multipart parts), keys hold run id, attempt and route only, and it records the GitHub-compute-to-S3 coupling as a ports.yaml coupling row (scout NOTE NS.1); rec-6084 copies content into telemetry-blobs/ or inline rows and never lets a catalog row reference a staging key (Decision 192, NNN cl.4), and adds the fence-effect probe (a CI branch role GET of a canary key refused). The writer gets no ListBucket: rec-6084 takes each staged key from the run's content-free results, or, if it must list, its plan amends Decision NNN cl.3 and 291 cl.2 for a prefix-conditioned ListBucket. The live effect of the Denies is UNPROVEN here, owned by rec-6084 and rec-6085."
+  - "Build notes for the siblings (not this plan): rec-6085 uploads with a single put_object carrying IfNoneMatch='*' (the overwrite Deny also refuses multipart parts), keys hold run id, attempt and route only, and it records the GitHub-compute-to-S3 coupling as a ports.yaml coupling row (scout NOTE NS.1); rec-6084 copies content into telemetry-blobs/ or inline rows and never lets a catalog row reference a staging key (Decision 192, NNN cl.4), and adds the fence-effect probe (a CI branch role GET of a canary key refused). rec-6084 frames ingest of staged persona transcripts as the litellm_events adapter's evidence fetch under Decision 300 (session_capture port; capture_pass makes no writer call). The writer gets no ListBucket: rec-6084 takes each staged key from the run's content-free results, or, if it must list, its plan amends Decision NNN cl.3 and 291 cl.2 for a prefix-conditioned ListBucket. The live effect of the Denies is UNPROVEN here, owned by rec-6084 and rec-6085."
   - "Graduated shards named by plan_obligations, all kept with node ids unchanged: data-lake-lifecycle-per-rule-invariants (its no-current-expiration, delete-marker and SNAPSHOT_RETAIN_DAYS nodes now skip only the staging rule: the Decision 235 change in constraints, recorded in weakening_dispositions), deploy-record-history-never-reclaimed, gc-ops-enablement-baseline-fixture-gate, maintenance-alarm-descriptions-threshold-free, persona-verdict-pr-refusal-claims, persona-verdict-role (file-level node; the four-to-five rename is inside it)."
   - "Overlaps: plan_obligations lists nine unbuilt plans that also scope docs/DECISIONS.md (agent-proxy-signed-access, batched-main-validate-vehicle, bootstrap-ci-gated-apply, bootstrap-trusted-pr-plan, history-rewrite-cutover, pypi-and-gated-apply-environments, scheduled-workflow-dispatch, sit-restore-spike, telemetry-content-edit-hook); whoever builds second rebases and renumbers per number_assignment. Its optional NOMINATION (Decision 230 has 5 live amenders, a consolidation candidate) is left to the operator (Decision 278 cl.2)."
   - "selection_budget over the scope (2026-12-07): breadth_waived (180 selected; predicted test half 191.4-732.5 s, CI elapsed 247.8-890.5 s); scope kept and declared here."
@@ -318,7 +321,7 @@ gate_rounds:
     nits: 8
     category_consistency: []
     findings:
-      - {id: TSF1-01, severity: blocking, origin: mechanical, anchor: "scope[tests/checks/iam_tf/test_persona_verdict_role.py].purpose", subject: "_FORBIDDEN_POLICY_TEXT's blanket s3: token keeps the role test red after the grant; replaced by an equal-strength rule (s3: only inside TranscriptStagingPut, pinned exactly) with red cases, named under Decision 235 cl.1 in constraints and in the approval-run request", disposition: fixed}
+      - {id: TSF1-01, severity: blocking, origin: mechanical, anchor: "scope[tests/checks/iam_tf/test_persona_verdict_role.py].purpose", subject: "blanket s3: forbidden token keeps the role test red; equal-strength rule (s3: only inside pinned TranscriptStagingPut) with red cases, named under Decision 235 cl.1", disposition: fixed}
       - {id: TSF1-02, severity: nit, origin: mechanical, anchor: closes_criteria, subject: "closes_criteria: [] added (no T4.32 criterion closes)", disposition: fixed}
       - {id: TSF1-03, severity: nit, origin: judgement, anchor: "verification_plan[8].action", subject: "closure read after the proof merge via recs_by_ids, circularity named", disposition: fixed}
       - {id: TSF1-04, severity: nit, origin: judgement, anchor: "test_obligations[3].test_selector", subject: "writer obligation links test_staging_read_is_writer_only; lifecycle obligation row added on TestDataLakeLifecycleGoverned", disposition: fixed}
@@ -326,7 +329,20 @@ gate_rounds:
       - {id: TSF1-06, severity: nit, origin: judgement, anchor: "sidecar.blocks.dec-291-pointer", subject: "291 cl.7 reading named in the approval-run request and context; sidecar unchanged (digest stands)", disposition: fixed}
       - {id: TSF1-07, severity: nit, origin: judgement, anchor: "scope[terraform/personal/ducklake_telemetry_writer.tf].purpose", subject: "rec-6084 key discovery build note: keys from the run's content-free results, or an amendment for a prefix-conditioned ListBucket", disposition: fixed}
       - {id: TSF1-08, severity: nit, origin: judgement, anchor: "scope[terraform/personal/transcript_staging.tf].purpose", subject: "a second surface splits the Put Deny per sub-prefix", disposition: fixed}
-      - {id: TSF1-09, severity: nit, origin: judgement, anchor: "scope[terraform/personal/main.tf].purpose", subject: "delete-marker claim sourced (AWS S3 User Guide, Expiring objects: the Expiration action removes a delete marker left as the only version; re-read 2026-12-07) and cited in the rule comment", disposition: fixed}
+      - {id: TSF1-09, severity: nit, origin: judgement, anchor: "scope[terraform/personal/main.tf].purpose", subject: "delete-marker claim sourced (AWS S3 User Guide, Expiring objects, re-read 2026-12-07) and cited in the rule comment", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: TSF2-01, severity: blocking, origin: mechanical, anchor: "scope[terraform/personal/ducklake_telemetry_writer.tf].purpose", subject: "test_telemetry_infra_pins resolves locals from ducklake_lambdas.tf's first block only; prefix locals moved there", disposition: fixed}
+      - {id: TSF2-02, severity: blocking, origin: mechanical, anchor: "scope[terraform/personal/transcript_staging.tf].purpose", subject: "fail-closed IAM scanner counts Deny objects held in locals; Denies now inline in main.tf's Statement list, transcript_staging.tf dropped", disposition: fixed}
+      - {id: TSF2-03, severity: nit, origin: judgement, anchor: "sidecar.blocks.decision-entry", subject: "cl.2 residual names code running as the writer role (239 cl.6); new wording-check", disposition: fixed}
+      - {id: TSF2-04, severity: nit, origin: mechanical, anchor: "verification_plan[6].command", subject: "gh api kept: the GitHub MCP server is absent in sessions (2026-11-30 ruling), gh REST is the working path", disposition: disputed}
+      - {id: TSF2-05, severity: nit, origin: judgement, anchor: "constraints[0]", subject: "third Decision 235 change needs the operator's own words, recorded with time before merge", disposition: fixed}
+      - {id: TSF2-06, severity: nit, origin: judgement, anchor: context, subject: "rec-6084 build note frames staged ingest as the litellm_events adapter's evidence fetch (Decision 300)", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -334,8 +350,8 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Create terraform/personal/transcript_staging.tf with the locals and the four Deny statement objects.
-  - Edit main.tf (bucket policy statement list, staging lifecycle rule), oidc_persona_verdict_role.tf and ducklake_telemetry_writer.tf (one statement and one depends_on each).
+  - Add the two prefix locals to ducklake_lambdas.tf's first locals block.
+  - Edit main.tf (four inline Denies in the bucket policy's Statement list, staging lifecycle rule), oidc_persona_verdict_role.tf and ducklake_telemetry_writer.tf (one statement and one depends_on each).
   - Write tests/checks/iam_tf/test_transcript_staging_fence.py; edit test_persona_verdict_role.py and test_ducklake_maintenance_tf_invariants.py as scoped; record validate_weakening_candidates lines in weakening_dispositions.
   - Copy the sidecar's blocks into docs/DECISIONS.md, filling {{N}} with MAX+1 after bringing origin/main in and {{DATE}} with the build date; put that number in the .tf comments.
   - Execute the Verification Plan steps 1-6; open the build PR without a Resolves trailer; after code review PROCEED and green CI, merge; ask the operator to approve the tf-gated-apply run, naming it; then run steps 7-8 and open the proof PR (post-merge-proof.yaml) carrying Resolves rec-6081.
