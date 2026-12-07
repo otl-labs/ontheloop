@@ -39,6 +39,7 @@ from typing import Any, Iterator
 import yaml
 
 from scripts.checks import _common
+from scripts.paths import contract, contract_rel
 from scripts.roadmap import plan_decision_drafts, plan_lint
 
 
@@ -46,9 +47,7 @@ def __getattr__(name: str) -> Path:
     if name == "ROOT":
         return _common.ROOT
     if name == "_CONTRACT_PATH":
-        from scripts.paths import current  # noqa: PLC0415
-
-        return current().project_root / "docs" / "contracts" / "plan-obligations.yaml"
+        return contract("plan-obligations.yaml")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -372,7 +371,7 @@ def _derive_enforced_elsewhere_pointers(scope: list[dict[str, str]], rules: dict
 
 def _derive_lint(data: dict[str, Any], data_root: Path | None, *, report: bool) -> plan_lint.LintResult:
     data_only: dict[str, Any] = (
-        {} if data_root is None else {"contract_path": _root() / "docs/contracts/plan-obligations.yaml", "data_only": True}
+        {} if data_root is None else {"contract_path": _root() / contract_rel("plan-obligations.yaml"), "data_only": True}
     )
     return plan_lint.derive(data, data_root or _root(), report=report, **data_only)
 
@@ -464,7 +463,7 @@ def build_report(path: Path, *, data_root: Path | None = None) -> str:
 def _blind_drafts(plan: str) -> str:
     """The kind test, then each drafted Decision without its kind mapping, separated by '---' (nothing else)."""
     try:
-        contract = yaml.safe_load((_root() / "docs/contracts/decision-kind.yaml").read_text(encoding="utf-8")) or {}
+        contract = yaml.safe_load((_root() / contract_rel("decision-kind.yaml")).read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
         contract = {}
     head = [f"{key}: {' '.join(str(contract.get(key, '')).split())}" for key in _KIND_TEST_KEYS]

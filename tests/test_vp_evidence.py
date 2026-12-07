@@ -11,9 +11,9 @@ import yaml
 from scripts.roadmap import vp_evidence
 from scripts.roadmap.plan_document import PlanDocument
 from scripts.roadmap.vp_evidence import (
-    EXEMPT_REL,
     after_merge_steps,
     due_days_findings,
+    exempt_rel,
     exemption_additions,
     main,
     parse_exempt,
@@ -116,7 +116,7 @@ def _repo(tmp_path: Path, base_files: dict[str, str]) -> Path:
 
 
 def _head_exempt(root: Path, text: str | None) -> None:
-    path = root / EXEMPT_REL
+    path = root / exempt_rel()
     if text is None:
         path.unlink(missing_ok=True)
         return
@@ -125,7 +125,7 @@ def _head_exempt(root: Path, text: str | None) -> None:
 
 
 def test_an_added_exemption_is_refused(tmp_path: Path) -> None:
-    root = _repo(tmp_path, {EXEMPT_REL: _exempt_text(("a", 1))})
+    root = _repo(tmp_path, {exempt_rel(): _exempt_text(("a", 1))})
     _head_exempt(root, _exempt_text(("a", 1), ("b", 2)))
     assert exemption_additions(root, "HEAD") == [
         "due_days_exempt.yaml may only shrink: b step 2 added; add after_merge_due_days to that plan instead"
@@ -158,16 +158,16 @@ def test_malformed_exempt_file_fails_closed_and_missing_means_no_pins(tmp_path: 
         with pytest.raises(ValueError):
             parse_exempt(text)
     assert parse_exempt(_exempt_text(("a", 1))) == (("a", 1),)
-    root = _repo(tmp_path, {EXEMPT_REL: _exempt_text(("a", 1))})
+    root = _repo(tmp_path, {exempt_rel(): _exempt_text(("a", 1))})
     _head_exempt(root, "exempt: [")
-    assert exemption_additions(root, "HEAD")[0].startswith(EXEMPT_REL)
+    assert exemption_additions(root, "HEAD")[0].startswith(exempt_rel())
     _head_exempt(root, None)
     assert exemption_additions(root, "HEAD") == []
     assert repo_due_days(root, "HEAD", {}, set(), real=True) == ([], [])
 
 
 def test_unparseable_or_unreadable_base_fails_closed(tmp_path: Path) -> None:
-    root = _repo(tmp_path, {EXEMPT_REL: "exempt: ["})
+    root = _repo(tmp_path, {exempt_rel(): "exempt: ["})
     _head_exempt(root, _exempt_text(("a", 1)))
     found = exemption_additions(root, "HEAD")
     assert len(found) == 1 and "Decision 245 cl.3" in found[0]
@@ -197,7 +197,7 @@ def test_moved_exempt_list_fails_closed(tmp_path: Path) -> None:
 def test_repo_due_days_real_and_seam_arms(tmp_path: Path) -> None:
     docs = {"PLAN-a.yaml": _named("a", [_step(1, "post-deploy", **_MARK)])}
     present = {"PLAN-a.yaml"}
-    root = _repo(tmp_path, {EXEMPT_REL: _exempt_text(("a", 1))})
+    root = _repo(tmp_path, {exempt_rel(): _exempt_text(("a", 1))})
     assert repo_due_days(root, "HEAD", docs, present, real=True) == ([], [])
     errors, advisories = repo_due_days(root, None, docs, present, real=True)
     assert errors == [] and advisories == ["no merge base resolves, so due_days_exempt.yaml growth is unchecked (rec-5869)"]
@@ -211,5 +211,5 @@ def test_repo_due_days_real_and_seam_arms(tmp_path: Path) -> None:
 def test_exempt_list_is_repository_only() -> None:
     from scripts.checks.contracts import release_table
 
-    row = release_table.load().resolve(EXEMPT_REL)
+    row = release_table.load().resolve(exempt_rel())
     assert row is not None and row.bucket == "repository_only"

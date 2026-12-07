@@ -13,11 +13,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from scripts.paths import contract_rel, current
 from scripts.roadmap.plan_lint import companions, headroom
 from scripts.roadmap.plan_lint._rows import load_rows
 
-ROOT = Path(__file__).resolve().parents[3]
-_CONTRACT_REL = "docs/contracts/plan-obligations.yaml"
+_CONTRACT_REL = contract_rel("plan-obligations.yaml")
 _ACCEPTANCE_MODULE = "scripts.roadmap.plan_lint.acceptance"
 _ACCEPTANCE_TIMEOUT_S = 60
 _DATA_ONLY_ROWS = frozenset({"size_headroom", "registry_shard_disposition", "class_d_amendment_entry", "frozen_companions"})
@@ -82,7 +82,7 @@ def _scope_rows(plan: dict[str, Any]) -> list[dict[str, Any]]:
 
 def derive(
     plan: dict[str, Any],
-    root: Path = ROOT,
+    root: Path | None = None,
     *,
     report: bool = False,
     contract_path: Path | None = None,
@@ -94,6 +94,7 @@ def derive(
     row gives one advisory line "<row>: not evaluated (data-only root)", listed first.
     """
     result = LintResult()
+    root = root if root is not None else current().project_root
     try:
         rows, frozen, error = load_rows(contract_path or root / _CONTRACT_REL)
         if error:

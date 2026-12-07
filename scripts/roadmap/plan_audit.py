@@ -18,18 +18,12 @@ from pathlib import Path
 
 import yaml
 
+from scripts.paths import current
+from scripts.roadmap.find_plan import find_plan_file
 from scripts.s3_log_store import append_jsonl
 
-ROOT = Path(__file__).parent.parent.parent
 logger = logging.getLogger(__name__)
 logging.basicConfig(format="%(levelname)s: %(message)s", level=logging.WARNING)
-JSONL_LOG = ROOT / "logs" / ".plan-audit-log.jsonl"
-RECS_LOG = ROOT / "logs" / ".recommendations-log.jsonl"
-
-# Import find_plan_file from the canonical module
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-from scripts.roadmap.find_plan import find_plan_file  # noqa: E402
 
 
 def parse_scope(plan_path: Path) -> dict[str, str]:
@@ -82,7 +76,7 @@ def get_changed_files() -> list[str]:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        cwd=ROOT,
+        cwd=current().project_root,
     )
     if result.returncode == 0:
         files = result.stdout.strip().splitlines()
@@ -92,7 +86,7 @@ def get_changed_files() -> list[str]:
             capture_output=True,
             text=True,
             encoding="utf-8",
-            cwd=ROOT,
+            cwd=current().project_root,
         )
         files = result.stdout.strip().splitlines()
     return [f for f in files if f]
@@ -106,7 +100,7 @@ def file_existed_on_main(file_path: str) -> bool:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=ROOT,
+        cwd=current().project_root,
     )
     if result.returncode != 0 or "fatal" in result.stderr.lower():
         logger.debug("Remote origin/main not available: %s", result.stderr.strip())
@@ -144,7 +138,7 @@ def _verify_rec_in_git(rec_id: str) -> bool:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=ROOT,
+        cwd=current().project_root,
     )
     if result.returncode != 0:
         return False
@@ -153,12 +147,13 @@ def _verify_rec_in_git(rec_id: str) -> bool:
 
 def audit_pr_urls() -> None:
     """Read recommendations log and report closed recs missing PR URLs."""
-    if not RECS_LOG.exists():
+    recs_log = current().project_root / "logs" / ".recommendations-log.jsonl"
+    if not recs_log.exists():
         print("No recommendations log found. Nothing to audit.")
         sys.exit(0)
 
     candidates: list[dict[str, object]] = []
-    for line in RECS_LOG.read_text(encoding="utf-8").splitlines():
+    for line in recs_log.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line:
             continue
@@ -287,7 +282,7 @@ def _run_scope_drift_audit() -> None:
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=ROOT,
+        cwd=current().project_root,
     )
     current_branch = branch_result.stdout.strip() if branch_result.returncode == 0 else "unknown"
     record = {
@@ -299,7 +294,7 @@ def _run_scope_drift_audit() -> None:
         "missing": len(missing_files),
         "action_mismatches": len(mismatches),
     }
-    JSONL_LOG.parent.mkdir(parents=True, exist_ok=True)
+    (current().project_root / "logs").mkdir(parents=True, exist_ok=True)
     append_jsonl(".plan-audit-log.jsonl", record)
 
     sys.exit(0)
