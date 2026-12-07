@@ -66,7 +66,7 @@ scope:
     admit fields (repository id = head_repository id = repo id, head_branch main, path persona-verdict.yml, event workflow_run).
     W = run ids parsed from host_run_ref (gha:<rid>/) of telemetry_root_sessions for each UTC day T0..T1+1 through
     scripts.telemetry_capture.read_route.make_routed_reader(agent_platform). L = the last end-line token per run id across
-    the job logs of every persona-telemetry-send.yml run on main created from T0 to now (logs fetched with the sweep''s
+    the job logs of every persona-telemetry-send.yml run on main created from T0 minus 1 h to now (a sweep started just before T0 can handle a run of the window; logs fetched with the sweep''s
     no-token redirect helpers). Per run of D, by its last token first: unreadable, invalid, producer_failed, unsent, expired_unseen
     (or a red token a sibling plan adds) -> red, whatever W holds (N9 r1); no_upload, empty -> delivered_nothing; upload_failed,
     no_rows -> loss rec-6128; no_artifact -> loss rec-5785; baselined -> loss rec-6124; deferred -> deferred_at_close; transient
@@ -95,7 +95,7 @@ scope:
     original assertion unchanged (exit 1, the exact unreadable line, the run out of the cursor, the request count); test_unreadable_persistent_read_reds_and_prints_its_run
     the same over two sweeps; test_unreadable_retry_bounds asserts transient=7, then on the second sweep the original unreadable=7,
     7 lines and 7 + RETRY_CAP requests; test_unreadable_cut_or_list_body_counts_and_sweep_continues keeps the body case red
-    at once and runs the network (cut) case over two sweeps. No other assertion changes. Add rec-6033''s acceptance node
+    at once and runs the network (cut) case over two sweeps, where its sent == 1 assertion moves to the first sweep (run 812 is handled there and the cut run on the second). No other assertion changes. Add rec-6033''s acceptance node
     test_transient_unreadable_reds_only_when_it_persists_across_sweeps here (the rec''s acceptance names this file): runs
     801 and 802 get jobs 5xx on both tries in sweep 1 (exit 0, transient=2, unreadable=0, both transient lines, both ids
     in the cursor''s unreadable map); in sweep 2 run 801 reads fine and 802 still fails (exit 1, unreadable=1, the exact
@@ -173,7 +173,8 @@ acceptance_criteria:
 - .github/workflows/persona-telemetry-send.yml, .github/workflows/persona-verdict.yml and scripts/personas/resolve_pr.py are
   unchanged against origin/main.
 - After merge, a dispatched persona-telemetry-send run on main prints transient= and end lines, rec-6033 reads back closed,
-  and one closed window is reconciled (VP 9).
+  and one closed window is reconciled (VP 9), meaning exit 0 or an exit 1 whose only nonzero class is deferred_at_close, recorded
+  BLOCKED on rec-5984 with its run ids (a deferral red routed there is never claimed as reconciled).
 verification_plan:
 - step: 1
   phase: pre-deploy
@@ -254,16 +255,17 @@ verification_plan:
 - step: 6
   phase: post-deploy
   action: Real-run proof - a persona-telemetry-send run dispatched on main after the merge.
-  command: gh api -X POST repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/dispatches -f ref=main &&
-    sleep 20 && R=$(gh api 'repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&per_page=1'
+  command: T=$(date -u +%Y-%m-%dT%H:%M:%SZ) && gh api -X POST repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/dispatches -f ref=main
+    && echo "dispatched_at=$T"; then, after one self-wake about 15 minutes later, with T set to that stamp, R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&event=workflow_dispatch&created=>=$T&per_page=1"
     --jq '.workflow_runs[0].id') && gh api repos/otl-labs/ontheloop/actions/runs/$R --jq '[.id,.head_sha,.status,.conclusion]
     | @tsv' && J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs --jq '.jobs[0].id') && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
     | grep -E 'transient run=|unreadable run=|end run=|PERSONA_TELEMETRY_SEND '
-  expected: the printed head_sha equals the merge sha or a later main sha and status is completed (re-run the read-back half,
-    from R= on, until it is); the summary carries transient=; its transient and unreadable counts equal their run= lines;
+  expected: the printed head_sha equals the merge sha or a later main sha and status is completed (if not, one more self-wake
+    and one more read-back, never a sleep loop; still not completed is BLOCKED and recorded); the summary carries transient=; its transient and unreadable counts equal their run= lines;
     end lines are printed; with no red counter the conclusion is success
   fix_if: a count without lines is a defect, fix forward on a new branch; a cross-sweep transient cannot be forced live,
-    so the streak stays proven by VP 1 only (recorded as such)
+    so the streak stays proven by VP 1 only (recorded as such); a refused dispatch (token without actions:write) is BLOCKED
+    and recorded, and the next scheduled main sweep after the merge is read back instead
   hermetic: false
 - step: 7
   phase: post-deploy
@@ -340,7 +342,7 @@ test_obligations:
   behavior: a cursor without the unreadable map loads as present and stale streak entries prune at PRUNE_AGE
   verification_step: 1
   test_selector: tests/personas/test_telemetry_send_streak.py::test_transient_streak_survives_old_cursors_and_is_pruned
-  red_green_expectation: red before (module absent), green after
+  red_green_expectation: red before (the first-sight transient reds at once, or the module is absent if the node imports it), green after
 - source: scripts/personas/telemetry_send_reconcile.py
   behavior: every listed run of the window is classed once; open, missing, foreign or unaccounted runs and read failures
     exit 1
@@ -558,6 +560,54 @@ gate_rounds:
     anchor: item_outcomes.outcomes[5].bound.limit
     subject: the lost-cursor exception is named in the transient bound
     disposition: fixed
+- gate: plan-critique
+  round: 3
+  verdict: PROCEED
+  blocking: 0
+  nits: 7
+  findings:
+  - id: N1
+    severity: nit
+    origin: judgement
+    anchor: scope[0].purpose
+    subject: streak keyed by run id only; a re-run attempt can red as unlisted or on first sight; compare the attempt or record the residual
+    disposition: build-note
+  - id: N2
+    severity: nit
+    origin: judgement
+    anchor: scope[2].purpose
+    subject: reconcile reads sweep logs from T0 minus 1 h so a sweep started just before T0 is not missed
+    disposition: applied-wording
+  - id: N3
+    severity: nit
+    origin: mechanical
+    anchor: test_obligations[6].red_green_expectation
+    subject: red-before of the old-cursor node is the first-sight red, not only an absent module
+    disposition: applied-wording
+  - id: N4
+    severity: nit
+    origin: judgement
+    anchor: scope[4].purpose
+    subject: the cut case's sent == 1 assertion moves to the first sweep, named for weakening review
+    disposition: applied-wording
+  - id: N5
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[5]
+    subject: VP 6 drops the sleep and poll for a self-wake read-back and gains a BLOCKED disposition for a refused dispatch
+    disposition: applied-wording
+  - id: N6
+    severity: nit
+    origin: judgement
+    anchor: acceptance_criteria[5]
+    subject: VP 9's accepted terminal state is exit 0 or a deferral-only red recorded BLOCKED on rec-5984
+    disposition: applied-wording
+  - id: N7
+    severity: nit
+    origin: judgement
+    anchor: scope[2].purpose
+    subject: consider an SA-14 note for the job-log coupling (scope amendment or a rec)
+    disposition: build-note
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
