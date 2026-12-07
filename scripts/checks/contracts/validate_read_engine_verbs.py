@@ -15,7 +15,8 @@ from pathlib import Path
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
+from scripts.paths import contracts_dir as _contracts_dir
 
 _CONTRACT_NAME = "read-engine.yaml"
 
@@ -49,7 +50,7 @@ def _live_verbs() -> dict[str, list[str]]:
 def validate_read_engine_verbs(failed: list[str], *, contracts_dir: Path | None = None) -> None:
     """Fail if read-engine.yaml's declared verb grouping diverges from the live NAMED_READS registry."""
     print("\n=== Read-engine verb parity ===")
-    target_dir = contracts_dir if contracts_dir is not None else _common.ROOT / "docs" / "contracts"
+    target_dir = contracts_dir if contracts_dir is not None else _contracts_dir()
     path = target_dir / _CONTRACT_NAME
 
     if not path.is_file():

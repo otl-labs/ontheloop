@@ -79,10 +79,10 @@ def _materialise(root: Path, spec: dict[str, Any]) -> Path:
     contracts.mkdir(parents=True)
     for name, doc in spec["tables"].items():
         (contracts / f"{name}.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
-    fs = root / ratchet.FIELD_SEMANTICS_REL
+    fs = root / ratchet.field_semantics_rel()
     fs.parent.mkdir(parents=True)
     fs.write_text(yaml.safe_dump({"ops_tables": {name: {} for name in spec["tables"]}}), encoding="utf-8")
-    registry = root / ratchet.REGISTRY_REL
+    registry = root / ratchet.registry_rel()
     registry.parent.mkdir(parents=True)
     registry.write_text(yaml.safe_dump({"entries": [{"canonical_id": i} for i in spec["registry"]]}), encoding="utf-8")
     return root
@@ -406,7 +406,7 @@ def test_registry_sourced_value_sets_follow_the_registry_arm(tmp_path: Path) -> 
         spec["tables"]["source-lineage"] = {
             "governance": {"table_class": "SCD2"},
             "fields": {"registry_key": _field()},
-            "allowed_values": {"registry": ratchet.REGISTRY_REL, "key": "canonical_id"},
+            "allowed_values": {"registry": ratchet.registry_rel(), "key": "canonical_id"},
         }
 
     errors = _run(tmp_path, lambda s: s["registry"].remove("beta"), sourced)
