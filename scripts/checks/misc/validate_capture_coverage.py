@@ -126,10 +126,7 @@ def _py_files(root: Path) -> list[str]:
 
 
 def _read(root: Path, rel: str) -> str:
-    try:
-        return (root / rel).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
+    return (root / rel).read_text(encoding="utf-8", errors="replace")
 
 
 def _imports_transport(text: str, transports: set[str]) -> bool:

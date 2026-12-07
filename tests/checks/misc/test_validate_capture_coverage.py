@@ -284,6 +284,78 @@ def test_registered_review_by_check_appends_a_failure(tmp_path: Path, monkeypatc
     assert "2026-12-01" in failed[0]
 
 
+def test_missing_ports_and_decisions_files_fail_the_rows_that_need_them(tmp_path: Path) -> None:
+    doc = _doc(
+        surfaces=BASE["surfaces"]
+        + [
+            _row(persona_host="local_container", capture=EXEMPT),
+            _row(id="r2", capture={"state": "captured", "adapters": ["x"]}),
+        ]
+    )
+    root = _tree(tmp_path, doc)
+    _write(root, "docs/contracts/ports.yaml", "ports: []\n")
+    (root / "docs/DECISIONS.md").unlink()
+    problems = _problems(root)
+    assert _any(problems, "persona_host 'local_container'")
+    assert _any(problems, "captured adapters ['x']")
+    assert _any(problems, "no '## Decision N:' header")
+
+
+def test_yaml_date_review_by_is_read_as_a_date(tmp_path: Path) -> None:
+    pending = {**PENDING, "review_by": dt.date(2026, 12, 1)}
+    root = _tree(tmp_path, _doc(surfaces=BASE["surfaces"] + [_row(capture=pending)]))
+    assert _problems(root) == []
+    assert "2026-12-01" in subject.review_by_problems(root, TODAY)[0]
+
+
+def test_unparseable_python_is_not_a_surface(tmp_path: Path) -> None:
+    bad = 'import scripts.llm.client "withheld" (\n'
+    assert _problems(_tree(tmp_path, files={"scripts/broken.py": bad})) == []
+
+
+def test_malformed_duplicate_and_unknown_state_rows_fail(tmp_path: Path) -> None:
+    rows = [
+        "not a mapping",
+        {"host": "local"},
+        _row(id="dup", capture=PENDING),
+        _row(id="dup", capture=PENDING),
+        _row(id="odd", capture={"state": "maybe"}),
+    ]
+    problems = _problems(_tree(tmp_path, _doc(surfaces=BASE["surfaces"] + rows)))
+    assert _any(problems, "malformed")
+    assert _any(problems, "duplicate row id dup")
+    assert _any(problems, "'maybe' is not captured, exempt or pending")
+
+
+def test_one_anchor_on_two_rows_fails(tmp_path: Path) -> None:
+    shared = _row(
+        id="b",
+        host="github_actions",
+        workflows=BASE["surfaces"][0]["workflows"],
+        modules=["scripts/mod.py"],
+        capture=PENDING,
+    )
+    dup = {**shared, "id": "c"}
+    root = _tree(tmp_path, _doc(surfaces=BASE["surfaces"] + [shared, dup]), files={"scripts/mod.py": IMPORT_SRC})
+    problems = _problems(root)
+    assert _any(problems, "L2", "expected exactly one")
+    assert _any(problems, "L3", "scripts/mod.py", "expected exactly one")
+
+
+def test_review_by_check_needs_a_registry(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / "config/agents.yaml").unlink()
+    assert _any(subject.review_by_problems(root, TODAY), "config/agents.yaml")
+
+
+def test_registered_checks_pass_a_clean_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(subject._common, "ROOT", _tree(tmp_path))
+    failed: list[str] = []
+    subject.validate_capture_coverage(failed)
+    subject.validate_capture_review_by(failed)
+    assert failed == []
+
+
 def test_manifest_entries_register_both_tiers() -> None:
     tree = ast.parse((REPO / "scripts/checks/misc/_manifest.py").read_text(encoding="utf-8"))
     entries: dict[str, dict[str, Any]] = {}
