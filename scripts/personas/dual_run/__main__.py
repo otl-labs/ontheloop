@@ -13,6 +13,7 @@ import re
 import sys
 import urllib.parse
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -298,6 +299,7 @@ def read_back(
         "variance": reads.variance,
         "divergent_high": [d for d in found if d["kind"] == "divergent_high"],
         "undisposed": undisposed,
+        "strengths": records.strengths(recs.valid, found, records.vocabularies(reg.row.disposition)),
     }
     if reg.row.unit == "plan_pr":
         heads = [h for p in reads.prs for h in p.heads]
@@ -369,7 +371,25 @@ def _show_at(git: Git, repo: str) -> plan_pairing.ShowAt:
     return at
 
 
-def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Path = ROOT) -> dict[str, object]:
+@dataclass
+class Window:
+    """The window's PR facts after the lanes' reviews are attached, plus what the read-back needs to count them."""
+
+    reg: registration.Registration
+    git: Git
+    repo: str
+    app_id: int
+    through: str
+    prs: list[PrFacts]
+    ctx: pairing.Context
+    docs: dict[int, dict[str, Any]]
+    lookback: str
+    named: Any
+    content: Any
+
+
+def window_facts(persona: str, day_from: str, day_to: str, profile: str | None, root: Path = ROOT) -> Window:
+    """Every window PR's facts with both lanes' reviews, plan-PR enrichment included (the read-back's reading glue)."""
     findings_read._days(day_from, day_to)
     git = make_git(root)
     reg = registration.load_registration(git, persona)
@@ -426,7 +446,13 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
         for facts in prs:
             plan_pairing.enrich(facts, reg.row, persona, show_at, trees, rounds, carried, rescout)
     ctx = pairing.Context(reg.row, pairing.branch_prefixes(git), pairing.advisory_reader(git, persona))
-    outcomes = pair_window(prs, ctx)
+    return Window(reg, git, repo, app_id, through, prs, ctx, docs, min(lookback, day_from), named, content)
+
+
+def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Path = ROOT) -> dict[str, object]:
+    win = window_facts(persona, day_from, day_to, profile, root)
+    reg, git, through = win.reg, win.git, win.through
+    outcomes = pair_window(win.prs, win.ctx)
     until = (datetime.fromisoformat(through).replace(tzinfo=UTC) + timedelta(days=1)).timestamp()
     return read_back(
         git,
