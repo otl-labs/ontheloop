@@ -15,7 +15,7 @@ plan_path: docs/plans/PLAN-register-remaining-scheduled-workflows.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category): rec-5971, child A of rec-5113 (split 2026-12-03, Decision 247). No
   tier_item is targeted and no exit criterion closes.
-cites: [dec:162, dec:205, dec:235, dec:250, dec:267, dec:283, dec:297, dec:298]
+cites: [dec:162, dec:205, dec:235, dec:250, dec:267, dec:283, dec:297, dec:298, dec:299]
 amends: []
 introduces: []
 closes_criteria: []
@@ -481,13 +481,19 @@ verification_plan:
     after_merge_due_days: 1
   - step: 11
     phase: post-deploy
-    action: after the squash merge, whose body carries the trailer Resolves rec-5971, rec-6010, rec-5245, the closure job in ci.yml closes the recs
+    action: >-
+      after the squash merge, ci.yml's trailer-closure job runs on main at the implementation merge commit and
+      concludes success (the rec-closed read is step 14, which carries no after_merge, per
+      docs/contracts/post-merge-proof.yaml authoring)
     command: >-
-      PYTHONPATH=. bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids;
-      rows, missing = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5971', 'rec-6010', 'rec-5245']);
-      print('REC_STATUS', sorted((r['id'], r['status']) for r in rows), missing)"
-    expected: all three closed and none missing
-    fix_if: one is still open after the closure job ran; read the job's log, re-run its acceptance and RCA, never close by hand without the acceptance passing (Decision 201)
+      gh api rate_limit --jq .resources.core.remaining >/dev/null && git fetch -q origin main &&
+      MERGE_SHA=$(git log origin/main --format='%H %s' | grep -v ' plan(' | grep -m1 'register-remaining-scheduled-workflows' | cut -d' ' -f1) &&
+      echo "TRAILER_CLOSURE $MERGE_SHA $(gh api "repos/otl-labs/ontheloop/commits/$MERGE_SHA/check-runs?check_name=trailer-closure"
+      --jq '[.check_runs[] | .conclusion] | join(",")')"
+    expected: TRAILER_CLOSURE, the implementation merge sha, and success (one completed trailer-closure run on that commit)
+    fix_if: >-
+      no run, or a conclusion other than success; read the job's log and RCA (Decision 55); never close a rec by hand
+      without its acceptance passing (Decision 201)
     hermetic: false
     after_merge: true
     after_merge_reason: the closure job runs on main after the squash merge
@@ -569,6 +575,16 @@ verification_plan:
     hermetic: true
     graduation: waive
     graduation_waiver_reason: the fast tier's pytest_diff runs this file on any change to it or to sensor_liveness_dispatch.py, and step 4's stack nodes keep the floor's rows
+  - step: 14
+    phase: post-deploy
+    action: read back that the closure job in ci.yml closed the three bundled recs after the squash merge whose body carries the trailer Resolves rec-5971, rec-6010, rec-5245
+    command: >-
+      PYTHONPATH=. bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids;
+      rows, missing = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-5971', 'rec-6010', 'rec-5245']);
+      print('REC_STATUS', sorted((r['id'], r['status']) for r in rows), missing)"
+    expected: all three closed and none missing
+    fix_if: one is still open after the closure job ran; read the job's log, re-run its acceptance and RCA, never close by hand without the acceptance passing (Decision 201)
+    hermetic: false
 test_obligations:
   - source: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
     behavior: every scheduled workflow is a register row whose cron equals its on.schedule
@@ -791,6 +807,9 @@ context:
   - "Decision-scout r4 (scope amendment) FLAGS_FOUND; Decisions triaged: 248 of 248; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves: NS.1 3/5. CITE: 162, 297, 267, 235, 205, 250, 283, 298. 162 added to cites (its R3 ratchet owns the baseline; a re-key at the measured ceiling is neither a raise nor a loosening, precedent #2427 and #2471). 235 NOTE is the r2/r3 pending-set edge, deferral unchanged. Build note: keep the 20-name list on the smoke step's existing single python3 -c line so the body stays at 6 effective lines."
   - "Build note from critique r7 (PROCEED): the smoke step's 6-line body gets a behavioural edit (3 names to 20) at its unchanged ceiling; the baseline header's touch-it-fix-it clause is read as satisfied by no growth (as r5 N4 reads the env-move bodies), and the build PR states that reading; extracting the smoke assertion to scripts/ci/ is left to a follow-on rec if the operator wants it."
   - "Scope amendment 2026-12-07 (after the build merged #2781): VP 12's first run (window to 2026-12-05 17:00Z) read SLOTS 56, UNACCOUNTED 2. Both were main-canary slots (12-04 18:00Z run 47393141921, 12-05 00:00Z run 47451187643) the dispatcher bot started on time; each job hit main-canary.yml timeout-minutes 60 (annotation: exceeded the maximum execution time of 1h0m0s), which GitHub reports as run conclusion cancelled. The command applied the skip-credit filter (not skipped or cancelled) to the dispatched run too, against item_outcomes outcomes[0] (dispatched ends delivered). VP 12 now credits a bot workflow_dispatch created from the slot to 600 s after it whatever its conclusion and prints DISPATCHED_NOT_SUCCESS; the skip window and its filter are unchanged and no item_outcomes row moves. The amended command on the same window read SLOTS 56 UNACCOUNTED 0 OPERATOR_DISPATCH_CREDITED 0 DISPATCHED_NOT_SUCCESS 2. A changed after_merge proof step is a loosened assertion (Decision 235 cl.1): the operator approved this fix on a decision card 2026-12-07 16:43Z. The canary timeout itself is rec-6002."
+  - "Scope amendment 2026-12-07, part 2: touching the plan runs validate_post_merge_proof's authoring rule (#2832, rec-6038), which refuses a gated step whose command names a bundled rec. Step 11 now proves the merge with a check on main (trailer-closure concluded success at the implementation merge commit; its after_merge, after_merge_reason and due days unchanged) and the rec-closed read moves unchanged to step 14, post-deploy without after_merge. The three recs read closed 2026-12-07, so nothing waits on the proof route; the remaining unedited plans are rec-6073's."
+  - "The same skip-credit filter applied to dispatched runs sits in the unbuilt sibling PLAN-eventbridge-rules-for-register-rows (rec-5972) reconcile step; its build needs the same split between dispatched and skip-credited runs (handed to the coordinator 2026-12-07)."
+  - "Build notes from critique r8 (PROCEED) for whoever runs VP 12: (N-A1) a dispatcher-bot run that concludes skipped did not do the tick's work; none of the three ruled workflows has a job-level if today, so it cannot occur, but if one appears, count that slot as UNACCOUNTED and RCA. (N-A2) GitHub reports a job timeout as cancelled, not timed_out, so item_outcomes outcomes[3] (accepted_by rec-5974) is reachable today through a qualifying operator dispatch that later times out, and outcomes[4]'s timed_out never occurs; VP 12 already counts such a slot UNACCOUNTED. Correcting that ledger wording and its owner is left to rec-6002 and rec-5999, not moved here."
   - "Red-overlap (red_overlap 2026-12-04 ~12:40Z, verdict blocked, slo_breached, shared none): deferred. rec-5906 (plan-critic-calibration after_merge_due_days, another project's open amendment) and rec-5936 (Main Canary validate_graduated_rerun, another project's repair) share no file with this plan."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9d0b0a59c64d8e53bacdfaf55999ee0692a203e439a0444bc071fc97ec5b3025"}
@@ -1109,6 +1128,36 @@ gate_rounds:
         anchor: "verification_plan[6].graduation_waiver_reason"
         subject: "waiver names workflow-body-roster-covers-live-tree"
         disposition: applied-wording
+  - gate: plan-critique
+    round: 8
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    findings:
+      - id: "r8:N-A1"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[12].command"
+        subject: "a skipped bot dispatch should read unaccounted"
+        disposition: build-note
+      - id: "r8:N-A2"
+        severity: nit
+        origin: judgement
+        anchor: "item_outcomes.outcomes[3]"
+        subject: "timeout reads cancelled; outcomes[3] reachable today"
+        disposition: build-note
+      - id: "r8:N-A3"
+        severity: nit
+        origin: judgement
+        anchor: "context[Scope amendment 2026-12-07]"
+        subject: "same filter in PLAN-eventbridge-rules-for-register-rows handed on"
+        disposition: applied-wording
+      - id: "r8:N-A4"
+        severity: nit
+        origin: mechanical
+        anchor: "cites"
+        subject: "dec:299 added to cites"
+        disposition: applied-wording
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -1124,7 +1173,7 @@ execution_steps:
   - Stack test - the interim pending set, its findings and red cases; run VP 4
   - Deploy smoke - the 20-name literal in deploy-prod-lambdas.yml, the derived wiring assertion, and the re-key of its config/composite_action_body_baseline.yaml r3_workflows entry at ceiling 6; then the fixture swaps and the feedback-loop inversion; run VP 7
   - Record weakening candidates (context), then run VP 8; post the #1963 file-edit notice before merge if the planning thread has not
-  - Squash-merge with the trailer Resolves rec-5971, rec-6010, rec-5245; then VP 9, 10, 11 and, 24 h after VP 9's deploy, VP 12 (Decision 55 on any unrecoverable failure)
+  - Squash-merge with the trailer Resolves rec-5971, rec-6010, rec-5245; then VP 9, 10, 11, 14 and, 24 h after VP 9's deploy, VP 12 (Decision 55 on any unrecoverable failure)
   - 'Report: what was implemented, verification results'
 rollback: >-
   Revert the squash commit; the next governed deploy ships the three-row register again. No rule exists for the new rows,
