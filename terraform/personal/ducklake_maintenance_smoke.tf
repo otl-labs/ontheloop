@@ -153,11 +153,10 @@ resource "aws_lambda_function" "ducklake_maintenance_smoke" {
 
   environment {
     variables = {
-      DUCKLAKE_DATA_PATH            = local.ducklake_smoke_data_path
-      DUCKLAKE_DSN_PARAMETER        = local.secret_parameter_names.smoke_maintainer_dsn
-      DUCKLAKE_META_SCHEMA          = "ducklake_smoke"
-      DUCKLAKE_EXTENSION_DIRECTORY  = local.ducklake_extension_dir
-      DUCKLAKE_FIELD_SEMANTICS_PATH = "/var/task/config/lambda/ducklake/field_semantics.yaml"
+      DUCKLAKE_DATA_PATH           = local.ducklake_smoke_data_path
+      DUCKLAKE_DSN_PARAMETER       = local.secret_parameter_names.smoke_maintainer_dsn
+      DUCKLAKE_META_SCHEMA         = "ducklake_smoke"
+      DUCKLAKE_EXTENSION_DIRECTORY = local.ducklake_extension_dir
     }
   }
 
