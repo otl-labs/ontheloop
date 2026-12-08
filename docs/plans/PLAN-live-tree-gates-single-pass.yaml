@@ -29,7 +29,11 @@ scope:
       _find_check_module(name, root) for every name. Name extraction is a new private helper, _registered_names(call),
       returning the names _call_registers_name would accept for that call (the positional Constant first argument and
       the name= keyword Constant, only when the callee is .register or register); _call_registers_name is reimplemented
-      as `name in _registered_names(call)` so the two cannot drift. The index is built per call and never cached at
+      as `name in _registered_names(call)` so the two cannot drift. Like _find_check_module (_population.py:278-282),
+      the index reads only ast.Call decorators of FunctionDef/AsyncFunctionDef nodes: a bare registry.register("x")(fn)
+      call or a class decorator is ignored. The index keeps the AST pass rather than reading the manifests'
+      Entry.module (Decision 169) so it answers exactly what _find_check_module answers, the module that holds the
+      registering decorator (Decision 168 cl.2), which the parity tests pin. The index is built per call and never cached at
       module level (the package's no-memoization rule, _shared.py merge_base_path_set). _find_check_module is
       unchanged (its single-name caller, scripts/roadmap/wording_check_pending.py, keeps its early exit).
     new_imports: []
@@ -51,44 +55,60 @@ scope:
       read and parsed once and reused, and a sentinel hit returns False exactly as today's except branch does.
       _check_refs_and_follows creates one dict per call and passes it. The two-argument call form (used directly by
       the existing tests) keeps today's behaviour. load_contract, _ref_resolves and _base_contract parse through
-      scripts.contract_rules.parse_yaml (libyaml when present) in place of yaml.safe_load, keeping each broad except
+      parse_yaml, imported by name at module scope (from scripts.contract_rules import parse_yaml), (libyaml when present) in place of yaml.safe_load, keeping each broad except
       (an unparseable file stays an unresolved ref, a skipped contract or an absent base). No module-level cache.
     new_imports: [scripts.contract_rules]
   - file: tests/checks/contracts/test__population_index.py
     action: Create
     purpose: >-
       Sibling of the near-cap mirror test test__population.py (19 SLOC headroom; Decision 128 decomposes, never
-      raises), as earlier gate-cost siblings are. TestCheckModuleIndex: test_index_matches_per_name_walk_on_live_tree
-      (for every name in registry.all_checks(), check_module_index(ROOT).get(name) == _find_check_module(name, ROOT),
-      and at least one name resolves); test_first_module_in_sorted_order_wins (tmp tree, scripts/checks/a.py and
-      scripts/checks/b.py both register the same name through @registry.register("x") and @register(name="x"); the
-      index maps x to a.py, as _find_check_module does); test_each_module_parsed_once (spy on
-      _population._module_source_and_tree over the live tree: called once per scripts/checks/**/*.py file, never more);
-      test_unparseable_module_is_skipped (a module with a syntax error is skipped and the other module's names still
-      map).
+      raises), holding the two live-tree tests; the tmp-tree tests live in the mapped test (next row) so the coverage
+      gate sees every new line. TestCheckModuleIndex: test_index_matches_one_pass_reference_on_live_tree (the test
+      builds its own reference in ONE pass: each scripts/checks/**/*.py file under ROOT parsed once with ast.parse in
+      sorted(rglob) order, and for each ast.Call decorator of a FunctionDef/AsyncFunctionDef and each name in
+      registry.all_checks() not yet mapped, the name maps to that file when the existing
+      _population._call_registers_name(call, name) predicate accepts it; assert check_module_index(ROOT) restricted to
+      registry.all_checks() equals that reference, that at least 100 names resolve, and that _find_check_module agrees
+      for two sampled names, one registered positionally and one through name=; never a per-name walk of every name,
+      which costs about 93 s locally); test_each_module_parsed_once (spy on _population._module_source_and_tree over
+      the live tree: called once per scripts/checks/**/*.py file, never more).
+  - file: tests/checks/contracts/test__population.py
+    action: Modify
+    purpose: >-
+      The coverage gate's mapped test for _population.py (map_source_to_test; 100% required, no coverage_baseline
+      entry), so it alone must execute every new line. Add one compact tmp-tree test of check_module_index (within the
+      file's 19 SLOC headroom; Decision 128): scripts/checks/a.py registers x through @registry.register("x") and also
+      holds a bare registry.register("y")(f) call, scripts/checks/b.py registers x through @register(name="x") and y
+      through @register("y"), scripts/checks/c.py has a syntax error; the index maps x to a.py and y to b.py, c.py is
+      skipped, and a root with no scripts/checks gives {}. Existing tests and the graduated shards
+      evaluator-coverage-live-surfaces and evaluator-matcher-rejects-prose-literal stay as they are.
   - file: tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py
     action: Modify
     purpose: >-
       Add TestIndexBuiltOncePerGateCall::test_gate_builds_the_index_once: one validate_contract_drift call over the
       live contracts dir (the conftest's validate_contract_drift helper) with _population.check_module_index wrapped by
-      a counting spy that delegates to the real function: the spy is called exactly once and the call's failed list
-      equals [] (the live tree passes today). Existing tests and the graduated shard
+      a counting spy that delegates to the real function: the spy is called exactly once. It asserts nothing about the
+      gate's failed list, so unrelated contract drift cannot redden this graduated node. Existing tests and the graduated shard
       contracts-evaluator-must-read-its-contract stay as they are.
   - file: tests/checks/contracts/test_validate_account_credential_inventory.py
     action: Modify
     purpose: >-
       Add TestRefTargetParsedOnce: test_each_target_parsed_once_per_run (a tmp tree whose inventory carries three refs
-      into the same target file and one into another, with scripts.contract_rules.parse_yaml patched in the module
-      under test by a counting spy that delegates: each ref target is parsed once in one gate run, and every ref still
-      resolves or fails as before); test_unparseable_target_fails_every_ref_into_it (two refs into a file holding
+      into the same target file and one into another, with the module's own parse_yaml binding (the gate imports it
+      by name, from scripts.contract_rules import parse_yaml, so patching the module attribute intercepts it) wrapped
+      by a spy that delegates and records the text it parsed: each ref target's text is parsed exactly once in one gate
+      run, counted per target and not in total (the inventory itself and the patched-out base are parsed too), and
+      every ref still resolves or fails as before); test_unparseable_target_fails_every_ref_into_it (two refs into a file holding
       invalid YAML both report "does not resolve"). The graduated shard account-credential-inventory-evaluator-tests
       and the existing tests stay as they are.
 bundled_recommendations: [rec-6136]
 followon_recs: [rec-6137, rec-6138, rec-6151]
 infrastructure_dependencies: []
 acceptance_criteria:
-  - check_module_index answers every registered check name exactly as _find_check_module does on the live tree, and
-    parses each scripts/checks module once.
+  - check_module_index equals a one-pass reference built with the existing _call_registers_name predicate on the live
+    tree, agrees with _find_check_module on sampled names and on a tmp tree with duplicate, keyword, non-decorator and
+    unparseable cases, and parses each scripts/checks module once.
+  - _population.py stays at 100% coverage from its mapped test, tests/checks/contracts/test__population.py.
   - One validate_contract_drift call builds the check-module index at most once.
   - One validate_account_credential_inventory run parses each ref target file at most once, and an unparseable target
     still fails every ref into it.
@@ -96,8 +116,9 @@ acceptance_criteria:
   - On the build PR's GitHub pr-validate run, validate_contract_drift takes at most 8 s (16.6-31.5 s on the 12
     pr-validate runs of 2026-12-07/08, median about 24 s), where a check absent from the manifest's ten kept
     phase_times counts at the smallest kept time.
-  - The five heavy test files' summed junit time at HEAD is at most 40% of origin/main's, run back to back on one
-    machine (211.6 s at origin/main locally on 49b646fd).
+  - The five heavy test files plus every test file this plan creates or edits sum, in junit time at HEAD, to at most
+    40% of the same set at origin/main (where the new file does not exist), run back to back on one machine
+    (214.8 s at origin/main locally on 49b646fd, of which 211.6 s is the five files and 3.2 s the two edited ones).
   - rec-6136 is closed by the merge's Resolves trailer.
 verification_plan:
   - step: 1
@@ -105,7 +126,7 @@ verification_plan:
     action: The one-pass index answers as the per-name walk does and parses each module once (red before, green after).
     command: >-
       bin/venv-python -m pytest -q
-      tests/checks/contracts/test__population_index.py::TestCheckModuleIndex::test_index_matches_per_name_walk_on_live_tree
+      tests/checks/contracts/test__population_index.py::TestCheckModuleIndex::test_index_matches_one_pass_reference_on_live_tree
     expected: 1 passed; before the build the file does not exist.
     fix_if: A failure names the behaviour; fix the code, never the test.
     hermetic: true
@@ -169,17 +190,20 @@ verification_plan:
     phase: pre-deploy
     action: >-
       Full-tier half, pre-registered: the five heavy test files (the six live-tree drift tests and the inventory tests)
-      run back to back at origin/main and at HEAD on the same machine and interpreter; HEAD's summed junit time is at
-      most 40% of origin/main's, so runner speed cancels. Measured on main 49b646fd: 107 tests, 211.6 s locally (681 s
-      on GitHub push run 47877039896).
+      plus every test file this plan edits run back to back at origin/main and at HEAD on the same machine and
+      interpreter, and HEAD additionally runs the file this plan creates; HEAD's summed junit time is at most 40% of
+      origin/main's, so runner speed cancels and any new test cost counts against the saving. Measured on main
+      49b646fd: 211.6 s locally for the five files (681 s on GitHub push run 47877039896) plus 3.2 s for
+      test__population.py and test_evaluator_resolution.py.
     command: >-
       PY=$(bin/venv-python -c 'import sys; print(sys.executable)') && B=$(mktemp -d) && git worktree add -q --detach
       "$B/base" origin/main && T='tests/checks/contracts/validate_contract_drift/test_real_population.py
       tests/checks/contracts/validate_contract_drift/test_parse_loader.py
       tests/checks/contracts/validate_contract_drift/test_provisional_and_clean.py
       tests/checks/contracts/validate_contract_drift/test_declared_subtree.py
-      tests/checks/contracts/test_validate_account_credential_inventory.py' && "$PY" -m pytest -q --junitxml="$B/head.xml"
-      $T > /dev/null; (cd "$B/base" && "$PY" -m pytest -q --junitxml="$B/base.xml" $T > /dev/null); "$PY" -c "import sys,
+      tests/checks/contracts/test_validate_account_credential_inventory.py tests/checks/contracts/test__population.py
+      tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py' && "$PY" -m pytest -q
+      --junitxml="$B/head.xml" $T tests/checks/contracts/test__population_index.py > /dev/null; (cd "$B/base" && "$PY" -m pytest -q --junitxml="$B/base.xml" $T > /dev/null); "$PY" -c "import sys,
       xml.etree.ElementTree as E; s = lambda p: sum(float(c.get('time')) for c in E.parse(p).iter('testcase')); h, b =
       s('$B/head.xml'), s('$B/base.xml'); print(f'head {h:.1f}s base {b:.1f}s ratio {h / b:.2f}'); sys.exit(0 if h <=
       0.4 * b else 1)"; rc=$?; git worktree remove --force "$B/base"; exit $rc
@@ -193,8 +217,8 @@ verification_plan:
       After the build PR's pr-validate run for HEAD completes, read its selection-manifest artifact and check the
       drift gate's GitHub time.
     command: >-
-      RUN=$(gh api -X GET "repos/otl-labs/ontheloop/actions/runs?event=pull_request&branch=$(git branch --show-current)&per_page=30"
-      --jq "[.workflow_runs[] | select(.head_sha == \"$(git rev-parse HEAD)\" and .status == \"completed\")][0].id") &&
+      RUN=$(gh api -X GET "repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$(git
+      rev-parse HEAD)&status=completed&per_page=30" --jq '.workflow_runs[0].id') && test -n "$RUN" && [ "$RUN" != null ] &&
       ART=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/artifacts" --jq '.artifacts[] | select(.name ==
       "selection-manifest") | .id') && D=$(mktemp -d) && gh api "repos/otl-labs/ontheloop/actions/artifacts/$ART/zip" >
       "$D/a.zip" && unzip -q -o "$D/a.zip" -d "$D" && bin/venv-python -c "import json, sys; pt =
@@ -226,7 +250,7 @@ test_obligations:
   - source: scripts/checks/contracts/_population.py
     behavior: check_module_index equals the per-name walk for every registered check and parses each module once.
     verification_step: 1
-    test_selector: tests/checks/contracts/test__population_index.py::TestCheckModuleIndex::test_index_matches_per_name_walk_on_live_tree
+    test_selector: tests/checks/contracts/test__population_index.py::TestCheckModuleIndex::test_index_matches_one_pass_reference_on_live_tree
     red_green_expectation: red before (module absent), green after
   - source: scripts/checks/contracts/validate_contract_drift.py
     behavior: One gate call builds the index once and still passes the live tree.
@@ -246,6 +270,7 @@ constraints:
   - Decompose rather than raise any SLOC budget (Decision 128); _population.py has 61 SLOC headroom.
   - No rescue agents or workaround loops (Decision 55).
 context:
+  - "Decision-scout round 3: NO_FLAGS. CITE dec:168, dec:128, dec:235, dec:254, dec:131. Decisions triaged: 251 of 251. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 3/5. dec:131 added as a CITE because the coverage mapping places the tmp-tree index test in test__population.py."
   - "Decision-scout round 2: FLAGS_FOUND. CITE dec:168, dec:128, dec:235, dec:254. Decisions triaged: 251 of 251. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 3/5. SPIRIT NS.6 NOTE (full-tier saving claimed without a pre-registered metric) -> fixed: step 6 and an acceptance criterion pre-register a same-machine HEAD/base ratio of at most 0.40 over the five heavy test files; the GitHub full-tier reading stays with rec-6137."
   - "Decision-scout round 1: FLAGS_FOUND. CITE dec:168, dec:235, dec:128, dec:254. Decisions triaged: 249 of 249. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 3/5. WARN dec:163 (no full-tier VP step) -> fixed: step 9. WARN dec:132 (no graduation dispositions) -> fixed on every pre-deploy step. NOTE dec:168 (delegating _find_check_module would lose wording_check_pending's early exit) -> pivot: _find_check_module kept unchanged; the index is a new function. NOTE dec:254 (a post-merge junit read must bind to the batch run covering the merge) -> pivot: no post-merge step; the GitHub saving is proven pre-merge on the build PR's own pr-validate run (step 7)."
   - "Operator approved scope 2026-12-08 00:17Z ('please write the plan'). Separation settled by blind Fable consult r1 (/mnt/project-files/heavy-tests/ADVICE.md): this plan first; rec-6137 (suite-time budget, baseline seeded after this lands), rec-6138 (other live-tree gates) and rec-6151 (telemetry test cost, CI Reform with Feedback Loop's OK) follow."
@@ -274,3 +299,18 @@ rollback: Revert the squash commit; the index and the per-call dict are additive
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:82ea6519fd8ba0bfaf8d992939f063aba28de37f3fe5af03c20d8b5645834510"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c90ca256a6bcadc404389ef7d16bbf3813b24df46b0dca13af652ea0a2995cd7"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 5
+    findings:
+      - {id: "5d-1:scope[3].purpose", severity: blocking, origin: judgement, anchor: "verification_plan.step1", subject: "live parity test walked every check per name (about 93 s) and VP6 excluded the new test files", disposition: fixed}
+      - {id: "5d-2:scope[0]", severity: blocking, origin: mechanical, anchor: "verification_plan.step9", subject: "mapped test test__population.py never exercised the index, so the coverage gate would red", disposition: fixed}
+      - {id: "5d-3:verification_plan.step7.command", severity: blocking, origin: mechanical, anchor: "verification_plan.step7", subject: "run lookup not restricted to the CI workflow", disposition: fixed}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "decorator-only indexing unstated and unpinned", disposition: fixed}
+      - {id: "12c-1:b:scope[4].purpose", severity: nit, origin: judgement, anchor: "verification_plan.step2", subject: "graduated node coupled to live-tree drift via failed == []", disposition: fixed}
+      - {id: "12c-1:c:scope[5].purpose", severity: nit, origin: judgement, anchor: "verification_plan.step3", subject: "spy must count per target and binding must be a from-import", disposition: fixed}
+      - {id: "agents:verification_plan.step7", severity: nit, origin: mechanical, anchor: "verification_plan.step7", subject: "gh rather than the GitHub MCP server; kept, as gh api is the REST path these sessions have and merged plans use it", disposition: build-note}
+      - {id: "frame:Q3/Q4", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "why the AST index rather than manifest Entry.module", disposition: fixed}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:124e54ba1b7d11404d65da703a37b76ed42c3a70809bf40eaea5d9908927b9cb"}
