@@ -25,12 +25,16 @@ scope:
       canonical_tables(contracts_dir: Path | None = None) -> tuple[str, ...], which reads telemetry-lexicon.yaml under
       contracts_dir (default scripts.paths.contracts.contracts_dir(), replacing the module's _common.ROOT / "docs" /
       "contracts" literal) and returns lexicon.model.canonical_tables in file order; it raises LexiconTablesError naming
-      the file and the fault for a missing file, unparseable YAML, an absent or empty list, or a non-string entry (never
-      an empty tuple: a loop over zero tables passes vacuously). Nothing is read at import. The check calls it and turns
-      LexiconTablesError into its existing failure and skip lines, wording unchanged.
+      the file and the fault for a missing file, unparseable YAML, an absent or empty list, a non-string entry or a duplicated
+      entry (never an empty tuple: a loop over zero tables passes vacuously; a duplicate is refused because the
+      set-compare legs cannot see one). Nothing is read at import. The check calls it and turns LexiconTablesError into
+      its existing failure and skip lines; for the missing file, unparseable YAML and absent or empty list the wording
+      is unchanged, while a non-string or duplicated entry is reported as "Telemetry-lexicon canonical-tables: " plus
+      the error's message (today a non-string entry lands in the unresolved list; no existing node asserts that text).
       (b) Equality legs for copies whose reader cannot read the registry (Decision 301 cl.4): public
       copy_errors(canonical, copies=None) -> list[str]. copies=None gathers the live copies with function-local imports
-      (an ImportError, KeyError or ValueError while gathering is one error line, never a crash); a test passes a dict.
+      (an ImportError, KeyError, ValueError, TypeError, AttributeError, OSError or yaml.YAMLError while gathering is
+      one error line naming the copy, never a crash); a test passes a dict.
       Legs, each one error line naming the copy, the missing names and the extra names: record_turn TABLES
       (src/turn_capture/record_turn.py:39, write order kept, set compare); src/telemetry/identity.py KEY_PLANS keys (set);
       the quoted names in src/common/ducklake_event_read_sql.py TELEMETRY_HEALTH_SQL's IN (...) list (set; a regex over
@@ -62,7 +66,8 @@ scope:
       The pre_globs of Entries validate_telemetry_field_realization and validate_telemetry_metadata_keys gain
       "scripts/contracts.py", "scripts/contract_rules.py" and "scripts/telemetry_fact_index/contracts.py", which
       field realization now reaches through its import of validate_telemetry_lexicon_tables (plan_obligations
-      registration finding). validate_telemetry_lexicon_tables' Entry has no pre_globs and is unchanged.
+      registration finding), and "docs/contracts/telemetry-lexicon.yaml", which load_contracts now reads (the
+      telemetry_*.yaml glob does not match the hyphenated name). validate_telemetry_lexicon_tables' Entry has no pre_globs and is unchanged.
       tests/checks/contracts/test__manifest.py asserts a floor of needed globs, so it passes unchanged.
   - file: scripts/preflight/telemetry_health.py
     action: Modify
@@ -100,10 +105,11 @@ scope:
     action: Modify
     new_imports: [scripts.checks.contracts.validate_telemetry_lexicon_tables]
     purpose: >-
-      TABLES (lines 14-20) becomes tables() -> tuple[str, ...] returning canonical_tables() plus
+      TABLES (lines 14-20) becomes tables(root: Path) -> tuple[str, ...] returning canonical_tables(root /
+      CONTRACTS_REL) (the same root project_contracts reads, scripts.paths.roots.CONTRACTS_REL) plus
       ("telemetry_persona_findings",), a fifth Class A telemetry contract outside the event-journal model; the import of
       canonical_tables is function-local (validate_telemetry_lexicon_tables imports parse_address from this module, so a
-      module-level import would be circular). Line 130 iterates tables().
+      module-level import would be circular). Line 130 iterates tables(root).
   - file: scripts/ducklake_smoke/lambda_ops_gates.py
     action: Modify
     new_imports: [src.common.ducklake_scd2_schema]
@@ -150,31 +156,45 @@ scope:
   - file: tests/checks/contracts/test_validate_telemetry_lexicon_tables.py
     action: Modify
     purpose: >-
-      Module-level node test_table_and_column_copies_equal_contracts (rec-6157 acceptance): copy_errors(canonical_tables())
-      == [] on the repository. Parametrized node test_copy_leg_reports_drift: for each leg, a copies dict equal to the
+      Imports canonical_tables, copy_errors and LexiconTablesError at module scope (so on origin/main the file fails
+      to collect with an ImportError naming them, VP2). Module-level node test_table_and_column_copies_equal_contracts
+      (rec-6157 acceptance): copy_errors(canonical_tables()) == [] on the repository. Parametrized node test_copy_leg_reports_drift: for each leg, a copies dict equal to the
       live copies except that leg loses one name or gains one gives exactly one error naming that copy and the name;
       a duplicated column gives the no-duplicates error; a TELEMETRY_HEALTH_SQL with no quoted names errors. Node
       test_canonical_tables_reader: file order returned; LexiconTablesError for missing file, malformed YAML, empty list
-      and a non-string entry (tmp contracts_dir). Existing nodes unchanged and still pass with tmp contracts_dir (legs
+      a non-string entry and a duplicated entry (tmp contracts_dir); a copy gatherer raising each caught exception type
+      gives one error line. Existing nodes unchanged and still pass with tmp contracts_dir (legs
       skipped there).
   - file: tests/checks/contracts/test_validate_telemetry_field_realization.py
     action: Modify
     purpose: >-
       check.TABLES uses become a module-level TABLES = canonical_tables() read in the test (a test oracle, not a source
       copy); the tmp-root test (lines 440-459) also copies docs/contracts/telemetry-lexicon.yaml. No assertion loosened.
+  - file: tests/session/preflight/test_telemetry_health.py
+    action: Modify
+    purpose: >-
+      The five th.TABLES uses (lines 37, 66, 108, 167, 171) read a test-local TABLES = canonical_tables() (a test oracle,
+      not a source copy); assertions unchanged. A node asserts that a LexiconTablesError from canonical_tables gives the
+      unavailable shape with the error as reason and an empty tables map, never a raise.
+  - file: tests/telemetry_verify/test_main.py
+    action: Modify
+    purpose: Line 341 iterates canonical_tables() instead of realization.TABLES; assertions unchanged.
   - file: tests/ducklake_neon_smoke_test/test_lambda_telemetry_golden_gates.py
     action: Modify
     purpose: Line 45 calls gates.health_tables().
   - file: tests/ducklake_neon_smoke_test/test_lambda_telemetry_causal_chain.py
     action: Modify
     purpose: >-
-      Line 47 calls gates.health_tables(), same line count (file is 497 of 500 SLOC, NEAR_CAP; the edit adds no line,
-      re-measure at build and keep it at or under 500).
+      Line 47 calls gates.health_tables(). The line grows from 126 to 128 characters, so ruff wraps it and the file
+      goes from 497 to about 499 SLOC (NEAR_CAP); re-measure at build and keep it at or under 500 by shortening the
+      expression (for example a local name for the health rows), never by a budget raise.
   - file: tests/ducklake_neon_smoke_test/test_lambda_ops_gates.py
     action: Modify
     purpose: >-
-      Uses of DORMANT_TABLES and DORMANT_REFUSAL_CASES call the new functions; the count assertion stays 6 and a new
-      node asserts dormant_tables() == ("ops_priority_queue", "ops_execution_plans") in registry order.
+      Uses of DORMANT_TABLES and DORMANT_REFUSAL_CASES call the new functions; the existing count assertion (6) stays,
+      since it runs over the stubbed verb calls the test controls. A new node asserts a wiring contract: every name
+      dormant_tables() returns has table_write_boundary "dormant", every ops_table_names() entry with that boundary is
+      returned, and {"ops_priority_queue", "ops_execution_plans"} is a floor (tests/CLAUDE.md count coupling).
   - file: tests/telemetry_fact_index/test_contracts.py
     action: Modify
     purpose: Imports tables instead of TABLES (lines 13, 79); a node asserts tables() is the four canonical tables plus telemetry_persona_findings.
@@ -191,8 +211,11 @@ scope:
     purpose: Line 265 checks membership in ops_table_names() (src.common.ducklake_scd2_schema), the set routing now reads.
   - file: tests/test_contract_rule_census.py
     action: Modify
-    purpose: Node test_census_tables_are_the_contract_backed_generic_tables asserts set(census_tables()) == {"ops_recommendations", "ops_decisions"} and that every name has a contract.
-bundled_recommendations: []
+    purpose: >-
+      Node test_census_tables_are_the_contract_backed_generic_tables asserts a wiring contract: every returned name has
+      a contract file, no write_boundary and is not a control table, and {"ops_recommendations", "ops_decisions"} is a
+      floor (tests/CLAUDE.md count coupling).
+bundled_recommendations: [rec-6157]
 followon_recs: []
 closes_criteria: []
 infrastructure_dependencies: []
@@ -203,6 +226,7 @@ acceptance_criteria:
   - storage-substrate.yaml references the lexicon list and no longer copies it.
   - "Behaviour is unchanged today: every derived list equals the literal it replaces (same names; the census and dormant sets are pinned by test oracles, and DQ routing is pinned per table name)."
   - No new test file, no new CI job, no new check registration (operator ruling 2026-12-08).
+  - rec-6157 is closed by the build merge's Resolves trailer once its acceptance holds.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -219,7 +243,7 @@ verification_plan:
       tests/ducklake_neon_smoke_test/test_lambda_ops_gates.py tests/telemetry_fact_index/test_contracts.py
       tests/test_data_quality_execute.py tests/test_data_quality_compile.py tests/test_data_quality_runner.py
       tests/test_contract_rule_census.py tests/ops_data_portal/test_writer_transport.py
-      tests/checks/contracts/test__manifest.py
+      tests/checks/contracts/test__manifest.py tests/telemetry_verify/test_main.py
     expected: All nodes pass (339 on main before the change, plus the new nodes). Not hermetic because four of these modules import duckdb, excluded from the fast-tier requirements.
     fix_if: Any node fails; fix the code, never the assertion (Decision 235).
     hermetic: false
@@ -229,14 +253,18 @@ verification_plan:
     phase: pre-deploy
     action: Red before, green after on the acceptance node (branch test file run in a worktree of origin/main, then on the branch).
     command: >-
-      W=$(mktemp -d) && git worktree add -q --detach "$W" origin/main && cp
-      tests/checks/contracts/test_validate_telemetry_lexicon_tables.py "$W/tests/checks/contracts/" && (cd "$W" &&
-      ! bin/venv-python -m pytest -q
+      export OTL_VENV_PYTHON="$PWD/.venv/bin/python" && W=$(mktemp -d) && git worktree add -q --detach "$W" origin/main
+      && cp tests/checks/contracts/test_validate_telemetry_lexicon_tables.py "$W/tests/checks/contracts/" && OUT=$(cd
+      "$W" && bin/venv-python -m pytest -q
       "tests/checks/contracts/test_validate_telemetry_lexicon_tables.py::test_table_and_column_copies_equal_contracts"
-      >/dev/null 2>&1) && git worktree remove --force "$W" && bin/venv-python -m pytest -q
+      2>&1); RC=$?; git worktree remove --force "$W"; test "$RC" -ne 0 && echo "$OUT" | grep -qE
+      "cannot import name '(canonical_tables|copy_errors)'" && bin/venv-python -m pytest -q
       "tests/checks/contracts/test_validate_telemetry_lexicon_tables.py::test_table_and_column_copies_equal_contracts"
       && echo RED_GREEN_OK
-    expected: The node fails on origin/main and passes on the branch; the command prints RED_GREEN_OK.
+    expected: >-
+      On origin/main the node fails for the specific reason that canonical_tables or copy_errors cannot be imported (the
+      repository venv runs inside the worktree through OTL_VENV_PYTHON, so an interpreter failure cannot pass as red);
+      on the branch it passes; the command prints RED_GREEN_OK.
     fix_if: The node passes on main (it is not discriminating) or fails on the branch.
     hermetic: false
     graduation: waive
@@ -245,8 +273,9 @@ verification_plan:
     phase: pre-deploy
     action: The live check passes on the repository and fails on a real drifted copy (a scratch worktree where record_turn TABLES loses telemetry_agents).
     command: >-
-      bin/venv-python -c "from scripts.checks.contracts.validate_telemetry_lexicon_tables import
-      validate_telemetry_lexicon_tables as v; f=[]; v(f); assert not f, f; print('LIVE_PASS')" && W=$(mktemp -d) && git
+      export OTL_VENV_PYTHON="$PWD/.venv/bin/python" && bin/venv-python -c "from
+      scripts.checks.contracts.validate_telemetry_lexicon_tables import validate_telemetry_lexicon_tables as v; f=[];
+      v(f); assert not f, f; print('LIVE_PASS')" && W=$(mktemp -d) && git
       worktree add -q --detach "$W" HEAD && sed -i 's/, "telemetry_agents", "telemetry_sessions")/, "telemetry_sessions")/'
       "$W/src/turn_capture/record_turn.py" && (cd "$W" && bin/venv-python -c "from
       scripts.checks.contracts.validate_telemetry_lexicon_tables import validate_telemetry_lexicon_tables as v; f=[];
@@ -267,8 +296,8 @@ verification_plan:
       scripts/ducklake_smoke/lambda_telemetry_reader_gates.py scripts/ducklake_smoke/lambda_telemetry_golden_gates.py
       scripts/ducklake_smoke/lambda_telemetry_append_gates.py scripts/ducklake_smoke/lambda_ops_gates.py
       scripts/telemetry_fact_index/contracts.py scripts/data_quality_execute.py scripts/contract_rule_census.py
-      scripts/ops_portal/writer_transport.py && ! grep -rn '_PORTAL_TABLE_NAMES\|HEALTH_TABLES\|DORMANT_REFUSAL_CASES\b\|_OPS_TABLES'
-      scripts tests --include=*.py && bin/venv-python -c "import yaml;
+      scripts/ops_portal/writer_transport.py && ! grep -rn '_PORTAL_TABLE_NAMES\|HEALTH_TABLES\|DORMANT_REFUSAL_CASES\b' scripts tests
+      --include=*.py && ! grep -rnwE '_OPS_TABLES' scripts tests --include=*.py && bin/venv-python -c "import yaml;
       v=yaml.safe_load(open('docs/contracts/storage-substrate.yaml'))['tables']['telemetry_tables']['canonical_tables'];
       assert v == 'docs/contracts/telemetry-lexicon.yaml#lexicon.model.canonical_tables', v" && bin/venv-python -m pytest
       -q tests/checks/contracts/test_validate_telemetry_lexicon_tables.py::test_table_and_column_copies_equal_contracts &&
@@ -294,7 +323,8 @@ verification_plan:
     expected_literals: [DERIVED_EQUAL]
     fix_if: Any derived set differs from today's literal.
     hermetic: true
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: A moment claim (today's derived sets equal today's literals); the registries grow by design, so a standing exact-set guard would be count coupling.
 test_obligations:
   - source: scripts/checks/contracts/validate_telemetry_lexicon_tables.py
     behavior: canonical_tables reads the registry or raises; every held copy is compared and a drifted one is reported.
@@ -310,7 +340,7 @@ test_obligations:
     behavior: the health gauge lists the registry's tables.
     verification_step: 1
     test_selector: tests/session/preflight/test_telemetry_health.py
-    waiver_reason: Refactor with no new behaviour; existing nodes guard the gauge shape and step 4 sweeps the literal.
+    red_green_expectation: the new unreadable-lexicon node fails on origin/main (no canonical_tables to patch) and passes on the branch
   - source: scripts/ducklake_smoke/lambda_telemetry_reader_gates.py
     behavior: the reader gate compares the describe tables to the registry.
     verification_step: 1
@@ -374,21 +404,45 @@ constraints:
   - Never loosen an assertion to get green (Decision 235); test oracles keep the exact sets.
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Decision-scout verdict + CITE list: FLAGS_FOUND (WARN dec:301 cl.4, two points; roadmap CONFLICT T1.6 c7), both reconciled below; CITE dec:301, dec:95. Decisions triaged: 251 of 251. Roadmap items intersected: 4; CONFLICT: 1; RELATED: 3. Serves: NS.4 4/5 -- Writing each table and column list once, with every copy reading it or held equal to it, directly serves every agent works from one source of truth (NS.4/NS.5 via Decision 301)."
+  - "Decision-scout verdict + CITE list: r2 FLAGS_FOUND (NOTE dec:301 cl.4: ground each held copy in its class, below); r1 FLAGS_FOUND (WARN dec:301 cl.4, T1.6 c7 CONFLICT) reconciled below; CITE dec:301, dec:95. Decisions triaged: 251 of 251. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.4 4/5 -- Writing each table and column list once, with every copy reading it or held equal to it, directly serves every agent works from one source of truth (NS.4/NS.5 via Decision 301)."
   - Approach approved with rec-6119's split (Benjamin, 2026-12-08 write the plan; equality legs inside existing checks). Blind consult /mnt/project-files/code-list-copies/rec-6157/advisor-brief/ADVICE.md (shared store, not in repo).
   - "Settled with notice: set (not order) equality for every held copy (record_turn TABLES is write order; AGENT_COLUMNS is not contract order); canonical_tables lives in the check module (one reader, its existing test file; a new module would need a new mirror test); contracts_dir() not contract_schema() (rec-5589 decides the schema/instance split later)."
-  - "Settled with notice: shipped src/ copies stay and are held equal (Decision 301 cl.4, reader cannot read contracts until rec-5593); verify_due stays held equal (stdlib-only module)."
+  - "Settled with notice: shipped src/ copies stay and are held equal (Decision 301 cl.4, reader cannot read contracts until rec-5593); verify_due stays held equal (stdlib-only module; scout r2 NOTE, deferral recorded below)."
   - "Settled with notice (scout WARN dec:301 and T1.6 CONFLICT reconciled): every ops list reads one registry, the bundled projection, through src/common/ducklake_scd2_schema.py's existing accessors; nothing new reads config/agent/data_quality (T1.6 c7 retires it). _PORTAL_TABLE_NAMES is dead (deleted); dormant set = write_boundary dormant (writer's predicate); DQ routing = ops_table_names(); census = contract-backed generic-verb tables (no write_boundary, not control; contested by the consult as incidental, adopted because it is the writer's own routing)."
-  - "Why each held copy's reader cannot read the registry (scout WARN dec:301 cl.4): src/common/ducklake_event_read_sql.py and src/telemetry/identity.py ship in the Lambda bundles, which carry no docs/contracts (cl.4's Lambda-bundle class; ends with rec-5593's package data); src/turn_capture (record_turn, the column tuples) and scripts/telemetry_capture/verify_due.py are the stdlib-only capture path that must never fail a capture pass's imports (their module docstrings), so they cannot parse YAML; no rec ends that, the legs hold them for as long as it stands."
+  - "Why each held copy's reader cannot read the registry (scout WARN dec:301 cl.4): src/common/ducklake_event_read_sql.py and src/telemetry/identity.py ship in the Lambda bundles, which carry no docs/contracts (cl.4's Lambda-bundle class; ends with rec-5593's package data); src/turn_capture (record_turn, the column tuples) ships in the active data-pipeline Lambda bundle (src/lambdas/data-pipeline/manifest.yaml), the same cl.4 Lambda-bundle class; scripts/telemetry_capture/verify_due.py is a stdlib-only capture module that must never fail a capture pass's imports (its docstring), a reader class cl.4 does not list: recorded here as a deferral under Decision 301, held equal by its leg for as long as the stdlib-only rule stands (scout r2 NOTE)."
   - "Out of scope with reason: GOLDEN_ROWS (fixture data keyed by table; the append gate stops using its keys); single-name constants in scripts/telemetry_verify (Decision 301 cl.4 references); tests/ fixture lists; src/telemetry/identity.py hash-domain strings."
   - "Overlap: rec-6153 and rec-6116 (ops-store schema) edit field_semantics, its generator and loader; this plan edits none of them and reads through load_field_semantics(). rec-6158 edits _ops_rule_bindings and cli.py, not these files."
   - "Unbuilt plans on the same files, whichever builds second rebases: PLAN-contracts-checks-onto-resolver (rec-6021; same contracts_dir() default in validate_telemetry_lexicon_tables, contract_rel in field realization's load_contracts, pre_globs in _manifest.py), PLAN-agent-proxy-signed-access (writer_transport), PLAN-merge-annotate-producer (field realization test), PLAN-telemetry-content-edit-hook (golden gates), PLAN-telemetry-planning-cost-reads (reader gates)."
-  - "Graduated shards kept, node ids unchanged: golden-replay-asserts-catalog-before-registration, ops-row-rules-wiring, ops-rule-census-dq-kinds, row-rules-gate-refuses-dormant-tables, telemetry-field-realization, telemetry-golden-replay-over-fakes, telemetry-lexicon-facts, dq-compile-to-kinds, dq-compiler-former-write-time-types-raise, dq-compiler-unknown-test-type-raises, dq-execute-through-dq-check."
+  - "Graduated shards kept, node ids unchanged: golden-replay-asserts-catalog-before-registration, ops-row-rules-wiring, ops-rule-census-dq-kinds, row-rules-gate-refuses-dormant-tables, telemetry-field-realization, telemetry-golden-replay-over-fakes, telemetry-lexicon-facts, telemetry-field-owner-liveness, telemetry-health-gauge, telemetry-read-clients-build-the-routed-reader, telemetry-verify-commands-monitor-arrival-counts-only, dq-compile-to-kinds, dq-compiler-former-write-time-types-raise, dq-compiler-unknown-test-type-raises, dq-execute-through-dq-check."
   - "Fast tier: every module the legs import loads with duckdb, psycopg2 and pytz blocked (measured on main 8663729e), so the check keeps running in venv-less pr-validate."
   - "Related-work check (scripts.ci_rca.red_overlap, 2026-12-08 ~01:10 UTC): blocked (slo_breached) by rec-6140 (graduated rerun red on main, ws-release-prep, fixed in its own thread); shared paths none. Deferral rationale: the red touches no scope file and this plan is not its repair. The build re-runs red_overlap before it starts and waits for any red that blocks it (Decision 226)."
+  - "Critique r1 nits recorded: DQ routing by ops_table_names() would pin a future telemetry_* DQ check to the ops reader; no such check exists and T1.6 reshapes the runner, so accepted as is. closes_criteria stays empty (c51 needs all five children)."
   - "Known residual: core_engine validate_telemetry_lexicon_tables gains function-local imports of src.* and verify_due; import-direction checks are rec-5814's."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c48d17e135b0fd894b0f91ee972d845608ac78a507f9cd2235011a3070cbad88"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 5
+    nits: 10
+    category_consistency: []
+    findings:
+      - {id: 5d:scope.test_telemetry_health, severity: blocking, origin: judgement, anchor: "scope[3]", subject: "tests/session/preflight/test_telemetry_health.py added (five th.TABLES uses read a test oracle; new unreadable-lexicon node)", disposition: fixed}
+      - {id: 5d:scope.telemetry_verify_test_main, severity: blocking, origin: judgement, anchor: "scope[1]", subject: "tests/telemetry_verify/test_main.py added to scope and VP step 1", disposition: fixed}
+      - {id: 5d:VP4, severity: blocking, origin: mechanical, anchor: "verification_plan[3]", subject: "_OPS_TABLES sweep is a whole-word grep, so _REMOVED_OPS_TABLES cannot match", disposition: fixed}
+      - {id: 5d:VP2-VP3, severity: blocking, origin: judgement, anchor: "verification_plan[1]", subject: "worktree runs use OTL_VENV_PYTHON; VP2 asserts the ImportError naming canonical_tables or copy_errors", disposition: fixed}
+      - {id: 12k:bundled_recommendations, severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: "rec-6157 bundled; acceptance criterion names the Resolves trailer", disposition: fixed}
+      - {id: 12l:closes_criteria, severity: nit, origin: mechanical, anchor: closes_criteria, subject: "kept empty: c51 needs all five children; context line says so", disposition: disputed}
+      - {id: 12o:VP5, severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "waive, moment claim", disposition: fixed}
+      - {id: 5d:scope.causal_chain_test, severity: nit, origin: mechanical, anchor: "scope[18]", subject: "row says the line wraps (about 499 SLOC) and how to stay at or under 500", disposition: fixed}
+      - {id: 5b:writer_transport.new_imports, severity: nit, origin: mechanical, anchor: "scope[13]", subject: "the row already carries new_imports: []; the advisory persists regardless", disposition: disputed}
+      - {id: 5c:copy_errors.exception_set, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "caught set widened to TypeError, AttributeError, OSError and yaml.YAMLError", disposition: fixed}
+      - {id: 5c:canonical_tables.duplicates, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "duplicate registry entry refused", disposition: fixed}
+      - {id: 6:manifest.pre_globs, severity: nit, origin: judgement, anchor: "scope[2]", subject: "telemetry-lexicon.yaml added to both Entries' pre_globs", disposition: fixed}
+      - {id: 8:fact_index.root, severity: nit, origin: judgement, anchor: "scope[9]", subject: "tables(root) reads canonical_tables(root / CONTRACTS_REL)", disposition: fixed}
+      - {id: 8:dq_routing.telemetry, severity: nit, origin: judgement, anchor: "scope[11]", subject: "accepted: no telemetry DQ check exists and T1.6 reshapes the runner; context line records it", disposition: disputed}
+      - {id: 11:test_oracles.exact_sets, severity: nit, origin: judgement, anchor: "scope[20]", subject: "dormant and census nodes assert wiring contracts plus a floor", disposition: fixed}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e13fac5ebc09a4c02d527af0c418f3f2bea2bfc6745ec187c60ccee8cf699ad0"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
