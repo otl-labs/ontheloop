@@ -2,6 +2,98 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 303: Transcripts from public runners leave through a private staging prefix that the data-lake bucket policy fences, not the permissions boundary (amends Decision 230 clause 5, Decision 258 clause 2, Decision 263 clause 2, Decision 270 clause 5 and Decision 291 clause 2) (Decided)
+
+```yaml
+number: 303
+status: Decided
+decided_date: "2026-12-08"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 2 moves a data-plane fence out of the layer only CloudShell can change and clause 4 sets how long
+    transcripts are kept; undone, persona transcripts from public runners have no private way out and stay uncaptured.
+amends: [230, 258, 263, 270, 291]
+serves: [NS.7]
+plan: transcript-staging-fence
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decision 258 cl.3 makes where a fence lives the operator's re-decision by entry, as Decisions 270 and 273
+    did, and Decision 263 cl.2 closes the role's grant list; a dated note on 230 (amendment_forms, considered) cannot
+    also re-decide under 258 or reopen 263's list; a contract governance note (considered) holds no fence rule.
+```
+
+**Status:** Decided
+**Date:** 2026-12-08
+**Warehouse ID:** dec-303 (per Decision 84 backfill)
+
+**Problem:** The operator's rule (2026-12-07) is that everything an agent does and thinks is captured, wherever it
+runs (rec-6079). The verdict persona jobs run on public GitHub runners: their artifacts are public and the egress
+filter prints every allowed endpoint into the public log, so they may not call the telemetry writer (the rec-5358
+ruling). Their transcripts need a private way out. Data-plane fences live in the permissions boundary (Decisions 230
+cl.5, 270 cl.5, 273 cl.6), but the boundary renders 5,812 of its 6,144 bytes, at Decision 273 cl.6's trigger, so a
+new fence there fires Decision 258 cl.3's re-decision; and some principals that reach the bucket carry no boundary.
+
+**Intent:** A public-runner job can hand its full transcript to the telemetry writer privately, and nobody else can
+read, change or delete it on the way.
+
+**Decision:**
+1. **Staging prefix.** transcript-staging/ on the data-lake bucket holds transcripts that a run on a public runner
+   cannot hand to the telemetry writer. Each surface writes under its own sub-prefix, transcript-staging/<surface>/;
+   the verdict persona jobs are the first (persona-verdict/). Object keys carry run identifiers only, never content,
+   because bounded roles may still list the bucket.
+2. **Fence (the operator's re-decision under Decision 258 cl.3, 2026-12-07; amends 230 cl.5 and 270 cl.5 for this
+   prefix only).** The data-lake bucket policy, not the permissions boundary, fences the prefix for every principal,
+   bounded or not: only the telemetry writer role reads an object (s3:GetObject*); only a surface's own role writes
+   one (s3:PutObject*), and every write carries If-None-Match, so no object is overwritten; only PlatformAdmin deletes
+   (s3:DeleteObject*), as the purge path for a scrub miss. The Denies name object actions on this prefix only, never a
+   bucket-policy or bucket-configuration action, so they cannot lock out policy management. Residual: an agent PR that
+   edits the bucket policy, plus the operator's tf-gated-apply approval (the resource-policy guard row routes every
+   bucket-policy change there, Decision 277), can drop the fence, a residual accepted against Decision 143 cl.1 as
+   Decision 273's was; code that runs as the telemetry writer role reads staged text, inside Decision 239 cl.6's
+   writer residual; a boundary copy, which only CloudShell removes, follows once rec-6090 splits the boundary
+   (rec-6091). The boundary's trigger stays 5,812 bytes and every other
+   fence stays in the boundary.
+3. **Grants (amends 263 cl.2 and 291 cl.2).** The persona-verdict role gains s3:PutObject on
+   transcript-staging/persona-verdict/* and nothing else; the telemetry writer role's S3 reach gains s3:GetObject on
+   transcript-staging/*, read-only, beside its catalog data prefix and blob root. A new surface adds its own role's
+   put exception and grant. The persona-verdict role's guard test banned any s3: text in its policy because the role
+   had no S3 access; it now admits s3: only inside this one pinned statement, because the role needs its first S3
+   write wherever the fence lives (a Decision 235 cl.1 loosening; the operator's approval of this entry confirms
+   it). It is no precedent for loosening another role's pinned test, nor for fencing in a bucket policy: this fence's
+   long-term home is one explicit permissions boundary (rec-6090, then rec-6091).
+4. **Retention (Decision 239 cl.4).** Staged objects expire 7 days after they are written and their noncurrent
+   versions 1 day later. Staging is a hand-off, never a store: no catalog row references a staging key, so the expiry
+   deletes no referenced data, and Decision 192's rule against expiring lakehouse prefixes stands.
+
+**Options considered:** a boundary copy as well (deferred to rec-6091: 279 of the 332 spare bytes, a CloudShell apply
+first, and no room left for rec-5058's RDS denies); the boundary alone, as first filed (rejected: it misses principals
+without a boundary, at the same cost); a public artifact or a direct writer call from the job (rejected: the rec-5358
+ruling).
+
+**Coverage (Decision 181 cl.2):** cl.1 to cl.3 -- tests/checks/iam_tf/test_transcript_staging_fence.py and
+tests/checks/iam_tf/test_persona_verdict_role.py; cl.4 -- tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py;
+the live effect of the Denies and of If-None-Match -- unenforced until rec-6084's and rec-6085's first runs.
+
+```yaml reversal-conditions
+decision: 303
+review_by: 2027-06-07
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: boundary-split-lands
+    kind: manual
+    description: "rec-6090 gives the boundary room: add the boundary copy (rec-6091), re-read clause 2's residual and whether the bucket-policy fence still earns its place."
+  - id: staging-key-referenced
+    kind: manual
+    description: "A catalog row references a transcript-staging/ key: clause 4's expiry would delete referenced data; re-decide retention."
+```
+
+**Related:** Decisions 143, 192, 205, 209, 230 (amended), 236, 239, 257, 258 (amended), 263 (amended), 270 (amended),
+273, 277, 279, 291 (amended); rec-5058, rec-5358, rec-6079, rec-6081, rec-6084, rec-6085, rec-6090, rec-6091.
+
+---
+
 ## Decision 302: Retire the dormant scheduled-agent dispatcher and its repository surfaces; scheduled agents return only as a registered, fully captured rebuild under T4.12 (amends Decision 138) (Decided)
 
 ```yaml
@@ -1014,6 +1106,8 @@ conditions:
 
 **Related:** Decision 213 (superseded), 91 (amended), 216, 230, 237, 255 and 270 (carried forward), 143, 165, 181,
 202, 204, 239, 256, 283, 284, 285; rec-5449.
+
+> **Amended by Decision 303 (2026-12-08):** Clause 2's telemetry writer role also reads transcript-staging/ (s3:GetObject only), the staging prefix the data-lake bucket policy fences (Decision 303 cl.3).
 
 ---
 
@@ -2824,6 +2918,8 @@ conditions:
 
 > **Amended by Decision 273 (2026-11-18):** Clause 5's size reads as the boundary's minified PROD rendering with Decision 273's DenyVerdictAppKeyRead, as the build that lands that entry measures it; the operator re-decided on 2026-11-18 that the new fence also lives in the boundary.
 
+> **Amended by Decision 303 (2026-12-08):** Clause 5's "every fence stays in the boundary" does not cover transcript-staging/, which the data-lake bucket policy fences (Decision 303 cl.2).
+
 ---
 
 ## Decision 269: The rec portal reports glossary findings on rec text instead of refusing the write, and a repository-state rule may be declared advisory (amends Decisions 240 clause 5 and 210) (Decided)
@@ -3295,6 +3391,8 @@ conditions:
 
 > **Update (2026-11-27):** The 2026-11-24 Update's premise that the persona path's pull_request trigger is secretless reads with Decision 205's 2026-11-27 Update: the CI upstream holds secrets of its own, and the pull_request refusal still rests on this role's one trust statement (cl.2), which no pull_request subject meets.
 
+> **Amended by Decision 303 (2026-12-08):** Clause 2's grant list gains s3:PutObject on transcript-staging/persona-verdict/* and nothing else (Decision 303 cl.3).
+
 ---
 
 ## Decision 262: A plan PR whose last decision-scout row is BLOCK fails its check, with no exemption and no agent override -- the operator's admin bypass merge is the release valve (amends Decision 83) (Decided)
@@ -3417,6 +3515,8 @@ conditions:
 > **Amended by Decision 270 (2026-11-17):** The operator re-decided under clause 3: every fence stays in the boundary, the URL-only Denies use prefix names, and clause 2's trigger size becomes 5427 bytes. Clauses 1 and 3 stand.
 
 > **Amended by Decision 273 (2026-11-18):** The operator re-decided under clause 3 on 2026-11-18: the verdict App key's Deny also lives in the boundary, and clause 2's trigger size becomes Decision 273 cl.6's. Clauses 1 and 3 stand.
+
+> **Amended by Decision 303 (2026-12-08):** The operator re-decided under clause 3 on 2026-12-07: the transcript staging fence lives in the data-lake bucket policy, not the boundary; clause 2's trigger size is unchanged. Clauses 1 and 3 stand.
 
 ---
 
@@ -5642,6 +5742,8 @@ conditions:
 [Amendment 2026-10-29, Decision 239: cl.3's telemetry reader login is shared with the content reader, its connection limit summed across both; cl.5's fence exceptions add the content reader's role.]
 
 [Amendment 2026-11-17, Decision 270: cl.5's fence names the shared writer and reader by prefix, and its exception for the content reader is role telemetry-content-reader.]
+
+[Amendment 2026-12-08, Decision 303: cl.5's fence does not cover transcript-staging/, which the data-lake bucket policy fences instead (Decision 303 cl.2).]
 
 ---
 
