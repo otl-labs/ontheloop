@@ -38,11 +38,12 @@ scope:
     action: Modify
     purpose: >-
       New pure function dead_config_entries(manifest, root=ROOT) -> list[str]: each config[] entry that resolves
-      outside root, or is neither a file nor a directory holding at least one file other than .gitkeep (rglob over the
+      outside root (a ../ escape or an absolute path), or is neither a file nor a directory holding at least one file other than .gitkeep (rglob over the
       working tree; a local untracked file can pass locally where CI's fresh checkout fails, accepted). cmd_validate calls it for each
       manifest it loads and prints FAIL naming the entries, so the registered validate_lambda_manifests check fails
       (no new check or job). assets[] and check_assets_present keep their optional-file skip (data-pipeline lists the
-      gitignored config/config.yaml). 429 lines today; about +20.
+      gitignored config/config.yaml). An empty, `.` or broad-folder entry resolves to a folder holding files and passes:
+      the rule catches dead entries, not over-broad ones (accepted). 429 lines today; about +20.
     new_imports: []
   - file: config/config.personal.yaml
     action: Modify
@@ -66,7 +67,8 @@ scope:
     purpose: >-
       test_git_runner_receives_prod_source_pathspecs asserts `config/lambda/scheduled_workflow_dispatcher` in argv in
       place of the dead path; test_prod_source_pathspecs_cover_the_prod_handler_tree drops the dead-path assertion
-      and asserts every config[] entry of the data-pipeline manifest (load_all()) is a PROD_SOURCE_PATHSPECS entry;
+      and asserts every config[] entry of the data-pipeline manifest (load_all()), with its trailing `/` stripped, is a
+      PROD_SOURCE_PATHSPECS entry;
       new test_every_drift_pathspec_names_an_existing_path asserts each PROD, DUCKLAKE and TELEMETRY_CONTENT pathspec
       globs to at least one path under the repository root.
   - file: tests/verify_ci_workflow/test_deploy_gate_wiring.py
@@ -78,8 +80,12 @@ scope:
     action: Modify
     purpose: >-
       New class TestDeadConfigEntries: a tmp_path fixture with a missing folder, a .gitkeep-only folder, a live folder,
-      a file and a ../ entry returns exactly the missing, .gitkeep-only and ../ entries; and every live manifest
-      (load_all()) has no dead config entry.
+      a file, a ../ entry and an absolute-path entry returns exactly the missing, .gitkeep-only, ../ and absolute
+      entries; every live manifest (load_all()) has no dead config entry; and
+      test_cmd_validate_fails_a_manifest_naming_a_dead_config_entry patches scripts.lambda_manifest._LAMBDAS_DIR to a
+      tmp_path holding one manifest whose config[] is [config/lambda/ducklake/] (cmd_validate(None) == 0), then adds a
+      second whose config[] is [config/lambda/no-such-folder/] (cmd_validate(None) == 1 and the printed FAIL line names
+      the entry). The entries are repository-root relative because dead_config_entries' root default binds ROOT.
   - file: tests/test_config.py
     action: Modify
     purpose: >-
@@ -107,8 +113,9 @@ acceptance_criteria:
   - config/config.personal.yaml holds exactly the leaf keys aws.region and aws.s3_agent_logs_bucket, each read by a named reader.
   - bin/venv-python -m scripts.lambda_manifest --validate fails a manifest whose config[] entry is missing or holds only .gitkeep, and passes every live manifest.
   - >-
-    The governed deploy-ducklake-lambdas.yml run that deploys a main commit containing the merge concludes success
-    with its smoke jobs green (Decision 254 cl.5: the channel deploys the last green ref, which may be a later head).
+    A governed deploy-ducklake-lambdas.yml run whose gate deployed a main commit containing the merge (its
+    deploy-manifest artifact reads deploy true and a sha descending from the merge) has its deploy-serving and smoke
+    jobs concluded success (Decision 254 cl.5: the channel deploys the last green ref, which may be a later head).
   - >-
     The first all-PASS proof PR carries `Resolves: rec-6109` and the bookkeeping walk that flips T4.40 c41 to met
     (post-merge-proof.yaml trailer and bookkeeping); the build PR carries neither.
@@ -154,17 +161,23 @@ verification_plan:
     expected_literals: ["sweep-clean"]
   - step: 4
     phase: pre-deploy
-    action: the reader and writer bundles no longer carry the payload folder and the data-pipeline bundle is unchanged in content
+    action: >-
+      the staged bundles change only as planned: of the files this branch changes (git diff origin/main...HEAD), the
+      reader and writer bundles stage none and no path of a deleted folder, and the data-pipeline bundle stages only
+      its own manifest copy (includes src/ stages src/lambdas/data-pipeline/manifest.yaml)
     command: >-
-      bin/venv-python -c "import tempfile,pathlib;from scripts.lambda_manifest import load_all,stage_bundle;ms=load_all();
-      out=[];[out.append((s,sorted(str(p.relative_to(d)) for p in pathlib.Path(d).rglob('*') if 'config/lambda/' in str(p.relative_to(d)))))
-      for s in ('ducklake_reader','ducklake_writer','data-pipeline') for d in [tempfile.mkdtemp()] if stage_bundle(ms[s],pathlib.Path(d)) is None];print(out)"
+      bin/venv-python -c "import tempfile,pathlib,subprocess as s;from scripts.lambda_manifest import load_all,stage_bundle;ms=load_all();
+      ch=set(s.run(['git','diff','--name-only','origin/main...HEAD'],capture_output=True,text=True,check=True).stdout.split());
+      out={};[out.__setitem__(n,sorted(x for x in (str(p.relative_to(d)) for p in pathlib.Path(d).rglob('*') if p.is_file())
+      if x in ch or 'ducklake-reader/' in x or 'ducklake-writer/' in x))
+      for n in ('ducklake_reader','ducklake_writer','data-pipeline') for d in [tempfile.mkdtemp()] if stage_bundle(ms[n],pathlib.Path(d)) is None];print(out)"
     expected: >-
-      ducklake_reader and ducklake_writer list only config/lambda/ducklake paths (no ducklake-reader or ducklake-writer
-      folder); data-pipeline lists only config/lambda/scheduled_workflow_dispatcher paths
-    fix_if: a staged path still names a deleted folder
+      prints {'ducklake_reader': [], 'ducklake_writer': [], 'data-pipeline': ['src/lambdas/data-pipeline/manifest.yaml']}
+      (measured on 8663729e before the build: the reader and writer list their .gitkeep, data-pipeline lists nothing)
+    fix_if: a bundle stages another changed file or a deleted-folder path; re-read the manifest's includes and the Decision 79 disposition in context
     hermetic: true
     graduation: not-applicable
+    expected_literals: ["'data-pipeline': ['src/lambdas/data-pipeline/manifest.yaml']"]
   - step: 5
     phase: pre-deploy
     action: full tier on the build head before handoff
@@ -177,29 +190,43 @@ verification_plan:
   - step: 6
     phase: post-deploy
     action: >-
-      the governed DuckLake deploy shipped the change: the oldest successful deploy-ducklake-lambdas.yml run whose head
-      contains the merge SHA, with its deploy-serving and smoke jobs concluded success (not skipped, which a gate skip
-      would show)
+      the governed DuckLake deploy shipped the change: among completed deploy-ducklake-lambdas.yml runs on main created
+      at or after the merge commit's time (all pages), those whose gate deployed (deploy-manifest artifact: deploy true)
+      a sha descending from the merge are listed oldest first with their job conclusions, and at least one has
+      deploy-serving and smoke concluded success. Selection is by the gate's deployed sha, not the run's head_sha, so a
+      later gate-skip run or a dispatch of an older green ref neither fails nor passes it
     command: >-
-      MERGE_SHA=<build merge sha> bin/venv-python -c "import json,os,subprocess as s;m=os.environ['MERGE_SHA'];
-      g=lambda p:json.loads(s.run(['gh','api',p],capture_output=True,text=True,check=True).stdout);
-      rs=g('repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?branch=main&per_page=50')['workflow_runs'];
-      r=next(r for r in reversed(rs) if r['conclusion']=='success' and s.run(['git','merge-base','--is-ancestor',m,r['head_sha']]).returncode==0);
-      j={x['name']:x['conclusion'] for x in g(f'repos/otl-labs/ontheloop/actions/runs/{r[\"id\"]}/jobs?per_page=50')['jobs']};
-      print(r['id'],j);raise SystemExit(0 if all(v=='success' for k,v in j.items() if k.split()[0] in ('deploy-serving','smoke')) else 1)"
+      git fetch -q origin main && MERGE_SHA=<build merge sha> bin/venv-python -c "import io,json,os,zipfile,datetime as d,subprocess as s;
+      m=os.environ['MERGE_SHA'];R='repos/otl-labs/ontheloop/actions/';
+      g=lambda p:s.run(['gh','api',p],capture_output=True,check=True).stdout;
+      t=d.datetime.fromtimestamp(int(s.run(['git','show','-s','--format=%ct',m],capture_output=True,text=True,check=True).stdout),d.UTC).strftime('%Y-%m-%dT%H:%M:%SZ');
+      rs=[r for n in range(1,11) for r in json.loads(g(f'{R}workflows/deploy-ducklake-lambdas.yml/runs?branch=main&status=completed&created=%3E%3D{t}&per_page=100&page={n}'))['workflow_runs']];
+      a=lambda r:[x['id'] for x in json.loads(g(f'{R}runs/{r[\"id\"]}/artifacts'))['artifacts'] if x['name']=='deploy-manifest'];
+      man=lambda r:[json.loads(zipfile.ZipFile(io.BytesIO(g(f'{R}artifacts/{i}/zip'))).read('deploy-manifest.json')) for i in a(r)][:1] or [{}];
+      jobs=lambda r:{x['name'].split()[0]:x['conclusion'] for x in json.loads(g(f'{R}runs/{r[\"id\"]}/jobs?per_page=100'))['jobs']};
+      hit=[(r['id'],f['sha'][:12],jobs(r)) for r in sorted({r['id']:r for r in rs}.values(),key=lambda r:r['created_at']) for f in man(r)
+      if f.get('deploy') and f.get('sha') and s.run(['git','merge-base','--is-ancestor',m,f['sha']]).returncode==0];
+      print(*hit,sep=chr(10));raise SystemExit(0 if any(all(h[2].get(k)=='success' for k in ('deploy-serving','smoke')) for h in hit) else 1)"
     expected: >-
-      prints the run id and a job map in which deploy-serving and smoke read success; exit 0. The run id is recorded
-      in the proof file
+      one line per deploying run (run id, deployed sha, job map); at least one line has deploy-serving and smoke
+      success; exit 0. The first such run id is recorded in the proof file. Proved on 2026-12-08 with MERGE_SHA=21c70f9a
+      (last DuckLake deploy): one line, run 47039859982, every job success, exit 0
     fix_if: >-
-      no successful run contains the merge yet (wait for the gate), or a deploy or smoke job is red or skipped; read
-      the failing job and file a rec through the portal (never redeploy by hand)
+      no line yet (main's full tier has not passed on a commit containing the merge, or the gate has not run: wait,
+      within after_merge_due_days); a listed run with a red or skipped deploy-serving or smoke job: read the failing
+      job and file a rec through the portal (never redeploy by hand), even if a later listed run is green
     hermetic: false
     after_merge: true
     after_merge_reason: the governed channel deploys only after main's full tier passes on a commit containing the merge (Decisions 249 and 254)
     after_merge_due_days: 3
 test_obligations:
   - source: scripts/lambda_manifest.py
-    behavior: cmd_validate fails a manifest whose config[] entry is missing or holds only .gitkeep
+    behavior: cmd_validate fails a manifest whose config[] entry is missing or holds only .gitkeep, and names the entry
+    verification_step: 1
+    test_selector: tests/lambda_manifest/test_schema_and_staging.py::TestDeadConfigEntries::test_cmd_validate_fails_a_manifest_naming_a_dead_config_entry
+    red_green_expectation: red before cmd_validate calls dead_config_entries (it returns 0 for the dead manifest; measured on a prototype), green after
+  - source: scripts/lambda_manifest.py
+    behavior: dead_config_entries returns the missing, .gitkeep-only, ../ and absolute entries and no live one
     verification_step: 1
     test_selector: tests/lambda_manifest/test_schema_and_staging.py::TestDeadConfigEntries::test_missing_and_gitkeep_only_folders_are_dead
     red_green_expectation: red before dead_config_entries exists (ImportError), green after
@@ -267,16 +294,28 @@ context:
   - >-
     Deploy: the reader and writer manifest edits sit under DUCKLAKE_SOURCE_PATHSPECS (src/lambdas/ducklake_*), so the
     governed deploy-ducklake-lambdas.yml run redeploys after main's full tier; the only bundle change is the dropped
-    .gitkeep (nothing in src/ or scripts/ reads either folder). data-pipeline: its manifest is not a prod pathspec and
-    stage_bundle already skipped the missing folder, so no prod deploy and no bundle change.
+    .gitkeep (their bundles do not stage their own manifests, and nothing in src/ or scripts/ reads either folder).
+    data-pipeline (status active, Decision 79): its bundle changes in one file, the staged copy of its own manifest
+    (includes src/), which no runtime code reads (git grep finds only comments naming manifests in src/); the missing
+    folder was never staged. src/lambdas/data-pipeline is not a PROD_SOURCE_PATHSPECS path, so the prod gate does not
+    redeploy for it, and the inert manifest copy ships with the next prod deploy. Disposition: no deploy step for
+    data-pipeline; step 4 proves the staged difference is that one file.
   - >-
     Test edits named for Decision 235: the two test_prod.py assertions (weakening_dispositions above, planned-change)
     and the _DELETED_PUSH_GLOBS entry in test_deploy_gate_wiring.py (a data list; not a candidate kind).
   - The aws.region copy in config.personal.yaml stays; rec-4404 (T4.24 c16) owns it.
   - Graduated shard deploy-gate-wiring is kept unchanged; its node_id is the whole test file, which still runs.
-  - "plan_obligations lists PLAN-scheduled-workflow-dispatch as unbuilt on five scope files; it is built (PR 4 #2101, 58985f48), so no rebase is owed."
+  - >-
+    tests/convergence_health/code_drift/test_prod.py imports boto3 at module scope, so pr-validate defers it to the
+    post-merge full tier: the drift-pathspec guard first runs on main, and the build runs it in step 1 and step 5.
+  - >-
+    plan_obligations lists PLAN-scheduled-workflow-dispatch as unbuilt on five scope files; it is built (PR 4 #2101,
+    58985f48), so no rebase is owed. It also lists unbuilt plans sharing a contract file: PLAN-agent-proxy-signed-access
+    and PLAN-persona-entry-egress-onto-resolver (project-configuration.yaml), PLAN-contracts-checks-onto-resolver,
+    PLAN-dual-run-repository-only and PLAN-misc-roadmap-ops-checks-onto-resolver (release-classification.yaml). Edits
+    are one note clause, one amendment_log row and one list value; whichever build merges second rebases.
   - "--pre reach of the guards: config/lambda/** joins validate_lambda_manifests' pre_globs (scope row); tests/test_config.py already names config.personal.yaml, so the affected-set data-edge channel selects it on an edit to that file (scripts/checks/deps/affected_channels.py)."
-  - "Proof-gated (steps with after_merge_due_days): the build PR carries no Resolves trailer and no roadmap flip; the first all-PASS proof PR carries `Resolves: rec-6109` and the c41 flip (docs/contracts/post-merge-proof.yaml trailer, bookkeeping, done_invariant). With the roadmap out of the build, the data-pipeline bundle is unchanged."
+  - "Proof-gated (steps with after_merge_due_days): the build PR carries no Resolves trailer and no roadmap flip; the first all-PASS proof PR carries `Resolves: rec-6109` and the c41 flip (docs/contracts/post-merge-proof.yaml trailer, bookkeeping, done_invariant)."
   - >-
     red_overlap (2026-12-08 00:30Z) blocked, rule 1 slo_breached on rec-6140 (graduated rerun order-dependent test,
     tests/checks/... fingerprint test; disjoint from this scope, shared paths none). Deferral: this plan does not
@@ -301,6 +340,21 @@ gate_rounds:
       - {id: "5d:test_personal_config_holds_only_keys_a_reader_reads", severity: nit, origin: judgement, anchor: "scope[tests/test_config.py]", subject: "informational; interim until c49", disposition: fixed}
       - {id: "5b:unbuilt-overlap", severity: nit, origin: mechanical, anchor: "context[7]", subject: "PLAN-scheduled-workflow-dispatch is built (#2101); context corrected", disposition: fixed}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ebf06db5bfead41a2756a83fd0ef4521fa0a72219e03cef8448f79fdfd29c0ab"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 3
+    nits: 6
+    findings:
+      - {id: "12b/5d:data-pipeline-bundle", severity: blocking, origin: mechanical, anchor: "verification_plan[4]", subject: "data-pipeline bundle changes in its inert manifest copy; Decision 79 disposition restated in context; step 4 checks every staged changed file", disposition: fixed}
+      - {id: "12c-1:cmd_validate-wiring", severity: blocking, origin: judgement, anchor: "test_obligations[0]", subject: "test_cmd_validate_fails_a_manifest_naming_a_dead_config_entry added and the obligation points at it (red before, green after on a prototype)", disposition: fixed}
+      - {id: "5d:verification_plan[6]-selection", severity: blocking, origin: judgement, anchor: "verification_plan[6]", subject: "step 6 selects by the gate's deploy-manifest sha, created-time bound, all pages; proved on run 47039859982", disposition: fixed}
+      - {id: "5c:absolute-and-empty-entries", severity: nit, origin: judgement, anchor: "scope[scripts/lambda_manifest.py]", subject: "absolute-path fixture case; empty, . and broad entries accepted as live", disposition: applied-wording}
+      - {id: "5d:test_prod_trailing_slash", severity: nit, origin: judgement, anchor: "scope[tests/convergence_health/code_drift/test_prod.py]", subject: "config[] entries compared with the trailing / stripped", disposition: applied-wording}
+      - {id: "5d:drift-guard-full-tier-only", severity: nit, origin: mechanical, anchor: "test_obligations[5]", subject: "stated in context; build runs it in steps 1 and 5", disposition: applied-wording}
+      - {id: "5b:unbuilt-overlaps", severity: nit, origin: mechanical, anchor: "context[7]", subject: "the five unbuilt overlapping plans named with the rebase order", disposition: applied-wording}
+      - {id: "12l:ac-count", severity: nit, origin: judgement, anchor: "acceptance_criteria", subject: "AC4 and AC5 kept as deploy and proof evidence", disposition: build-note}
+      - {id: "5d:untraced", severity: nit, origin: judgement, anchor: "context[4]", subject: "build re-checks Decision 275 cl.4 hold and the weakening detector's view of the _DELETED_PUSH_GLOBS edit", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
