@@ -36,8 +36,10 @@ scope:
       record() wrote a results/<route>.json for (keyed_run._record_routes): a multi-route record, a prepared
       prepared/failure-<route>.json or a None launcher result (no container ran for the route; keyed off those inputs,
       never off the results record's "failure" field, which the guidance-slot paths also write after the container
-      ran) write "skipped no_events", and so does an events dict with no model-call turn (the MCP bridge or budget
-      aborted before the first transport call, so content is absent and nothing is owed); a launcher result whose events is
+      ran) write "skipped no_events", and so does an events dict with no model-call turn (call_refs(events,
+      sidecar).turns empty, loss rows counted as turns: the MCP bridge, budget or input check stopped the run before
+      the first transport call, so nothing is owed; an outage-only or repair-only run with content ok has turns and
+      stages its system and prompt rows); a launcher result whose events is
       not a dict (events.json over the launcher's cap, unreadable or malformed after the container ran) writes "failed
       error" (red: model turns may have happened, so the transcript is lost loudly, Decisions 199 and 298 cl.2); a
       launcher result with an events dict that has a model-call turn and whose content_status is not "ok" (the
@@ -53,8 +55,10 @@ scope:
       partial transcript and no relabelled omission, Decisions 199 and 298); map_transcripts' LT-4 loss diagnostics,
       which rec-6082's plan hands to this plan to ledger (content_log_short, content_seq_gap, content_unreadable_line,
       content_turn_unmapped, assistant_turn_unmapped, system_hash_mismatch: a partial log such as a ContentLog that
-      disabled itself mid-run while the file stays readable), put nothing and write "failed error" by the same rule,
-      one test per class; map_transcripts' Deferred writes "skipped deferred" and Refused "skipped refused"; assume the persona-verdict role again through keyed_run.assume_role with a
+      disabled itself mid-run while the file stays readable; also a container timeout or transport abort whose last
+      logged turn has no model_call row, content_turn_unmapped), put nothing and write "failed error" by the same rule,
+      one test per class; tool_arguments_not_json is not a loss (the row keeps canonical_json of the raw string), so
+      such a run stages, its count only in the envelope's diagnostics, with one test; map_transcripts' Deferred writes "skipped deferred" and Refused "skipped refused"; assume the persona-verdict role again through keyed_run.assume_role with a
       session policy allowing s3:PutObject on the one key ARN only; one put_object (IfNoneMatch="*", ContentType
       application/json, no multipart) to staging.staging_key(run_id, run_attempt, job, route) in the bucket named by
       src.common.ducklake_runtime.TELEMETRY_PROD_DATA_PATH's netloc (the source rec-6084's writer and rec-6170's sweep
@@ -191,9 +195,10 @@ infrastructure_dependencies:
 item_outcomes:
   pipeline: true
   outcomes:
-    - {outcome: "staged (S3 200 or own-key 412, events a dict, content_status ok and no LT-4 loss diagnostic); ingested by rec-6084's verb when rec-6170's sweep reads the status", ends: delivered}
+    - {outcome: "staged (S3 200 or own-key 412, events a dict, content_status ok and none of the six LT-4 loss classes; tool_arguments_not_json still stages); ingested by rec-6084's verb when rec-6170's sweep reads the status", ends: delivered}
     - {outcome: "skipped no_events (multi-route record, failure file or no launcher result: no container ran for the route, nothing owed; a launcher result whose events is not a dict is failed error, red; rec-6170 classes it delivered)", ends: delivered}
-    - {outcome: "failed error for a launcher result whose events is not a dict, whose content_status is not ok after a model call, or whose mapped transcript carries an LT-4 loss diagnostic (nothing put; the loss is red, never delivered); failed assume|denied|network|timeout|error, skipped refused, skipped deferred, skipped body_cap, or a missing or unreadable status beside a results/<route>.json on a capture-era run (rec-6170's sweep turns each red)", ends: red}
+    - {outcome: "failed error for a launcher result whose events is not a dict, whose content_status is not ok after a model call, or whose mapped transcript carries one of the six LT-4 loss
+      classes (a container timeout or transport abort lands here through content_turn_unmapped) (nothing put; the loss is red, never delivered); failed assume|denied|network|timeout|error, skipped refused, skipped deferred, skipped body_cap, or a missing or unreadable status beside a results/<route>.json on a capture-era run (rec-6170's sweep turns each red)", ends: red}
   drain:
     arrival_per_day: "persona-verdict run and run-fallback route records; measured at build from the workflow's run listing for the last 7 days (worst day)"
     capacity_per_pass: "1 record per stage, inline in its own record child"
@@ -284,8 +289,9 @@ verification_plan:
       select(.name=="run") | .steps[] | select(.name=="Check the egress filter again") | .conclusion'
     expected: >-
       Every status line reads staged, except skipped no_events for a route with a prepared/failure-<route>.json in
-      that run (no container ran); the final self-check conclusion is success. A failed error on a normal run means an
-      LT-4 class fires on healthy runs: fix the mapping forward, never relax the rule.
+      that run (no container ran) or an events dict with no model-call turn (an input-refused run); the final self-check conclusion is success. A failed error on a run that completed its
+      last turn means an LT-4 class fires on healthy runs: fix the mapping forward, never relax the rule (a timed-out
+      or aborted run is red by design).
     fix_if: Any other token - read its class and fix forward in a new PR; never retry by hand.
     hermetic: false
     graduation: not-applicable
@@ -462,6 +468,15 @@ gate_rounds:
       - {id: N4, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "Deferred/Refused mapping unstated", disposition: fixed}
       - {id: N5, severity: nit, origin: mechanical, anchor: "scope[docs/contracts/ports.yaml].purpose", subject: "amendment_log row triggers Decision 282 compaction", disposition: fixed}
       - {id: N6, severity: nit, origin: judgement, anchor: "context", subject: "staging.py names and rec-6171 egress row untraced on main", disposition: build-note}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    findings:
+      - {id: N1, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[0]", subject: "tool_arguments_not_json is no loss; name the six red classes", disposition: applied-wording}
+      - {id: N2, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "pin 'model-call turn' to call_refs turns; no-model-call no_events in ledger and VP 6", disposition: applied-wording}
+      - {id: N3, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[2]", subject: "timeout or abort runs red via content_turn_unmapped; VP 6 reading", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
