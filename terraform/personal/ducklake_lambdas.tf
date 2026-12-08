@@ -47,6 +47,10 @@ locals {
   telemetry_blob_data_prefix     = "telemetry-blobs"
   ducklake_telemetry_blob_root   = "s3://${aws_s3_bucket.data_lake.bucket}/${local.telemetry_blob_data_prefix}/${local.ducklake_telemetry_meta_schema}/"
 
+  # Transcript staging (Decision 303): the one home of the staging prefix and its first surface's sub-prefix.
+  transcript_staging_data_prefix            = "transcript-staging"
+  transcript_staging_persona_verdict_prefix = "${local.transcript_staging_data_prefix}/persona-verdict"
+
   # Telemetry writer function name; declared here so the pin guard's locals parse sees it.
   ducklake_telemetry_writer_function = "agent-platform-ducklake-telemetry-writer"
 
