@@ -11,7 +11,6 @@ intent: >-
   manifest, the prod deploy workflow) are held equal by new legs inside the existing check
   validate_deploy_channel_conformance (Decision 301 cl.4). No deployed name or runtime changes.
 plan_type: IMPLEMENTATION
-implementation_declared: true
 verification_tier: V2
 plan_path: docs/plans/PLAN-lambda-runtime-prod-names-one-home.yaml
 phase: >-
@@ -75,13 +74,16 @@ scope:
     action: Modify
     purpose: >-
       Two legs called from validate_deploy_channel_conformance, each reading build-lambda.yaml under _common.ROOT and
-      failing closed on a missing or malformed value. Runtime leg: every runtime = "..." value and every
-      compatible_runtimes entry in terraform/**/*.tf (paths under a .terraform directory skipped) equals
-      lambda_runtime; zero values found fails ("no Lambda runtime found"), so the leg is never vacuous. Name leg:
+      failing closed on a missing or malformed value. Runtime leg: in terraform/**/*.tf (paths under a .terraform
+      directory skipped), every runtime attribute's value and every compatible_runtimes entry, the list parsed across
+      lines up to its closing bracket, must be a double-quoted literal equal to lambda_runtime; a non-literal value
+      (local.x, var.x, an interpolation, a function call) fails naming the file, as does a mismatch; zero values found
+      fails ("no Lambda runtime found"), so the leg is never vacuous. Name leg:
       deploy_targets.prod_functions is a non-empty list of strings and equals, as a set, (a) the functions list of
       src/lambdas/data-pipeline/manifest.yaml, (b) the agent-platform-* names on every run line of
       .github/workflows/deploy-prod-lambdas.yml containing "deploy_gate freshness --channel prod" (at least one such
-      line), and every --function-name agent-platform-* in that workflow is a member; (c) each name is the
+      line), and every --function-name argument in that workflow is a literal agent-platform-* member (a variable or
+      other non-literal fails naming the workflow); (c) each name is the
       function_name of an aws_lambda_function in the prod Terraform files (_PROD_TF_GLOBS), a literal or a
       local.<key> resolved from a <key> = "..." assignment in those files. (c) is one-way because prod_lambdas.tf
       still declares the two retired functions until rec-6088 destroys them. Each failure names the file and both
@@ -89,14 +91,21 @@ scope:
   - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
     action: Modify
     purpose: >-
-      The fixture writer also writes lambda_runtime and deploy_targets.prod_functions into the build-lambda fixture, a
-      runtime line in the Terraform fixtures, the dispatcher's function_name, a data-pipeline manifest and a
-      deploy-prod-lambdas.yml, all agreeing, so the existing cases keep their meaning. Two new module-level tests
-      (the rec's acceptance names them file::test, not inside a class): test_lambda_runtime_copies_equal_contract
-      and test_prod_function_name_copies_equal_contract, each parametrized over the agreeing set (passes) and one
-      mutation per copy (a runtime, a compatible_runtimes entry, a missing or malformed lambda_runtime, no runtime
-      line at all; a manifest, freshness-line, --function-name and Terraform name that differ, a local.<key> that
-      resolves, an empty prod_functions), asserting the failure names the file.
+      One module-level agreeing-tree writer (lambda_runtime and deploy_targets.prod_functions in the build-lambda
+      fixture, runtime lines in the Terraform fixtures, the dispatcher's function_name in a prod Terraform fixture
+      (the _PROD_TF_* constants name only the retired functions and _DISPATCHER_TF_DECOUPLED has none), a
+      data-pipeline manifest and a deploy-prod-lambdas.yml) is shared by every caller: both class _write helpers
+      (TestValidateDeployChannelConformance, TestDeployChannelBlockExtraction) and the two inline-tree tests that
+      assert len(failed) == 1 (test_no_ducklake_functions_found_fails, test_prod_no_functions_found_fails), so the
+      existing cases keep their meaning. Two new module-level tests (the rec's acceptance names them file::test):
+      test_lambda_runtime_copies_equal_contract and test_prod_function_name_copies_equal_contract, each parametrized
+      over the agreeing tree (passes) and one mutation per copy, asserting the failure names the file: a runtime, a
+      compatible_runtimes entry, a multi-line compatible_runtimes list with one wrong entry, runtime = local.x, a
+      missing or malformed lambda_runtime, no runtime line at all; a manifest, freshness-line and Terraform name that
+      differ, --function-name "$FN", a local.<key> that resolves, an empty prod_functions. Relief, in-file only (no
+      new test file, operator card 2026-12-08): the shared writer replaces the per-test tree setup; if the file still
+      measures above 480 SLOC, the same-shape taxonomy-marker tests (stale, ambiguous, missing key, for each class)
+      collapse into one parametrized test, which keeps every case.
   - file: tests/test_build_lambda_config.py
     action: Modify
     purpose: >-
@@ -110,7 +119,11 @@ scope:
       path literal reads the accessor.
   - file: tests/lambda_manifest/test_schema_and_staging.py
     action: Modify
-    purpose: stage_bundle passes its python_version to pip's --python-version, and raises ValueError with no pip call when pip would run and python_version is None.
+    purpose: >-
+      stage_bundle passes its python_version to pip's --python-version, and raises ValueError with no pip call when
+      pip would run and python_version is None. The two existing skip_pip=False calls
+      (test_skip_pip_false_runs_subprocess, test_pip_failure_exits) gain a python_version argument; their assertions
+      are unchanged.
   - file: tests/ducklake_neon_smoke_test/test_canary.py
     action: Modify
     purpose: with the accessor patched, _canary_create_function's argv carries --runtime equal to it.
@@ -122,13 +135,15 @@ scope:
     purpose: >-
       Delete the test that held _PROD_FUNCTION_NAMES equal to the contract (its subject is deleted);
       _ALL_PROD_FUNCTIONS reads _build_prod_function_names().
-bundled_recommendations: [rec-2691]
+bundled_recommendations: [rec-6156, rec-2691]
 followon_recs: []
 closes_criteria: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - docs/contracts/build-lambda.yaml has lambda_runtime python3.12; no Python file under scripts/ writes a Lambda
-    runtime or Lambda python version literal outside scripts/build_lambda_config.py's accessor.
+  - docs/contracts/build-lambda.yaml has lambda_runtime python3.12; scripts/build_lambda_packaging.py,
+    scripts/lambda_manifest.py, scripts/ducklake_smoke/canary.py and scripts/ducklake_smoke/restore_rehearsal_aws.py
+    carry no Lambda runtime or Lambda python version literal and take it from scripts/build_lambda_config.py's
+    accessor.
   - scripts/convergence_health has no _PROD_FUNCTION_NAMES; detect_prod_code_drift reads prod_functions from the
     contract.
   - validate_deploy_channel_conformance passes on the repository and fails, naming the file, when any Terraform
@@ -175,12 +190,14 @@ verification_plan:
     graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
   - step: 3
     phase: pre-deploy
-    action: The check passes on the real tree, and fails on a real Terraform file whose runtime is changed in a scratch worktree.
+    action: >-
+      The check passes on the real tree, and fails on a real Terraform file and manifest changed in a scratch worktree.
+      Run after the build commit (the worktree is HEAD).
     command: >-
       bin/venv-python -c "from scripts.checks.ops_governance.validate_deploy_channel_conformance import
       validate_deploy_channel_conformance as v; f=[]; v(f); print(f); raise SystemExit(1 if f else 0)" && R=$(pwd) &&
       W=$(mktemp -d) && git worktree add --detach "$W" HEAD --quiet && sed -i 's/runtime       = "python3.12"/runtime       = "python3.13"/'
-      "$W/terraform/personal/scheduled_workflow_dispatch.tf" && sed -i 's/^    - agent-platform-workflow-dispatcher$/    - agent-platform-workflow-dispatcherx/'
+      "$W/terraform/personal/scheduled_workflow_dispatch.tf" && sed -i 's/^  - agent-platform-workflow-dispatcher$/  - agent-platform-workflow-dispatcherx/'
       "$W/src/lambdas/data-pipeline/manifest.yaml" && (cd "$W" && "$R/bin/venv-python" -c "from scripts.checks.ops_governance.validate_deploy_channel_conformance
       import validate_deploy_channel_conformance as v; f=[]; v(f); print(chr(10).join(f))"); git worktree remove --force "$W"
     expected: >-
@@ -197,7 +214,7 @@ verification_plan:
     command: >-
       bin/venv-python -c "from scripts.build_lambda_config import _build_lambda_runtime as r, _build_lambda_python_version as p;
       print(r(), p())" && ! grep -nE 'python3\.[0-9]+|"3\.[0-9]+"' scripts/build_lambda_packaging.py scripts/lambda_manifest.py
-      scripts/ducklake_smoke/canary.py scripts/ducklake_smoke/restore_rehearsal_aws.py && ! grep -rn _PROD_FUNCTION_NAMES scripts/convergence_health && bin/venv-python -m pytest tests/convergence_health/code_drift/test_prod.py -q
+      scripts/ducklake_smoke/canary.py scripts/ducklake_smoke/restore_rehearsal_aws.py && ! grep -rn --include='*.py' _PROD_FUNCTION_NAMES scripts/convergence_health && bin/venv-python -m pytest tests/convergence_health/code_drift/test_prod.py -q
       && ! grep -n _PROD_FUNCTION_NAMES scripts/convergence_health/__init__.py && bin/venv-python -c "import scripts.convergence_health" && echo clean
     expected: prints the runtime and version pair, the test_prod suite passes, then clean; exit 0
     fix_if: a literal or the constant remains; move it onto the accessor (a comment naming the version counts and is reworded)
@@ -206,7 +223,9 @@ verification_plan:
       - python3.12 3.12
       - clean
     graduation: waive
-    graduation_waiver_reason: the acceptance nodes and the registered check hold this after merge
+    graduation_waiver_reason: >-
+      the patched-accessor tests hold the four scripts after merge; the constant's absence is held only by rec-6156's
+      acceptance grep at closure, and a re-added constant would be a new copy for the next derived_list_scan
   - step: 5
     phase: pre-deploy
     action: data-pipeline.zip builds to the same bytes from the merge base and from this branch, with no AWS.
@@ -230,7 +249,9 @@ verification_plan:
       tests/build_lambda_deploy tests/lambda_manifest tests/convergence_health -q && for f in
       scripts/checks/ops_governance/validate_deploy_channel_conformance.py tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
       scripts/build_lambda_config.py scripts/build_lambda_packaging.py scripts/lambda_manifest.py scripts/ducklake_smoke/canary.py
-      scripts/convergence_health/code_drift.py; do echo "$f $(grep -v -E '^\s*(#|$)' $f | wc -l)"; done && git fetch origin main --quiet
+      scripts/convergence_health/code_drift.py tests/test_build_lambda_packaging.py tests/test_build_lambda_config.py
+      tests/lambda_manifest/test_schema_and_staging.py tests/ducklake_neon_smoke_test/test_canary.py
+      tests/ducklake_neon_smoke_test/test_restore_rehearsal_aws.py tests/convergence_health/code_drift/test_prod.py; do echo "$f $(grep -v -E '^\s*(#|$)' $f | wc -l)"; done && git fetch origin main --quiet
       && test -z "$(git diff --name-only origin/main...HEAD -- terraform .github/workflows src)" && echo untouched
     expected: exit 0, every printed count below 500, and untouched
     fix_if: a node fails (fix the code), a count reaches 500 (decompose, never raise), or a protected path changed (revert it)
@@ -248,15 +269,6 @@ verification_plan:
     hermetic: false
     graduation: waive
     graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
-  - step: 8
-    phase: post-deploy
-    action: rec-6156 and rec-2691 read back closed after the merge's Resolves trailer.
-    command: >-
-      bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids;
-      rows,_=fetch_recs_by_ids(make_reader('agent_platform'),['rec-6156','rec-2691']); print(sorted((r['id'],r['status']) for r in rows))"
-    expected: both print with status closed
-    fix_if: still open; follow git-ops.yaml resolves_trailer's conditional fallback with the merge sha after the acceptance holds on main
-    hermetic: false
 test_obligations:
   - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
     behavior: every Terraform runtime and compatible_runtimes value equals lambda_runtime; a missing, malformed or unmatched value, or no value at all, fails naming the file
@@ -268,6 +280,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_prod_function_name_copies_equal_contract
     red_green_expectation: red before (the mutation cases pass the old check), green after
+  - source: docs/contracts/build-lambda.yaml
+    behavior: lambda_runtime is the value the accessor returns and the conformance legs compare every copy to
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py::test_lambda_runtime_copies_equal_contract
+    red_green_expectation: red before (no lambda_runtime key; the node does not exist), green after
   - source: scripts/build_lambda_config.py
     behavior: _build_lambda_runtime reads the contract and raises on an unreadable file, a missing key or a malformed value; the python version strips the prefix
     verification_step: 1
@@ -296,7 +313,7 @@ test_obligations:
   - source: scripts/convergence_health/code_drift.py
     behavior: the prod drift sensor checks the contract's prod_functions and keeps no copy
     verification_step: 4
-    command: '! grep -rn _PROD_FUNCTION_NAMES scripts/convergence_health && bin/venv-python -m pytest tests/convergence_health/code_drift/test_prod.py -q'
+    command: '! grep -rn --include=''*.py'' _PROD_FUNCTION_NAMES scripts/convergence_health && bin/venv-python -m pytest tests/convergence_health/code_drift/test_prod.py -q'
     red_green_expectation: red before (the grep finds the constant), green after
   - source: scripts/convergence_health/__init__.py
     behavior: the package no longer re-exports the deleted constant
@@ -310,8 +327,9 @@ constraints:
     validate_deploy_channel_conformance, already in both tiers with no pre_globs.
   - build_lambda_config's _LAMBDA_FUNCTION_NAMES fallback stays, held equal by the existing
     tests/test_build_lambda_config.py::TestBuildLambdaContract::test_anti_drift; this plan adds no fallback for the runtime.
-  - Every scope Python file stays under 500 SLOC (the conformance test file is 420 today, its check 222); a crossing
-    decomposes, never raises (Decision 128).
+  - Every scope Python file stays under 500 SLOC (the conformance test file is 420 today, its check 222;
+    tests/test_build_lambda_packaging.py 456); relief stays inside the file (shared writer, parametrized cases), never
+    a new test file or a raise (Decision 128).
   - Never skip, disable or loosen a test or check to get green (Decision 235); no rescue agents or workaround loops (Decision 55).
 context:
   - 'Decision-scout r1 FLAGS_FOUND; CITE dec:301, dec:247, dec:302. Decisions triaged: 251 of 251. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5. WARN dec:275 (cl.4 full-row hold on build-lambda.yaml amendment_log): adopted, the new row is terse (scope row 1). NOTE dec:301 cl.4: build_lambda_config''s fallback registry (_LAMBDA_FUNCTION_NAMES and three sibling copies, used only when the contract read fails) is deferred to rec-6163 (filed 2026-12-08, fail closed on a read failure), because it is one loader-wide design covering keys outside this rec; the runtime gets no fallback. NOTE 301 second half: nothing reads the data-pipeline manifest''s functions field at run time (only the LambdaManifest schema); the file ships inside data-pipeline.zip, so editing it changes the artifact; it is held equal here, and the PR body names that it has no reader.'
@@ -323,11 +341,34 @@ context:
   - 'Graduated registry shards naming touched test files are kept unchanged (their nodes are not renamed or removed; the build reruns each with the suites): build-lambda-content-addressed-key-test, build-lambda-deploy-function-subset, canary-explicit-project-id, deploy-channel-block-spans-nested-inner-blocks, deploy-channel-blocks-do-not-bleed-into-next-resource, deploy-channel-conformance-missing-key-fails, deploy-channel-conformance-unit-tests, deploy-channel-pass-line-only-when-clean, ducklake-deps-all-exact-pinned, ducklake-deps-layer-reproducible, syspath-injection-test-under-polluted-path, telemetry-writer-smoke-gate.'
   - 'Same-file plans (plan_obligations): PLAN-sit-restore-spike (unbuilt) scopes restore_rehearsal_aws.py and its test, and PLAN-scheduled-workflow-dispatch is listed though its build shipped the dispatcher (rec-4233); whichever builds second rebases. Headroom: tests/test_build_lambda_packaging.py 456 of 500 SLOC (one compact parametrized case), the conformance test 420 (fixtures plus two parametrized tests, about 60).'
   - 'red_overlap 2026-12-08 on main 8663729e: blocked by rec-6140 (graduated rerun red on main, slo_breached at 5.9 h, shared paths: none). Deferral: the red is disjoint from this scope and owned by this workspace''s fix thread, whose plan waits on the operator; this plan only writes a planning artefact, and the build waits for a green full tier anyway (Decision 163), so the build re-runs red_overlap at start and holds while any red blocks it.'
+  - 'c51 is flipped by rec-6119''s closure (Decision 247 children-miss-parent): rec-6119 depends on all five children and is closed when its own acceptance holds after the last child merges; no child plan carries T4.40:c51.'
+  - 'Residual copies outside this rec, filed 2026-12-08 and read back: rec-6163 (build_lambda_config fallback registry, fail closed) and rec-6165 (canary _CANARY_PROD_FUNCTION_NAMES and _CANARY_ZIP_KEYS copy the DuckLake names and zip keys).'
 gate_rounds:
   - gate: decision-scout
     round: 1
     verdict: FLAGS_FOUND
     scout_input_fingerprint: v1:620e11b897c169ace21c2257bd0c8ad1e8b0623b7383ac808ffd264a2d4ee9a3
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 5
+    nits: 10
+    findings:
+      - {id: B1, severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: "rec-6156 added beside rec-2691 to match the Resolves trailer", disposition: fixed}
+      - {id: B2, severity: blocking, origin: mechanical, anchor: "verification_plan[step=8]", subject: "post-deploy self-closure step dropped; the merge closeout proves closure", disposition: fixed}
+      - {id: B3, severity: blocking, origin: judgement, anchor: "verification_plan[step=3].command", subject: "manifest sed matches the file's two-space indent", disposition: fixed}
+      - {id: B4, severity: blocking, origin: judgement, anchor: "scope[file=scripts/checks/ops_governance/validate_deploy_channel_conformance.py].purpose", subject: "non-literal runtime/compatible_runtimes fails; multi-line lists parsed; a mutation case each", disposition: fixed}
+      - {id: B5, severity: blocking, origin: judgement, anchor: "scope[file=tests/checks/ops_governance/test_validate_deploy_channel_conformance.py]", subject: "in-file relief named: shared agreeing-tree writer, then parametrized taxonomy-marker tests above 480 SLOC", disposition: fixed}
+      - {id: N1, severity: nit, origin: mechanical, anchor: closes_criteria, subject: "context names rec-6119's closure as the c51 flip", disposition: fixed}
+      - {id: N2, severity: nit, origin: judgement, anchor: "verification_plan[step=3].command", subject: "run after the build commit", disposition: fixed}
+      - {id: N3, severity: nit, origin: judgement, anchor: "scope[file=tests/lambda_manifest/test_schema_and_staging.py]", subject: "two existing skip_pip=False calls gain python_version", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "scope[file=tests/checks/ops_governance/test_validate_deploy_channel_conformance.py].purpose", subject: "both writers and the two inline-tree tests named; dispatcher function_name fixture", disposition: fixed}
+      - {id: N5, severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "scoped to the four moved scripts", disposition: fixed}
+      - {id: N6, severity: nit, origin: mechanical, anchor: "verification_plan[step=4].command", subject: "grep --include='*.py' skips pycache", disposition: fixed}
+      - {id: N7, severity: nit, origin: judgement, anchor: "scope[file=scripts/checks/ops_governance/validate_deploy_channel_conformance.py].purpose", subject: "non-literal --function-name fails", disposition: fixed}
+      - {id: N8, severity: nit, origin: judgement, anchor: "constraints[2]", subject: "canary DuckLake name and zip-key copies filed as rec-6165", disposition: fixed}
+      - {id: N9, severity: nit, origin: judgement, anchor: "verification_plan[step=4].graduation_waiver_reason", subject: "waiver reworded", disposition: fixed}
+      - {id: N10, severity: nit, origin: mechanical, anchor: "verification_plan[step=6].command", subject: "SLOC loop covers every scope test file", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -341,7 +382,7 @@ execution_steps:
   - 'Delete _PROD_FUNCTION_NAMES and its re-export and test; fix the code_drift wording.'
   - 'Add the two legs and the fixture and test changes to validate_deploy_channel_conformance.'
   - 'Execute the Verification Plan; on an unrecoverable failure stop and RCA (Decision 55).'
-  - 'Merge with "Resolves: rec-6156, rec-2691" in the squash body; then VP 8.'
+  - 'Merge with "Resolves: rec-6156, rec-2691" in the squash body; the merge closeout proves closure (post-merge-proof.yaml step_shapes).'
   - 'Report: what was implemented, verification results'
 rollback: >-
   Revert the build PR: the four scripts go back to their literals, the sensor's constant returns and the check loses
