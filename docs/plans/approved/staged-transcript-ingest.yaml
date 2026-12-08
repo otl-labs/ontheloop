@@ -1,0 +1,131 @@
+schema_version: 1
+slug: staged-transcript-ingest
+tldr: >-
+  Lets the telemetry writer take a persona transcript that a public-runner job left in the private staging folder and add
+  its rows to the transcripts table through the writer's normal row rules. Big payloads go to the writer's blob store; anything
+  from the wrong run or that trips the secret mask is refused whole. This is the first time an object becomes catalog rows,
+  so it overturns two met roadmap criteria and loosens the guard test that enforced them (your approval confirms that). The
+  staged file is a short-lived buffer: it expires after 7 days and the sweep goes red if it is not ingested.
+blocks:
+- id: decision-entry
+  file: docs/DECISIONS.md
+  before: |
+    The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
+  after: |
+    The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
+
+    ## Decision {{N}}: A public-runner transcript reaches the catalog through one writer-read staged object (amends Decision 84 I-4, Decision 199 clause 5 and Decision 212 clause 4) (Decided)
+
+    ```yaml
+    number: {{N}}
+    status: Decided
+    decided_date: "{{DATE}}"
+    kind:
+      value: direction
+      justification: >-
+        Yes: clause 1 lets an object's bytes become catalog rows for the first time and clause 4 admits a bounded write
+        buffer; undone, verdict persona transcripts from public runners never reach the store.
+    amends: [84, 199, 212]
+    serves: [NS.5]
+    plan: staged-transcript-ingest
+    significance:
+      value: numbered_decision
+      justification: >-
+        Yes: Decision 199's 2026-10-04 Update sends any further content-tier change to a numbered Decision, and Decision 84
+        I-4 and Decision 212 cl.4 are ruled text; a governance note in ducklake_telemetry_writer.yaml (considered) cannot
+        amend either, and the writer contract's own claim-check rule is the text this entry overturns.
+    ```
+
+    **Status:** Decided
+    **Date:** {{DATE}}
+    **Warehouse ID:** dec-{{N}} (per Decision 84 backfill)
+
+    **Problem:** The operator's rule (2026-12-07) is that everything an agent does and thinks is captured, wherever it
+    runs (rec-6079). Verdict persona jobs on public GitHub runners may not call the telemetry writer (the rec-5358 ruling),
+    so they stage their transcript under transcript-staging/, which only the telemetry writer role can read (the staging
+    fence Decision, rec-6081). Today no object's bytes ever become catalog rows: ROADMAP T2.36 c2 and c4 and their guard
+    test forbid it, and the writer never reads or puts object bytes.
+
+    **Intent:** A verdict persona run's full transcript reaches telemetry_transcripts through the telemetry writer's own
+    row rules, with nothing of a bad object written and nothing silently lost.
+
+    **Decision:**
+    1. **One ingest path.** The telemetry writer's verb ingest_staged_transcripts is the one case where an object's bytes
+       become catalog rows (re-grounding T2.36 c2 and c4). Given a run's id, attempt, job and route, it builds the staging
+       key itself, reads that one object (no listing, no caller-supplied key) and appends its rows only through
+       append_request, so every row rule, the grain and the re-send collapse apply (Decisions 207, 210). The writer never
+       deletes the object; the staging expiry does.
+    2. **Whole-object refusal.** A row of another run, a producer other than litellm, a malformed envelope or any hit of
+       the write-time mask, or a row any row-local rule refuses, refuses the whole object, and nothing of it is written
+       (Decision 210 cl.1): every row-local rule and the in-object grain check run over all of the object's rows before the
+       first write. A large object is written in several appends, so two failures can leave its earlier rows stored: a
+       transient failure, which a re-ingest completes by collapse, and a grain conflict with an already stored row, which
+       is red and partly written. The sweep stays red in both cases until the object is whole. The mask rule is a
+       write-path rule declared in telemetry_transcripts.yaml and bound to this path: rows from a public runner are
+       re-checked at the boundary that admits them, while the ordinary append path's producers mask at source (CD.40).
+    3. **Content tier (amends 199 cl.5 and 212 cl.4).** On this path the writer itself spills a payload above 64 KiB into
+       its content-addressed blob root, which the existing check verifies before the row commits; above the 8 MiB cap the
+       row is a typed oversize omission whose identity is the staged, already-scrubbed payload's. The content blobs port
+       carries the staged read (read_staged) beyond payloads over 64 KiB, and the writer's own put of a spill (put_blob),
+       both provisional verbs (coupling PC-17).
+    4. **Bounded buffer (amends 84 I-4).** The staged object is the one bounded exception to "no write buffering": the
+       writer pulls it, it expires 7 days after it is written, nothing is replayed after expiry, and a missed or refused
+       ingest turns the sweep red (rec-6170, Decision 298). Every other failed write still fails loudly at its call site.
+    5. **Guard (Decision 235 cl.1).** The guard test that bans object ingest follows the rule clause 1 re-decides; it is
+       not loosened to obtain green. Beside its get_blob seam (rec-4291) it admits exactly this one: get_object in the
+       staged-read helper, put_object only for the spill, list_objects_v2 only in count_objects and list_staged. It stays
+       red on any other object read or writer S3 call. The operator's approval of this entry confirms the change; it is no
+       precedent for another seam.
+
+    **Options considered:** inline-only rows with a typed omission above 64 KiB (rejected by the operator 2026-12-08: those
+    payloads would be lost for good once the staged object expires); letting the sweep's CI role read staging and reuse
+    the existing grant-and-append verbs (rejected: it reopens the staging fence); a separate ingest Lambda (rejected: a
+    second writer principal and deploy channel for one path).
+
+    **Coverage (Decision 181 cl.2):** cl.1 to cl.3 -- tests/lambdas/ducklake_telemetry_writer/test_telemetry_ingest.py and
+    tests/common/test_ducklake_telemetry_ingest.py; cl.5 --
+    tests/common/test_ducklake_telemetry_blobstore.py::test_no_ducklake_bundle_ingests_from_object_storage; cl.4 --
+    rec-6170's sweep tests; a live staged read of a real run -- unenforced until rec-6085 stages one (the plan's
+    after-merge reconcile).
+
+    ```yaml reversal-conditions
+    decision: {{N}}
+    review_by: 2027-06-08
+    on_trigger: "re-decide via /plan"
+    conditions:
+      - id: second-ingest-seam
+        kind: manual
+        description: "Another surface needs an object ingested into the catalog: re-decide clause 1 rather than add a seam to the guard."
+      - id: staged-mask-hit
+        kind: manual
+        description: "A staged object is refused for mask_tripwire: the run job's scrub missed a secret; re-read whether masking at source stays primary for public runners."
+    ```
+
+    **Related:** Decisions 84 (amended), 181, 192, 199 (amended), 207, 210, 212 (amended), 230, 235, 236, 239, 290, 291,
+    293, 298, 300; rec-5358, rec-6079, rec-6081, rec-6084, rec-6085, rec-6170.
+
+    ---
+- id: dec-84-pointer
+  file: docs/DECISIONS.md
+  before: |
+    > **Update (2026-11-13):** Decision 255 cl.5: I-1's "closed reader/writer Function-URL boundary" reads as the closed named-verb boundary over the Function URL or the named API route.
+  after: |
+    > **Update (2026-11-13):** Decision 255 cl.5: I-1's "closed reader/writer Function-URL boundary" reads as the closed named-verb boundary over the Function URL or the named API route.
+
+    > **Amended by Decision {{N}} ({{DATE}}):** I-4 has one bounded exception: a transcript a public-runner job stages under transcript-staging/, which the telemetry writer pulls and which expires after 7 days (Decision {{N}} cl.4).
+- id: dec-199-pointer
+  file: docs/DECISIONS.md
+  before: |
+    > **Update (2026-11-03):** CD.40 is ratified onto this Decision. This is a ratification record, not a clause-1 or clause-5 note: it adds and changes no clause. Each CD.40 clause already lives elsewhere: ops_session_log is retired, not migrated (Decision 78's 2026-09-22 amendment, T2.26); docs/SESSION_LOG.md is retired by deletion (Decisions 127 and 174, #1696), and no earlier history was imported, so no imported-row flag exists; turn-grain rows go through the telemetry writer (clause 1 here, Decision 213); a materialized session aggregate (the audit's ops_sessions, not telemetry_sessions) waits on the derived-read-too-costly condition above, which rec-4833 watches; and the hook-side credential scrub stays a launch criterion (telemetry_transcripts.yaml, T3.20 c1), because snapshot retention defeats redaction after the write.
+  after: |
+    > **Update (2026-11-03):** CD.40 is ratified onto this Decision. This is a ratification record, not a clause-1 or clause-5 note: it adds and changes no clause. Each CD.40 clause already lives elsewhere: ops_session_log is retired, not migrated (Decision 78's 2026-09-22 amendment, T2.26); docs/SESSION_LOG.md is retired by deletion (Decisions 127 and 174, #1696), and no earlier history was imported, so no imported-row flag exists; turn-grain rows go through the telemetry writer (clause 1 here, Decision 213); a materialized session aggregate (the audit's ops_sessions, not telemetry_sessions) waits on the derived-read-too-costly condition above, which rec-4833 watches; and the hook-side credential scrub stays a launch criterion (telemetry_transcripts.yaml, T3.20 c1), because snapshot retention defeats redaction after the write.
+
+    [Amendment {{DATE}}, Decision {{N}}: on the staged ingest path the telemetry writer spills a payload above 64 KiB itself, and a payload above the cap becomes an oversize omission whose identity is the staged payload's (Decision {{N}} cl.3).]
+- id: dec-212-pointer
+  file: docs/DECISIONS.md
+  before: |
+    > **Amended by Decision 300 (2026-12-06):** session_capture is a port (clause 6); its oracle is its conformance suite's scenarios, not an adapter (clause 2), and its adapter follows each session's evidence, so the project file names none (clause 8) (Decision 300 cl.1, cl.3 and cl.4).
+  after: |
+    > **Amended by Decision 300 (2026-12-06):** session_capture is a port (clause 6); its oracle is its conformance suite's scenarios, not an adapter (clause 2), and its adapter follows each session's evidence, so the project file names none (clause 8) (Decision 300 cl.1, cl.3 and cl.4).
+
+    > **Amended by Decision {{N}} ({{DATE}}):** Clause 4's content blobs port also carries the telemetry writer's staged read (read_staged), beyond payloads over 64 KiB, and the writer's own put of a spill (put_blob) (Decision {{N}} cl.3; coupling PC-17).
