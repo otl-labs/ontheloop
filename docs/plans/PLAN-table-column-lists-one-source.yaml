@@ -78,8 +78,9 @@ scope:
     new_imports: [scripts.checks.contracts.validate_telemetry_lexicon_tables]
     purpose: >-
       Drop TABLES (line 19); the three uses call canonical_tables() at run time (rec-6157 acceptance grep). A
-      LexiconTablesError gives the existing unavailable shape with the error as reason and an empty tables map, never a
-      raise out of preflight.
+      LexiconTablesError or ProjectRootNotFound gives the existing unavailable shape with the error as reason and an
+      empty tables map, never a raise out of preflight; the handling lives in unavailable_gauge too, since
+      scripts/session/preflight.py:244 calls it directly, and the new node exercises unavailable_gauge.
   - file: scripts/ducklake_smoke/lambda_telemetry_reader_gates.py
     action: Modify
     new_imports: [scripts.checks.contracts.validate_telemetry_lexicon_tables]
@@ -196,8 +197,8 @@ scope:
     action: Modify
     purpose: >-
       Uses of DORMANT_TABLES and DORMANT_REFUSAL_CASES call the new functions. In test_dormant_refusal_cases_answer_400
-      (line 187) the literal 6 is replaced by a wiring contract, len(dormant_refusal_cases()) == len(dormant_tables()) *
-      len(DORMANT_VERBS), because dormant_tables() now reads the bundled projection, a growing registry the stub does
+      (line 187) the literal 6 is dropped: the node keeps lambda_dormant_refusal(...) == len(dormant_refusal_cases())
+      and the sorted-calls equality (the product identity would be tautological), because dormant_tables() now reads the bundled projection, a growing registry the stub does
       not control (tests/CLAUDE.md count coupling). A new node asserts a wiring contract: every name
       dormant_tables() returns has table_write_boundary "dormant", every ops_table_names() entry with that boundary is
       returned, and {"ops_priority_queue", "ops_execution_plans"} is a floor (tests/CLAUDE.md count coupling).
@@ -209,7 +210,7 @@ scope:
       tables(root) on every synthetic root (test_contracts.py, test_sources.py and tests/test_session_telemetry_facts.py).
   - file: tests/telemetry_fact_index/test_contracts.py
     action: Modify
-    purpose: Imports tables instead of TABLES (lines 13, 79); a node asserts tables() is the four canonical tables plus telemetry_persona_findings.
+    purpose: Imports tables instead of TABLES (lines 13, 79); a node asserts the wiring contract tables() == (*canonical_tables(), "telemetry_persona_findings").
   - file: tests/test_data_quality_execute.py
     action: Modify
     purpose: >-
@@ -257,6 +258,7 @@ verification_plan:
       tests/test_contract_rule_census.py tests/ops_data_portal/test_writer_transport.py
       tests/checks/contracts/test__manifest.py tests/telemetry_verify/test_main.py tests/telemetry_fact_index/test_sources.py
       tests/test_session_telemetry_facts.py tests/telemetry_verify/test_orphans.py
+      tests/checks/contracts/test_validate_telemetry_metadata_keys.py
     expected: All nodes pass (the nodes collected on main plus the new nodes). Not hermetic because four of these modules import duckdb, excluded from the fast-tier requirements.
     fix_if: Any node fails; fix the code, never the assertion (Decision 235).
     hermetic: false
@@ -306,7 +308,8 @@ verification_plan:
     phase: pre-deploy
     action: Stale-reference sweep and rec-6157's acceptance oracle.
     command: >-
-      ! grep -q 'telemetry_transcripts", "telemetry_agents")' scripts/preflight/telemetry_health.py && ! grep -nE
+      ! grep -q 'telemetry_transcripts", "telemetry_agents")' scripts/preflight/telemetry_health.py && ! grep -q
+      '"telemetry_agents"}' scripts/ducklake_smoke/lambda_telemetry_blob_gates.py && ! grep -nE
       '^(TABLES|_TABLES|HEALTH_TABLES|DORMANT_TABLES|DORMANT_REFUSAL_CASES|_OPS_TABLES|_PORTAL_TABLE_NAMES|_EVENT_TABLES)\b.*='
       scripts/checks/contracts/validate_telemetry_field_realization.py scripts/preflight/telemetry_health.py
       scripts/ducklake_smoke/lambda_telemetry_reader_gates.py scripts/ducklake_smoke/lambda_telemetry_golden_gates.py
@@ -412,6 +415,18 @@ test_obligations:
     verification_step: 1
     test_selector: tests/ops_data_portal/test_writer_transport.py
     waiver_reason: Dead-code deletion with no behaviour to test; existing transport nodes stay green and step 4 proves no reference remains.
+  - source: scripts/checks/contracts/_manifest.py
+    behavior: the field realization and metadata keys Entries also run when the lexicon or its readers change.
+    verification_step: 1
+    test_selector: tests/checks/contracts/test__manifest.py
+    waiver_reason: pre_globs widening only (a tightening); the existing manifest nodes assert the glob floor.
+  - source: docs/contracts/storage-substrate.yaml
+    behavior: telemetry_tables.canonical_tables references the lexicon list instead of copying it.
+    verification_step: 4
+    command: >-
+      bin/venv-python -c "import yaml; v=yaml.safe_load(open('docs/contracts/storage-substrate.yaml'))['tables']['telemetry_tables']['canonical_tables'];
+      assert v == 'docs/contracts/telemetry-lexicon.yaml#lexicon.model.canonical_tables', v"
+    waiver_reason: Reference-form edit with no reader in code (nothing loads that key); step 4 asserts the reference string.
 constraints:
   - No new test file, no new CI job and no new check registration (operator ruling 2026-12-08, rec-6119 card); all equality legs live in validate_telemetry_lexicon_tables.
   - No edit to shipped src/ code, the generator scripts/schema_to_field_semantics.py, field_semantics(.static).yaml or src/common/ducklake_scd2_schema.py (rec-6153 and rec-6116 edit those); legs read the projection through load_field_semantics().
@@ -432,7 +447,9 @@ context:
   - "Graduated shards kept, node ids unchanged: golden-replay-asserts-catalog-before-registration, ops-row-rules-wiring, ops-rule-census-dq-kinds, row-rules-gate-refuses-dormant-tables, telemetry-field-realization, telemetry-golden-replay-over-fakes, telemetry-lexicon-facts, telemetry-field-owner-liveness, telemetry-health-gauge, telemetry-read-clients-build-the-routed-reader, telemetry-verify-commands-monitor-arrival-counts-only, dq-compile-to-kinds, dq-compiler-former-write-time-types-raise, dq-compiler-unknown-test-type-raises, dq-execute-through-dq-check."
   - "Fast tier: every module the legs import loads with duckdb, psycopg2 and pytz blocked (measured on main 8663729e), so the check keeps running in venv-less pr-validate."
   - "Related-work check (scripts.ci_rca.red_overlap, 2026-12-08 ~01:10 UTC): blocked (slo_breached) by rec-6140 (graduated rerun red on main, ws-release-prep, fixed in its own thread); shared paths none. Deferral rationale: the red touches no scope file and this plan is not its repair. The build re-runs red_overlap before it starts and waits for any red that blocks it (Decision 226)."
+  - "Critique r3 PROCEED: wording nits applied (preflight never-raise, ops gates tautology, fact index wiring, VP1 metadata_keys, VP4 blob literal, column oracle line); orphans cl.4 tension is operator awareness only, recorded above; closes_criteria stays empty."
   - "Critique r1 nits recorded: DQ routing by ops_table_names() would pin a future telemetry_* DQ check to the ops reader; no such check exists and T1.6 reshapes the runner, so accepted as is. closes_criteria stays empty (c51 needs all five children)."
+  - "Column oracle: the turn_capture tuples are compared with caller_known_columns, not the contracts' stored fields as rec-6157's context words it: the producer sends refs, never ids or writer-derived columns (telemetry_sessions: 37 stored, 32 caller-known). Do not switch the leg to stored fields."
   - "Known residual: core_engine validate_telemetry_lexicon_tables gains function-local imports of src.*, verify_due and repository_only scripts.telemetry_verify.orphans; import-direction checks are rec-5814's, and the orphans leg moves to a repository-only check when this check ships in the package (Decision 292 cl.5)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c48d17e135b0fd894b0f91ee972d845608ac78a507f9cd2235011a3070cbad88"}
@@ -477,6 +494,21 @@ gate_rounds:
       - {id: 5b:unbuilt_plan.preflight_resolver, severity: nit, origin: mechanical, anchor: context, subject: "named in the unbuilt-plans line", disposition: fixed}
       - {id: 12l:closes_criteria, severity: nit, origin: mechanical, anchor: closes_criteria, subject: "kept empty: c51 needs all five children", disposition: disputed}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:857854228c0fa712546acaffd911854da1b37eefe505543291e4d3ff67265970"}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: 5d:scope.telemetry_health.never_raise, severity: nit, origin: judgement, anchor: "scope[3]", subject: "unavailable_gauge also catches; ProjectRootNotFound handled", disposition: applied-wording}
+      - {id: 6:dec301.cl4.orphans, severity: nit, origin: judgement, anchor: "context[5]", subject: "orphans copy kept for oracle independence, held equal, deferral recorded", disposition: build-note}
+      - {id: 11:VP4.blob_literal, severity: nit, origin: mechanical, anchor: "verification_plan[3]", subject: "VP4 greps the blob gates literal", disposition: applied-wording}
+      - {id: 12c-1:ops_gates_test.tautology, severity: nit, origin: judgement, anchor: "scope[22]", subject: "product identity dropped", disposition: applied-wording}
+      - {id: 11:fact_index_test.wiring, severity: nit, origin: judgement, anchor: "scope[25]", subject: "wiring contract, not a five-name literal", disposition: applied-wording}
+      - {id: 5d:column_oracle_rationale, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "context line says why caller_known_columns", disposition: applied-wording}
+      - {id: 5d:VP1.metadata_keys, severity: nit, origin: mechanical, anchor: "verification_plan[0]", subject: "metadata_keys test added to VP1", disposition: applied-wording}
+      - {id: 12l:closes_criteria, severity: nit, origin: mechanical, anchor: closes_criteria, subject: "kept empty: c51 needs all five children", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
