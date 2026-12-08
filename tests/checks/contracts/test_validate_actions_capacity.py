@@ -63,7 +63,7 @@ def test_rejects_unknown_unit(tmp_path: Path) -> None:
 
 
 def test_rejects_missing_analog_job(tmp_path: Path) -> None:
-    assert _run(_tree(tmp_path, lambda r: r["ledger"]["rows"][1].__setitem__("analog", []))) == [LABEL]
+    assert _run(_tree(tmp_path, lambda r: r["ledger"]["rows"][2].__setitem__("analog", []))) == [LABEL]
     assert _run(_tree(tmp_path / "b", lambda r: r["ledger"]["rows"][0].__setitem__("job_minutes_per_unit", None))) == [LABEL]
 
 
@@ -75,7 +75,7 @@ def test_rejects_missing_workflow_or_job(tmp_path: Path, capsys: pytest.CaptureF
     root = _tree(tmp_path / "c")
     ci = root / ".github/workflows/ci.yml"
     doc = yaml.safe_load(ci.read_text(encoding="utf-8"))
-    doc["jobs"]["main-validate"]["name"] = "Main validate"
+    doc["jobs"]["pr-validate"]["name"] = "PR validate"
     ci.write_text(yaml.safe_dump(doc), encoding="utf-8")
     capsys.readouterr()
     assert _run(root) == [LABEL] and "display name" in capsys.readouterr().out

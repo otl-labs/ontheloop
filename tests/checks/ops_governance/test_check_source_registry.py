@@ -32,6 +32,7 @@ class TestScannedPaths:
             "scripts/checks/decisions/append_only_census_recs.py",
             "scripts/telemetry_verify/alarms.py",
             "scripts/ci/actions_capacity_alarm.py",
+            "scripts/ci/batch_alarm.py",
             "scripts/convergence_health/dispatch_integrity.py",
             "scripts/preflight/reversal_reviews.py",
             "scripts/feedback_loop/proposals.py",
