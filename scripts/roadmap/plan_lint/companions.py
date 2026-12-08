@@ -10,11 +10,10 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from scripts.paths import CONTRACTS_REL, role_rel
+
 if TYPE_CHECKING:
     from scripts.roadmap.plan_lint import Ctx
-
-_BASELINE = "config/check_accounting_baseline.yaml"
-_SHARD_DIR = "config/agent/verification_registry/entries"
 
 
 def _yaml(path: Path) -> Any:
@@ -77,9 +76,10 @@ def pre_glob_closure(ctx: Ctx) -> list[str]:
 def accounting_baseline_strike(ctx: Ctx) -> list[str]:
     from scripts.checks import registry  # noqa: PLC0415
 
-    data = _yaml(ctx.root / _BASELINE)
+    baseline = role_rel("check_accounting_baseline")
+    data = _yaml(ctx.root / baseline)
     names = data.get("entries") if isinstance(data, dict) else None
-    if not isinstance(names, list) or any(r["file"] == _BASELINE for r in ctx.scope):
+    if not isinstance(names, list) or any(r["file"] == baseline for r in ctx.scope):
         return []
     modules = {}
     for name in names:
@@ -87,7 +87,7 @@ def accounting_baseline_strike(ctx: Ctx) -> list[str]:
         if entry is not None:
             modules[entry.module.replace(".", "/") + ".py"] = name
     return [
-        f"{r['file']} is the module of baselined check {modules[r['file']]}; {_BASELINE} is required in scope "
+        f"{r['file']} is the module of baselined check {modules[r['file']]}; {baseline} is required in scope "
         "(Decision 170 touch-it-fix-it)"
         for r in ctx.scope
         if r["action"] == "Modify" and r["file"] in modules
@@ -100,7 +100,7 @@ def class_d_amendment_entry(ctx: Ctx) -> list[str]:
     lines = []
     for row in ctx.scope:
         file = row["file"]
-        if row["action"] != "Modify" or not fnmatch.fnmatchcase(file, "docs/contracts/*.yaml"):
+        if row["action"] != "Modify" or not fnmatch.fnmatchcase(file, f"{CONTRACTS_REL}/*.yaml"):
             continue
         if _population.classify_file(_yaml(ctx.root / file)) == "class_d" and "amendment_log" not in str(
             row.get("purpose", "")
@@ -117,7 +117,7 @@ def registry_shard_disposition(ctx: Ctx) -> list[str]:
     plan_text = json.dumps(ctx.plan, default=str)
     in_scope = {r["file"] for r in ctx.scope}
     lines = []
-    for shard in sorted((ctx.root / _SHARD_DIR).glob("*.yaml")):
+    for shard in sorted((ctx.root / role_rel("verification_registry") / "entries").glob("*.yaml")):
         data = _yaml(shard)
         spec = data.get("check_spec") if isinstance(data, dict) else None
         if not isinstance(spec, dict):
@@ -125,7 +125,7 @@ def registry_shard_disposition(ctx: Ctx) -> list[str]:
         text = f"{spec.get('node_id', '')} {spec.get('command', '')}"
         hit = sorted(t for t in tests if t in text)
         check_id = str(data.get("check_id", shard.stem))
-        rel = f"{_SHARD_DIR}/{shard.name}"
+        rel = f"{role_rel('verification_registry')}entries/{shard.name}"
         if hit and rel not in in_scope and check_id not in plan_text:
             lines.append(f"graduated shard {check_id} names {hit[0]}; put {rel} in scope or name {check_id} as kept")
     return lines

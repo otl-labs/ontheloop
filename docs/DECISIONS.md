@@ -2,6 +2,175 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 302: Retire the dormant scheduled-agent dispatcher and its repository surfaces; scheduled agents return only as a registered, fully captured rebuild under T4.12 (amends Decision 138) (Decided)
+
+```yaml
+number: 302
+status: Decided
+decided_date: "2026-12-07"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 removes an agent surface On The Loop shipped and clause 3 sets the terms of its return; undone,
+    the dispatcher stays to be retrofitted for full content capture.
+amends: [138]
+plan: retire-scheduled-agent-surfaces
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decision 187 cl.4 authorizes a tier demotion only by a Decision whose body names the check, and
+    Decision 279 cl.5 needs that entry to be direction; build-lambda.yaml (considered) can drop the functions
+    but cannot authorize the demotions; a dated note on Decision 61 (amendment_forms, considered) cannot either.
+```
+
+**Status:** Decided
+**Date:** 2026-12-07
+**Warehouse ID:** dec-302 (per Decision 84 backfill)
+
+**Problem:** The scheduled-agent dispatcher and the findings processor it alone feeds have never run an agent in
+this account: the schedule is disabled, the GitHub Models token was deleted on 2026-10-26, and only deploy smokes
+invoke them. rec-6079 requires every model-calling surface to capture everything its agent does or cite an
+exemption. Retrofitting a surface that never ran costs more than rebuilding it where T4.12 already places it.
+
+**Intent:** No scheduled-agent code, configuration or guard remains until T4.12 rebuilds scheduled agents as a
+registered, fully captured surface.
+
+**Decision:**
+1. **Retire.** The dispatcher and findings-processor handlers and Lambdas, scripts/run_scheduled_agent.py,
+   scripts/llm/github_models_client.py, .github/agents/schedule.yaml, .github/prompts/scheduled/ and the
+   scheduled_agent_log_only hook are removed, with their AWS resources (rec-6086 to rec-6089). This carries out
+   Decision 61's deferred retirement of the findings processor.
+2. **Checks.** validate_scheduled_agent_logs, validate_prompt_files and validate_cli_tools_in_prompts lose their only
+   subjects and retire mark-then-drop (Decision 187 cl.5): demoted to unsequenced citing this entry, then deleted.
+   check_source_registry drops its schedule.yaml leg and keeps its producer-module scan.
+3. **Rebuild.** Scheduled agents return only through T4.12, on Decision 205 cl.3-4's placement and lane, as a
+   surface in rec-6079's capture registry. The rule the hook held, that an unattended agent writes only its own
+   logs, becomes a T4.12 criterion, not retained code (amends Decision 138's "scheduled_agent_log_only.py stays").
+4. **Kept.** Decision 117's boundary_patterns for these paths stay, so a rebuild meets the same executor leash.
+   Objects already in S3 stay.
+
+**Options considered:** retrofitting the dispatcher for full capture (rejected: it never ran, its token is gone,
+and Decision 205 cl.3 already moves scheduled agents elsewhere); keeping the three checks for a rebuild (rejected: a
+guard with no subject is dead code, and the rebuild brings its own).
+
+**Coverage (Decision 181 cl.2):** cl.1 -- the plan's stale-reference sweep; cl.2 -- validate_tier_demotion_markers
+and, after rec-6087, the checks' absence; cl.3 and cl.4 -- advisory.
+
+```yaml reversal-conditions
+decision: 302
+review_by: 2027-06-07
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: rebuild-needs-old-code
+    kind: manual
+    description: "T4.12's rebuild needs the retired dispatcher's code: restore it from git history through a plan and re-decide."
+```
+
+**Related:** Decisions 48, 61, 116, 117, 122, 138 (amended), 173, 187, 205, 244; rec-6079, rec-6080, rec-6086,
+rec-6087, rec-6088, rec-6089.
+
+---
+
+## Decision 301: This repository configures itself the way an adopter will -- each config file has one home by who would own it in an adopter's repository, recorded in one destinations ledger; names follow ports, every shared list lives once and is referenced by id, and the engine pin is a hash-locked requirement set (amends Decision 296 clauses 3 and 6) (Decided)
+
+```yaml
+number: 301
+status: Decided
+decided_date: "2026-12-07"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 decides where every configuration file of this repository and of an adopter's lives, and clause 7
+    changes how the engine pin is written and installed; undone, config/ stays a catch-all that no adopter has and
+    the pin stays a format no package tool reads.
+amends: [296]
+serves: [NS.1, NS.4, NS.9]
+plan: config-layout-direction
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: clause 7 amends Decision 296 cl.3 and cl.6, which name the pin's file and change only by an entry;
+    release-classification.yaml (considered) holds the ledger rows, not the rule; config/CLAUDE.md (considered)
+    binds only this repository's folder, not where an adopter's equivalent lives; a dated note on Decision 296
+    (amendment_forms, considered) cannot carry the sorting, naming and registry rules, which amend no prior entry.
+```
+
+**Status:** Decided
+**Date:** 2026-12-07
+**Warehouse ID:** dec-301 (per Decision 84 backfill)
+
+**Problem:** config/ holds 47 hand-edited files and 2,006 verification-registry entries with no rule for what
+belongs there. Settings, instance lists, shipped defaults, this repository's deployment files and generated
+schema sit side by side; the same list is kept in several files (agent ids in five, each schedule in four, table
+names and enums in contracts and code), and folders carry vendor names for port functions. An adopter will have
+none of this layout: its settings live in ontheloop/project.yaml (Decisions 224, 295) and its instance content
+under ontheloop/ (Decision 211 cl.5). Decision 296 cl.6 writes the engine pin in a format of its own, which no
+package tool installs or bumps.
+
+**Intent:** This repository is configured the way an adopter will be, so every file it keeps has one obvious
+home, every fact is written once, and the release is exercised on the adopter's path before it ships.
+
+**Decision:**
+1. **Homes.** Each configuration file has the home its adopter equivalent would have: an adopter setting in
+   ontheloop/project.yaml (Decision 224); adopter instance content under ontheloop/<area>/ (the resolver's instance
+   root); a shipped default or schema as release package data (Decision 292 cl.7); one clone's state under
+   ontheloop/.local/ (Decision 295); this repository's own deployment and development files outside ontheloop/,
+   in config/ or beside their reader. A file holding two kinds splits.
+2. **Ledger.** docs/contracts/release-classification.yaml `destinations` names the home of every tracked file under
+   config/ before it moves, and a file docs/contracts/project-configuration.yaml names as a setting's current home is
+   listed under a home that holds settings; a new file there takes an entry in the change that adds it, and a move
+   updates its entry in the change that moves it. Moves are T4.40's criteria, one plan each.
+3. **Names.** A folder, file or key names the port or On The Loop concept it serves; a vendor name appears only as
+   an adapter id that equals the docs/contracts/ports.yaml id, one level down. Deployed resource names stay frozen
+   (Decision 290 cl.7).
+4. **One list.** Each concept (agents, schedules, tables, enums, pins, ratchets) has one registry, and other files
+   reference its ids. A copy is allowed only where its reader cannot read the registry (Terraform, a Lambda bundle,
+   an image, a workflow expression), and then it is generated with a drift check or held equal by an existing
+   check. This binds code constants and workflow literals as well as configuration files.
+5. **Path roles.** A file that ships, is read by a shipping module, or whose ledger home differs from its place has
+   a docs/contracts/path-roles.yaml row before it moves, and its readers read through the role. Other files keep
+   literal paths.
+6. **Old paths.** A ratified Decision that quotes a config/ path keeps its wording (Decision 177) and reads as the
+   same file at its new place, which its path-roles row (clause 5) or its moving plan's dated note names; for a
+   split file, as the part that holds what the Decision names (Decision 297 cl.1's register reads as the
+   register's new home, Decision 117's boundary_patterns as the one resolved list).
+7. **Engine pin (amends Decision 296 cl.3 and cl.6).** The pin is a requirement set of its own that names the
+   build's version and the wheel's sha256 and hash-locks the wheel's dependencies too; it is installed with hash
+   checking into an isolated environment, the way an adopter's CI installs the release, and its header records the
+   source commit. It is not this repository's own lock, which installs the package editable (Decision 292 cl.3). It
+   joins Decision 117 boundary_patterns when created; an agent may open a pin change, only the operator merges one,
+   and the pin it replaces judges it. Where Decision 296 cl.3 and its note on Decision 185 cl.3 name
+   config/engine_pin.yaml, they read as this pin.
+
+**Options considered:** grouping config/ by kind of file (rejected: an adopter has no config/, so the layout would
+be exercised nowhere else); a new contract for the ledger (rejected: a second per-path table beside
+release-classification.yaml); recording each destination on its path-roles row (rejected: a role names where a file
+is now); moving this repository's deployment files beside their readers now (rejected: they stay repository_only,
+and Decisions and about ten workflows quote their paths); keeping cl.6's custom YAML pin (rejected by the operator,
+2026-12-07: no package tool reads it and it pins the wheel but not its dependencies).
+
+**Coverage (Decision 181 cl.2):** cl.2 -- validate_release_classification (destinations leg); cl.5 --
+validate_file_location_roots for shipping modules, advisory for other readers until their criterion lands; cl.1,
+cl.3, cl.4 and cl.6 -- T4.40 c41 to c51; cl.7 -- T4.40 c37 (rec-5594) and T4.24 c3.
+
+```yaml reversal-conditions
+decision: 301
+review_by: 2027-06-30
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: adopter-layout-diverges
+    kind: manual
+    description: "otl init writes an adopter layout that differs from the homes in clause 1: re-decide clause 1 against init's layout."
+  - id: pin-install-unworkable
+    kind: manual
+    description: "No hash-checked install of the pinned wheel works in this repository's CI before a PyPI release: re-decide clause 7."
+```
+
+**Related:** Decisions 117, 177, 185, 197, 211, 212, 224, 290, 292, 295, 296, 297; T4.40, T4.24;
+audits/release-boundary-79f93f087.yaml K22.
+
+---
+
 ## Decision 300: Session capture is a port -- each agent runtime's session evidence becomes telemetry rows through a registered adapter, held to one conformance suite whose scenarios, not any adapter, are the oracle (amends Decision 184 clause 4, Decision 212 clauses 2, 6 and 8 and Decision 224 clause 4) (Decided)
 
 ```yaml
@@ -420,6 +589,8 @@ conditions:
 
 **Related:** Decisions 79, 83, 93, 117, 143, 181, 184, 185, 196, 205, 229, 240, 252, 276, 279, 292, 294; rec-5562,
 rec-5593, rec-5594, rec-5683, rec-5849; T2.58, T4.1, T4.21, T4.22, T4.24.
+
+> **Amended by Decision 301 (2026-12-07):** Clauses 3 and 6 name no config/engine_pin.yaml: the pin is a requirement set that hash-locks the build's wheel and its dependencies, installed with hash checking into an isolated environment; its operator-only merge and boundary_patterns entry are unchanged (Decision 301 cl.7).
 
 ---
 
@@ -11403,6 +11574,8 @@ Supersedes CIRCA-03's grouping-fingerprint contract; resolves rec-2710 and rec-2
 
 **Related:** CD.5 (this ratifies it), T0.10 (gated item, complete; scope-(c) exemption discharged by this Decision), CD.4 / Decision 139 (sibling portability-hedge ratification in the same wave), Decision 84 (DECISIONS.md canonical + portal backfill), Decision 105 (candidate-decision ratification lane).
 
+> **Update (2026-12-07):** Decision 302 amends this entry: scheduled_agent_log_only.py is deleted with the scheduled agents it guarded; the never_on_main and pre-commit layers this entry keeps are unchanged.
+
 ---
 
 ## Decision 137: Ratify CD.9 -- partition-every-table uniform rule (substance already ratified by proxy via Decisions 78/81; this closes the locus gap) (Decided)
@@ -12269,6 +12442,8 @@ Decision-121 layer reconciliation stand.]
 
 > **Update (2026-09-28):** Decision 206 clause 3 records the clarified reading of this entry's LiteLLM rule, not an amendment: every AI API call On The Loop code makes goes through LiteLLM, and a Claude Code run under an end user's own subscription is not such a call, so the claude_cli backend is subscription-only and every API key, BYOK included, runs on the litellm backend. This is the commitment, realized at T4.2 for the executor and at T4.12 for the github-models scheduled-agent and findings-processor path (Decision 173 clause 5). Tiers, roles and reversal conditions are unchanged.
 
+> **Update (2026-12-07):** Decision 302 removes the github-models scheduled-agent and findings-processor path, so its realization at T4.12 is a rebuild, not a migration.
+
 ---
 
 ## Decision 121: Retire docs/contracts/cli-json-output.md rather than convert it -- T-1.17 exempted from the CD.25 conversion wave (Decided)
@@ -12590,6 +12765,8 @@ and owes a further dated annotation here.]
 > **Amended by Decision 205 (2026-09-28):** Every unattended agent in a deployment On The Loop operates routes to the LiteLLM API-key lane, so the judgment agents (rec-curator, transcript-review, prompt-quality) no longer route to claude -p there; realization stays with T4.12. The claude -p lane survives as the user-owned CLI backend class (Decision 205 clause 4); ci-rca and subagent-plan-review keep it until T4.26. copilot-sdk and gemini stay retired.
 
 > **Update (2026-09-28):** Decision 206 specifies the user-owned CLI backend class that Decision 205 clause 4 keeps this entry's claude -p lane as -- one end user's own subscription on user-owned substrate, never the hosted paid plane; moving ci-rca and subagent-plan-review off claude -p stays T4.26's.
+
+> **Update (2026-12-07):** Decision 302 deletes scheduled_agent_handler.py and schedule.yaml, so this entry's realization text is historical; routing for rebuilt scheduled agents follows Decision 205 cl.4 under T4.12.
 
 ---
 
@@ -14674,6 +14851,8 @@ Specific consequences:
 
 **Related:** `docs/plans/PLAN-cc-scheduled-agents.md` (strategic plan), `docs/plans/PLAN-cc-scheduled-agents-phase-1.md` (this implementation), Decision 51 (Local-First Outbox, superseded by Decision 78), Decision 50 (Iceberg ops data store, superseded by Decision 78)
 
+> **Update (2026-12-07):** Decision 302 carries out this entry's deferred retirement of the findings-processor Lambda, together with the dispatcher; the source-field rule stands for scheduled agents rebuilt under T4.12.
+
 ---
 
 ## Decision 89: GitHub Branch Protection Not Available -- CI Enforcement as the Only Merge Gate (Decided)
@@ -14900,6 +15079,8 @@ The rec-curator pipeline (rec-448 through rec-451) shipped with passing acceptan
 [Amendment 2026-09-26, audit criterion-shape-forks-9d25d918 Q2: automated detection exists since T3.17 -- validate_tier_floor (--pre, scripts/checks/roadmap/validate_tier_floor.py) computes this entry's highest-tier-wins floor over a plan's scope paths -- but it evaluates schema_version-2 plans only (7 of 474 at 74cecbf7); schema_version 3-5 plans are unmeasured and every new plan must be schema_version 5, so this Limitation remains live for current authoring. Widening the check is rec-3285. No criterion-grain tier exists or is claimed (Decision 197 clause-8 walk input Q2: drop-the-field).]
 
 **Decision status:** Decided -- April 2026
+
+> **Update (2026-12-07):** Decision 302 retires .github/agents/schedule.yaml, .github/prompts/scheduled/ and the scheduled-agent handlers; their rows in this entry's V3 trigger list are historical.
 
 ## Decision 44: Executor Self-Modification Boundary (Decided)
 

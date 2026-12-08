@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-_SCRIPT_PATH = Path(__file__).parent.parent / "scripts" / "roadmap" / "find_plan.py"
-_spec = importlib.util.spec_from_file_location("find_plan", _SCRIPT_PATH)
-_find_plan = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
-_spec.loader.exec_module(_find_plan)  # type: ignore[union-attr]
-sys.modules["find_plan"] = _find_plan
+from scripts.paths import use_project
+from scripts.roadmap import find_plan as _find_plan
+from tests.fixtures.project_root import project_file_rel
 
 find_plan_file = _find_plan.find_plan_file
-ROOT = _find_plan.ROOT
+
+
+def _project(root: Path):
+    settings = root / project_file_rel()
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("schema_version: 1\n", encoding="utf-8")
+    return use_project(root)
 
 
 def _mock_git(branch: str, returncode: int = 0) -> MagicMock:
@@ -32,8 +34,8 @@ class TestFindPlanFile:
         plan.write_text("# Plan", encoding="utf-8")
 
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("agent/foo-bar")),
-            patch("find_plan.ROOT", tmp_path),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("agent/foo-bar")),
+            _project(tmp_path),
         ):
             result = find_plan_file()
 
@@ -46,8 +48,8 @@ class TestFindPlanFile:
         legacy.write_text("# Legacy", encoding="utf-8")
 
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("agent/foo-bar")),
-            patch("find_plan.ROOT", tmp_path),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("agent/foo-bar")),
+            _project(tmp_path),
         ):
             result = find_plan_file()
 
@@ -60,8 +62,8 @@ class TestFindPlanFile:
         legacy.write_text("# Legacy", encoding="utf-8")
 
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("main")),
-            patch("find_plan.ROOT", tmp_path),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("main")),
+            _project(tmp_path),
         ):
             result = find_plan_file()
 
@@ -70,8 +72,8 @@ class TestFindPlanFile:
     def test_no_plan_file_exists_returns_none(self, tmp_path: Path) -> None:
         """Neither branch-specific nor legacy plan -> returns None."""
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("agent/no-plan")),
-            patch("find_plan.ROOT", tmp_path),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("agent/no-plan")),
+            _project(tmp_path),
         ):
             result = find_plan_file()
 
@@ -84,8 +86,8 @@ class TestFindPlanFile:
         legacy.write_text("# Legacy", encoding="utf-8")
 
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("", returncode=1)),
-            patch("find_plan.ROOT", tmp_path),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("", returncode=1)),
+            _project(tmp_path),
         ):
             result = find_plan_file()
 
@@ -98,8 +100,8 @@ class TestFindPlanFile:
         legacy.write_text("# Legacy", encoding="utf-8")
 
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("")),
-            patch("find_plan.ROOT", tmp_path),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("")),
+            _project(tmp_path),
         ):
             result = find_plan_file()
 
@@ -108,9 +110,9 @@ class TestFindPlanFile:
     def test_main_outputs_not_found_when_no_plan(self, tmp_path: Path, capsys) -> None:
         """CLI: prints NOT_FOUND when no plan exists."""
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("agent/no-plan")),
-            patch("find_plan.ROOT", tmp_path),
-            patch("find_plan.sys.argv", ["find_plan.py"]),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("agent/no-plan")),
+            _project(tmp_path),
+            patch("scripts.roadmap.find_plan.sys.argv", ["find_plan.py"]),
         ):
             rc = _find_plan.main()
 
@@ -125,9 +127,9 @@ class TestFindPlanFile:
         plan.write_text("# Plan", encoding="utf-8")
 
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("agent/my-feature")),
-            patch("find_plan.ROOT", tmp_path),
-            patch("find_plan.sys.argv", ["find_plan.py"]),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("agent/my-feature")),
+            _project(tmp_path),
+            patch("scripts.roadmap.find_plan.sys.argv", ["find_plan.py"]),
         ):
             rc = _find_plan.main()
 
@@ -143,18 +145,18 @@ class TestFindPlanFileExplicit:
         plan = tmp_path / "docs" / "plans" / "PLAN-web-workflow.md"
         plan.write_text("# Plan", encoding="utf-8")
 
-        with patch("find_plan.ROOT", tmp_path):
+        with _project(tmp_path):
             result = find_plan_file(explicit=str(plan))
 
         assert result == plan
 
     def test_explicit_path_relative_resolves_under_root(self, tmp_path: Path) -> None:
-        """Explicit relative path is resolved against ROOT."""
+        """Explicit relative path is resolved against the project root."""
         (tmp_path / "docs" / "plans").mkdir(parents=True)
         plan = tmp_path / "docs" / "plans" / "PLAN-rel.md"
         plan.write_text("# Plan", encoding="utf-8")
 
-        with patch("find_plan.ROOT", tmp_path):
+        with _project(tmp_path):
             result = find_plan_file(explicit="docs/plans/PLAN-rel.md")
 
         assert result == plan
@@ -165,7 +167,7 @@ class TestFindPlanFileExplicit:
         legacy = tmp_path / "docs" / "plans" / "PLAN.md"
         legacy.write_text("# Legacy", encoding="utf-8")
 
-        with patch("find_plan.ROOT", tmp_path):
+        with _project(tmp_path):
             result = find_plan_file(explicit="docs/plans/PLAN-does-not-exist.md")
 
         assert result is None
@@ -176,7 +178,7 @@ class TestFindPlanFileExplicit:
         legacy = tmp_path / "docs" / "plans" / "PLAN.md"
         legacy.write_text("# Legacy", encoding="utf-8")
 
-        with patch("find_plan.ROOT", tmp_path):
+        with _project(tmp_path):
             result = find_plan_file(explicit="docs/plans/PLAN-no-such-file.md")
 
         assert result is None
@@ -189,8 +191,8 @@ class TestFindPlanFileExplicit:
         plan.write_text("# Plan", encoding="utf-8")
 
         with (
-            patch("find_plan.ROOT", tmp_path),
-            patch("find_plan.sys.argv", ["find_plan.py", str(plan)]),
+            _project(tmp_path),
+            patch("scripts.roadmap.find_plan.sys.argv", ["find_plan.py", str(plan)]),
         ):
             rc = _find_plan.main()
 
@@ -201,8 +203,8 @@ class TestFindPlanFileExplicit:
     def test_main_explicit_path_missing_prints_not_found(self, tmp_path: Path, capsys) -> None:
         """CLI: explicit arg with missing file prints NOT_FOUND."""
         with (
-            patch("find_plan.ROOT", tmp_path),
-            patch("find_plan.sys.argv", ["find_plan.py", "docs/plans/PLAN-ghost.md"]),
+            _project(tmp_path),
+            patch("scripts.roadmap.find_plan.sys.argv", ["find_plan.py", "docs/plans/PLAN-ghost.md"]),
         ):
             rc = _find_plan.main()
 
@@ -221,8 +223,8 @@ class TestYamlFirstResolution:
         plan_md.write_text("# Plan", encoding="utf-8")
 
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("agent/foo-bar")),
-            patch("find_plan.ROOT", tmp_path),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("agent/foo-bar")),
+            _project(tmp_path),
         ):
             result = find_plan_file()
 
@@ -235,8 +237,8 @@ class TestYamlFirstResolution:
         plan_md.write_text("# Plan", encoding="utf-8")
 
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("agent/foo-bar")),
-            patch("find_plan.ROOT", tmp_path),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("agent/foo-bar")),
+            _project(tmp_path),
             caplog.at_level("WARNING", logger="find_plan"),
         ):
             result = find_plan_file()
@@ -251,8 +253,8 @@ class TestYamlFirstResolution:
         plan_yaml.write_text("slug: foo-bar", encoding="utf-8")
 
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("agent/foo-bar")),
-            patch("find_plan.ROOT", tmp_path),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("agent/foo-bar")),
+            _project(tmp_path),
             caplog.at_level("WARNING", logger="find_plan"),
         ):
             result = find_plan_file()
@@ -267,7 +269,7 @@ class TestYamlFirstResolution:
         plan_md.write_text("# Plan", encoding="utf-8")
 
         with (
-            patch("find_plan.ROOT", tmp_path),
+            _project(tmp_path),
             caplog.at_level("WARNING", logger="find_plan"),
         ):
             result = find_plan_file(explicit=str(plan_md))
@@ -282,8 +284,8 @@ class TestYamlFirstResolution:
         legacy.write_text("# Legacy", encoding="utf-8")
 
         with (
-            patch("find_plan.subprocess.run", return_value=_mock_git("main")),
-            patch("find_plan.ROOT", tmp_path),
+            patch("scripts.roadmap.find_plan.subprocess.run", return_value=_mock_git("main")),
+            _project(tmp_path),
             caplog.at_level("WARNING", logger="find_plan"),
         ):
             result = find_plan_file()

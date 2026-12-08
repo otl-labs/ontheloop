@@ -1,0 +1,348 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: drop-field-semantics-path-setting
+intent: >-
+  Remove the DUCKLAKE_FIELD_SEMANTICS_PATH environment setting from the seven Terraform-managed DuckLake Lambdas, whose
+  value only repeats the loader's own bundled default, so the ops-store schema file has one path home (the loader beside
+  the file in each zip) and rec-6116 can move the file through the code channel without hard-failing those functions.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-drop-field-semantics-path-setting.yaml
+phase: >-
+  T4.40 (in_progress), prerequisite slice of c48: rec-6152, split of rec-6116 (Decision 247; operator's write the plan on
+  the parent approach, 2026-12-08 00:22Z). Closes no criterion: rec-6116's move plan closes c48.
+cites: [dec:277, dec:283]
+amends: []
+introduces: []
+closes_criteria: []
+scope:
+  - file: terraform/personal/ducklake_lambdas.tf
+    action: Modify
+    purpose: drop DUCKLAKE_FIELD_SEMANTICS_PATH from aws_lambda_function.ducklake_writer and .ducklake_reader environment blocks; terraform fmt realigns the remaining keys
+  - file: terraform/personal/ducklake_maintenance.tf
+    action: Modify
+    purpose: drop DUCKLAKE_FIELD_SEMANTICS_PATH and the two comment lines above it (they describe only that setting) from aws_lambda_function.ducklake_maintenance
+  - file: terraform/personal/ducklake_maintenance_smoke.tf
+    action: Modify
+    purpose: drop DUCKLAKE_FIELD_SEMANTICS_PATH from aws_lambda_function.ducklake_maintenance_smoke; fmt realigns
+  - file: terraform/personal/ducklake_telemetry_reader.tf
+    action: Modify
+    purpose: drop DUCKLAKE_FIELD_SEMANTICS_PATH from aws_lambda_function.ducklake_telemetry_reader; fmt realigns
+  - file: terraform/personal/ducklake_telemetry_writer.tf
+    action: Modify
+    purpose: drop DUCKLAKE_FIELD_SEMANTICS_PATH from aws_lambda_function.ducklake_telemetry_writer; fmt realigns
+  - file: terraform/personal/ducklake_telemetry_writer_smoke.tf
+    action: Modify
+    purpose: drop DUCKLAKE_FIELD_SEMANTICS_PATH from aws_lambda_function.ducklake_telemetry_writer_smoke; fmt realigns
+  - file: tests/checks/iam_tf/test_telemetry_infra_pins.py
+    action: Modify
+    purpose: >-
+      invert the pin: assert_ops_catalog_env_untouched asserts the key is absent; _doc's ops and telemetry_base maps drop
+      it; test_ops_env_guard_rejects_a_moved_ops_catalog's mutation re-adds the exact old value (_FIELD_SEMANTICS). Net
+      minus two lines: the file is 499 of 500 SLOC on main, so nothing is added here
+  - file: tests/checks/iam_tf/test_field_semantics_path_pin.py
+    action: Create
+    purpose: >-
+      the standing guard (rec-6152's acceptance node): assert_no_function_pins_the_schema_path over every
+      terraform/personal/*.tf text (tests.fixtures.terraform_hcl_blocks tf_dir_file_texts), its real-tree node
+      test_no_terraform_function_pins_the_schema_path and its red case test_schema_path_guard_rejects_a_pin (a clean
+      literal passes, a literal carrying the old setting fails naming its file); about 30 lines
+    new_imports: [tests.fixtures.terraform_hcl_blocks]
+  - file: tests/checks/iam_tf/test_telemetry_production_catalog_infra.py
+    action: Modify
+    purpose: >-
+      test_maintenance_smoke_reads_only_the_smoke_maintainer_secret matches the DSN line with re.search and \s*=\s*
+      instead of a column-aligned literal, because fmt realigns that block; the pinned name and value are unchanged
+  - file: tests/checks/iam_tf/test_telemetry_reader_and_twin_pins.py
+    action: Modify
+    purpose: >-
+      the third mutation of test_reader_env_predicate_red_on_each_mutation inserts before the bare key
+      TELEMETRY_DSN_PARAMETER instead of a column-aligned "KEY       = " literal, which fmt realignment would stop matching
+bundled_recommendations: [rec-6152]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    terraform/personal (CI-applied, Decision 283): seven in-place updates of aws_lambda_function environment, no IAM, no
+    delete, no resource policy, so the guard predicts PASS and terraform-apply-sandbox applies the PR's saved plan at merge
+    (VP 6 reads the predicted verdict; VP 8 the apply). The CI apply role has applied every merge of these resources
+    (latest push apply run 47896779453 green, 2026-12-07); no bootstrap change.
+  - >-
+    No code deploy: no Lambda-packaged file changes. The six bundles (telemetry-writer-smoke shares the telemetry-writer
+    zip) already hold src/common/ducklake_scd2_schema.py and config/lambda/ducklake/field_semantics.yaml at zip root (VP 4),
+    so the loader default Path(__file__).parents[2]/config/lambda/ducklake/field_semantics.yaml is the removed value.
+acceptance_criteria:
+  - no file under terraform/personal sets DUCKLAKE_FIELD_SEMANTICS_PATH, and a standing test fails if one does
+  - the ops-catalog env guard fails when the setting is re-added with its old value
+  - each of the six bundles holds the loader and the schema at zip root, so the loader default equals the removed value
+  - the PR's trusted plan shows exactly the seven environment updates with guard verdict PASS, and the merge-time apply succeeds
+  - after the apply, the six regularly invoked functions run with zero errors and the ops reader verb still answers
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: run the new standing guard over the real terraform/personal tree
+    command: bin/venv-python -m pytest "tests/checks/iam_tf/test_field_semantics_path_pin.py::test_no_terraform_function_pins_the_schema_path" -q
+    expected: the node passes (absent before the build, failing on main's seven pins if added first, green after)
+    fix_if: the failure names a .tf file still setting the variable; remove it there, never narrow the glob
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: ducklake-lambdas-carry-no-schema-path-pin
+  - step: 2
+    phase: pre-deploy
+    action: run the inverted env guard, the new red case and the two spacing-proof nodes
+    command: >-
+      bin/venv-python -m pytest "tests/checks/iam_tf/test_telemetry_infra_pins.py::test_ops_catalog_env_is_untouched"
+      "tests/checks/iam_tf/test_telemetry_infra_pins.py::test_ops_env_guard_rejects_a_moved_ops_catalog"
+      "tests/checks/iam_tf/test_field_semantics_path_pin.py::test_schema_path_guard_rejects_a_pin"
+      "tests/checks/iam_tf/test_telemetry_production_catalog_infra.py::test_maintenance_smoke_reads_only_the_smoke_maintainer_secret"
+      "tests/checks/iam_tf/test_telemetry_reader_and_twin_pins.py::test_reader_env_predicate_red_on_each_mutation" -q
+    expected: all pass; on main's Terraform test_ops_catalog_env_is_untouched fails (the writer and reader still carry the key)
+    fix_if: a mutation case passes its guard (the mutated text equals the real text, or the guard accepts it); fix the mutation, never drop it
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      the graduated record telemetry-reader-blob-grant-pins already runs the first two nodes, and the fast tier's pytest
+      diff runs these files on any change to them
+  - step: 3
+    phase: pre-deploy
+    action: rec-6152's acceptance probe, and terraform fmt on the root (CI's terraform-validate runs the same fmt -check)
+    command: "! grep -rq DUCKLAKE_FIELD_SEMANTICS_PATH terraform/personal/ && terraform fmt -check terraform/personal && echo NO_PIN_FMT_OK"
+    expected: NO_PIN_FMT_OK printed
+    fix_if: a grep hit means a site was missed; an fmt diff means the alignment was hand-edited, run terraform fmt on that file
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: step 1's graduated guard holds the no-pin rule and CI's terraform-validate job holds fmt; the terraform binary is absent from venv-less replay
+  - step: 4
+    phase: pre-deploy
+    action: prove the loader default equals the removed value in every bundle
+    command: >-
+      for s in ducklake_writer ducklake_reader ducklake_maintenance ducklake_maintenance_smoke ducklake_telemetry_reader
+      ducklake_telemetry_writer; do test "$(bin/venv-python -m scripts.build_lambda --list-bundle $s 2>/dev/null | grep -c -x -E
+      'src/common/ducklake_scd2_schema.py|config/lambda/ducklake/field_semantics.yaml')" = 2 && echo "BUNDLED $s"; done;
+      bin/venv-python -c "from pathlib import Path; from src.common import ducklake_scd2_schema as s;
+      print('DEFAULT', s._DEFAULT_FIELD_SEMANTICS_PATH.relative_to(Path(s.__file__).resolve().parents[2]).as_posix())"
+    expected: six BUNDLED lines, one per slug, then the DEFAULT line naming the bundled schema path relative to the loader's root
+    expected_literals:
+      - BUNDLED ducklake_writer
+      - BUNDLED ducklake_reader
+      - BUNDLED ducklake_maintenance
+      - BUNDLED ducklake_maintenance_smoke
+      - BUNDLED ducklake_telemetry_reader
+      - BUNDLED ducklake_telemetry_writer
+      - DEFAULT config/lambda/ducklake/field_semantics.yaml
+    fix_if: >-
+      a slug prints nothing: its manifest no longer bundles the loader or the schema at zip root, so that function would
+      lose its schema read without the variable; stop and report to the planner, never keep the variable for it
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      rec-6116 moves the schema file next and rewrites this path, keeping one module-relative default held equal to its
+      path role by its own test; a guard here would be rewritten by that plan
+  - step: 5
+    phase: pre-deploy
+    action: fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off, started in the background from the top-level session with a 2 h limit
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the fast tier exits 0 with the one weakening candidate recorded; verify-head reports a completed full run for HEAD with exit 0
+    fix_if: diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: read the PR's trusted plan comment for the current head
+    command: >-
+      PR=$(gh api "repos/otl-labs/ontheloop/pulls?head=otl-labs:$(git branch --show-current)&state=open" --jq '.[0].number') && test -n "$PR" &&
+      HEAD=$(git rev-parse HEAD) && gh api --paginate "repos/otl-labs/ontheloop/issues/$PR/comments?per_page=100"
+      | jq -rs --arg h "$HEAD" '[add[] | select(.body | contains("terraform/personal speculative plan (trusted")) | select(.body | contains($h))] | last | .body // "NO_COMMENT_FOR_HEAD"'
+      | grep -E "NO_COMMENT_FOR_HEAD|^State:|^Predicted guard verdict:|to import, |^Reviewer digest fit:|^Drift detected|^[|] aws_"
+    expected: >-
+      State: CHANGES, Predicted guard verdict: PASS, "0 to import, 0 to add, 7 to change, 0 to destroy (0 replaced).",
+      Reviewer digest fit: FITS, and exactly seven table rows, each action update with changed attributes environment
+      only: aws_lambda_function.ducklake_writer, .ducklake_reader, .ducklake_maintenance, .ducklake_maintenance_smoke,
+      .ducklake_telemetry_reader, .ducklake_telemetry_writer and .ducklake_telemetry_writer_smoke
+    fix_if: >-
+      NO_COMMENT_FOR_HEAD: the trusted-plan run has not finished for this head; wait for its comment, never read an older
+      head's. An extra row: another merged-but-unapplied change or drift; stop and report through the coordinator (drift
+      is deploy-paths.yaml's reconcile row, not this plan's). BLOCKED: read which row routed it and stop (none expected).
+      A SCREEN refusal: rewrite the HCL literally, never widen the screen
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: read the merge-time apply for the build's merge commit
+    command: >-
+      gh api rate_limit --jq .resources.core.remaining >/dev/null && git fetch -q origin main &&
+      MERGE_SHA=$(git log origin/main --format='%H %s' | grep -v ' plan(' | grep -m1 'drop-field-semantics-path-setting' | cut -d' ' -f1) &&
+      test -n "$MERGE_SHA" && RUN=$(gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$MERGE_SHA&per_page=20"
+      --jq '[.workflow_runs[] | select(.event == "push")][0].id') && test -n "$RUN" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs"
+      --jq '.jobs[] | select(.name == "apply-sandbox") | "APPLY \(.conclusion) \([.steps[] | select(.name | startswith("Terraform apply (same plan")) | .conclusion][0]) \(.html_url)"'
+    expected: one line 'APPLY success success <job url>' (the saved plan with the seven updates applied on the push path)
+    fix_if: >-
+      a failed apply: read its names-only report and the convergence record; recover through deploy-paths.yaml's reconcile
+      row, never a local apply (Decision 283). Routed to tf-gated-apply (the merge-time subagent review or guard): that
+      approval is an admin step needing the operator's words naming the run; ask through the coordinator
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the apply runs on the merge commit's push run
+    after_merge_due_days: 1
+  - step: 8
+    phase: post-deploy
+    action: the functions run without the setting -- every regularly invoked function has invocations and zero errors in the 24 h after the apply, and the ops reader verb answers
+    command: >-
+      gh api rate_limit --jq .resources.core.remaining >/dev/null && git fetch -q origin main &&
+      MERGE_SHA=$(git log origin/main --format='%H %s' | grep -v ' plan(' | grep -m1 'drop-field-semantics-path-setting' | cut -d' ' -f1) &&
+      T=$(gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$MERGE_SHA&per_page=20"
+      --jq '[.workflow_runs[] | select(.event == "push" and .conclusion == "success")][0].updated_at') && test -n "$T" &&
+      R=$(tr -d '[:space:]' < config/aws-region) && E=$(date -u -d "$T + 24 hours" +%Y-%m-%dT%H:%M:%SZ) &&
+      for F in ducklake-writer ducklake-reader ducklake-maintenance ducklake-maintenance-smoke ducklake-telemetry-reader ducklake-telemetry-writer; do
+      for M in Invocations Errors; do V=$(aws --profile agent_platform --region "$R" cloudwatch get-metric-statistics --namespace AWS/Lambda
+      --metric-name $M --dimensions Name=FunctionName,Value=agent-platform-$F --start-time "$T" --end-time "$E" --period 86400
+      --statistics Sum --query 'sum(Datapoints[].Sum)' --output text); echo "FN $F $M $V"; done; done &&
+      PYTHONPATH=. bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids;
+      rows, missing = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-6116']); print('READER_ROWS', len(rows), missing)"
+    expected: >-
+      for each of the six functions an Invocations value above 0 and an Errors value of numeric zero (0 or 0.0; the window
+      starts at the apply, so every invocation ran without the setting), then READER_ROWS 1 []. This is a regression
+      smoke: routine maintenance invocations may not take the schema-load path (catalog_reinit, reconcile_columns,
+      restore_drill), so VP 4's identity (default equals the removed value) is the proof. The 24 h before planning read the same six
+      above 0 with 0 errors (2026-12-08 probe). telemetry-writer-smoke is left out: it ran 0 times in that day, and it runs
+      the telemetry-writer zip and code, so the telemetry-writer row covers its schema read
+    fix_if: >-
+      Errors above 0: read that function's log group from the apply time; a missing field_semantics file or schema-load
+      error means the default does not resolve in that zip, so revert the build PR (CI re-applies the setting) and RCA
+      (Decision 55). An error with another cause: RCA it, and record it on the merged PR. Invocations 0 on a function that
+      ran daily before: read its schedule or caller before concluding
+    hermetic: false
+    after_merge: true
+    after_merge_reason: needs a day of invocations after the merge-time apply
+    after_merge_due_days: 2
+  - step: 9
+    phase: post-deploy
+    action: >-
+      proof row: the build's implementation merge passes main's own full tier; ci.yml's main-validate job on that merge
+      commit's push run concludes success and its 'Validate full tier' step concludes success
+    command: >-
+      gh api rate_limit --jq .resources.core.remaining >/dev/null && git fetch -q origin main &&
+      MERGE_SHA=$(git log origin/main --format='%H %s' | grep -v ' plan(' | grep -m1 'drop-field-semantics-path-setting' | cut -d' ' -f1) &&
+      test -n "$MERGE_SHA" &&
+      read -r JOB JC URL <<< "$(gh api "repos/otl-labs/ontheloop/commits/$MERGE_SHA/check-runs?check_name=main-validate"
+      --jq '.check_runs[0] | "\(.id) \(.conclusion) \(.html_url)"')" &&
+      FULL=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB" --jq '[.steps[] | select(.name | startswith("Validate full tier")) | .conclusion][0] // "none"') &&
+      echo "MAIN_VALIDATE $MERGE_SHA job=$JC full=$FULL $URL" && test "$JC" = success && test "$FULL" = success
+    expected: exit 0 and one line 'MAIN_VALIDATE <implementation merge sha> job=success full=success <job url>'
+    fix_if: >-
+      job or full other than success: read the job's GATE-FAILURE lines and RCA (Decision 55); fix forward on a new PR; a
+      red that is not this plan's needs its owning rec. If gh api rate_limit fails, run the same reads through the GitHub
+      MCP tools as the session's identity
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the build merge must land on main and main's own full tier must run on it
+    after_merge_due_days: 1
+test_obligations:
+  - source: terraform/personal/ducklake_lambdas.tf
+    behavior: neither the writer nor the reader sets DUCKLAKE_FIELD_SEMANTICS_PATH
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_field_semantics_path_pin.py::test_no_terraform_function_pins_the_schema_path
+    red_green_expectation: red before (both functions set it), green after
+  - source: terraform/personal/ducklake_maintenance.tf
+    behavior: the maintenance function does not set DUCKLAKE_FIELD_SEMANTICS_PATH
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_field_semantics_path_pin.py::test_no_terraform_function_pins_the_schema_path
+    red_green_expectation: red before, green after
+  - source: terraform/personal/ducklake_maintenance_smoke.tf
+    behavior: the maintenance smoke function does not set DUCKLAKE_FIELD_SEMANTICS_PATH
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_field_semantics_path_pin.py::test_no_terraform_function_pins_the_schema_path
+    red_green_expectation: red before, green after
+  - source: terraform/personal/ducklake_telemetry_reader.tf
+    behavior: the telemetry reader does not set DUCKLAKE_FIELD_SEMANTICS_PATH
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_field_semantics_path_pin.py::test_no_terraform_function_pins_the_schema_path
+    red_green_expectation: red before, green after
+  - source: terraform/personal/ducklake_telemetry_writer.tf
+    behavior: the telemetry writer does not set DUCKLAKE_FIELD_SEMANTICS_PATH
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_field_semantics_path_pin.py::test_no_terraform_function_pins_the_schema_path
+    red_green_expectation: red before, green after
+  - source: terraform/personal/ducklake_telemetry_writer_smoke.tf
+    behavior: the telemetry writer smoke twin does not set DUCKLAKE_FIELD_SEMANTICS_PATH
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_field_semantics_path_pin.py::test_no_terraform_function_pins_the_schema_path
+    red_green_expectation: red before, green after
+  - source: tests/checks/iam_tf/test_telemetry_infra_pins.py
+    behavior: the ops env guard rejects the setting re-added with its old value, and passes on the real writer and reader
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_telemetry_infra_pins.py::test_ops_env_guard_rejects_a_moved_ops_catalog
+    red_green_expectation: its clean _doc() call fails if the guard still requires the key; the old-value mutation fails if the guard ignores it
+  - source: tests/checks/iam_tf/test_field_semantics_path_pin.py
+    behavior: the no-pin guard rejects a pinned file and names it
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_field_semantics_path_pin.py::test_schema_path_guard_rejects_a_pin
+    red_green_expectation: absent before, green after; it fails if the helper ignores a pinned text
+  - source: tests/checks/iam_tf/test_telemetry_production_catalog_infra.py
+    behavior: the smoke maintainer's DSN parameter pin holds whatever fmt's column alignment
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_telemetry_production_catalog_infra.py::test_maintenance_smoke_reads_only_the_smoke_maintainer_secret
+    red_green_expectation: red after the Terraform edit with the old aligned literal (prototype 2026-12-08), green with the spacing-tolerant match
+  - source: tests/checks/iam_tf/test_telemetry_reader_and_twin_pins.py
+    behavior: each reader env mutation still changes the real text and is rejected
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_telemetry_reader_and_twin_pins.py::test_reader_env_predicate_red_on_each_mutation
+    red_green_expectation: red after the Terraform edit with the old aligned literal (the mutation became a no-op), green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/checks/iam_tf/test_telemetry_production_catalog_infra.py::test_maintenance_smoke_reads_only_the_smoke_maintainer_secret"
+    disposition: planned-change
+    cite: "test_obligations[8]"
+constraints:
+  - Remove only the one variable; every other environment key, value and resource attribute stays as it is
+  - test_telemetry_infra_pins.py is 499 of 500 SLOC on main (NEAR_CAP), so its edit must be net negative (about minus two lines), re-measured at build time by validate_sloc_limits against main; any new guard code goes in test_field_semantics_path_pin.py, never this file, and no budget raise
+  - Keep the loader's env override in src/common/ducklake_scd2_schema.py (tests use it); no src/ file changes
+  - Do not touch src/lambdas/ducklake_telemetry_content_reader/deploy_config.json (operator-run deploy; rec-6116 changes it with the move)
+  - Terraform blocks stay literal (Decision 238 screen); run terraform fmt, never hand-align
+  - Agents never run terraform apply (Decision 283); the merge-time CI apply is the only apply
+  - No extra parallel jobs (operator standing rule); no rescue agents or workaround loops (Decision 55)
+context:
+  - "Parent: rec-6116 (approach /mnt/project-files/ops-store-schema/APPROACH.md, plan 1 of 3; rec-6153 is plan 2). rec-6116's build gates on this plan's VP 7 and VP 8."
+  - "Loader: src/common/ducklake_scd2_schema.py:45-46 and _field_semantics_path() at :138-141; handlers are src.lambdas.<slug>.handler.handler, so src/ sits at /var/task and parents[2] is /var/task."
+  - "Prototype (scratch worktree of main da21cdbc, 2026-12-08): the 24 test files naming these .tf files or FIELD_SEMANTICS plus the new file ran green after the edits; before the two spacing fixes, 2 failed (the two nodes in scope); find_candidates reported only the one candidate recorded; ruff and terraform fmt -check clean."
+  - "Probe 2026-12-08 01:00Z (agent_platform, CloudWatch, last 24 h): writer 311, reader 2250, maintenance 492, maintenance-smoke 5, telemetry-reader 5997, telemetry-writer 4302, telemetry-writer-smoke 0 invocations; 0 errors each."
+  - "Proof-gated (VP 7-9): the Resolves rec-6152 trailer rides the first all-PASS proof PR (docs/contracts/post-merge-proof.yaml), not the build squash."
+  - "red_overlap at plan time: blocked only by rec-6140's SLO breach (no shared file; its subject is tests/test_session_merge_scout_inputs.py, and its fix waits on the operator). Deferral: this plan neither touches nor repairs that red; the build's go/no-go re-runs red_overlap and waits while an overlapping red is open."
+  - "No bundled rec beside rec-6152: recs_related hits (rec-5185, rec-5155, rec-4259, rec-4188 and others) touch other lines of the same files and none closes here."
+  - "Graduated shards kept, node ids unchanged: telemetry-reader-blob-grant-pins, telemetry-writer-function-pins and shared-reader-holds-no-telemetry-grant (test_telemetry_infra_pins.py), telemetry-production-catalog-infra (test_telemetry_production_catalog_infra.py), telemetry-reader-iam-fence and telemetry-writer-smoke-twin-pins (test_telemetry_reader_and_twin_pins.py). No record is edited; VP 1 adds the new record ducklake-lambdas-carry-no-schema-path-pin."
+  - "rec-6152 acceptance made decidable 2026-12-08 (update_rec read back): the VP 1 node, replacing a negated grep the acceptance lint refuses."
+  - "Build 2026-12-08: weakening candidate for test_maintenance_smoke_reads_only_the_smoke_maintainer_secret is the planned-change in weakening_dispositions (test_obligations[8]); the pinned name and value are unchanged, only the column spacing is tolerated."
+  - "Decision-scout verdict + CITE list (verbatim decision ids): FLAGS_FOUND (one NOTE); CITE dec:283, dec:277. Decisions triaged: 251 of 251. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 3/5."
+  - "Scout NOTE (Decision 244 cl.5): the live graduated record telemetry-reader-blob-grant-pins pins test_ops_catalog_env_is_untouched, whose claim flips from 'the writer and reader set the schema path' to 'they do not'. A planned change, not a retirement: the node, record and command stay, and the new record adds the repo-wide no-pin rule. Approved with the parent approach ('invert the test pins', operator's write the plan, 2026-12-08 00:22Z). The weakening detector reports no candidate for it (prototype)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:8e97fc14ea696369c05d382d1cbe32e5dd0e2f645b4e7b8d5b6db33a71fce202'}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    findings:
+      - {id: '12l:closes_criteria', severity: nit, origin: judgement, anchor: 'closes_criteria', subject: 'closes_criteria is empty on an in_progress item; keep it, c48 closes with rec-6116', disposition: build-note}
+      - {id: '12k:intent-rec-6116', severity: nit, origin: judgement, anchor: 'intent', subject: 'intent names rec-6116 without bundling it; correct, it is the parent', disposition: build-note}
+      - {id: '12c:merge-sha-grep', severity: nit, origin: mechanical, anchor: 'verification_plan[7,8,9].command', subject: 'merge-sha grep could match a proof( commit if a partial proof PR lands; land one proof PR or add grep -v proof(', disposition: build-note}
+      - {id: '5d:vp8-coverage', severity: nit, origin: judgement, anchor: 'verification_plan[8].expected', subject: 'VP 8 is a smoke; maintenance may not take the schema-load path, VP 4 is the proof', disposition: applied-wording}
+      - {id: '5c:guard-scope', severity: nit, origin: judgement, anchor: 'scope[7]', subject: 'the guard scans terraform/personal/*.tf only; deploy_config.json belongs to rec-6116', disposition: build-note}
+      - {id: '5d:vp8-errors-literal', severity: nit, origin: mechanical, anchor: 'verification_plan[8].expected', subject: 'Errors prints 0.0 or 0; read as numeric zero', disposition: applied-wording}
+      - {id: '5d:untraced', severity: nit, origin: judgement, anchor: 'verification_plan[5].expected', subject: 'the one weakening candidate and the prototype run were not reproduced by the critic', disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - bin/setup-cloud-env.sh run before pre-commit work
+execution_steps:
+  - Create tests/checks/iam_tf/test_field_semantics_path_pin.py first and confirm VP 1 fails on main's Terraform naming the six files
+  - In the six terraform/personal files, delete each DUCKLAKE_FIELD_SEMANTICS_PATH line (seven lines) and the two comment lines above it in ducklake_maintenance.tf, then run terraform fmt terraform/personal
+  - Edit tests/checks/iam_tf/test_telemetry_infra_pins.py, test_telemetry_production_catalog_infra.py and test_telemetry_reader_and_twin_pins.py as their scope rows say
+  - Execute the Verification Plan pre-deploy steps 1-5; open the PR, then step 6 on its head; merge on code review PROCEED and green CI
+  - After merge, run steps 7-9 and land their rows in docs/plans/proof/drop-field-semantics-path-setting.yaml (one proof PR carrying Resolves rec-6152)
+  - 'Report: what was implemented, verification results, the apply run and the proof PR'
+rollback: >-
+  Revert the build PR: CI plans and applies the setting back (same in-place update). The value equals the default, so
+  neither direction changes behaviour.

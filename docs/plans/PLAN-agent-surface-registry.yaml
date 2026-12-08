@@ -1,0 +1,408 @@
+schema_version: 7
+implementation_declared: true
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: agent-surface-registry
+intent: >-
+  Put every model-calling agent surface on one row of a new config/agents.yaml, the one list of agent surfaces (agent
+  id, where it runs, capture state: captured with its adapters, exempt citing a Decision clause, or pending with an
+  owning rec and a review-by date) that other files reference instead of copying, and add a fast-tier check that
+  reconciles the rows against a detector of model-calling workflow steps and Python modules and refuses any withheld
+  content policy outside an exempt or pending row, so no agent surface goes uncaptured without a red.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-agent-surface-registry.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6100 (High), first child of rec-6079 (split 2026-12-07 at the fast-tier
+  budget, 2026-11-18 ruling). No tier_item is targeted and no exit criterion closes.
+cites: [dec:235, dec:238, dec:250, dec:300]
+amends: []
+introduces: [config/agents.yaml, validate_capture_coverage, validate_capture_review_by]
+scope:
+  - file: config/agents.yaml
+    action: Create
+    purpose: >-
+      The one list of agent surfaces (operator 2026-12-07; rec-6101's Decision will delegate its surfaces key, change rule contract_amendment).
+      Top-level keys: hosts, a closed vocabulary of where a run executes [cc_web_session, github_actions, local,
+      aws_lambda] (not ports.yaml adapters: interactive sessions, claude -p in Actions and a Lambda have no host port,
+      scout r3 Decision 212 NOTE); transports, the closed set of model transport modules [scripts.llm.client,
+      scripts.llm.litellm_transport, scripts.llm.github_models_client]; withheld_vocabulary, the files that may hold
+      the string "withheld" as policy vocabulary or reader comparison, not as a policy write
+      [src/turn_capture/host_run.py, scripts/telemetry_capture/switch.py, src/turn_capture/transcripts.py,
+      scripts/checks/misc/validate_capture_coverage.py (the check's own reader comparisons)]; and
+      surfaces, a list of rows {id (snake_case, unique), host (one of hosts), agent (optional: a source_registry.yaml
+      canonical_id or an executor-personas.yaml persona id), persona_host (optional: a ports.yaml
+      persona_compute_host adapter id), workflows (list of {workflow, job}), modules (list of repo paths), call_sites
+      (list of local action dirs, the claude_p_retry exemption anchor), withheld_sites (list of repo paths),
+      capture}. capture is one of {state: captured, adapters: [session_capture adapter ids]} (declarative only:
+      nothing selects an adapter from it, Decision 300 cl.4), {state: exempt, decision: "NNN cl.N", withholds:
+      <text>, bytes_at: <repo path or text>} or {state: pending, owner: rec-NNNN, review_by: YYYY-MM-DD}. A header
+      comment says other files reference this list and never copy it, names the two checked copies
+      (capture.yaml ci_workflows, rec-6097; persona_image.yaml consumers, rec-6098) and names the detector's blind
+      spots (dynamic imports, parent-relative imports (level >= 2, banned by ruff TID252's default; a level-1 import cannot reach scripts/llm
+      from outside it), local composite actions or reusable workflows nested more than one hop (is_llm_step resolves
+      one hop), raw HTTP, subprocess model CLIs other than claude -p, a new scripts/llm transport module
+      not yet added to transports, accepted residuals of a hand-kept list; the vendor-SDK import freeze,
+      validate_vendor_sdk_boundary, holds the SDK case). Day-one rows, in this order:
+      interactive_sessions {host cc_web_session, agent claude-code-subagent, captured [claude_code_transcript]};
+      ci_rca {host github_actions, agent ci_rca, workflows [ci-rca.yml rca, ci-rca-smoke.yml smoke], captured
+      [claude_code_transcript]}; plan_review {host github_actions, workflows [terraform-apply-sandbox.yml
+      apply-sandbox, reconcile.yml apply-reconcile, subagent-review-smoke.yml smoke], call_sites
+      [.github/actions/subagent-plan-review], exempt decision "238 cl.1", withholds "all content (plan-review
+      transcripts)", bytes_at .github/actions/subagent-plan-review/archive_transcripts.sh}; verdict_personas_actions
+      {host github_actions, persona_host github_actions_shell, workflows [persona-verdict.yml run, persona-verdict.yml
+      run-fallback], withheld_sites [scripts/personas/keyed_run.py], pending rec-6085}; persona_inference_smoke {host
+      github_actions, workflows [persona-verdict.yml smoke], modules [scripts/smoke_test_inference_credentials.py],
+      pending rec-6095}; local_persona_runs {host local, persona_host local_container, modules [scripts/run_persona.py],
+      pending rec-6092}; claude_mention {host github_actions, workflows [claude.yml claude], pending rec-6093};
+      skill_runner {host local, modules [scripts/agent_development/run_skill.py], pending rec-6094};
+      scheduled_agent_dispatcher {host aws_lambda, modules [src/data/handlers/scheduled_agent_handler.py], pending
+      rec-6086}. review_by is staggered so lapses never fall on one day: scheduled_agent_dispatcher 2027-01-04,
+      verdict_personas_actions 2027-01-11, persona_inference_smoke 2027-01-18, local_persona_runs 2027-01-25,
+      claude_mention 2027-02-01, skill_runner 2027-02-08; a lapse reds main's full tier on purpose, and the owner
+      clears it by capturing the surface or by a reviewed edit moving the date with a reason comment. If rec-6086 has merged at build time and the handler
+      no longer exists, the scheduled_agent_dispatcher row is omitted and scripts.llm.github_models_client is left out
+      of transports (rec-6086 deletes both; its planner agreed 2026-12-07 that whichever PR merges second removes
+      them); if any other anchored file or step has gone,
+      the build stops and reports to the plan owner rather than dropping a row.
+  - file: config/telemetry/capture.yaml
+    action: Modify
+    purpose: >-
+      Delete the ci_uncaptured key and its one entry (now config/agents.yaml's plan_review row), and rewrite the two
+      header comment lines that describe it into one line: exemptions and every other agent surface live in
+      config/agents.yaml; ci_workflows stays here, read live by the capture switch, until rec-6097
+      moves it, and validate_capture_coverage fails when it disagrees with config/agents.yaml. ci_workflows entries
+      and every other key are unchanged.
+  - file: docs/contracts/project-configuration.yaml
+    action: Modify
+    purpose: >-
+      Decision 224 cl.6 (the setting moves, so its row updates; critique r1 ASR1-02): row
+      project.telemetry_capture.ci_workflows's basis drops ci_uncaptured and reads "the value is the block of
+      ci_repository and ci_workflows: the CI capture allow-list, ci_repository and the ci_workflows entries {workflow,
+      agent, content_policy}; exemptions and every other agent surface live in config/agents.yaml, which
+      validate_capture_coverage checks this block against (rec-6097 moves ci_workflows there); no entry carries a
+      project_ref, whose one home is project.ref"; its readers gain scripts/checks/misc/validate_capture_coverage.py.
+      One amendment_log entry at the top: {date: "<build date>", semantic_break: false, change_class:
+      field_add, summary: "PLAN-agent-surface-registry (rec-6100): project.telemetry_capture.ci_workflows
+      drops ci_uncaptured; exemptions live in config/agents.yaml; readers gain validate_capture_coverage."}
+      (field_add, as project-configuration.yaml's own log uses when readers gain an entry). config/agents.yaml gets no row of its own: it is
+      a repository registry a reviewed PR edits, like docs/contracts/ports.yaml, not a setting a user sets.
+  - file: scripts/checks/misc/validate_capture_coverage.py
+    action: Create
+    purpose: >-
+      Two registered checks over config/agents.yaml, read from the working tree, each a thin wrapper over a pure core
+      taking the tree root: coverage_problems(root, today=None) -> list[str] (today defaults to the UTC date; L1's horizon reads it) and
+      review_by_problems(root, today) -> list[str].
+      validate_capture_coverage (--pre and full) fails on: (L1 shape) a malformed row, a duplicate id, a host outside hosts, a persona_host that is not a
+      persona_compute_host adapter id in docs/contracts/ports.yaml, an agent that is neither a source_registry
+      canonical_id nor an executor-personas persona id, a captured row naming an adapter that is not a
+      session_capture adapter id in ports.yaml, an exempt row whose decision does not match ^\d+ cl\.\d+(-\d+)?$ or
+      names a Decision with no "## Decision <n>:" header in docs/DECISIONS.md or one whose status (read through
+      scripts/decisions_md.py, bold_status or the status: line) is not Decided, or empty withholds or bytes_at, a
+      pending row whose owner is not ^rec-\d+$ or whose review_by is not an ISO date or lies more than 120 days after
+      today (the distance only shrinks as days pass, so a row that passes never turns red by the calendar in --pre,
+      and a far-future date cannot silence the full-tier check); the rec's existence is not checked (no warehouse read), an accepted residual named in the header; (L2 workflows) a (workflow, job)
+      holding a step _persona_llm_signatures.is_llm_step flags that is not on exactly one row, or a row's
+      (workflow, job) that holds no flagged step or does not exist (stale); (L3 and L4 enumerate tracked files only, git ls-files, so gitignored .claude/worktrees copies and untracked
+      scratch files are outside the tree by definition, not by a skip) (L3 modules) a non-test .py file (non-test: basename not test_*.py, *_test.py or conftest.py and no tests/
+      path segment, so scripts/smoke_test_inference_credentials.py stays scanned) under
+      scripts/, src/ or .claude/, outside scripts/llm/, that imports a transports module at any depth (ast.walk over
+      Import and ImportFrom, both "import scripts.llm.client" and "from scripts.llm import client" forms) and is not
+      on exactly one row's modules, or a row module that no longer exists or no longer imports a transport (stale);
+      a file is parsed only when its text contains "scripts.llm" or "scripts/llm" (cheap pre-filter); (L4 withheld) a
+      non-test .py file under scripts/, src/ or .claude/, outside withheld_vocabulary, holding an ast.Constant equal to
+      "withheld" that is not in withheld_sites of an exempt or pending row, a withheld_sites entry that holds no
+      such constant or sits on a captured row, and a capture.yaml ci_workflows entry with content_policy withheld
+      whose workflow is not on an exempt or pending row (such an entry is allowed there); parsed only when its text
+      contains '"withheld"' or "'withheld'"; (L5 copies) the set of capture.yaml ci_workflows workflows whose
+      content_policy is full differs from the workflows of captured github_actions rows that list
+      claude_code_transcript (withheld entries are L4's alone, so one workflow can never need two rows), or a row's
+      persona_host is not a key of
+      config/persona_image.yaml consumers. Declares examined (Decision 170) as the count of workflow files plus
+      Python files read, unit capture_files. validate_capture_review_by (full tier only, the precedent of Decision 210
+      cl.3's validate_temporary_exemption_review, scripts/checks/contracts/_manifest.py: no PR's own gate depends on
+      the calendar) fails on a pending row whose review_by is before today (UTC), naming the remedy: capture the
+      surface, or renew by a reviewed edit that sets the new date with a dated reason comment on the row; it declares
+      examined as the count of pending rows read, unit pending_rows. Every
+      FAIL line names the row id or the file and the leg. A missing or unparseable config/agents.yaml, a non-mapping
+      top level, or a missing hosts, transports, withheld_vocabulary or surfaces key is one FAIL line, never
+      registry.skipped() (skipped is only for could-not-examine; this is a broken input). No network, no warehouse read.
+    new_imports: [scripts.checks.ci_guards._persona_llm_signatures]
+  - file: scripts/checks/misc/_manifest.py
+    action: Modify
+    purpose: >-
+      Two Entry literals at the end of ENTRIES: validate_capture_coverage (pre=True, full_segment="full_after_lint",
+      no pre_globs, so it runs on every --pre) and validate_capture_review_by (full_segment="full_after_lint", no pre).
+      The misc domain, not ci_guards: ci_guards/_manifest.py is at 498 of 500 SLOC with four unbuilt plans also adding
+      to it, and misc already holds the persona-egress and ci_rca coverage checks.
+  - file: config/ci_rca_taxonomy.yaml
+    action: Modify
+    purpose: >-
+      function_to_category rows validate_capture_coverage: schema_drift and validate_capture_review_by: schema_drift,
+      beside validate_ci_rca_coverage (plan_obligations' new-check-module companion).
+  - file: scripts/checks/ci_guards/validate_claude_p_retry_wrapper.py
+    action: Modify
+    purpose: >-
+      _check_pairing reads exempt call sites from config/agents.yaml (every call_sites entry of an exempt row) through
+      scripts.checks.misc.validate_capture_coverage.exempt_call_sites(root), the one reader of the file (it returns an empty set when
+      config/agents.yaml is missing or malformed and never raises; reporting that is validate_capture_coverage's
+      alone, and most pairing fixtures write no registry), instead of capture.yaml ci_uncaptured; _exempt_problems keeps the stale-call-site leg ("stale exemption: <site>
+      is not a claude_p_retry.sh call site", naming config/agents.yaml) and drops its rec-NNNN owner leg, since an
+      exempt row now cites a Decision clause that validate_capture_coverage L1 checks. Remove the two branches that
+      fail when claude.yml appears in ci_workflows or in the exemption list (validate_claude_p_retry_wrapper.py:118-119
+      and 131-132): claude.yml must instead sit on exactly one config/agents.yaml row (L2). These three removals are
+      named weakenings, Decision 235 cl.1: the operator confirmed all three on this child plan (card, 2026-12-07
+      14:27Z, "Confirm all three"; scout r4 Decision 247 NOTE); weakening_dispositions pre-records them. UNCAPTURED_OWNER is
+      deleted with its only user; CAPTURE_FILE stays for ci_workflows. The docstring names config/agents.yaml.
+    new_imports: [scripts.checks.misc.validate_capture_coverage]
+  - file: tests/checks/misc/test_validate_capture_coverage.py
+    action: Create
+    purpose: >-
+      Fixture-tree tests (tmp_path holding a minimal .github/workflows, config/agents.yaml, capture.yaml,
+      config/persona_image.yaml, docs/contracts/ports.yaml, config/agent/data_quality/source_registry.yaml,
+      docs/contracts/executor-personas.yaml, docs/contracts/project-configuration.yaml (is_llm_step's secret-name leg reads it) and
+      docs/DECISIONS.md), each calling the
+      check's pure core with the tree root: test_withheld_site_without_exempt_row_fails (rec-6100 acceptance: a
+      "withheld" constant in an unlisted module fails, and so does one listed only on a captured row);
+      test_withheld_site_on_pending_or_exempt_row_passes; test_missing_or_malformed_registry_fails_never_skipped;
+      test_superseded_exempt_decision_fails; test_review_by_beyond_horizon_fails;
+      test_withheld_ci_workflows_entry_on_pending_row_passes (L4 allows it and L5 ignores it); test_withheld_in_vocabulary_file_passes;
+      test_stale_withheld_site_fails; test_ci_workflows_withheld_entry_needs_exempt_or_pending_row;
+      test_unregistered_llm_workflow_step_fails; test_stale_workflow_anchor_fails;
+      test_unregistered_transport_importer_fails (module-level and function-level import, both import forms);
+      test_tier_selection_importer_is_not_a_surface (importing scripts.llm.tier_selection only passes);
+      test_stale_module_anchor_fails; test_exempt_row_needs_a_resolving_decision_clause;
+      test_pending_row_needs_rec_owner_and_review_by; test_unknown_host_persona_host_agent_or_adapter_fails;
+      test_ci_workflows_copy_disagreement_fails; test_persona_host_missing_from_image_consumers_fails;
+      test_review_by_lapsed_fails_only_in_the_full_tier_check (frozen date); test_manifest_entries_register_both_tiers
+      (AST read of scripts/checks/misc/_manifest.py as in test_validate_ci_rca_coverage.py::test_manifest_entry:
+      validate_capture_coverage pre=True with full_segment full_after_lint, validate_capture_review_by full_segment
+      only, no pre); and test_repository_registry_passes (the real tree: coverage_problems(<repo root>) returns [];
+      it never calls review_by_problems or validate_capture_review_by, so real review_by dates and the real clock
+      never reach the --pre pytest_diff, as tests/checks/contracts/test_validate_temporary_exemption_review.py keeps
+      its own real dates out; the lapse is proven only by the frozen-date fixture test).
+  - file: tests/checks/ci_guards/test_validate_claude_p_retry_wrapper.py
+    action: Modify
+    purpose: >-
+      TestClaudePCapturePairing fixtures write exemptions as a config/agents.yaml exempt row with call_sites instead
+      of capture.yaml ci_uncaptured: test_a_pending_exemption_covers_an_action_only_job and the stale half of
+      test_a_stale_or_ownerless_exemption_fails follow the move (renamed test_a_stale_exemption_fails, its ownerless
+      half removed with the leg); test_claude_yml_listed_in_either_list_fails is replaced by
+      test_claude_yml_in_ci_workflows_is_judged_like_any_workflow (a listed claude.yml with no wrapper call site
+      fails "has no claude_p_retry.sh call-site job", not a claude.yml rule).
+bundled_recommendations: [rec-6100]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - tests/checks/misc/test_validate_capture_coverage.py passes, including rec-6100's acceptance node test_withheld_site_without_exempt_row_fails
+  - validate_capture_coverage and validate_capture_review_by append nothing on the real tree, and every model-calling workflow step and transport importer sits on exactly one config/agents.yaml row
+  - validate_claude_p_retry_wrapper passes reading its exemption from config/agents.yaml, and capture.yaml holds no ci_uncaptured key
+  - the fast tier passes on the PR head and the full tier passes before hand-off
+  - validate_claude_p_retry_wrapper no longer fails on claude.yml in ci_workflows or in an exemption, and no longer requires a rec owner on an exemption (the three removals the operator confirmed 2026-12-07 14:27Z; config/agents.yaml L1 and L2 now carry those rules)
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: run rec-6100's acceptance node
+    command: bin/venv-python -m pytest "tests/checks/misc/test_validate_capture_coverage.py::test_withheld_site_without_exempt_row_fails" -q
+    expected: one test passes; red before, since the file does not exist
+    fix_if: the check accepts a withheld constant outside an exempt or pending row; fix the L4 leg, never the test
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: differential rejected -- the build merged before its declaration, so origin/main already holds the node and the revert cannot produce FAIL (tautological); the node stays a collected test in the fast tier's pytest_diff
+  - step: 2
+    phase: pre-deploy
+    action: run the real-tree registry test, the manifest tier test, the withheld pass case and the claude -p pairing tests (the whole files run in the fast tier's pytest_diff, step 5)
+    command: bin/venv-python -m pytest "tests/checks/misc/test_validate_capture_coverage.py::test_repository_registry_passes" "tests/checks/misc/test_validate_capture_coverage.py::test_manifest_entries_register_both_tiers" "tests/checks/misc/test_validate_capture_coverage.py::test_withheld_ci_workflows_entry_on_pending_row_passes" "tests/checks/ci_guards/test_validate_claude_p_retry_wrapper.py::TestClaudePCapturePairing" -q
+    expected: every test passes
+    fix_if: a leg fails; fix the check or the registry row, never loosen an assertion (Decision 235)
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: collected test files the fast tier's pytest_diff runs when the check, its manifest or its fixtures change; step 1 graduates the acceptance node
+  - step: 3
+    phase: pre-deploy
+    action: run both checks and the wrapper check on the real tree
+    command: >-
+      bin/venv-python -c "from scripts.checks.misc.validate_capture_coverage import validate_capture_coverage as a,
+      validate_capture_review_by as b; from scripts.checks.ci_guards.validate_claude_p_retry_wrapper import
+      validate_claude_p_retry_wrapper as c; f = []; a(f); b(f); c(f); print('FAILED', f)"
+    expected: each check prints its PASS lines and the last line is FAILED []
+    expected_literals: ["FAILED []"]
+    fix_if: a FAIL names an unregistered surface or a stale anchor; add or fix the config/agents.yaml row, never widen the detector's skip set
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: validate_capture_coverage runs on every --pre and full run, and validate_capture_review_by on every full run
+  - step: 4
+    phase: pre-deploy
+    action: prove the check discriminates on the real tree by removing one registered surface in a scratch copy (run after the build commit, since the worktree reads HEAD)
+    command: >-
+      rm -rf /tmp/acc-probe && git worktree add -q --detach /tmp/acc-probe HEAD &&
+      bin/venv-python -c "import yaml, pathlib; p = pathlib.Path('/tmp/acc-probe/config/agents.yaml'); d =
+      yaml.safe_load(p.read_text()); d['surfaces'] = [r for r in d['surfaces'] if r['id'] != 'claude_mention'];
+      p.write_text(yaml.safe_dump(d)); from scripts.checks.misc.validate_capture_coverage import coverage_problems;
+      print('FAILED', coverage_problems(pathlib.Path('/tmp/acc-probe')))"; git worktree remove --force /tmp/acc-probe
+    expected: the probe's FAILED list holds one entry naming claude.yml's job claude as unregistered
+    fix_if: FAILED [] with the row removed means L2 does not discriminate; fix L2
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off (handoff_policy), started in the background from the top-level session with a 2 h limit
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: >-
+      rec-6100's acceptance node passes on main at the implementation merge, so the first all-PASS proof PR
+      (docs/plans/proof/agent-surface-registry.yaml, post-merge-proof.yaml), which alone carries Resolves:
+      rec-6100 (the build PR carries none), can close it; whether it closed is read after that proof merge, outside
+      the proof rows.
+    command: bin/venv-python -m pytest "tests/checks/misc/test_validate_capture_coverage.py::test_withheld_site_without_exempt_row_fails" -q
+    expected: the node passes on a checkout of the implementation merge
+    fix_if: The node fails on main; fix forward in a new PR before the proof PR, never by editing the acceptance (Decision 235).
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: the node is step 1's, graduated by the build; this step only re-reads it on the merged main
+    after_merge: true
+    after_merge_reason: the acceptance must hold on the merged main the proof PR's trailer closes against
+    after_merge_due_days: 1
+test_obligations:
+  - source: scripts/checks/misc/validate_capture_coverage.py
+    behavior: a withheld content-policy constant outside an exempt or pending row fails the check
+    verification_step: 1
+    test_selector: tests/checks/misc/test_validate_capture_coverage.py::test_withheld_site_without_exempt_row_fails
+    red_green_expectation: red before (no check), green after
+  - source: config/agents.yaml
+    behavior: every model-calling workflow step and transport importer on the real tree sits on exactly one row, and the checked copies agree
+    verification_step: 2
+    test_selector: tests/checks/misc/test_validate_capture_coverage.py::test_repository_registry_passes
+    red_green_expectation: red before (no registry file), green after
+  - source: scripts/checks/ci_guards/validate_claude_p_retry_wrapper.py
+    behavior: the pairing check takes its exempt call sites from config/agents.yaml and still fails a stale one
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_claude_p_retry_wrapper.py::TestClaudePCapturePairing::test_a_stale_exemption_fails
+    red_green_expectation: red before (the test writes no ci_uncaptured, so the old reader finds no exemption and names a different failure), green after
+  - source: scripts/checks/misc/_manifest.py
+    behavior: both new checks are registered in their tiers
+    verification_step: 2
+    test_selector: tests/checks/misc/test_validate_capture_coverage.py::test_manifest_entries_register_both_tiers
+    red_green_expectation: red before (no Entry named validate_capture_coverage or validate_capture_review_by), green after
+  - source: config/telemetry/capture.yaml
+    behavior: ci_uncaptured is gone and ci_workflows agrees with config/agents.yaml
+    verification_step: 2
+    test_selector: tests/checks/misc/test_validate_capture_coverage.py::test_repository_registry_passes
+    red_green_expectation: red before (no config/agents.yaml, and L5 would fail on a disagreeing copy), green after
+  - source: config/ci_rca_taxonomy.yaml
+    behavior: both new checks have a ci_rca category
+    verification_step: 5
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: a registration row whose presence validate_ci_rca_taxonomy already checks for totality in the fast tier
+  - source: docs/contracts/project-configuration.yaml
+    behavior: the capture setting's row describes ci_workflows only and names config/agents.yaml
+    verification_step: 5
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: prose basis and readers on a sole-registry row; its schema and reader paths are checked by the project-configuration contract checks in the fast tier, and the wording has no behaviour to test
+weakening_dispositions:
+  - candidate: "[test-removed] tests/checks/ci_guards/test_validate_claude_p_retry_wrapper.py::TestClaudePCapturePairing::test_claude_yml_listed_in_either_list_fails"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+  - candidate: "[assertion-changed] tests/checks/ci_guards/test_validate_claude_p_retry_wrapper.py::TestClaudePCapturePairing::test_a_pending_exemption_covers_an_action_only_job"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+  - candidate: "[test-removed] tests/checks/ci_guards/test_validate_claude_p_retry_wrapper.py::TestClaudePCapturePairing::test_a_stale_or_ownerless_exemption_fails"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+constraints:
+  - Capture behaviour does not change; no src/ file, workflow, keyed_run.py or capture switch code is edited
+  - The detector's skip set and transports list are never widened to make the real tree pass; an unregistered surface gets a row (pending with an owning rec when nothing captures it yet)
+  - No new exemption ground is added at build; an exempt row cites only Decision 238 cl.1 on day one
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator approach sign-off 2026-12-07 14:03Z ('write the plan') on /mnt/project-files/agent-capture-completeness/PRESENTATION.md, with: registry out of telemetry into one config file other files reference (14:02Z, stricter DRY); capture.yaml ci_workflows move is a follow-on (card, 14:03Z, rec-6097); scheduled-agent handler is a pending row owned by rec-6086 (card, recommended, acknowledged 14:04Z); the removed claude.yml branches (Decision 235) and the T3.20 c9 re-grounding were in the presented approach; the owner-leg removal was not, so all three removals were put to the operator on this child plan, who confirmed all three (card 2026-12-07 14:27Z; Decision 247 cl.3-4, scout r4)."
+  - "Consults: /mnt/project-files/persona-transcripts-ducklake/scope-consult/ADVICE.md (rule and scope) and /mnt/project-files/agent-capture-completeness/advisor-brief/ADVICE.md (Python detection by AST import, pending-only withheld with review_by, withheld detection by constant allowlist). Inventory: /mnt/project-files/persona-transcripts-ducklake/INVENTORY.md."
+  - "Siblings (tag agent-capture-completeness): rec-6081..6085 persona transcript path; rec-6092 local persona delivery; rec-6086..6089 scheduled-agent retirement (rec-6086 deletes scheduled_agent_handler.py and github_models_client.py: whichever of the two PRs merges second drops or omits the scheduled_agent_dispatcher row; its planner is told); follow-ons rec-6093 claude.yml, rec-6094 run_skill, rec-6095 probes, rec-6096 writer rule, rec-6097 ci_workflows move, rec-6098 persona_image consumers. Conformance content facts are rec-6082's, not this plan's."
+  - "Kept: graduated shard claude-p-retry-wrapper-appends-on-unwrapped-invocation (node in TestClaudePRetryWrapperEmission, untouched by this plan)."
+  - "Split 2026-12-07 (2026-11-18 ruling; selection_budget on the combined scope predicted 407-1489 s against a 1110 s allowance, breach): rec-6079 superseded by rec-6100 (this plan) and rec-6101 (the capture Decision, dated notes on 300 and 231, telemetry_transcripts.yaml withheld_by_policy semantics, ROADMAP T3.20 c9; after this plan, since its delegates key config/agents.yaml#surfaces must resolve). Draft wording: /mnt/project-files/agent-capture-completeness/decision-draft/. rec-6096..6098 depend on rec-6100. Read back."
+  - "red_overlap 2026-12-07: blocked by slo_breached reds rec-6033 and rec-6042, sharing no scope file. Deferral: this plan touches none of their files (telemetry_send.py, validate_range_legs.py); rec-6042 is CI Reform's, rec-6033 is owned by its own fix."
+  - "Selection budget 2026-12-07: breadth_waived (predicted CI test half 196-745 s, elapsed 253-903 s, under the 1110 s allowance); scope kept and declared here. config/ci_rca_taxonomy.yaml NEAR_CAP (476 of 500, two rows added); relief at build is none needed unless main moves it past 498, then the build stops and reports."
+  - "rec-4415 (plan-review capture half) loses its premise once plan review is the exempt row (Decision 238 cl.1); its status is not changed here."
+  - "Detector facts 2026-12-07 at d109f1d9: is_llm_step flags ci-rca.yml rca, ci-rca-smoke.yml smoke, claude.yml claude, persona-verdict.yml run, run-fallback, smoke (two steps), reconcile.yml apply-reconcile (two), terraform-apply-sandbox.yml apply-sandbox, subagent-review-smoke.yml smoke. Transport importers: run_persona.py, run_skill.py, smoke_test_inference_credentials.py, scheduled_agent_handler.py:152 (function-level). 'withheld' constants: host_run.py:25, switch.py:21, transcripts.py:267, keyed_run.py:310 and :322."
+  - "Pre-split combined draft, decision-scout r1 (draft unfingerprintable) FLAGS_FOUND: 231 NOTE sealed set -> Decision cl.4 names 231 cl.3/221 cl.2; 235 NOTE -> removals named for operator; 210 SPIRIT -> rec-6096; T3.20 CONFLICT -> c9 re-grounded."
+  - "Pre-split combined draft, decision-scout r2 FLAGS_FOUND; Decisions triaged: 249 of 249; Roadmap items intersected: 7; CONFLICT: 1; RELATED: 6; Serves: NS.6, NS.1 4/5. 279 WARN (gate clause in own entry) -> dropped the 'exemption is human-gated' sentence (an exemption needs a Decision clause, already gated); 293 NOTE -> SDK leg dropped, validate_vendor_sdk_boundary owns it."
+  - "Pre-split combined draft, decision-scout r3 FLAGS_FOUND; Decisions triaged: 249 of 249; Roadmap items intersected: 7; CONFLICT: 1; RELATED: 6; Serves: NS.6, NS.1 4/5. CITE adds 199. 212 NOTE (host must be a ports.yaml adapter) -> closed hosts vocabulary in config/agents.yaml, persona_host optional; 276 NOTE -> envelope delegates config/agents.yaml#surfaces (contract_amendment, text bounds); 210 NOTE -> exemption beside the rule in telemetry_transcripts.yaml, owner rec-6096; 300 SPIRIT -> captured rows list adapters declaratively, Decision cl.4 says nothing selects from them; T3.20 CONFLICT -> c9 records the 2026-12-07 sign-off."
+  - "Decision-scout r4 (rescoped to rec-6100) FLAGS_FOUND; Decisions triaged: 249 of 249; Roadmap items intersected: 5; CONFLICT: 1; RELATED: 4; Serves: NS.6, NS.1 4/5. 247 NOTE (child rides the pre-split sign-off) -> the three Decision 235 removals go to the operator on this plan; T3.20 CONFLICT -> deferral line below."
+  - "Decision-scout r5 FLAGS_FOUND; Decisions triaged: 249 of 249; Roadmap items intersected: 9; CONFLICT: 1; RELATED: 8; Serves: NS.6, NS.1 4/5. 224 NOTE (moved exemptions leave the sole settings registry) -> kept: config/agents.yaml is an inventory the check derives from the code, like ports.yaml, not a value a user picks; the ci_workflows row keeps enforcement validate_claude_p_retry_wrapper (it still reads the block) and gains the reader. 247 cl.4(c) -> the contract edit (project-configuration.yaml, added at critique r1) is named to the operator. 300 factual -> see the interactive_sessions evidence line. T3.20 CONFLICT -> deferral line below."
+  - "interactive_sessions is captured on evidence, not on Decision 300's Problem text: project-thread capture returned 2026-12-05T18:00Z (warehouse telemetry_root_sessions has harness-keyed roots from then on; this thread's container holds its transcript), and the operator chose on 2026-12-07 10:17Z to hold rec-6055..6057 as a fallback. If that capture lapses again, the row becomes pending, owner rec-6055."
+  - "Build note ASR3-03: if TestClaudePCapturePairing::test_a_pending_exemption_covers_an_action_only_job changes its _pairing(...) arguments when its fixture moves to config/agents.yaml, record the [assertion-changed] candidate the code-review stub names as planned-change citing acceptance_criteria[4]."
+  - "Build note ASR3-05: cites stay dec:235, 238, 250, 300 (scout-printed; 250 still shapes the pending row, its cl.1 residual kind); Decision 210 cl.3 (review precedent) and Decision 224 cl.6 (project-configuration row) are named in scope text; rec-6101's plan cites them."
+  - "Deferred: ROADMAP T3.20:c9 still says subagent-plan-review is captured and claude.yml stays uncaptured; this plan's plan_review exempt row and claude_mention pending row (rec-6093) depart from it, and the c9 re-grounding is owned by rec-6101 (the capture Decision), not this plan."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9648c68e2854622fdb3ccb93d0fdc55ca7a4b806a361c5bd7add158da2435100"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:7ffc420aef0bfad56ecef7db5e49902005b788d48da77ffbf2fa35b23543ad11"}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:864476fb6cd90385a48dc5cfc7dda812f30097d3645177286ebec3a710e1e818"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 7
+    findings:
+      - {id: "ASR1-01", severity: blocking, origin: judgement, anchor: "scope[2].purpose (L4, L5)", subject: "a withheld ci_workflows entry cannot pass: L4 needs an exempt/pending row, L5 a captured row, L2 one row per job", disposition: fixed}
+      - {id: "ASR1-02", severity: blocking, origin: judgement, anchor: "scope[1]; docs/contracts/project-configuration.yaml:201", subject: "Decision 224 cl.6: the capture setting's registry row still describes ci_uncaptured; add the file to scope", disposition: fixed}
+      - {id: "ASR1-03", severity: nit, origin: judgement, anchor: "test_obligations[3]", subject: "test__manifest.py asserts no tier; add pre/full membership asserts for both checks", disposition: fixed}
+      - {id: "ASR1-04", severity: nit, origin: judgement, anchor: "weakening_dispositions; scope[4].purpose", subject: "pre-record planned dispositions for the three Decision 235 removals; fix cited line numbers", disposition: fixed}
+      - {id: "ASR1-05", severity: nit, origin: judgement, anchor: "scope[0].purpose (transports)", subject: "a new scripts/llm transport outside transports passes unexamined; name or derive it", disposition: fixed}
+      - {id: "ASR1-06", severity: nit, origin: judgement, anchor: "scope[2].purpose (L1)", subject: "unbounded pending review_by and Superseded exempt Decisions pass L1", disposition: fixed}
+      - {id: "ASR1-07", severity: nit, origin: judgement, anchor: "scope[0].purpose (review_by 2027-02-01)", subject: "eight pending rows lapse on one date and block every hand-off at once", disposition: fixed}
+      - {id: "ASR1-08", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "missing or malformed config/agents.yaml is a FAIL, never skipped()", disposition: fixed}
+      - {id: "ASR1-09", severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "fixture names project-configuration.yaml and the source_registry path", disposition: fixed}
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ab093f95fbb5ed8d2bf7d70cc0a06637171168516db027bae2d448975ece1ebe"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    findings:
+      - {id: "ASR2-01", severity: blocking, origin: judgement, anchor: "scope[0].purpose (withheld_vocabulary); scope[3].purpose (L4); constraints[1]", subject: "L4 flags validate_capture_coverage.py's own withheld literals; name the check module in withheld_vocabulary", disposition: fixed}
+      - {id: "ASR2-02", severity: nit, origin: mechanical, anchor: "scope[3].purpose (validate_capture_review_by)", subject: "state validate_capture_review_by's Decision 170 examined() declaration", disposition: fixed}
+      - {id: "ASR2-03", severity: nit, origin: judgement, anchor: "scope[3].purpose (Decision 250 precedent)", subject: "calendar precedent is Decision 210 cl.3 validate_temporary_exemption_review; match its dated-renewal remedy", disposition: fixed}
+      - {id: "ASR2-04", severity: nit, origin: judgement, anchor: "scope[2].purpose (change_class)", subject: "prose_improvement understates a value-block change and a readers gain", disposition: fixed}
+      - {id: "ASR2-05", severity: nit, origin: judgement, anchor: "scope[4].purpose (exempt_call_sites)", subject: "exempt_call_sites returns an empty set on a missing or malformed registry", disposition: fixed}
+      - {id: "ASR2-06", severity: nit, origin: judgement, anchor: "verification_plan step 4", subject: "the worktree probe reads HEAD; run it after the build commit", disposition: fixed}
+      - {id: "ASR2-07", severity: nit, origin: judgement, anchor: "scope[3].purpose (L4 roots)", subject: "L4 omits .claude/ which L3 scans; include it or name it a blind spot", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: "ASR3-01", severity: blocking, origin: judgement, anchor: "scope[6].purpose (test_repository_registry_passes); test_obligations[1]; verification_plan step 2", subject: "the real-tree test runs review_by on real dates and the real clock, reaching the --pre pytest_diff; run coverage_problems only", disposition: fixed}
+      - {id: "ASR3-02", severity: nit, origin: judgement, anchor: "scope[3].purpose (coverage_problems signature); verification_plan step 4", subject: "coverage_problems needs today=None (UTC) for the L1 horizon", disposition: fixed}
+      - {id: "ASR3-03", severity: nit, origin: mechanical, anchor: "weakening_dispositions[0]", subject: "[check-changed] is no detector category; expect [assertion-changed] on test_a_pending_exemption_covers_an_action_only_job from the code-review stub", disposition: fixed}
+      - {id: "ASR3-04", severity: nit, origin: judgement, anchor: "scope[3].purpose (L3/L4 non-test); scope[0].purpose (blind spots)", subject: "define non-test; name relative imports a blind spot", disposition: fixed}
+      - {id: "ASR3-05", severity: nit, origin: judgement, anchor: "cites", subject: "cites keeps dec:250; dec:210 and dec:224 carry load but are absent", disposition: build-note}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    findings:
+      - {id: "ASR4-01", severity: nit, origin: judgement, anchor: "scope[3].purpose (L3/L4 scan roots)", subject: "a filesystem walk of .claude/ reads gitignored worktree copies and untracked files; enumerate tracked files", disposition: applied-wording}
+      - {id: "ASR4-02", severity: nit, origin: judgement, anchor: "scope[0].purpose (header blind spots)", subject: "TID252 default bans only parent-relative imports (level >= 2); reword the relative-import blind spot", disposition: applied-wording}
+      - {id: "ASR4-03", severity: nit, origin: judgement, anchor: "scope[0].purpose (header blind spots); scope[3].purpose (L2)", subject: "is_llm_step resolves local actions one hop only; name nested local actions as an accepted residual", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - rec-6086 merge state read (decides whether the scheduled_agent_dispatcher row is written)
+execution_steps:
+  - Create config/agents.yaml with the day-one rows; edit capture.yaml
+  - Write validate_capture_coverage.py and its tests (step 1 red first), register both checks in _manifest.py
+  - Move validate_claude_p_retry_wrapper.py onto config/agents.yaml and update its tests
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'

@@ -25,10 +25,12 @@ class TestMetricsMode:
         mock_result.stdout = "metrics output"
         mock_result.stderr = ""
         with (
-            patch("scripts.postflight._common._run", return_value=mock_result),
+            patch("scripts.postflight._common._run", return_value=mock_result) as run,
             patch("scripts.postflight.housekeeping.prune_telemetry_logs", return_value={"pruned": [], "skipped": []}),
         ):
             rc = _postflight.run_metrics()
+        commands = [call.args[0] for call in run.call_args_list]
+        assert [c for c in commands if "scripts.roadmap.plan_audit" in c][0][1:] == ["-m", "scripts.roadmap.plan_audit"]
         captured = capsys.readouterr()
         data = json.loads(captured.out)
         assert "metrics" in data

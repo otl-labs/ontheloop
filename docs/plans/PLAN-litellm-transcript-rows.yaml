@@ -1,0 +1,394 @@
+schema_version: 7
+implementation_declared: true
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: "litellm-transcript-rows"
+intent: >-
+  The litellm session_capture adapter maps every persona run's full content (system prompt, opening message, reasoning,
+  responses, tool arguments, tool results and repair messages) to telemetry_transcripts rows on any host, as a separate
+  pure output that never enters the public rows file, and the port's conformance suite gains content facts so a
+  counts-only adapter fails. Toward the operator rule of 2026-12-07 (rec-6079): capture everything an agent does and
+  thinks wherever it runs.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-litellm-transcript-rows.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6082 (tag agent-capture-completeness; scope agreed by the operator
+  2026-12-07 13:07Z, this approach 13:57Z). No tier_item is targeted and no exit criterion closes, so closes_criteria
+  is empty.
+cites: [dec:199, dec:212, dec:221, dec:231, dec:235, dec:238, dec:239, dec:290, dec:298, dec:300]
+scope:
+  - file: src/turn_capture/litellm_transcripts.py
+    action: Create
+    purpose: >-
+      map_transcripts(events, host_run, content) -> Transcripts(rows, diagnostics) | Deferred | Refused, a pure
+      mapper (no I/O, Decision 300 cl.1). content is the raw content.jsonl text (rec-6083, PLAN-persona-content-log) or
+      None. Rows (rules LT-1..LT-7 in the module docstring): LT-1 assistant rows from each events turn's message on that
+      turn's successful non-probe model_call entity ref (no success row: the turn's last non-probe model_call row of
+      any outcome; no row at all: no rows and diagnostic assistant_turn_unmapped): thinking in reasoning_visibility's
+      order (non-empty thinking_blocks texts; else, when no redacted block is present, reasoning_content; redacted-only
+      blocks yield no thinking row even with a reasoning_content), response (content), one tool_input per tool call
+      whose payload is the contract's form (telemetry_transcripts.yaml content_sha256: sorted-key compact JSON,
+      non-ASCII kept, then scrubbed), canonical_json(json.loads(function.arguments)), the same form claude_code stores
+      (transcripts.py _assistant); arguments that are not valid JSON store canonical_json(the argument string) and
+      count diagnostic tool_arguments_not_json (absent or non-string arguments, or a tool_calls entry or function
+      that is not an object, also count it; the events message never raises either, while ProducerHalt propagates as
+      map_run's does). An empty payload (empty content, tool-result text or repair) yields no row, as in claude_code
+      (transcripts.py). LT-2 every non-assistant content line becomes a row hung on the LAST non-probe
+      model_call row of its line's turn, success or loss (every attempt of that turn sent the message): role system ->
+      purpose system origin harness, kept only when sha256 of its content encoded UTF-8 equals the header's
+      rendered_prompt_sha256 (else no row, diagnostic system_hash_mismatch); the first user line before any assistant
+      line -> purpose prompt origin harness (an unattended run's opening message is host-built, never human-typed);
+      any later user line (a repair) -> purpose system origin harness; role tool -> purpose tool_result origin tool
+      (harness-authored tool texts such as an unknown-tool error keep origin tool; the populated_by note says so and names
+      rec-6102 as the exception's owner, Decision 210 cl.3).
+      Assistant content lines are not rows (events carry them; counted content_assistant_lines). LT-3 refs: assistant
+      blocks '<model_call entity_ref>#<n>', n numbered consecutively from 0 over thinking blocks (or the one
+      reasoning_content), then content, then tool calls in order; content lines '<session ref>/content/<seq>';
+      observation_ref is the model_call entity_ref (litellm emits no turn or tool_call observation, GAPS turn and
+      tool_call, so prompt, system and tool_result rows reference the model_call that sent them; owner rec-6102);
+      event_timestamp, source_ordinal and model of every row are those of the model_call row it hangs on (content
+      lines carry no clock), and rows under one call order content lines by seq, then assistant blocks by n. LT-4 loss is typed in diagnostics, never silent: content_absent
+      (None), content_unreadable_line, content_seq_gap (seq not 1..n), content_log_short (the log's last turn is below
+      the last events turn that has any model_call row), content_turn_unmapped (a line's turn has no model_call row at
+      all: attempts unknown, or a turn the events never recorded), assistant_turn_unmapped and tool_arguments_not_json
+      (LT-1). map_transcripts never raises on any content input: a line that is not a JSON object, a message that is
+      not an object, an unknown role, a seq or turn that is not a non-bool int, or a NON-ASSISTANT line whose content
+      is not a string is content_unreadable_line (an assistant line needs only a valid seq, turn and role: its content
+      may be absent, None or a string, since scripts/llm/litellm_wire.py drops None keys and a tool-call reply carries
+      no content key, and it is only counted); a system line whose content cannot encode UTF-8 (a lone surrogate) is
+      system_hash_mismatch. LT-5 the content_policy of the parsed HostRun or LocalRun (parse_persona_host_run; map_run's
+      Ctx leaves it at its default) set to withheld yields
+      withheld_by_policy omissions for every row (the transcripts.py rule). LT-6 payloads scrubbed with
+      src/turn_capture/scrub.py before content_sha256 and content_bytes (the hash gate reads the unscrubbed bytes). LT-7
+      deterministic: equal inputs give equal rows; producer litellm, PRODUCER_VERSION and PARSER_VERSION unchanged.
+    new_imports: [src.turn_capture.litellm_producer, src.turn_capture.transcripts, src.turn_capture.refs]
+  - file: src/turn_capture/litellm_producer.py
+    action: Modify
+    purpose: >-
+      _Builder.model_calls records, per turn number, the entity_ref of the successful non-probe record row and of the
+      turn's last non-probe model_call row (success or loss), and a small public seam call_refs(events, host_run)
+      returns them, each with its row's event_timestamp, source_ordinal and model (LT-3), with the session ref and pin so litellm_transcripts reuses the same refs; map_run's batches stay
+      byte-identical (golden digest unchanged).
+  - file: tests/turn_capture/test_litellm_producer.py
+    action: Modify
+    purpose: >-
+      Mirror test of the seam: call_refs' refs equal the entity_ref of map_run's model_call rows per turn, the probe row
+      excluded and a loss-only turn returning its last loss row (100% coverage of the new code, validate_test_coverage).
+  - file: src/turn_capture/transcripts.py
+    action: Modify
+    purpose: >-
+      Factor the payload branch of _row (withheld, oversize, scrubbed content with its digest and bytes) into one
+      shared helper both producers call, so the withheld rule lives once; claude_code golden output unchanged.
+  - file: tests/turn_capture/test_litellm_transcripts.py
+    action: Create
+    purpose: >-
+      Mirror test (Decision 131) for LT-1..LT-7, incl. the acceptance node
+      test_each_turn_emits_thinking_response_and_tool_input_rows; hash gate; repair classification; a loss-only turn's
+      lines hang on its last loss row; each typed loss; tool_input canonicalised from non-canonical arguments and the
+      not-JSON fallback; thinking with redacted blocks; every malformed line shape typed, never raised; a real tool-call assistant line (no content key) gives zero
+      diagnostics; withheld from
+      the host run's policy; determinism; refs equal map_run's model_call refs.
+  - file: tests/fixtures/session_capture_scenarios.py
+    action: Modify
+    purpose: >-
+      A per-scenario content fact: the multiset of (purpose, origin, stored text) over system, prompt, thinking,
+      response, tool_input, tool_result, with origin left out (None) for prompt only (one_call states all its classes;
+      two_calls states agent-authored classes only; a new tool_round scenario states every fact, observation_types
+      {model_call, turn, tool_call} included, see context); GAPS["litellm_events"] becomes {turn, tool_call} (operator
+      accepted 2026-12-07 14:20Z, owned by rec-6102), with a comment beside it that tool_call is a producer gap the
+      evidence can carry (map_run emits no tool_call row to avoid a bump), not an evidence gap; litellm encodings carry messages and a content.jsonl (tool_round's
+      function.arguments non-canonical, spaces and unsorted keys as json.dumps gives, so the content fact discriminates
+      LT-1's canonical form, and its assistant tool-call line carries no content key, as litellm_wire writes it); each
+      scenario's content fact is restricted by an explicit per-scenario class set (a spurious row in a stated class
+      fails); claude_code encodings an isMeta system record;
+      adapter statefulness declared beside GAPS (bundled rec-6058, with its public TOKENS name, no redundant del of end).
+  - file: tests/turn_capture/test_session_capture_conformance.py
+    action: Modify
+    purpose: >-
+      project() adds the content fact; expected() and projection_problems compare only the keys a scenario states; the
+      litellm shim composes map_run batches with map_transcripts rows in record_turn order (observations, transcripts,
+      agents, sessions); new nodes test_suite_rejects_a_counts_only_adapter (mutants per adapter: transcripts dropped,
+      content swapped for other text under a valid digest, rows withheld on full-policy evidence) and
+      test_withheld_policy_stores_no_content; test_adapter_statefulness_is_declared (rec-6058) and the _literal_prefix
+      KeyError fix; gap_problems' allowed gap kinds widen to turn, session_close and tool_call (an observation type a
+      scenario states); test_oracle_is_pinned pins litellm_events' GAPS as {turn, tool_call}.
+  - file: tests/personas/test_telemetry_rows.py
+    action: Modify
+    purpose: >-
+      Guard: the rows document's tables are a subset of telemetry_send.TABLES and never telemetry_transcripts, so no
+      transcript reaches the public results artifact before a private delivery path owns it.
+  - file: docs/contracts/telemetry_transcripts.yaml
+    action: Modify
+    purpose: >-
+      Prose only: a governance note and populated_by tails (each keeping its leading "the claude_code producer" for
+      validate_telemetry_field_realization R8) say the litellm transcript mapper fills purpose, origin, content and the
+      digest columns from events and content.jsonl, with the system hash gate, the withheld rule and the harness tool
+      text exception (owner rec-6102) on origin's own populated_by, a note on observation_id/entity_ref that litellm prompt, system and tool_result
+      rows reference the model_call that sent them (no turn or tool_call observation, owner rec-6102), and that
+      realization.produced credits litellm only when rec-6085 moves its rows into the golden
+      (R4); amendment_log row. realization.produced unchanged.
+  - file: docs/contracts/ports.yaml
+    action: Modify
+    purpose: >-
+      PC-16 (accepted, dec-300) names content.jsonl's line shape {seq, turn, revision, message}
+      (PLAN-persona-content-log) as read by litellm_events, whose mapper spans litellm_producer.py and
+      litellm_transcripts.py, held by Decision 300 cl.1 (the adapter reads its runtime's session evidence) beside cl.2's
+      events file; location stays the one path; amendment_log row.
+  - file: config/telemetry/parser_versions.yaml
+    action: Modify
+    purpose: >-
+      A comment on its own line above the litellm entry (never inline on a current, version or golden_digest line, which
+      step 4's grep reads): transcript rows (litellm_transcripts.py) carry parser_version 2 outside this
+      golden until the first delivering plan (rec-6085) moves them in with the next bump. No history entry changes.
+bundled_recommendations: [rec-6082, rec-6058]
+followon_recs: []
+infrastructure_dependencies: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    A pure mapper: it reads one run's evidence and returns rows; nothing here sends, stores or holds items, and no
+    workflow changes. Delivery and its ledger are rec-6085 (Actions, private staging) and rec-6092 (local hosts); every
+    loss this mapper can see is a typed diagnostic (LT-4) those deliverers turn red or accept.
+acceptance_criteria:
+  - tests/turn_capture/test_litellm_transcripts.py::test_each_turn_emits_thinking_response_and_tool_input_rows passes (rec-6082's acceptance).
+  - "Every adapter meets every scenario's content facts with no content gap declared on either implemented adapter, and the suite fails a counts-only adapter (mutants: transcripts dropped, content swapped under a valid digest, withheld on full-policy evidence)."
+  - map_run's batches are byte-identical to main for every golden case (the registry digest is unchanged and no parser_version bump).
+  - No transcript row can reach the public rows file written by scripts/personas/telemetry_rows.py.
+  - tests/turn_capture/test_session_capture_conformance.py::test_adapter_statefulness_is_declared passes (rec-6058's acceptance).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: run rec-6082's acceptance node
+    command: bin/venv-python -m pytest "tests/turn_capture/test_litellm_transcripts.py::test_each_turn_emits_thinking_response_and_tool_input_rows" -q
+    expected: one test passes; red before, since the file does not exist (step 3's mutants are the discriminating leg)
+    fix_if: a row is missing, mislabelled or hung on the wrong model_call ref; fix the mapper, never the test's expected rows
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: litellm-transcript-rows-each-turn
+  - step: 2
+    phase: pre-deploy
+    action: run the mapper's full mirror suite and the producer seam test
+    command: bin/venv-python -m pytest tests/turn_capture/test_litellm_transcripts.py tests/turn_capture/test_litellm_producer.py -q
+    expected: every test passes
+    fix_if: any failure; fix the mapper or the seam
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: steps 1 and 3 graduate the discriminating nodes; these whole mirror files run in every tier as ordinary tests
+  - step: 3
+    phase: pre-deploy
+    action: run the conformance suite's new discriminating nodes and rec-6058's statefulness node
+    command: >-
+      bin/venv-python -m pytest "tests/turn_capture/test_session_capture_conformance.py::test_suite_rejects_a_counts_only_adapter"
+      "tests/turn_capture/test_session_capture_conformance.py::test_withheld_policy_stores_no_content"
+      "tests/turn_capture/test_session_capture_conformance.py::test_adapter_statefulness_is_declared" -q
+    expected: three tests pass; red before, since none of the three nodes exists on main
+    fix_if: a mutant is not rejected or a withheld row carries content; fix the projection or the adapter, never a scenario's facts and never a GAPS entry beyond litellm_events' tool_call (Decision 300 cl.3, Decision 235)
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: session-capture-content-facts
+  - step: 4
+    phase: pre-deploy
+    action: prove map_run's output, the claude_code golden and the public rows file are unchanged
+    command: >-
+      bin/venv-python -m pytest tests/turn_capture/test_session_capture_conformance.py
+      tests/telemetry/test_parser_version_registry.py tests/personas/test_telemetry_rows.py
+      tests/turn_capture/test_litellm_producer.py tests/turn_capture/test_transcripts.py
+      tests/turn_capture/test_package_boundary.py tests/telemetry/test_litellm_producer_contract_notes.py -q
+      && test -z "$(git diff origin/main -- config/telemetry/parser_versions.yaml | grep -E '^[-+] *(current|golden_digest|- version):')"
+      && git diff --quiet origin/main -- tests/fixtures/turn_capture/golden && echo GOLDEN-UNCHANGED
+    expected: all tests pass; no current, version or golden_digest line and no golden fixture differs from origin/main, and the command prints GOLDEN-UNCHANGED
+    fix_if: a digest or version moved; the change leaked into map_run or the claude_code rows, so revert that part
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: re-run the ports contract check after the PC-16 edit
+    command: >-
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_ports_contract.py
+      "tests/turn_capture/test_session_capture_conformance.py::test_registry_matches_the_suite" -q
+    expected: both pass
+    fix_if: a finding names PC-16; fix the row
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: validate_ports_contract already runs in both tiers on every ports.yaml change
+  - step: 6
+    phase: pre-deploy
+    action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off (handoff_policy), started in the background from the top-level session with a 2 h limit
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: >-
+      rec-6082's and rec-6058's acceptance nodes pass on main at the implementation merge, so the first all-PASS proof
+      PR (docs/plans/proof/litellm-transcript-rows.yaml, post-merge-proof.yaml), which alone carries
+      Resolves: rec-6082, rec-6058 (the build PR carries none), can close them.
+    command: >-
+      bin/venv-python -m pytest "tests/turn_capture/test_litellm_transcripts.py::test_each_turn_emits_thinking_response_and_tool_input_rows"
+      "tests/turn_capture/test_session_capture_conformance.py::test_adapter_statefulness_is_declared" -q
+    expected: both nodes pass on a checkout of the implementation merge
+    fix_if: a node fails on main; fix forward in a new PR before the proof PR, never by editing an acceptance
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: the nodes are steps 1 and 3's, graduated by the build; this step only re-reads them on the merged main
+    after_merge: true
+    after_merge_reason: the acceptance must hold on the merged main the proof PR's trailer closes against
+    after_merge_due_days: 1
+test_obligations:
+  - source: src/turn_capture/litellm_transcripts.py
+    behavior: each turn emits thinking, response and tool_input rows on its model_call ref; content lines map by role; the system hash gate; typed losses; withheld
+    verification_step: 1
+    test_selector: tests/turn_capture/test_litellm_transcripts.py::test_each_turn_emits_thinking_response_and_tool_input_rows
+    red_green_expectation: red before (no module), green after
+  - source: src/turn_capture/litellm_producer.py
+    behavior: call_refs returns, per turn, map_run's model_call entity refs (probe excluded; a loss-only turn its last loss row), and map_run's batches are unchanged
+    verification_step: 2
+    test_selector: tests/turn_capture/test_litellm_producer.py::test_call_refs_match_map_run_model_call_rows
+    red_green_expectation: red before (no call_refs seam), green after
+  - source: src/turn_capture/transcripts.py
+    behavior: the shared payload helper keeps the claude_code rows byte-identical, withheld included
+    verification_step: 4
+    test_selector: tests/telemetry/test_parser_version_registry.py::test_registry_matches_producer
+    waiver_reason: a refactor that must not change output; the claude_code golden digest is the guard
+  - source: docs/contracts/telemetry_transcripts.yaml
+    behavior: prose notes only; realization.produced unchanged so R4 and R8 hold
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: governance prose no reader parses; validate_telemetry_field_realization in both tiers guards the realization block
+  - source: docs/contracts/ports.yaml
+    behavior: PC-16 stays a valid accepted coupling row owned by dec-300
+    verification_step: 5
+    test_selector: tests/checks/contracts/test_validate_ports_contract.py
+    waiver_reason: description text of an existing row; the ports contract check validates its shape
+  - source: config/telemetry/parser_versions.yaml
+    behavior: a comment only; no version or digest moves
+    verification_step: 4
+    test_selector: tests/telemetry/test_parser_version_registry.py::test_registry_matches_producer
+    waiver_reason: a YAML comment; step 4 proves no current, version or golden_digest line changed
+constraints:
+  - "map_run's batches and both producers' golden digests stay unchanged; no PARSER_VERSION or PRODUCER_VERSION change (a bump would make rows files written before the merge invalid at the next hourly sweep: lost rows and a red, scripts/personas/telemetry_send.py exact match)."
+  - "Content never enters the public rows file: scripts/personas/telemetry_rows.py, telemetry_send.py, keyed_run.py and every persona-image input (config/persona_image.yaml build) stay untouched (Decision 290 cl.2)."
+  - "The scenarios are the oracle: never edit a scenario's facts to fit an adapter. The one new GAPS entry is tool_call on litellm_events, accepted by the operator 2026-12-07 14:20Z as a known, low-priority gap (Decision 235 gate) and owned by rec-6102; claude_code_transcript's GAPS stay empty and any other new gap is a plan amendment to the operator (Decision 300 cl.3)."
+  - "The mapper stays pure and imports only what tests/turn_capture/test_package_boundary.py allows (Decision 300 cl.1)."
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Design: blind consult /mnt/project-files/persona-transcripts-ducklake/rec-6082-consult/ADVICE.md (F1 separate output, no bump; F4 content facts and mutants); revised 13:45Z to read rec-6083's content.jsonl instead of host-supplied prompt and input bytes (PRESENTATION.md REVISION). Operator 'write the plan' 2026-12-07 13:57Z."
+  - "Depends on rec-6083's plan PLAN-persona-content-log (PR #2830) for the line shape {seq, turn, revision, message}: message is the exact dict sent (tool_call_id kept); turn is the first model call whose request carries it; the terminal valid reply is only in events; the system line's content encoded UTF-8 hashes to rendered_prompt_sha256. Its item_outcomes names this plan's content_log_short reconcile. This plan merges after #2830; the build needs no re-pinned image (fixtures carry content.jsonl)."
+  - "Deliverers own the ledger: rec-6085 (Actions, private staging; also moves transcript rows into the registry golden with the bump) and rec-6092 (local hosts, filed 2026-12-07 by this planner); each turns a non-zero LT-4 diagnostic red or names the rec accepting it (Decision 298)."
+  - "Scenario content facts: a multiset of (purpose, origin, stored text), origin None for prompt, over system, prompt, thinking, response, tool_input, tool_result. one_call and tool_round state every class they hold; two_calls states agent-authored classes only (its second user message is a human prompt to claude_code and a repair to litellm). claude_code encodes the system fact with an isMeta prompt record (purpose system, origin harness, transcripts.py build_transcripts). Origin is in the fact for every purpose except prompt: a prompt's author is a property of the runtime (a person typing in a session gives prompt/human, an unattended persona run's host-built opening gives prompt/harness), not of the scenario, and each adapter's mirror test pins its prompt origin; every other class has one author whatever the runtime (system harness, thinking/response/tool_input agent, tool_result tool), so an adapter that mislabels one fails the suite. Harness-authored tool texts (a litellm unknown-tool error) are outside the scenarios; rec-6102 settles their origin."
+  - "tool_round states observation_types {model_call, turn, tool_call}: claude_code emits a tool_call observation per tool_use and litellm_events (map_run unchanged, no bump) emits none, so litellm_events declares tool_call as a gap. The operator accepted it 2026-12-07 14:20Z (outputs are large for little gain now; needed later, not a priority) and confirmed this plan's handling 14:21Z; rec-6102 (Low, dep rec-6082) owns filling it: a map_run change that lands with or after rec-6085's bump. The tool's arguments and result stay content facts both adapters meet, so only the observation record is missing."
+  - "Realization (validate_telemetry_field_realization): crediting litellm in telemetry_transcripts realization.produced needs its rows in the litellm golden (R4), which this plan keeps out (no bump); prose only until rec-6085."
+  - "Build notes (critique r1 nits): name the mutants as step 1's discriminator; optionally pin the new contract words in tests/telemetry/test_litellm_producer_contract_notes.py."
+  - "Build notes (critique r4 nits): build only after rec-6083's implementation is on main, writing the fixture content.jsonl through its ContentLog so the oracle cannot drift from the writer; mirror reasoning_visibility's branch exactly (an empty-text thinking block counts as redacted); add the '<session ref>/content/<seq>' grammar to external_ref's note in telemetry_transcripts.yaml; the deliverers (rec-6084/rec-6085, rec-6092) turn a row over full_output_cap_bytes into an oversize omission row; optionally a small production compose function the shim and rec-6085 share; no step reads the recs closed; bring main in (GitHub update-branch) before step 4's diff."
+  - "Critique r3 escalated (third blocking finding on the litellm_transcripts.py row) to a blind convergence consult (Decision 287): LTR3-ASSISTCONTENT holds, fixed; one more round. Ruling /mnt/project-files/persona-transcripts-ducklake/rec-6082-consult/convergence-r3/ADVICE.md."
+  - "Build notes (critique r3 nits): LTR3-REFS prefer a litellm_content_ref builder in src/turn_capture/refs.py with a tests/turn_capture/test_refs.py case over inline composition (an amendment adds the two rows if taken); LTR3-PREFIX the litellm PREFIXES encoding carries a content.jsonl prefix and _literal_prefix checks it is a literal line prefix of the full log. Also from #2830 as merged (816ed424): a host's content_status absent and oversize_or_unreadable both reach the mapper as content None (content_absent); the deliverer types the status."
+  - "No oversize rule here: litellm's Ctx full_output_cap_bytes stays 0 and a registered cap is itself a bump trigger (parser_versions.yaml header); size handling is the deliverer's (rec-6084 inline cap, blob spill deferred)."
+  - "Not a persona-image input: litellm_producer.py, litellm_transcripts.py and transcripts.py are outside config/persona_image.yaml build.copy; the shared re-pin is unaffected."
+  - "Graduated shards kept (no node renamed or removed): session-capture-suite-scenarios."
+  - "red_overlap 2026-12-07: blocked by slo_breached reds sharing no scope file (rec-6033 telemetry_send.py, rec-6042 validate_range_legs.py). Deferral: this plan touches neither file; rec-6033 is owned by its fix thread, rec-6042 is CI Reform's."
+  - "Selection budget 2026-12-07: breadth_waived (41 selected of 1471, predicted CI elapsed 106-344 s); scope kept and declared here."
+  - "Related, not bundled: rec-4508 (chain of thought in content, operator-owned decisions); rec-5506 (LocalRun tidy)."
+  - "Decision-scout r1 FLAGS_FOUND (earlier draft): WARN 300 (new gaps on implemented adapters) -> no new GAPS, content facts both adapters can carry; WARN 298 (no ledger, untyped mismatch) -> item_outcomes pipeline false, LT-4 typed diagnostics owned by rec-6085/rec-6092; WARN 131 (test name) -> tests/turn_capture/test_litellm_transcripts.py, rec-6082 acceptance updated."
+  - "Decision-scout r2 NO_FLAGS; Decisions triaged: 249 of 249; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5; Serves: NS.1 4/5. CITE: 300, 212, 199, 290, 298, 231."
+  - "Decision-scout r3 FLAGS_FOUND (after critique r1 revisions): spirit WARN 300 (tool_round with no observation_types fact lets the weaker adapter shape the oracle; a content fact without origin hides an origin disagreement) -> tool_round states tool_call and litellm_events declares it as a gap the operator accepted (rec-6102); origin back in the fact except for prompt. CITE adds 235."
+  - "Decision-scout r4 FLAGS_FOUND; Decisions triaged: 249 of 249; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5; Serves: NS.1 4/5. CITE: 300, 235, 212, 199, 290, 298, 231. SPIRIT none. NOTE 300 (the evidence carries tool calls, so tool_call is a producer gap) -> the GAPS comment says so and rec-6102 owns it; the 235 gate is this plan, which names the gap and the operator's 14:20Z/14:21Z words. NOTE 210 (exception needs an owner) -> the populated_by origin exception names rec-6102."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0d46b05199bb423a0438757abe9c6479d769f3ed6786936b34f82595a43b9310"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:698cd369e96bc842100b970f9dd3d042f39b754cf3fc7f214750b3d472c99e09"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 6
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: LTR-ORIGIN, severity: blocking, origin: judgement, anchor: "context[3]", subject: "prompt origin differs by runtime (claude_code human, litellm harness); content fact is (purpose, text), origin pinned per adapter, rationale in context", disposition: fixed}
+      - {id: LTR-TOOLCALL, severity: blocking, origin: judgement, anchor: "scope[tests/fixtures/session_capture_scenarios.py].purpose", subject: "tool_round observation_types; SUPERSEDED after scout r3: tool_round states tool_call and litellm declares it as an operator-accepted gap (rec-6102)", disposition: fixed}
+      - {id: LTR-R4, severity: blocking, origin: mechanical, anchor: "scope[docs/contracts/telemetry_transcripts.yaml].purpose", subject: "realization.produced unchanged; prose notes keep the R8 prefix", disposition: fixed}
+      - {id: LTR-BUNDLE, severity: blocking, origin: mechanical, anchor: "bundled_recommendations", subject: "rec-6082 added to bundled_recommendations", disposition: fixed}
+      - {id: LTR-UNMAPPED, severity: blocking, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "content lines hang on the turn's last non-probe model_call row of any outcome; content_turn_unmapped redefined; mirror test named", disposition: fixed}
+      - {id: LTR-COV, severity: blocking, origin: mechanical, anchor: "test_obligations[source=src/turn_capture/litellm_producer.py]", subject: "tests/turn_capture/test_litellm_producer.py in scope with the call_refs seam test; obligation linked", disposition: fixed}
+      - {id: LTR-PROBE, severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "non-probe record row", disposition: applied-wording}
+      - {id: LTR-BLOCKIDX, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "LT-3 numbers thinking, content, tool calls consecutively", disposition: fixed}
+      - {id: LTR-HARNESSTOOL, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "harness tool texts keep origin tool, recorded in populated_by", disposition: fixed}
+      - {id: LTR-PC16, severity: nit, origin: judgement, anchor: "scope[docs/contracts/ports.yaml].purpose", subject: "PC-16 names both modules", disposition: fixed}
+      - {id: LTR-RED, severity: nit, origin: judgement, anchor: "verification_plan[step=1].expected", subject: "step 3 mutants named as the discriminator", disposition: fixed}
+      - {id: LTR-WORDS, severity: nit, origin: mechanical, anchor: "scope[docs/contracts/telemetry_transcripts.yaml].purpose", subject: "optional contract-words pin", disposition: build-note}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1252ef6b8e1930bbecabd25a7daa9c90c61dec2ac05477fa49ed0d9db55cb58a"}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1252ef6b8e1930bbecabd25a7daa9c90c61dec2ac05477fa49ed0d9db55cb58a"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 11
+    category_consistency: []
+    findings:
+      - {id: LTR2-TOOLFORM, severity: blocking, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "tool_input payload is canonical_json(json.loads(arguments)) per the contract; not-JSON falls back to canonical_json(string) plus a diagnostic; non-canonical tool_round encoding", disposition: fixed}
+      - {id: LTR2-OBSREF, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "prompt, system, tool_result rows reference the sending model_call; contract note names rec-6102", disposition: fixed}
+      - {id: LTR2-TS, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "event_timestamp, source_ordinal, model from the hung-on model_call row; order within a call", disposition: fixed}
+      - {id: LTR2-THINK, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "thinking follows reasoning_visibility order; redacted-only gives no row", disposition: fixed}
+      - {id: LTR2-UNTRUSTED, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "never raises; each malformed line shape typed", disposition: fixed}
+      - {id: LTR2-ASSIST, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "assistant rows fall back to the last non-probe row; none gives assistant_turn_unmapped", disposition: fixed}
+      - {id: LTR2-POLICY, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "content_policy from the parsed HostRun or LocalRun", disposition: fixed}
+      - {id: LTR2-VP4, severity: nit, origin: mechanical, anchor: "verification_plan[step=4].command", subject: "parser_versions comment on its own line", disposition: fixed}
+      - {id: LTR2-PC16, severity: nit, origin: judgement, anchor: "scope[docs/contracts/ports.yaml].purpose", subject: "PC-16 widening cites Decision 300 cl.1", disposition: fixed}
+      - {id: LTR2-GRAD2, severity: nit, origin: mechanical, anchor: "verification_plan[step=2]", subject: "step 2 waived with a reason", disposition: fixed}
+      - {id: LTR2-CTX3, severity: nit, origin: judgement, anchor: "context[3]", subject: "opening wording names origin", disposition: applied-wording}
+      - {id: LTR2-GATEROW, severity: nit, origin: judgement, anchor: "gate_rounds[plan-critique r1]", subject: "LTR-TOOLCALL row marked superseded", disposition: applied-wording}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    category_consistency: []
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: consult
+    findings:
+      - {id: LTR3-ASSISTCONTENT, severity: blocking, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "content-is-string rule limited to non-assistant lines; tool_round assistant line has no content key; zero-diagnostic mirror test", disposition: fixed}
+      - {id: LTR3-EMPTY, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "empty payload yields no row, as claude_code", disposition: applied-wording}
+      - {id: LTR3-ROWCOLS, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_producer.py].purpose", subject: "call_refs returns each row's event_timestamp, source_ordinal and model", disposition: applied-wording}
+      - {id: LTR3-EVENTSHAPE, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "malformed events message shapes typed; ProducerHalt propagates", disposition: applied-wording}
+      - {id: LTR3-REFS, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "litellm_content_ref builder in refs.py preferred", disposition: build-note}
+      - {id: LTR3-CLASSES, severity: nit, origin: judgement, anchor: "scope[tests/fixtures/session_capture_scenarios.py].purpose", subject: "explicit per-scenario class set", disposition: applied-wording}
+      - {id: LTR3-PREFIX, severity: nit, origin: judgement, anchor: "scope[tests/turn_capture/test_session_capture_conformance.py].purpose", subject: "PREFIXES content.jsonl prefix checked by _literal_prefix", disposition: build-note}
+      - {id: LTR3-HARNESSTOOL-NOTE, severity: nit, origin: judgement, anchor: "scope[docs/contracts/telemetry_transcripts.yaml].purpose", subject: "exception sits on origin's populated_by", disposition: applied-wording}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    category_consistency: []
+    findings:
+      - {id: LTR4-CONTENTLOG-UNBUILT, severity: nit, origin: judgement, anchor: "context[1]", subject: "build after rec-6083's implementation; write fixture logs through its ContentLog", disposition: build-note}
+      - {id: LTR4-THINKBRANCH, severity: nit, origin: judgement, anchor: "scope[src/turn_capture/litellm_transcripts.py].purpose", subject: "mirror reasoning_visibility's branch exactly", disposition: build-note}
+      - {id: LTR4-EXTREF, severity: nit, origin: judgement, anchor: "scope[docs/contracts/telemetry_transcripts.yaml].purpose", subject: "add the litellm content-line ref grammar to external_ref's note", disposition: build-note}
+      - {id: LTR4-OVERSIZE, severity: nit, origin: judgement, anchor: "context[9]", subject: "deliverers own turning an over-cap row into an omission row", disposition: build-note}
+      - {id: LTR4-SHIM, severity: nit, origin: judgement, anchor: "scope[tests/turn_capture/test_session_capture_conformance.py].purpose", subject: "optional production compose function shared by shim and rec-6085", disposition: build-note}
+      - {id: LTR4-CLOSEREAD, severity: nit, origin: mechanical, anchor: "verification_plan", subject: "no step reads the recs closed (post-merge-proof authoring)", disposition: build-note}
+      - {id: LTR4-VP4DIFF, severity: nit, origin: mechanical, anchor: "verification_plan[step=4].command", subject: "bring main in before step 4", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - PLAN-persona-content-log (rec-6083) merged on main and its content.jsonl line shape read
+execution_steps:
+  - "src/turn_capture/litellm_producer.py: record per turn the entity_ref of the successful non-probe record row and of the last non-probe model_call row (any outcome) in _Builder.model_calls and expose them with the session ref and pin through call_refs(events, host_run); map_run unchanged. tests/turn_capture/test_litellm_producer.py: test_call_refs_match_map_run_model_call_rows."
+  - "src/turn_capture/transcripts.py: factor _row's payload branch (withheld, oversize, scrubbed content, digest, bytes) into one helper; claude_code output byte-identical."
+  - "src/turn_capture/litellm_transcripts.py: implement map_transcripts per LT-1..LT-7 (rules in the module docstring); reuse TRANSCRIPT_COLUMNS, the shared payload helper, refs and the producer seam; Refused/Deferred exactly as map_run for the same evidence."
+  - "tests/turn_capture/test_litellm_transcripts.py: one test per rule, the acceptance node first; the refs test asserts observation_ref equals map_run's model_call entity_ref for the same turn."
+  - "tests/fixtures/session_capture_scenarios.py and tests/turn_capture/test_session_capture_conformance.py: content facts, tool_round scenario, litellm encodings with messages and content.jsonl, mutants, withheld leg, statefulness (rec-6058); litellm_events GAPS {turn, tool_call}, gap_problems' tool_call kind; update test_oracle_is_pinned."
+  - "tests/personas/test_telemetry_rows.py: the rows-document tables guard."
+  - "docs/contracts/telemetry_transcripts.yaml, docs/contracts/ports.yaml, config/telemetry/parser_versions.yaml: the notes in scope, with amendment_log rows."
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - "Report: what was implemented, verification results"
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/turn_capture/test_session_capture_conformance.py::test_oracle_is_pinned"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"

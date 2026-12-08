@@ -364,11 +364,6 @@ class TestGenerateIntegration:
         assert "ops_execution_plans" in doc["ops_tables"], "ops_execution_plans should be in ops_tables"
         assert doc["ops_tables"]["ops_execution_plans"]["status"] == "live"
 
-    def test_smoke_section_present(self) -> None:
-        doc = generate()
-        for key in ("tables", "fields", "derivation_timing", "partition_transforms", "connection_settings"):
-            assert key in doc, f"smoke section key {key!r} missing"
-
     def test_smoke_ops_tables_spliced_append_only(self) -> None:
         """ops_smoke_events is spliced verbatim from smoke_ops_tables: append_only, no current_table (T1.14)."""
         doc = generate()
@@ -414,14 +409,14 @@ def test_maintenance_policy_passthrough() -> None:
     -- the generator's key whitelist previously dropped any unknown sidecar key silently, so the
     matrix never reached the Lambda-bundled asset while --check still reported no drift."""
     doc = generate()
-    assert "maintenance_policy" in doc, "maintenance_policy missing from the generated projection"
+    matrix = doc["adapters"]["ducklake"]["maintenance_policy"]
     sidecar = yaml.safe_load(
         (_ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml").read_text(encoding="utf-8")
     )
-    assert doc["maintenance_policy"] == sidecar["maintenance_policy"]
+    assert matrix == sidecar["adapters"]["ducklake"]["maintenance_policy"]
     for cls in ("scd2", "append_only", "control"):
-        assert cls in doc["maintenance_policy"], f"class {cls!r} missing from generated maintenance_policy"
-        assert "merge_ops" in doc["maintenance_policy"][cls]
+        assert cls in matrix, f"class {cls!r} missing from generated maintenance_policy"
+        assert "merge_ops" in matrix[cls]
 
 
 # test_maintenance_policy_absent_from_sidecar_raises moved to
@@ -569,6 +564,11 @@ class TestSlices:
         assert "ops_tables" in data
         # mechanical slice is routed through _emit_yaml, so header is present
         assert "GENERATED" in result
+
+    def test_semantic_slice_header_asymmetry(self) -> None:
+        """rec-2320: the semantic slice is a transient stdout surface with no GENERATED header; the mechanical one has it."""
+        assert "GENERATED" not in generate_semantic_slice()
+        assert generate_mechanical_slice().startswith("# GENERATED -- DO NOT EDIT")
 
     def test_generate_semantic_slice_returns_only_prose(self) -> None:
         result = generate_semantic_slice()

@@ -9,6 +9,7 @@ import pytest
 
 from scripts.checks import registry
 from scripts.checks._schema import Entry
+from scripts.paths import current
 from scripts.roadmap import plan_lint
 from tests.fixtures import plan_lint_fixtures as fx
 
@@ -205,16 +206,16 @@ class TestAcceptanceRunner:
         return plan_lint.Ctx({"bundled_recommendations": recs}, [], tmp_path, [], True)
 
     def test_returns_the_childs_printed_lines(self) -> None:
-        ctx = self._ctx(plan_lint.ROOT, ["rec-1", "rec-2"])
+        ctx = self._ctx(current().project_root, ["rec-1", "rec-2"])
         assert plan_lint._acceptance_lines(ctx, "tests.fixtures.plan_lint_fixtures") == [
             "rec-1: fixture line",
             "rec-2: fixture line",
         ]
 
     def test_non_zero_exit_and_timeout_are_unreachable(self) -> None:
-        ctx = self._ctx(plan_lint.ROOT, ["FAIL"])
+        ctx = self._ctx(current().project_root, ["FAIL"])
         assert plan_lint._acceptance_lines(ctx, "tests.fixtures.plan_lint_fixtures")[0].startswith("UNREACHABLE")
-        slow = self._ctx(plan_lint.ROOT, ["SLEEP"])
+        slow = self._ctx(current().project_root, ["SLEEP"])
         with patch.object(plan_lint, "_ACCEPTANCE_TIMEOUT_S", 1):
             assert plan_lint._acceptance_lines(slow, "tests.fixtures.plan_lint_fixtures")[0].startswith("UNREACHABLE")
 

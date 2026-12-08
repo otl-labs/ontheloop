@@ -42,7 +42,12 @@ import pytest
 import scripts.checks.registry as registry
 from scripts.checks import _common
 
-_UNSEQUENCED_CHECKS = ("validate_terraform_try",)
+_UNSEQUENCED_CHECKS = (
+    "validate_terraform_try",
+    "validate_scheduled_agent_logs",
+    "validate_prompt_files",
+    "validate_cli_tools_in_prompts",
+)
 
 
 def _re_derive_pre_sequence() -> list[registry.Step]:
@@ -153,7 +158,6 @@ class TestOD4ScaffoldAdjacentChecksStayInTheirSegments:
     def test_requirements_and_prompts_block_after_dependency_health(self) -> None:
         for name in (
             "validate_requirements",
-            "validate_prompt_files",
             "validate_workflow_agent_safety",
             "validate_prompt_compliance",
             "validate_instruction_architecture_layers",
@@ -180,6 +184,18 @@ class TestOD5PreOnlyAndUnsequencedChecks:
             assert name not in pre_names
             assert name not in full_names
             assert name in registry._ALL_ENTRIES
+
+
+class TestRetiredScheduledAgentChecks:
+    """Decision 302 cl.2: the three checks guarding only retired scheduled-agent surfaces are demoted."""
+
+    def test_demoted_checks_are_in_neither_tier(self) -> None:
+        demoted = ("validate_scheduled_agent_logs", "validate_prompt_files", "validate_cli_tools_in_prompts")
+        pre_names = {step.name for step in registry.pre_sequence() if step.kind == "check"}
+        full_names = {step.name for step in registry.full_sequence() if step.kind == "check"}
+        for name in demoted:
+            assert name not in pre_names, name
+            assert name not in full_names, name
 
 
 class TestOD6TrailingScaffolds:

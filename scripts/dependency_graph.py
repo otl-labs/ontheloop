@@ -60,13 +60,6 @@ KNOWN_UNSOUND: list[dict[str, str]] = [
         "pattern": "importlib.spec_from_file_location",
         "description": "Dynamic module loading via importlib; the target module is invisible to ast.",
     },
-    {
-        "pattern": "schedule.yaml -> prompt_path -> handler indirection",
-        "description": (
-            "Scheduled-agent dispatch via .github/agents/schedule.yaml resolves handler modules at runtime; "
-            "no static import edge exists between the dispatcher and the scheduled module."
-        ),
-    },
 ]
 
 

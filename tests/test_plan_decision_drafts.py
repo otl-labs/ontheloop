@@ -2,19 +2,44 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import shutil
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 import yaml
 
 from scripts.north_star_models import load_north_star
+from scripts.paths import role_rel, use_project
 from scripts.roadmap import plan_decision_drafts as pdd
 from scripts.roadmap.plan_obligations import main
+from tests.fixtures.project_root import project_file_rel
 
 REPO = Path(__file__).resolve().parents[1]
 _FIXTURE = REPO / "tests/fixtures/decision_drafts/placeholder_conforming.txt"
 _ENV_TAIL = "significance:\n  value: numbered_decision\n  justification: r.\nkind:\n  value: direction\n  justification: j.\n"
+
+
+@pytest.fixture
+def activate() -> Iterator[Callable[[Path], Path]]:
+    with contextlib.ExitStack() as stack:
+
+        def _go(root: Path) -> Path:
+            settings = root / project_file_rel()
+            settings.parent.mkdir(parents=True, exist_ok=True)
+            settings.write_text("schema_version: 1\n", encoding="utf-8")
+            stack.enter_context(use_project(root))
+            return root
+
+        yield _go
+
+
+def _live_contracts(root: Path, *names: str) -> None:
+    (root / "docs" / "contracts").mkdir(parents=True, exist_ok=True)
+    for name in names:
+        shutil.copy(REPO / "docs" / "contracts" / name, root / "docs" / "contracts" / name)
 
 
 _OPTIONS = "**Options considered:** a second table -- rejected: it would drift.\n"
@@ -160,8 +185,8 @@ class TestDraftFile:
 
 
 class TestMissingContracts:
-    def test_a_missing_contract_set_still_yields_findings_and_never_raises(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(pdd, "ROOT", tmp_path)
+    def test_a_missing_contract_set_still_yields_findings_and_never_raises(self, tmp_path: Path, activate) -> None:
+        activate(tmp_path)
         found = pdd.findings_for_plan(_plan(tmp_path, _draft()), root=tmp_path)
         assert all(isinstance(f, pdd.Finding) for f in found)
 
@@ -225,8 +250,8 @@ class TestDraftsReportInfo:
     def test_findings_never_include_info(self, tmp_path: Path) -> None:
         assert all(f.severity != "INFO" for f in pdd.findings_for_plan(_plan(tmp_path, _serves_draft(["NS.6"]))))
 
-    def test_missing_north_star_prints_none_without_raising(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(pdd, "ROOT", tmp_path)
+    def test_missing_north_star_prints_none_without_raising(self, tmp_path: Path, activate) -> None:
+        activate(tmp_path)
         assert _infos(pdd.report_for_plan(_plan(tmp_path, _serves_draft(["NS.6"])), tmp_path)) == []
 
     def test_sidecar_drafted_decision_prints_info(self, tmp_path: Path) -> None:
@@ -247,8 +272,8 @@ def _candidate_root(root: Path, threshold: int) -> Path:
     return root
 
 
-def test_amending_a_candidate_root_prints_nomination(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(pdd, "ROOT", _candidate_root(tmp_path / "fixture", 4))
+def test_amending_a_candidate_root_prints_nomination(tmp_path: Path, activate) -> None:
+    activate(_candidate_root(tmp_path / "fixture", 4))
     plan = _plan(tmp_path, _draft(title="Drafted (amends Decision 1)"))
     lines = pdd.report_for_plan(plan)
     assert lines[0].startswith("decision_drafts: 1 drafted")
@@ -258,14 +283,14 @@ def test_amending_a_candidate_root_prints_nomination(tmp_path: Path, monkeypatch
     assert not any("NOMINATION" in f.detail for f in pdd.findings_for_plan(plan))
 
 
-def test_a_sidecar_drafted_amender_prints_nomination_and_a_non_candidate_prints_none(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(pdd, "ROOT", _candidate_root(tmp_path / "fixture", 4))
+def test_a_sidecar_drafted_amender_prints_nomination_and_a_non_candidate_prints_none(tmp_path: Path, activate) -> None:
+    activate(_candidate_root(tmp_path / "fixture", 4))
     after = _draft(title="Drafted (amends Decision 1)")
     _sidecar(tmp_path, [{"id": "b", "file": "docs/DECISIONS.md", "before": "", "after": after}])
     assert any(x.lstrip().startswith("NOMINATION") for x in pdd.report_for_plan(_plan(tmp_path, "x"), tmp_path))
-    monkeypatch.setattr(pdd, "ROOT", _candidate_root(tmp_path / "other", 9))
+    activate(_candidate_root(tmp_path / "other", 9))
     assert not any(x.lstrip().startswith("NOMINATION") for x in pdd.report_for_plan(_plan(tmp_path, "x"), tmp_path))
-    monkeypatch.setattr(pdd, "ROOT", tmp_path / "absent")
+    activate(tmp_path / "absent")
     assert not any(x.lstrip().startswith("NOMINATION") for x in pdd.report_for_plan(_plan(tmp_path, "x"), tmp_path))
 
 
@@ -333,10 +358,12 @@ class TestOptionsSizeDelegatesAndPlan:
         text = _draft().replace("**Status:** Decided\n", "**Status:** Decided\n\n" + "x" * 5200 + "\n")
         assert any("measured without its envelope" in f[2] for f in _fields(text, tmp_path))
 
-    def test_a_draft_listed_in_the_exemptions_for_its_plan_passes_without_options(self, tmp_path: Path, monkeypatch) -> None:
-        listing = tmp_path / "exempt.yaml"
+    def test_a_draft_listed_in_the_exemptions_for_its_plan_passes_without_options(self, tmp_path: Path, activate) -> None:
+        root = activate(tmp_path / "live")
+        _live_contracts(root, "decision-entry.yaml", "decision-kind.yaml", "north-star.yaml")
+        listing = root / role_rel("decision_options_exemptions")
+        listing.parent.mkdir(parents=True, exist_ok=True)
         listing.write_text("exempt_sidecars:\n- {slug: demo, title: Drafted}\n", encoding="utf-8")
-        monkeypatch.setattr(pdd, "_EXEMPTIONS", listing.as_posix())
         text = _draft().replace(_OPTIONS, "")
         assert _fields(text, tmp_path) == []
         assert _fields(text, tmp_path, slug="other")
@@ -365,21 +392,22 @@ class TestOptionsSizeDelegatesAndPlan:
 
 
 class TestSizeFindingsDegradeQuietly:
-    def test_a_missing_exemptions_file_or_contract_adds_no_exemption_and_no_crash(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(pdd, "_EXEMPTIONS", (tmp_path / "absent.yaml").as_posix())
+    def test_a_missing_exemptions_file_or_contract_adds_no_exemption_and_no_crash(self, tmp_path: Path, activate) -> None:
+        live = activate(tmp_path / "live")
+        _live_contracts(live, "decision-entry.yaml", "decision-kind.yaml", "north-star.yaml")
         assert [f.field for f in pdd.findings_for_plan(_plan(tmp_path, _draft().replace(_OPTIONS, "")))] == ["size"]
-        monkeypatch.setattr(pdd, "_ENTRY_CONTRACT", "docs/contracts/does-not-exist.yaml")
+        activate(tmp_path / "bare")
         assert pdd._size_findings(_draft(), "demo") == []
 
-    def test_a_contract_that_no_longer_parses_skips_the_size_legs(self, tmp_path: Path, monkeypatch) -> None:
-        broken = tmp_path / "broken.yaml"
-        broken.write_text("size_governance: [", encoding="utf-8")
-        monkeypatch.setattr(pdd, "_ENTRY_CONTRACT", broken.as_posix())
+    def test_a_contract_that_no_longer_parses_skips_the_size_legs(self, tmp_path: Path, activate) -> None:
+        root = activate(tmp_path / "broken")
+        _live_contracts(root)
+        (root / "docs" / "contracts" / "decision-entry.yaml").write_text("size_governance: [", encoding="utf-8")
         assert pdd._size_findings(_draft(), "demo") == []
 
     @pytest.mark.parametrize("text", ["a: [", "other: 1\n"])
-    def test_a_key_in_an_unparseable_or_keyless_file_does_not_resolve(self, tmp_path: Path, monkeypatch, text: str) -> None:
+    def test_a_key_in_an_unparseable_or_keyless_file_does_not_resolve(self, tmp_path: Path, activate, text: str) -> None:
         (tmp_path / "k.yaml").write_text(text, encoding="utf-8")
-        monkeypatch.setattr(pdd, "ROOT", tmp_path)
+        activate(tmp_path)
         assert pdd._resolves_at_head("k.yaml", "a.b") is False
         assert pdd._resolves_at_head("absent.yaml", "a") is False

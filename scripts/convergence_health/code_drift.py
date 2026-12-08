@@ -279,8 +279,8 @@ def detect_ducklake_code_drift(
 # ---------------------------------------------------------------------------
 # Prod-class code-drift alarm (T2.43 / Decision 125/126)
 #
-# Mirrors detect_ducklake_code_drift exactly, scoped to the prod-class functions
-# named scheduled-agent-dispatcher and findings-processor, and their
+# Mirrors detect_ducklake_code_drift exactly, scoped to the prod-class function
+# named workflow-dispatcher, and its
 # deploy-records/prod/<function>.json records (read_deploy_record channel="prod"). ANY stale
 # function triggers exactly ONE deduped prod_code_drift rec (never one per function). Never
 # writes a deploy record; never redeploys; never runs build_lambda. Alarm-not-gate (priority
@@ -298,21 +298,15 @@ TELEMETRY_CONTENT_SOURCE_PATHSPECS: tuple[str, ...] = (
 PROD_SOURCE_PATHSPECS: tuple[str, ...] = (
     "src/data/handlers",
     "scripts/aws_profile.py",
-    "scripts/llm/github_models_client.py",
     "scripts/llm/client.py",
     "scripts/llm/utils.py",
-    "scripts/run_scheduled_agent.py",
     "scripts/s3_log_store.py",
     "scripts/tool_runtime.py",
     "config/lambda/data-pipeline",
     "config/lambda/scheduled_workflow_dispatcher",
 )
 
-_PROD_FUNCTION_NAMES: tuple[str, ...] = (
-    "agent-platform-scheduled-agent-dispatcher",
-    "agent-platform-findings-processor",
-    "agent-platform-workflow-dispatcher",
-)
+_PROD_FUNCTION_NAMES: tuple[str, ...] = ("agent-platform-workflow-dispatcher",)
 
 
 def _build_prod_drift_context(stale_functions: list[str], latest_sha: str, note: str = "") -> str:

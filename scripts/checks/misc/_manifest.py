@@ -34,15 +34,7 @@ ENTRIES: tuple[Entry, ...] = (
         name="validate_scheduled_agent_logs",
         module="scripts.checks.misc.validate_scheduled_agent_logs",
         attr="validate_scheduled_agent_logs",
-        pre=True,
-        pre_globs=(
-            "logs/**",
-            "scripts/checks/misc/**",
-            *COMMON_GLOBS,
-            "scripts/checks/registry.py",
-        ),
-        full_segment="full_after_lint",
-    ),
+    ),  # tier-demotion-approved: dec-302 retired with the scheduled agents (Decision 302 cl.2)
     Entry(
         name="validate_ghas_probe",
         module="scripts.checks.misc.validate_ghas_probe",
@@ -131,6 +123,20 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/settings/**",
             "scripts/paths/**",
         ),
+        full_segment="full_after_lint",
+    ),
+    # PLAN-agent-surface-registry (rec-6100): the review_by calendar leg is full tier only (Decision 210 cl.3 precedent).
+    Entry(
+        name="validate_capture_coverage",
+        module="scripts.checks.misc.validate_capture_coverage",
+        attr="validate_capture_coverage",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
+        name="validate_capture_review_by",
+        module="scripts.checks.misc.validate_capture_coverage",
+        attr="validate_capture_review_by",
         full_segment="full_after_lint",
     ),
 )

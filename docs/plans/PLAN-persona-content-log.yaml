@@ -1,0 +1,348 @@
+schema_version: 7
+implementation_declared: true
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-content-log
+intent: >-
+  A persona run records everything it saw and said, not only its replies: the litellm backend appends every message
+  it sends to the model (system prompt, opening input, assistant turns, tool result texts, repair messages) in order to
+  a content log beside its events file, and both hosts (the Actions egress launcher and the local_container adapter)
+  carry that log out of the container under their own size cap, so a large log never costs the verdict. This is the
+  persona-image half of capturing an agent's full content wherever it runs (rec-6079); storing it is rec-6082/rec-6085.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-content-log.yaml
+phase: >-
+  ad_hoc_rec (rec-6083, High, ws-agents-in-github, tag agent-capture-completeness). Names no tier_item, so the Tier Item
+  Freshness Gate is skipped. Rides the pending shared persona-image re-pin (Benjamin's card 2026-12-07 13:37Z).
+cites: [dec:205, dec:212, dec:290, dec:296, dec:298, dec:300]
+scope:
+  - file: src/persona_backends/events.py
+    action: Modify
+    purpose: >-
+      New ContentLog(path): append(message, turn, revision) writes one JSON line {"seq": n, "turn": t, "revision": r,
+      "message": message} (seq from 1 in send order; turn = the turn number of the first model call whose request
+      carries the message, i.e. turn records emitted so far plus one; revision = the run's revision count at append;
+      message is the exact dict sent, tool_call_id included, system content byte-identical to the rendered prompt that
+      rendered_prompt_sha256 hashes; json.dumps keeps its default ensure_ascii, so a lone surrogate cannot fail the
+      encode), flushed per line so a killed run leaves a prefix; the first exception of any kind at append (OSError,
+      ValueError, TypeError, UnicodeError) disables the log for the rest of the run and never raises. The file is
+      created at the first append, so a run that sends nothing leaves no file (absent), never an empty one. content_path(events_path) returns the sibling content.jsonl. Module docstring names the new
+      file and its declared losses (a run killed mid-line leaves a partial last line; a write error leaves a prefix).
+  - file: src/persona_backends/litellm_backend.py
+    action: Modify
+    purpose: >-
+      _Run takes an optional on_message sink. step() hands the sink every message of self.messages not yet logged
+      (tracked by one index) just before the transport call, so only messages actually sent are logged and each line's
+      turn is by construction the first call that carries it; messages built but never sent (a run refused before its
+      first call, a tool result or repair appended when max_turns or the wall-clock budget ends the run) are not logged,
+      and the log equals the conversation the model was sent. The terminal valid reply is never sent back, so it stays only in events (rec-6082
+      takes assistant turns from events and every other role from the log). run_persona gains on_message (default
+      None: behaviour unchanged).
+  - file: scripts/run_persona.py
+    action: Modify
+    purpose: >-
+      Builds ContentLog at content_path(args.events) (no file until the first append) and passes it as on_message. No new argument, so a newer launcher
+      and an older pinned image stay compatible (an older image just leaves no content.jsonl).
+  - file: scripts/personas/egress_launcher.py
+    action: Modify
+    purpose: >-
+      Run mode relays the log as text: read_events' guarded open (O_NOFOLLOW, regular file, size cap) is generalised
+      into one byte reader that read_events keeps using, and a content reader returns (text, status): absent when no
+      content.jsonl exists; oversize_or_unreadable when the guarded read refuses it (over MAX_CONTENT = 16 MiB raw, not
+      a regular file, a symlink, or unreadable), when the bytes are not strict UTF-8 (no replacement decoding), or when
+      the encoded form len(json.dumps(text)) exceeds MAX_CONTENT_ENCODED = 48 MiB (ensure_ascii turns one control byte
+      into a 6-byte escape, so the raw cap alone does not bound the printed line); else (text, ok). The run result gains content (string or
+      null) and content_status. The launcher never parses or logs the content. Probe mode unchanged. Not a persona-image
+      input (the egress floor installs it from main). NEAR_CAP (490 SLOC): net at most 10 lines, by the shared reader;
+      if it cannot fit, compact this file without behaviour change in the same PR, never a budget raise.
+  - file: scripts/personas/keyed_run.py
+    action: Modify
+    purpose: >-
+      MAX_STDIN rises from 8 MiB to 96 MiB, sized from the launcher's encoded worst cases: events are parsed JSON
+      re-dumped with ensure_ascii and default separators (at most 4 x MAX_RESULT: a compact 1E15 array re-dumps 4x), stdout is replacement-decoded text (at most 6 x MAX_RESULT,
+      each byte a 6-byte escape) and content is bounded encoded (MAX_CONTENT_ENCODED), plus 4 MiB slack, so a result
+      carrying a full content log is still read and the verdict recorded. A test pins MAX_STDIN >= 4 x MAX_RESULT +
+      6 x MAX_RESULT + MAX_CONTENT_ENCODED + 4 MiB, importing both modules' constants. The recorded results/<route>.json gains content_status (the
+      token only, never content: that file is a public artifact), and only when it is one of ok, absent,
+      oversize_or_unreadable; any other value or type records null. Content itself is not written anywhere by this plan;
+      rec-6085 stages it. NEAR_CAP (499 SLOC): one line only.
+  - file: src/persona_hosts/local_container/adapter.py
+    action: Modify
+    purpose: >-
+      Reads content.jsonl from the events dir before cleanup into RunImageResult.content (text or None) and
+      content_status, through a guarded read (os.open with O_RDONLY | O_NOFOLLOW | O_NONBLOCK, fstat S_ISREG, the
+      16 MiB cap, strict UTF-8), never read_text: the events dir is mode 0777 and container-owned, so a symlinked,
+      FIFO or directory content.jsonl is oversize_or_unreadable, the read never blocks, and no host file is read through
+      content.jsonl. The existing events.json read (adapter.py:176-177) has the same gaps and is rec-6099's, not this
+      plan's (Decision 59).
+  - file: src/persona_hosts/local_container/cli.py
+    action: Modify
+    purpose: >-
+      Writes the content text as content.jsonl beside events.json in --out when content is present, and always writes
+      content_status.txt holding the status token, so a local consumer can tell absent from oversize_or_unreadable.
+  - file: tests/persona_backends/test_tool_result_capture.py
+    action: Create
+    purpose: >-
+      The log equals the message list sent. ContentLog, content_path and the on_message call are imported or used
+      inside the tests, never at module top, so on origin/main the acceptance node fails as a test (TypeError on
+      on_message) rather than a collection error. A fake transport run with a read_tree tool call and a schema-invalid reply
+      yields system, opening, assistant, tool (full text), assistant, repair lines in order with seq 1..n, each turn the
+      first call carrying it; a message appended when max_turns ends the run is not logged; a write error disables the
+      log without failing the run and leaves the lines before it; every line is flushed as written (a reader sees it
+      before the run ends); on_message None changes nothing.
+  - file: tests/persona_backends/test_events.py
+    action: Modify
+    purpose: >-
+      Coverage mirror for events.py: ContentLog lines, creation at first append, and disablement on OSError and on an
+      unencodable value.
+  - file: tests/persona_backends/test_litellm_backend.py
+    action: Modify
+    purpose: >-
+      Coverage mirror for litellm_backend.py's on_message path (sink called before each transport call). NEAR_CAP (500
+      of 500 SLOC): the covering test fits by compacting this file without behaviour change and without removing or
+      renaming any node (graduated shard persona-image-role-input-no-fail-over keeps its node), measured against main
+      at build time, never a budget raise.
+  - file: tests/test_run_persona.py
+    action: Modify
+    purpose: Coverage mirror for run_persona.py's ContentLog wiring.
+  - file: tests/personas/test_egress_launcher_content.py
+    action: Create
+    purpose: >-
+      content and content_status for ok, absent, over the raw cap, a symlinked content.jsonl, invalid UTF-8, and a
+      16 MiB file of 0x01 control bytes whose encoded form passes MAX_CONTENT_ENCODED (all but ok and absent are
+      oversize_or_unreadable), with the verdict keys intact in every case. A new file because test_egress_launcher.py
+      is at its 500 SLOC cap.
+  - file: tests/persona_hosts/conformance_suite.py
+    action: Modify
+    purpose: >-
+      The one persona_compute_host suite (Decision 212 cl.1, Decision 205 cl.2) gains the content carry-out duty in a
+      new leg test_completed_run_carries_its_content_log: a completed run's content log holds the system and opening messages and, for a tool-using fixture, the tool texts;
+      test_cli_run_is_measured's exact --out listing adds content.jsonl and content_status.txt; test_dummy_key_never_reaches_stdout_or_events
+      also checks the content log. Any later host (fargate, sandbox_runtime) meets the duty through this suite, so no
+      ports.yaml coupling row is added. The hosts' reliance on the litellm backend writing content.jsonl beside
+      --events is not a Decision 212 cl.3 coupling: the hosts read it optionally and a backend that writes none (an
+      older image, or a future claude_cli backend) yields the typed status absent, never a failure.
+  - file: tests/personas/test_keyed_run.py
+    action: Modify
+    purpose: >-
+      A launcher result of 40 MiB (content included) is recorded with its verdict and content_status;
+      results/<route>.json holds no content; MAX_STDIN meets the pinned inequality in the keyed_run row (events 4x, stdout 6x, MAX_CONTENT_ENCODED, 4 MiB slack).
+  - file: tests/persona_hosts/local_container/test_adapter.py
+    action: Modify
+    purpose: >-
+      The adapter returns content and content_status from the events dir; a symlinked, FIFO (no writer), directory,
+      oversize or invalid-UTF-8 content.jsonl is oversize_or_unreadable, the call returns, and the symlink target is
+      never read.
+  - file: tests/persona_hosts/local_container/test_cli.py
+    action: Modify
+    purpose: The CLI writes content.jsonl beside events.json and content_status.txt.
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    This plan only produces the content log in the container and relays it to the host; nothing here moves items to a
+    store. The delivery pipeline is rec-6085's (stage) and rec-6084's (ingest), which carry the ledger; this plan's
+    non-delivered outcomes content_status absent and oversize_or_unreadable are typed in the result. A log cut short
+    (write error or killed run) still reads as ok; it shows as a gap between its last turn and the events' turns,
+    which rec-6082's producer reconciles and types.
+bundled_recommendations:
+  - rec-6083
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A persona run's content.jsonl holds every message the backend sent, in order, including full tool result texts and repair messages (tests/persona_backends/test_tool_result_capture.py::test_every_sent_message_is_logged_in_order).
+  - A content-log write failure never fails or changes the run (test_content_log_write_error_never_fails_the_run).
+  - The Actions launcher and the local adapter return the log text with a typed content_status (ok, absent, oversize_or_unreadable), and an oversize or malformed log yields content null with the verdict intact (tests/personas/test_egress_launcher_content.py::test_oversize_content_is_null_and_verdict_kept, tests/persona_hosts/local_container/test_adapter.py::test_symlinked_content_log_is_not_read).
+  - keyed_run records a result carrying a full-size content log and writes only the content_status token to the public results file (tests/personas/test_keyed_run.py::test_record_reads_large_result_and_records_content_status_only).
+  - rec-6083 closes on the build merge's Resolves trailer (VP step 5).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: New and touched nodes pass (daemon-free modules).
+    command: >-
+      bin/venv-python -m pytest tests/persona_backends/test_tool_result_capture.py tests/persona_backends/test_litellm_backend.py
+      tests/persona_backends/test_events.py tests/test_run_persona.py
+      tests/personas/test_egress_launcher.py tests/personas/test_egress_launcher_content.py tests/personas/test_keyed_run.py
+      tests/persona_hosts/local_container -q
+    expected: All nodes pass.
+    fix_if: Any node fails; fix the code, never the assertion.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole mirror modules that the fast and full tiers select from these scope files; a shard would duplicate them.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The whole persona_compute_host conformance suite (no -k), including the new leg
+      test_completed_run_carries_its_content_log, passes on the build PR. It needs a Docker daemon, which a cloud
+      session lacks, so it is read from ci.yml's "Persona image conformance (local_container suite)" step, which runs
+      because image inputs changed; the build names that run id in the PR body.
+    command: >-
+      gh api "repos/otl-labs/ontheloop/actions/runs?head_sha=$(git rev-parse HEAD)&per_page=100" --jq '[.workflow_runs[]
+      | select(.path == ".github/workflows/ci.yml" and .event == "pull_request")][0].id' | xargs -I{} gh api
+      "repos/otl-labs/ontheloop/actions/runs/{}/jobs?per_page=100" --jq '[.jobs[].steps[]? | select(.name | startswith("Persona
+      image conformance")) | .conclusion][0]'
+    expected: success (the conformance step of the PR head's CI run ran and passed; the build names that run id in the PR body).
+    fix_if: The conformance step fails or was skipped; fix the code on the branch.
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: Red before, green after on the acceptance node (new test file copied into a worktree of origin/main, then on the branch).
+    command: >-
+      PY=$(bin/venv-python -c 'import sys;print(sys.executable)') && W=$(mktemp -d) && git worktree add -q --detach "$W"
+      origin/main && cp tests/persona_backends/test_tool_result_capture.py "$W/tests/persona_backends/" && (cd "$W" &&
+      "$PY" -m pytest tests/persona_backends/test_tool_result_capture.py::test_every_sent_message_is_logged_in_order -q;
+      test $? -eq 1) && "$PY" -m pytest tests/persona_backends/test_tool_result_capture.py::test_every_sent_message_is_logged_in_order
+      -q; R=$?; git worktree remove --force "$W"; exit $R
+    expected: The worktree run exits exactly 1 (a test failure, not a collection, interpreter or wrapper error) and the branch run passes.
+    fix_if: The worktree run exits 0 (the node does not discriminate) or anything but 1, or the branch run fails.
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Full tier on the committed tree.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: Exit 0, final Validation Summary PASS, verify-head exit 0.
+    fix_if: Any check fails or the attestation does not match HEAD.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      After CI completes on the build PR head, no check run failed; after the squash merge, rec-6083 reads closed.
+      (gh REST is used because the GitHub MCP server is absent from threads, ruling 2026-11-30.)
+    command: >-
+      gh api "repos/otl-labs/ontheloop/commits/$(git rev-parse HEAD)/check-runs?per_page=100" --jq '[.check_runs[] |
+      select(.status == "completed" and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")]
+      | length' && bin/venv-python -c "from src.common.ducklake_reader_client import make_reader, fetch_recs_by_ids;
+      rows, _ = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-6083']); print(rows[0]['status'])"
+    expected: 0 failed completed check runs on the PR head, then status closed for rec-6083.
+    fix_if: A check failed (fix on the branch), or rec-6083 is still open after the merge (check the Resolves trailer).
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: src/persona_backends/events.py
+    behavior: ContentLog writes seq-numbered lines and disables itself on the first write error
+    verification_step: 1
+    test_selector: tests/persona_backends/test_tool_result_capture.py::test_content_log_write_error_never_fails_the_run
+    red_green_expectation: red before (no ContentLog), green after
+  - source: src/persona_backends/litellm_backend.py
+    behavior: every message sent to the model reaches the sink in order
+    verification_step: 3
+    test_selector: tests/persona_backends/test_tool_result_capture.py::test_every_sent_message_is_logged_in_order
+    red_green_expectation: red before, green after
+  - source: scripts/run_persona.py
+    behavior: the entry point writes content.jsonl beside the events file
+    verification_step: 1
+    test_selector: tests/persona_backends/test_tool_result_capture.py::test_run_persona_writes_content_beside_events
+    red_green_expectation: red before, green after
+  - source: scripts/personas/egress_launcher.py
+    behavior: typed content_status, and oversize drops content not the verdict
+    verification_step: 1
+    test_selector: tests/personas/test_egress_launcher_content.py::test_oversize_content_is_null_and_verdict_kept
+    red_green_expectation: red before, green after
+  - source: scripts/personas/keyed_run.py
+    behavior: a result with a full content log is read; only the status token is recorded
+    verification_step: 1
+    test_selector: tests/personas/test_keyed_run.py::test_record_reads_large_result_and_records_content_status_only
+    red_green_expectation: red before (8 MiB stdin cap; the test drives record_main through stdin, not record directly), green after
+  - source: src/persona_hosts/local_container/adapter.py
+    behavior: the local host carries the content log out
+    verification_step: 1
+    test_selector: tests/persona_hosts/local_container/test_adapter.py::test_run_image_returns_content_log
+    red_green_expectation: red before, green after
+  - source: src/persona_hosts/local_container/cli.py
+    behavior: the local CLI writes content.jsonl
+    verification_step: 1
+    test_selector: tests/persona_hosts/local_container/test_cli.py::test_cli_writes_content_log
+    red_green_expectation: red before, green after
+constraints:
+  - Content never reaches a public artifact, log or check output; only the content_status token is recorded publicly.
+  - Capture never fails, delays or changes a verdict (a write or read problem is a typed status).
+  - No new workflow, job or argument to run_persona (old image and new launcher stay compatible).
+  - Size relief by compaction or decomposition, never a budget raise (Decision 128).
+  - No rescue agents or workaround loops (Decision 55); never loosen a test (Decision 235).
+context:
+  - "Decision-scout r1 FLAGS_FOUND, both adopted: WARN 212 (conformance_suite.py gains the content carry-out leg; no ports.yaml row since later hosts meet the one suite), WARN 298 (item_outcomes pipeline false; delivery ledger is rec-6085/rec-6084). r2 FLAGS_FOUND: NOTE spirit 298 (a log cut short is untyped) adopted by narrowing item_outcomes and naming rec-6082's turn reconcile. r3 NO_FLAGS (after critique r2 added three coverage mirrors); RELATED 128: where a compaction cannot stay readable, decompose instead. CITE dec:205, dec:212, dec:290, dec:296, dec:298, dec:300. Decisions triaged: 249 of 249; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves NS.6 3/5."
+  - "Image timing: src/persona_backends/ and scripts/run_persona.py are persona-image inputs (config/persona_image.yaml build.copy); the shared re-pin thread holds for this build's merge (Benjamin card 2026-12-07 13:37Z). The launcher, keyed_run and local host files are host-side."
+  - "Live proof (content_status ok on a real Actions run) needs the re-pinned image: UNPROVEN here, owned by rec-6085, which stages the content end to end."
+  - "Consumers: rec-6082 (producer transcript rows) and rec-6085 (run-job staging) read content.jsonl / result.content; scope: /mnt/project-files/persona-transcripts-ducklake/SCOPE.md."
+  - "Caps: launcher MAX_RESULT 4 MiB each for events and stdout; read_tree max_total_bytes 8 MiB per persona, so tool texts alone can pass the old 8 MiB stdin cap. The launcher prints with ensure_ascii: a valid non-ASCII character grows up to 3x, a control byte or replacement character 6x (json.dumps of b'\\xff' decoded with replace, and of '\\x01', each 6 bytes), hence the encoded content bound and the 96 MiB MAX_STDIN, which also covers the pre-existing 6x stdout case."
+  - "Graduated shards kept (no node renamed or removed): keyed-run-registry-key, persona-findings-actions-lane-units, persona-image-twin-adapter, persona-verdict-fallback-run-units, persona-image-role-input-no-fail-over, persona-verdict-fixture-run-units, plan-critic-add-sequence, bridge-teardown-end-record-backend, litellm-attempt-capture-backend, litellm-call-record-events, run-persona-entry-point, run-persona-litellm-backend-loop."
+  - "red_overlap (2026-12-07 14:2x UTC, main d109f1d9): blocked (slo_breached) by rec-6033 (telemetry_send reds on a GitHub 5xx) and rec-6042 (CI Reform's validate_range_legs coverage); shared paths none. Deferral: neither red touches a scope file and this plan is not their repair. The build re-runs red_overlap before it starts and waits for any red that blocks it (Decision 226)."
+  - "Unbuilt plans sharing files: PLAN-persona-chain-onto-resolver (keyed_run.py), PLAN-persona-host-onto-resolver (local_container adapter and its test); whichever builds second rebases."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:a2446ea6053d81fe5fae20ebef857301ce899ba80e9c77795a25e600a0266874'}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:d957c7dd79b8173d87c2f43505fc4336f11c8e67ff8a96a863743e7f30b6a258'}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: PCL-5c-ESC, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/egress_launcher.py].purpose", subject: "strict UTF-8 and an encoded bound MAX_CONTENT_ENCODED 48 MiB; MAX_STDIN 96 MiB from encoded worst cases (6x per control byte, measured); 0x01 and invalid-UTF-8 tests keep the verdict", disposition: fixed}
+      - {id: PCL-5c-LINK, severity: blocking, origin: judgement, anchor: "scope[src/persona_hosts/local_container/adapter.py].purpose", subject: "adapter uses a guarded read (O_NOFOLLOW, S_ISREG, cap, strict UTF-8); symlink, oversize, invalid tests", disposition: fixed}
+      - {id: PCL-VP2-RED, severity: blocking, origin: mechanical, anchor: "verification_plan[step=2].command", subject: "red half (now step 3) runs the checkout's resolved interpreter and requires exit exactly 1", disposition: fixed}
+      - {id: PCL-VP1-DOCKER, severity: blocking, origin: judgement, anchor: "verification_plan[step=1].command", subject: "conformance suite split to step 2, whole suite, read from ci.yml's conformance step on the PR head; new leg named", disposition: fixed}
+      - {id: PCL-TURN, severity: nit, origin: judgement, anchor: "scope[src/persona_backends/litellm_backend.py].purpose", subject: "sink called in step() before the transport call; unsent messages never logged", disposition: fixed}
+      - {id: PCL-CLI-STATUS, severity: nit, origin: judgement, anchor: "scope[src/persona_hosts/local_container/cli.py].purpose", subject: "CLI always writes content_status.txt", disposition: fixed}
+      - {id: PCL-FLUSH, severity: nit, origin: judgement, anchor: "test_obligations[source=src/persona_backends/events.py]", subject: "capture test asserts per-line flush and the prefix after a write error", disposition: fixed}
+      - {id: PCL-CLOSE, severity: nit, origin: mechanical, anchor: "acceptance_criteria[4]", subject: "VP step 5 reads rec-6083 closed", disposition: fixed}
+      - {id: PCL-VP3-GH, severity: nit, origin: mechanical, anchor: "verification_plan[step=3].command", subject: "filters completed runs; gh REST named under the 2026-11-30 ruling", disposition: fixed}
+      - {id: PCL-GRAD1, severity: nit, origin: judgement, anchor: "verification_plan[step=1].graduation_waiver_reason", subject: "conformance suite left step 1; reason reworded", disposition: applied-wording}
+      - {id: PCL-AC, severity: nit, origin: judgement, anchor: "acceptance_criteria[2..3]", subject: "AC3 and AC4 name nodes", disposition: fixed}
+      - {id: PCL-PRE-STDOUT, severity: nit, origin: judgement, anchor: "context[4]", subject: "MAX_STDIN sized from encoded worst cases also covers 6x stdout; no separate rec", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: PCL2-5c-FIFO, severity: blocking, origin: judgement, anchor: "scope[src/persona_hosts/local_container/adapter.py].purpose", subject: "adapter guard adds O_NONBLOCK; FIFO and directory cases tested; claim narrowed to content.jsonl; events.json read filed as rec-6099", disposition: fixed}
+      - {id: PCL2-ESC4, severity: nit, origin: judgement, anchor: "scope[scripts/personas/keyed_run.py].purpose", subject: "events factor 4 (1E15 re-dump measured by critic) in purpose and pinned inequality", disposition: fixed}
+      - {id: PCL2-LOGEXC, severity: nit, origin: judgement, anchor: "scope[src/persona_backends/events.py].purpose", subject: "any append exception disables the log; ensure_ascii default kept", disposition: fixed}
+      - {id: PCL2-COV, severity: nit, origin: mechanical, anchor: scope, subject: "mirror rows test_events.py, test_litellm_backend.py, test_run_persona.py added and in VP 1", disposition: fixed}
+      - {id: PCL2-VP3-IMPORT, severity: nit, origin: mechanical, anchor: "verification_plan[step=3].command", subject: "new names imported inside tests so origin/main fails as a test", disposition: fixed}
+      - {id: PCL2-KR-TOKEN, severity: nit, origin: judgement, anchor: "scope[scripts/personas/keyed_run.py].purpose", subject: "only the three tokens recorded, else null", disposition: fixed}
+      - {id: PCL2-EMPTY, severity: nit, origin: judgement, anchor: "scope[scripts/run_persona.py].purpose", subject: "file created at first append; nothing sent means absent", disposition: fixed}
+      - {id: PCL2-KR-RED, severity: nit, origin: judgement, anchor: "test_obligations[source=scripts/personas/keyed_run.py]", subject: "red test drives record_main through stdin", disposition: fixed}
+      - {id: PCL2-COUPLING, severity: nit, origin: judgement, anchor: "context[0]", subject: "conformance row says why the optional read with typed absent is not a 212 cl.3 coupling", disposition: fixed}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:c407ba678413bd0c431132cae4b8cb90e7b5ad49a900e9ef0a7adae768f2e5dd'}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: PCL3-STALE3X, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_keyed_run.py].purpose", subject: "row names the pinned inequality instead of 3x", disposition: applied-wording}
+      - {id: PCL3-DEFAULTS, severity: nit, origin: mechanical, anchor: "scope[src/persona_hosts/local_container/adapter.py].purpose", subject: "build note: RunImageResult's new fields default to content None and content_status 'absent' so existing positional callers (test_cli.py) keep working", disposition: build-note}
+      - {id: PCL3-ABSENT, severity: nit, origin: judgement, anchor: "scope[scripts/personas/egress_launcher.py].purpose", subject: "build note: absent means ENOENT from the guarded open (never a link-following exists()); both readers get a dangling-symlink case that expects oversize_or_unreadable", disposition: build-note}
+      - {id: PCL3-COV-EVENTS, severity: nit, origin: mechanical, anchor: "scope[tests/persona_backends/test_events.py].purpose", subject: "build note: test_events.py also covers content_path and the already-disabled early return (events.py mirror-only coverage must stay 100%)", disposition: build-note}
+      - {id: PCL3-LOSSES, severity: nit, origin: judgement, anchor: "scope[src/persona_backends/events.py].purpose", subject: "build note: docstring also declares cold-start probe messages unlogged and a transport_exception abort leaving logged turns with no events turn record", disposition: build-note}
+      - {id: PCL3-SIZE, severity: nit, origin: judgement, anchor: "scope[tests/persona_backends/test_litellm_backend.py].purpose", subject: "build note: if compaction is unreadable, make test_litellm_backend a Decision 131 test package (siblings do not count for coverage), keeping shard node ids", disposition: build-note}
+      - {id: PCL3-KR-LINE, severity: nit, origin: mechanical, anchor: "scope[scripts/personas/keyed_run.py].purpose", subject: "build note: add content_status as an entry of the recorded dict literal (keyed_run.py:539-545) with tuple membership, which fits 127 chars; the statement form does not", disposition: build-note}
+      - {id: PCL3-OBL-RP, severity: nit, origin: mechanical, anchor: "test_obligations[source=scripts/run_persona.py]", subject: "build note: test_tool_result_capture.py also holds test_run_persona_writes_content_beside_events (the run_persona obligation node)", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - events.py ContentLog and content_path; litellm_backend.py on_message helper; run_persona.py wiring.
+  - egress_launcher.py content reader and result keys; keyed_run.py MAX_STDIN and content_status.
+  - local_container adapter.py and cli.py.
+  - Tests per scope.
+  - Execute Verification Plan - run each step; loop until pass (Decision 55)
+  - 'Report: what was implemented, verification results'
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/persona_hosts/conformance_suite.py::test_cli_run_is_measured"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/persona_hosts/conformance_suite.py::test_dummy_key_never_reaches_stdout_or_events"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"

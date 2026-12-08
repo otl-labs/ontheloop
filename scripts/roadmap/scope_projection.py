@@ -25,11 +25,9 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from scripts.paths import role
 from scripts.roadmap import platform_roadmap
 from scripts.roadmap.platform_roadmap import TierItem
-
-ROOT = Path(__file__).resolve().parent.parent.parent
-DEFAULT_ROADMAP_PATH = ROOT / "docs" / "ROADMAP-PLATFORM.yaml"
 
 # Truncation length for a projected item's `intent` field (word-count discipline on the
 # decision-scout report; see .claude/skills/decision-scout/SKILL.md step 8b).
@@ -99,9 +97,9 @@ def project_items(items: Iterable[TierItem], scope_paths: Sequence[str]) -> list
     return projected
 
 
-def project(scope_paths: Sequence[str], roadmap_path: str | Path = DEFAULT_ROADMAP_PATH) -> list[dict[str, Any]]:
+def project(scope_paths: Sequence[str], roadmap_path: str | Path | None = None) -> list[dict[str, Any]]:
     """Load the roadmap at `roadmap_path` and project `scope_paths` against its tier_items."""
-    doc = platform_roadmap.load(roadmap_path)
+    doc = platform_roadmap.load(roadmap_path if roadmap_path is not None else role("roadmap"))
     return project_items(doc.tier_items, scope_paths)
 
 

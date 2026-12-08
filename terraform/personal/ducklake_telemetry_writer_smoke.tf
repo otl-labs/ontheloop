@@ -122,12 +122,11 @@ resource "aws_lambda_function" "ducklake_telemetry_writer_smoke" {
 
   environment {
     variables = {
-      TELEMETRY_META_SCHEMA         = local.ducklake_smoke_meta_schema
-      TELEMETRY_DATA_PATH           = local.ducklake_smoke_data_path
-      TELEMETRY_BLOB_ROOT           = local.ducklake_telemetry_smoke_blob_root
-      DUCKLAKE_EXTENSION_DIRECTORY  = local.ducklake_extension_dir
-      DUCKLAKE_FIELD_SEMANTICS_PATH = "/var/task/config/lambda/ducklake/field_semantics.yaml"
-      TELEMETRY_DSN_PARAMETER       = local.secret_parameter_names.telemetry_writer_dsn
+      TELEMETRY_META_SCHEMA        = local.ducklake_smoke_meta_schema
+      TELEMETRY_DATA_PATH          = local.ducklake_smoke_data_path
+      TELEMETRY_BLOB_ROOT          = local.ducklake_telemetry_smoke_blob_root
+      DUCKLAKE_EXTENSION_DIRECTORY = local.ducklake_extension_dir
+      TELEMETRY_DSN_PARAMETER      = local.secret_parameter_names.telemetry_writer_dsn
     }
   }
 

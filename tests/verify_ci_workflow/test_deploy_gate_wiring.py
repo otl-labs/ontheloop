@@ -30,10 +30,8 @@ _DELETED_PUSH_GLOBS = {
     "deploy-prod-lambdas.yml": [
         "src/data/handlers/**",
         "scripts/aws_profile.py",
-        "scripts/llm/github_models_client.py",
         "scripts/llm/client.py",
         "scripts/llm/utils.py",
-        "scripts/run_scheduled_agent.py",
         "scripts/s3_log_store.py",
         "scripts/tool_runtime.py",
         "config/lambda/data-pipeline/**",
@@ -180,3 +178,12 @@ def test_prod_smoke_job_freshness_and_smoke_cover_the_workflow_dispatcher() -> N
         (_WORKFLOWS.parents[1] / "config/lambda/scheduled_workflow_dispatcher/schedules.yaml").read_text(encoding="utf-8")
     )
     assert "d.get('schedules') == " + repr(sorted(register["schedules"])) in run
+
+
+def test_prod_smoke_job_invokes_no_retired_function() -> None:
+    steps = _load("deploy-prod-lambdas.yml")["jobs"]["smoke"]["steps"]
+    retired = ("agent-platform-scheduled-agent-dispatcher", "agent-platform-findings-processor")
+    for step in steps:
+        text = f"{step.get('name', '')} {step.get('run', '')}"
+        for name in retired:
+            assert name not in text, (step.get("name"), name)

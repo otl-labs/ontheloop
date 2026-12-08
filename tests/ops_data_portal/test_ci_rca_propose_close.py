@@ -21,9 +21,9 @@ import pytest
 
 duckdb = pytest.importorskip("duckdb")
 
-from scripts.ops_portal import ci_rca_schema as _ci_rca_schema_mod  # noqa: E402
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS  # noqa: E402
 from tests.fixtures.ops_rec_rows import reader_rec_row  # noqa: E402
+from tests.fixtures.portal_project import use_portal_root  # noqa: E402
 
 _CI_RCA_FIELDS = {
     **_VALID_FIELDS,
@@ -224,9 +224,10 @@ class TestBundleAbsentFailLoud:
         import scripts.ops_data_portal as p
 
         ctx = self._ctx_v2()  # no evidence_bundle_ref, no rca_confidence
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
-        with patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file):
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="CI_RCA_BUNDLE_ABSENT"):
                 p._run_ci_rca_cross_check(ctx)
 
@@ -236,10 +237,11 @@ class TestBundleAbsentFailLoud:
 
         ctx = self._ctx_v2()
         ctx["rca_confidence"] = "undetermined"
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
         with (
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
+            use_portal_root(tmp_path),
             caplog.at_level(logging.WARNING, logger="scripts.ops_data_portal"),
         ):
             p._run_ci_rca_cross_check(ctx)  # must not raise
@@ -286,7 +288,7 @@ class TestEvidenceS3Existence:
         ctx["evidence_bundle_ref"] = {"sha256": "a" * 64, "s3_uri": self._S3_URI, "upload_status": "ok"}
         mock_client = MagicMock()
         mock_client.head_object.return_value = {}
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx, s3_client_factory=lambda: mock_client)  # must not raise
         mock_client.head_object.assert_called_once()
 
@@ -298,11 +300,11 @@ class TestEvidenceS3Existence:
         ctx["evidence_bundle_ref"] = {"sha256": "a" * 64, "s3_uri": self._S3_URI, "upload_status": "ok"}
         mock_client = MagicMock()
         mock_client.head_object.side_effect = Exception("404 NoSuchKey")
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
+            use_portal_root(tmp_path),
         ):
             with pytest.raises(ValueError, match="CI_RCA_EVIDENCE_S3_MISSING"):
                 p._run_ci_rca_cross_check(ctx, s3_client_factory=lambda: mock_client)
@@ -316,7 +318,7 @@ class TestEvidenceS3Existence:
         mock_client = MagicMock()
         mock_client.head_object.side_effect = Exception("404 NoSuchKey")
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             caplog.at_level(logging.WARNING, logger="scripts.ops_data_portal"),
         ):
             p._run_ci_rca_cross_check(ctx, s3_client_factory=lambda: mock_client)  # must not raise
@@ -330,7 +332,7 @@ class TestEvidenceS3Existence:
         ctx["evidence_bundle_ref"] = {"sha256": "a" * 64, "s3_uri": self._S3_URI, "upload_status": "upload_failed"}
         mock_client = MagicMock()
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             caplog.at_level(logging.WARNING, logger="scripts.ops_data_portal"),
         ):
             p._run_ci_rca_cross_check(ctx, s3_client_factory=lambda: mock_client)  # must not raise
@@ -345,11 +347,11 @@ class TestEvidenceS3Existence:
         ctx["evidence_bundle_ref"] = {"sha256": "a" * 64, "s3_uri": self._S3_URI, "upload_status": "ok"}
         mock_client = MagicMock()
         mock_client.head_object.side_effect = Exception("AccessDenied: permission denied")
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
+            use_portal_root(tmp_path),
             caplog.at_level(logging.WARNING, logger="scripts.ops_data_portal"),
         ):
             p._run_ci_rca_cross_check(ctx, s3_client_factory=lambda: mock_client)  # must not raise
@@ -406,9 +408,10 @@ class TestWarnModeRejectMarker:
         import scripts.ops_data_portal as p
 
         deficient_ctx = {**_VALID_CONTEXT_V2, "why_chain": ["short", "also short", "still short"]}
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
-        with patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file):
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="CI_RCA_STRICT_MODE=strict"):
                 p.file_rec(dict(_CI_RCA_FIELDS), context_v2_json=deficient_ctx)
         assert "warn_mode_reject" not in deficient_ctx
@@ -427,9 +430,10 @@ class TestWarnModeRejectMarker:
         import scripts.ops_data_portal as p
 
         ctx = self._ctx_v2()
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
-        with patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file):
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="CI_RCA_STRICT_MODE=strict"):
                 p._run_ci_rca_cross_check(ctx)
         assert "warn_mode_reject" not in ctx
@@ -446,7 +450,7 @@ class TestWarnModeRejectMarker:
         }
         mock_client = MagicMock()
         mock_client.head_object.side_effect = Exception("404 NoSuchKey")
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx, s3_client_factory=lambda: mock_client)  # must not raise
         assert ctx["warn_mode_reject"]["reasons"] == ["s3_missing"]
 
@@ -470,7 +474,7 @@ class TestWarnModeRejectMarker:
         )
         ctx = self._ctx_v2(earliest_viable_gate="pre")
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)  # must not raise
         assert ctx["warn_mode_reject"]["reasons"] == ["cross_check_check_2"]
 

@@ -9,17 +9,21 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from scripts.contract_rules import parse_yaml
+from scripts.paths import CONTRACTS_REL, role_rel
 
 if TYPE_CHECKING:
     from scripts.roadmap.plan_lint import Ctx
 
 _PY_LIMIT = 500
 _NEAR_CAP_DENOMINATOR = 20
-_PLAN_PATH_PREFIX = "docs/plans/PLAN-"
 _PROSE_NOTE = (
     "the prose ratchet pins every entry to its measured size: a shrinking edit lowers its entry, growth needs compaction "
     "or a `# raise-approved` marker"
 )
+
+
+def _plan_path_prefix() -> str:
+    return role_rel("plans") + "PLAN-"
 
 
 def _load(path: Path) -> Any:
@@ -30,7 +34,7 @@ def _load(path: Path) -> Any:
 
 
 def _prose_budgets(root: Path) -> dict[str, int]:
-    data = _load(root / "config" / "prose_budgets.yaml")
+    data = _load(root / role_rel("prose_budgets"))
     flat: dict[str, int] = {}
     for section in (data or {}).values() if isinstance(data, dict) else []:
         if isinstance(section, dict):
@@ -40,7 +44,7 @@ def _prose_budgets(root: Path) -> dict[str, int]:
 
 def _py_sloc_limit(root: Path, rel: str, text: str) -> tuple[int, int, str]:
     sloc = len([ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")])
-    data = _load(root / "config" / "sloc_budgets.yaml")
+    data = _load(root / role_rel("sloc_budgets"))
     budgets = data.get("budgets") if isinstance(data, dict) else None
     limit = budgets.get(rel, _PY_LIMIT) if isinstance(budgets, dict) else _PY_LIMIT
     return sloc, int(limit), "SLOC"
@@ -88,7 +92,7 @@ def _byte_note(root: Path, rel: str, text: str, data_only: bool = False) -> tupl
     limit = int(row["max_bytes"])
     directory, _, name = rel.rpartition("/")
     roster = reg.get("byte_budgets") or {}
-    if directory == "docs/contracts" and isinstance(roster.get(name), int):
+    if directory == CONTRACTS_REL and isinstance(roster.get(name), int):
         limit = int(roster[name])
     per_line = size // max(1, _classify.effective_lines(text))
     near = (limit - size) * _NEAR_CAP_DENOMINATOR < limit
@@ -142,7 +146,7 @@ def size_headroom(ctx: Ctx) -> list[str]:
 
 def _recent_plan_paths(root: Path) -> list[str]:
     done = subprocess.run(
-        ["git", "log", "--diff-filter=A", "--since=30.days", "--name-only", "--pretty=format:", "--", "docs/plans/"],
+        ["git", "log", "--diff-filter=A", "--since=30.days", "--name-only", "--pretty=format:", "--", role_rel("plans")],
         cwd=root,
         capture_output=True,
         text=True,
@@ -152,11 +156,11 @@ def _recent_plan_paths(root: Path) -> list[str]:
     )
     if done.returncode != 0:
         return []
-    return sorted({p for p in done.stdout.splitlines() if p.startswith(_PLAN_PATH_PREFIX) and p.endswith(".yaml")})
+    return sorted({p for p in done.stdout.splitlines() if p.startswith(_plan_path_prefix()) and p.endswith(".yaml")})
 
 
 def unbuilt_same_file(ctx: Ctx) -> list[str]:
-    own = ctx.plan.get("plan_path") or f"{_PLAN_PATH_PREFIX}{ctx.plan.get('slug')}.yaml"
+    own = ctx.plan.get("plan_path") or f"{_plan_path_prefix()}{ctx.plan.get('slug')}.yaml"
     mine = {r["file"] for r in ctx.scope}
     lines = []
     for rel in _recent_plan_paths(ctx.root):

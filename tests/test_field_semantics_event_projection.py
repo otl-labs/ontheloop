@@ -258,7 +258,7 @@ def test_maintenance_policy_absent_from_sidecar_raises(tmp_path: Path) -> None:
     maintenance_policy must raise (KeyError), never silently emit a projection without it."""
     sidecar_path = _ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
     sidecar = yaml.safe_load(sidecar_path.read_text(encoding="utf-8"))
-    del sidecar["maintenance_policy"]
+    del sidecar["adapters"]["ducklake"]["maintenance_policy"]
     tmp_sidecar = tmp_path / "field_semantics.static.yaml"
     tmp_sidecar.write_text(yaml.dump(sidecar), encoding="utf-8")
 

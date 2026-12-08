@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -201,3 +202,106 @@ def expected_trailer(
     steps = proof_file.gated_steps(plan)
     first = proof_file.all_pass(proof_at_head, steps) and not proof_file.all_pass(proof_at_base, steps)
     return bundled if first else []
+
+
+def _own_rec_pattern(rec: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(rec)}(?![0-9])")
+
+
+def circular_steps(plan: dict[str, Any] | None) -> list[str]:
+    """One self-explaining message per gated step whose command names one of the plan's own bundled recs.
+
+    A proof-gated plan's bundled recs close, and its Resolves trailer lands, only at the first all-PASS proof merge, so
+    a gated step that reads the rec closed or finds the merge by that trailer can never pass. Malformed input fails
+    closed; an absent command key is validate_plan_documents' concern."""
+    plan = plan or {}
+    recs = plan.get("bundled_recommendations")
+    if recs is None:
+        recs = []
+    if not isinstance(recs, list) or not all(isinstance(r, str) for r in recs):
+        return ["bundled_recommendations is present but not a list of strings (the plan cannot be checked)"]
+    gated = set(proof_file.gated_steps(plan))
+    messages: list[str] = []
+    for step in plan.get("verification_plan") or []:
+        if not isinstance(step, dict) or step.get("step") not in gated or "command" not in step:
+            continue
+        number, command = step["step"], step["command"]
+        if not isinstance(command, str):
+            messages.append(f"step {number}: command is not a string (the plan cannot be checked)")
+            continue
+        named = [r for r in recs if _own_rec_pattern(r).search(command)]
+        if named:
+            messages.append(
+                f"step {number}: its command names its own bundled rec(s) {', '.join(named)}. A proof-gated plan's "
+                "bundled recs close, and its Resolves trailer lands, only at the first all-PASS proof merge, which "
+                "needs this step's PASS first, so the step cannot pass by this plan's own proof route. Fix: keep the "
+                "step's number, after_merge and after_merge_due_days, make it prove the merge with a check on main "
+                "(such as the acceptance node passing on origin/main at the implementation merge), and drop any "
+                "rec-closed read (the merge closeout proves closure; docs/contracts/post-merge-proof.yaml authoring)."
+            )
+    return messages
+
+
+def own_rec_read_steps(plan: dict[str, Any] | None, base_plan: dict[str, Any] | None) -> list[str]:
+    """One self-explaining message per new or edited ungated post-deploy step naming one of the plan's own bundled recs.
+
+    Before merge such a rec reads open and no reader runs the step after, so it can never pass; gated steps are
+    circular_steps' case. A step is new when base_plan is None or no base step with its number has the same command.
+    Malformed input fails closed like circular_steps."""
+    plan = plan or {}
+    recs = plan.get("bundled_recommendations")
+    if recs is None:
+        recs = []
+    if not isinstance(recs, list) or not all(isinstance(r, str) for r in recs):
+        return ["bundled_recommendations is present but not a list of strings (the plan cannot be checked)"]
+    gated = set(proof_file.gated_steps(plan))
+    unchanged = {
+        (b.get("step"), b.get("command")) for b in (base_plan or {}).get("verification_plan") or [] if isinstance(b, dict)
+    }
+    messages: list[str] = []
+    for step in plan.get("verification_plan") or []:
+        if not isinstance(step, dict) or step.get("phase") != "post-deploy" or step.get("after_merge"):
+            continue
+        if step.get("step") in gated or "command" not in step:
+            continue
+        number, command = step.get("step"), step["command"]
+        if not isinstance(command, str):
+            messages.append(f"step {number}: command is not a string (the plan cannot be checked)")
+            continue
+        if base_plan is not None and (number, command) in unchanged:
+            continue
+        named = [r for r in recs if _own_rec_pattern(r).search(command)]
+        if named:
+            messages.append(
+                f"step {number}: its command names its own bundled rec(s) {', '.join(named)}. Before merge the rec "
+                "reads open and no reader runs a post-deploy step after merge, so the step can never pass. Fix: drop "
+                "the step; the merge closeout proves closure (docs/contracts/post-merge-proof.yaml authoring, "
+                "step_shapes)."
+            )
+    return messages
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`--circular <plan path>...`: print each circular_steps message; exit 1 on any, 0 on none, 2 on an unreadable plan."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) < 2 or args[0] != "--circular":
+        print("usage: post_merge_proof --circular <plan path>...", file=sys.stderr)
+        return 2
+    status = 0
+    for path in args[1:]:
+        try:
+            plan = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            print(f"{path}: unreadable: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(plan, dict):
+            print(f"{path}: not a mapping", file=sys.stderr)
+            return 2
+        for message in circular_steps(plan):
+            print(f"{path}: {message}")
+            status = status or 1
+    return status
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

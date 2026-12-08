@@ -26,6 +26,7 @@ import yaml
 from scripts.checks import _common, registry
 from src.common.ducklake_maintenance_scope import VERB_UNIVERSE
 from src.common.ducklake_maintenance_scope import class_universe as _scope_class_universe
+from src.common.ducklake_partition_spec import ducklake_adapter
 
 
 def __getattr__(name: str) -> Path:
@@ -37,7 +38,7 @@ def __getattr__(name: str) -> Path:
 def _declared_class_universe() -> set[str]:
     """The live table-class universe: delegates to ducklake_maintenance_scope.class_universe over
     the live (generated) field_semantics registry -- ONE source of truth for the smoke_harness
-    gating rule (declared only when field_semantics carries a `tables:` block), still independent
+    gating rule (declared only when field_semantics carries an adapters.ducklake.smoke_harness.tables block), still independent
     of the matrix's own keys."""
     from src.common.ducklake_scd2_schema import load_field_semantics
 
@@ -47,7 +48,7 @@ def _declared_class_universe() -> set[str]:
 
 def _load_matrix(sidecar_path: Path) -> dict[str, Any]:
     doc = yaml.safe_load(sidecar_path.read_text(encoding="utf-8"))
-    return doc.get("maintenance_policy") or {}
+    return ducklake_adapter(doc).get("maintenance_policy") or {}
 
 
 @registry.register("validate_maintenance_policy_matrix", owner="platform")

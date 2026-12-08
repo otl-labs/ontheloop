@@ -91,7 +91,7 @@ def _tree(tmp_path: Path) -> dict[str, str]:
         {"number": 80, "currency": "superseded_pointer", "live": True, "status": "x", "superseded_by": 81, "supersedes": []},
     ]
     files = {
-        pfl.DECISIONS_INDEX: json.dumps({"decisions": rows}),
+        pfl.decisions_index_rel(): json.dumps({"decisions": rows}),
         "docs/contracts/my-c.yaml": yaml.safe_dump({"a-b": {"c": {"d": 1}}, "top": 1}),
         "docs/plans/PLAN-other.yaml": yaml.safe_dump({"context": ["prose", GOOD, ASKED]}),
     }
@@ -224,7 +224,7 @@ class TestEdgeInputs:
         assert pfl.fork_records("not a list") == []
 
     def test_unparseable_decisions_index_fails_loudly(self) -> None:
-        read = {pfl.DECISIONS_INDEX: "{not json"}.get
+        read = {pfl.decisions_index_rel(): "{not json"}.get
         assert {f.rule for f in _fails(_line(), read)} == {"pointer-unresolved"}
 
     def test_unparseable_contract_with_an_anchor_fails(self) -> None:
@@ -240,7 +240,7 @@ class TestEdgeInputs:
     def test_successor_falls_back_to_the_supersedes_holder_then_to_nothing(self) -> None:
         def index(extra: list[dict]) -> object:
             rows = [{"number": 5, "currency": "superseded_compacted", "live": True, "status": "x"}, *extra]
-            return {pfl.DECISIONS_INDEX: json.dumps({"decisions": rows})}.get
+            return {pfl.decisions_index_rel(): json.dumps({"decisions": rows})}.get
 
         text = _line(precedent="Decision 5")
         assert "Decision 6" in _fails(text, index([{"number": 6, "supersedes": [5]}]))[0].message

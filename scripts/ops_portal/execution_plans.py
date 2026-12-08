@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from typing import Optional
 
-from scripts.ops_portal._common import ROOT
 from scripts.ops_portal.cache import _refresh_cache_after_write
 from scripts.ops_portal.writer_transport import _ducklake_write
+from scripts.paths import current
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,11 @@ logger = logging.getLogger(__name__)
 # this cache is a one-row-per-rec_id CURRENT projection (upsert_cache_row semantics, the same shape
 # as RECS_JSONL/DECISIONS_JSONL); collapsing the executor's append log onto that shape would destroy
 # its per-revision history.
-EXECUTION_PLANS_JSONL = ROOT / "logs" / ".execution-plans-index.jsonl"
+
+
+def execution_plans_jsonl() -> Path:
+    return current().project_root / "logs" / ".execution-plans-index.jsonl"
+
 
 # Columns whose DuckLake sql_type is VARCHAR-carrying-JSON (config/lambda/ducklake/field_semantics.static.yaml).
 _JSON_BLOB_FIELDS = ("steps", "critique_history")
@@ -70,5 +75,5 @@ def save_execution_plan(plan_dict: dict, profile: Optional[str] = None) -> bool:
     # never reaches the wire.
     cache_record = dict(merged)
     cache_record.setdefault("id", cache_record.get("rec_id"))
-    _refresh_cache_after_write("ops_execution_plans", cache_record, response, EXECUTION_PLANS_JSONL)
+    _refresh_cache_after_write("ops_execution_plans", cache_record, response, execution_plans_jsonl())
     return True

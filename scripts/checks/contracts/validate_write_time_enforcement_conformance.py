@@ -3,14 +3,15 @@
 Every table the DuckLake writer can write must be accounted for by exactly one arm, and for every contract-backed table what
 the contract DECLARES equals what the writer ENFORCES: the declared write-decidable rules (scripts.contract_rules, the one
 reader) are compared kind by kind with the RowRules the engine builds from that table's generated field_semantics.yaml entry
-(the object the writer evaluates). Inventory = the writer's own registries: every ops_tables key and the `tables:` block of
-field_semantics.yaml, plus the control registry (the same union validate_table_registration treats as writer-reachable).
+(the object the writer evaluates). Inventory = the writer's own registries: every ops_tables key and the
+adapters.ducklake.smoke_harness.tables block of field_semantics.yaml, plus the control registry
+(the same union validate_table_registration treats as writer-reachable).
 
 Arms: (1) contract SCD2 or event table: declared equals enforced; (2) control table: not_null only, on exactly the columns
 the control registry marks nullable false; (3) contract-less dormant table: write_boundary dormant and a pending_contract
 row_rule_source whose owner resolves to a roadmap criterion; (4) smoke table: the frozen id with a smoke_harness
-disposition; (5) the `tables:` block holds exactly the smoke harness pair. Imports scripts.contract_rules,
-src.row_rules.rules, src.common.ducklake_control_tables and PyYAML only.
+disposition; (5) the adapters.ducklake.smoke_harness.tables block holds exactly the smoke harness pair.
+Imports scripts.contract_rules, src.row_rules.rules, src.common.ducklake_control_tables and PyYAML only.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import yaml
 from scripts import contract_rules
 from scripts.checks import _common, registry
 from src.common import ducklake_control_tables as control
+from src.common.ducklake_partition_spec import ducklake_adapter
 from src.common.ducklake_write_rules import WRITER_REFERENCE_KINDS, json_object_columns, json_object_spec, reference_columns
 from src.row_rules.rules import (
     EXEMPTABLE_LEGS,
@@ -291,9 +293,11 @@ def conformance_errors(
     errors: list[str] = []
     examined = 0
     ops_tables = fs.get("ops_tables") or {}
-    if set((fs.get("tables") or {})) != SMOKE_PAIR:
+    smoke_tables = (ducklake_adapter(fs).get("smoke_harness") or {}).get("tables") or {}
+    if set(smoke_tables) != SMOKE_PAIR:
         errors.append(
-            f"field_semantics tables: block holds {sorted(fs.get('tables') or {})}, expected exactly {sorted(SMOKE_PAIR)}"
+            f"field_semantics adapters.ducklake.smoke_harness.tables holds {sorted(smoke_tables)}, "
+            f"expected exactly {sorted(SMOKE_PAIR)}"
         )
     for table in sorted(set(ops_tables) | set(control_names)):
         entry = ops_tables.get(table)

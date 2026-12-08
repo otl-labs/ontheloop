@@ -28,15 +28,13 @@ from scripts.decisions_md import (
     iter_placeholder_headings,
 )
 from scripts.north_star_models import load_north_star
+from scripts.paths import contract, current, role, role_rel
 from scripts.roadmap import approved_text
 
-ROOT = Path(__file__).resolve().parents[2]
-_ENTRY_CONTRACT = "docs/contracts/decision-entry.yaml"
-_KIND_CONTRACT = "docs/contracts/decision-kind.yaml"
-_DECISIONS = ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md")
-_DECISIONS_MD = "docs/DECISIONS.md"
+_ENTRY_CONTRACT = "decision-entry.yaml"
+_KIND_CONTRACT = "decision-kind.yaml"
+_NORTH_STAR = "north-star.yaml"
 _CONCRETE_NUMBER = "assign at implementation: Decision 217 cl.5"
-_EXEMPTIONS = "config/decision_options_exemptions.yaml"
 
 
 @dataclass(frozen=True)
@@ -48,9 +46,9 @@ class Finding:
     detail: str
 
 
-def _read_yaml(rel: str) -> dict:
+def _read_yaml(name: str) -> dict:
     try:
-        data = yaml.safe_load((ROOT / rel).read_text(encoding="utf-8"))
+        data = yaml.safe_load(contract(name).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -77,7 +75,7 @@ def _strings(node: Any) -> Iterator[str]:
 
 def _existing_headings(root: Path) -> set[tuple[int, str]]:
     found: set[tuple[int, str]] = set()
-    for rel in _DECISIONS:
+    for rel in (role_rel("decisions"), role_rel("decisions_archive")):
         try:
             content = (root / rel).read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -88,7 +86,7 @@ def _existing_headings(root: Path) -> set[tuple[int, str]]:
 
 def _resolves_at_head(path: str, dotted: str) -> bool:
     try:
-        parsed = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+        parsed = yaml.safe_load((current().project_root / path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return False
     return envelope_rules.dotted_value(parsed, dotted)[0]
@@ -106,8 +104,7 @@ def _delegation_findings(env: dict, bound_files: set[str], meta: dict) -> list[F
             found.append((severity, "delegates", f"delegates key {item['key']!r} does not resolve at head"))
     found += [("FAIL", "plan", i) for i in envelope_rules.plan_issues(env)]
     found += [
-        ("WARN", "plan", i)
-        for i in envelope_rules.plan_warnings(env, lambda s: (ROOT / "docs/plans" / f"PLAN-{s}.yaml").exists())
+        ("WARN", "plan", i) for i in envelope_rules.plan_warnings(env, lambda s: (role("plans") / f"PLAN-{s}.yaml").exists())
     ]
     return [Finding("", "", sev, field, detail) for sev, field, detail in found]
 
@@ -115,14 +112,14 @@ def _delegation_findings(env: dict, bound_files: set[str], meta: dict) -> list[F
 def _size_findings(block: str, slug: str | None) -> list[Finding]:
     """The options rule and the measured cap, read from the live contract and skipped when its keys are absent."""
     try:
-        text = (ROOT / _ENTRY_CONTRACT).read_text(encoding="utf-8")
+        text = contract(_ENTRY_CONTRACT).read_text(encoding="utf-8")
     except OSError:
         return []
     gov = decisions_size_measure.size_governance(text)
     if isinstance(gov, str):
         return []
     try:
-        rows = decisions_size_measure.exemption_rows((ROOT / _EXEMPTIONS).read_text(encoding="utf-8"))
+        rows = decisions_size_measure.exemption_rows(role("decision_options_exemptions").read_text(encoding="utf-8"))
     except OSError:
         rows = []
     exempt = {title for row_slug, title in rows if row_slug == slug}
@@ -146,7 +143,7 @@ def _rule_findings(
     kind_doc = _read_yaml(_KIND_CONTRACT)
     kind_values = [str(v) for v in kind_doc.get("values") or []]
     try:
-        ns_ids = load_north_star(ROOT / "docs/contracts/north-star.yaml").ids()
+        ns_ids = load_north_star(contract(_NORTH_STAR)).ids()
     except ValueError:
         ns_ids = set()
     out: list[Finding] = []
@@ -178,7 +175,7 @@ def _info_lines(number: str, title: str, block: str) -> list[str]:
         return []
     serves = env["serves"]
     try:
-        entries = {p.id: p for p in load_north_star(ROOT / "docs/contracts/north-star.yaml").principles}
+        entries = {p.id: p for p in load_north_star(contract(_NORTH_STAR)).principles}
     except ValueError:
         return []
     edges = (
@@ -203,13 +200,17 @@ def _nomination_lines(number: str, title: str, block: str) -> list[str]:
     """Decision 278 cl.2: one NOMINATION line per amended root at the consolidation threshold; never a finding, total."""
     env = extract_entry_envelope(block, placeholder=True) or {}
     amends = sorted(set(extract_amends_edges(title)) | set(_int_list(env.get("amends"))))
-    threshold = consolidation.load_threshold(ROOT)
+    threshold = consolidation.load_threshold(current().project_root)
     if not amends or threshold is None:
         return []
     return [
         "  " + line
         for line in consolidation.nomination_info(
-            number, amends, consolidation.load_rows(ROOT), threshold, consolidation.entry_sizes(ROOT)
+            number,
+            amends,
+            consolidation.load_rows(current().project_root),
+            threshold,
+            consolidation.entry_sizes(current().project_root),
         )
     ]
 
@@ -257,7 +258,7 @@ def _sidecar_contents(plan: dict, root: Path) -> tuple[list[str], list[Finding]]
         return [], [Finding("-", "", "FAIL", "sidecar", f"cannot read {path.name}: {exc}")]
     texts: list[str] = []
     for block in sidecar.blocks:
-        if block.file != _DECISIONS_MD:
+        if block.file != role_rel("decisions"):
             continue
         before = {(n, t) for n, t, _ in _blocks(block.before)}
         texts += [b for n, t, b in _blocks(block.after) if (n, t) not in before]
@@ -297,12 +298,12 @@ def _scan_plan(path: str | Path, root: Path) -> tuple[int, list[Finding], list[s
 
 
 def findings_for_draft(path: str | Path, root: Path | None = None) -> list[Finding]:
-    return _scan_draft(path, root or ROOT)[1]
+    return _scan_draft(path, root or current().project_root)[1]
 
 
 def findings_for_plan(path: str | Path, root: Path | None = None) -> list[Finding]:
     """Findings for the drafted Decisions in a plan's text and its approved-text sidecar; total, never raises."""
-    return _scan_plan(path, root or ROOT)[1]
+    return _scan_plan(path, root or current().project_root)[1]
 
 
 _KIND_MAPPING = re.compile(r"^kind:[^\n]*\n(?:[ \t]+[^\n]*\n|[ \t]*\n)*", re.MULTILINE)
@@ -319,7 +320,7 @@ def blind_text(block: str) -> str:
 
 def drafted_entries(plan_path: str | Path, root: Path | None = None) -> list[dict]:
     """One dict per drafted Decision in the plan's sidecar blocks on DECISIONS.md: title, kind, amends, block."""
-    root = root or ROOT
+    root = root or current().project_root
     try:
         plan = yaml.safe_load(Path(plan_path).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
@@ -345,7 +346,7 @@ def drafted_titles(plan_path: str | Path, root: Path | None = None) -> list[str]
 
     A title drafted in both plan text and sidecar appears twice: consumers compare it as a set.
     """
-    root = root or ROOT
+    root = root or current().project_root
     try:
         plan = yaml.safe_load(Path(plan_path).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
@@ -366,8 +367,8 @@ def _report(drafted: int, findings: list[Finding], infos: list[str]) -> list[str
 
 
 def report_for_plan(path: str | Path, root: Path | None = None) -> list[str]:
-    return _report(*_scan_plan(path, root or ROOT))
+    return _report(*_scan_plan(path, root or current().project_root))
 
 
 def report_for_draft(path: str | Path, root: Path | None = None) -> list[str]:
-    return _report(*_scan_draft(path, root or ROOT))
+    return _report(*_scan_draft(path, root or current().project_root))

@@ -145,6 +145,19 @@ def test_dynamic_load_reaching_diff_base_must_be_classified(tmp_path: Path, monk
     assert any("no longer matches" in f for f in v._audit(root))
 
 
+def test_walk_check_skips_a_root_pushed_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    both = "import importlib\nimportlib.import_module('tools.cov')\ndef f(n):\n    return importlib.import_module(n)\n"
+    mods = {"pkg.both": both, "tools.cov": "def f():\n    return get_status_aware_diff()\n"}
+    block = _block(dynamic_loads=[{"module": "pkg.both", "target": "tools.cov", "basis": "same target twice"}])
+    root = _synth(tmp_path, monkeypatch, mods, [], block, {"c_both": "pkg.both"})
+    queried: list[str] = []
+    real = closure._closure_modules
+    monkeypatch.setattr(closure, "_closure_modules", lambda view, module: queried.append(module) or real(view, module))
+    aware, plan, undeclared = v._walk_check(closure._closure_view(root), "pkg.both", root, {"pkg.both": "tools.cov"})
+    assert (aware, plan, undeclared) == (True, False, [])
+    assert queried == ["pkg.both", "tools.cov"]
+
+
 @pytest.mark.parametrize(
     "mutate,fragment",
     [
@@ -303,3 +316,15 @@ def test_scan_edges_deep_path_joinpath_and_syntax_error() -> None:
 
 def test_module_facts_unreadable_file_is_empty(tmp_path: Path) -> None:
     assert v._module_facts("absent.py", str(tmp_path)) == (False, False, frozenset(), 0)
+
+
+def test_declared_dynamic_target_already_in_the_closure_is_walked_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    undeclared = "import importlib\ndef f(n):\n    return importlib.import_module(n)\n"
+    mods = {"pkg.dyn": undeclared, "tools.cov": "x = 1\n"}
+    block = _block(dynamic_loads=[{"module": "pkg.dyn", "target": "tools.cov", "basis": "walks it"}])
+    root = _synth(tmp_path, monkeypatch, mods, [("pkg.dyn", "tools.cov")], block, {"c_dyn": "pkg.dyn"})
+    view = closure._closure_view(root)
+    declared = {"pkg.dyn": "tools.cov"}
+    assert v._walk_check(view, "pkg.dyn", root, declared) == (False, False, [])

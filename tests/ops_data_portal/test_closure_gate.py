@@ -17,7 +17,6 @@ import json
 import pytest
 import yaml
 
-from scripts.ops_portal._common import ROOT
 from scripts.ops_portal.closure_gate import (
     ARTIFACT_KINDS,
     FAILS,
@@ -35,6 +34,7 @@ from scripts.ops_portal.closure_gate import (
     parse_context_json,
     resolve_closure_artifact,
 )
+from scripts.paths import contract, current
 
 
 def _head() -> str:
@@ -95,12 +95,12 @@ class TestArtifactResolution:
         a path on disk but does not discharge the obligation -- unconstrained, it would DEPRESS
         the Decision 186 reversal-condition (a) waiver rate by counting on the artifact side for
         free."""
-        assert (ROOT / "README.md").is_file()
-        holds, defining = _fixture_kind_fact("README.md", ROOT)
+        assert (current().project_root / "README.md").is_file()
+        holds, defining = _fixture_kind_fact("README.md", current().project_root)
         assert holds is False
         assert defining == []
 
-        holds, defining = _fixture_kind_fact("tests/fixtures/__init__.py", ROOT)
+        holds, defining = _fixture_kind_fact("tests/fixtures/__init__.py", current().project_root)
         assert holds is True
         assert defining == ["tests/fixtures/__init__.py"]
 
@@ -257,7 +257,9 @@ class TestContractParity:
         """The kind, kind-strength and category vocabularies in closure_gate.py equal those
         declared in docs/contracts/ci-rca-lifecycle.yaml::closure_obligation -- contract-code
         drift fails rather than silently diverging."""
-        contract = yaml.safe_load((ROOT / "docs" / "contracts" / "ci-rca-lifecycle.yaml").read_text(encoding="utf-8"))
+        contract = yaml.safe_load(
+            (current().project_root / "docs" / "contracts" / "ci-rca-lifecycle.yaml").read_text(encoding="utf-8")
+        )
         obligation = contract["closure_obligation"]
 
         assert set(obligation["artifact_kinds"]) == ARTIFACT_KINDS
@@ -271,14 +273,16 @@ class TestContractParity:
         resolved via ast.parse (an ImportFrom naming the symbol, or an Import of
         scripts.ops_portal.closure_gate paired with an attribute reference), NEVER a textual
         mention -- which would count this very test and every docstring as a false member."""
-        contract = yaml.safe_load((ROOT / "docs" / "contracts" / "ci-rca-lifecycle.yaml").read_text(encoding="utf-8"))
+        contract = yaml.safe_load(
+            (current().project_root / "docs" / "contracts" / "ci-rca-lifecycle.yaml").read_text(encoding="utf-8")
+        )
         declared = set(contract["closure_obligation"]["stamp_precondition"]["call_sites"])
 
         importers: set[str] = set()
-        for path in sorted((ROOT / "scripts").rglob("*.py")):
+        for path in sorted((current().project_root / "scripts").rglob("*.py")):
             if "__pycache__" in path.parts:
                 continue
-            rel = path.relative_to(ROOT).as_posix()
+            rel = path.relative_to(current().project_root).as_posix()
             try:
                 tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
             except SyntaxError:
@@ -350,15 +354,15 @@ class TestChangedFiles:
         assert touched == {"a.txt", "b.txt"}
 
     def test_none_sha_returns_none(self) -> None:
-        assert changed_files(None, ROOT) is None
-        assert changed_files("", ROOT) is None
+        assert changed_files(None, current().project_root) is None
+        assert changed_files("", current().project_root) is None
 
     def test_unresolvable_sha_returns_none(self) -> None:
-        assert changed_files("0" * 40, ROOT) is None
+        assert changed_files("0" * 40, current().project_root) is None
 
     def test_fix_commit_touches_still_fail_closed_on_unresolvable_sha(self) -> None:
-        assert _fix_commit_touches(["some/file.py"], "0" * 40, ROOT) is False
-        assert _fix_commit_touches(["some/file.py"], None, ROOT) is False
+        assert _fix_commit_touches(["some/file.py"], "0" * 40, current().project_root) is False
+        assert _fix_commit_touches(["some/file.py"], None, current().project_root) is False
 
     def test_fix_commit_touches_still_intersects_real_changed_set(self, tmp_path) -> None:  # noqa: ANN001
         repo, sha = _throwaway_commit(tmp_path)
@@ -432,11 +436,9 @@ class TestConfirmedRepairTrack:
     def test_constants_match_contract(self) -> None:
         from scripts.ops_portal import closure_gate
 
-        policy = yaml.safe_load((ROOT / "docs/contracts/red-main-recovery.yaml").read_text(encoding="utf-8"))[
-            "recovery_policy"
-        ]
+        policy = yaml.safe_load(contract("red-main-recovery.yaml").read_text(encoding="utf-8"))["recovery_policy"]
         assert closure_gate._TEST_PATH_PREFIX == policy["test_path_prefix"]
-        assert list(closure_gate._BOOKKEEPING_PREFIXES) == policy["bookkeeping_prefixes"]
+        assert list(closure_gate.bookkeeping_prefixes()) == policy["bookkeeping_prefixes"]
 
     def test_stamp_only_for_ci_rca(self, tmp_path) -> None:  # noqa: ANN001
         from scripts.ops_portal.closure_gate import confirmed_track_stamp

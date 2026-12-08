@@ -1,0 +1,71 @@
+# The one list of agent surfaces: every place a model is called, and whether its run is captured (rec-6100, rec-6101's
+# Decision delegates the surfaces key here). Other files reference this list and never copy it. The two checked copies are
+# config/telemetry/capture.yaml ci_workflows (rec-6097 moves it here) and config/persona_image.yaml consumers (rec-6098);
+# scripts/checks/misc/validate_capture_coverage.py fails when either disagrees. A capture state is captured (adapters are
+# declarative: nothing selects an adapter from them, Decision 300 cl.4), exempt (a Decision clause) or pending (an owning rec
+# and a review_by date; a lapse reds the full tier on purpose: capture the surface, or renew by a reviewed edit that sets the
+# new date with a dated reason comment on the row).
+# Detector blind spots, accepted residuals of a hand-kept list: dynamic imports; parent-relative imports (level >= 2, banned
+# by ruff TID252's default; a level-1 import cannot reach scripts/llm from outside it); local composite actions or reusable
+# workflows nested more than one hop (is_llm_step resolves one hop); raw HTTP; subprocess model CLIs other than claude -p; a
+# new scripts/llm transport module not yet added to transports; a pending row's rec is not checked to exist (no warehouse
+# read). The vendor-SDK import freeze, validate_vendor_sdk_boundary, holds the SDK case.
+hosts: [cc_web_session, github_actions, local, aws_lambda]
+transports: [scripts.llm.client, scripts.llm.litellm_transport]
+withheld_vocabulary:
+  - src/turn_capture/host_run.py
+  - scripts/telemetry_capture/switch.py
+  - src/turn_capture/transcripts.py
+  - scripts/checks/misc/validate_capture_coverage.py
+surfaces:
+  - id: interactive_sessions
+    host: cc_web_session
+    agent: claude-code-subagent
+    capture: {state: captured, adapters: [claude_code_transcript]}
+  - id: ci_rca
+    host: github_actions
+    agent: ci_rca
+    workflows:
+      - {workflow: .github/workflows/ci-rca.yml, job: rca}
+      - {workflow: .github/workflows/ci-rca-smoke.yml, job: smoke}
+    capture: {state: captured, adapters: [claude_code_transcript]}
+  - id: plan_review
+    host: github_actions
+    workflows:
+      - {workflow: .github/workflows/terraform-apply-sandbox.yml, job: apply-sandbox}
+      - {workflow: .github/workflows/reconcile.yml, job: apply-reconcile}
+      - {workflow: .github/workflows/subagent-review-smoke.yml, job: smoke}
+    call_sites: [.github/actions/subagent-plan-review]
+    capture:
+      state: exempt
+      decision: "238 cl.1"
+      withholds: "all content (plan-review transcripts)"
+      bytes_at: .github/actions/subagent-plan-review/archive_transcripts.sh
+  - id: verdict_personas_actions
+    host: github_actions
+    persona_host: github_actions_shell
+    workflows:
+      - {workflow: .github/workflows/persona-verdict.yml, job: run}
+      - {workflow: .github/workflows/persona-verdict.yml, job: run-fallback}
+    withheld_sites: [scripts/personas/keyed_run.py]
+    capture: {state: pending, owner: rec-6085, review_by: "2027-01-11"}
+  - id: persona_inference_smoke
+    host: github_actions
+    workflows:
+      - {workflow: .github/workflows/persona-verdict.yml, job: smoke}
+    modules: [scripts/smoke_test_inference_credentials.py]
+    capture: {state: pending, owner: rec-6095, review_by: "2027-01-18"}
+  - id: local_persona_runs
+    host: local
+    persona_host: local_container
+    modules: [scripts/run_persona.py]
+    capture: {state: pending, owner: rec-6092, review_by: "2027-01-25"}
+  - id: claude_mention
+    host: github_actions
+    workflows:
+      - {workflow: .github/workflows/claude.yml, job: claude}
+    capture: {state: pending, owner: rec-6093, review_by: "2027-02-01"}
+  - id: skill_runner
+    host: local
+    modules: [scripts/agent_development/run_skill.py]
+    capture: {state: pending, owner: rec-6094, review_by: "2027-02-08"}
