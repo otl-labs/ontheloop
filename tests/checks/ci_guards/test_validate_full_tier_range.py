@@ -144,3 +144,9 @@ def test_missing_vehicle_is_red(tmp_path: Path) -> None:
     ]
     for i, edit in enumerate(edits):
         assert _run(_tree(tmp_path / str(i), edit)) == [LABEL], edit
+
+
+def test_unreadable_source_registry_is_red(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / SOURCES).unlink()
+    assert _run(root) == [LABEL]
