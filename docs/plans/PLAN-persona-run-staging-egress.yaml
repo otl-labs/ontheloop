@@ -1,0 +1,163 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-run-staging-egress
+intent: >-
+  Let the verdict persona run and run-fallback jobs reach the data-lake bucket's own S3 host, and only that bucket's,
+  so the next plan (rec-6085) can stage each run's transcript to the private prefix; every other covered job stays
+  without it. Serves the operator's 2026-12-07 rule that everything an agent does and thinks is captured wherever it
+  runs (rec-6079).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-persona-run-staging-egress.yaml
+phase: >-
+  T4.32 (persona foundation): c7's ENDPOINTS and TELEMETRY sentences get a dated amendment. rec-6171 (split
+  of rec-6085 for the fast-tier budget; rec-6085 depends on it). No exit criterion closes here; no dependency.
+cites: [dec:255, dec:290, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: .github/workflows/persona-verdict.yml
+    action: Modify
+    purpose: >-
+      The run and run-fallback jobs' harden-runner allowed-endpoints each gain
+      agent-platform-data-lake.s3.${{ needs.keyprep.outputs.aws_region }}.amazonaws.com:443 (the folded block, single
+      spaces). No other job, step or trigger changes.
+  - file: config/persona_verdict_egress.yaml
+    action: Modify
+    purpose: >-
+      The run and run-fallback rows gain agent-platform-data-lake.s3.{aws_region}.amazonaws.com:443; the header comment
+      names the staging host's home (config/config.personal.yaml s3_data_lake_bucket) and its one use (rec-6085).
+  - file: scripts/checks/misc/_persona_verdict_container.py
+    action: Modify
+    purpose: >-
+      run_job_problems' exact-set want gains the staging host "<bucket>.s3.{aws_region}.amazonaws.com:443", the bucket
+      read from config/config.personal.yaml s3_data_lake_bucket (missing, unreadable or not a bucket-name shape is a
+      problem line, fail-closed). Exact equality makes it required in run and run-fallback; _row_host_problems already
+      refuses any non-sts/ssm host in every other covered job. Message text names the host's home.
+    new_imports: []
+  - file: tests/checks/misc/test__persona_verdict_container.py
+    action: Modify
+    purpose: >-
+      test_run_row_requires_the_staging_host: green on the real tree; red when a run row lacks the host, when its bucket
+      label differs from config.personal.yaml, for the generic s3.{aws_region}.amazonaws.com:443, and for an unreadable
+      bucket value; plus a red case with the host in smoke or post (through the egress check's real-tree path).
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: >-
+      T4.32 c7 gains one dated amendment: ENDPOINTS -- the run and run-fallback jobs also reach the data-lake bucket's
+      own host, committed because the bucket name is public (Decision 290 cl.2: a bucket name is no confidential class;
+      terraform/bootstrap/account_names.tf already commits it) and held equal to its one home,
+      config/config.personal.yaml, by the egress check (Decision 301 cl.4), never the generic regional S3 host;
+      TELEMETRY -- forward intent: once rec-6081's Decision is in force (it amends Decision 263 cl.2 to give the
+      persona-verdict role s3:PutObject on transcript-staging/persona-verdict/ only), a covered run job may put its
+      scrubbed transcript there under that role (rec-6085) and still never calls the telemetry writer, whose host stays
+      uncommitted (Decision 255 cl.1, the rec-5358 ruling unchanged).
+bundled_recommendations: [rec-6171]
+followon_recs: []
+infrastructure_dependencies:
+  - No Terraform and no Lambda-packaged file. The host is unused until rec-6085 lands; nothing else changes on the runner.
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    An egress allow-list entry and its static check: nothing here takes items from a source or acts on them. The
+    persona-verdict.yml edit adds one host to two jobs' filters; the workflow's runs, results and telemetry flows are
+    unchanged. The transcript staging pipeline and its ledger are rec-6085.
+acceptance_criteria:
+  - The run and run-fallback rows and filters hold exactly their provider host, the blob host, sts, ssm and the bucket host read from config.personal.yaml; no other covered job holds it; the generic regional S3 host is refused.
+  - rec-6171's acceptance node passes on main.
+  - The first persona-verdict run on main after the merge passes both egress self-checks in its run job.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new red cases fail on origin/main's check and pass on HEAD; the whole container and egress suites and the unpublished-hosts guard pass.
+    command: >-
+      bin/venv-python -m pytest tests/checks/misc/test__persona_verdict_container.py
+      tests/checks/misc/test_validate_persona_verdict_egress.py tests/ci/test_persona_verdict_unpublished_hosts.py -q
+    expected: All pass.
+    expected_literals: [passed]
+    fix_if: A red case staying green means the want set is too loose; fix the check, never the case.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: persona-run-staging-egress
+  - step: 2
+    phase: pre-deploy
+    action: The registered egress check over the real tree.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A validate_persona_verdict_egress or validate_persona_verdict_chain line - fix the row, filter or check.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier itself; PR CI is authoritative (Decision 73).
+  - step: 3
+    phase: pre-deploy
+    action: Full tier before hand-off, started in the background from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip a test (Decision 235).
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: post-deploy
+    action: >-
+      The first persona-verdict run on main created after the merge whose run job ran: both of its egress self-check
+      steps succeeded and the job concluded success or a verdict failure unrelated to egress.
+    command: >-
+      M=<merge commit time, ISO>; R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?per_page=50"
+      --jq "[.workflow_runs[] | select(.created_at > \"$M\" and .status == \"completed\")] | last | .id"); gh api
+      "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '.jobs[] | select(.name=="run") | .steps[] | select(.name |
+      startswith("Check the egress filter")) | "\(.name) \(.conclusion)"'
+    expected: Two lines, each ending success.
+    fix_if: A self-check failure - read its marker line; revert the row change by a forward-fix PR if it is the host.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Only a real run on main after the merge loads the new filter list.
+    after_merge_due_days: 3
+test_obligations:
+  - source: scripts/checks/misc/_persona_verdict_container.py
+    behavior: the run rows must hold the config-derived bucket host and nothing broader; no other covered job may hold it
+    verification_step: 1
+    test_selector: tests/checks/misc/test__persona_verdict_container.py::test_run_row_requires_the_staging_host
+    red_green_expectation: red before (the host is refused as extra), green after
+  - source: .github/workflows/persona-verdict.yml
+    behavior: run and run-fallback filters list the bucket host and equal their rows
+    verification_step: 1
+    test_selector: tests/checks/misc/test_validate_persona_verdict_egress.py
+    waiver_reason: the egress check's real-tree test reads the workflow; the container test holds the red cases
+  - source: config/persona_verdict_egress.yaml
+    behavior: the rows carry the bucket host in run and run-fallback only
+    verification_step: 1
+    test_selector: tests/checks/misc/test__persona_verdict_container.py::test_run_row_requires_the_staging_host
+    waiver_reason: data the container test's real-tree and mutation cases read
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: a dated amendment on T4.32 c7
+    verification_step: 2
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: roadmap prose the roadmap schema checks in the fast tier
+constraints:
+  - "Never the generic regional S3 host or a wildcard: only the one bucket's virtual-hosted name (exfiltration to any other bucket stays blocked)."
+  - "The telemetry writer's host is never committed (Decision 255 cl.1, rec-5358 ruling); tests/ci/test_persona_verdict_unpublished_hosts.py stays unchanged and green."
+  - "No persona-image input and no dual-run reset source changes (calibration windows open 2026-12-09)."
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Split of rec-6085 (2026-12-08): the whole of rec-6085 in one PR predicts a fast-tier breach (322-329 tests selected, predicted elapsed 369-1388 s); this egress half predicts breadth_waived (291 selected, 332-1211 s), declared here."
+  - "Design: blind consult /mnt/project-files/persona-transcripts-ducklake/rec-6085-consult/ADVICE.md point 3 (literal host, check resolves the bucket from config.personal.yaml; the run rows' exact-set rule is _persona_verdict_container.py:197)."
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 251 of 251; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: mission 3/5. CITE: 255, 290, 301. NOTE 263 (the TELEMETRY sentence records a write 263 cl.2 refuses until rec-6081's Decision lands) -> worded as forward intent naming the role and rec-6081's amendment of 263 cl.2. RELATED 235: the exact-set change makes the check stricter in the jobs it covers, no weakening."
+  - "Graduated shards kept unchanged: persona-verdict-fallback-run-guards and persona-verdict-fixture-run-guards name node ids in tests/checks/misc/test__persona_verdict_container.py (e.g. test_class_row_holds_its_roles_one_provider_host); this plan keeps each node id and path (fixture rows gain the bucket host where the exact-set rule now needs it) and each stays green."
+  - "persona-verdict.yml is at 493 of 500 effective lines; this plan adds none (the host joins the existing folded lines) or at most two."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d65fa849a91a3f036a0e520ad5836b518126ea83931292378c05879e22c188d5"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "_persona_verdict_container.py and its test per scope (red cases first)."
+  - "config/persona_verdict_egress.yaml rows and persona-verdict.yml filters per scope."
+  - "docs/ROADMAP-PLATFORM.yaml c7 amendment per scope."
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - "Report: what was implemented, verification results"
