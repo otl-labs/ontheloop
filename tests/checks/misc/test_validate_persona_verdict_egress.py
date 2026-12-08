@@ -583,12 +583,21 @@ def test_bucket_token_outside_run_rows_is_refused(tmp_path: Path) -> None:
 
     for name, edit in {"post-row": post, "residual": residual}.items():
         assert any("data-lake bucket host" in p for p in _problems(tmp_path / name, edit)), name
-    root = _tree(tmp_path / "post-filter", residual)
+
+
+def test_bucket_host_in_the_post_filter_is_refused(tmp_path: Path) -> None:
     region = "${{ needs.keyprep.outputs.aws_region }}"
     tail = f"ssm.{region}.amazonaws.com:443\n          disable-telemetry"
-    _rewrite_workflow(
-        root,
-        tail,
-        f"ssm.{region}.amazonaws.com:443 agent-platform-data-lake.s3.{region}.amazonaws.com:443\n          disable-telemetry",
-    )
-    assert any("data-lake bucket host" in p for p in v.check_tree(root)[0])
+    host = f"agent-platform-data-lake.s3.{region}.amazonaws.com:443"
+    filter_only = _tree(tmp_path / "filter-only", None)
+    _rewrite_workflow(filter_only, tail, f"ssm.{region}.amazonaws.com:443 {host}\n          disable-telemetry")
+    assert any("differ from the job's row" in p for p in v.check_tree(filter_only)[0])
+
+    def row(d: Docs) -> None:
+        d["cfg"]["jobs"][_VERDICT]["post"].append(_STAGING)
+
+    both = _tree(tmp_path / "row-and-filter", row)
+    _rewrite_workflow(both, tail, f"ssm.{region}.amazonaws.com:443 {host}\n          disable-telemetry")
+    problems = v.check_tree(both)[0]
+    assert any("only in" in p and "post" in p for p in problems), problems
+    assert not any("differ from the job's row" in p and "::post" in p for p in problems)

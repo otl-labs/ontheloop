@@ -3,10 +3,11 @@
 A job in .github/workflows/persona-verdict*.yml is covered when it holds id-token: write, references a secret other than
 its GITHUB_TOKEN, inherits the caller's secrets, or has a row in config/persona_verdict_egress.yaml. Every covered job
 starts with the SHA-pinned block-mode filter whose list equals its row, then a behavioural self-check before any step that
-can reach a credential. Reads YAML and text only; imports nothing from scripts/personas/. Three derived forms are admitted
+can reach a credential. Reads YAML and text only; imports nothing from scripts/personas/. Two derived forms are admitted
 (PLAN-persona-verdict-first-key-read): a row entry holding {aws_region}, matched by the workflow's one
-${{ needs.<job>.outputs.aws_region }} expression, provider hosts derived from the committed tier models, and a leading
-{data_lake_bucket} label (run and run-fallback rows only) resolved from the account-names registry. The module is
+${{ needs.<job>.outputs.aws_region }} expression, and provider hosts derived from the committed tier models. A third,
+a leading {data_lake_bucket} label (run and run-fallback rows only) resolved from the account-names registry, is
+PLAN-persona-run-staging-egress's. The module is
 imported by ci_guards/_persona_verdict_keyed.py (misc is upstream of ci_guards; validate_project_region imports only
 _common and registry, so there is no cycle).
 Allowed-endpoints parsing assumes the pinned harden-runner agent (v0.18.1, SA-16): after the action's trim the
