@@ -20,39 +20,47 @@ scope:
 - file: .claude/hooks/never_on_main.py
   action: Modify
   purpose: >-
-    Drop the local _MUTATING_TOOLS literal. After the stdlib imports, sys.path.append the checkout root
-    (Path(__file__).resolve().parents[2], append never insert, so nothing on the root shadows a stdlib or later import),
-    then a guarded module-level import of EDIT_TOOLS from scripts.session.protected_action_match. On any Exception
-    (ImportError, SyntaxError, AttributeError) the hook sets a degraded flag and one helper _is_mutating(tool_name)
-    returns tool_name != "Bash", a superset of the four names under the registered matcher, so the hook blocks at least
-    what it blocks today and never crashes (exit 1 lets the call through). _should_block and the in-repo target check
-    both use _is_mutating. The docstring states the import and the degraded mode. Behaviour for every input with the
-    import working is unchanged.
+    Drop the local _MUTATING_TOOLS literal. After the stdlib imports, sys.path.append(os.environ.get("CLAUDE_PROJECT_DIR")
+    or os.getcwd()) - Claude Code sets CLAUDE_PROJECT_DIR for every hook and the registered command is cwd-relative; no
+    __file__-derived root, so validate_file_location_roots' per-file root count stays 0 (rec-5824 ratchet); append, never
+    insert, so nothing there shadows a stdlib or later import. Then a guarded module-level import binding EDIT_TOOLS from
+    scripts.session.protected_action_match. On any Exception (ImportError, SyntaxError, AttributeError) EDIT_TOOLS = None,
+    and one helper _is_mutating(tool_name) returns tool_name != "Bash", a superset of the four names under the
+    registered matcher, so the hook blocks at least what it blocks today and never crashes (exit 1 lets the call
+    through). _should_block and the in-repo target check both use _is_mutating. The docstring states the import and the
+    degraded mode. Behaviour for every input with the import working is unchanged.
   new_imports: [scripts.session.protected_action_match]
 - file: .claude/hooks/edit_scope_guard.py
   action: Modify
   purpose: >-
-    Same change as never_on_main: no local literal, sys.path.append of the checkout root, guarded import of EDIT_TOOLS,
-    degraded _is_mutating(tool_name) = tool_name != "Bash" used at the tool filter in main(). Docstring states the import
-    and the degraded mode. Behaviour with the import working is unchanged.
+    Same change as never_on_main except the root: sys.path.append(str(_ROOT)), reusing the existing _ROOT so the per-file
+    root count stays 1; guarded import binding EDIT_TOOLS (None on any Exception); degraded _is_mutating(tool_name) =
+    tool_name != "Bash" used at the tool filter in main(). Docstring states the import and the degraded mode. Behaviour
+    with the import working is unchanged. Accepted cost (critique PC-07) - the module-level import (about 40 ms measured
+    for the closure) is paid on every matched call, Bash included.
   new_imports: [scripts.session.protected_action_match]
 - file: tests/hooks/test_never_on_main.py
   action: Modify
   purpose: >-
-    test_edit_tools_come_from_the_one_home: load the hook by path in-process and assert its set is
-    protected_action_match.EDIT_TOOLS (identity) and set(_PATH_KEY) == EDIT_TOOLS.
-    test_degraded_import_still_blocks_on_main: copy never_on_main.py alone into tmp/a/b/c/ (no scripts/ beside its
-    parents[2]), run it with python3 and PYTHONPATH removed from the env against the fixture repo on main: Edit and
-    NotebookEdit inside the repo exit 2 with the HOOK-BLOCK marker, Bash "git commit -m x" exits 2, Bash "ls" exits 0,
-    and Edit with branch override feature exits 0.
+    _run passes CLAUDE_PROJECT_DIR = the real checkout root (Path(__file__).parents[2]) unless told to strip it, so every
+    existing subprocess test runs the hook with the import working, as Claude Code runs it; no existing assertion
+    changes. test_edit_tools_come_from_the_one_home - load the hook by path in-process and assert getattr(mod,
+    "EDIT_TOOLS", None) is protected_action_match.EDIT_TOOLS, and set(_PATH_KEY) == EDIT_TOOLS; then, through _run on the
+    fixture repo on main, a Read on an in-repo path exits 0 (a degraded hook would block it).
+    test_degraded_import_still_blocks_on_main - run the real hook with CLAUDE_PROJECT_DIR and PYTHONPATH removed from the
+    env and cwd = the fixture repo (no scripts/ there): Read on an in-repo path exits 2 (proves the degraded path ran);
+    Edit and NotebookEdit inside the repo exit 2 with the HOOK-BLOCK marker; Bash "git commit -m x" exits 2; Bash "ls"
+    exits 0; Edit with branch override claude/x exits 0; no case exits 1.
   new_imports: [scripts.session.protected_action_match]
 - file: tests/test_edit_scope_guard.py
   action: Modify
   purpose: >-
-    test_edit_tools_come_from_the_one_home: _MOD's set is protected_action_match.EDIT_TOOLS (identity).
-    test_degraded_import_still_gates_edits: load a fresh copy of the hook by path with
-    sys.modules["scripts.session.protected_action_match"] set to None (monkeypatch), so the import fails; with an active
-    plan, MultiEdit on an out-of-scope file exits 2, Bash exits 0; with no active plan, Edit exits 0.
+    New class TestEditToolsHome. test_edit_tools_come_from_the_one_home - getattr(_MOD, "EDIT_TOOLS", None) is
+    protected_action_match.EDIT_TOOLS. test_degraded_import_still_gates_edits - load a fresh module object of the hook by
+    path under monkeypatch.setitem(sys.modules, "scripts.session.protected_action_match", None) so the import fails;
+    assert its EDIT_TOOLS is None; patch that fresh module's own _MARKER_FILE to a nonexistent path and clear
+    CLAUDE_ACTIVE_PLAN (a live .claude/active_plan must not leak in); with an active plan, MultiEdit and Read on an
+    out-of-scope file exit 2 and Bash exits 0; with no active plan, Edit exits 0.
   new_imports: [scripts.session.protected_action_match]
 - file: tests/hooks/test_handoff_evidence_gate.py
   action: Modify
@@ -101,7 +109,7 @@ verification_plan:
     -q; echo "rc=$?"); git worktree remove --force "$W"
   expected: pytest reports 2 failed and no error (an import or collection error does not count) against the merge-base hooks, each failure the identity
     assertion, and prints a nonzero rc; the temporary worktree is removed and the checkout is untouched
-  fix_if: a node passes on main's hooks; it does not discriminate, so assert identity with protected_action_match.EDIT_TOOLS, never equality
+  fix_if: a node passes on main's hooks or errors; it does not discriminate, so assert getattr(mod, "EDIT_TOOLS", None) is protected_action_match.EDIT_TOOLS, never equality
   hermetic: false
   graduation: waive
   graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
@@ -120,7 +128,7 @@ verification_plan:
 - step: 4
   phase: pre-deploy
   action: The real hooks, run the way settings.json runs them, import the home (not degraded) and still block.
-  command: 'P=$(mktemp -d) && printf "scope:\n- file: nothing/here.py\n" > "$P/plan.yaml" && for t in Read MultiEdit; do printf ''{"tool_name":"%s","tool_input":{"file_path":"%s/x.py"}}''
+  command: 'export CLAUDE_PROJECT_DIR="$PWD" && P=$(mktemp -d) && printf "scope:\n- file: nothing/here.py\n" > "$P/plan.yaml" && for t in Read MultiEdit; do printf ''{"tool_name":"%s","tool_input":{"file_path":"%s/x.py"}}''
     "$t" "$PWD" | CLAUDE_HOOK_BRANCH_OVERRIDE=main bin/venv-python .claude/hooks/never_on_main.py 2>/dev/null; echo "never_on_main $t rc=$?"; printf ''{"tool_name":"%s","tool_input":{"file_path":"%s/x.py"}}''
     "$t" "$PWD" | CLAUDE_ACTIVE_PLAN="$P/plan.yaml" bin/venv-python .claude/hooks/edit_scope_guard.py 2>/dev/null; echo "edit_scope_guard $t rc=$?"; done'
   expected: prints never_on_main Read rc=0, edit_scope_guard Read rc=0 (a degraded hook would deny Read with rc=2), never_on_main MultiEdit rc=2 and
@@ -142,9 +150,18 @@ verification_plan:
   graduation_waiver_reason: whole-file suites already in the fast and full tiers; the diff half is PR-relative
 - step: 6
   phase: pre-deploy
+  action: The rec-5824 file-location-roots ratchet passes on the changed hooks (no new module-location root).
+  command: bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots
+  expected: exit 0 and no "module-location roots rose" line
+  fix_if: a root count rose; take never_on_main's root from CLAUDE_PROJECT_DIR (else cwd) and reuse edit_scope_guard's _ROOT, never a new __file__ expression
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against the merge base; the check already runs in --pre on .claude/hooks/*.py
+- step: 7
+  phase: pre-deploy
   action: Full presubmit tier, per handoff_policy, before the hand-off commit.
   command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
-  expected: run on the committed clean tree as a background task with a timeout of at least 30 minutes (a timeout is a block, never a pass); exit 0,
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a timeout is a block, never a pass); exit 0,
     then --verify-head attests HEAD's tree
   fix_if: fix the named check's finding in the changed files only; never loosen a check
   hermetic: false
@@ -157,20 +174,20 @@ test_obligations:
   test_selector: tests/hooks/test_never_on_main.py::test_edit_tools_come_from_the_one_home
   red_green_expectation: red before (the hook holds its own set, identity fails), green after
 - source: .claude/hooks/never_on_main.py
-  behavior: with the home unimportable the hook still blocks every edit tool and git commit on main, allows read-only Bash and allows off main, never exit 1
+  behavior: with the home unimportable the hook takes the degraded path (Read in the repo on main blocked), still blocks every edit tool and git commit on main, allows read-only Bash and allows off main, never exit 1
   verification_step: 1
   test_selector: tests/hooks/test_never_on_main.py::test_degraded_import_still_blocks_on_main
-  red_green_expectation: green before and after (main's hook needs no import); it guards the new failure path, and a crash or allow in degraded mode turns it red
+  red_green_expectation: red before (main's hook allows Read on main), green after; a crash or an allow of an edit tool in degraded mode turns it red
 - source: .claude/hooks/edit_scope_guard.py
   behavior: the hook's tool set is protected_action_match.EDIT_TOOLS, not a copy
   verification_step: 1
   test_selector: tests/test_edit_scope_guard.py::TestEditToolsHome::test_edit_tools_come_from_the_one_home
   red_green_expectation: red before (the hook holds its own set, identity fails), green after
 - source: .claude/hooks/edit_scope_guard.py
-  behavior: with the home unimportable and a plan active, an out-of-scope MultiEdit is still denied and Bash allowed; with no plan, Edit allowed
+  behavior: with the home unimportable EDIT_TOOLS is None, and with a plan active an out-of-scope MultiEdit or Read is denied and Bash allowed; with no plan, Edit allowed
   verification_step: 1
   test_selector: tests/test_edit_scope_guard.py::TestEditToolsHome::test_degraded_import_still_gates_edits
-  red_green_expectation: green before and after (main's hook needs no import); it guards the new failure path
+  red_green_expectation: red before (main's hook has no EDIT_TOOLS name and allows Read), green after
 constraints:
 - Never weaken a hook (Decision 235); every existing hook test assertion stays as is.
 - No new test file, no new CI job (operator ruling 2026-12-08).
@@ -193,6 +210,66 @@ gate_rounds:
   round: 1
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:f81ea50abd531689cedbe1d092779c7c1d675535d446a273f80075cbc1bd3bf5
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 8
+  findings:
+  - id: PC-01
+    severity: blocking
+    origin: mechanical
+    anchor: scope[0].purpose
+    subject: __file__ root raised the rec-5824 roots count; never_on_main reads CLAUDE_PROJECT_DIR (else cwd), edit_scope_guard reuses _ROOT, VP 6 runs the check
+    disposition: fixed
+  - id: PC-02
+    severity: nit
+    origin: judgement
+    anchor: test_obligations[1]
+    subject: degraded tests did not prove the degraded path ran; Read now discriminates and the fresh module asserts EDIT_TOOLS is None
+    disposition: fixed
+  - id: PC-03
+    severity: nit
+    origin: judgement
+    anchor: scope[3].purpose
+    subject: the fresh edit_scope_guard module patches its own _MARKER_FILE and clears CLAUDE_ACTIVE_PLAN
+    disposition: fixed
+  - id: PC-04
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[1]
+    subject: identity tests read getattr(mod, "EDIT_TOOLS", None) so red-before fails on the assertion, not an AttributeError
+    disposition: fixed
+  - id: PC-05
+    severity: nit
+    origin: judgement
+    anchor: closes_criteria
+    subject: closes_criteria stays absent for a split child; phase already says so
+    disposition: fixed
+  - id: PC-06
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[5].expected
+    subject: full tier timeout now 7200000 ms per AGENTS.md
+    disposition: fixed
+  - id: PC-07
+    severity: nit
+    origin: judgement
+    anchor: scope[1].purpose
+    subject: the per-call import cost (about 40 ms) is named as an accepted cost
+    disposition: fixed
+  - id: PC-08
+    severity: nit
+    origin: judgement
+    anchor: scope[1]
+    subject: pre-existing NotebookEdit notebook_path gap in edit_scope_guard filed as rec-6164, out of scope
+    disposition: fixed
+  - id: PC-09
+    severity: nit
+    origin: mechanical
+    anchor: acceptance_criteria[0]
+    subject: plan_obligations multi-word grep warning is a false positive for the -F literal; build note added
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -200,9 +277,10 @@ pre_implementation_checklist:
 - All files in scope located and readable
 - Acceptance criteria understood and verifiable
 execution_steps:
-- 'never_on_main.py: drop _MUTATING_TOOLS; sys.path.append(str(Path(__file__).resolve().parents[2])); try: from scripts.session.protected_action_match import EDIT_TOOLS except Exception: EDIT_TOOLS = None; add _is_mutating(tool_name) (EDIT_TOOLS membership, or tool_name != "Bash" when None); use it at both former _MUTATING_TOOLS sites; docstring names the import and the degraded mode.'
-- 'edit_scope_guard.py: the same import, fallback and _is_mutating at the tool filter in main(); docstring names the import and the degraded mode.'
+- 'never_on_main.py: drop _MUTATING_TOOLS; sys.path.append(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()); try: from scripts.session.protected_action_match import EDIT_TOOLS except Exception: EDIT_TOOLS = None; add _is_mutating(tool_name) (EDIT_TOOLS membership, or tool_name != "Bash" when None); use it at both former _MUTATING_TOOLS sites; docstring names the import and the degraded mode.'
+- 'edit_scope_guard.py: sys.path.append(str(_ROOT)) (the existing _ROOT, no new root expression), the same guarded import, fallback and _is_mutating at the tool filter in main(); docstring names the import and the degraded mode.'
 - 'Tests: the identity and degraded nodes named in test_obligations (TestEditToolsHome is a new class in tests/test_edit_scope_guard.py; the degraded edit_scope_guard node loads a fresh module object by path under monkeypatch.setitem(sys.modules, "scripts.session.protected_action_match", None)); the set-equality legs beside the exact matcher pins and the contract gate.tools leg; every existing assertion untouched.'
+- 'Build notes from critique r1: rec-6164 (pre-existing - edit_scope_guard never reads notebook_path) stays out of scope; the plan_obligations multi-word grep warning is a false positive for the -F literal.'
 - Execute the Verification Plan - run each step; loop until pass; never loosen an assertion (Decision 235).
 - 'Hand-off - the operator''s word on the final diff before merge (hook security code); PR body carries Resolves: rec-6159 for the squash merge.'
 - 'Report: what was implemented, verification results'
