@@ -220,8 +220,9 @@ def test_load_field_semantics_explicit_path(tmp_path):
 def test_load_field_semantics_real_contract(monkeypatch):
     monkeypatch.delenv(rt._FIELD_SEMANTICS_ENV, raising=False)
     out = rt.load_field_semantics()
-    assert "ulid" in out["fields"]
-    assert out["fields"]["ulid"]["role"] == "derived"
+    fields = schema.ducklake_adapter(out)["smoke_harness"]["fields"]
+    assert "ulid" in fields
+    assert fields["ulid"]["role"] == "derived"
 
 
 def test_schema_gate_accepts_valid_record():

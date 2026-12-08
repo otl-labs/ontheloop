@@ -15,7 +15,7 @@ pytestmark = pytest.mark.unit
 
 def _write_sidecar(tmp_path: Path, matrix: dict) -> Path:
     path = tmp_path / "field_semantics.static.yaml"
-    path.write_text(yaml.dump({"maintenance_policy": matrix}), encoding="utf-8")
+    path.write_text(yaml.dump({"adapters": {"ducklake": {"maintenance_policy": matrix}}}), encoding="utf-8")
     return path
 
 
@@ -34,7 +34,7 @@ _UNIVERSE = {"scd2", "append_only", "control"}
 _VERBS = ("merge_ops", "reconcile_partitions", "rewrite_partition_layout", "rewrite_current_deletes")
 
 # The live registry's class universe includes smoke_harness (field_semantics.yaml declares a
-# `tables:` block, Decision 191 amendment) -- a matrix exhaustive against the LIVE default
+# adapters.ducklake.smoke_harness.tables block, Decision 191 amendment) -- a matrix exhaustive against the LIVE default
 # universe (never overridden with class_universe=) needs this row too.
 _EXHAUSTIVE_MATRIX_WITH_SMOKE_HARNESS = {
     **_EXHAUSTIVE_MATRIX,
