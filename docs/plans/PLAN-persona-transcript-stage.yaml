@@ -30,12 +30,18 @@ scope:
       stage(env, work, root, result) and returns the record code unchanged whatever stage does. The module imports only
       the standard library and keyed_run at top level; src.telemetry.staging, src.common.ducklake_runtime and
       src.turn_capture.litellm_transcripts are imported inside stage(), under its guard, so a broken stage dependency
-      cannot stop record() (an ImportError there writes "failed error"). stage() writes one status for every route
+      cannot stop record() (an ImportError there writes "failed error"; if src.telemetry.staging itself fails to import,
+      the stage writes the literal fallback line "failed error" to transcript-<route>.status, both pinned by a test to
+      equal staging.format_status("failed", "error") and staging.status_name(route)). stage() writes one status for every route
       record() wrote a results/<route>.json for (keyed_run._record_routes): a multi-route record, a failure file or no
       launcher result (no container ran for the route) write "skipped no_events"; a launcher result whose events is
       not a dict (events.json over the launcher's cap, unreadable or malformed after the container ran) writes "failed
       error" (red: model turns may have happened, so the transcript is lost loudly, Decisions 199 and 298 cl.2); a
-      single route with an events dict runs the full stage under one wall-clock bound (the SIGALRM handler installed
+      launcher result with an events dict whose content_status is not "ok" (the launcher dropped content.jsonl as
+      absent, oversize or unreadable) also puts nothing and writes "failed error" (a transcript without its system,
+      prompt, tool-result and repair rows is a partial transcript, the body_cap rule, Decision 199); an agent that
+      execute.registry_key(root, route) cannot resolve (None, as keyed_run._telemetry handles it) writes "skipped
+      refused"; a single route with an events dict and content ok runs the full stage under one wall-clock bound (the SIGALRM handler installed
       before signal.alarm(120), alarm(0) before the status write) and one BaseException guard around the whole stage
       and its status write, so neither an alarm nor any error escapes into record's exit code: map_transcripts(events, sidecar_bytes(env, root, agent) [content
       policy full], result.get("content")) -> body in the rows-doc envelope {producer, producer_version,
@@ -121,7 +127,9 @@ scope:
     action: Create
     purpose: >-
       Mirror test of transcript_stage.py: the acceptance node test_stage_failure_never_changes_the_verdict (stage
-      patched to raise, a stage dependency import made to raise ImportError, the wall bound exceeded, and stage
+      patched to raise, a stage dependency import made to raise ImportError (src.telemetry.staging's included: the
+      literal fallback line), a result with content_status absent or oversize_or_unreadable and an events dict
+      (failed error, nothing put), an unresolvable agent (skipped refused), the wall bound exceeded, and stage
       returning each status: results/<route>.json, the outage marker,
       GITHUB_OUTPUT and the return code are byte-identical to staging absent); the body envelope and key; the body
       cap (a body one byte over BODY_CAP_BYTES puts nothing and writes "skipped body_cap");
@@ -147,8 +155,9 @@ scope:
     action: Modify
     purpose: >-
       The persona-record verb maps to transcript_stage:record_main; "transcript_stage" and "keyed_reads" join ALLOWED
-      (lines 17-44), so the verb-closure guard (test_run.py:159-160) holds the new modules' top-level imports to the
-      run job's install.
+      (lines 17-44), so the verb-closure guard (test_run.py:159-160) holds every import of the new modules
+      (it walks the whole module and treats src as opaque) to the run job's install: ALLOWED["transcript_stage"] is
+      keyed_run's set {boto3, botocore, jsonschema, yaml, src} and ALLOWED["keyed_reads"] is empty.
   - file: docs/contracts/ports.yaml
     action: Modify
     purpose: >-
@@ -173,9 +182,9 @@ infrastructure_dependencies:
 item_outcomes:
   pipeline: true
   outcomes:
-    - {outcome: "staged (S3 200 or own-key 412); ingested by rec-6084's verb when rec-6170's sweep reads the status", ends: delivered}
+    - {outcome: "staged (S3 200 or own-key 412, events a dict and content_status ok); ingested by rec-6084's verb when rec-6170's sweep reads the status", ends: delivered}
     - {outcome: "skipped no_events (multi-route record, failure file or no launcher result: no container ran for the route, nothing owed; a launcher result whose events is not a dict is failed error, red; rec-6170 classes it delivered)", ends: delivered}
-    - {outcome: "failed assume|denied|network|timeout|error, skipped refused, skipped deferred, skipped body_cap, or a missing or unreadable status beside a results/<route>.json on a capture-era run (rec-6170's sweep turns each red)", ends: red}
+    - {outcome: "failed error for a launcher result whose events is not a dict or whose content_status is not ok (nothing put; the loss is red, never delivered); failed assume|denied|network|timeout|error, skipped refused, skipped deferred, skipped body_cap, or a missing or unreadable status beside a results/<route>.json on a capture-era run (rec-6170's sweep turns each red)", ends: red}
   drain:
     arrival_per_day: "persona-verdict run and run-fallback route records; measured at build from the workflow's run listing for the last 7 days (worst day)"
     capacity_per_pass: "1 record per stage, inline in its own record child"
@@ -264,7 +273,9 @@ verification_plan:
       gh api "repos/otl-labs/ontheloop/actions/artifacts/$A/zip" > /tmp/r.zip && unzip -o -q /tmp/r.zip -d /tmp/r &&
       cat /tmp/r/transcript-*.status && gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '.jobs[] |
       select(.name=="run") | .steps[] | select(.name=="Check the egress filter again") | .conclusion'
-    expected: Every status line reads staged; the final self-check conclusion is success.
+    expected: >-
+      Every status line reads staged, except skipped no_events for a route whose results record carries "failure" (a
+      prepared failure file); the final self-check conclusion is success.
     fix_if: Any other token - read its class and fix forward in a new PR; never retry by hand.
     hermetic: false
     graduation: not-applicable
@@ -373,6 +384,8 @@ context:
   - "Decision 303 coverage gap: VP 6 proves live that the role's conditional put is admitted under the fence; the refusal of a put without If-None-Match stays statically proven only (tests/checks/iam_tf/test_transcript_staging_fence.py::test_staging_overwrite_is_refused) and no code here can send one (put_staged always sets IfNoneMatch, pinned by the before-send test)."
   - "Decision-scout r3 FLAGS_FOUND; Decisions triaged: 252 of 252; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5; Serves: NS.6 4/5. CITE: 199, 212, 263, 290, 293, 298, 300, 303. NOTE 212 -> coupling row open, ports + content_blobs, owner rec-6172. NOTE 303 -> coverage-gap line above. RELATED 301 -> bucket from ducklake_runtime (no registry path literal in a core_engine module); the test holds it to account_names.tf. VP 8 reads rec-6170's reconcile after T1 plus ~1 h (its too_early refusal)."
   - "Decision-scout r4 NO_FLAGS; Decisions triaged: 252 of 252; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5; Serves: NS.6 4/5. CITE: 128, 199, 212, 263, 290, 293, 298, 300, 303 (128 cl.1: keyed_reads.py relief, no raise). Note: test_run's verb-closure guard treats src as opaque, so a missing third-party import under src would surface live as failed error (red), never a lost verdict."
+  - "PLAN-persona-chain-onto-resolver (unbuilt) deletes keyed_run.ROOT and has record_main pass trusted_base.root(); whichever builds second carries that trusted-root accessor into transcript_stage.record_main and adds transcript_stage to its chain-module walk."
+  - "Status grammar: the content-drop and events-drop losses use the existing red token failed error, so rec-6084's grammar and rec-6170's classes need no change; a finer token is a grammar change for those plans, not this one."
   - "Design: blind consult /mnt/project-files/persona-transcripts-ducklake/rec-6085-consult/ADVICE.md (all eight points adopted; 412 as staged agreed with rec-6084's planner)."
   - "Contract with rec-6084 (agreed 2026-12-08): key, envelope, 48 MiB cap and status grammar live in rec-6084's src/telemetry/staging.py (STAGING_ROOT, PERSONA_VERDICT_SURFACE, LAYOUT_VERSION, staging_key, BODY_CAP_BYTES, format_status, parse_status, status_name); this plan imports them and defines none."
   - "Red rule agreed with rec-6170's planner 2026-12-08: no_events delivered; every other non-staged token and a missing status red; capture era = the run's head_sha holds scripts/personas/transcript_stage.py (confirmed in their merged plan #2900: CAPTURE_MARKER = \"scripts/personas/transcript_stage.py\" in scripts.personas.transcript_ingest, read per head_sha)."
@@ -403,6 +416,18 @@ gate_rounds:
       - {id: N5, severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "VP 6 run job may be skipped; VP 7 unpaged; VP 8 session id placeholder", disposition: fixed}
       - {id: N6, severity: nit, origin: judgement, anchor: "context[12]", subject: "realization.produced owner unnamed", disposition: fixed}
       - {id: N7, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "alarm handling order and BaseException guard", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    findings:
+      - {id: B1, severity: blocking, origin: judgement, anchor: "item_outcomes.outcomes[0]", subject: "launcher content drop (content_status not ok, events a dict) staged and delivered; unledgered loss", disposition: fixed}
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "status line when src.telemetry.staging itself fails to import", disposition: fixed}
+      - {id: N2, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "agent source for sidecar_bytes and its None outcome", disposition: fixed}
+      - {id: N3, severity: nit, origin: mechanical, anchor: "context", subject: "PLAN-persona-chain-onto-resolver overlap: trusted root in transcript_stage.record_main", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "verification_plan[5].expected", subject: "VP 6 admits skipped no_events for a failure-file route", disposition: fixed}
+      - {id: N5, severity: nit, origin: judgement, anchor: "scope[13].purpose", subject: "closure guard walks all imports; name the ALLOWED sets", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
