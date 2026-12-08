@@ -222,7 +222,8 @@ scope:
       The two governed jobs whose critical step is the setup step (ci.yml pr-validate and deploy-ducklake-lambdas.yml reconcile-gate) name it
       without the number (critical_step.name and surface.step.name), matching the renamed workflow steps. One new
       amendment_log entry at the top (change_class correction, semantic_break false) naming PLAN-python-version-one-file
-      (rec-6154): the setup step's name drops its version. Notice class.
+      (rec-6154): the setup step's name drops its version; runs created before the merge still carry the old name, so
+      CI-RCA matching misses the critical step on those runs only. Notice class.
   - file: config/agent/ci_rca/coverage.yaml
     action: Modify
     purpose: >-
@@ -235,7 +236,8 @@ scope:
       The REQUIRED_PYTHON_MINOR="3.12" literal goes. Inside the fallback branch only (no .venv; the hook hot path with a
       .venv present reads nothing new), the wrapper reads $REPO_ROOT/.python-version and takes its leading MAJOR.MINOR
       (so 3.12 and 3.12.7 both give 3.12); a missing, unreadable or unparseable file exits 1 with one error line naming
-      .python-version, never a silent fallback (Decision 55). The comment block points at .python-version as the source.
+      .python-version, never a silent fallback (Decision 55). The comment block points at .python-version as the source
+      and stops naming 3.12 ("the minor every CI job pins" in place of "the 3.12 that every CI job pins").
       CODEOWNERS path (protected-action gate closure): the operator's word on the final diff.
   - file: bin/setup-cloud-env.sh
     action: Modify
@@ -256,8 +258,11 @@ scope:
       docs/contracts/verification-registry.yaml's governance notes; check_id, plan_slug and graduated_at kept; retiring
       it instead would need the operator under Decision 235 cl.1): the
       command no longer greps a REQUIRED_PYTHON_MINOR literal (gone) but asserts .python-version is MAJOR.MINOR[.PATCH],
-      bin/venv-python holds no REQUIRED_PYTHON_MINOR="<digits> literal, and bin/venv-python names .python-version. The
-      new command fails on origin/main (the literal is present), so the modified-entry differential admits it.
+      bin/venv-python holds no REQUIRED_PYTHON_MINOR="<digits> literal, and a non-comment line of bin/venv-python names
+      .python-version (re.search(r'^[^#\n]*[.]python-version', w, re.M)), so a comment alone cannot satisfy it. The
+      new command fails on origin/main (the literal is present), so the modified-entry differential admits it. No
+      governance note in docs/contracts/verification-registry.yaml: it sits at 500 of 500 effective lines; this row and
+      the build's squash body carry the record.
   - file: tests/test_venv_python.py
     action: Modify
     purpose: >-
@@ -319,22 +324,29 @@ scope:
       test_setup_steps_equal_their_rca_partners's parameter names "Set up Python"; the equality of run, uses, with and
       env between the rca and smoke steps is unchanged. Graduated shards kept unchanged (every node they name keeps its
       name): ci-rca-smoke-wiring.
+  - file: tests/test_session_session_trailer.py
+    action: Modify
+    purpose: >-
+      test_pre_commit_runs_the_hooks copies bin/venv-python into a temporary repo and symlinks .venv to the checkout's
+      .venv, which dangles in the venv-less pr-validate and main-validate jobs, so the copied wrapper takes its fallback
+      branch and now needs .python-version: the test also copies the checkout's .python-version beside the wrapper.
+      Assertions unchanged. Graduated shards kept unchanged (every node they name keeps its name):
+      premerge-trailer-attribution, session-trailer-commit-check, session-trailer-oracle-parity.
 bundled_recommendations: [rec-6154]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - No workflow under .github/workflows writes a python-version literal or names a version in a setup step's name, and every setup-python step reads .python-version at its job's checkout (rec-6154's acceptance grep plus the workflow test).
-  - bin/venv-python, bin/setup-cloud-env.sh and bin/sync-deps.sh hold no 3.12 literal, take the interpreter from .python-version and fail loudly when it is missing or unparseable.
+  - bin/venv-python, bin/setup-cloud-env.sh and bin/sync-deps.sh hold no 3.12 literal (code or comment), take the interpreter from .python-version and fail loudly when it is missing or unparseable; a copied wrapper in a venv-less job still resolves.
   - pyproject.toml's [tool.mypy] python_version and [tool.ruff] target-version, and the persona-verdict step-shape pin, are held equal to .python-version by existing checks, each failing on a mismatch.
   - After merge, the first main CI run and the first persona-verdict run complete their Set up Python steps successfully.
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: rec-6154's acceptance, widened to step names and the bin/venv-python literal.
+    action: No python-version key (python-version-file is a different key) or versioned setup step name in any workflow, and no 3.12 in the three bin scripts.
     command: >-
-      bash -c '! grep -rqE "python-version: [\x27\"]?[0-9]" .github/workflows && ! grep -qE "python3\.12" bin/setup-cloud-env.sh
-      bin/sync-deps.sh && ! grep -rqE "Set ?up Python [0-9]" .github/workflows && ! grep -qE "^REQUIRED_PYTHON_MINOR=\"[0-9]"
-      bin/venv-python && echo ONE_FILE_OK'
+      bash -c '! grep -rq "python-version:" .github/workflows && ! grep -qE "3\.12" bin/setup-cloud-env.sh bin/sync-deps.sh
+      bin/venv-python && ! grep -rqE "Set ?up Python [0-9]" .github/workflows && echo ONE_FILE_OK'
     expected: Prints the success marker.
     fix_if: A literal remains - remove it in scope.
     hermetic: true
@@ -360,13 +372,29 @@ verification_plan:
     action: Run every touched suite and the guards that read the workflows.
     command: >-
       bin/venv-python -m pytest tests/test_venv_python.py tests/test_setup_cloud_env.py tests/test_sync_deps.py
-      tests/checks/ci_guards tests/ci tests/ci_rca tests/checks/verification/test__registry_command_portability.py -q
+      tests/test_session_session_trailer.py tests/checks/ci_guards tests/ci tests/ci_rca
+      tests/checks/verification/test__registry_command_portability.py -q
     expected: All pass.
     fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
     hermetic: false
     graduation: waive
     graduation_waiver_reason: The fast tier selects these suites on change through their pre_globs and the affected-test derivation.
   - step: 4
+    phase: pre-deploy
+    action: >-
+      Run the wrapper-copying and bin suites in a worktree with no .venv, as pr-validate and main-validate run, so a
+      copied bin/venv-python takes its fallback branch (the local full tier cannot see this: the checkout has a .venv).
+    command: >-
+      bash -c 'set -o pipefail; r=$(pwd); wt=$(mktemp -d)/wt; git worktree add -q --detach "$wt" HEAD && (cd "$wt" &&
+      test ! -e .venv && PATH="$r/.venv/bin:$PATH" "$r/.venv/bin/python" -m pytest
+      tests/test_session_session_trailer.py tests/test_venv_python.py tests/test_setup_cloud_env.py tests/test_sync_deps.py
+      -q); rc=$?; git worktree remove --force "$wt"; exit $rc'
+    expected: All pass with no .venv in the worktree.
+    fix_if: A failure - a copied wrapper or script that cannot find .python-version; fix the fixture in scope.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: PR CI's venv-less pr-validate runs these files on change; this step reproduces that job before push.
+  - step: 5
     phase: pre-deploy
     action: Run the fast tier.
     command: bin/venv-python -m scripts.validate --pre
@@ -375,7 +403,7 @@ verification_plan:
     hermetic: false
     graduation: waive
     graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
-  - step: 5
+  - step: 6
     phase: pre-deploy
     action: Run the full tier before hand-off (tracked background run, 2 h limit) and read its verdict.
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
@@ -384,10 +412,10 @@ verification_plan:
     hermetic: false
     graduation: waive
     graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and the full tier runs post-merge on main.
-  - step: 6
+  - step: 7
     phase: post-deploy
     action: >-
-      The first completed ci.yml run and the first completed persona-verdict.yml run created at or after the proof base's
+      The first completed, uncancelled ci.yml run and persona-verdict.yml run created at or after the proof base's
       commit time ran their Set up Python steps successfully (persona-verdict's main/.python-version path only runs on
       main, so pre-merge CI cannot prove it). The first all-PASS proof PR (docs/plans/proof/python-version-one-file.yaml,
       post-merge-proof.yaml) alone carries Resolves: rec-6154; the build PR carries none.
@@ -395,12 +423,12 @@ verification_plan:
       bash -c 'set -euo pipefail; t=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD);
       for wf in ci.yml persona-verdict.yml; do run=$(gh api
       "repos/otl-labs/ontheloop/actions/workflows/$wf/runs?status=completed&per_page=100" --jq "[.workflow_runs[] |
-      select(.created_at >= \"$t\")] | last | .id // empty"); test -n "$run"; gh api
+      select(.created_at >= \"$t\" and .conclusion != \"cancelled\")] | last | .id // empty"); test -n "$run"; gh api
       "repos/otl-labs/ontheloop/actions/runs/$run/jobs?per_page=100" --jq "[.jobs[].steps[] | select(.name == \"Set up
       Python\")] | (map(select(.conclusion == \"success\")) | length > 0) and all(.conclusion != \"failure\")" | grep -qx
       true; echo "$wf run $run SETUP_PYTHON_OK"; done'
     expected: Two lines, one per workflow, each ending SETUP_PYTHON_OK; the row's sha is the proof PR's base.
-    fix_if: A setup step failed or no run exists yet - a failure is fixed forward in a new PR before the proof PR; no run yet means wait, never record PASS.
+    fix_if: A setup step failed or no uncancelled run exists yet - a failure is fixed forward in a new PR before the proof PR; no run yet means wait (or base the proof on a newer main), never record PASS.
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A one-time read of live Actions runs after merge; step 2's workflow node guards the shape on every PR.
@@ -668,7 +696,7 @@ test_obligations:
     red_green_expectation: red before (python3.12 is hard-coded), green after
   - source: config/agent/verification_registry/entries/python-version-file-matches-required-minor.yaml
     behavior: The repaired graduated check asserts bin/venv-python reads .python-version and restates no minor.
-    verification_step: 4
+    verification_step: 5
     command: bin/venv-python -m scripts.validate --pre
     waiver_reason: validate_verification_registry's modified-entry differential runs the new command at origin/main (must fail) and HEAD (must pass).
 constraints:
@@ -679,20 +707,39 @@ constraints:
   - Generated pip-compile headers ("autogenerated by pip-compile with Python 3.12" in requirements*.txt) are tool output, not copies; untouched.
   - No Decision text changes.
 context:
+  - "Decision-scout round 2: NO_FLAGS. CITE 301, 247, 235, 244. CONTRADICT none. SPIRIT none. Decisions triaged: 251 of 251. Roadmap items intersected: 9; CONFLICT: 0; RELATED: 9. Serves: NS.4 3/5."
+  - "Other 3.12 strings the round-2 scout named, left out on purpose: packages/ontheloop-py/pyproject.toml requires-python >=3.12 is the shipped package's support floor, a different fact from the repo's pin; scripts/session/workflow_dispatcher_probe.py's python3.12 names CloudShell's dnf package for an operator-run probe; build_lambda_packaging.py's 3.12 is the Lambda runtime (rec-6156). The umbrella rec-6119 confirms ownership at its close."
   - "Decision-scout round 1: NO_FLAGS. CITE 301, 247, 235, 244. CONTRADICT none. SPIRIT none. Decisions triaged: 251 of 251. Roadmap items intersected: 9; CONFLICT: 0; RELATED: 9. Serves: NS.4 3/5."
   - "Approach: the operator's 'write the plan' on rec-6119's approach (2026-12-08, child C1, equality legs inside existing checks over a register) covers the approach only; this child plan gets its own operator sign-off before it merges (Decision 247 cl.3; cl.4's inherited approval is unbuilt). rec-6154 carries split-of-rec-6119: never split again without the operator (Decision 247 cl.5)."
   - "Apply runs at merge (Decisions 248, 257): terraform-bootstrap-apply.yml and terraform-github-apply.yml run on a push to main that touches their own file, so the build merge queues one approval-gated apply run each, expected to plan no changes. Approving or rejecting each is an admin step that needs the operator's words naming it; the build reports both run links and never approves them."
   - "Checkout paths read from the live workflows (main da21cdbc): 55 setup steps follow one root checkout; 19 follow a second checkout (deploy gate sha, red head, decided sha: all at the root) or a path checkout (persona-verdict path main; reconcile root red sha plus .dispatch-tooling). A gate-sha or red-head checkout makes setup read that commit's .python-version, which equals main's while the file holds 3.12."
-  - "A scratch trial of the workflow, contract, coverage and keyed edits on main da21cdbc ran tests/checks/ci_guards, tests/ci, tests/ci_rca and tests/test_venv_python.py: the only failures were the tests this plan edits (scope rows)."
+  - "A scratch trial of the workflow, contract, coverage and keyed edits on main da21cdbc ran tests/checks/ci_guards, tests/ci, tests/ci_rca, tests/test_venv_python.py and validate --pre: the failures were the tests this plan edits, plus (critique round 1, reproduced) tests/test_session_session_trailer.py, whose copied wrapper falls back in venv-less CI; it is in scope and VP 4 reruns the bin suites venv-less."
+  - "closes_criteria is empty on purpose: T4.40 c51 is shared by rec-6119's five children and closes with the umbrella, so naming it here would mark it met early."
   - "Selection budget (selection_budget --paths over the 52 scope paths, main da21cdbc): 417 selected of 1480, predicted test half 399-1527 s against a 1110 s allowance, verdict breach; the driver is _persona_verdict_keyed.py (228 selected alone), which must change because it pins the step shape. Measured instead of split (rec-6154 is a split child; a second split goes to the operator, Decision 247 cl.5): validate --pre on a scratch commit of the full edit set ran the selection's pytest phase in 258.6 s (11,118 tests, 4 vCPU, like ubuntu-latest), under a quarter of the allowance. Declared breadth; if PR CI still breaches, the build reports a plan defect rather than splitting."
   - "CODEOWNERS paths in scope (final-diff word from the operator before the build merges, coordinator.yaml standing_authorisation): .github/workflows/terraform-*.yml (4), reconcile.yml, publish-ontheloop.yml, approved-text-approval.yml, deploy-telemetry-content.yml, persona-image-publish.yml, bin/venv-python."
   - "CI Reform (ws-ci-reform) recs rec-4874, rec-5107, rec-5501 and rec-5502 edit .github/workflows/ci.yml: the build posts a #1963 file-edit notice before merging; whichever lands second rebases (the edits here are line-local)."
-  - "NEAR_CAP (plan_obligations on main da21cdbc): reconcile.yml 500/513 and terraform-apply-sandbox.yml 405/409 effective lines, tests/checks/ci_guards/test_validate_github_settings_apply.py 475/500 SLOC. Relief: every edit there is line-for-line (a key or name swapped in place), netting zero lines; a crossing is a plan defect, never a budget raise."
+  - "NEAR_CAP (plan_obligations on main da21cdbc): reconcile.yml 500/513, terraform-apply-sandbox.yml 405/409, persona-verdict.yml 493/500 and deploy-ducklake-lambdas.yml 478/500 effective lines, tests/checks/ci_guards/test_validate_github_settings_apply.py 475/500 SLOC. Relief: every edit there is line-for-line (a key or name swapped in place), netting zero lines; a crossing is a plan defect, never a budget raise."
   - "Unbuilt plans sharing scope files (whichever builds second rebases; the edits here are line-local): PLAN-scheduled-workflow-dispatch (19 workflows), PLAN-environment-gates-fail-closed, PLAN-merge-annotate-producer (github-actions-evidence.yaml), PLAN-approved-text-resolver (bin/venv-python), PLAN-agent-proxy-signed-access (bin/setup-cloud-env.sh), PLAN-batched-main-validate-vehicle and PLAN-main-validate-timeout-and-unbuffered-log (ci.yml), and five more each naming one workflow (plan_obligations lists them)."
   - "Red overlap (scripts.ci_rca.red_overlap, main da21cdbc, 2026-12-08 00:4xZ): blocked on rec-6140 (rule 1 slo_breached, 5.9 h; no shared paths). Deferred: rec-6140 is the order-dependent tests/test_session_merge_scout_inputs.py failure in validate_graduated_rerun, owned by Release Prep with its own fix plan; this plan touches neither that test nor scripts/paths. The build's hand-off still needs a green full tier (Decision 163), so it waits on that repair."
-  - "Proof-gated (VP 6 after_merge_due_days): the build squash carries no Resolves trailer; rec-6154 closes at the first all-PASS proof merge of docs/plans/proof/python-version-one-file.yaml."
+  - "Proof-gated (VP 7 after_merge_due_days): the build squash carries no Resolves trailer; rec-6154 closes at the first all-PASS proof merge of docs/plans/proof/python-version-one-file.yaml."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:1085d49144e296f353cbfdaca003c68f72db39e5e6472ab83fd4c579eeca255f"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    findings:
+      - {id: "5d:context.scratch-trial", severity: blocking, origin: judgement, anchor: "verification_plan[5]", subject: "tests/test_session_session_trailer.py copies bin/venv-python with a .venv symlink that dangles in venv-less CI; the fallback would exit 1 without .python-version", disposition: fixed}
+      - {id: "5d:verification_plan.1", severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "the \\x27 quote class is literal inside bash -c, so single-quoted literals escaped VP1", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: judgement, anchor: "closes_criteria", subject: "empty closes_criteria with T4.40 c51 named", disposition: fixed}
+      - {id: "5b:context.NEAR_CAP", severity: nit, origin: mechanical, anchor: "context", subject: "persona-verdict.yml and deploy-ducklake-lambdas.yml NEAR_CAP unnamed", disposition: fixed}
+      - {id: "244:scope.registry-entry", severity: nit, origin: judgement, anchor: "scope[config/agent/verification_registry/entries/python-version-file-matches-required-minor.yaml].purpose", subject: "read leg satisfiable by a comment; no governance note", disposition: fixed}
+      - {id: "11:acceptance_criteria.1", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "bin/venv-python comment still names 3.12", disposition: fixed}
+      - {id: "10:verification_plan.6", severity: nit, origin: judgement, anchor: "verification_plan[7]", subject: "a cancelled first persona-verdict run fails the proof read", disposition: fixed}
+      - {id: "10:evidence-contract-transition", severity: nit, origin: judgement, anchor: "scope[docs/contracts/github-actions-evidence.yaml].purpose", subject: "pre-merge runs keep the old critical-step name", disposition: fixed}
+      - {id: "5d:untraced.setup-python-v7.1.0", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "python-version-file resolution is external; VP 7 proves it after merge", disposition: build-note}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:592b4898fced80d1d05552e379fa67ee09464f660851c1c464e54bfe690e1cb5"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
