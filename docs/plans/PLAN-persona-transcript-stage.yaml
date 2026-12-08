@@ -37,9 +37,12 @@ scope:
       prepared/failure-<route>.json or a None launcher result (no container ran for the route; keyed off those inputs,
       never off the results record's "failure" field, which the guidance-slot paths also write after the container
       ran) write "skipped no_events", and so does an events dict with no model-call turn (call_refs(events,
-      sidecar).turns empty, loss rows counted as turns: the MCP bridge, budget or input check stopped the run before
-      the first transport call, so nothing is owed; an outage-only or repair-only run with content ok has turns and
-      stages its system and prompt rows); a launcher result whose events is
+      sidecar).turns empty, loss rows counted as turns) AND no content line (content_status "absent", or "ok" with an
+      empty log): the MCP bridge, budget or input check stopped the run before the first transport call, so nothing is
+      owed (litellm_backend's step() logs the messages immediately before each transport call, so a logged line with
+      no turn means a first call started and its row was lost, e.g. a container killed mid-call: that maps through
+      content_turn_unmapped, or content_status not "ok", to "failed error", red); an outage-only or repair-only run
+      with content ok has turns and stages its system and prompt rows; a launcher result whose events is
       not a dict (events.json over the launcher's cap, unreadable or malformed after the container ran) writes "failed
       error" (red: model turns may have happened, so the transcript is lost loudly, Decisions 199 and 298 cl.2); a
       launcher result with an events dict that has a model-call turn and whose content_status is not "ok" (the
@@ -196,7 +199,7 @@ item_outcomes:
   pipeline: true
   outcomes:
     - {outcome: "staged (S3 200 or own-key 412, events a dict, content_status ok and none of the six LT-4 loss classes; tool_arguments_not_json still stages); ingested by rec-6084's verb when rec-6170's sweep reads the status", ends: delivered}
-    - {outcome: "skipped no_events (multi-route record, failure file or no launcher result: no container ran for the route, nothing owed; a launcher result whose events is not a dict is failed error, red; rec-6170 classes it delivered)", ends: delivered}
+    - {outcome: "skipped no_events (multi-route record, failure file or no launcher result: no container ran for the route; or an events dict with no model-call turn and no content line: stopped before the first transport call; nothing owed. A logged content line with no turn, or events not a dict, is failed error, red; rec-6170 classes no_events delivered)", ends: delivered}
     - {outcome: "failed error for a launcher result whose events is not a dict, whose content_status is not ok after a model call, or whose mapped transcript carries one of the six LT-4 loss
       classes (a container timeout or transport abort lands here through content_turn_unmapped) (nothing put; the loss is red, never delivered); failed assume|denied|network|timeout|error, skipped refused, skipped deferred, skipped body_cap, or a missing or unreadable status beside a results/<route>.json on a capture-era run (rec-6170's sweep turns each red)", ends: red}
   drain:
@@ -298,7 +301,7 @@ verification_plan:
       select(.name=="run") | .steps[] | select(.name=="Check the egress filter again") | .conclusion'
     expected: >-
       Every status line reads staged, except skipped no_events for a route with a prepared/failure-<route>.json in
-      that run (no container ran) or an events dict with no model-call turn (an input-refused run); the final self-check conclusion is success. A failed error on a run that completed its
+      that run (no container ran) or an events dict with no model-call turn and no content line (an input-refused run); the final self-check conclusion is success. A failed error on a run that completed its
       last turn means an LT-4 class fires on healthy runs: fix the mapping forward, never relax the rule (a timed-out
       or aborted run is red by design).
     fix_if: Any other token - read its class and fix forward in a new PR; never retry by hand.
@@ -362,7 +365,7 @@ test_obligations:
     test_selector: tests/personas/test_transcript_stage.py::test_request_host_is_the_egress_row_host
     red_green_expectation: red before (no module), green after
   - source: scripts/personas/transcript_stage.py
-    behavior: every LT-4 loss class, a content drop after a model call and a non-dict events put nothing and write failed error
+    behavior: every LT-4 loss class, a content drop after a model call, a logged content line with no model-call turn (first call killed mid-flight) and a non-dict events put nothing and write failed error
     verification_step: 1
     test_selector: tests/personas/test_transcript_stage.py::test_partial_transcript_puts_nothing_and_is_red
     red_green_expectation: red before (no module), green after
