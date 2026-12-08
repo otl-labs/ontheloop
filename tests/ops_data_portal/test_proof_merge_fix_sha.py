@@ -10,6 +10,7 @@ import pytest
 
 from scripts.ops_portal.ci_rca_lifecycle import close_recs_from_trailer
 from tests.fixtures import proof_repos as pr
+from tests.fixtures.portal_project import use_project_at
 
 
 @pytest.fixture
@@ -18,7 +19,7 @@ def merges(tmp_path, monkeypatch):
     pr.write_proof(repo, build, [pr.row(1, "PASS", sha=build)])
     proof = pr.commit(repo, "proof")
     with (
-        patch("scripts.ops_portal.ci_rca_lifecycle.ROOT", repo),
+        use_project_at(repo),
         patch("scripts.ops_portal.ci_rca_lifecycle.closure_stamps_applicable", return_value=True),
         patch("scripts.ops_data_portal.update_rec", return_value=True) as update,
         patch("scripts.ops_portal.ci_rca_lifecycle.stamp_fixed_by_sha") as stamp,

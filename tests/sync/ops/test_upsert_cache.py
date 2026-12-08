@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
+from tests.fixtures.portal_project import use_project_at
+
 
 class TestUpsertCacheRowGuards:
     def test_unknown_table_no_path_returns_zero(self):
@@ -153,7 +155,7 @@ class TestWarmSync:
             return 0, None  # reader failure for ops_decisions
 
         with (
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._TABLE_TO_LOCAL", fake_tables),
             patch("scripts.sync.ops._pull_single_table_with_rows", side_effect=_fake_pull) as mock_pull,
         ):
@@ -177,7 +179,7 @@ class TestWarmSync:
             return 0, None
 
         with (
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._TABLE_TO_LOCAL", {"ops_recommendations": ".recs.jsonl", "ops_decisions": ".d.jsonl"}),
             patch("scripts.sync.ops._pull_single_table_with_rows", side_effect=_fake_pull),
         ):

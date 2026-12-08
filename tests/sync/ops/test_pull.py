@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
+from tests.fixtures.portal_project import use_project_at
+
 # ---------------------------------------------------------------------------
 # pull() tests
 # ---------------------------------------------------------------------------
@@ -33,7 +35,7 @@ class TestPull:
 
     def test_pull_reader_path_writes_local_files(self, tmp_path):
         """Reader path: _rebuild_local_cache() uses reader rows directly when reader succeeds."""
-        local_file = tmp_path / ".recommendations-log.jsonl"
+        local_file = tmp_path / "logs" / ".recommendations-log.jsonl"
 
         reader_data = [
             {
@@ -48,7 +50,7 @@ class TestPull:
 
         with (
             patch("scripts.sync.ops._pull_via_reader", return_value=reader_data),
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._TABLE_TO_LOCAL", {"ops_recommendations": ".recommendations-log.jsonl"}),
         ):
             from scripts.sync import ops as sync_ops
@@ -62,12 +64,13 @@ class TestPull:
 
     def test_pull_reader_failure_leaves_cache_untouched(self, tmp_path):
         """Reader failure: no fallback path runs and the existing cache file is preserved."""
-        local_file = tmp_path / ".recommendations-log.jsonl"
+        local_file = tmp_path / "logs" / ".recommendations-log.jsonl"
+        local_file.parent.mkdir(parents=True, exist_ok=True)
         local_file.write_text(json.dumps({"id": "rec-stale", "status": "open"}) + "\n", encoding="utf-8")
 
         with (
             patch("scripts.sync.ops._pull_via_reader", return_value=None),
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._TABLE_TO_LOCAL", {"ops_recommendations": ".recommendations-log.jsonl"}),
         ):
             from scripts.sync import ops as sync_ops
@@ -88,7 +91,7 @@ class TestPull:
 
         with (
             patch("scripts.sync.ops._pull_via_reader", side_effect=_per_table),
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch(
                 "scripts.sync.ops._TABLE_TO_LOCAL",
                 {
@@ -106,7 +109,7 @@ class TestPull:
 
     def test_pull_coerces_ops_recommendations_array_fields(self, tmp_path):
         """Coercion applies to string-serialised array fields in reader rows."""
-        local_file = tmp_path / ".recommendations-log.jsonl"
+        local_file = tmp_path / "logs" / ".recommendations-log.jsonl"
         reader_data = [
             {
                 "id": "rec-001",
@@ -121,7 +124,7 @@ class TestPull:
         ]
         with (
             patch("scripts.sync.ops._pull_via_reader", return_value=reader_data),
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._TABLE_TO_LOCAL", {"ops_recommendations": ".recommendations-log.jsonl"}),
         ):
             from scripts.sync import ops as sync_ops
@@ -134,7 +137,7 @@ class TestPull:
 
     def test_pull_strips_scd2_view_columns_from_rows(self, tmp_path):
         """_rn and row_num dedup columns are stripped from pulled rows before caching."""
-        local_file = tmp_path / ".recommendations-log.jsonl"
+        local_file = tmp_path / "logs" / ".recommendations-log.jsonl"
         reader_data = [
             {
                 "id": "rec-001",
@@ -149,7 +152,7 @@ class TestPull:
         ]
         with (
             patch("scripts.sync.ops._pull_via_reader", return_value=reader_data),
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._TABLE_TO_LOCAL", {"ops_recommendations": ".recommendations-log.jsonl"}),
         ):
             from scripts.sync import ops as sync_ops
@@ -164,14 +167,13 @@ class TestPull:
 
     def test_pull_rejects_hollow_ops_recommendations_row(self, tmp_path):
         """Hollow rows (missing required fields) are rejected and logged."""
-        local_file = tmp_path / ".recommendations-log.jsonl"
-        reject_log = tmp_path / "debug" / "dq-sync-rejects.jsonl"
+        local_file = tmp_path / "logs" / ".recommendations-log.jsonl"
+        reject_log = tmp_path / "logs" / "debug" / "dq-sync-rejects.jsonl"
         reader_data = [{"id": "rec-hollow", "title": "", "source": ""}]
 
         with (
             patch("scripts.sync.ops._pull_via_reader", return_value=reader_data),
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
-            patch("scripts.sync.ops._SYNC_REJECTS_LOG", reject_log),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._TABLE_TO_LOCAL", {"ops_recommendations": ".recommendations-log.jsonl"}),
         ):
             from scripts.sync import ops as sync_ops
@@ -218,13 +220,13 @@ class TestPull:
     def test_write_rows_to_local_creates_jsonl(self, tmp_path) -> None:
         """_write_rows_to_local() writes rows as JSONL and returns count."""
         rows = [{"id": "rec-001", "status": "open"}, {"id": "rec-002", "status": "closed"}]
-        with patch("scripts.sync.ops._LOGS_DIR", tmp_path):
+        with use_project_at(tmp_path):
             from scripts.sync import ops as sync_ops
 
             count = sync_ops._write_rows_to_local("ops_recommendations", rows, ".recs.jsonl")
 
         assert count == 2
-        written = list((tmp_path / ".recs.jsonl").read_text(encoding="utf-8").splitlines())
+        written = list((tmp_path / "logs" / ".recs.jsonl").read_text(encoding="utf-8").splitlines())
         assert len(written) == 2
         assert json.loads(written[0])["id"] == "rec-001"
 
@@ -265,7 +267,7 @@ class TestPull:
         ]
         with (
             patch("scripts.sync.ops._pull_via_reader", return_value=reader_data),
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._TABLE_TO_LOCAL", {"ops_recommendations": ".recs.jsonl"}),
         ):
             from scripts.sync import ops as sync_ops
@@ -273,7 +275,7 @@ class TestPull:
             count = sync_ops._pull_single_table("ops_recommendations")
 
         assert count == 1
-        saved = json.loads((tmp_path / ".recs.jsonl").read_text(encoding="utf-8").strip())
+        saved = json.loads((tmp_path / "logs" / ".recs.jsonl").read_text(encoding="utf-8").strip())
         assert saved["id"] == "rec-rdr"
 
 
@@ -283,7 +285,8 @@ class TestRecsCacheRetired:
     def test_sync_never_requests_recs_and_deletes_stale_file(self, tmp_path):
         from scripts.sync import ops as sync_ops
 
-        stale = tmp_path / ".recommendations-log.jsonl"
+        stale = tmp_path / "logs" / ".recommendations-log.jsonl"
+        stale.parent.mkdir(parents=True, exist_ok=True)
         stale.write_text('{"id": "rec-1"}\n', encoding="utf-8")
         requested: list[str] = []
 
@@ -291,7 +294,7 @@ class TestRecsCacheRetired:
             requested.append(table)
             return []
 
-        with patch("scripts.sync.ops._pull_via_reader", side_effect=_reader), patch("scripts.sync.ops._LOGS_DIR", tmp_path):
+        with patch("scripts.sync.ops._pull_via_reader", side_effect=_reader), use_project_at(tmp_path):
             result = sync_ops.sync()
 
         assert "ops_recommendations" not in requested
@@ -301,13 +304,14 @@ class TestRecsCacheRetired:
     def test_stale_file_that_cannot_be_deleted_is_logged_not_raised(self, tmp_path):
         from scripts.sync import ops as sync_ops
 
-        with patch("pathlib.Path.unlink", side_effect=OSError("denied")), patch("scripts.sync.ops._LOGS_DIR", tmp_path):
+        with patch("pathlib.Path.unlink", side_effect=OSError("denied")), use_project_at(tmp_path):
             sync_ops._delete_retired_recs_cache()
 
     def test_warm_sync_never_requests_recs_and_deletes_stale_file(self, tmp_path):
         from scripts.sync import ops as sync_ops
 
-        stale = tmp_path / ".recommendations-log.jsonl"
+        stale = tmp_path / "logs" / ".recommendations-log.jsonl"
+        stale.parent.mkdir(parents=True, exist_ok=True)
         stale.write_text('{"id": "rec-1"}\n', encoding="utf-8")
         requested: list[str] = []
 
@@ -315,7 +319,7 @@ class TestRecsCacheRetired:
             requested.append(table)
             return []
 
-        with patch("scripts.sync.ops._pull_via_reader", side_effect=_reader), patch("scripts.sync.ops._LOGS_DIR", tmp_path):
+        with patch("scripts.sync.ops._pull_via_reader", side_effect=_reader), use_project_at(tmp_path):
             result = sync_ops.warm_sync()
 
         assert "ops_recommendations" not in requested
@@ -325,5 +329,5 @@ class TestRecsCacheRetired:
     def test_missing_stale_file_is_not_an_error(self, tmp_path):
         from scripts.sync import ops as sync_ops
 
-        with patch("scripts.sync.ops._pull_via_reader", return_value=[]), patch("scripts.sync.ops._LOGS_DIR", tmp_path):
+        with patch("scripts.sync.ops._pull_via_reader", return_value=[]), use_project_at(tmp_path):
             assert sync_ops.sync()["failed"] == []

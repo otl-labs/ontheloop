@@ -59,7 +59,6 @@ _REQUIRED_PUBLIC = [
     "find_open_postmortem_for",
     "purge_postmortems_for",
     "main",
-    "ROOT",
 ]
 
 # Private symbols that either drive a facade-resident caller (patch-interception must keep
@@ -85,7 +84,7 @@ _REQUIRED_PRIVATE = [
     "_fetch_rec_from_reader",
     "_fetch_decision_from_reader",
     "_print_ci_rca_back_validation_report",
-    "_FEATURE_FLAGS_YAML",
+    "_feature_flags_yaml",
 ]
 
 # The 6 imported-name traps a functions-only facade would miss (Decision 124 scope).
@@ -189,16 +188,16 @@ class TestRootSingleSource:
         ops_portal_dir = _REPO_ROOT / "scripts" / "ops_portal"
         offenders = []
         for py_file in sorted(ops_portal_dir.glob("*.py")):
-            if py_file.name in ("_common.py", "__init__.py"):
+            if py_file.name == "__init__.py":
                 continue
             text = py_file.read_text(encoding="utf-8")
             if "Path(__file__)" in text:
                 offenders.append(py_file.name)
-        assert not offenders, f"modules recompute the repo root independently of _common.py: {offenders}"
+        assert not offenders, f"modules hold a file-location root (the single source is scripts.paths): {offenders}"
 
     def test_root_single_source_common_defines_it(self) -> None:
         common_text = (_REPO_ROOT / "scripts" / "ops_portal" / "_common.py").read_text(encoding="utf-8")
-        assert "Path(__file__)" in common_text
+        assert "Path(__file__)" not in common_text
 
 
 class TestPatchInterception:
