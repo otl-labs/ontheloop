@@ -35,7 +35,8 @@ scope:
       a resource-based policy", matched inside the adapter, which never returns the message: it carries ARNs);
       "readable", "no_such_key" or "access_denied_other" is fence=fail; "error" or any other token is fence=error.
       (2) Writer readiness: describe through scripts.telemetry_capture.transport.make_client; ingest_staged_transcripts
-      missing from actions, make_client raising CaptureUnavailable, a non-200 or transport-failed describe, or a
+      missing from actions, project_ref (scripts.telemetry_capture.ci_pass.project_ref_home) None, make_client raising
+      CaptureUnavailable, a non-200 or transport-failed describe, or a
       non-object body is writer=unready, red, and step 3 makes no verb call; none of these aborts steps 3 (listing) or 4.
       (3) Delivery from S3, before accounting: S3BlobStore.list_staged over the persona-verdict v1 prefix (all pages; its
       BlobStoreUnavailableError or BlobStoreAccessError is s3_listing=incomplete, red, and step 3 is skipped). Each key is
@@ -91,7 +92,7 @@ scope:
       unrecorded run: Sweep.admit (foreign is recorded and counted, never owed; a missing admit field is unreadable);
       list its artifacts; with no unexpired results artifact, take Sweep.lost's token by its counter delta, called with
       old False (no_upload, upload_failed, no_artifact, expired_unseen; its baselined token cannot occur); else download each results artifact with Sweep.download and read its members (a bad
-      zip is unreadable). Run-level read faults: a transient class (http_5xx or network, after Sweep.get's own retry, or a
+      zip is unreadable). Run-level read faults: a transient class (http_5xx or network, after Sweep.get's own retry when the budget still allows one, or a
       download that returns None) leaves the run unrecorded with a streak entry; the same run still unreadable on the next
       pass, or leaving the 26 h listing while its streak is open, reds unreadable; after an http_4xx, one uncounted GET /rate_limit through
       resolve_pr.request: core remaining 0 holds the run like a transient read and stops step 4 for this pass (every
@@ -128,7 +129,7 @@ scope:
       sweep); account and end tokens per run and route come from the persona-telemetry-send.yml job logs
       (telemetry_send_reconcile._collect and _job_log, imported). Per route the final token is the highest-ranked one
       seen, not the last (per run: a recorded account outcome outranks deferred_run and held; per route: ingested and nothing_owed rank above held and deferred, so a key ingested before or after its
-      run was accounted ends ingested; ingested also ranks above the streak reds held_streak and aging (a later delivery
+      run was accounted ends ingested; ingested also ranks above the streak reds held_streak, aging and staging_disabled (a later delivery
       cures them); every other red ranks above ingested, held and deferred). Classes each listed run: delivered
       (every route ingested or nothing_owed), pre_capture, red, the named losses (no_artifact rec-5785, upload_failed
       rec-6128), and failing classes held_at_close, deferred_at_close and unaccounted (a listed run with no account line).
@@ -142,12 +143,16 @@ scope:
     action: Modify
     purpose: >-
       The hourly (cron 23 * * * *, EventBridge-dispatched, Decision 297) send job gains a cache restore of
-      .persona-transcript-ingest/cursor.json (key persona-transcript-ingest-<run_id>-<attempt>, restore-keys
-      persona-transcript-ingest-) placed BEFORE "Send persona telemetry", so a send red can never skip it, and after the
-      send step the step "Ingest persona transcripts" (id ingest-persona-transcripts, written if: ${{ !cancelled() }} so
-      a send red never starves ingest, GH_TOKEN github.token, run .venv/bin/python -m
-      scripts.personas.transcript_ingest --repo ${{ github.repository }} --cursor .persona-transcript-ingest/cursor.json),
-      and its cache save with if always() placed last. The send cursor's cache steps are unchanged (a path change would
+      .persona-transcript-ingest/cursor.json (id restore-ingest-cursor, key persona-transcript-ingest-<run_id>-<attempt>,
+      restore-keys persona-transcript-ingest-) placed directly after "Restore the sent-run cursor", before "Configure AWS
+      credentials", so no AWS, SSM or send failure can skip it; after the send step the step "Ingest persona
+      transcripts" (id ingest-persona-transcripts, if: ${{ !cancelled() && steps.restore-ingest-cursor.outcome ==
+      'success' }}, so a send or credential red never starves ingest while a skipped restore never runs it on an empty
+      cursor; GH_TOKEN github.token, run .venv/bin/python -m scripts.personas.transcript_ingest --repo ${{
+      github.repository }} --cursor .persona-transcript-ingest/cursor.json); then its cache save, if: ${{ always() &&
+      steps.restore-ingest-cursor.outcome == 'success' }}, placed just before "Save the sent-run cursor", which stays
+      the last step with if always(). A credential failure still runs the ingest step, whose fence and writer steps red
+      while its GitHub accounting proceeds on the restored cursor. The send cursor's cache steps are unchanged (a path change would
       drop its cursor). timeout-minutes 15 -> 22 (send budget 600 s, ingest budget 300 s including its capped accounting, setup). The header comment names the
       ingest step. No new secret, permission, role or host; the writer URL stays masked by the existing step.
   - file: config/composite_action_body_baseline.yaml
@@ -226,8 +231,9 @@ scope:
     action: Modify
     purpose: >-
       SENDER_MODULES also matches scripts.personas.transcript_ingest (no covered persona-verdict*.yml job may run it); the
-      sender test asserts the ingest cursor's restore precedes the send step, the ingest step comes after the mask and
-      the send step with if ${{ !cancelled() }}, and the last step is still a cache save with if always().
+      sender test asserts the ingest cursor's restore precedes the Configure AWS credentials step and carries no if, the
+      ingest step's and its save's if name steps.restore-ingest-cursor.outcome == 'success', the ingest step comes after the mask and
+      the send step, and the last step is still the sent-run cursor save with if always().
 bundled_recommendations: [rec-6170]
 followon_recs: []
 closes_criteria: []
@@ -391,7 +397,7 @@ verification_plan:
       writer=ready, both listings complete and exit 0 (a missing first cursor is not red by design).
     command: >-
       : "${MT:?set MT to the merge time, UTC ISO}" && R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&per_page=30"
-      --jq "[.workflow_runs[] | select(.created_at > \"$MT\" and .status == \"completed\")] | last | .id") && test -n "$R"
+      --jq "[.workflow_runs[] | select(.created_at > \"$MT\" and .status == \"completed\")] | last | .id") && test -n "$R" && [ "$R" != null ]
       && J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs --jq '.jobs[0].id') && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
       | grep -E 'fence=|PERSONA_TRANSCRIPT_INGEST|account run='
     expected: >-
@@ -494,7 +500,7 @@ test_obligations:
     test_selector: tests/personas/test_transcript_ingest_reconcile.py::test_reconcile_fails_on_held_deferred_unaccounted_too_early_or_read_failure
     red_green_expectation: red before (module absent), green after
   - source: .github/workflows/persona-telemetry-send.yml
-    behavior: the ingest step runs after the masked URL and the send, if !cancelled(), with its own cursor cache, and the last step is an always() save
+    behavior: the ingest cursor restore runs before the AWS steps; the ingest step and its save run only when that restore succeeded, the ingest step after the masked URL and the send if not cancelled, and the last step is the sent-run always() save
     verification_step: 1
     test_selector: tests/ci/test_persona_verdict_unpublished_hosts.py::test_the_sender_sits_outside_the_covered_glob_and_holds_no_key
     red_green_expectation: red before (no ingest step), green after
@@ -620,6 +626,21 @@ gate_rounds:
       - {id: 298-github-token-rate-budget, severity: nit, origin: judgement, anchor: "item_outcomes.drain", subject: "state the GITHUB_TOKEN limit and print rate_remaining", disposition: applied-wording}
       - {id: 5d-send-reconcile-regex-pin, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_transcript_ingest_reconcile.py].purpose", subject: "pin that the send reconcile END pattern matches no ingest line", disposition: applied-wording}
       - {id: 5d-recon-run-level-rank, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest_reconcile.py].purpose", subject: "run-level account precedence", disposition: applied-wording}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: operator
+    findings:
+      - {id: 5d-ingest-restore-skipped-by-credential-failure, severity: blocking, origin: judgement, anchor: "scope[.github/workflows/persona-telemetry-send.yml].purpose", subject: "restore after the AWS steps is skipped on a credential failure while ingest runs on an empty cursor; restore now precedes them and gates ingest and its save", disposition: fixed}
+      - {id: 5d-recon-staging-disabled-rank, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest_reconcile.py].purpose", subject: "staging_disabled ranks with held_streak and aging", disposition: applied-wording}
+      - {id: 5d-sweep-get-retry-claim, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest_account.py].purpose", subject: "Sweep.get retries only while the budget allows", disposition: applied-wording}
+      - {id: 298-capacity-assumed-late-signal, severity: nit, origin: judgement, anchor: "item_outcomes.drain.capacity_per_pass", subject: "print a per-pass verb latency figure so a capacity shortfall shows within hours", disposition: build-note}
+      - {id: 12c-vp5-null-run-id, severity: nit, origin: mechanical, anchor: "verification_plan step 5", subject: "guard a null run id", disposition: applied-wording}
+      - {id: 5d-project-ref-unset, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "project_ref None is writer=unready", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
