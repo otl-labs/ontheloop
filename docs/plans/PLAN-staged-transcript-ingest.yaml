@@ -54,8 +54,13 @@ scope:
       each, so no chunk meets append's 413 too_many_blobs; every chunk passes parse_append_request
       (src/telemetry/request.py: encoding, batch shapes, the writer_derived refusal of a caller content_uri, timestamps)
       before any write, a refusal refusing the whole object (422 staged_invalid reason request_grammar, Decision 210
-      cl.5). Returns the parsed requests, the spill payloads and counts.
-    new_imports: [src.telemetry.staging, src.sensitive_values, src.row_rules.rules, src.telemetry.request, src.telemetry.blobs]
+      cl.5). Its pure entry prepare_staged(body, run fields, spec, tenant_id, project_id, now) runs, in order: envelope
+      and producer, payload identity, mask, append's prepare_batch over all rows (src/telemetry/append.py: gate, row
+      rules, grain collapse; a failure is 422 staged_invalid reason row_rule or grain_conflict), then the run binding,
+      then classification, chunking and request grammar, so every refusal precedes any write and a row-rule refusal
+      names its rule (a rule-valid row of another run is still refused by the binding). Returns the parsed requests, the
+      spill payloads and counts.
+    new_imports: [src.telemetry.staging, src.sensitive_values, src.row_rules.rules, src.telemetry.request, src.telemetry.blobs, src.telemetry.append]
   - file: src/common/ducklake_telemetry_blobstore.py
     action: Modify
     purpose: >-
@@ -74,7 +79,7 @@ scope:
       access_denied_other; no ListBucket, so missing and denied look alike to the caller), throttle/5xx/timeout as
       BlobStoreUnavailableError, never echoing an S3 message (it carries ARNs). For rec-6170's sweep only (the CI branch
       role calls them; the writer never does): list_staged(prefix) -> (key, aware-UTC last_modified) over every
-      ListObjectsV2 page, one typed error on any failed page; probe_staged(key) -> one fixed token (readable,
+      ListObjectsV2 page, BlobStoreUnavailableError (throttle/5xx/timeout) or BlobStoreAccessError (403) on any failed page, the blob store's existing types; probe_staged(key) -> one fixed token (readable,
       no_such_key, explicit_resource_deny, access_denied_other, error) from one _get_staged call whose body is closed
       unread. The writer and the sweep build it only through make_staging_store.
     new_imports: [src.common.ducklake_telemetry_blobstore, src.telemetry.staging]
@@ -86,9 +91,8 @@ scope:
       deps.blob_store.put_blob. Allowed keys {action, component, project_ref, run_id,
       run_attempt, job, route}, staging_key validation (400 bad_request naming the field); on the smoke twin
       (deps.data_path_is_smoke) 403 staging_disabled before any S3 call; read_staged; the core; the run's project must be
-      registered (else 409 project_unregistered, retryable); run append's pure prepare_batch (src/telemetry/append.py:
-      gate, row rules, grain collapse) once over all of the object's rows before chunking or any write, any failure
-      refusing the whole object (422 staged_invalid reason row_rule or grain_conflict, Decision 210 cl.1); then put_blob each spill under content_uri_for and append each
+      registered (else 409 project_unregistered, retryable); the core's prepare_staged with that tenant and project
+      (every whole-object refusal, prepare_batch over all rows included, before any write, Decision 210 cl.1); then put_blob each spill under content_uri_for and append each
       chunk through append_request (a transient failure between chunks leaves earlier chunks stored, which a re-ingest
       completes by collapse; a grain conflict with an already stored row is a red partial write, Decision NNN cl.2) (Decision 207: an identical re-send collapses); response counts only {ok, complete,
       object_bytes, tables.telemetry_transcripts {submitted, collapsed, inserted}, spilled, omitted_oversize,
@@ -102,7 +106,7 @@ scope:
     action: Modify
     purpose: >-
       Registers ingest_staged_transcripts in _verbs and _EDGE_VERBS (its own edge validates and records stats) and maps
-      the two new staged-store errors (StagedUnreadableError 404, StagedTooLargeError 413) value-free; describe lists it.
+      the two new staged-store errors (StagedUnreadableError 404, StagedTooLargeError 413) value-free; describe's actions list (via _all_actions) includes it; edge.describe_verbs() is unchanged.
       The handler sets RequestStats.deadline_ms from the Lambda context's remaining time, the carrier the verb's
       between-chunk time check reads (run_verb gets no context; Deps is unchanged).
   - file: src/lambdas/ducklake_telemetry_writer/telemetry_log.py
@@ -115,6 +119,25 @@ scope:
   - file: tests/lambdas/ducklake_telemetry_writer/test_telemetry_log.py
     action: Modify
     purpose: The verb's C6 line carries the run fields, complete and the ingest counts, deadline_ms is never logged, and no other verb's line gains them (the mirror test of telemetry_log.py).
+  - file: tests/lambdas/ducklake_telemetry_writer/test_telemetry_actions.py
+    action: Modify
+    purpose: >-
+      test_contract_verbs_match_the_dispatched_production_verbs: the pinned production verb set and the contract's verbs
+      gain ingest_staged_transcripts (an addition to the claim of record telemetry-writer-registration-verbs, which pins
+      this node; Decision 244 cl.5, approved through Decision NNN cl.5). No other node changes.
+  - file: tests/checks/contracts/test_write_time_enforcement_conformance.py
+    action: Modify
+    purpose: >-
+      ingest_staged_transcripts is classified row-writing: _ROW_WRITING gains it with an ingest_staged adapter that wraps
+      the record in a one-row staged rows-doc for the record's own run and calls the core's prepare_staged, so every
+      declared rule kind on telemetry_transcripts is refused on the staged path and named (record
+      writer-adapters-reject-every-declared-kind gains a parametrize case; its claim widens, nothing is loosened). The
+      file is at 497 of 500 SLOC, so _NON_ROW_WRITING moves verbatim to tests/fixtures/write_time_classification.py
+      (as REGISTRY_LESS already lives in a fixture, Decision 128); test_every_action_and_handler_is_classified reads it
+      unchanged.
+  - file: tests/fixtures/write_time_classification.py
+    action: Create
+    purpose: The non-row-writing action table moved verbatim from the conformance test (data only).
   - file: tests/lambdas/ducklake_telemetry_writer/test_handler.py
     action: Modify
     purpose: >-
@@ -139,8 +162,10 @@ scope:
       key it builds) and puts only spills it derived itself; no other process ingests an object into the catalog; nothing
       is replayed; the staged object is Decision NNN's one bounded exception to Decision 84 I-4 (writer-pulled, expires
       after 7 days, a missed ingest turns rec-6170's sweep red). Enforcement names read_staged and put_blob. NEAR_CAP
-      (48,950 of 49,152 B): relief first by compacting amendment_log rows to terse rows (Decision 275 cl.3,
-      contract-population.yaml amendment_log_retention), measured at build.
+      (48,950 of 49,152 B): relief in Decision 275's order, measured at build: compact the five full non-break
+      amendment_log rows to terse rows (about 2.9 KB, contract-population.yaml amendment_log_retention); then keep the
+      verb entry to params, errors and caps and defer its rationale by citation to Decision NNN; if still over, split a
+      second subject into a sibling contract (Decision 168). No raise.
   - file: docs/contracts/telemetry_transcripts.yaml
     action: Modify
     purpose: >-
@@ -257,14 +282,18 @@ scope:
       The T2.36 c4 guard's shared machinery, moved verbatim from tests/common/test_ducklake_telemetry_blobstore.py
       (operation sets, SQL patterns, _bundled) plus the seam table of admitted (file, function, operation) triples and a
       scanner over source text that binds each call to its enclosing function. It also flags an S3 operation name taken
-      as an attribute without a call and getattr with a constant operation name (the indirect forms). Both guard test
+      as an attribute without a call and getattr with a constant operation name (the indirect forms). Forms it cannot
+      see (getattr with a computed name, the boto3 resource API, _make_api_call) are a stated residual in its docstring;
+      IAM (GetObject only on the blob root and staging, Decision 303 cl.3) is the enforcing layer. Both guard test
       files import it (validate_no_cross_test_imports admits tests/fixtures).
   - file: scripts/ducklake_smoke/lambda_telemetry_gates.py
     action: Modify
     purpose: >-
-      The twin gate asserts 403 staging_disabled for the new verb and prints TELEMETRY_STAGING_DISABLED_OK. The
-      production light gate sends no new action (its pinned action set and no-project_ref claim stand); its existing
-      describe call also asserts the verb is listed and prints TELEMETRY_INGEST_VERB_LISTED_OK.
+      The twin gate asserts 403 staging_disabled for the new verb and prints TELEMETRY_STAGING_DISABLED_OK before its
+      SUCCESS_LINE (which stays last, as the graduated twin-gate nodes pin; the tests' wired fake answers the new
+      action's 403). The production light gate sends no new action (its pinned action set and no-project_ref claim
+      stand); its existing describe call also asserts the verb is listed and prints TELEMETRY_INGEST_VERB_LISTED_OK
+      before its success line.
   - file: tests/telemetry/test_staging.py
     action: Create
     purpose: >-
@@ -311,7 +340,7 @@ infrastructure_dependencies:
 acceptance_criteria:
   - tests/lambdas/ducklake_telemetry_writer/test_telemetry_ingest.py::test_ingest_refuses_rows_whose_run_does_not_match_the_key passes (rec-6084's acceptance).
   - A staged object's rows land in telemetry_transcripts through append_request only, payloads over 64 KiB as verified blob rows, over 8 MiB as oversize omission rows, and a re-ingest inserts nothing.
-  - The T2.36 c4 guard stays red on any object read but read_staged and on any writer S3 call outside the five named.
+  - The T2.36 c4 guard stays red on any object read but read_staged and get_blob (rec-4291) and on any writer S3 call outside the five named.
   - The governed deploy's twin and production smoke print TELEMETRY_STAGING_DISABLED_OK and TELEMETRY_INGEST_VERB_LISTED_OK.
   - Decision NNN is on main with the operator's approval run green, and T2.36 c2/c4 carry its re-grounding bracket.
 item_outcomes:
@@ -321,7 +350,7 @@ item_outcomes:
     - {outcome: "row above 64 KiB spilled to the blob root, HEAD-verified and appended with content_uri", ends: delivered}
     - {outcome: "row above full_output_cap_bytes appended as an oversize omission row (identity only)", ends: named_loss, accepted_by: "dec:199"}
     - {outcome: "whole object refused before any write: staged_invalid (run binding, producer, envelope, mask_tripwire, row_rule or grain_conflict) or staged_too_large (rec-6170's sweep exits 1)", ends: red}
-    - {outcome: "stopped between chunks on the Lambda time margin (200 complete false): earlier chunks stored; rec-6170's sweep re-calls (repeat-safe), holds it one pass, then is red until a complete true answer", ends: red}
+    - {outcome: "stopped between chunks on the Lambda time margin (200 complete false): earlier chunks stored; rec-6170's sweep re-calls (repeat-safe; a repeat re-sends from the first chunk, whose rows collapse), holds it one pass, then is red until a complete true answer; an object whose appends cannot fit one Lambda margin never completes and expires red, which the 48 MiB timing case, timing the append leg too, guards", ends: red}
     - {outcome: "partly written: a later chunk's grain conflict with an already stored row (earlier chunks stay stored; rec-6170's sweep exits 1 until resolved)", ends: red}
     - {outcome: "transient refusal or unreadable object: 409 project_unregistered, 503 blob_store_unavailable, a writer timeout, or 404 staged_unreadable on a listed key (rec-6170 holds it one pass, about 1 h, then exits 1 every pass until ingested; a key expiring un-ingested reds once; a partial write from a failure between chunks completes on re-ingest by collapse)", ends: red}
   denominator: >-
@@ -347,7 +376,8 @@ verification_plan:
       tests/common/test_ducklake_telemetry_staged_store.py tests/common/test_ducklake_telemetry_blobstore.py
       tests/lambdas/ducklake_telemetry_writer/test_telemetry_log.py tests/lambdas/ducklake_telemetry_writer/test_handler.py
       tests/checks/contracts/test_telemetry_writer_ratification.py tests/test_contracts_schema.py
-      tests/row_rules/test_rules.py -q
+      tests/row_rules/test_rules.py tests/lambdas/ducklake_telemetry_writer/test_telemetry_actions.py
+      tests/checks/contracts/test_write_time_enforcement_conformance.py -q
     expected: every test passes
     fix_if: any failure; fix the code under test
     hermetic: false
@@ -403,7 +433,7 @@ verification_plan:
     command: >-
       test -s "$DEPLOY_JOBS_JSON" && bin/venv-python -c "import json,os;j=json.load(open(os.environ['DEPLOY_JOBS_JSON']));jobs={x['name']:x.get('conclusion')
       for x in (j.get('jobs') if isinstance(j,dict) else j)};print(jobs);want=['deploy-maintenance','maintenance-smoke','deploy-serving','smoke','deploy-telemetry-twin','telemetry-twin-smoke','deploy-telemetry','telemetry-smoke'];assert
-      all(any(n.startswith(w) and c=='success' for n,c in jobs.items()) for w in want),jobs;print('DEPLOY_OK')"
+      all(jobs.get(w)=='success' for w in want),jobs;print('DEPLOY_OK')"
     expected: every named job concluded success, then DEPLOY_OK
     fix_if: a failed or skipped job; read its log and fix forward (Decision 55)
     hermetic: false
@@ -422,7 +452,8 @@ verification_plan:
       Reconcile one closed UTC day of persona runs after rec-6085 and rec-6170 have both run on main. Set $RECON_DAY
       (YYYY-MM-DD), $RECON_RUN_IDS (comma-separated run ids of that day's persona runs) and $SWEEP_STAGED_COUNT, the
       outside count: over those runs, the sum of k from the last "account run=<id> attempt=<n> outcome=<token>
-      staged=<k>" line rec-6170's sweep printed for each. Read the writer's C6 lines over RECON_DAY and the next day
+      staged=<k>" line rec-6170's sweep printed for each (run, attempt). RECON_DAY must fall within the writer log
+      group's 14-day retention. Read the writer's C6 lines over RECON_DAY and the next day
       (a key held one pass can ingest after midnight), keep 200 ingest_staged_transcripts lines of those runs. Every
       distinct (run_id, run_attempt, job, route) tuple must have a complete true line whose submitted equals its
       object_rows (every chunk was sent) and whose inserted + collapsed <= submitted, and the count of such tuples must
@@ -539,6 +570,7 @@ constraints:
   - No Terraform; no change to the bucket policy or grants (rec-6081 owns them). Deploy only through deploy-ducklake-lambdas.yml (Decision 283).
   - No rescue agents or workaround loops (Decision 55).
 context:
+  - "Decision scout r14 (after critique r4): NO_FLAGS. Decisions triaged: 252 of 252. Roadmap items intersected: 15; CONFLICT: 0; RELATED: 13. Serves: NS.5 4/5."
   - "Decision scout r13 (after main brought in Decision 303): NO_FLAGS. CITE adds 303. Decisions triaged: 252 of 252. Roadmap items intersected: 15; CONFLICT: 0; RELATED: 13. Serves: NS.5 4/5. Scout r12: NO_FLAGS (r11's 235 note resolved)."
   - "Decision scout r11 (after critique r3): FLAGS_FOUND, NOTE-only, folded: 235 cl.1 -> sidecar cl.5 names both halves of cl.1 and why neither bars a guard following a re-decided rule; constraint quotes cl.1 verbatim; planned-change disposition alone. r11 counts: Decisions triaged: 251 of 251. Roadmap items intersected: 15; CONFLICT: 0; RELATED: 13. Serves: NS.5 4/5."
   - "Decision scout r10: FLAGS_FOUND, NOTE-only, folded: 48 -> check_content_integrity is a verbatim move with no new branch, so test_rules.py keeps rules.py at 100% unedited. r10 counts: Decisions triaged: 251 of 251. Roadmap items intersected: 15; CONFLICT: 0; RELATED: 13. Serves: NS.5 4/5."
@@ -548,7 +580,7 @@ context:
   - "rec-6081 plan merged #2828 (f5b17291); its build notes for this rec: the writer has GetObject on transcript-staging/* and no ListBucket, so keys come from run fields (staging_key); no catalog row references a staging key (constraint 2); the canary fence-effect probe is rec-6170's probe_staged; the verb is the litellm_events adapter's evidence fetch (Decision 300 cl.1)."
   - "Consults: /mnt/project-files/persona-transcripts-ducklake/rec-6084/advisor-brief/ADVICE.md (this plan), consult/ADVICE.md and scope-consult/ADVICE.md (scope); rec-6084 split 2026-12-08: the sweep is rec-6170."
   - "Staged-object contract agreed with rec-6085's and rec-6170's planners 2026-12-08: key transcript-staging/persona-verdict/v1/<run_id>/<run_attempt>/<job>/<route>.json; body the rows-doc envelope with one telemetry_transcripts batch, at most 48 MiB, single put_object with If-None-Match; status tokens in staging.py."
-  - "Guard node tests/common/test_ducklake_telemetry_blobstore.py::test_no_ducklake_bundle_ingests_from_object_storage is pinned by live graduated records telemetry-blob-get-verified and telemetry-blob-mismatch-classes; its S3-call-set claim changes under Decision NNN cl.5's approval (Decision 235 cl.1, Decision 244 cl.5), so /implement edits that assertion and keeps both records live. Other graduated shards kept unchanged (their nodes are not edited; new tests are added beside them): field-semantics-event-projection, telemetry-lifecycle-friction-amendment, telemetry-name-rule-contract, telemetry-rule-projection (event projection tests); telemetry-append-writer-edge-request-shared, telemetry-blob-writer-edge-adapter-shared, telemetry-writer-packaging (packaging tests; only the _COMMON_MODULES list grows). Records telemetry-writer-stub-handler (runs test_handler.py and test_packaging.py whole) and telemetry-writer-registration-verbs (pins test_handler.py nodes) change claim: the dispatched verb list gains ingest_staged_transcripts (the handler's error map gains the two staged-store errors, tested in test_telemetry_ingest.py), under Decision NNN cl.5's approval (Decision 244 cl.5); both stay live and no existing assertion is loosened. Other shards kept unchanged: telemetry-append-smoke-vectors, telemetry-blob-readback-gate, telemetry-blob-smoke-vectors, telemetry-gate-failure-diagnostics, telemetry-ownership-gates, telemetry-registration-gate, telemetry-writer-smoke-gate (twin gate tests); telemetry-production-gate-is-light (production gate tests). Also kept unchanged (new cases added beside their nodes): contract-per-write-attribute and none-grandfathered-kind-unrepresentable (contracts schema tests), telemetry-writer-emf-meta-schema (telemetry_log tests), telemetry-writer-never-502 (handler tests)."
+  - "Guard node tests/common/test_ducklake_telemetry_blobstore.py::test_no_ducklake_bundle_ingests_from_object_storage is pinned by live graduated records telemetry-blob-get-verified and telemetry-blob-mismatch-classes; its S3-call-set claim changes under Decision NNN cl.5's approval (Decision 235 cl.1, Decision 244 cl.5), so /implement edits that assertion and keeps both records live. Other graduated shards kept unchanged (their nodes are not edited; new tests are added beside them): field-semantics-event-projection, telemetry-lifecycle-friction-amendment, telemetry-name-rule-contract, telemetry-rule-projection (event projection tests); telemetry-append-writer-edge-request-shared, telemetry-blob-writer-edge-adapter-shared, telemetry-writer-packaging (packaging tests; only the _COMMON_MODULES list grows). Records telemetry-writer-stub-handler (runs test_handler.py and test_packaging.py whole) and telemetry-writer-registration-verbs (pins test_handler.py nodes and test_telemetry_actions.py::test_contract_verbs_match_the_dispatched_production_verbs) change claim: the dispatched verb list gains ingest_staged_transcripts (the handler's error map gains the two staged-store errors, tested in test_telemetry_ingest.py), under Decision NNN cl.5's approval (Decision 244 cl.5); both stay live and no existing assertion is loosened. Other shards kept unchanged: telemetry-append-smoke-vectors, telemetry-blob-readback-gate, telemetry-blob-smoke-vectors, telemetry-gate-failure-diagnostics, telemetry-ownership-gates, telemetry-registration-gate, telemetry-writer-smoke-gate (twin gate tests); telemetry-production-gate-is-light (production gate tests). Also kept unchanged (new cases added beside their nodes): contract-per-write-attribute and none-grandfathered-kind-unrepresentable (contracts schema tests), telemetry-writer-emf-meta-schema (telemetry_log tests), telemetry-writer-never-502 (handler tests). write-time-conformance-every-rule-has-a-validator is kept unchanged (its node is not edited); writer-adapters-reject-every-declared-kind gains one parametrize case (claim widened, see its scope row)."
   - "Unbuilt plans sharing files (whichever builds second rebases): PLAN-agent-capture-decision (DECISIONS.md, ROADMAP, telemetry_transcripts.yaml), PLAN-agent-proxy-signed-access (handler.py, ports.yaml), PLAN-existence-step-and-tool-input-link (telemetry_transcripts.yaml), and others on DECISIONS.md/ROADMAP."
   - "Build notes (critique r1 and r2 nits): blobstore.py gains only put_blob and its forward; the staged half is its own module so each source has its own mirror test at full coverage. list_staged and probe_staged live in the staged store although only rec-6170 calls them: the boto3 client still comes from the blob store's make_s3_client (Decision 293) and one deploy carries both, agreed with rec-6170's planner. tests/test_field_semantics_event_projection.py is at 470 of 500 SLOC and gains three cases: measure at build and decompose by facade if needed (Decision 128). One run_telemetry_txn over every chunk was considered to remove the partial-write residual; it is not taken because append_request owns its own transaction and the grain collapse makes a re-ingest complete the object, so the residual is stated in Decision NNN cl.2 instead. rec-6079 is superseded by rec-6100 and is not resolved here."
   - "UNPROVEN until rec-6085 stages a real object: a positive staged read under the live fence and rows in telemetry_transcripts for a real run (step 9, the after_merge reconcile). The twin cannot carry the happy path (the fence lets only the production writer role read), so the hermetic suite in step 2 plus the twin smoke in step 8 stand in (Decision 236 cl.1 NOTE)."
@@ -649,6 +681,27 @@ gate_rounds:
       - {id: STI3-14, severity: nit, origin: judgement, anchor: "verification_plan[9]", subject: "submitted redefined as rows sent this call, so submitted equal to object_rows proves every chunk was sent", disposition: fixed}
       - {id: STI3-15, severity: nit, origin: judgement, anchor: "scope[tests/common/test_ducklake_telemetry_blobstore.py].purpose", subject: "scanner flags indirect forms; mutants added", disposition: fixed}
       - {id: STI3-16, severity: nit, origin: judgement, anchor: "context[14]", subject: "untraced items measured at build", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 2
+    nits: 11
+    category_consistency: [{entry: 'A public-runner transcript reaches the catalog through one writer-read staged object (amends Decision 84 I-4, Decision 199 clause 5 and Decision 212 clause 4) (Decided)', verdict: PASS}]
+    findings:
+      - {id: STI4-01, severity: blocking, origin: mechanical, anchor: "scope", subject: "test_telemetry_actions.py in scope; its pinned production verb set gains the verb under Decision NNN cl.5; registration-verbs record's pinned node named", disposition: fixed}
+      - {id: STI4-02, severity: blocking, origin: mechanical, anchor: "scope", subject: "conformance test in scope: verb classified row-writing with a prepare_staged adapter; _NON_ROW_WRITING moves to tests/fixtures/write_time_classification.py; core runs row rules before the run binding", disposition: fixed}
+      - {id: STI4-03, severity: nit, origin: judgement, anchor: "scope[docs/contracts/ducklake_telemetry_writer.yaml].purpose", subject: "Decision 275 relief order named: compact, defer by citation, sibling split; no raise", disposition: fixed}
+      - {id: STI4-04, severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_telemetry_staged_store.py].purpose", subject: "list_staged errors named (blob store's existing types); rec-6170 told the methods live on StagedStore", disposition: fixed}
+      - {id: STI4-05, severity: nit, origin: mechanical, anchor: "scope[src/lambdas/ducklake_telemetry_writer/handler.py].purpose", subject: "describe's actions list, not edge.describe_verbs", disposition: fixed}
+      - {id: STI4-06, severity: nit, origin: judgement, anchor: "verification_plan[9]", subject: "outside count per (run, attempt); RECON_DAY within 14-day retention", disposition: fixed}
+      - {id: STI4-07, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[4]", subject: "re-send residual stated; timing case covers the append leg", disposition: fixed}
+      - {id: STI4-08, severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "get_blob seam named", disposition: fixed}
+      - {id: STI4-09, severity: nit, origin: judgement, anchor: "scope[tests/fixtures/object_ingest_guard.py].purpose", subject: "unseen forms a stated residual; IAM the enforcing layer", disposition: fixed}
+      - {id: STI4-10, severity: nit, origin: mechanical, anchor: "infrastructure_dependencies[1]", subject: "no-deploy reasons carried", disposition: fixed}
+      - {id: STI4-11, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "closes no criterion (carried)", disposition: fixed}
+      - {id: STI4-12, severity: nit, origin: judgement, anchor: "verification_plan[7]", subject: "exact job names", disposition: fixed}
+      - {id: STI4-13, severity: nit, origin: judgement, anchor: "scope[scripts/ducklake_smoke/lambda_telemetry_gates.py].purpose", subject: "markers printed before SUCCESS_LINE; wired fake answers 403", disposition: fixed}
+  - {gate: decision-scout, round: 14, verdict: NO_FLAGS, scout_input_fingerprint: "v1:d419d4a8e2f9a9433af37f97bc11571fa5136e256eaa87132c36a92d38017f49"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
