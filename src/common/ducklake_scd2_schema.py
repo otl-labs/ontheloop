@@ -29,7 +29,12 @@ from src.common.ducklake_named_reads import (  # noqa: F401 -- facade re-exports
     _params_schema,
     describe_named_reads,
 )
-from src.common.ducklake_partition_spec import PartitionSpecError, resolve_partition_block
+from src.common.ducklake_partition_spec import (  # noqa: F401 -- ducklake_adapter facade re-export
+    DUCKLAKE_ADAPTER_ID,
+    PartitionSpecError,
+    ducklake_adapter,
+    resolve_partition_block,
+)
 from src.common.ducklake_write_verbs import VERB_REGISTRY, WriteVerb, describe_write_verbs  # noqa: F401 -- facade re-exports
 
 # ---------------------------------------------------------------------------
@@ -219,14 +224,15 @@ def resolve_table_spec(table: str | None = None, semantics: dict[str, Any] | Non
     """Resolve the SCD2 spec for *table* (None = smoke). Loud-fail on an unknown ops table name."""
     semantics = semantics if semantics is not None else load_field_semantics()
     if table is None:
-        partition_history, partition_current = resolve_partition_block(semantics.get("partition_transforms", {}), "scd2")
+        smoke = ducklake_adapter(semantics)["smoke_harness"]
+        partition_history, partition_current = resolve_partition_block(smoke.get("partition_transforms", {}), "scd2")
         return ScdTableSpec(
             table=None,
             history_table=SMOKE_HISTORY_TABLE,
             current_table=SMOKE_CURRENT_TABLE,
             merge_key="rec_id",
-            fields=semantics["fields"],
-            ordered_columns=_order_columns(semantics["fields"], "rec_id"),
+            fields=smoke["fields"],
+            ordered_columns=_order_columns(smoke["fields"], "rec_id"),
             partition_history=partition_history,
             partition_current=partition_current,
         )
@@ -423,7 +429,11 @@ def schema_gate(record: dict[str, Any], semantics: dict[str, Any] | None = None,
       - any input field whose value is not the contract's declared SQL type.
     """
     semantics = semantics if semantics is not None else load_field_semantics()
-    fields: dict[str, Any] = semantics["fields"] if table is None else resolve_table_spec(table, semantics).fields
+    fields: dict[str, Any] = (
+        ducklake_adapter(semantics)["smoke_harness"]["fields"]
+        if table is None
+        else resolve_table_spec(table, semantics).fields
+    )
 
     for key in record:
         spec = fields.get(key)
