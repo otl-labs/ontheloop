@@ -35,8 +35,9 @@ scope:
   - file: scripts/checks/misc/_persona_verdict_container.py
     action: Modify
     purpose: >-
-      BUCKET_TOKEN = "{data_lake_bucket}" is defined here once and STAGING_HOST =
-      f"{BUCKET_TOKEN}.s3.{aws_region}.amazonaws.com:443" (the region token as the module already writes it) joins
+      BUCKET_TOKEN = "{data_lake_bucket}" is defined here once and STAGING_HOST = BUCKET_TOKEN +
+      ".s3.{aws_region}.amazonaws.com:443" (plain concatenation, no f-string; the region token as the module already
+      writes it) joins
       run_job_problems' exact-set want (beside AWS_HOSTS and BLOB_HOST), so it is required in run and run-fallback and
       anything broader (the generic s3.{aws_region} host, a literal bucket in the row, a wildcard) is refused by exact
       equality. Every other covered job is held by validate_persona_verdict_egress's new token refusal (scope[3]), not
@@ -86,8 +87,10 @@ scope:
       _tree copies terraform/personal/account_names.tf from the live tree beside the files it already copies, so every
       green-tree case (test_the_good_tree_passes, test_the_templated_fixture_base_is_green, the == [] cases) stays
       green; add end-to-end red cases through check_tree: a filter literal whose bucket differs from the registry, raw
-      {data_lake_bucket} and raw {aws_region} text in a filter, and the token in post's row and filter plus
-      wildcard_residuals. The unit red cases live in the new mirror test (Decision 128: this file is at 435 SLOC and
+      {data_lake_bucket} and raw {aws_region} text in a filter, the token as a non-leading label
+      (x.{data_lake_bucket}.s3.{aws_region}.amazonaws.com:443 in a run row: _endpoint_problems' leading-label refusal),
+      and the token in post's row and filter plus wildcard_residuals (the post case rewrites the copied
+      persona-verdict.yml after _tree, which copies it verbatim). The unit red cases live in the new mirror test (Decision 128: this file is at 435 SLOC and
       must stay at or under 500, measured at build).
   - file: tests/checks/misc/test__persona_verdict_bucket.py
     action: Create
@@ -102,7 +105,7 @@ scope:
     purpose: >-
       _CLOSURE_INPUTS["validate_persona_verdict_egress"] gains scripts/checks/misc/_persona_verdict_bucket.py,
       scripts/checks/iam_tf/_account_names.py and terraform/personal/account_names.tf, so test_a_diff_touching_only_this_closure_member_still_matches_the_gate
-      fails if either glob is dropped (red before the _manifest.py change, green after).
+      fails if any of the three globs is dropped (red before the _manifest.py change, green after).
   - file: tests/checks/misc/test__persona_verdict_container.py
     action: Modify
     purpose: >-
@@ -110,6 +113,21 @@ scope:
       red when a run row lacks the token form, holds the generic s3.{aws_region}.amazonaws.com:443, or holds a literal
       bucket instead of the token; plus a red case with the token form in smoke or post (through the egress check's
       real-tree path).
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      files gains scripts/checks/misc/_persona_verdict_bucket.py: repository_only (sorted before
+      _persona_verdict_container.py), reasons gains {basis: operator_deployment, why: "Bucket-host rules of this
+      repository's persona-verdict egress list (rec-6171).", until: {audit_row: K26}} beside its siblings' rows, and
+      amendment_log gains one field_add line. Without it the new module inherits scripts/checks/: core_engine, and its
+      account_names.tf read is a gated repository-path literal in a shipping module that validate_file_location_roots
+      refuses.
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      SA-16's "GitHub hosts and the results-store wildcard as the only extra openings" gains "and, in the run jobs, the
+      data-lake bucket's host (shared S3 addresses, accepted residual, rec-6091)"; the row stays under its moved-id
+      ceiling (490 of 800 B on main). amendment_log gains one line.
   - file: docs/ROADMAP-PLATFORM.yaml
     action: Modify
     purpose: >-
@@ -117,7 +135,9 @@ scope:
       own host: a derived {data_lake_bucket} form in config/persona_verdict_egress.yaml and a literal in the workflow
       (a bucket name is no confidential class, Decision 290 cl.2), held equal to its registry,
       terraform/personal/account_names.tf, by the egress check (Decision 301 cl.4), never the generic regional S3 host;
-      accepted residual (operator ruling, dated, in the RESULTS STORE form): the filter allows by resolved address and
+      accepted residual (operator ruling 2026-12-08 16:01:25Z, in the RESULTS STORE form, owner rec-6091, the
+      persona-verdict family permission boundary that will deny S3 writes outside the staging prefix): the filter
+      allows by resolved address and
       the bucket host resolves to the region's shared S3 front ends, so by address any S3 bucket in the region is
       reachable, the same exposure as the sts and ssm entries; the guard is the key's custody, only main's code runs
       on the host ($GITHUB_WORKSPACE/main), and the persona container reaches only its provider through the
@@ -225,7 +245,7 @@ test_obligations:
     behavior: the egress check's pre_globs name the helper and registry it reads
     verification_step: 2
     test_selector: tests/checks/misc/test__manifest.py::TestPromotedGateClosures::test_a_diff_touching_only_this_closure_member_still_matches_the_gate
-    red_green_expectation: red before (the two new closure inputs are not matched by the Entry's pre_globs), green after
+    red_green_expectation: red before (the three new closure inputs are not matched by the Entry's pre_globs), green after
   - source: scripts/checks/misc/_persona_verdict_bucket.py
     behavior: bucket_value fails closed on every bad registry form and the token is refused outside the run jobs, exemptions included
     verification_step: 2
@@ -236,19 +256,29 @@ test_obligations:
     verification_step: 2
     test_selector: tests/checks/misc/test_validate_persona_verdict_egress.py
     waiver_reason: the whole egress test file runs at step 2 (its new end-to-end red cases fail on main, where raw {aws_region} filter text passes); a node selector would name a case the builder titles
+  - source: docs/contracts/release-classification.yaml
+    behavior: the new bucket module is classified repository_only with its reason, so its registry read is no shipping-module literal
+    verification_step: 3
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: contract data; validate_release_classification and validate_file_location_roots read it in the fast tier
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: SA-16 names the run jobs' bucket host among the extra openings
+    verification_step: 3
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: contract prose; validate_ports_contract checks its schema and row byte limit in the fast tier
   - source: docs/ROADMAP-PLATFORM.yaml
     behavior: a dated amendment on T4.32 c7
     verification_step: 3
     command: bin/venv-python -m scripts.validate --pre
     waiver_reason: roadmap prose the roadmap schema checks in the fast tier
 constraints:
-  - "Never the generic regional S3 host or a wildcard in the allow-list: only the one bucket's virtual-hosted name. This scopes the list, not the addresses: the filter allows by resolved address and the region's S3 front ends are shared, so at the address level any bucket in the region is reachable (the accepted residual c7 records, operator ruling required before merge)."
-  - "Benjamin's ruling on the address-level residual (card 2026-12-08) is recorded here with its time before this plan merges."
+  - "Never the generic regional S3 host or a wildcard in the allow-list: only the one bucket's virtual-hosted name. This scopes the list, not the addresses: the filter allows by resolved address and the region's S3 front ends are shared, so at the address level any bucket in the region is reachable (the accepted residual c7 and SA-16 record; owner rec-6091)."
+  - "Residual ruling, Benjamin 2026-12-08 16:01:25Z, in his words: \"accept and record the residual, but we need an owner too! there's a rec to move this work to a permission boundary in the future, the residual should be linked to that\". The owner is rec-6091 (boundary copy: the persona-verdict family boundary denies S3 writes outside the staging prefix); its context records that it owns this residual."
   - "The telemetry writer's host is never committed (Decision 255 cl.1, rec-5358 ruling); tests/ci/test_persona_verdict_unpublished_hosts.py stays unchanged and green."
   - "No persona-image input and no dual-run reset source changes (calibration windows open 2026-12-09)."
   - No rescue agents or workaround loops (Decision 55)
 context:
-  - "Split of rec-6085 (2026-12-08): the whole of rec-6085 in one PR predicts a fast-tier breach (322-329 tests selected, predicted elapsed 369-1388 s); this egress half predicts breadth_waived (290 selected, 330-1201 s, re-measured after critique r3 with the bucket module, the manifest and four tests in scope), declared here."
+  - "Split of rec-6085 (2026-12-08): the whole of rec-6085 in one PR predicts a fast-tier breach (322-329 tests selected, predicted elapsed 369-1388 s); this egress half predicts breadth_waived (297 selected, 338-1236 s, re-measured after critique r4 with the bucket module, the manifest, four tests and two contracts in scope), declared here."
   - "Design: blind consult /mnt/project-files/persona-transcripts-ducklake/rec-6085-consult/ADVICE.md point 3 (literal host in the workflow; critique r2 moved the bucket's source to the account_names.tf registry; the run rows' exact-set rule is _persona_verdict_container.py:197)."
   - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 251 of 251; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: mission 3/5. CITE: 255, 290, 301. NOTE 263 (the TELEMETRY sentence records a write 263 cl.2 refuses until rec-6081's Decision lands) -> worded as forward intent naming the role and rec-6081's amendment of 263 cl.2. RELATED 235: the exact-set change makes the check stricter in the jobs it covers, no weakening."
   - "Decision-scout r2 FLAGS_FOUND; Decisions triaged: 251 of 251; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: mission 3/5. CITE: 255, 263, 290, 301. WARN 301 cl.4 (bucket literal in the egress yaml, whose readers can read the setting) -> rows hold a derived {data_lake_bucket} form, the workflow keeps the permitted literal held equal by the check. NOTE 263 -> the residual's guard names today's no-S3 grant and the post-rec-6081 PutObject-only grant."
@@ -258,10 +288,13 @@ context:
   - "SLOC headroom (Decision 128): validate_persona_verdict_egress.py 439/500 and test_validate_persona_verdict_egress.py 435/500 on main, so the bucket rules and their unit red cases live in the new _persona_verdict_bucket.py and its mirror test; both existing files must stay at or under 500 at build."
   - "Decision-scout r4 FLAGS_FOUND; Decisions triaged: 251 of 251; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: mission 3/5. CITE: 252, 255, 263, 290, 301. NOTE 128 (two near-cap files) -> pre-declared split into _persona_verdict_bucket.py and its mirror test."
   - "Decision-scout r5 NO_FLAGS; Decisions triaged: 251 of 251; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: mission 3/5. CITE: 128, 252, 255, 263, 290, 301."
+  - "Decision-scout r6 NO_FLAGS; Decisions triaged: 251 of 251; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: mission 3/5. CITE: 128, 252, 255, 263, 290, 301 (301 cl.5 met by the repository_only row)."
   - "VP 4 (full tier) is traced only by running it at build; the new bucket_value error branches are covered by the missing-file, missing-local, non-UTF-8 and shape-miss red cases."
   - "rec-6085, rec-6079 and rec-6081 are named here but not bundled: none is resolved by this plan and each stays open."
   - "VP commands use gh api: the GitHub MCP server is missing from threads (2026-11-30 temporary ruling); swap to mcp__github__* when it returns."
   - "rec-6171's acceptance is VP 1's node (tests/checks/misc/test__persona_verdict_container.py::test_run_row_requires_the_staging_host)."
+  - "red_overlap --plan: blocked by Release Prep's SLO-breached reds rec-5906 and rec-6140 (no shared paths with this scope). Operator override 2026-12-08 15:59:49Z (card): both rec-6085 plans merge on green."
+  - "release-classification.yaml (PLAN-dead-config-entries and three resolver plans) and structural-assumptions.yaml (six resolver plans) are also in unbuilt plans' scope (plan_obligations lists them): whichever builds second rebases (sorted rows, append-only amendment_log; release-classification.yaml is 467 of 500 lines, this adds 3)."
   - "persona-verdict.yml is at 493 of 500 effective lines; this plan adds none (the host joins the existing folded lines) or at most two."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d65fa849a91a3f036a0e520ad5836b518126ea83931292378c05879e22c188d5"}
@@ -312,6 +345,20 @@ gate_rounds:
       - {id: N2, severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "sentinel collision; catch UnicodeDecodeError", disposition: fixed}
       - {id: N3, severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "define BUCKET_TOKEN once in the container module", disposition: fixed}
       - {id: N4, severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "VP 4 full tier untraced in critique", disposition: build-note}
+  - {gate: decision-scout, round: 6, verdict: NO_FLAGS, scout_input_fingerprint: "v1:69cd0ba046e213c338528532ef4fcac747189ed9ffea60562c4431ab4906f7f9"}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    findings:
+      - {id: B1, severity: blocking, origin: mechanical, anchor: "scope[3]", subject: "new _persona_verdict_bucket.py inherits core_engine; its account_names.tf literal is a gated repo-path in a shipping module; release-classification.yaml row + reason not in scope", disposition: fixed}
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "no red case for the token outside the leading label; post-filter case must rewrite the copied workflow", disposition: fixed}
+      - {id: N2, severity: nit, origin: mechanical, anchor: "scope[2].purpose", subject: "STAGING_HOST written as an f-string with {aws_region}: NameError at import", disposition: fixed}
+      - {id: N3, severity: nit, origin: judgement, anchor: "test_obligations[3]", subject: "'two'/'either' closure inputs; there are three", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "constraints[0]", subject: "SA-16 'only extra openings' omits the S3 address-level residual", disposition: fixed}
+      - {id: N5, severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "VP 4 full tier untraced (carried r3 N4)", disposition: build-note}
+      - {id: N6, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "in_progress T4.32 with empty closes_criteria; honest (carried r2 N5)", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -321,6 +368,6 @@ pre_implementation_checklist:
 execution_steps:
   - "_persona_verdict_container.py, _persona_verdict_bucket.py, validate_persona_verdict_egress.py, _manifest.py and the four tests per scope (red cases first)."
   - "config/persona_verdict_egress.yaml rows and persona-verdict.yml filters per scope."
-  - "docs/ROADMAP-PLATFORM.yaml c7 amendment per scope."
+  - "docs/contracts/release-classification.yaml and structural-assumptions.yaml rows per scope; docs/ROADMAP-PLATFORM.yaml c7 amendment per scope."
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - "Report: what was implemented, verification results"
