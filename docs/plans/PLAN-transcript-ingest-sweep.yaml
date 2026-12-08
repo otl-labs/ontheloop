@@ -16,7 +16,7 @@ phase: >-
   agent-capture-completeness, split of rec-6084). Closes no exit criterion; depends on rec-6084 (writer verb
   ingest_staged_transcripts and src/telemetry/staging.py), which depends on rec-6081 (staging fence); rec-6085 (run job
   stages) depends on this rec.
-cites: [dec:55, dec:162, dec:226, dec:235, dec:250, dec:290, dec:297, dec:298, dec:299]
+cites: [dec:55, dec:162, dec:212, dec:226, dec:235, dec:250, dec:290, dec:293, dec:297, dec:298, dec:299]
 amends: []
 introduces: []
 scope:
@@ -24,21 +24,24 @@ scope:
     action: Create
     purpose: >-
       The sweep, entry point python -m scripts.personas.transcript_ingest --repo R --cursor P. Every S3 call goes through
-      rec-6084's content_blobs s3 adapter (S3BlobStore in src/common/ducklake_telemetry_blobstore.py, its make_s3_client,
-      bucket from src.common.ducklake_runtime.TELEMETRY_PROD_DATA_PATH): this module imports no boto3 or botocore
-      (Decision 293). One pass, in order; no step's fault aborts a later step, and the cursor is saved in a finally block.
+      rec-6084's content_blobs s3 adapter (S3BlobStore in src/common/ducklake_telemetry_blobstore.py, built by
+      rec-6084's make_staging_store(src.common.ducklake_runtime.TELEMETRY_PROD_DATA_PATH, AWS_REGION from the job's env),
+      rooted at the staging prefix; the writer builds its staged reads the same way): this module imports no boto3 or botocore
+      (Decision 293). One pass, in order, on one Budget (300 s); no step's fault aborts a later step, and the cursor is
+      saved in a finally block.
       (1) Fence-effect guard: S3BlobStore.probe_staged(staging.staging_key("0", 1, "run", "fence-probe")) as the job's CI
       branch role. probe_staged issues one GetObject (never HeadObject, whose 403 has no body; agreed with rec-6084) and
       returns a fixed token: fence=pass only on "explicit_resource_deny" (S3's same-account 403 context "explicit deny in
       a resource-based policy", matched inside the adapter, which never returns the message: it carries ARNs);
-      "readable", "no_such_key" or "access_denied_other" is fence=fail; "error" is fence=error.
+      "readable", "no_such_key" or "access_denied_other" is fence=fail; "error" or any other token is fence=error.
       (2) Writer readiness: describe through scripts.telemetry_capture.transport.make_client; ingest_staged_transcripts
       missing from actions is writer=unready, red, and step 4 makes no verb call.
       (3) Delivery from S3, before accounting: S3BlobStore.list_staged over the persona-verdict v1 prefix (all pages; its
       BlobStoreUnavailableError or BlobStoreAccessError is s3_listing=incomplete, red, and step 3 is skipped). Each key is
-      parsed back to (run_id, run_attempt, job, route) by staging's own patterns (an unparseable key is red, never
-      called). For each key not done in the cursor, oldest first, while the budget (300 s, stop taking at 130 s left)
-      allows: invoke {action: ingest_staged_transcripts, project_ref, component: transport.COMPONENT, run_id,
+      parsed back to (run_id, run_attempt, job, route) by staging's own patterns (an unparseable key is red on every pass until it leaves the
+      listing, never called and never recorded, since the cursor keys by the parsed tuple). For each key not done in the cursor, oldest first, while the budget allows (stop taking at 130 s left):
+      one WriterClient.invoke_once per key (never invoke, whose 0/429/503 backoff could spend the pass on one key) of
+      {action: ingest_staged_transcripts, project_ref, component: transport.COMPONENT, run_id,
       run_attempt, job, route}. 200 with complete true is ingested. 413 staged_too_large, 422 staged_invalid (any reason,
       mask_tripwire included: the writer refuses the whole object, Decision 210 cl.1), 403 staging_disabled and any other
       status are red, recorded once. 404 staged_unreadable on a listed key, 503 blob_store_unavailable, 409
@@ -47,25 +50,8 @@ scope:
       that still holds it reds again (rec-6033's lesson: a transient reds only when it persists). A key not attempted is
       deferred; a deferred or held key whose LastModified is over 5 days old reds aging; a not-done cursor key absent from
       a complete listing reds expired once and is dropped. Each attempted key prints its end line.
-      (4) Accounting from GitHub: list main's completed persona-verdict.yml runs created in the last 26 h (its own listing
-      through a telemetry_send.Sweep reader instance's get, 100 a page, never the 72 h list_runs, so rec-6129's 1000-run
-      cap does not apply; a failed page is listing=incomplete, red). For each run+attempt not recorded in the cursor:
-      Sweep.admit (foreign is recorded and counted, never owed; a missing admit field is unreadable); list its artifacts;
-      with no unexpired results artifact, take Sweep.lost's token by its counter delta (no_upload, upload_failed,
-      no_artifact, expired_unseen); else download each results artifact with Sweep.download and read its members (a bad
-      zip is unreadable). Run-level read faults: a transient class (http_5xx or network, after Sweep.get's own retry, or a
-      download that returns None) leaves the run unrecorded with a streak entry; the same run still unreadable on the next
-      pass, or leaving the 26 h listing while its streak is open, reds unreadable; any other class (http_4xx, body, bad
-      zip, admit field) reds unreadable at once and the run is recorded. Each route (a top-level <route>.json other than
-      the telemetry-, transcript- and outage- members, plus any transcript-<route>.status) is classed by
-      staging.parse_status: staged prints the end line of its key's cursor state (ingested, held, deferred or its red
-      token, never a bare "staged"), or red staged_missing when the key is in no complete listing; skipped no_events is
-      nothing_owed; skipped deferred, refused or body_cap, every failed class and unreadable are red, recorded once; a
-      missing status is red status_missing when the run's head_sha holds CAPTURE_MARKER =
-      "scripts/personas/transcript_stage.py", else pre_capture. The marker read is one GET
-      contents/<marker>?ref=<head_sha> per sha through scripts.personas.resolve_pr.request (which returns the status;
-      Sweep.get folds every 4xx), cached in the cursor: 200 capture, 404 pre_capture, anything else holds the run with
-      the same one-pass streak as a transient read. A run is recorded once all of its routes are classed.
+      (4) Accounting from GitHub: transcript_ingest_account.account(...) (its own module, below), handed the pass's
+      Budget, cursor, S3 listing start time and per-key cursor states.
       Prints only fixed tokens, counts, run ids, attempts, job and route names and stamps: per route "end run=<id>
       attempt=<n> job=<job> route=<route> outcome=<token>", per run "account run=<id> attempt=<n> outcome=<token>
       staged=<k>" (k = the run's staged status count, which rec-6084's after-merge step compares with the writer's
@@ -74,8 +60,46 @@ scope:
       Exit 1 on any red token, fence other than pass, writer unready or either listing incomplete; a top-level exception
       prints only its class name. A missing cursor (first deploy or a lost cache) is not red by itself: every listed key
       is re-offered (re-ingest is the writer's no-op), and a listed run older than 23 h (its artifact expired or about
-      to) is baselined, red baselined only when its head_sha is capture-era, else counted baselined_pre_capture.
-    new_imports: [scripts.personas.telemetry_send, scripts.personas.resolve_pr, scripts.personas.transcript_ingest_cursor, scripts.telemetry_capture.transport, scripts.telemetry_capture.ci_pass, src.telemetry.staging, src.common.ducklake_runtime, src.common.ducklake_telemetry_blobstore]
+      to) is handled by the baseline_at rule in step 4.
+    new_imports: [scripts.personas.telemetry_send, scripts.personas.transcript_ingest_account, scripts.personas.transcript_ingest_cursor, scripts.telemetry_capture.transport, scripts.telemetry_capture.ci_pass, src.telemetry.staging, src.common.ducklake_runtime, src.common.ducklake_telemetry_blobstore]
+  - file: scripts/personas/transcript_ingest_account.py
+    action: Create
+    purpose: >-
+      Step (4) of the sweep's pass, called by transcript_ingest with the pass's Budget, cursor and S3 listing state. Through one telemetry_send.Sweep reader instance: first its repo_id, read as
+      telemetry_send does (Sweep.get /repos/<repo>, uncounted); a failed read is repo=unreadable, red, and step 4 stops
+      (an unset repo_id would class every run foreign). Then list main's completed persona-verdict.yml runs created in
+      the last 26 h (Sweep.get, 100 a page, never the 72 h list_runs, so rec-6129's 1000-run cap does not apply; a failed
+      page is listing=incomplete, red). Accounting is capped like the send sweep: at most GET_CAP = 200 counted GETs
+      (artifacts, jobs, zip downloads, marker reads) and no new run once the budget has 60 s left. Unrecorded runs are
+      taken oldest first; a run not reached is deferred_run (left unrecorded, counted, not red), and a run still
+      unrecorded at pass end whose created_at is over 24 h old reds account_late and is recorded, so no run leaves the
+      26 h listing unaccounted. On a missing cursor the pass sets baseline_at = pass start - 3 h; an unrecorded run
+      created before baseline_at is baselined with only its admit and its marker read (one cached GET per head_sha, and
+      main's runs share few shas): capture-era reds baselined, else counts baselined_pre_capture; both are recorded.
+      Measured 2026-12-08 15:2xZ: 420 runs in the last 23 h, all admitted, over 56 distinct head_shas; the first pass
+      spends about 56 marker reads and fully accounts the last 3 h (about 60 runs at 2-3 GETs each), so part of that may
+      be deferred_run to the next pass, which has the cap free again (steady arrival is about 19 runs an hour). For each other
+      unrecorded run: Sweep.admit (foreign is recorded and counted, never owed; a missing admit field is unreadable);
+      list its artifacts; with no unexpired results artifact, take Sweep.lost's token by its counter delta, called with
+      old False (no_upload, upload_failed, no_artifact, expired_unseen; its baselined token cannot occur); else download each results artifact with Sweep.download and read its members (a bad
+      zip is unreadable). Run-level read faults: a transient class (http_5xx or network, after Sweep.get's own retry, or a
+      download that returns None) leaves the run unrecorded with a streak entry; the same run still unreadable on the next
+      pass, or leaving the 26 h listing while its streak is open, reds unreadable; after an http_4xx, one uncounted GET /rate_limit through
+      resolve_pr.request: core remaining 0 holds the run like a transient read and stops step 4 for this pass (every
+      later run deferred_run); otherwise the http_4xx, a body, a bad zip or an admit field reds unreadable at once and the
+      run is recorded (a secondary-limit 403 therefore reds, accepted: the 200-GET cap keeps the sweep far below it). Each route (a top-level <route>.json other than
+      the telemetry-, transcript- and outage- members, plus any transcript-<route>.status) is classed by
+      staging.parse_status: staged prints the end line of its key's cursor state (ingested, held, deferred or its red
+      token, never a bare "staged"), or, when the key is in no complete listing, red staged_missing if the run's updated_at is before this pass's
+      S3 listing started, else the run is left unrecorded as deferred_run (it staged after the listing); skipped no_events is
+      nothing_owed; skipped deferred, refused or body_cap, every failed class and unreadable are red, recorded once; a
+      missing status is red status_missing when the run's head_sha holds CAPTURE_MARKER =
+      "scripts/personas/transcript_stage.py", else pre_capture. The marker read is one GET
+      contents/<marker>?ref=<head_sha> per sha through scripts.personas.resolve_pr.request (which returns the status;
+      Sweep.get folds every 4xx), cached in the cursor: 200 capture, 404 pre_capture, anything else holds the run with
+      the same one-pass streak as a transient read. A run is recorded once all of its routes are classed.
+      It prints its account and end lines in the sweep's grammar below and returns its counters to the sweep's summary.
+    new_imports: [scripts.personas.telemetry_send, scripts.personas.resolve_pr, scripts.personas.transcript_ingest_cursor, src.telemetry.staging]
   - file: scripts/personas/transcript_ingest_cursor.py
     action: Create
     purpose: >-
@@ -94,7 +118,8 @@ scope:
       sweep); account and end tokens per run and route come from the persona-telemetry-send.yml job logs
       (telemetry_send_reconcile._collect and _job_log, imported). Per route the final token is the highest-ranked one
       seen, not the last: ingested and nothing_owed rank above held and deferred, so a key ingested before or after its
-      run was accounted ends ingested; a red token ranks above held and deferred. Classes each listed run: delivered
+      run was accounted ends ingested; ingested also ranks above the streak reds held_streak and aging (a later delivery
+      cures them); every other red ranks above ingested, held and deferred. Classes each listed run: delivered
       (every route ingested or nothing_owed), pre_capture, red, the named losses (no_artifact rec-5785, upload_failed
       rec-6128), and failing classes held_at_close, deferred_at_close and unaccounted (a listed run with no account line).
       It refuses to classify (too_early, exit 1) when the newest sweep run it read started less than 1 h after the newest
@@ -105,13 +130,14 @@ scope:
   - file: .github/workflows/persona-telemetry-send.yml
     action: Modify
     purpose: >-
-      The hourly (cron 23 * * * *, EventBridge-dispatched, Decision 297) send job gains, after "Send persona telemetry":
-      a cache restore of .persona-transcript-ingest/cursor.json (key persona-transcript-ingest-<run_id>-<attempt>,
-      restore-keys persona-transcript-ingest-), the step "Ingest persona transcripts" (id ingest-persona-transcripts, if
-      !cancelled() so a send red never starves ingest, GH_TOKEN github.token, run .venv/bin/python -m
+      The hourly (cron 23 * * * *, EventBridge-dispatched, Decision 297) send job gains a cache restore of
+      .persona-transcript-ingest/cursor.json (key persona-transcript-ingest-<run_id>-<attempt>, restore-keys
+      persona-transcript-ingest-) placed BEFORE "Send persona telemetry", so a send red can never skip it, and after the
+      send step the step "Ingest persona transcripts" (id ingest-persona-transcripts, written if: ${{ !cancelled() }} so
+      a send red never starves ingest, GH_TOKEN github.token, run .venv/bin/python -m
       scripts.personas.transcript_ingest --repo ${{ github.repository }} --cursor .persona-transcript-ingest/cursor.json),
       and its cache save with if always() placed last. The send cursor's cache steps are unchanged (a path change would
-      drop its cursor). timeout-minutes 15 -> 22 (send budget 600 s, ingest 300 s, setup). The header comment names the
+      drop its cursor). timeout-minutes 15 -> 22 (send budget 600 s, ingest budget 300 s including its capped accounting, setup). The header comment names the
       ingest step. No new secret, permission, role or host; the writer URL stays masked by the existing step.
   - file: config/composite_action_body_baseline.yaml
     action: Modify
@@ -135,8 +161,14 @@ scope:
   - file: docs/contracts/ports.yaml
     action: Modify
     purpose: >-
-      PC-01's sweep entry adds the transcript ingest call to the writer; one new amendment_log entry
-      (PLAN-transcript-ingest-sweep, rec-6170: PC-01 adds the transcript ingest).
+      PC-01's sweep entry adds the transcript ingest call to the writer, and one new coupling_findings row in PC-06's
+      precedent shape (ports [content_blobs], status open, owning_item "T4.23:c7" like PC-06, Decision 212 cl.3; the next
+      free PC id) records that scripts/personas/transcript_ingest.py builds the content_blobs s3 adapter for the staging reads (through
+      rec-6084's make_staging_store, rooted at the staging prefix, not BlobRoot.from_env's telemetry-blobs root; rec-6084
+      owns that constructor), and that the fence-effect guard is meaningful only on the s3 adapter (probe_staged maps
+      S3's 403 context to its token inside the adapter; a local adapter has no bucket policy to probe); one new
+      amendment_log entry
+      (PLAN-transcript-ingest-sweep, rec-6170: PC-01 adds the transcript ingest; the staging-read adapter coupling).
   - file: tests/personas/test_transcript_ingest.py
     action: Create
     purpose: >-
@@ -144,14 +176,22 @@ scope:
       test_staged_status_calls_the_writer_once_per_route (rec-6170's acceptance: two staged routes of one run, two calls
       with the exact request fields, none on the next pass), test_staged_key_is_ingested_after_its_artifact_expired,
       test_key_ingested_before_its_run_is_accounted_ends_ingested (pass 1 ingests the key of a run still in progress;
-      pass 2 accounts the run and its route's end line reads ingested), test_status_tokens_end_delivered_red_or_counted,
-      test_missing_status_reds_only_in_the_capture_era (marker 200 red, 404 pre_capture, 500 held then red next pass),
-      test_writer_errors_hold_or_record, test_held_key_reds_only_when_still_held_next_pass,
-      test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery (a 5xx artifacts listing holds the run and the
-      staged keys still ingest in the same pass; still failing next pass reds; a 4xx, bad zip or admit field reds at once;
-      a foreign run is recorded unowed), test_fence_probe_passes_only_on_an_explicit_resource_policy_deny,
+      pass 2 accounts the run and its route's end line reads ingested), test_writer_errors_hold_or_record,
+      test_held_key_reds_only_when_still_held_next_pass, test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery
+      (a 5xx artifacts listing holds the run and the staged keys still ingest in the same pass; still failing next pass
+      reds; a 4xx, bad zip or admit field reds at once; a foreign run is recorded unowed),
+      test_fence_probe_passes_only_on_an_explicit_resource_policy_deny,
       test_deferred_and_aging_keys, test_expired_key_reds_once, test_missing_cursor_reoffers_keys_and_baselines_old_runs,
       test_writer_without_the_verb_is_unready_and_red, test_output_holds_no_bucket_key_url_or_message.
+  - file: tests/personas/test_transcript_ingest_account.py
+    action: Create
+    purpose: >-
+      Accounting nodes over the same fakes: test_status_tokens_end_delivered_red_or_counted,
+      test_missing_status_reds_only_in_the_capture_era (marker 200 red, 404 pre_capture, 500 held then red next pass),
+      test_accounting_is_capped_defers_runs_and_reds_late_ones (the 201st counted GET defers the rest, a deferred run
+      over 24 h old reds account_late, a 403 with core remaining 0 holds the run and stops accounting, a 403 otherwise
+      reds unreadable, a staged status whose key staged after the listing is deferred_run not staged_missing, a failed
+      repo read reds repo=unreadable and admits nothing).
   - file: tests/personas/transcript_ingest_fakes.py
     action: Create
     purpose: >-
@@ -167,8 +207,8 @@ scope:
     action: Modify
     purpose: >-
       SENDER_MODULES also matches scripts.personas.transcript_ingest (no covered persona-verdict*.yml job may run it); the
-      sender test asserts the ingest step comes after the mask and the send step, runs if !cancelled(), and that the last
-      step is still a cache save with if always().
+      sender test asserts the ingest cursor's restore precedes the send step, the ingest step comes after the mask and
+      the send step with if ${{ !cancelled() }}, and the last step is still a cache save with if always().
 bundled_recommendations: [rec-6170]
 followon_recs: []
 closes_criteria: []
@@ -192,17 +232,23 @@ item_outcomes:
       accepted_by: rec-6085
     - outcome: >-
         red, recorded once: status failed <class>, skipped deferred, refused or body_cap, unreadable status, status_missing,
-        staged_missing, unparseable key, staged_invalid (mask_tripwire included), staged_too_large, staging_disabled, any other
+        staged_missing, staged_invalid (mask_tripwire included), staged_too_large, staging_disabled, any other
         writer status, expired_unseen, expired key, aging key, held_streak, unreadable run (http_4xx, body, bad zip, admit
-        field at once; a transient class on its second pass or when it leaves the listing), a capture-era run baselined
-        after a missing cursor, fence fail or error, writer unready, an incomplete GitHub or S3 listing
+        field at once; a transient class on its second pass or when it leaves the listing), account_late, a capture-era
+        run baselined after a missing cursor, repo unreadable, fence fail or error, writer unready, an incomplete GitHub or
+        S3 listing
+      ends: red
+    - outcome: "unparseable key in the staging listing: red on every pass until it leaves the 7-day listing (not recordable by tuple)"
       ends: red
     - outcome: "held key: 503 blob_store_unavailable, 409 project_unregistered, 429, a writer timeout (502/504), transport failure or staged_unreadable on a listed key, first pass"
       ends: named_loss
       bound: {kind: count, limit: "1 pass per key (about 1 h): every later pass that still holds it exits 1 (held_streak) until it is ingested, and a key that expires (7 days) before ingest reds once as expired", failing_step: 1}
-    - outcome: "held run: http_5xx or network on a run's artifacts, jobs, download or marker read after Sweep.get's retry, first pass; the run stays unrecorded and its staged keys still ingest from S3"
+    - outcome: "held run: http_5xx or network on a run's artifacts, jobs, download or marker read after Sweep.get's retry, or an http_4xx with the core rate limit exhausted, first pass; the run stays unrecorded and its staged keys still ingest from S3"
       ends: named_loss
       bound: {kind: count, limit: "1 pass per run: the next pass reads it or reds unreadable; a run that leaves the 26 h listing with its streak open reds unreadable", failing_step: 1}
+    - outcome: "deferred_run: an unrecorded run not reached inside the accounting cap (200 counted GETs, 60 s left) or staged after the S3 listing; its staged keys still ingest from S3"
+      ends: named_loss
+      bound: {kind: age, limit: "24 h from the run's created_at: a run still unrecorded at the end of a pass past that age reds account_late and is recorded, inside the 26 h listing", failing_step: 1}
     - outcome: "deferred: a listed key not attempted inside the pass budget"
       ends: named_loss
       bound: {kind: age, limit: "5 days from the key's LastModified, then red aging each pass until done or expired (red)", failing_step: 1}
@@ -219,7 +265,11 @@ item_outcomes:
       given its open losses rec-6033 and rec-5984)
     capacity_per_pass: assumed 60 verb calls in the 300 s budget -> runtime check, the deferred and aging counters
     passes_per_day: 24 (EventBridge dispatch hourly at :23, every hour 2026-12-07 19:23Z..2026-12-08 13:23Z)
-    deadline: 7 days (staging expiry); aging reds at 5 days
+    deadline: >-
+      7 days (staging expiry); aging reds at 5 days. Worst case: a lost cursor re-offers every listed key, up to 7 days of arrivals (about 6300 at the assumed 900 a day); at 60 a
+      pass against about 37.5 arriving an hour the replay drains in about 280 passes, so already-ingested keys over 5 days
+      old red aging for up to about 80 passes before they expire red. Accepted: a cursor loss is itself the incident
+      those reds report, re-ingest is the writer's no-op, and nothing is lost.
     measured:
       - 445 main-persona-verdict-runs-created-2026-12-07 2026-12-08
       - 235 rows-documents-sent-by-persona-telemetry-send-2026-12-06T13Z-to-2026-12-08T14Z 2026-12-08
@@ -248,8 +298,9 @@ verification_plan:
       tests/personas/test_transcript_ingest.py::test_staged_status_calls_the_writer_once_per_route
       tests/personas/test_transcript_ingest.py::test_staged_key_is_ingested_after_its_artifact_expired
       tests/personas/test_transcript_ingest.py::test_key_ingested_before_its_run_is_accounted_ends_ingested
-      tests/personas/test_transcript_ingest.py::test_status_tokens_end_delivered_red_or_counted
-      tests/personas/test_transcript_ingest.py::test_missing_status_reds_only_in_the_capture_era
+      tests/personas/test_transcript_ingest_account.py::test_status_tokens_end_delivered_red_or_counted
+      tests/personas/test_transcript_ingest_account.py::test_missing_status_reds_only_in_the_capture_era
+      tests/personas/test_transcript_ingest_account.py::test_accounting_is_capped_defers_runs_and_reds_late_ones
       tests/personas/test_transcript_ingest.py::test_writer_errors_hold_or_record
       tests/personas/test_transcript_ingest.py::test_held_key_reds_only_when_still_held_next_pass
       tests/personas/test_transcript_ingest.py::test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery
@@ -276,8 +327,9 @@ verification_plan:
       git diff --quiet origin/main -- scripts/personas/telemetry_send.py scripts/personas/telemetry_send_cursor.py
       scripts/personas/telemetry_send_reconcile.py && bin/venv-python -m pytest tests/personas/test_telemetry_send.py
       tests/personas/test_telemetry_send_reconcile.py -q && for f in scripts/personas/transcript_ingest.py
-      scripts/personas/transcript_ingest_cursor.py scripts/personas/transcript_ingest_reconcile.py
-      tests/personas/test_transcript_ingest.py tests/personas/transcript_ingest_fakes.py
+      scripts/personas/transcript_ingest_account.py scripts/personas/transcript_ingest_cursor.py scripts/personas/transcript_ingest_reconcile.py
+      tests/personas/test_transcript_ingest.py tests/personas/test_transcript_ingest_account.py
+      tests/personas/transcript_ingest_fakes.py
       tests/personas/test_transcript_ingest_reconcile.py; do echo "$f $(grep -v -E '^\s*(#|$)' $f | wc -l)"; done
     expected: Exit 0, the three send files unchanged, and every printed count below 500.
     fix_if: A send file changed (revert it; it is out of scope) or a count reaches 500 (decompose, never raise).
@@ -318,8 +370,9 @@ verification_plan:
       | grep -E 'fence=|PERSONA_TRANSCRIPT_INGEST'
     expected: >-
       A fence=pass line and a PERSONA_TRANSCRIPT_INGEST line with s3_listing=complete, writer=ready, listing=complete,
-      cursor=missing on this first run and no red counter; before rec-6085 lands, keys=0 and every account line
-      pre_capture, nothing_owed or foreign.
+      cursor=missing on this first run and no red counter (deferred_run may be above 0: the first pass baselines runs
+      older than 3 h and fully accounts the rest inside the 200-GET cap); before rec-6085 lands, keys=0 and every account
+      line pre_capture, baselined_pre_capture, nothing_owed or foreign.
     fix_if: >-
       fence=fail - rec-6081's bucket policy is not in effect (a blocker for rec-6081's proof, never loosened here);
       writer=unready - rec-6084's verb not deployed; any other red - fix forward in a new PR.
@@ -373,10 +426,15 @@ test_obligations:
     verification_step: 1
     test_selector: tests/personas/test_transcript_ingest.py::test_staged_status_calls_the_writer_once_per_route
     red_green_expectation: red before (module absent), green after
-  - source: scripts/personas/transcript_ingest.py
+  - source: scripts/personas/transcript_ingest_account.py
     behavior: every status token ends delivered, red once or counted per item_outcomes; a missing status reds only on a capture-era head_sha
     verification_step: 1
-    test_selector: tests/personas/test_transcript_ingest.py::test_status_tokens_end_delivered_red_or_counted
+    test_selector: tests/personas/test_transcript_ingest_account.py::test_status_tokens_end_delivered_red_or_counted
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/transcript_ingest_account.py
+    behavior: accounting stops at 200 counted GETs or 60 s left, defers the rest, reds a run left unaccounted past 24 h, and holds rather than reds on an exhausted rate limit
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest_account.py::test_accounting_is_capped_defers_runs_and_reds_late_ones
     red_green_expectation: red before (module absent), green after
   - source: scripts/personas/transcript_ingest.py
     behavior: a key ingested before its run is accounted ends with an ingested end line, never a bare staged
@@ -388,7 +446,7 @@ test_obligations:
     verification_step: 1
     test_selector: tests/personas/test_transcript_ingest.py::test_held_key_reds_only_when_still_held_next_pass
     red_green_expectation: red before (module absent), green after
-  - source: scripts/personas/transcript_ingest.py
+  - source: scripts/personas/transcript_ingest_account.py
     behavior: run-level GitHub read faults hold one pass or red, foreign runs are recorded unowed, and no run fault stops S3 delivery in the same pass
     verification_step: 1
     test_selector: tests/personas/test_transcript_ingest.py::test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery
@@ -416,7 +474,7 @@ test_obligations:
   - source: tests/ci/test_persona_verdict_unpublished_hosts.py
     behavior: the sender guard covers the ingest module
     verification_step: 1
-    test_selector: tests/ci/test_persona_verdict_unpublished_hosts.py::test_no_covered_job_lists_the_telemetry_writer_host
+    test_selector: tests/ci/test_persona_verdict_unpublished_hosts.py::test_the_sender_sits_outside_the_covered_glob_and_holds_no_key
     waiver_reason: a test file whose changed assertions are the workflow obligation above
   - source: tests/personas/transcript_ingest_fakes.py
     behavior: fake S3 adapter, writer, contents and zip helpers
@@ -451,7 +509,7 @@ constraints:
   - Never skip, disable or loosen a test or check to get green (Decision 235).
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Decision-scout r1 FLAGS_FOUND; CITE 298, 299, 235, 290, 297, 250, 162, 226, 55. Decisions triaged: 251 of 251. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. WARN 293 (vendor SDK only in registered adapters): resolved by routing every S3 call through rec-6084's staged-object adapter (no boto3 in scripts/personas/, no new .importlinter edge)."
+  - "Decision-scout r1 FLAGS_FOUND; CITE 298, 299, 235, 290, 297, 250, 162, 226, 55. Decisions triaged: 251 of 251. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. Decision-scout r2 (after critique r2 added the accounting module) FLAGS_FOUND; CITE adds 212 and 293; Decisions triaged: 251 of 251. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. SPIRIT NS.1 NOTE folded: the staging-read coupling row states status open and owning_item T4.23:c7, and the fence probe is s3-adapter-only. WARN 293 (vendor SDK only in registered adapters): resolved by routing every S3 call through rec-6084's staged-object adapter (no boto3 in scripts/personas/, no new .importlinter edge)."
   - "Contract with siblings (2026-12-08 threads): rec-6084 staging.py staging_key/status_name/parse_status, S3BlobStore.list_staged/probe_staged (one GetObject), verb errors 404 staged_unreadable, 413, 422 (mask_tripwire included), 503, 409 project_unregistered (retryable), 403 staging_disabled; bucket from ducklake_runtime.TELEMETRY_PROD_DATA_PATH; component transport.COMPONENT. rec-6085: red policy as item_outcomes; every route with a <route>.json gets exactly one status line in the capture era (failure files and no-result routes write skipped no_events); cut-over marker scripts/personas/transcript_stage.py at the run's head_sha (persona-verdict.yml checks out github.sha = the run's head_sha); rec-6085 pins the marker file with a test."
   - "Discovery: S3 listing delivers, status files account. rec-6084's consult (rec-6084/advisor-brief/ADVICE.md Q5) read keys from statuses because the writer has no ListBucket; the sweep's CI branch role does (oidc_ci_roles.tf S3List), and rec-6081's Decision cl.1 keeps keys content-free because bounded roles may list. Listing closes two gaps the status-only path leaves: a lost cursor and a run whose artifact is gone. Operator agreed the approach 2026-12-08 14:54Z."
   - "Fence guard: S3 adds 'with an explicit deny in a resource-based policy' to same-account 403s (AWS S3 User Guide, Troubleshoot access denied (403 Forbidden) errors); the CI branch role holds s3:GetObject on bucket/*, so without the fence a never-staged key answers NoSuchKey."
@@ -463,6 +521,7 @@ context:
   - "red_overlap (2026-12-08 14:5xZ) blocked by SLO breach only, no shared file: rec-5906 (PLAN-plan-critic-calibration after_merge due days) and rec-6140 (validate_graduated_rerun, ws-release-prep). Deferral: this plan neither touches nor repairs either red; the build's go/no-go re-runs red_overlap and waits while an overlapping red is open. telemetry_send.py's rec-6033 is not overlapped: the file is imported, never edited."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:bfe0fa72bdd2f1513354994bae7f751c9a1acdcb5a5f5cfd4cee5c9a1c423af7"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:73d1197c2b21b3229b3c02b0057f524bb82459d4a276f4cf428c15f02d7e6419"}
   - gate: plan-critique
     round: 1
     verdict: REVISE
@@ -482,15 +541,33 @@ gate_rounds:
       - {id: 12l-closes-criteria, severity: nit, origin: mechanical, anchor: closes_criteria, subject: "record why no criterion closes", disposition: fixed}
       - {id: agents-gh-cli, severity: nit, origin: mechanical, anchor: "verification_plan step 5", subject: "gh CLI in VP commands", disposition: fixed}
       - {id: new-imports, severity: nit, origin: mechanical, anchor: "scope[scripts/personas/transcript_ingest_cursor.py]", subject: "missing new_imports", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 10
+    findings:
+      - {id: 5d-vp5-first-pass-unbounded, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose; verification_plan step 5", subject: "accounting had no GET cap, no deferred-run outcome, and a missing cursor accounted about 421 runs in one pass; rate-limit 4xx redded unreadable", disposition: fixed}
+      - {id: 5d-ingest-restore-skipped, severity: blocking, origin: judgement, anchor: "scope[.github/workflows/persona-telemetry-send.yml].purpose", subject: "ingest cursor restore after the send step is skipped on a send red, resetting streaks", disposition: fixed}
+      - {id: 5d-sweep-wiring, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "repo_id read, Sweep.lost old flag, unknown probe token", disposition: fixed}
+      - {id: ports-content-blobs-coupling, severity: nit, origin: judgement, anchor: "scope[docs/contracts/ports.yaml].purpose", subject: "record the staging-read adapter coupling and its root", disposition: fixed}
+      - {id: 5d-invoke-retry-budget, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "invoke backoff can spend the pass on one key: invoke_once", disposition: fixed}
+      - {id: 5d-staged-missing-race, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "a run staged after the S3 listing false-reds staged_missing", disposition: fixed}
+      - {id: recon-rank-red-vs-ingested, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest_reconcile.py].purpose", subject: "rank of ingested against red tokens", disposition: fixed}
+      - {id: ledger-unparseable-recorded-once, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes", subject: "an unparseable key cannot be recorded by tuple", disposition: fixed}
+      - {id: 298-cursor-loss-drain, severity: nit, origin: judgement, anchor: "item_outcomes.drain", subject: "state the cursor-loss replay worst case", disposition: fixed}
+      - {id: 12n-sloc-seam, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py]", subject: "pre-declare a delivery/accounting split", disposition: fixed}
+      - {id: obligation-selector-sender-modules, severity: nit, origin: mechanical, anchor: "test_obligations[tests/ci/test_persona_verdict_unpublished_hosts.py]", subject: "SENDER_MODULES is asserted in the sender test", disposition: fixed}
+      - {id: yaml-not-cancelled, severity: nit, origin: mechanical, anchor: "scope[.github/workflows/persona-telemetry-send.yml].purpose", subject: "write the condition as an expression", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
-  - rec-6084's build merged and its verb live (step 4); src/telemetry/staging.py and S3BlobStore.list_staged / probe_staged on main
+  - rec-6084's build merged and its verb live (step 4); src/telemetry/staging.py, make_staging_store with list_staged / probe_staged on main
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Create scripts/personas/transcript_ingest_cursor.py, then scripts/personas/transcript_ingest.py as scoped (import staging, never restate its grammar).
+  - Create scripts/personas/transcript_ingest_cursor.py, then scripts/personas/transcript_ingest_account.py and scripts/personas/transcript_ingest.py as scoped (import staging, never restate its grammar).
   - Create scripts/personas/transcript_ingest_reconcile.py.
   - Modify .github/workflows/persona-telemetry-send.yml, config/ci_rca_taxonomy.yaml, config/composite_action_body_baseline.yaml, docs/contracts/structural-assumptions.yaml and docs/contracts/ports.yaml.
   - Create the tests and fakes; modify tests/ci/test_persona_verdict_unpublished_hosts.py.
