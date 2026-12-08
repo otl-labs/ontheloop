@@ -269,7 +269,8 @@ scope:
   - file: tests/test_venv_python.py
     action: Modify
     purpose: >-
-      _install_wrapper also writes the checkout's .python-version beside the copied wrapper, and _required_minor() reads
+      _install_wrapper also writes the checkout's .python-version at the temporary repo's root (the wrapper reads
+      $REPO_ROOT/.python-version, not a file in bin/), and _required_minor() reads
       that file, so every fallback test runs against the file the wrapper now reads. TestRequiredMinorPinnedToSources
       (node names kept): test_matches_pyproject_mypy_python_version compares [tool.mypy] python_version with
       .python-version's MAJOR.MINOR; test_matches_dot_python_version asserts .python-version parses as
@@ -282,7 +283,8 @@ scope:
       test_matches_pyproject_ruff_target_version: [tool.ruff] target-version equals "py" + MAJOR + MINOR. New class
       TestFallbackReadsPythonVersionFile: test_missing_file_fails_loud (no .venv, no .python-version -> exit 1, stderr
       names .python-version, the PATH interpreter never runs), test_file_names_the_admitted_minor (.python-version 3.99
-      admits a fake interpreter reporting 3.99 and rejects 3.12), test_present_venv_ignores_the_file (with .venv present
+      admits a fake interpreter reporting 3.99 and rejects 3.12), test_patch_value_gives_the_minor (.python-version 3.99.1
+      admits a fake interpreter reporting 3.99, so a whole-line parse fails), test_present_venv_ignores_the_file (with .venv present
       and no .python-version the venv python still runs). Graduated shards kept unchanged (every node they name keeps
       its name): venv-python-override.
   - file: tests/test_setup_cloud_env.py
@@ -290,15 +292,18 @@ scope:
     purpose: >-
       New test_venv_interpreter_named_by_python_version_file: section 1 of the script, run in a temporary repo with no
       .venv, a .python-version of 3.99 and a stub python3.99 on PATH that records its argv, calls python3.99 -m venv
-      .venv; with no .python-version it exits 1 naming the file. Graduated shards kept unchanged (every node they name
-      keeps its name): github-mcp-server-neither-installed-nor-declared, github-session-readiness-capabilities,
+      .venv, and the same with .python-version 3.99.1; with no .python-version it exits 1 naming the file. Graduated
+      shards kept unchanged (every node they name keeps its name): github-mcp-server-neither-installed-nor-declared, github-session-readiness-capabilities,
       setup-cloud-env-proxy-template, setup-cloud-session-bootstrap-parity.
   - file: tests/test_sync_deps.py
     action: Modify
     purpose: >-
-      The throwaway repo builder also writes the checkout's .python-version. New
+      The throwaway repo builder also writes the checkout's .python-version, and
+      test_venv_creation_branch_with_stub_uv derives its python3.12 stub name and its "creating .venv with python3.12"
+      expectation from that file, so a bump is a one-line edit. New
       test_venv_interpreter_named_by_python_version_file: drift with no .venv, .python-version 3.99 and a stub
-      python3.99 on PATH -> the stub is called with -m venv .venv; with no .python-version the run logs a WARNING naming
+      python3.99 on PATH -> the stub is called with -m venv .venv, and the same with .python-version 3.99.1; with no
+      .python-version the run logs a WARNING naming
       the file, writes no fingerprint and still exits 0 (sync-deps.sh's non-fatal contract: a failed sync never aborts a
       session). Graduated shards kept unchanged (every node they name keeps its name):
       sync-deps-hermetic-stub-uv-install, sync-deps-install-mode-config-error-non-fatal-test,
@@ -335,7 +340,8 @@ scope:
     purpose: >-
       test_pre_commit_runs_the_hooks copies bin/venv-python into a temporary repo and symlinks .venv to the checkout's
       .venv, which dangles in the venv-less pr-validate and main-validate jobs, so the copied wrapper takes its fallback
-      branch and now needs .python-version: the test also copies the checkout's .python-version beside the wrapper.
+      branch and now needs .python-version: the test also copies the checkout's .python-version to the temporary repo's
+      root, where the wrapper reads it.
       Assertions unchanged. Graduated shards kept unchanged (every node they name keeps its name):
       premerge-trailer-attribution, session-trailer-commit-check, session-trailer-oracle-parity.
   - file: tests/checks/typing/test_pyproject_mypy_flags.py
@@ -366,7 +372,7 @@ verification_plan:
     graduation_waiver_reason: Step 2's workflow node asserts the same workflow facts and graduates; bin/venv-python's literal is held by the repaired registry entry, and setup-cloud-env.sh and sync-deps.sh by step 2's 3.99 nodes.
   - step: 2
     phase: pre-deploy
-    action: Run the new and changed nodes; the command fails on origin/main (the workflow node and the 3.99 nodes are red there; two new nodes are merely absent) and passes on HEAD.
+    action: Run the new and changed nodes; the command fails on origin/main (the new nodes are absent there, so pytest exits 4, a target_absent red-before; the workflow node passes on main, because its tightened body is the change) and passes on HEAD.
     command: >-
       bin/venv-python -m pytest
       tests/test_venv_python.py::TestRequiredMinorPinnedToSources::test_matches_every_setup_python_pin_in_workflows
@@ -773,6 +779,19 @@ gate_rounds:
       - {id: "12c:verification_plan[7].gh", severity: nit, origin: judgement, anchor: "verification_plan[7].command", subject: "VP 7 needs an authenticated gh", disposition: fixed}
       - {id: "5d:untraced.setup-python-v7.1.0", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "external resolution proven by VP 7", disposition: build-note}
   - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:733aeadb9cc7f0115140cf54c56b80d634cafd062c49f9a84a260180901171d9"}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    findings:
+      - {id: "12l:closes_criteria", severity: nit, origin: judgement, anchor: "closes_criteria", subject: "empty list deliberate: c51 closes with rec-6119's umbrella", disposition: dismissed}
+      - {id: "5d:verification_plan[2].red-before-reason", severity: nit, origin: judgement, anchor: "verification_plan[2].action", subject: "workflow node passes on main; the red-before is target_absent", disposition: fixed}
+      - {id: "5d:scope.tests/test_venv_python.py.beside-wrapper", severity: nit, origin: judgement, anchor: "scope[tests/test_venv_python.py].purpose", subject: "the wrapper reads $REPO_ROOT/.python-version, not bin/", disposition: fixed}
+      - {id: "12c-1:test_obligations.bin/venv-python.patch-form", severity: nit, origin: judgement, anchor: "test_obligations[bin/venv-python]", subject: "no 3.99.1 case", disposition: fixed}
+      - {id: "10:scope.tests/test_venv_python.py.pre-selection", severity: nit, origin: judgement, anchor: "scope[tests/test_venv_python.py].purpose", subject: "a workflow-only edit does not select the workflow node in --pre; full tier catches it; optional: extend the keyed pin to every path-main job", disposition: build-note}
+      - {id: "6:scope.tests/test_sync_deps.py.python312-literal", severity: nit, origin: mechanical, anchor: "scope[tests/test_sync_deps.py].purpose", subject: "test_venv_creation_branch_with_stub_uv hard-codes python3.12", disposition: fixed}
+      - {id: "5d:untraced.setup-python-v7.1.0", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "external resolution proven by VP 7", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
