@@ -6,6 +6,7 @@ from unittest.mock import patch
 import yaml
 
 from scripts.checks.ops_governance.check_source_registry import SCANNED_PATHS, check_source_registry
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 
 def _mk_entry(cid: str) -> dict:
@@ -43,21 +44,17 @@ class TestCheckSourceRegistry:
     """Tests for check_source_registry()."""
 
     def test_source_registry_ci_guard_accepts_registered(self, tmp_path: Path) -> None:
-        """check_source_registry() passes when all schedule.yaml agent names are registered."""
+        """check_source_registry() passes when the portal surface hardcodes only registered sources."""
 
         (tmp_path / "config" / "agent" / "data_quality").mkdir(parents=True)
-
         (tmp_path / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
             yaml.dump({"entries": [_mk_entry("doc-freshness"), _mk_entry("orphan-code")]}),
             encoding="utf-8",
         )
-        (tmp_path / ".github" / "agents").mkdir(parents=True)
-        (tmp_path / ".github" / "agents" / "schedule.yaml").write_text(
-            yaml.dump({"agents": [{"name": "doc-freshness"}, {"name": "orphan-code"}]}),
-            encoding="utf-8",
-        )
         (tmp_path / "scripts").mkdir(parents=True)
-        (tmp_path / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
+        (tmp_path / "scripts" / "ops_data_portal.py").write_text(
+            'ROW = {"source": "doc-freshness"}\nOTHER = {"source": "orphan-code"}\n', encoding="utf-8"
+        )
 
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
@@ -65,26 +62,43 @@ class TestCheckSourceRegistry:
         assert failed == [], f"Expected no failures but got: {failed}"
 
     def test_source_registry_ci_guard_rejects_unregistered(self, tmp_path: Path) -> None:
-        """check_source_registry() fails when a schedule.yaml agent name is not registered."""
+        """check_source_registry() fails when the portal surface hardcodes an unregistered source."""
 
         (tmp_path / "config" / "agent" / "data_quality").mkdir(parents=True)
-
         (tmp_path / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
             yaml.dump({"entries": [_mk_entry("doc-freshness")]}),
             encoding="utf-8",
         )
-        (tmp_path / ".github" / "agents").mkdir(parents=True)
-        (tmp_path / ".github" / "agents" / "schedule.yaml").write_text(
-            yaml.dump({"agents": [{"name": "doc-freshness"}, {"name": "unregistered-agent-xyz"}]}),
-            encoding="utf-8",
-        )
         (tmp_path / "scripts").mkdir(parents=True)
-        (tmp_path / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
+        (tmp_path / "scripts" / "ops_data_portal.py").write_text(
+            'ROW = {"source": "unregistered-agent-xyz"}\n', encoding="utf-8"
+        )
 
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             check_source_registry(failed)
         assert "Source registry CI guard" in failed
+
+    def test_schedule_yaml_is_not_read(self, fixture_project: Path) -> None:
+        """A schedule.yaml naming an unregistered agent is ignored: the schedule leg is retired (Decision 302)."""
+
+        root = fixture_project
+        (root / "config" / "agent" / "data_quality").mkdir(parents=True)
+        (root / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
+            yaml.dump({"entries": [_mk_entry("doc-freshness")]}),
+            encoding="utf-8",
+        )
+        (root / ".github" / "agents").mkdir(parents=True)
+        (root / ".github" / "agents" / "schedule.yaml").write_text(
+            yaml.dump({"agents": [{"name": "doc-freshness"}, {"name": "unregistered-agent-xyz"}]}),
+            encoding="utf-8",
+        )
+        (root / "scripts").mkdir(parents=True, exist_ok=True)
+        (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
+
+        failed: list[str] = []
+        check_source_registry(failed)
+        assert failed == [], f"Expected no failures but got: {failed}"
 
     def test_rejects_unregistered_literal_in_producer_module(self, tmp_path: Path) -> None:
         """check_source_registry() fails when a SCANNED_PATHS producer module (not the portal

@@ -100,17 +100,13 @@ DUCKLAKE_LAYER_NAMES = (
 _LAMBDA_SCRIPTS = [
     "__init__.py",
     "aws_profile.py",
-    "llm/github_models_client.py",
     "llm/client.py",
     "llm/utils.py",
-    "run_scheduled_agent.py",
     "s3_log_store.py",
     "tool_runtime.py",
 ]
 
 _LAMBDA_FUNCTION_NAMES = [
-    "agent-platform-scheduled-agent-dispatcher",
-    "agent-platform-findings-processor",
     "agent-platform-workflow-dispatcher",
 ]
 

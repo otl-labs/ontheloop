@@ -91,8 +91,8 @@ def update_lambda_functions(
 ) -> None:
     """Update Lambda function code to point at the latest S3 ZIPs.
 
-    Uses ``aws lambda update-function-code`` with --s3-bucket and --s3-key. Dispatcher and
-    findings-processor both deploy from ``data-pipeline.zip``.
+    Uses ``aws lambda update-function-code`` with --s3-bucket and --s3-key. The workflow
+    dispatcher deploys from ``data-pipeline.zip``.
 
     ``only_ducklake`` scopes the deploy to the four DuckLake functions (T2.17/T2.18), leaving the
     prod functions untouched (Decision 79 affected-artifact hygiene). Both paths capture

@@ -155,5 +155,4 @@ fires, only its committer-email half (`%ce != noreply@anthropic.com`) is real. N
 The layered contract (Layer 1 universal rules through Layer 7 project guidance) is at
 `docs/contracts/instruction-architecture.yaml` -- see it for the full layer table.
 
-The `.github/prompts/scheduled/` and `.github/agents/schedule.yaml` surfaces are retained for
-live scheduled agents.
+Scheduled agents are retired (Decision 302); T4.12 rebuilds them as a captured surface.

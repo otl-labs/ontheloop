@@ -64,11 +64,9 @@ class TestDiffCoveragePreTierOnlyDisposition:
 
 
 class TestPromotedGateClosures:
-    """validate_invariants and validate_scheduled_agent_logs are promoted into --pre.
+    """validate_invariants and validate_persona_verdict_egress are promoted into --pre.
 
     validate_invariants scans scripts/ only.
-    validate_scheduled_agent_logs engages only when EVERY changed file is under logs/, so a
-    logs/**-gated skip is exactly the branch the check would take anyway.
     """
 
     _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
@@ -83,13 +81,6 @@ class TestPromotedGateClosures:
             "scripts/checks/misc/validate_persona_verdict_egress.py",
             "scripts/checks/misc/_persona_verdict_container.py",
             "scripts/checks/misc/_persona_verdict_floor.py",
-            "scripts/checks/_common.py",
-            "scripts/checks/registry.py",
-        ),
-        "validate_scheduled_agent_logs": (
-            "logs/.recommendations-log.jsonl",
-            "logs/agents/20260101T000000Z.jsonl",
-            "scripts/checks/misc/validate_scheduled_agent_logs.py",
             "scripts/checks/_common.py",
             "scripts/checks/registry.py",
         ),

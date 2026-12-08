@@ -254,3 +254,36 @@ class TestHelpers:
         root = _make_fixture(tmp_path)
         defining_file = _candidate_defining_file("src.pkg.unreachable_module.orphan_symbol", "symbol", root)
         assert defining_file == root / "src" / "pkg" / "unreachable_module.py"
+
+
+class TestCoverageGaps:
+    """Branches the fixture-tree tests never reach: unreadable surfaces, skipped node kinds, main()."""
+
+    def test_unreadable_surface_is_skipped(self, tmp_path: Path) -> None:
+        unreadable = tmp_path / "dir_named_like_a_file.tf"
+        unreadable.mkdir()
+        assert _grep_references("scripts.x", "module", [unreadable], None, tmp_path) == []
+
+    def test_non_module_and_symbol_nodes_are_not_candidates(self, monkeypatch) -> None:
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_node("scripts.a", kind="module")
+        graph.add_node("scripts.a.fn", kind="symbol")
+        graph.add_node("scripts.pkg_marker", kind="package")
+        monkeypatch.setattr(_dc, "roots", lambda g: set())
+        assert _candidates(graph, "module") == [("scripts.a", "module")]
+        assert ("scripts.a.fn", "symbol") in _candidates(graph, "symbol")
+
+    def test_main_prints_detect_json_for_the_granularity(self, monkeypatch, capsys) -> None:
+        seen: dict[str, str] = {}
+
+        def _fake_detect(granularity: str = "module") -> dict[str, str]:
+            seen["granularity"] = granularity
+            return {"granularity": granularity}
+
+        monkeypatch.setattr(_dc, "detect", _fake_detect)
+        monkeypatch.setattr(sys, "argv", ["dead_code_detector", "--granularity", "symbol"])
+        _dc.main()
+        assert seen == {"granularity": "symbol"}
+        assert json.loads(capsys.readouterr().out) == {"granularity": "symbol"}
