@@ -12,7 +12,7 @@ Behaviour:
     File NOT in scope        -> exit 2 DENY  (fail-closed)
     Plan unreadable/invalid  -> exit 2 DENY  (fail-closed)
 
-Applies to: Edit, Write, MultiEdit, NotebookEdit tools only.
+Applies to: the file-editing tools in protected_action_match.EDIT_TOOLS only (see Tool set below).
 Bash is NOT gated -- the hook is for file mutations, not shell commands.
 
 Failure-mode: malformed input JSON -> exit 0 ALLOW (defensive, per never_on_main precedent).
