@@ -96,6 +96,8 @@ acceptance_criteria:
   - On the build PR's GitHub pr-validate run, validate_contract_drift takes at most 8 s (16.6-31.5 s on the 12
     pr-validate runs of 2026-12-07/08, median about 24 s), where a check absent from the manifest's ten kept
     phase_times counts at the smallest kept time.
+  - The five heavy test files' summed junit time at HEAD is at most 40% of origin/main's, run back to back on one
+    machine (211.6 s at origin/main locally on 49b646fd).
   - rec-6136 is closed by the merge's Resolves trailer.
 verification_plan:
   - step: 1
@@ -166,6 +168,28 @@ verification_plan:
   - step: 6
     phase: pre-deploy
     action: >-
+      Full-tier half, pre-registered: the five heavy test files (the six live-tree drift tests and the inventory tests)
+      run back to back at origin/main and at HEAD on the same machine and interpreter; HEAD's summed junit time is at
+      most 40% of origin/main's, so runner speed cancels. Measured on main 49b646fd: 107 tests, 211.6 s locally (681 s
+      on GitHub push run 47877039896).
+    command: >-
+      PY=$(bin/venv-python -c 'import sys; print(sys.executable)') && B=$(mktemp -d) && git worktree add -q --detach
+      "$B/base" origin/main && T='tests/checks/contracts/validate_contract_drift/test_real_population.py
+      tests/checks/contracts/validate_contract_drift/test_parse_loader.py
+      tests/checks/contracts/validate_contract_drift/test_provisional_and_clean.py
+      tests/checks/contracts/validate_contract_drift/test_declared_subtree.py
+      tests/checks/contracts/test_validate_account_credential_inventory.py' && "$PY" -m pytest -q --junitxml="$B/head.xml"
+      $T > /dev/null; (cd "$B/base" && "$PY" -m pytest -q --junitxml="$B/base.xml" $T > /dev/null); "$PY" -c "import sys,
+      xml.etree.ElementTree as E; s = lambda p: sum(float(c.get('time')) for c in E.parse(p).iter('testcase')); h, b =
+      s('$B/head.xml'), s('$B/base.xml'); print(f'head {h:.1f}s base {b:.1f}s ratio {h / b:.2f}'); sys.exit(0 if h <=
+      0.4 * b else 1)"; rc=$?; git worktree remove --force "$B/base"; exit $rc
+    expected: Exit 0 and a printed ratio at or under 0.40 (about 4 to 5 minutes locally; run it as a tracked background task).
+    fix_if: Over 0.40 - profile the slowest remaining test at HEAD; a cause outside scope is a plan defect, never a raised bound.
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: pre-deploy
+    action: >-
       After the build PR's pr-validate run for HEAD completes, read its selection-manifest artifact and check the
       drift gate's GitHub time.
     command: >-
@@ -180,7 +204,7 @@ verification_plan:
     fix_if: Over 8 s - profile the gate on the PR head; a cause outside scope is a plan defect, never a raised threshold.
     hermetic: false
     graduation: not-applicable
-  - step: 7
+  - step: 8
     phase: pre-deploy
     action: Run the fast tier.
     command: bin/venv-python -m scripts.validate --pre
@@ -189,7 +213,7 @@ verification_plan:
     hermetic: false
     graduation: waive
     graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
-  - step: 8
+  - step: 9
     phase: pre-deploy
     action: Run the full tier before hand-off (tracked background run, 2 h limit) and read its verdict.
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
@@ -222,10 +246,11 @@ constraints:
   - Decompose rather than raise any SLOC budget (Decision 128); _population.py has 61 SLOC headroom.
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Decision-scout round 1: FLAGS_FOUND. CITE dec:168, dec:235, dec:128, dec:254. Decisions triaged: 249 of 249. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 3/5. WARN dec:163 (no full-tier VP step) -> fixed: step 8. WARN dec:132 (no graduation dispositions) -> fixed on every pre-deploy step. NOTE dec:168 (delegating _find_check_module would lose wording_check_pending's early exit) -> pivot: _find_check_module kept unchanged; the index is a new function. NOTE dec:254 (a post-merge junit read must bind to the batch run covering the merge) -> pivot: no post-merge step; the GitHub saving is proven pre-merge on the build PR's own pr-validate run (step 6)."
+  - "Decision-scout round 2: FLAGS_FOUND. CITE dec:168, dec:128, dec:235, dec:254. Decisions triaged: 251 of 251. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 3/5. SPIRIT NS.6 NOTE (full-tier saving claimed without a pre-registered metric) -> fixed: step 6 and an acceptance criterion pre-register a same-machine HEAD/base ratio of at most 0.40 over the five heavy test files; the GitHub full-tier reading stays with rec-6137."
+  - "Decision-scout round 1: FLAGS_FOUND. CITE dec:168, dec:235, dec:128, dec:254. Decisions triaged: 249 of 249. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 3/5. WARN dec:163 (no full-tier VP step) -> fixed: step 9. WARN dec:132 (no graduation dispositions) -> fixed on every pre-deploy step. NOTE dec:168 (delegating _find_check_module would lose wording_check_pending's early exit) -> pivot: _find_check_module kept unchanged; the index is a new function. NOTE dec:254 (a post-merge junit read must bind to the batch run covering the merge) -> pivot: no post-merge step; the GitHub saving is proven pre-merge on the build PR's own pr-validate run (step 7)."
   - "Operator approved scope 2026-12-08 00:17Z ('please write the plan'). Separation settled by blind Fable consult r1 (/mnt/project-files/heavy-tests/ADVICE.md): this plan first; rec-6137 (suite-time budget, baseline seeded after this lands), rec-6138 (other live-tree gates) and rec-6151 (telemetry test cost, CI Reform with Feedback Loop's OK) follow."
   - "Measured on main a1b43325/49b646fd: the drift gate is 29.8 s locally with 53 _find_check_module calls, each walking every scripts/checks module (_population.py:265); a one-pass index gave 3.6 s with identical output (advisor, in-memory patch). Inventory gate 2.5 s, 1.93 s of it 17 ref parses over 3 files. Full-tier junit, push run 47877039896: six drift live-tree tests 417 s, inventory tests 264 s. Evidence: /mnt/project-files/canary-timeouts/FINDINGS.md."
-  - "GitHub pr-validate drift phase times (12 selection-manifest artifacts, 2026-12-07/08): 16.6, 17.2, 17.8, 18.5, 21.8, 23.4, 24.4, 24.6, 27.1, 27.7, 28.5, 31.5 s. The full-tier saving (expected about 9-10 worker-min) is read by rec-6137's baseline seeding, not gated here."
+  - "GitHub pr-validate drift phase times (12 selection-manifest artifacts, 2026-12-07/08): 16.6, 17.2, 17.8, 18.5, 21.8, 23.4, 24.4, 24.6, 27.1, 27.7, 28.5, 31.5 s. The full-tier saving is gated pre-merge by step 6's same-machine ratio; its GitHub reading (expected about 9-10 worker-min) is rec-6137's baseline seeding."
   - "Kept graduated shards (tests they name are edited additively only): account-credential-inventory-evaluator-tests, contracts-evaluator-must-read-its-contract, evaluator-coverage-live-surfaces, evaluator-matcher-rejects-prose-literal."
   - "parse_yaml vs yaml.safe_load: the same safe constructor set through libyaml (scripts/contract_rules.py:41); each site keeps its broad except, so an error-class difference cannot change a verdict."
   - "Open PRs touching the scope files: none (checked 2026-12-07 18:3xZ). File owner: CI Reform (scripts/checks, tests/checks). Unbuilt overlap: PLAN-contracts-checks-onto-resolver (rec-6021, ws-release-prep) edits _population.py (member prefix, l.157), validate_contract_drift.py (ROOT -> current().project_root) and test_evaluator_resolution.py (_gate_tree fixture); the edits are on different lines and whichever builds second rebases, keeping both. The index takes whatever root the gate passes to resolve_evaluator, so it is correct under either order."
@@ -242,9 +267,10 @@ execution_steps:
   - scripts/checks/contracts/validate_contract_drift.py -- lazy once-per-call index passed as check_module_resolver.
   - scripts/checks/contracts/validate_account_credential_inventory.py -- per-call parsed-target dict; parse_yaml at the three parse sites.
   - Write the three test additions per their scope rows; add any pre_globs closure row validate_pre_glob_closure reports for scripts/contract_rules.py as a plan defect (scope amendment), never an out-of-scope edit.
-  - Execute Verification Plan steps 1-5 and 7-8; push; then step 6 on the build PR's completed pr-validate run.
+  - Execute Verification Plan steps 1-6 and 8-9 (6 and 9 as tracked background runs); push; then step 7 on the build PR's completed pr-validate run.
   - 'The squash commit carries Resolves: rec-6136.'
-  - 'Report: what was implemented, verification results (step 6 run id and time), and rec-6136 read back after merge.'
+  - 'Report: what was implemented, verification results (step 6 ratio, step 7 run id and time), and rec-6136 read back after merge.'
 rollback: Revert the squash commit; the index and the per-call dict are additive and no caller outside scope depends on them.
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:82ea6519fd8ba0bfaf8d992939f063aba28de37f3fe5af03c20d8b5645834510"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c90ca256a6bcadc404389ef7d16bbf3813b24df46b0dca13af652ea0a2995cd7"}
