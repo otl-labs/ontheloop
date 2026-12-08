@@ -38,29 +38,33 @@ scope:
   - file: src/common/ducklake_telemetry_ingest.py
     action: Create
     purpose: >-
-      The ingest core, pure over the object's bytes: parse the rows-doc envelope (exactly producer, producer_version,
-      parser_version, batches, diagnostics); require producer LITELLM_PRODUCER (never a version check) and exactly one
-      batch, table telemetry_transcripts; require every row's session_ref to full-match session_ref_pattern for the
-      request's run (else the whole object is refused, 422 staged_invalid with a reason token); run the projected
-      content rule's integrity leg (src/row_rules check_content_integrity: the rule telemetry_transcripts.yaml declares,
-      never restated here, Decision 210 cl.3) on each row while its payload is still present, any failure refusing the
-      whole object (reason payload_identity) before any classification or write; re-run the write_time
-      mask (src/sensitive_values, the profile the projected staged_path_rules names; an unknown profile is a 500, never an unmasked pass) on each payload, any hit refusing the whole object (422 staged_invalid reason
-      mask_tripwire, the mask's class counts only: Decision 210 cl.1, nothing of a violating request is written);
-      classify each row as inline (content_bytes <= the projection's threshold), spill (above the threshold, up to
-      full_output_cap_bytes: content dropped, bytes kept for put_blob) or over_cap (above the cap: an oversize omission
-      row, content dropped, the staged payload's sha and bytes kept, Decision 199's 2026-10-04 Update); chunk into append
-      requests of at most 2000 rows, 4 MiB of inline content and MAX_BLOB_ITEMS (200, src/telemetry/blobs.py) spill rows
-      each, so no chunk meets append's 413 too_many_blobs; every chunk passes parse_append_request
-      (src/telemetry/request.py: encoding, batch shapes, the writer_derived refusal of a caller content_uri, timestamps)
-      before any write, a refusal refusing the whole object (422 staged_invalid reason request_grammar, Decision 210
-      cl.5). Its pure entry prepare_staged(body, run fields, spec, tenant_id, project_id, now) runs, in order: envelope
-      and producer, payload identity, mask, append's prepare_batch over all rows (src/telemetry/append.py: gate, row
-      rules, grain collapse; a failure is 422 staged_invalid reason row_rule or grain_conflict), then the run binding,
-      then classification, chunking and request grammar, so every refusal precedes any write and a row-rule refusal
-      names its rule (a rule-valid row of another run is still refused by the binding). Returns the parsed requests, the
-      spill payloads and counts.
-    new_imports: [src.telemetry.staging, src.sensitive_values, src.row_rules.rules, src.telemetry.request, src.telemetry.blobs, src.telemetry.append]
+      The ingest core, pure over the object's bytes. Its entry prepare_staged(body, run fields, spec, tenant_id,
+      project_id, now) runs, in order, and every refusal is 422 staged_invalid with a reason token, refuses the whole
+      object and precedes any write (Decision 210 cl.1). (1) Envelope and producer: the rows-doc envelope has exactly
+      producer, producer_version, parser_version, batches and diagnostics, producer LITELLM_PRODUCER (never a version
+      check), exactly one batch, table telemetry_transcripts (reason envelope or producer). (2) Payload identity on the
+      raw payloads: the projected content rule's integrity leg (src/row_rules check_content_integrity, the rule
+      telemetry_transcripts.yaml declares, never restated here, Decision 210 cl.3) on each row while its payload is
+      present (reason payload_identity). (3) The write_time mask (src/sensitive_values, the profile the projected
+      staged_path_rules names; an unknown profile is a 500, never an unmasked pass) on each raw payload (reason
+      mask_tripwire, the mask's class counts only). (4) Classification into the shape append's own producers send: an
+      inline row (content_bytes <= the projection's threshold) unchanged; a spill row (above the threshold, up to
+      full_output_cap_bytes) with content dropped, sha and bytes kept and the payload kept for put_blob; an over_cap row
+      (above the cap) with content dropped, content_omitted_reason oversize and the staged payload's sha and bytes kept
+      (Decision 199's 2026-10-04 Update). (5) Chunking into append requests of at most 2000 rows, 4 MiB of inline
+      content and MAX_BLOB_ITEMS (200, src/telemetry/blobs.py) spill rows each, so no chunk meets append's 413
+      too_many_blobs; every envelope row goes into exactly one chunk, duplicates included (append collapses them, so the
+      rows sent equal object_rows), and each chunk passes parse_append_request (src/telemetry/request.py: encoding,
+      batch shapes, the writer_derived refusal of a caller content_uri, timestamps; reason request_grammar, Decision 210
+      cl.5). (6) Append's prepare_batch over all parsed rows (src/telemetry/append.py: gate, row rules, grain collapse;
+      reason row_rule or grain_conflict), run on the rows after the same attach_blob_uris append_request applies
+      (src/common/ducklake_telemetry_blobs.py), so a spill row carries its writer-derived content_uri and the projected
+      exactly_one_of [content, content_uri, content_omitted_reason] and inline_within_threshold hold exactly as they will
+      at append. (7) The run binding: every row's session_ref full-matches session_ref_pattern for the request's run
+      (reason run_binding), after the row rules so a row-rule refusal names its rule, while a rule-valid row of another
+      run is still refused. Returns the chunks (without content_uri, which append_request derives again), each spill
+      payload with its content_uri, and counts.
+    new_imports: [src.telemetry.staging, src.sensitive_values, src.row_rules.rules, src.telemetry.request, src.telemetry.blobs, src.telemetry.append, src.common.ducklake_telemetry_blobs]
   - file: src/common/ducklake_telemetry_blobstore.py
     action: Modify
     purpose: >-
@@ -90,13 +94,14 @@ scope:
       container with make_staging_store from the writer's telemetry data path, and puts spills through
       deps.blob_store.put_blob. Allowed keys {action, component, project_ref, run_id,
       run_attempt, job, route}, staging_key validation (400 bad_request naming the field); on the smoke twin
-      (deps.data_path_is_smoke) 403 staging_disabled before any S3 call; read_staged; the core; the run's project must be
+      (deps.data_path_is_smoke) 403 staging_disabled before any S3 call; the caller's tenant through the edge's existing
+      tenant resolution (telemetry_edge, 403 tenant_unresolved); read_staged; the run's project must be
       registered (else 409 project_unregistered, retryable); the core's prepare_staged with that tenant and project
       (every whole-object refusal, prepare_batch over all rows included, before any write, Decision 210 cl.1); then put_blob each spill under content_uri_for and append each
       chunk through append_request (a transient failure between chunks leaves earlier chunks stored, which a re-ingest
       completes by collapse; a grain conflict with an already stored row is a red partial write, Decision NNN cl.2) (Decision 207: an identical re-send collapses); response counts only {ok, complete,
       object_bytes, tables.telemetry_transcripts {submitted, collapsed, inserted}, spilled, omitted_oversize,
-      diagnostics (the envelope's own counts)}. Errors 404 staged_unreadable, 413 staged_too_large,
+      diagnostics (the envelope's own counts)}. Errors 403 tenant_unresolved, 404 staged_unreadable, 413 staged_too_large,
       422 staged_invalid {reason}, 503 blob_store_unavailable; a denied put is the existing 500 blob_store_access. complete
       is false only when the verb stops between chunks because the Lambda's remaining time fell below its safety margin:
       earlier chunks are stored, the 200 counts what was inserted, and a repeat call is safe (stored rows collapse,
@@ -115,7 +120,12 @@ scope:
       For this verb the C6 line gains top-level run_id, run_attempt, job, route (the request's validated fields),
       complete (bool), object_rows (rows in the parsed envelope), collapsed (append's intra-batch collapse), spilled and
       omitted_oversize, beside tables.telemetry_transcripts {submitted (rows this call sent to append, summed over the
-      chunks it sent), inserted}; RequestStats gains deadline_ms, never logged. Step 9 reads exactly these keys.
+      chunks it sent), inserted}; RequestStats gains deadline_ms, never logged. Step 9 reads exactly these keys. The verb
+      is not added to DATA_VERBS: its line carries no EMF block, so the contract's "six data verbs" and their RequestCount
+      series stand (rec-6170's sweep is this path's red signal). run_id is logged as a JSON string of digits; GitHub run
+      ids are 11 digits today, and a 12-digit one would match the account-id shape the leak assertion in
+      test_telemetry_log.py refuses (inferred: about 2027-09 at today's rate), so the build files a Low rec to choose a
+      non-numeric encoding before then and the test uses an 11-digit run.
   - file: tests/lambdas/ducklake_telemetry_writer/test_telemetry_log.py
     action: Modify
     purpose: The verb's C6 line carries the run fields, complete and the ingest counts, deadline_ms is never logged, and no other verb's line gains them (the mirror test of telemetry_log.py).
@@ -129,7 +139,8 @@ scope:
     action: Modify
     purpose: >-
       ingest_staged_transcripts is classified row-writing: _ROW_WRITING gains it with an ingest_staged adapter that wraps
-      the record in a one-row staged rows-doc for the record's own run and calls the core's prepare_staged, so every
+      the record in a one-row staged rows-doc for the record's own run and calls the core's prepare_staged (whose row
+      rules run after classification and the writer-derived content_uri, as at append), so every
       declared rule kind on telemetry_transcripts is refused on the staged path and named (record
       writer-adapters-reject-every-declared-kind gains a parametrize case; its claim widens, nothing is loosened). The
       file is at 497 of 500 SLOC, so _NON_ROW_WRITING moves verbatim to tests/fixtures/write_time_classification.py
@@ -160,7 +171,7 @@ scope:
       The verb entry (params, caps, responses, error types) and the claim-check rule rewritten: the writer never deletes
       object bytes, reads them in one case only (ingest_staged_transcripts, one object under transcript-staging/ whose
       key it builds) and puts only spills it derived itself; no other process ingests an object into the catalog; nothing
-      is replayed; the staged object is Decision NNN's one bounded exception to Decision 84 I-4 (writer-pulled, expires
+      is replayed (the rule keeps naming Decision 84 I-4, the needles test_telemetry_blob_contracts.py reads); the staged object is Decision NNN's one bounded exception to Decision 84 I-4 (writer-pulled, expires
       after 7 days, a missed ingest turns rec-6170's sweep red). Enforcement names read_staged and put_blob. NEAR_CAP
       (48,950 of 49,152 B): relief in Decision 275's order, measured at build: compact the five full non-break
       amendment_log rows to terse rows (about 2.9 KB, contract-population.yaml amendment_log_retention); then keep the
@@ -241,7 +252,9 @@ scope:
       new port (Decision 212 cl.6).
   - file: docs/ROADMAP-PLATFORM.yaml
     action: Modify
-    purpose: T2.36 c2 and c4 gain a dated re-grounding bracket naming Decision NNN; status stays met.
+    purpose: >-
+      T2.36 c2 and c4 each gain a dated re-grounding bracket at the end of the criterion, naming Decision NNN and
+      ingest_staged_transcripts; the earlier brackets and the c4 annotation stay in place as history; status stays met.
   - file: docs/DECISIONS.md
     action: Modify
     purpose: >-
@@ -276,6 +289,19 @@ scope:
       (staged_store, _get_staged), put_object outside (blobstore, put_blob), list_objects_v2 outside its three
       functions, a same-named _get_staged in another bundled file, a third seam, and the indirect forms
       op = c.get_object and getattr(c, "get_object").
+  - file: tests/checks/contracts/test_telemetry_blob_contracts.py
+    action: Modify
+    purpose: >-
+      Pinned by live graduated record telemetry-blob-contracts; its claims follow Decision NNN cl.1 and cl.3 under cl.5's
+      approval (Decision 244 cl.5, Decision 235 cl.1). test_ports_content_blobs_row: required_verbs equals ["grant_put",
+      "verify", "get_blob", "put_blob", "read_staged"]. test_writer_contract_carries_begin_blobs_and_the_claim_check: the
+      verbs set gains ingest_staged_transcripts; the needle "no process ever ingests" becomes "no other process ingests"
+      and the rule must also name ingest_staged_transcripts, read_staged and put_blob; "Decision 84 I-4" and "six data
+      verbs" stay. test_t2_36_c2_c4_name_the_claim_check: unchanged lines stay (the 2026-10-12 bracket text, including
+      "no object is ever ingested into the catalog", is history beneath the new bracket, and the " [Annotated "
+      position after the c4 tail holds), plus one added assertion that c2 and c4 each end with a bracket naming Decision
+      NNN and ingest_staged_transcripts. test_transcripts_carry_no_exemption_and_name_the_route is unchanged: the
+      populated_by rewording never says "blob-port put", and contract_version stays 2.
   - file: tests/fixtures/object_ingest_guard.py
     action: Create
     purpose: >-
@@ -301,7 +327,12 @@ scope:
       and PERSONA_VERDICT_SURFACE pinned to rec-6081's terraform locals in terraform/personal/ducklake_lambdas.tf.
   - file: tests/common/test_ducklake_telemetry_ingest.py
     action: Create
-    purpose: Core rules incl. binding, producer, one batch, payload identity, mask tripwire, the projected mask profile exists in src/sensitive_values and an unknown one is refused, inline/spill/over_cap split, chunk bounds, and a 48 MiB timing case.
+    purpose: >-
+      Core rules incl. binding, producer, one batch, payload identity, mask tripwire, the projected mask profile exists
+      in src/sensitive_values and an unknown one is refused, the inline/spill/over_cap split (a 70 KiB payload spills,
+      carries its writer-derived content_uri and passes the row rules, red under an order that runs the rules on raw
+      rows; a payload above 8 MiB becomes an oversize omission row that passes them), every envelope row sent including
+      a duplicate, chunk bounds, and a 48 MiB timing case.
   - file: tests/lambdas/ducklake_telemetry_writer/test_telemetry_ingest.py
     action: Create
     purpose: >-
@@ -327,7 +358,8 @@ infrastructure_dependencies:
     writer role's existing s3:PutObject on its blob root (terraform/personal/ducklake_telemetry_writer.tf:83-84).
   - >-
     No deploy step for ducklake_telemetry_content_reader or data-pipeline. The content reader's bundle also takes
-    rules.py and field_semantics.yaml, but its gated channel pathspecs are only its own directory,
+    rules.py, field_semantics.yaml and ducklake_telemetry_blobstore.py, but its gated channel pathspecs
+    (TELEMETRY_CONTENT_SOURCE_PATHSPECS) are only its own directory,
     content_read_verbs.py and src/sensitive_values, so the channel leaves it as deployed; it reads content and never
     calls a changed path. data-pipeline is affected through its ROADMAP asset and deploy-prod-lambdas.yml auto-deploys
     it with no behavior change; it excludes the new modules (scope).
@@ -377,7 +409,7 @@ verification_plan:
       tests/lambdas/ducklake_telemetry_writer/test_telemetry_log.py tests/lambdas/ducklake_telemetry_writer/test_handler.py
       tests/checks/contracts/test_telemetry_writer_ratification.py tests/test_contracts_schema.py
       tests/row_rules/test_rules.py tests/lambdas/ducklake_telemetry_writer/test_telemetry_actions.py
-      tests/checks/contracts/test_write_time_enforcement_conformance.py -q
+      tests/checks/contracts/test_write_time_enforcement_conformance.py tests/checks/contracts/test_telemetry_blob_contracts.py -q
     expected: every test passes
     fix_if: any failure; fix the code under test
     hermetic: false
@@ -566,10 +598,11 @@ constraints:
   - Responses, logs and errors carry counts and fixed tokens only, never content, a key body beyond its run fields, an S3 message, an ARN or an account id (Decision 290 cl.2).
   - Rows reach the catalog only through append_request (T3.22 c3); no catalog row references a staging key (Decision 303 cl.4).
   - "run_attempt is a JSON integer >= 1, never a bool; the route is bound by the key only (session_ref carries no route), and project_ref is the caller's (rec-6170's sweep) and not bound to the staged run; both are accepted residuals, since a mis-routed or mis-filed object is still the same run and job and the project must be registered (409 otherwise)."
-  - "The c4 guard change is a Decision 235 cl.1 change confirmed by the operator's approval of Decision NNN cl.5. Cl.1 of 235 reads: 'Weakening to obtain green stays forbidden at every rung: a check red on the change is never eligible.' Neither half bars this change: it is not made to obtain green, and Decision NNN cl.1 re-decides the rule the guard enforces, so the guard follows that rule rather than being red on it. 235 is cited, not amended, and /implement records the planned-change disposition alone (implement-scope-boundary.yaml review_dispositions), citing acceptance_criteria[2]. No other test or assertion is loosened, and the production light gate's pinned claims are unchanged."
+  - "The c4 guard change is a Decision 235 cl.1 change confirmed by the operator's approval of Decision NNN cl.5. Cl.1 of 235 reads: 'Weakening to obtain green stays forbidden at every rung: a check red on the change is never eligible.' Neither half bars this change: it is not made to obtain green, and Decision NNN cl.1 re-decides the rule the guard enforces, so the guard follows that rule rather than being red on it. 235 is cited, not amended, and /implement records the planned-change disposition alone (implement-scope-boundary.yaml review_dispositions), citing acceptance_criteria[2]. The same approval covers the telemetry-blob-contracts assertions that restate the old rule (their scope row names each change); no other test or assertion is loosened, and the production light gate's pinned claims are unchanged."
   - No Terraform; no change to the bucket policy or grants (rec-6081 owns them). Deploy only through deploy-ducklake-lambdas.yml (Decision 283).
   - No rescue agents or workaround loops (Decision 55).
 context:
+  - "Decision scout r15 (after critique r5): NO_FLAGS. Decisions triaged: 252 of 252. Roadmap items intersected: 15; CONFLICT: 0; RELATED: 13. Serves: NS.5 4/5."
   - "Decision scout r14 (after critique r4): NO_FLAGS. Decisions triaged: 252 of 252. Roadmap items intersected: 15; CONFLICT: 0; RELATED: 13. Serves: NS.5 4/5."
   - "Decision scout r13 (after main brought in Decision 303): NO_FLAGS. CITE adds 303. Decisions triaged: 252 of 252. Roadmap items intersected: 15; CONFLICT: 0; RELATED: 13. Serves: NS.5 4/5. Scout r12: NO_FLAGS (r11's 235 note resolved)."
   - "Decision scout r11 (after critique r3): FLAGS_FOUND, NOTE-only, folded: 235 cl.1 -> sidecar cl.5 names both halves of cl.1 and why neither bars a guard following a re-decided rule; constraint quotes cl.1 verbatim; planned-change disposition alone. r11 counts: Decisions triaged: 251 of 251. Roadmap items intersected: 15; CONFLICT: 0; RELATED: 13. Serves: NS.5 4/5."
@@ -580,13 +613,15 @@ context:
   - "rec-6081 plan merged #2828 (f5b17291); its build notes for this rec: the writer has GetObject on transcript-staging/* and no ListBucket, so keys come from run fields (staging_key); no catalog row references a staging key (constraint 2); the canary fence-effect probe is rec-6170's probe_staged; the verb is the litellm_events adapter's evidence fetch (Decision 300 cl.1)."
   - "Consults: /mnt/project-files/persona-transcripts-ducklake/rec-6084/advisor-brief/ADVICE.md (this plan), consult/ADVICE.md and scope-consult/ADVICE.md (scope); rec-6084 split 2026-12-08: the sweep is rec-6170."
   - "Staged-object contract agreed with rec-6085's and rec-6170's planners 2026-12-08: key transcript-staging/persona-verdict/v1/<run_id>/<run_attempt>/<job>/<route>.json; body the rows-doc envelope with one telemetry_transcripts batch, at most 48 MiB, single put_object with If-None-Match; status tokens in staging.py."
-  - "Guard node tests/common/test_ducklake_telemetry_blobstore.py::test_no_ducklake_bundle_ingests_from_object_storage is pinned by live graduated records telemetry-blob-get-verified and telemetry-blob-mismatch-classes; its S3-call-set claim changes under Decision NNN cl.5's approval (Decision 235 cl.1, Decision 244 cl.5), so /implement edits that assertion and keeps both records live. Other graduated shards kept unchanged (their nodes are not edited; new tests are added beside them): field-semantics-event-projection, telemetry-lifecycle-friction-amendment, telemetry-name-rule-contract, telemetry-rule-projection (event projection tests); telemetry-append-writer-edge-request-shared, telemetry-blob-writer-edge-adapter-shared, telemetry-writer-packaging (packaging tests; only the _COMMON_MODULES list grows). Records telemetry-writer-stub-handler (runs test_handler.py and test_packaging.py whole) and telemetry-writer-registration-verbs (pins test_handler.py nodes and test_telemetry_actions.py::test_contract_verbs_match_the_dispatched_production_verbs) change claim: the dispatched verb list gains ingest_staged_transcripts (the handler's error map gains the two staged-store errors, tested in test_telemetry_ingest.py), under Decision NNN cl.5's approval (Decision 244 cl.5); both stay live and no existing assertion is loosened. Other shards kept unchanged: telemetry-append-smoke-vectors, telemetry-blob-readback-gate, telemetry-blob-smoke-vectors, telemetry-gate-failure-diagnostics, telemetry-ownership-gates, telemetry-registration-gate, telemetry-writer-smoke-gate (twin gate tests); telemetry-production-gate-is-light (production gate tests). Also kept unchanged (new cases added beside their nodes): contract-per-write-attribute and none-grandfathered-kind-unrepresentable (contracts schema tests), telemetry-writer-emf-meta-schema (telemetry_log tests), telemetry-writer-never-502 (handler tests). write-time-conformance-every-rule-has-a-validator is kept unchanged (its node is not edited); writer-adapters-reject-every-declared-kind gains one parametrize case (claim widened, see its scope row)."
-  - "Unbuilt plans sharing files (whichever builds second rebases): PLAN-agent-capture-decision (DECISIONS.md, ROADMAP, telemetry_transcripts.yaml), PLAN-agent-proxy-signed-access (handler.py, ports.yaml), PLAN-existence-step-and-tool-input-link (telemetry_transcripts.yaml), and others on DECISIONS.md/ROADMAP."
+  - "Guard node tests/common/test_ducklake_telemetry_blobstore.py::test_no_ducklake_bundle_ingests_from_object_storage is pinned by live graduated records telemetry-blob-get-verified and telemetry-blob-mismatch-classes; its S3-call-set claim changes under Decision NNN cl.5's approval (Decision 235 cl.1, Decision 244 cl.5), so /implement edits that assertion and keeps both records live. Record telemetry-blob-contracts (runs tests/checks/contracts/test_telemetry_blob_contracts.py) changes claim too: the content_blobs verbs, the writer's claim-check needles and the T2.36 c2/c4 bracket follow Decision NNN cl.1 and cl.3 under cl.5's approval (scope row names each assertion); it stays live. Other graduated shards kept unchanged (their nodes are not edited; new tests are added beside them): field-semantics-event-projection, telemetry-lifecycle-friction-amendment, telemetry-name-rule-contract, telemetry-rule-projection (event projection tests); telemetry-append-writer-edge-request-shared, telemetry-blob-writer-edge-adapter-shared, telemetry-writer-packaging (packaging tests; only the _COMMON_MODULES list grows). Records telemetry-writer-stub-handler (runs test_handler.py and test_packaging.py whole) and telemetry-writer-registration-verbs (pins test_handler.py nodes and test_telemetry_actions.py::test_contract_verbs_match_the_dispatched_production_verbs) change claim: the dispatched verb list gains ingest_staged_transcripts (the handler's error map gains the two staged-store errors, tested in test_telemetry_ingest.py), under Decision NNN cl.5's approval (Decision 244 cl.5); both stay live and no existing assertion is loosened. Other shards kept unchanged: telemetry-append-smoke-vectors, telemetry-blob-readback-gate, telemetry-blob-smoke-vectors, telemetry-gate-failure-diagnostics, telemetry-ownership-gates, telemetry-registration-gate, telemetry-writer-smoke-gate (twin gate tests); telemetry-production-gate-is-light (production gate tests). Also kept unchanged (new cases added beside their nodes): contract-per-write-attribute and none-grandfathered-kind-unrepresentable (contracts schema tests), telemetry-writer-emf-meta-schema (telemetry_log tests), telemetry-writer-never-502 (handler tests). write-time-conformance-every-rule-has-a-validator is kept unchanged (its node is not edited); writer-adapters-reject-every-declared-kind gains one parametrize case (claim widened, see its scope row)."
+  - "Unbuilt plans sharing files (whichever builds second rebases): PLAN-agent-capture-decision (DECISIONS.md, ROADMAP, telemetry_transcripts.yaml), PLAN-agent-proxy-signed-access (handler.py, ports.yaml), PLAN-existence-step-and-tool-input-link (telemetry_transcripts.yaml), PLAN-telemetry-content-edit-hook (test_packaging.py), PLAN-scheduled-workflow-dispatch (field_semantics.yaml, ports.yaml, data-pipeline manifest), and others on DECISIONS.md/ROADMAP. NEAR_CAP collision: PLAN-sit-restore-spike also edits test_write_time_enforcement_conformance.py (497 of 500) with zero net lines on a _NON_ROW_WRITING line; this plan moves that table to tests/fixtures/write_time_classification.py, so whichever builds second applies its edit in the table's new home (no growth together, no dependency edge needed)."
+  - "Sibling plan on main (PLAN-transcript-ingest-sweep, rec-6170) still names S3BlobStore.list_staged/probe_staged in ducklake_telemetry_blobstore.py; this plan puts them on StagedStore in ducklake_telemetry_staged_store.py. Its planner (which owns its amendments) was told 2026-12-08; its build imports make_staging_store or sends a scope amendment back to that planner."
   - "Build notes (critique r1 and r2 nits): blobstore.py gains only put_blob and its forward; the staged half is its own module so each source has its own mirror test at full coverage. list_staged and probe_staged live in the staged store although only rec-6170 calls them: the boto3 client still comes from the blob store's make_s3_client (Decision 293) and one deploy carries both, agreed with rec-6170's planner. tests/test_field_semantics_event_projection.py is at 470 of 500 SLOC and gains three cases: measure at build and decompose by facade if needed (Decision 128). One run_telemetry_txn over every chunk was considered to remove the partial-write residual; it is not taken because append_request owns its own transaction and the grain collapse makes a re-ingest complete the object, so the residual is stated in Decision NNN cl.2 instead. rec-6079 is superseded by rec-6100 and is not resolved here."
   - "UNPROVEN until rec-6085 stages a real object: a positive staged read under the live fence and rows in telemetry_transcripts for a real run (step 9, the after_merge reconcile). The twin cannot carry the happy path (the fence lets only the production writer role read), so the hermetic suite in step 2 plus the twin smoke in step 8 stand in (Decision 236 cl.1 NOTE)."
   - "PROJECT_CONTEXT ('no write-path cache, outbox, or staging substitute') and AGENTS.md ('no offline outbox', Decision 84 I-4) describe the ops portal's write path and stand unchanged: the amended I-4 exception covers only the telemetry writer's staged object, and Decision NNN's dated pointer on 84 is where a reader of I-4 meets it."
   - "Build notes (critique r3 nits): closes_criteria stays [] (the plan advances T4.32's transport leg and closes no criterion); /implement records the c4 guard change under the planned-change disposition alone; the indirect-call forms are new mutants on a pre-existing gap."
-  - "Critique series escalated at round 3 (third blocking finding on verification_plan[9]; rounds 1-2 flagged the since-removed session call, round 3 the renumbered reconcile); operator chose one more round 2026-12-08 16:29 UTC."
+  - "Critique series escalated at round 3 (third blocking finding on verification_plan[9]; rounds 1-2 flagged the since-removed session call, round 3 the renumbered reconcile); operator chose one more round 2026-12-08 16:29 UTC. Escalated again at round 5 (third blocking finding on scope[src/common/ducklake_telemetry_ingest.py].purpose: STI1-06, STI2-04, STI5-01); fixes applied while the operator's answer is open."
+  - "Build notes (critique r5 nits): closes_criteria stays [] (carried); data-pipeline relies on deploy-prod-lambdas.yml's auto-deploy with no behavior change (carried); tenant resolution is in the verb's order and error list; every envelope row is sent, so submitted equals object_rows."
   - "Unmeasured at plan time: 48 MiB of parse, mask and spill within the writer's 120 s timeout; tests/common/test_ducklake_telemetry_ingest.py times a 48 MiB case and the build lowers BODY_CAP_BYTES with rec-6085's planner if it is close."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5dd98264a3788c906c8409cdf391a36e5a22bdd946fc9c20f1587a34e44e5bcf"}
@@ -702,6 +737,26 @@ gate_rounds:
       - {id: STI4-12, severity: nit, origin: judgement, anchor: "verification_plan[7]", subject: "exact job names", disposition: fixed}
       - {id: STI4-13, severity: nit, origin: judgement, anchor: "scope[scripts/ducklake_smoke/lambda_telemetry_gates.py].purpose", subject: "markers printed before SUCCESS_LINE; wired fake answers 403", disposition: fixed}
   - {gate: decision-scout, round: 14, verdict: NO_FLAGS, scout_input_fingerprint: "v1:d419d4a8e2f9a9433af37f97bc11571fa5136e256eaa87132c36a92d38017f49"}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 2
+    nits: 8
+    escalated: true
+    category_consistency: [{entry: 'A public-runner transcript reaches the catalog through one writer-read staged object (amends Decision 84 I-4, Decision 199 clause 5 and Decision 212 clause 4) (Decided)', verdict: PASS}]
+    findings:
+      - {id: STI5-01, severity: blocking, origin: judgement, anchor: "scope[src/common/ducklake_telemetry_ingest.py].purpose", subject: "identity and mask on raw payloads, classification, chunk grammar, then prepare_batch on rows with the writer-derived content_uri, then binding; 70 KiB and over-cap cases", disposition: fixed}
+      - {id: STI5-02, severity: blocking, origin: mechanical, anchor: "scope", subject: "test_telemetry_blob_contracts.py in scope with each assertion change; telemetry-blob-contracts claim change in context and sidecar cl.5", disposition: fixed}
+      - {id: STI5-03, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "closes no criterion (carried)", disposition: fixed}
+      - {id: STI5-04, severity: nit, origin: judgement, anchor: "context[build notes r1-r2]", subject: "rec-6170's merged plan still names S3BlobStore; its planner owns the amendment (context)", disposition: fixed}
+      - {id: STI5-05, severity: nit, origin: mechanical, anchor: "infrastructure_dependencies[1]", subject: "blobstore.py named in the content reader's no-deploy reason", disposition: fixed}
+      - {id: STI5-06, severity: nit, origin: mechanical, anchor: "context[unbuilt plans sharing files]", subject: "PLAN-sit-restore-spike NEAR_CAP collision and other sharers named", disposition: fixed}
+      - {id: STI5-07, severity: nit, origin: judgement, anchor: "verification_plan[9]", subject: "every envelope row sent, duplicates included", disposition: fixed}
+      - {id: STI5-08, severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_writer/telemetry_log.py].purpose", subject: "12-digit run_id residual; build files a Low rec", disposition: fixed}
+      - {id: STI5-09, severity: nit, origin: judgement, anchor: "infrastructure_dependencies[1]", subject: "data-pipeline auto-deploy carried", disposition: fixed}
+      - {id: STI5-10, severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_writer/telemetry_ingest.py].purpose", subject: "403 tenant_unresolved in order and error list", disposition: fixed}
+  - {gate: decision-scout, round: 15, verdict: NO_FLAGS, scout_input_fingerprint: "v1:b968ca265db39690eb1e3335aa35d67c5841fc324998c443fab41104c9bb9640"}
+  - {gate: wording-check, round: 4, verdict: PASS, digest: 68c1a4119144f7523c530d2950146273844f235a857efac847558795f60c0d4b, base: 38cbccc0b9bfbbea1bcbda6b3a8cfe651b72b598, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
