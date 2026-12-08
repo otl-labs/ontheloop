@@ -77,6 +77,9 @@ def _tree(tmp_path: Path, edit: Callable[[Docs], None] | None = None) -> Path:
     for rel in (v.INFERENCE_PROVIDER, ".github/workflows/persona-verdict.yml", "scripts/personas/keyed_sequence.py"):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text((LIVE / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    reg = tmp_path / "terraform/personal/account_names.tf"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    reg.write_text((LIVE / "terraform/personal/account_names.tf").read_text(encoding="utf-8"), encoding="utf-8")
     (tmp_path / v.LIST_FILE).write_text(yaml.safe_dump(docs["cfg"]), encoding="utf-8")
     wf = tmp_path / ".github/workflows"
     wf.mkdir(parents=True, exist_ok=True)
@@ -538,3 +541,54 @@ def test_role_host_map_passed_to_container(monkeypatch: pytest.MonkeyPatch) -> N
     }
     shared = {**data, "provider_hosts": {"deepseek/": "h:443", "anthropic/": "h:443"}}
     assert any("share a provider host" in p for p in v._provider_hosts_expected(root, shared)[1])
+
+
+_VERDICT = ".github/workflows/persona-verdict.yml"
+_STAGING = "{data_lake_bucket}.s3.{aws_region}.amazonaws.com:443"
+
+
+def _rewrite_workflow(root: Path, old: str, new: str) -> None:
+    path = root / _VERDICT
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def test_bucket_form_red_cases_through_check_tree(tmp_path: Path) -> None:
+    host = "agent-platform-data-lake.s3.${{ needs.keyprep.outputs.aws_region }}.amazonaws.com:443"
+    cases = {
+        "wrong-bucket": ("agent-platform-data-lake.s3.", "other-bucket.s3."),
+        "raw-bucket-token": (host, "{data_lake_bucket}.s3.${{ needs.keyprep.outputs.aws_region }}.amazonaws.com:443"),
+        "raw-region-token": (host, "agent-platform-data-lake.s3.{aws_region}.amazonaws.com:443"),
+    }
+    for name, (old, new) in cases.items():
+        root = _tree(tmp_path / name, None)
+        _rewrite_workflow(root, old, new)
+        assert v.check_tree(root)[0], name
+
+
+def test_bucket_token_in_a_non_leading_label_is_refused(tmp_path: Path) -> None:
+    def edit(d: Docs) -> None:
+        d["cfg"]["jobs"][_VERDICT]["run"].append("x." + _STAGING)
+
+    assert any("whole leading label" in p for p in _problems(tmp_path, edit))
+
+
+def test_bucket_token_outside_run_rows_is_refused(tmp_path: Path) -> None:
+    def post(d: Docs) -> None:
+        d["cfg"]["jobs"][_VERDICT]["post"].append(_STAGING)
+
+    def residual(d: Docs) -> None:
+        d["cfg"]["wildcard_residuals"].append(_STAGING)
+
+    for name, edit in {"post-row": post, "residual": residual}.items():
+        assert any("data-lake bucket host" in p for p in _problems(tmp_path / name, edit)), name
+    root = _tree(tmp_path / "post-filter", residual)
+    region = "${{ needs.keyprep.outputs.aws_region }}"
+    tail = f"ssm.{region}.amazonaws.com:443\n          disable-telemetry"
+    _rewrite_workflow(
+        root,
+        tail,
+        f"ssm.{region}.amazonaws.com:443 agent-platform-data-lake.s3.{region}.amazonaws.com:443\n          disable-telemetry",
+    )
+    assert any("data-lake bucket host" in p for p in v.check_tree(root)[0])
