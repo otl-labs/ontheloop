@@ -592,3 +592,21 @@ def test_check_evaluator_reports_a_malformed_coverage_table(tmp_path: Path) -> N
         body=["a"],
     )
     assert not ok and "coverage table" in detail
+
+
+class TestCheckModuleIndexTmpTree:
+    def test_duplicate_keyword_nested_bare_and_unparseable(self, tmp_path: Path) -> None:
+        d = tmp_path / "scripts" / "checks"
+        d.mkdir(parents=True)
+        (d / "a.py").write_text('@registry.register("x")\ndef f(): pass\nregistry.register("y")(f)\n', encoding="utf-8")
+        (d / "b.py").write_text(
+            '@register(name="x")\ndef g(): pass\n@register(name="z")\ndef h(): pass\n'
+            'def o():\n    @register("y")\n    def i(): pass\n',
+            encoding="utf-8",
+        )
+        (d / "c.py").write_text("def (:\n", encoding="utf-8")
+        index = _population.check_module_index(tmp_path)
+        assert index == {"x": d / "a.py", "y": d / "b.py", "z": d / "b.py"}
+        for n in ("x", "y", "z"):
+            assert _population._find_check_module(n, tmp_path) == index[n]
+        assert _population.check_module_index(tmp_path / "none") == {}

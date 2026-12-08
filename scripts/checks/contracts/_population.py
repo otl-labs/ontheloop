@@ -283,16 +283,42 @@ def _find_check_module(name: str, root: Path) -> Path | None:
     return None
 
 
-def _call_registers_name(call: ast.Call, name: str) -> bool:
+def _registered_names(call: ast.Call) -> list[object]:
     func = call.func
     is_register = (isinstance(func, ast.Attribute) and func.attr == "register") or (
         isinstance(func, ast.Name) and func.id == "register"
     )
     if not is_register:
-        return False
-    if call.args and isinstance(call.args[0], ast.Constant) and call.args[0].value == name:
-        return True
-    return any(kw.arg == "name" and isinstance(kw.value, ast.Constant) and kw.value.value == name for kw in call.keywords)
+        return []
+    names: list[object] = []
+    if call.args and isinstance(call.args[0], ast.Constant):
+        names.append(call.args[0].value)
+    names.extend(kw.value.value for kw in call.keywords if kw.arg == "name" and isinstance(kw.value, ast.Constant))
+    return names
+
+
+def _call_registers_name(call: ast.Call, name: str) -> bool:
+    return name in _registered_names(call)
+
+
+def check_module_index(root: Path) -> dict[str, Path]:
+    """One pass over scripts/checks: check name -> first module (sorted order) registering it."""
+    index: dict[str, Path] = {}
+    checks_dir = root / "scripts" / "checks"
+    if not checks_dir.is_dir():
+        return index
+    for py_path in sorted(checks_dir.rglob("*.py")):
+        parsed = _module_source_and_tree(py_path)
+        if parsed is None:
+            continue
+        for node in ast.walk(parsed[1]):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for deco in node.decorator_list:
+                    if isinstance(deco, ast.Call):
+                        for reg in _registered_names(deco):
+                            if isinstance(reg, str):
+                                index.setdefault(reg, py_path)
+    return index
 
 
 def _default_sequenced_check_names() -> set[str]:
