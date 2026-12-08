@@ -9,7 +9,7 @@ import pytest
 
 from scripts.checks import _common
 from scripts.ci import push_scope
-from scripts.ops_portal import trailer_closure_gate
+from scripts.paths import role_rel
 
 ZERO = "0" * 40
 
@@ -110,7 +110,7 @@ def test_confined_to_plans_polarity() -> None:
 
 
 def test_prefix_matches_trailer_gate() -> None:
-    assert push_scope.PLAN_PREFIX == trailer_closure_gate._PLAN_PREFIX
+    assert push_scope.PLAN_PREFIX == role_rel("plans")
 
 
 def test_cli_writes_github_output(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

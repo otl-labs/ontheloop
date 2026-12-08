@@ -10,7 +10,6 @@ from unittest.mock import patch
 
 import pytest
 
-from scripts.ops_portal import ci_rca_schema as _schema
 from scripts.ops_portal.ci_rca_lifecycle import ChainRecord
 from scripts.ops_portal.ci_rca_runtime import _run_ci_rca_cross_check, back_validate_ci_rca
 from scripts.ops_portal.ci_rca_schema import (
@@ -21,6 +20,7 @@ from scripts.ops_portal.ci_rca_schema import (
 )
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS
 from tests.fixtures.ops_rec_rows import reader_rec_row
+from tests.fixtures.portal_project import use_portal_root  # noqa: E402
 
 _FP = "a" * 64
 
@@ -108,13 +108,13 @@ class TestWorkflowTierStamp:
     def test_verified_bundle_stamps_resolution(self, tmp_path: Path, resolution: str) -> None:
         sha = _write_bundle(tmp_path, workflow_to_tier_resolution=resolution)
         ctx = _with_bundle(_ctx(), sha)
-        with patch.object(_schema, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             _run_ci_rca_cross_check(ctx)
         assert ctx["workflow_tier"] == resolution
 
     def test_absent_bundle_stamps_nothing(self, tmp_path: Path) -> None:
         ctx = _ctx(rca_confidence="undetermined")
-        with patch.object(_schema, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             _run_ci_rca_cross_check(ctx)
         assert "workflow_tier" not in ctx
 
@@ -124,7 +124,7 @@ class TestCiRcaPortalDerivations:
         import scripts.ops_data_portal as p
 
         with (
-            patch.object(_schema, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "get_ci_rca_strict_mode", return_value=mode),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint", return_value=None),
             patch.object(p, "closed_head_of_chain", return_value=head),

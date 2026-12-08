@@ -114,7 +114,7 @@ Queue-feed path:
 ```text
 T2.26 migrated ops queue substrate
   -> T4.3 priority-queue producer repoint to DuckLake
-  -> T4.12 scheduled-agent re-enable/repoint
+  -> T4.12 scheduled-agent rebuild
 ```
 
 Current constraints are telemetry blindness before T2.36/T3.2/T3.3, the queue producer gap before T4.3, and missing executor evidence. Work too large for one plan decomposes into child items (Decision 247).
@@ -181,7 +181,7 @@ Authority increases only when evidence supports it. The end-state minimises rout
 
 ## Scheduled analysis and CI-RCA
 
-Scheduled agents are currently disabled. T4.3 first repoints rec-curator/priority-queue writes to DuckLake so generated work is visible to the executor. T4.12 then re-enables or repoints the five scheduled agents.
+Scheduled agents are retired (Decision 302). T4.3 first repoints rec-curator/priority-queue writes to DuckLake so generated work is visible to the executor. T4.12 then rebuilds scheduled agents, fully captured.
 
 CI-RCA is one failure-to-work bridge: red main workflows generate evidence, deduplicate, analyze the failure, and file recommendations through the ops portal; telemetry analysis should likewise turn recurring friction into prioritised work. `/orient` surfaces CI-RCA items; Decision 226 clauses 3-4 (`docs/contracts/red-main-recovery.yaml`) decide when an unresolved red blocks new work.
 

@@ -34,15 +34,7 @@ ENTRIES: tuple[Entry, ...] = (
         name="validate_scheduled_agent_logs",
         module="scripts.checks.misc.validate_scheduled_agent_logs",
         attr="validate_scheduled_agent_logs",
-        pre=True,
-        pre_globs=(
-            "logs/**",
-            "scripts/checks/misc/**",
-            *COMMON_GLOBS,
-            "scripts/checks/registry.py",
-        ),
-        full_segment="full_after_lint",
-    ),
+    ),  # tier-demotion-approved: dec-302 retired with the scheduled agents (Decision 302 cl.2)
     Entry(
         name="validate_ghas_probe",
         module="scripts.checks.misc.validate_ghas_probe",

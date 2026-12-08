@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from typing import Optional
 
-from scripts.ops_portal._common import ROOT
+from scripts.paths import current
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ def _classify_non_discriminating(cmd: str) -> tuple[bool, str]:
     pytest_match = _PYTEST_BARE_PATH_RE.search(cmd)
     if pytest_match and pytest_match.group(2) is None:
         test_path = pytest_match.group(1)
-        if (ROOT / test_path).exists():
+        if (current().project_root / test_path).exists():
             return True, (
                 f"a bare pytest path with no ::node_id against the already-existing {test_path} "
                 "passes identically whether or not a new assertion for this rec was ever added "

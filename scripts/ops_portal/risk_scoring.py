@@ -13,18 +13,25 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 import yaml
 
-from scripts.ops_portal._common import ROOT
+from scripts.paths import current, role
 
 logger = logging.getLogger(__name__)
 
 _EFFORT_SCALE: dict[str, float] = {"XS": 0.1, "S": 0.5, "M": 1.0, "L": 3.0, "XL": 5.0}
-_COVERAGE_XML = ROOT / "coverage.xml"
-_CAPABILITIES_YAML = ROOT / "config" / "agent" / "executor" / "capabilities.yaml"
-_capabilities_cache: Optional[dict] = None
+_capabilities_cache: Optional[dict[Path, dict]] = None
+
+
+def _coverage_xml() -> Path:
+    return current().project_root / "coverage.xml"
+
+
+def _capabilities_yaml() -> Path:
+    return role("executor_capabilities")
 
 
 def _compute_risk_score(file_path: str, effort: str) -> float:
@@ -52,7 +59,7 @@ def _compute_risk_score(file_path: str, effort: str) -> float:
 
     m = 0.1
     try:
-        tree = ET.parse(str(_COVERAGE_XML))
+        tree = ET.parse(str(_coverage_xml()))
         norm_target = file_path.replace("\\", "/")
         for cls in tree.getroot().iter("class"):
             name = (cls.get("filename") or "").replace("\\", "/")
@@ -86,11 +93,14 @@ def load_capabilities() -> dict:
     """Load and cache executor_capabilities.yaml. Returns empty dict on read failure."""
     global _capabilities_cache
     if _capabilities_cache is None:
+        _capabilities_cache = {}
+    path = _capabilities_yaml()
+    if path not in _capabilities_cache:
         try:
-            _capabilities_cache = yaml.safe_load(_CAPABILITIES_YAML.read_text(encoding="utf-8")) or {}
+            _capabilities_cache[path] = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         except (FileNotFoundError, OSError, yaml.YAMLError):
-            _capabilities_cache = {}
-    return _capabilities_cache
+            _capabilities_cache[path] = {}
+    return _capabilities_cache[path]
 
 
 def compute_automatable(file_path: str, effort: str) -> bool:

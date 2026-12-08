@@ -11,7 +11,7 @@ import X`, `scripts.build_lambda.X`, and `patch("scripts.build_lambda.<name>")` 
 for every public and test-patched symbol now defined in the three extracted modules.
 
 Creates these zip artifacts (built by the extracted modules; see them for detail):
-  1. data-pipeline.zip                      -- scheduled-agent dispatcher + findings-processor
+  1. data-pipeline.zip                      -- workflow dispatcher
                                                application code (manifest-driven)
   2. ducklake-{writer,reader,maintenance,maintenance-smoke,catalog-dr,telemetry-writer,
                                                telemetry-reader}.zip -- T2.17/T2.18 DuckLake

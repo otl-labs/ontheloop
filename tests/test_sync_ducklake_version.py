@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import scripts.sync.ducklake_version as sdv
+from tests.fixtures.portal_project import use_project_at
 
 _PIN = "1.5.4"
 
@@ -22,15 +23,10 @@ def test_get_pinned_version_real():
     assert version == _PIN, f"Expected {_PIN!r}, got {version!r}"
 
 
-def test_get_pinned_version_raises_when_spec_none(monkeypatch):
-    """RuntimeError is raised (not AssertionError) when spec_from_file_location returns None."""
-    import importlib.util  # noqa: PLC0415
-
-    monkeypatch.setattr(importlib.util, "spec_from_file_location", lambda *a, **k: None)
-    import pytest  # noqa: PLC0415
-
-    with pytest.raises(RuntimeError, match="Cannot load src.common.ducklake_version"):
-        sdv._get_pinned_version()
+def test_get_pinned_version_reads_the_loader(monkeypatch):
+    """_get_pinned_version returns what src.common.ducklake_version.pinned_duckdb_version returns."""
+    monkeypatch.setattr("src.common.ducklake_version.pinned_duckdb_version", lambda: "9.9.9")
+    assert sdv._get_pinned_version() == "9.9.9"
 
 
 # ---------------------------------------------------------------------------
@@ -159,21 +155,21 @@ def test_main_rewrite_returns_0(tmp_path, monkeypatch):
     _mock_version(monkeypatch)
     req = tmp_path / "requirements.in"
     req.write_text("duckdb>=1.5.3\n", encoding="utf-8")
-    monkeypatch.setattr(sdv, "REQUIREMENTS_PATH", req)
-    assert sdv.main([]) == 0
+    with use_project_at(tmp_path):
+        assert sdv.main([]) == 0
 
 
 def test_main_check_passes_returns_0(tmp_path, monkeypatch):
     _mock_version(monkeypatch)
     req = tmp_path / "requirements.in"
     req.write_text(sdv._expected_floor_line(_PIN) + "\n", encoding="utf-8")
-    monkeypatch.setattr(sdv, "REQUIREMENTS_PATH", req)
-    assert sdv.main(["--check"]) == 0
+    with use_project_at(tmp_path):
+        assert sdv.main(["--check"]) == 0
 
 
 def test_main_check_fails_returns_1(tmp_path, monkeypatch):
     _mock_version(monkeypatch)
     req = tmp_path / "requirements.in"
     req.write_text("duckdb>=1.5.3\n", encoding="utf-8")
-    monkeypatch.setattr(sdv, "REQUIREMENTS_PATH", req)
-    assert sdv.main(["--check"]) == 1
+    with use_project_at(tmp_path):
+        assert sdv.main(["--check"]) == 1

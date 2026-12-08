@@ -30,8 +30,6 @@ from tests.fixtures import rewritten_repo as rw
 from .conftest import GitRunnerStub, _FakeDeployRecordsS3, _RecordingS3
 
 _ALL_PROD_FUNCTIONS = {
-    "agent-platform-scheduled-agent-dispatcher",
-    "agent-platform-findings-processor",
     "agent-platform-workflow-dispatcher",
 }
 
@@ -100,7 +98,7 @@ class TestDetectProdCodeDrift:
         stub = GitRunnerStub(head_latest="SHA_NEW", reachable={"SHA_NEW": "SHA_NEW", "SHA_OLD": "SHA_OLD"})
         s3 = _FakeDeployRecordsS3(
             default_sha="SHA_NEW",
-            sha_by_function={"agent-platform-scheduled-agent-dispatcher": "SHA_OLD"},
+            sha_by_function={"agent-platform-workflow-dispatcher": "SHA_OLD"},
         )
         result = detect_prod_code_drift(
             git_runner=stub,
@@ -199,7 +197,7 @@ class TestDetectProdCodeDrift:
         assert captured["source"] == "prod_code_drift"
         assert captured["priority"] == "High"
         assert captured["status"] == "open"
-        assert "agent-platform-scheduled-agent-dispatcher" in captured["context"]
+        assert "agent-platform-workflow-dispatcher" in captured["context"]
 
     def test_open_recs_none_fetches_via_scoped_current_state_read(self) -> None:
         reader = MagicMock()

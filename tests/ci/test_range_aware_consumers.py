@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -110,7 +111,7 @@ def _setup(
     api = FakeApi(dict(zip(shas, states, strict=True)))
     reader = FakeReader(_ROWS if rows is None else rows)
     monkeypatch.setattr(rta, "ROOT", repo)
-    monkeypatch.setattr(lifecycle, "ROOT", repo)
+    monkeypatch.setattr(lifecycle, "current", lambda: SimpleNamespace(project_root=repo))
     monkeypatch.setattr(rta, "GithubApi", lambda: api)
     monkeypatch.setattr(rta, "_make_reader", lambda profile=None: reader)
     monkeypatch.setenv("GITHUB_SHA", shas[-1])

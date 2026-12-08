@@ -236,9 +236,47 @@ def circular_steps(plan: dict[str, Any] | None) -> list[str]:
                 "bundled recs close, and its Resolves trailer lands, only at the first all-PASS proof merge, which "
                 "needs this step's PASS first, so the step cannot pass by this plan's own proof route. Fix: keep the "
                 "step's number, after_merge and after_merge_due_days, make it prove the merge with a check on main "
-                "(such as the acceptance node passing on origin/main at the implementation merge), and move any "
-                "rec-closed read to a post-deploy step without after_merge (docs/contracts/post-merge-proof.yaml "
-                "authoring)."
+                "(such as the acceptance node passing on origin/main at the implementation merge), and drop any "
+                "rec-closed read (the merge closeout proves closure; docs/contracts/post-merge-proof.yaml authoring)."
+            )
+    return messages
+
+
+def own_rec_read_steps(plan: dict[str, Any] | None, base_plan: dict[str, Any] | None) -> list[str]:
+    """One self-explaining message per new or edited ungated post-deploy step naming one of the plan's own bundled recs.
+
+    Before merge such a rec reads open and no reader runs the step after, so it can never pass; gated steps are
+    circular_steps' case. A step is new when base_plan is None or no base step with its number has the same command.
+    Malformed input fails closed like circular_steps."""
+    plan = plan or {}
+    recs = plan.get("bundled_recommendations")
+    if recs is None:
+        recs = []
+    if not isinstance(recs, list) or not all(isinstance(r, str) for r in recs):
+        return ["bundled_recommendations is present but not a list of strings (the plan cannot be checked)"]
+    gated = set(proof_file.gated_steps(plan))
+    unchanged = {
+        (b.get("step"), b.get("command")) for b in (base_plan or {}).get("verification_plan") or [] if isinstance(b, dict)
+    }
+    messages: list[str] = []
+    for step in plan.get("verification_plan") or []:
+        if not isinstance(step, dict) or step.get("phase") != "post-deploy" or step.get("after_merge"):
+            continue
+        if step.get("step") in gated or "command" not in step:
+            continue
+        number, command = step.get("step"), step["command"]
+        if not isinstance(command, str):
+            messages.append(f"step {number}: command is not a string (the plan cannot be checked)")
+            continue
+        if base_plan is not None and (number, command) in unchanged:
+            continue
+        named = [r for r in recs if _own_rec_pattern(r).search(command)]
+        if named:
+            messages.append(
+                f"step {number}: its command names its own bundled rec(s) {', '.join(named)}. Before merge the rec "
+                "reads open and no reader runs a post-deploy step after merge, so the step can never pass. Fix: drop "
+                "the step; the merge closeout proves closure (docs/contracts/post-merge-proof.yaml authoring, "
+                "step_shapes)."
             )
     return messages
 

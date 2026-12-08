@@ -1,0 +1,168 @@
+"""scripts.personas.telemetry_send_reconcile: offline reconcile over fakes for the listing, the reader and job logs."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from scripts.personas import telemetry_send_reconcile as rec
+from tests.personas.telemetry_send_fakes import ts
+
+T0 = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
+T1 = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
+STAMP = "2026-11-27T12:00:00Z"
+
+
+class Fake:
+    def __init__(self) -> None:
+        self.runs: list[dict[str, Any]] = []
+        self.logs: list[str] = []
+        self.fail: str | None = None
+        self.total_extra = 0
+        self.roots: list[str] = []
+        self.big = False
+        self.paths: list[str] = []
+
+    def run(self, rid: int, **record: Any) -> None:
+        base = {
+            "id": rid,
+            "created_at": STAMP,
+            "head_branch": "main",
+            "path": ts.WORKFLOW_PATH,
+            "event": "workflow_run",
+            "repository": {"id": 7},
+            "head_repository": {"id": 7},
+        }
+        self.runs.append(base | record)
+
+    def request(self, method: str, url: str, token: str | None, body: Any = None, accept: str = "") -> tuple[int, bytes]:
+        self.paths.append(url)
+        if self.fail and self.fail in url:
+            return 502, b"{}"
+        if "persona-verdict.yml/runs" in url:
+            n = len(self.runs)
+            page = self.runs if "page=1" in url else []
+            return 200, json.dumps({"total_count": n + self.total_extra, "workflow_runs": page}).encode()
+        if "persona-telemetry-send.yml/runs" in url:
+            sweeps = [{"id": 5000 + i, "created_at": f"2026-11-27T{11 + i:02d}:00:00Z"} for i in range(len(self.logs))]
+            return 200, json.dumps({"total_count": len(sweeps), "workflow_runs": sweeps if "page=1" in url else []}).encode()
+        if "/jobs?" in url:
+            i = int(url.split("/runs/")[1].split("/")[0]) - 5000
+            return 200, json.dumps({"total_count": 1, "jobs": [{"id": 9000 + i, "started_at": STAMP}]}).encode()
+        return 200, json.dumps({"id": 7}).encode()
+
+    def redirect(self, url: str, token: str) -> tuple[int, str | None]:
+        return 302, f"https://logs.example/{url.split('/jobs/')[1].split('/')[0]}"
+
+    def body(self, url: str, cap: int) -> tuple[int, bytes]:
+        text = self.logs[int(url.rsplit("/", 1)[1]) - 9000]
+        return 200, (text.encode() + (b"x" * (cap + 1) if self.big else b""))[: cap + 1]
+
+
+class Reader:
+    def __init__(self, fake: Fake) -> None:
+        self.fake = fake
+
+    def named(self, verb: str, **params: Any) -> list[dict[str, Any]]:
+        if self.fake.fail == "reader":
+            raise OSError("boom")
+        return (
+            [{"host_run_ref": f"gha:{rid}/1/run/1"} for rid in self.fake.roots] if params["day_from"] == "2026-11-27" else []
+        )
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> Fake:
+    f = Fake()
+    monkeypatch.setattr(rec, "request", f.request)
+    monkeypatch.setattr(rec.ts, "_fetch_redirect", f.redirect)
+    monkeypatch.setattr(rec.ts, "_fetch_body", f.body)
+    return f
+
+
+def _log(*pairs: tuple[int, str]) -> str:
+    return "\n".join(f"2026-11-27T11:00:00.0000000Z end run={rid} attempt=1 outcome={tok}" for rid, tok in pairs)
+
+
+def _run(fake: Fake, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    code = rec.reconcile("otl-labs/ontheloop", "tok", T0, T1, Reader(fake))
+    return code, capsys.readouterr().out
+
+
+def test_reconcile_accounts_every_listed_run(fake, capsys):
+    tokens = [
+        (1, "sent"),
+        (2, "no_upload"),
+        (3, "empty"),
+        (4, "upload_failed"),
+        (5, "no_rows"),
+        (6, "no_artifact"),
+        (7, "baselined"),
+        (8, "unreadable"),
+        (9, "invalid"),
+    ]
+    for rid, _ in tokens:
+        fake.run(rid)
+    fake.run(10)
+    fake.roots = ["1", "10"]
+    fake.logs = [_log(*tokens)]
+    code, out = _run(fake, capsys)
+    assert code == 0
+    line = next(x for x in out.splitlines() if x.startswith("PERSONA_TELEMETRY_RECONCILE window="))
+    for field in (
+        "listed=10",
+        "delivered=2",
+        "delivered_nothing=2",
+        "loss_rec_6128=2",
+        "loss_rec_5785=1",
+        "loss_rec_6124=1",
+        "red=2",
+    ):
+        assert field in line.split()
+    assert "unaccounted=0" in line and "://" not in out and "tok" not in out.split()
+
+
+def test_reconcile_fails_on_open_or_missing_runs(fake, capsys):
+    for rid in (1, 2, 3, 4, 5):
+        fake.run(rid)
+    fake.roots = []
+    fake.logs = [_log((1, "deferred"), (2, "transient"), (3, "sent"), (4, "foreign"))]
+    code, out = _run(fake, capsys)
+    assert code == 1
+    line = next(x for x in out.splitlines() if x.startswith("PERSONA_TELEMETRY_RECONCILE window="))
+    for field in ("deferred_at_close=1", "transient_at_close=1", "sent_missing=1", "foreign_listed=1", "unaccounted=1"):
+        assert field in line.split()
+    assert "unaccounted run=5" in out.splitlines()
+
+
+def test_reconcile_admit_filter_and_last_token_wins(fake, capsys):
+    fake.run(1)
+    fake.run(2, head_branch="feature")
+    fake.run(3, repository={"id": 99})
+    fake.run(4, created_at="2026-11-29T00:00:00Z")
+    fake.roots = ["1"]
+    fake.logs = [_log((1, "deferred")), _log((1, "sent"))]
+    code, out = _run(fake, capsys)
+    assert code == 0 and "listed=1" in out.split()
+    assert "deferred_at_close=0" in out and "delivered=1" in out
+
+
+@pytest.mark.parametrize(
+    "failure", ["jobs", "reader", "/repos/otl-labs/ontheloop/actions/workflows/persona-verdict", "short", "big"]
+)
+def test_reconcile_read_failure_is_red(fake, capsys, failure):
+    fake.run(1)
+    fake.roots = ["1"]
+    fake.logs = [_log((1, "sent"))]
+    if failure == "short":
+        fake.total_extra = 1
+    elif failure == "big":
+        fake.big = True
+    else:
+        fake.fail = failure
+    code, out = _run(fake, capsys)
+    assert code == 1 and "error=read_failed" in out
+    assert "://" not in out and "boom" not in out

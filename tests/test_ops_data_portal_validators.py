@@ -27,6 +27,7 @@ from tests.fixtures.ducklake_fakes import FakeCon, ops_rec_fields
 from tests.fixtures.ops_portal_records import VALID_DECISION_FIELDS
 from tests.fixtures.ops_rec_rows import OLDER_THAN_EVERY_RULE_DATE, reader_rec_row, writer_stand_in
 from tests.fixtures.portal_removal_ledger import LEDGER
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 _TABLES = ("ops_recommendations", "ops_decisions")
 _REF = "src.common.ducklake_reader_client.make_reader"
@@ -236,10 +237,9 @@ def test_glossary_lint_update_judges_only_new_sentences() -> None:
     assert 'unqualified "product"' in _finding(added, insert=False, existing=stored)
 
 
-def test_glossary_lint_reports_error_without_contract(tmp_path: Path) -> None:
+def test_glossary_lint_reports_error_without_contract(fixture_project: Path) -> None:  # noqa: F811
     _write_validators._load_glossary.cache_clear()
-    with patch.object(_write_validators, "_GLOSSARY_PATH", tmp_path / "absent.yaml"):
-        results = gate_write("ops_recommendations", ops_rec_fields(), insert=True)
+    results = gate_write("ops_recommendations", ops_rec_fields(), insert=True)
     assert {r.column: r.outcome for r in results if r.kind == "glossary_lint"}["title"] == "error"
     _write_validators._load_glossary.cache_clear()
 

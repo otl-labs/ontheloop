@@ -3,8 +3,10 @@
 Legs: (1) shape, (2) sorted, (3) completeness (every tracked or new untracked path resolves), (4) stale rows,
 (5) redundant rows, (6) pins equal the split and candidate row counts, and a pin rises against the base only when a
 new or changed split or candidate row names a rec that already owns a same-kind row there, and (7) reasons: every
-repository_only row that overrides a shipping directory default carries one checked reason (rec-6020). The import and
-wheel-contents legs are later recs (rec-5814, rec-5593); the path-read leg is validate_file_location_roots'
+repository_only row that overrides a shipping directory default carries one checked reason (rec-6020), and (8)
+destinations: every tracked config/ file has exactly one home in the destinations ledger, whose home names are read
+from destinations.homes, and a setting's current_home under config/ sits in a home that holds settings (rec-6108).
+The import and wheel-contents legs are later recs (rec-5814, rec-5593); the path-read leg is validate_file_location_roots'
 repository-path counter (scripts/checks/hygiene/_repo_paths.py), not this check. Never raises.
 """
 
@@ -22,7 +24,17 @@ from scripts.checks.contracts.release_table import Row, Table
 
 BUCKETS = ("core_engine", "release_schema_defaults", "init_scaffold", "optional_profile", "repository_only")
 REQUIRED_EXACT_ONLY = (".claude/commands/", ".claude/skills/", "docs/contracts/")
-TABLE_KEYS = ("buckets", "row_grammar", "exact_only", "pins", "reason_bases", "reasons", "directories", "files")
+TABLE_KEYS = (
+    "buckets",
+    "row_grammar",
+    "exact_only",
+    "pins",
+    "reason_bases",
+    "reasons",
+    "directories",
+    "files",
+    "destinations",
+)
 _REC_RE = re.compile(r"^rec-[0-9]+$")
 _PIN_KEYS = {"split_max": "split", "candidate_max": "candidate"}
 _UNTIL_KEYS = ("rec", "tier_item", "audit_row")
@@ -30,6 +42,8 @@ _NO_UNTIL_BASES = ("one_off", "repository_instance_data")
 _WHY_MAX = 120
 ROADMAP_RELS = ("docs/ROADMAP-PLATFORM.yaml", "docs/ROADMAP-PLATFORM-ARCHIVE.yaml")
 AUDIT_REL = "audits/release-boundary-79f93f087.yaml"
+PROJECT_CONFIGURATION_REL = "docs/contracts/project-configuration.yaml"
+DEST_FIX = "add it under one home in release-classification.yaml destinations.paths, Decision 301 cl.2"
 
 
 def _row_problems(key: str, row: Row, order: list[str]) -> list[str]:
@@ -203,6 +217,101 @@ def _reasons_leg(table: Table, roadmaps: list[Path], audit: Path) -> list[str]:
     return out
 
 
+def _dest_homes(homes: Any) -> tuple[dict[str, bool], list[str]]:
+    if not isinstance(homes, dict) or not homes:
+        return {}, ["destinations.homes must be a non-empty mapping"]
+    out: dict[str, bool] = {}
+    problems: list[str] = []
+    for name, entry in homes.items():
+        ok = isinstance(entry, dict) and set(entry) == {"to", "holds_settings"}
+        ok = ok and isinstance(entry["to"], str) and bool(entry["to"]) and isinstance(entry["holds_settings"], bool)
+        if not isinstance(name, str) or not ok:
+            problems.append(f"destinations.homes {name!r} must be {{to: non-empty string, holds_settings: bool}}")
+        else:
+            out[name] = entry["holds_settings"]
+    return out, problems
+
+
+def _dest_entry_problems(home: str, entries: Any) -> list[str]:
+    if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
+        return [f"destinations.paths.{home} must be a list of strings"]
+    out = [
+        f"destinations.paths.{home}: {e!r} must be under config/ and name more than config/"
+        for e in entries
+        if not e.startswith("config/") or e == "config/"
+    ]
+    if entries != sorted(set(entries)):
+        out.append(f"destinations.paths.{home} must be sorted and free of duplicates")
+    dirs = [e for e in entries if e.endswith("/")]
+    nested = [e for e in entries if any(e != d and e.startswith(d) for d in dirs)]
+    if nested:
+        out.append(f"destinations.paths.{home}: {', '.join(nested)} nested under another entry of the same home (remove)")
+    return out
+
+
+def _dest_current_homes(cfg_path: Path) -> tuple[list[Any], str]:
+    try:
+        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+        settings = data["settings"]
+        return [r["this_repository"]["current_home"] for r in settings if isinstance(r.get("this_repository"), dict)], ""
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError) as exc:
+        return [], f"cannot read {PROJECT_CONFIGURATION_REL}: {type(exc).__name__}"
+
+
+def _dest_owners(settings_home: dict[str, bool], paths: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
+    out = [f"destinations.paths names home {h!r} that destinations.homes does not" for h in paths if h not in settings_home]
+    owner: dict[str, str] = {}
+    for home, entries in paths.items():
+        problems = _dest_entry_problems(home, entries)
+        out += problems
+        if isinstance(entries, list) and not problems:
+            for e in entries:
+                if e in owner and owner[e] != home:
+                    out.append(f"{e} is listed under both {owner[e]} and {home} (one home only)")
+                owner.setdefault(e, home)
+    return owner, out
+
+
+def _dest_current_problems(
+    currents: list[Any], ledger: Table, settings_home: dict[str, bool], tracked: list[str]
+) -> list[str]:
+    out: list[str] = []
+    for cur in currents:
+        if cur is None or (isinstance(cur, str) and not cur.startswith("config/")):
+            continue
+        row = ledger.resolve(cur) if isinstance(cur, str) else None
+        if row is None or not any(p == cur or (cur.endswith("/") and p.startswith(cur)) for p in tracked):
+            out.append(f"project-configuration current_home {cur!r} matches no tracked config/ file with a home")
+        elif not settings_home[row.bucket or ""]:
+            out.append(f"current_home {cur} sits in home {row.bucket}, which holds no settings (Decision 224 cl.6)")
+    return out
+
+
+def _destinations_leg(table: Table, listed: list[str], cfg_path: Path | None) -> list[str]:
+    dest = table.data.get("destinations")
+    if not isinstance(dest, dict) or set(dest) != {"homes", "paths"} or not isinstance(dest["paths"], dict):
+        return ["destinations must be exactly {homes, paths}, paths a mapping"]
+    settings_home, out = _dest_homes(dest["homes"])
+    paths: dict[str, Any] = dest["paths"]
+    owner, more = _dest_owners(settings_home, paths)
+    if out or more:
+        return out + more
+    files = {e: Row("bucket", bucket=h) for h, es in paths.items() for e in es if not e.endswith("/")}
+    dirs = {e: Row("bucket", bucket=h) for h, es in paths.items() for e in es if e.endswith("/")}
+    ledger = Table(table.data, dirs, files, ())
+    tracked = [p for p in listed if p.startswith("config/")]
+    missing = [p for p in tracked if ledger.resolve(p) is None]
+    if missing:
+        out.append(f"config/ file(s) without a home: {', '.join(missing)} ({DEST_FIX})")
+    stale = [e for e in owner if not any(p == e or (e.endswith("/") and p.startswith(e)) for p in tracked)]
+    if stale:
+        out.append(f"destinations entries matching no tracked file: {', '.join(sorted(stale))} (remove them)")
+    currents, why = _dest_current_homes(cfg_path if cfg_path is not None else _common.ROOT / PROJECT_CONFIGURATION_REL)
+    if why:
+        return [*out, why]
+    return out + _dest_current_problems(currents, ledger, settings_home, tracked)
+
+
 def _count(table: Table, kind: str) -> int:
     return sum(1 for r in [*table.directories.values(), *table.files.values()] if r.kind == kind)
 
@@ -266,6 +375,7 @@ def validate_release_classification(
     base_text: str | None = None,
     roadmap_paths: list[Path] | None = None,
     audit_path: Path | None = None,
+    project_configuration_path: Path | None = None,
 ) -> None:
     print("\n=== Release classification table (rec-5563) ===")
     name = "Release classification"
@@ -314,6 +424,9 @@ def validate_release_classification(
     for finding in _reasons_leg(table, roadmaps, audit_path if audit_path is not None else _common.ROOT / AUDIT_REL):
         failed.append(finding)
         detail.append("reasons")
+    for finding in _destinations_leg(table, listed, project_configuration_path):
+        failed.append(f"{name}: destinations: {finding}")
+        detail.append("destinations")
     base, why = _base_table(base_text)
     if base is None:
         print(f"  NOTE: pin-raise half skipped ({why})")

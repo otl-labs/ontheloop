@@ -65,8 +65,8 @@ Presence/link validators are deterministic; adequacy is this fresh-context judge
 
 Trigger condition 1 -- **Rec-resolving plan**: `bundled_recommendations` is non-empty, OR the plan's `intent`, `context`, `scope`, or `acceptance_criteria` names an open rec id as the motivation.
 - Required: every named rec id also appears in `bundled_recommendations` (a named rec with an empty list is the exact miss this catches).
-- Required: at least one VP step verifies each listed rec closed (e.g. ducklake-reads `recs_by_ids` returns the rec with status closed).
-- If either is missing, recommend REVISE: "Rec-resolving plan omits closure obligation."
+- Required: no post-deploy VP step names a listed rec (blocking): before merge it reads open and nothing runs it after; the merge closeout proves closure (`docs/contracts/post-merge-proof.yaml` step_shapes).
+- If the list is missing, recommend REVISE: "Rec-resolving plan omits closure obligation: list every rec in bundled_recommendations."
 
 Trigger condition 2 -- **Surface-retiring plan**: `scope` carries an `action: Delete` row OR the plan states an X->Y migration/cutover (old path deleted, Lambda retired, write path swapped, config flag removed, backend superseded).
 - Required: a VP step proving the old surface dead; for a deleted writer, each caller disposed per `tier-item-lifecycle.yaml#replacement_closure_check` (5).
@@ -118,10 +118,10 @@ Ask the following five questions against the plan's chosen approach. For each, w
 
 **Frame Challenge (Decision 75):**
 - Q1 (right primitive?): [one-sentence answer, or "no frame issue"]
-- Q2 (right decomposition?): [one-sentence answer, or "no frame issue"]
-- Q3 (existing capability could absorb?): [one-sentence answer, or "no frame issue"]
-- Q4 (inherited assumptions still valid?): [one-sentence answer, or "no frame issue"]
-- Q5 (tools acquired since approach was conceived?): [one-sentence answer, or "no frame issue"]
+- Q2 (right decomposition?): [as Q1]
+- Q3 (existing capability could absorb?): [as Q1]
+- Q4 (inherited assumptions still valid?): [as Q1]
+- Q5 (tools acquired since approach was conceived?): [as Q1]
 - Concrete contradiction surfaced: yes / no
   [if yes, cite the contradiction]
 
