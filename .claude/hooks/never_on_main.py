@@ -41,6 +41,12 @@ Set CLAUDE_HOOK_BRANCH_OVERRIDE=main to simulate being on main without
 actually switching branches. This is a TEST-ONLY escape hatch - never
 set this env var in your shell rc.
 
+## Tool set
+The file-editing tool names come from scripts.session.protected_action_match.EDIT_TOOLS (the one home), imported at
+module load with the project root (CLAUDE_PROJECT_DIR, else the cwd) appended to sys.path. This hook therefore depends
+on that module and its stdlib-only closure in the working tree. If the import fails for any reason, the hook degrades
+to treating every tool except Bash as mutating, a superset of the registered matcher, so it never blocks less.
+
 Rule HB-1: every block message ends with its own versioned marker line; src/turn_capture/markers.py holds the grammar.
 """
 
@@ -52,7 +58,18 @@ import re
 import subprocess
 import sys
 
-_MUTATING_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+sys.path.append(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+try:
+    from scripts.session.protected_action_match import EDIT_TOOLS
+except Exception:
+    EDIT_TOOLS = None
+
+
+def _is_mutating(tool_name: str) -> bool:
+    if EDIT_TOOLS is None:
+        return tool_name != "Bash"
+    return tool_name in EDIT_TOOLS
+
 
 # Split a Bash command on shell sequencing separators. Single '|' (pipe)
 # is intentionally excluded - it's a data-flow operator, not a "then run"
@@ -135,7 +152,7 @@ def _target_inside_repo(tool_input: dict) -> bool:
 
 
 def _should_block(tool_name: str, tool_input: dict) -> bool:
-    if tool_name in _MUTATING_TOOLS:
+    if _is_mutating(tool_name):
         return True
     if tool_name == "Bash":
         return _bash_blocks_on_main(tool_input.get("command") or "")
@@ -158,7 +175,7 @@ def main() -> int:
     if branch != "main":
         return 0
 
-    if tool_name in _MUTATING_TOOLS and not _target_inside_repo(tool_input):
+    if _is_mutating(tool_name) and not _target_inside_repo(tool_input):
         return 0
 
     sys.stderr.write(
