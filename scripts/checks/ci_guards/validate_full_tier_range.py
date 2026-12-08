@@ -68,7 +68,8 @@ def _vehicle_errors(contract: dict) -> tuple[list[str], int]:
     except (OSError, ValueError, yaml.YAMLError) as exc:
         errors.append(f"could not read source_registry.yaml: {type(exc).__name__}: {exc}")
         return errors, 7
-    if batch_range.ALARM_SOURCE not in ids or alarms.get("source") not in ids:
+    source = alarms.get("source")
+    if batch_range.ALARM_SOURCE not in ids or not isinstance(source, str) or source not in ids:
         errors.append(f"vehicle.alarms.source {alarms.get('source')!r} is not a canonical_id in source_registry.yaml")
     return errors, 7
 

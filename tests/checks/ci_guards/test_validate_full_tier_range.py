@@ -150,3 +150,7 @@ def test_unreadable_source_registry_is_red(tmp_path: Path) -> None:
     root = _tree(tmp_path)
     (root / SOURCES).unlink()
     assert _run(root) == [LABEL]
+
+
+def test_list_valued_source_is_red_not_a_crash(tmp_path: Path) -> None:
+    assert _run(_tree(tmp_path, ("    source: full_tier_batch_alarm", "    source: [full_tier_batch_alarm]"))) == [LABEL]
