@@ -1,0 +1,296 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dead-config-entries
+intent: >-
+  Delete the config entries nothing reads (the empty ducklake-reader and ducklake-writer payload folders and their
+  manifest lines, the data-pipeline manifest line and prod drift pathspec for a folder that does not exist, and the
+  unread config.personal.yaml keys), with guards so a dead manifest config entry or an unread personal-config key
+  cannot come back, so config/ holds only facts something uses (Decision 301).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V3
+plan_path: docs/plans/PLAN-dead-config-entries.yaml
+phase: >-
+  T4.40 (in_progress, follow-on plan mode): closes criterion c41. Primary rec: rec-6109.
+closes_criteria: ["T4.40:c41"]
+cites: [dec:235, dec:254, dec:301, dec:79]
+scope:
+  - file: config/lambda/ducklake-reader/.gitkeep
+    action: Delete
+    purpose: The folder's only file; deleting it removes the empty payload folder.
+  - file: config/lambda/ducklake-writer/.gitkeep
+    action: Delete
+    purpose: The folder's only file; deleting it removes the empty payload folder.
+  - file: src/lambdas/ducklake_reader/manifest.yaml
+    action: Modify
+    purpose: Delete the two lines `config:` and `  - config/lambda/ducklake-reader/` (the field defaults to []).
+  - file: src/lambdas/ducklake_writer/manifest.yaml
+    action: Modify
+    purpose: Delete the two lines `config:` and `  - config/lambda/ducklake-writer/`.
+  - file: src/lambdas/data-pipeline/manifest.yaml
+    action: Modify
+    purpose: Delete the `  - config/lambda/data-pipeline/` line under config; `config/lambda/scheduled_workflow_dispatcher/` stays.
+  - file: scripts/convergence_health/code_drift.py
+    action: Modify
+    purpose: Delete the `"config/lambda/data-pipeline",` entry of PROD_SOURCE_PATHSPECS (the path has never existed).
+  - file: scripts/lambda_manifest.py
+    action: Modify
+    purpose: >-
+      New pure function dead_config_entries(manifest, root=ROOT) -> list[str]: each config[] entry that is neither a
+      file nor a directory holding at least one file other than .gitkeep (rglob). cmd_validate calls it for each
+      manifest it loads and prints FAIL naming the entries, so the registered validate_lambda_manifests check fails
+      (no new check or job). assets[] and check_assets_present keep their optional-file skip (data-pipeline lists the
+      gitignored config/config.yaml). 429 lines today; about +20.
+    new_imports: []
+  - file: config/config.personal.yaml
+    action: Modify
+    purpose: >-
+      Delete the top-level `environment: personal` line, `aws.profile`, `aws.s3_data_lake_bucket` and the `# Logging`
+      comment with the `logging:` block. `aws.region` and `aws.s3_agent_logs_bucket` and the header comments stay.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      destinations.paths.retire becomes `[]` (leg 8 of validate_release_classification fails on an entry that matches
+      no tracked file, Decision 301 cl.2). No amendment_log row: a value change inside an existing key.
+  - file: docs/contracts/project-configuration.yaml
+    action: Modify
+    purpose: >-
+      The clouds.aws.profile row's this_repository.note drops `; config/config.personal.yaml's aws.profile key is
+      unread` (now false), plus one new amendment_log entry {change_class: correction} naming PLAN-dead-config-entries
+      (rec-6109). Notice class: approval-routing.yaml gates only this file's `files` key. 475 of 500 contract lines
+      today; net +1.
+  - file: tests/convergence_health/code_drift/test_prod.py
+    action: Modify
+    purpose: >-
+      test_git_runner_receives_prod_source_pathspecs asserts `config/lambda/scheduled_workflow_dispatcher` in argv in
+      place of the dead path; test_prod_source_pathspecs_cover_the_prod_handler_tree drops the dead-path assertion
+      and asserts every config[] entry of the data-pipeline manifest (load_all()) is a PROD_SOURCE_PATHSPECS entry;
+      new test_every_drift_pathspec_names_an_existing_path asserts each PROD and DUCKLAKE pathspec globs to at least
+      one path under the repository root.
+  - file: tests/verify_ci_workflow/test_deploy_gate_wiring.py
+    action: Modify
+    purpose: >-
+      Delete `"config/lambda/data-pipeline/**",` from _DELETED_PUSH_GLOBS["deploy-prod-lambdas.yml"] (the glob never
+      matched a file; PR #2876 edited the same list for Decision 302).
+  - file: tests/lambda_manifest/test_schema_and_staging.py
+    action: Modify
+    purpose: >-
+      New class TestDeadConfigEntries: a tmp_path fixture with a missing folder, a .gitkeep-only folder, a live folder
+      and a file returns exactly the first two; and every live manifest (load_all()) has no dead config entry.
+  - file: tests/test_config.py
+    action: Modify
+    purpose: >-
+      New test_personal_config_holds_only_keys_a_reader_reads: a module dict {"aws.region": "src/common/config.py",
+      "aws.s3_agent_logs_bucket": "scripts/ci_rca/evidence/__init__.py"}; the dotted leaf keys of
+      config/config.personal.yaml equal its keys, and each key appears quoted ("aws.region") in its reader's source.
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: "T4.40 c41 becomes status met with met_by dead-config-entries; text unchanged."
+bundled_recommendations: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    No path, manifest config[] entry, drift pathspec or destinations entry names config/lambda/ducklake-reader,
+    config/lambda/ducklake-writer or config/lambda/data-pipeline, and every PROD and DUCKLAKE drift pathspec names an
+    existing path.
+  - config/config.personal.yaml holds exactly the leaf keys aws.region and aws.s3_agent_logs_bucket, each read by a named reader.
+  - bin/venv-python -m scripts.lambda_manifest --validate fails a manifest whose config[] entry is missing or holds only .gitkeep, and passes every live manifest.
+  - >-
+    The governed deploy-ducklake-lambdas.yml run that deploys a main commit containing the merge concludes success
+    with its smoke jobs green (Decision 254 cl.5: the channel deploys the last green ref, which may be a later head).
+  - T4.40 c41 reads met with met_by dead-config-entries, and rec-6109 is closed.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: the new guards and the changed tests pass on the live repository
+    command: >-
+      bin/venv-python -m pytest -q tests/lambda_manifest/test_schema_and_staging.py::TestDeadConfigEntries
+      tests/test_config.py::test_personal_config_holds_only_keys_a_reader_reads
+      tests/convergence_health/code_drift/test_prod.py tests/verify_ci_workflow/test_deploy_gate_wiring.py
+    expected: every selected test passes
+    fix_if: a guard test fails on the live repository (an entry was missed) or a changed test still names the dead path
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: collected tests that pytest_diff selects when they or their subjects change, and the full tier runs after every merge; a registry entry would only duplicate the run
+  - step: 2
+    phase: pre-deploy
+    action: the manifest check passes every live manifest and the release table's destinations leg is clean
+    command: >-
+      bin/venv-python -m scripts.lambda_manifest --validate &&
+      bin/venv-python -m pytest -q tests/checks/contracts/test_validate_release_classification.py::test_destinations_live_table
+    expected: no FAIL line from --validate, exit 0, and the live-table test passes
+    fix_if: --validate prints FAIL for a manifest, or leg 8 reports a stale retire entry
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: validate_lambda_manifests and validate_release_classification are registered checks that run in the full tier after every merge
+  - step: 3
+    phase: pre-deploy
+    action: stale-reference sweep of the removed surfaces
+    command: >-
+      test ! -e config/lambda/ducklake-reader && test ! -e config/lambda/ducklake-writer &&
+      ! git grep -n -E 'config/lambda/(data-pipeline|ducklake-reader|ducklake-writer)|s3_data_lake_bucket|aws.profile key is unread' -- ':!docs/plans/' &&
+      ! grep -n -E '^environment:|profile:|logging' config/config.personal.yaml && echo sweep-clean
+    expected: prints sweep-clean
+    fix_if: a reference survives outside docs/plans (old plan documents keep their text)
+    hermetic: true
+    graduation: not-applicable
+    expected_literals: ["sweep-clean"]
+  - step: 4
+    phase: pre-deploy
+    action: the reader and writer bundles no longer carry the payload folder and the data-pipeline bundle is unchanged in content
+    command: >-
+      bin/venv-python -c "import tempfile,pathlib;from scripts.lambda_manifest import load_all,stage_bundle;ms=load_all();
+      out=[];[out.append((s,sorted(str(p.relative_to(d)) for p in pathlib.Path(d).rglob('*') if 'config/lambda/' in str(p.relative_to(d)))))
+      for s in ('ducklake_reader','ducklake_writer','data-pipeline') for d in [tempfile.mkdtemp()] if stage_bundle(ms[s],pathlib.Path(d)) is None];print(out)"
+    expected: >-
+      ducklake_reader and ducklake_writer list only config/lambda/ducklake paths (no ducklake-reader or ducklake-writer
+      folder); data-pipeline lists only config/lambda/scheduled_workflow_dispatcher paths
+    fix_if: a staged path still names a deleted folder
+    hermetic: true
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: full tier on the build head before handoff
+    command: bin/venv-python -m scripts.validate
+    expected: exit 0
+    fix_if: any check fails; fix inside scope, never weaken a test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: the full tier itself runs on main after every merge
+  - step: 6
+    phase: post-deploy
+    action: >-
+      the governed DuckLake deploy shipped the change: find the newest deploy-ducklake-lambdas.yml run whose deployed
+      commit (its deploy records' LAMBDA_ARTIFACT_SHA) contains the merge SHA, and read its conclusion and its smoke job
+      conclusions
+    command: >-
+      gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?branch=main&per_page=20"
+      --jq '.workflow_runs[] | "\(.id) \(.head_sha[0:8]) \(.conclusion)"' && git merge-base --is-ancestor <merge_sha> <run_head_sha> && echo contains
+    expected: >-
+      a run whose deployed commit contains the merge SHA concluded success, with deploy-serving, smoke and
+      telemetry-smoke jobs success; its run id is recorded in the proof
+    fix_if: the run is red or held; read its failing job and file a rec through the portal (never redeploy by hand)
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the governed channel deploys only after main's full tier passes on the merged commit (Decisions 249 and 254)
+    after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: rec-6109 closed through the build merge's Resolves trailer
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import make_reader,fetch_recs_by_ids;
+      rows,miss=fetch_recs_by_ids(make_reader(profile='agent_platform'),['rec-6109']);print([r['status'] for r in rows],miss)"
+    expected: "['closed'] []"
+    fix_if: rec-6109 is still open after the proof merge; close it through the portal naming the merge SHA
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the closure job runs on the merge commit
+    after_merge_due_days: 3
+test_obligations:
+  - source: scripts/lambda_manifest.py
+    behavior: cmd_validate fails a manifest whose config[] entry is missing or holds only .gitkeep
+    verification_step: 1
+    test_selector: tests/lambda_manifest/test_schema_and_staging.py::TestDeadConfigEntries::test_missing_and_gitkeep_only_folders_are_dead
+    red_green_expectation: red before dead_config_entries exists (ImportError), green after
+  - source: src/lambdas/ducklake_reader/manifest.yaml
+    behavior: no live manifest names a dead config folder
+    verification_step: 1
+    test_selector: tests/lambda_manifest/test_schema_and_staging.py::TestDeadConfigEntries::test_live_manifests_name_no_dead_config_entry
+    red_green_expectation: red while the reader, writer or data-pipeline manifest keeps its dead config line, green after
+  - source: src/lambdas/ducklake_writer/manifest.yaml
+    behavior: no live manifest names a dead config folder
+    verification_step: 1
+    test_selector: tests/lambda_manifest/test_schema_and_staging.py::TestDeadConfigEntries::test_live_manifests_name_no_dead_config_entry
+    red_green_expectation: red while the writer manifest keeps config/lambda/ducklake-writer/, green after
+  - source: src/lambdas/data-pipeline/manifest.yaml
+    behavior: no live manifest names a dead config folder, and every data-pipeline config[] entry is a prod drift pathspec
+    verification_step: 1
+    test_selector: tests/lambda_manifest/test_schema_and_staging.py::TestDeadConfigEntries::test_live_manifests_name_no_dead_config_entry
+    red_green_expectation: red while the manifest keeps config/lambda/data-pipeline/, green after
+  - source: scripts/convergence_health/code_drift.py
+    behavior: every PROD and DUCKLAKE drift pathspec names an existing path
+    verification_step: 1
+    test_selector: tests/convergence_health/code_drift/test_prod.py::TestDetectProdCodeDrift::test_every_drift_pathspec_names_an_existing_path
+    red_green_expectation: red while PROD_SOURCE_PATHSPECS keeps config/lambda/data-pipeline, green after
+  - source: config/config.personal.yaml
+    behavior: the file holds only keys a named reader reads
+    verification_step: 1
+    test_selector: tests/test_config.py::test_personal_config_holds_only_keys_a_reader_reads
+    red_green_expectation: red while environment, aws.profile, aws.s3_data_lake_bucket or logging.* remain, green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: destinations has no stale entry after the folders are deleted
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_release_classification.py::test_destinations_live_table
+    red_green_expectation: red if the folders are deleted but retire keeps them, green after
+  - source: docs/contracts/project-configuration.yaml
+    behavior: the clouds.aws.profile note no longer claims an aws.profile key exists
+    verification_step: 3
+    command: "git grep -n -E 'config/lambda/(data-pipeline|ducklake-reader|ducklake-writer)|s3_data_lake_bucket|aws.profile key is unread'"
+    waiver_reason: a one-clause prose note in a notice-class field; the step 3 sweep and validate_project_configuration's schema leg cover it
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: T4.40 c41 reads met with met_by dead-config-entries
+    verification_step: 5
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: validate_platform_roadmap and the exit-criteria ledger check the met_by plan in both tiers; no new test adds signal
+weakening_dispositions:
+  - candidate: '[assertion-changed] tests/convergence_health/code_drift/test_prod.py::TestDetectProdCodeDrift::test_git_runner_receives_prod_source_pathspecs'
+    disposition: planned-change
+    cite: 'acceptance_criteria[0]'
+  - candidate: '[assertion-changed] tests/convergence_health/code_drift/test_prod.py::TestDetectProdCodeDrift::test_prod_source_pathspecs_cover_the_prod_handler_tree'
+    disposition: planned-change
+    cite: 'acceptance_criteria[0]'
+constraints:
+  - No rescue agents or workaround loops (Decision 55)
+  - Never weaken a test beyond the three named edits (Decision 235); the operator's "write the plan" (2026-12-08) names them
+  - No manual or break-glass Lambda deploy; the governed CI channel ships the reader and writer (Decisions 125, 283)
+  - No new check, job or workflow; the manifest rule rides validate_lambda_manifests
+context:
+  - >-
+    Decision-scout verdict r1 FLAGS_FOUND (one SPIRIT NOTE on Decision 301: the test's key list is a copy of the
+    readers' keys -> accepted as a copy held equal by the same test, which checks each key in its reader's source; it
+    dies with the file at c49, rec-6117). CITE: dec:301, dec:79, dec:235, dec:254. Decisions triaged: 250 of 250.
+    Roadmap items intersected: 9; CONFLICT: 0; RELATED: 9. Serves: NS.4 4/5.
+  - >-
+    Blind consult (Fable): /mnt/project-files/config-layout/rec-6109/advisor-brief/ADVICE.md; all four answers adopted
+    (rule in cmd_validate, not the pydantic model; config[] only; exact key pin; redeploy is the expected cost).
+  - >-
+    Deploy: the reader and writer manifest edits sit under DUCKLAKE_SOURCE_PATHSPECS (src/lambdas/ducklake_*), so the
+    governed deploy-ducklake-lambdas.yml run redeploys after main's full tier; the only bundle change is the dropped
+    .gitkeep (nothing in src/ or scripts/ reads either folder). data-pipeline: its manifest is not a prod pathspec and
+    stage_bundle already skipped the missing folder, so no prod deploy and no bundle change.
+  - >-
+    Test edits named for Decision 235: the two test_prod.py assertions (weakening_dispositions above, planned-change)
+    and the _DELETED_PUSH_GLOBS entry in test_deploy_gate_wiring.py (a data list; not a candidate kind).
+  - The aws.region copy in config.personal.yaml stays; rec-4404 (T4.24 c16) owns it.
+  - Graduated shard deploy-gate-wiring is kept unchanged; its node_id is the whole test file, which still runs.
+  - >-
+    red_overlap (2026-12-08 00:30Z) blocked, rule 1 slo_breached on rec-6140 (graduated rerun order-dependent test,
+    tests/checks/... fingerprint test; disjoint from this scope, shared paths none). Deferral: this plan does not
+    repair it; the plan PR may merge on green, and the build waits for a green full tier on main after rec-6140's fix
+    (thread "Fix the graduated rerun red on main"); the build re-runs red_overlap before starting.
+  - Main moved during planning (#2876, Decision 302, edited the same data-pipeline manifest, code_drift.py and both test files); line numbers above are from 49b646fd.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:85b36d5fdf6d70199721e22641e2f036b203f6d25e114c8d5340d4bf52da0979"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - bin/venv-python -m scripts.recs_related over the scope files shows no new ws- tag from another workspace
+execution_steps:
+  - Delete config/lambda/ducklake-reader/.gitkeep and config/lambda/ducklake-writer/.gitkeep (git rm).
+  - Edit the three manifests, code_drift.py PROD_SOURCE_PATHSPECS and config/config.personal.yaml exactly as the scope rows say.
+  - Set destinations.paths.retire to [] in release-classification.yaml and drop the stale clause in project-configuration.yaml.
+  - Add dead_config_entries and its cmd_validate call to scripts/lambda_manifest.py.
+  - Make the four test-file changes the scope rows name; confirm each new test is red against origin/main's file and green after.
+  - Flip T4.40 c41 to met with met_by dead-config-entries.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - "Merge with `Resolves: rec-6109` in the squash body; after merge, record step 6's run id and step 7's read-back."
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the merge commit. The reverted manifests restore the .gitkeep folders, and the governed channel redeploys
+  them; nothing reads them.
