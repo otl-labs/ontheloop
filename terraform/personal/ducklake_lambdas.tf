@@ -301,9 +301,8 @@ resource "aws_lambda_function" "ducklake_writer" {
 
   environment {
     variables = {
-      DUCKLAKE_DATA_PATH            = local.ducklake_prod_data_path
-      DUCKLAKE_EXTENSION_DIRECTORY  = local.ducklake_extension_dir
-      DUCKLAKE_FIELD_SEMANTICS_PATH = "/var/task/config/lambda/ducklake/field_semantics.yaml"
+      DUCKLAKE_DATA_PATH           = local.ducklake_prod_data_path
+      DUCKLAKE_EXTENSION_DIRECTORY = local.ducklake_extension_dir
     }
   }
 
@@ -346,9 +345,8 @@ resource "aws_lambda_function" "ducklake_reader" {
 
   environment {
     variables = {
-      DUCKLAKE_DATA_PATH            = local.ducklake_prod_data_path
-      DUCKLAKE_EXTENSION_DIRECTORY  = local.ducklake_extension_dir
-      DUCKLAKE_FIELD_SEMANTICS_PATH = "/var/task/config/lambda/ducklake/field_semantics.yaml"
+      DUCKLAKE_DATA_PATH           = local.ducklake_prod_data_path
+      DUCKLAKE_EXTENSION_DIRECTORY = local.ducklake_extension_dir
     }
   }
 

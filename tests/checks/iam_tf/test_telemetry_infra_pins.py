@@ -268,7 +268,7 @@ def assert_ops_catalog_env_untouched(text: str) -> None:
         assert "DUCKLAKE_META_SCHEMA" not in env, f"{fn} sets DUCKLAKE_META_SCHEMA, which re-points every ops verb"
         assert env.get("DUCKLAKE_DATA_PATH") == "local.ducklake_prod_data_path", f"{fn} DUCKLAKE_DATA_PATH moved"
         assert env.get("DUCKLAKE_EXTENSION_DIRECTORY") == "local.ducklake_extension_dir", f"{fn} extension dir moved"
-        assert env.get("DUCKLAKE_FIELD_SEMANTICS_PATH") == _FIELD_SEMANTICS, f"{fn} field semantics path moved"
+        assert "DUCKLAKE_FIELD_SEMANTICS_PATH" not in env, f"{fn} pins the schema path; the loader default resolves it"
 
 
 _ARN_REF = "${aws_s3_bucket.data_lake.arn}"
@@ -340,7 +340,6 @@ def _doc(
     ops = {
         "DUCKLAKE_DATA_PATH": "local.ducklake_prod_data_path",
         "DUCKLAKE_EXTENSION_DIRECTORY": "local.ducklake_extension_dir",
-        "DUCKLAKE_FIELD_SEMANTICS_PATH": _FIELD_SEMANTICS,
     }
     telemetry_base = {
         "TELEMETRY_META_SCHEMA": "local.ducklake_telemetry_meta_schema",
@@ -348,7 +347,6 @@ def _doc(
         "TELEMETRY_BLOB_ROOT": "local.ducklake_telemetry_blob_root",
         "TELEMETRY_DSN_PARAMETER": f"{_PARAMS}telemetry_writer_prod_dsn",
         "DUCKLAKE_EXTENSION_DIRECTORY": "local.ducklake_extension_dir",
-        "DUCKLAKE_FIELD_SEMANTICS_PATH": _FIELD_SEMANTICS,
     }
     envs = {
         "ducklake_writer": {**ops, **(writer_env or {})},
@@ -514,7 +512,7 @@ def test_ops_env_guard_rejects_a_moved_ops_catalog() -> None:
         {"DUCKLAKE_META_SCHEMA": "local.ducklake_telemetry_meta_schema"},
         {"DUCKLAKE_DATA_PATH": "local.ducklake_smoke_data_path"},
         {"DUCKLAKE_EXTENSION_DIRECTORY": "local.elsewhere"},
-        {"DUCKLAKE_FIELD_SEMANTICS_PATH": '"/tmp/other.yaml"'},
+        {"DUCKLAKE_FIELD_SEMANTICS_PATH": _FIELD_SEMANTICS},
     ]
     for env in bad_envs:
         with pytest.raises(AssertionError):
