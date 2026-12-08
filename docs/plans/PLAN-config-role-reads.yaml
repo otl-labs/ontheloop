@@ -1,0 +1,584 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: config-role-reads
+intent: Give every config file that ships, is read by shipping code or is going to move a path role, read it through that role in every reader no other plan owns,
+  and stop new literal reads of roled config files with a shrink-only count (rec-6110, T4.40 c42, Decision 301 cl.5), so each later T4.40 move is a one-row change
+  and an adopter's config homes are reachable by role.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-config-role-reads.yaml
+phase: T4.40 (in_progress). Serves c42; c42 stays open until rec-6160 brings the count to zero after the resolver migration builds land, so closes_criteria is empty.
+closes_criteria: []
+cites:
+  - dec:301
+amends: []
+introduces: []
+scope:
+  - file: docs/contracts/path-roles.yaml
+    action: Modify
+    purpose: 'Adds project roles (root project, required true) in sorted position: agents config/agents.yaml; arrival config/telemetry/arrival.yaml; aws_region config/aws-region;
+      capture config/telemetry/capture.yaml; ci_rca_coverage config/agent/ci_rca/coverage.yaml; ci_rca_taxonomy config/ci_rca_taxonomy.yaml; composite_action_body_baseline
+      config/composite_action_body_baseline.yaml; config_personal config/config.personal.yaml; cost_reconciliation config/agent/cost_reconciliation.yaml; coverage_baseline
+      config/coverage_baseline.yaml; data_quality config/agent/data_quality/ (skip if a sibling build added it); data_quality_ops config/agent/data_quality/ops.yaml;
+      decision_census config/agent/decision_census.yaml; decision_supersession_waivers config/decision_supersession_waivers.yaml (skip if a sibling build added it);
+      dq_tombstones config/agent/data_quality/dq_tombstones.yaml; ducklake_version config/lambda/ducklake/version.yaml; feature_flags config/feature_flags.yaml (skip
+      if a sibling build added it); fidelity_baseline config/agent/data_quality/decisions/fidelity_baseline.yaml; mypy_baseline config/mypy_baseline.yaml; ops_decisions
+      config/agent/data_quality/decisions/ops_decisions.yaml; ops_execution_plans config/agent/data_quality/decisions/ops_execution_plans.yaml; ops_recommendations
+      config/agent/data_quality/decisions/ops_recommendations.yaml; orphan_baseline config/agent/data_quality/decisions/orphan_baseline.yaml; parser_versions config/telemetry/parser_versions.yaml
+      (skip if a sibling build added it); persona_image config/persona_image.yaml (skip if a sibling build added it); persona_verdict_egress config/persona_verdict_egress.yaml
+      (skip if a sibling build added it); roadmap_liveness_baseline config/roadmap_liveness_baseline.yaml; schedules config/lambda/scheduled_workflow_dispatcher/schedules.yaml;
+      sensitive_value_detectors config/sensitive_value_detectors.yaml; source_registry config/agent/data_quality/source_registry.yaml; status_sources config/telemetry/status_sources.yaml;
+      structural_size_budgets config/structural_size_budgets.yaml (skip if a sibling build added it). Rows a sibling build already added are skipped (the uniqueness
+      rule refuses a second row for one target); a name differing from a sibling''s for the same target takes the sibling''s. Field_semantics and field_semantics_static
+      are rec-6021''s and rec-6116''s, module_costs rec-6025''s. One amendment_log row (field_add).'
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: 'Exact row scripts/checks/hygiene/_config_role_reads.py: repository_only with reasons {basis: upstream_release_qa, why: ''Counts literal reads of roled
+      config files in this repository (rec-6110).''}, beside the _repo_paths.py row; one amendment_log row (field_add). No destinations change (no config/ file is
+      added, moved or removed).'
+  - file: scripts/checks/hygiene/_config_role_reads.py
+    action: Create
+    purpose: 'The config-role-reads leg (Decision 301 cl.5): check_config_role_reads(root, base, failed) -> int. Roled targets are head''s path-roles rows whose repository-relative
+      path starts with config/ (a directory row covers every path under it). Over the diff''s changed .py pairs under _repo_paths.TREES (reusing _repo_paths._pairs,
+      so renames and untracked files count), skipping files the Lambda manifests package (scripts.lambda_manifest.derive_lambda_file_patterns, which today covers
+      src/), it counts _repo_paths.path_sites sites of form path or glob (never manifest) whose literal is a roled target or lies under one, on both sides, both under
+      head''s role table. A module whose head count exceeds its base count fails with module, lines, literals and the remedy (read it through scripts.paths.role_rel).
+      census_count(root) returns the tracked-tree total for --census. Stdlib, PyYAML and first-party only; no raise at import.'
+    new_imports:
+      - scripts.checks.hygiene._repo_paths
+      - scripts.lambda_manifest
+      - scripts.paths
+  - file: scripts/checks/hygiene/validate_file_location_roots.py
+    action: Modify
+    purpose: 'Calls _config_role_reads.check_config_role_reads(tree, base, failed) after the zero lock when a base resolves and adds its scanned count to registry.examined;
+      --census prints ''config role reads: N''. Docstring gains a four-line Fourth counter paragraph (rec-6110) naming its blind spots (those of _repo_paths, Lambda-packaged
+      modules and stdlib-only runner scripts excused by not being converted). Net SLOC within budget.'
+    new_imports:
+      - scripts.checks.hygiene._config_role_reads
+  - file: tests/checks/hygiene/test_config_role_reads.py
+    action: Create
+    purpose: 'Acceptance file: git-fixture cases for the leg (new literal fails, kept or removed literal passes, new module fails, manifest and glob-under-unroled
+      and Lambda-packaged sites do not count, a role added in the same diff counts on both sides), a byte-identity case (each role this plan adds resolves to the
+      literal it replaced), a real-tree case (every reader module this plan converts holds zero counted sites), a classification case (the leg module resolves repository_only
+      with its reason), and the bundle-equality case (src/common/ducklake_version.py''s default path and src/data/handlers/workflow_dispatcher_handler.py''s REGISTER_PATH,
+      relative to the repository root, equal role_rel(''ducklake_version'') and role_rel(''schedules'')).'
+  - file: scripts/checks/ci_guards/_workflow_shell_bodies.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: _BASELINE_REL_PATH (l.41) -> composite_action_body_baseline.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/ci_guards/validate_bootstrap_apply.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: the trigger-path set entry config/aws-region (l.67) -> aws_region; config/iam-invariants.json
+      and config/terraform-version stay literal (stays home, no shipping reader; Decision 301 cl.5 last sentence).'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/ci_guards/validate_claude_p_retry_wrapper.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: CAPTURE_FILE (l.16) -> capture.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/ci_guards/validate_project_region.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: the region file join (l.92) -> aws_region.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/contracts/validate_actions_capacity.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: the source_registry.yaml join (l.67) -> source_registry.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/contracts/validate_arrival_expectations.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: _TAXONOMY (l.25) -> ci_rca_taxonomy; it becomes taxonomy_rel(), which its
+      test imports.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/contracts/validate_composite_action_shape_rosters.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: _BASELINE_CONFIG_REL_PATH (l.41) -> composite_action_body_baseline.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/decisions/append_only_census.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: _LEDGER_REL (l.36) -> decision_census.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/decisions/append_only_census_recs.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: _LEDGER_REL (l.34) -> decision_census, including the grep command string and
+      the scope row it builds (byte-identical).'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/decisions/consolidation_inventory/_structured.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: RECORDS_REL (l.25) -> role_rel(''verification_registry'') + ''entries''; WAIVERS_REL
+      (l.27) -> decision_supersession_waivers; BUDGET_RELS (l.35) -> prose_budgets and structural_size_budgets; the bare ''config'' literal (l.345) names no roled
+      file and stays.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/decisions/standards_census.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: EXEMPTIONS_REL (l.28) -> decision_options_exemptions; BUDGETS_REL (l.29) ->
+      structural_size_budgets.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/hygiene/derived_list_rank.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: the two budget joins (l.67, l.83) -> structural_size_budgets and sloc_budgets.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/hygiene/validate_status_line_emitters.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: ROSTER_PATH (l.12) -> status_sources; it becomes roster_rel(), which its test
+      imports.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/misc/_persona_verdict_container.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: LIST_FILE (l.43) -> persona_verdict_egress; it becomes list_rel(), which its
+      test imports.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/misc/coverage_baseline.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: _BASELINE_REL_PATH (l.60) -> coverage_baseline.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/misc/validate_capture_coverage.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: AGENTS, CAPTURE, IMAGE and SOURCES (l.18-22) -> agents, capture, persona_image
+      and source_registry.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/misc/validate_persona_verdict_egress.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: LIST_FILE (l.38) and the two required-input entries (l.64-65) -> persona_verdict_egress
+      and persona_image; LIST_FILE becomes list_rel(), which its two tests import.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/misc/validate_schedule_register.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: REGISTER (l.19) -> schedules.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/ops_governance/check_source_registry.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: the registry join (l.65) -> source_registry.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/checks/roadmap/validate_roadmap_liveness.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: _BASELINE_REL_PATH (l.31) -> roadmap_liveness_baseline.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/ci/ducklake_inputs.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: LAYER_INPUT (l.35) -> ducklake_version; it becomes layer_input(), which its
+      test imports.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/ci_rca/coverage.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: TABLE_REL (l.32) -> ci_rca_coverage; it becomes table_rel(), which two tests
+      import.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/ci_rca/evidence/__init__.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: the config.personal.yaml join (l.71) -> config_personal.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/ci_rca/taxonomy.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: _TAXONOMY_PATH (l.18, ROOT-joined) -> a call-time taxonomy_path() joining
+      role_rel(''ci_rca_taxonomy'') onto ROOT; three tests that read it follow.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/cost_reconciliation.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: DEFAULT_CONFIG_PATH (l.33) -> cost_reconciliation; it becomes default_config_path(),
+      which its test imports.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/import_governance.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: the capabilities join (l.267) -> executor_capabilities.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/personas/dual_run/count.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: IMAGE (l.239) -> persona_image.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/smoke_test_inference_credentials.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: DEFAULT_REGION_PATH (l.31, a parents[1] module-location root) -> role(''aws_region'')
+      at call time, which also removes one module-location root.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/telemetry_capture/switch.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: SWITCH_FILE (l.13) -> capture; it becomes switch_rel(), which its test imports.
+      The origin/main read of the switch keeps reading the same path string.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/telemetry_fact_index/sources.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: _PARSER_VERSIONS_REL (l.17) -> parser_versions.'
+    new_imports:
+      - scripts.paths
+  - file: scripts/telemetry_verify/session_presence.py
+    action: Modify
+    purpose: 'Reads through roles at call time, byte-identical paths and messages here: CONFIG (l.35) -> arrival; it becomes config_rel(), which its test imports.'
+    new_imports:
+      - scripts.paths
+  - file: tests/checks/contracts/test_validate_arrival_expectations.py
+    action: Modify
+    purpose: reads check._TAXONOMY; uses taxonomy_rel(). Assertions unchanged.
+  - file: tests/checks/hygiene/test_validate_status_line_emitters.py
+    action: Modify
+    purpose: reads ROSTER_PATH; uses roster_rel(). Assertions unchanged.
+  - file: tests/checks/misc/test__persona_verdict_container.py
+    action: Modify
+    purpose: reads LIST_FILE; uses list_rel(). Assertions unchanged.
+  - file: tests/checks/misc/test_validate_persona_verdict_egress.py
+    action: Modify
+    purpose: reads LIST_FILE; uses list_rel(). Assertions unchanged.
+  - file: tests/ci/test_persona_verdict_egress.py
+    action: Modify
+    purpose: reads LIST_FILE; uses list_rel(). Assertions unchanged.
+  - file: tests/test_ducklake_inputs.py
+    action: Modify
+    purpose: reads LAYER_INPUT; uses layer_input(). Assertions unchanged.
+  - file: tests/checks/misc/test_validate_ci_rca_coverage.py
+    action: Modify
+    purpose: reads TABLE_REL; uses table_rel(). Assertions unchanged.
+  - file: tests/test_ci_rca_coverage.py
+    action: Modify
+    purpose: reads TABLE_REL; uses table_rel(). Assertions unchanged.
+  - file: tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py
+    action: Modify
+    purpose: reads _TAXONOMY_PATH; uses taxonomy_path(). Assertions unchanged.
+  - file: tests/checks/ci_guards/test_validate_dependabot_config.py
+    action: Modify
+    purpose: reads _TAXONOMY_PATH; uses taxonomy_path(). Assertions unchanged.
+  - file: tests/checks/hygiene/test_validate_raises_reporting.py
+    action: Modify
+    purpose: reads _TAXONOMY_PATH; uses taxonomy_path(). Assertions unchanged.
+  - file: tests/test_cost_reconciliation.py
+    action: Modify
+    purpose: reads DEFAULT_CONFIG_PATH; uses default_config_path(). Assertions unchanged.
+  - file: tests/telemetry_capture/test_switch.py
+    action: Modify
+    purpose: reads SWITCH_FILE; uses switch_rel(). Assertions unchanged.
+  - file: tests/telemetry_verify/test_session_presence.py
+    action: Modify
+    purpose: reads CONFIG; uses config_rel(). Assertions unchanged.
+bundled_recommendations:
+  - rec-6110
+followon_recs:
+  - rec-6160
+  - rec-6161
+infrastructure_dependencies: []
+acceptance_criteria:
+  - docs/contracts/path-roles.yaml holds a role for every config file whose destinations home is not stays or retire, plus persona_image, persona_verdict_egress and
+    ducklake_version (stays, read by shipping modules); field_semantics, field_semantics_static and module_costs come from rec-6021, rec-6116 and rec-6025.
+  - Every module in scope reads its config files through scripts.paths roles; paths, messages and compared keys stay byte-identical in this repository.
+  - validate_file_location_roots fails a changed module whose literal reads of roled config files rise over the base, and --census reports the tracked total.
+  - The two Lambda-bundled readers' default paths equal their roles under test.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance nodes. On origin/main the file does not exist (collection error); on HEAD all pass.
+    command: bin/venv-python -m pytest tests/checks/hygiene/test_config_role_reads.py::test_new_literal_of_roled_file_fails tests/checks/hygiene/test_config_role_reads.py::test_kept_or_removed_literal_passes
+      tests/checks/hygiene/test_config_role_reads.py::test_new_module_literal_fails tests/checks/hygiene/test_config_role_reads.py::test_manifest_glob_and_lambda_sites_do_not_count
+      tests/checks/hygiene/test_config_role_reads.py::test_role_added_in_diff_counts_both_sides tests/checks/hygiene/test_config_role_reads.py::test_roles_resolve_to_replaced_literals
+      tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal tests/checks/hygiene/test_config_role_reads.py::test_lambda_bundle_defaults_equal_roles
+      tests/checks/hygiene/test_config_role_reads.py::test_leg_module_is_repository_only -q
+    expected: All nine pass.
+    fix_if: A failure - fix the leg, the role rows or the conversion, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: config-role-reads
+  - step: 2
+    phase: pre-deploy
+    action: Run the suites of every changed module and test, the role-rule suites and the file-location-roots suite.
+    command: bin/venv-python -m pytest tests/checks/hygiene tests/checks/ci_guards tests/checks/contracts tests/checks/decisions tests/checks/misc tests/checks/ops_governance
+      tests/checks/roadmap tests/checks/typing tests/test_paths_roles.py tests/test_ducklake_inputs.py tests/test_ci_rca_coverage.py tests/ci_rca tests/test_cost_reconciliation.py
+      tests/telemetry_capture tests/telemetry_verify tests/telemetry_fact_index tests/personas tests/ci -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier selects these suites on change through the changed modules' pre_globs and the affected-test channels.
+  - step: 3
+    phase: pre-deploy
+    action: Prove the live role, release-table and file-location checks pass, and read the remaining count.
+    command: bin/venv-python -c "from scripts.checks.contracts.validate_project_configuration import validate_project_configuration as c; from scripts.checks.contracts.validate_release_classification
+      import validate_release_classification as r; from scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v; f = []; c(f);
+      r(f); v(f); assert not f, f; print('LIVE_CHECKS_OK')" && bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots --census
+    expected: LIVE_CHECKS_OK, then a census whose last line reports the config role reads still owned by other plans (rec-6160 drives it to zero).
+    fix_if: A finding - fix the role or classification rows or the conversion; never relax a check.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: All three checks run in the fast tier on every PR, which is the live proof.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 5
+    phase: pre-deploy
+    action: Run the full tier before hand-off (tracked background run, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and the full tier runs post-merge on main.
+test_obligations:
+  - source: docs/contracts/path-roles.yaml
+    behavior: Each role this plan adds resolves to the literal it replaced and passes the role rules.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_roles_resolve_to_replaced_literals
+    red_green_expectation: red before (file absent; role_rel raises UnknownRole for the new roles), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: The new leg module resolves repository_only with a checked reason.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_leg_module_is_repository_only
+    red_green_expectation: red with the module and no row (the scripts/checks/ default is core_engine, so the leg would ship), green with the row
+  - source: scripts/checks/hygiene/_config_role_reads.py
+    behavior: A literal read of a roled config file that rises in a changed module fails; kept, removed, manifest, Lambda-packaged and unroled literals do not.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_new_literal_of_roled_file_fails
+    red_green_expectation: red before (no leg), green after
+  - source: scripts/checks/hygiene/validate_file_location_roots.py
+    behavior: The check runs the leg on every diff with a base.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_new_module_literal_fails
+    red_green_expectation: red before (the check does not count config reads), green after
+  - source: tests/checks/hygiene/test_config_role_reads.py
+    behavior: The acceptance file itself.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_kept_or_removed_literal_passes
+    waiver_reason: The acceptance file is the evidence; it has no test of its own.
+  - source: scripts/checks/ci_guards/_workflow_shell_bodies.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/ci_guards/validate_bootstrap_apply.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/ci_guards/validate_claude_p_retry_wrapper.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/ci_guards/validate_project_region.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/contracts/validate_actions_capacity.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/contracts/validate_arrival_expectations.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/contracts/validate_composite_action_shape_rosters.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/decisions/append_only_census.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/decisions/append_only_census_recs.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/decisions/consolidation_inventory/_structured.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/decisions/standards_census.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/hygiene/derived_list_rank.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/hygiene/validate_status_line_emitters.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/misc/_persona_verdict_container.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/misc/coverage_baseline.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/misc/validate_capture_coverage.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/misc/validate_persona_verdict_egress.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/misc/validate_schedule_register.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/ops_governance/check_source_registry.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/checks/roadmap/validate_roadmap_liveness.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/ci/ducklake_inputs.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/ci_rca/coverage.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/ci_rca/evidence/__init__.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/ci_rca/taxonomy.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/cost_reconciliation.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/import_governance.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/personas/dual_run/count.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/smoke_test_inference_credentials.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/telemetry_capture/switch.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/telemetry_fact_index/sources.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+  - source: scripts/telemetry_verify/session_presence.py
+    behavior: Reads its config files through roles; byte-identical paths and messages.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_config_role_reads.py::test_converted_modules_hold_no_roled_literal
+    red_green_expectation: red before (the module quotes a roled config path), green after
+constraints:
+  - 'Never edit a boundary_patterns file (config/agent/executor/capabilities.yaml boundary_patterns: scripts/checks/misc/sensitive_value_detectors.py, scripts/checks/contracts/validate_tier_a_amendment_guard.py,
+    scripts/checks/executor/) or a config/ file; rec-6160 owns those reads.'
+  - Never edit a module a merged-but-unbuilt resolver plan converts (context lists them); rec-6160 re-points them after those builds land.
+  - Leave stdlib-only runner scripts (scripts/ci/deploy_gate.py, scripts/ci/persona_image_changed.py), exact-file pin tables (_retired_identity.py SWEEP_PINS, terraform_hcl_screen_policy.py
+    config_files) and Lambda-packaged modules literal; rec-6160 decides them.
+  - 'No role read at import time: a module constant becomes a call-time role_rel read or a zero-argument function (AGENTS.md no import raise).'
+  - Never loosen a test or assertion (Decision 235); a test that read a deleted constant calls its replacement with the same assertion.
+  - No new check name, no new CI job, no budget raise (Decision 128); decompose if a module crosses its budget.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - 'Decision-scout: pending (round 1 recorded in gate_rounds).'
+  - 'red_overlap on 49b646fd: blocked (slo_breached) by rec-6140 (main''s validate_graduated_rerun red, past its 4 h SLO) with no shared paths; deferral: this plan
+    touches none of that red''s files and ci-rca owns its repair (Decision 226).'
+  - Approach approved by the operator 2026-12-08 00:22Z ("write the plan"); blind consult forks 1-5 adopted, fork 6 (skip settings-file roles) declined because three
+    of the four settings files have shipping readers, so cl.5 already requires their roles.
+  - 'Census on 49b646fd (_repo_paths.path_sites over non-test .py): 152 literal config/ sites in 100 modules; about 64 sit in modules the unbuilt resolver plans convert:
+    contracts-checks (rec-6021), decisions-checks (rec-6022), misc-roadmap-ops-checks (rec-6023), deps-verification-checks (rec-6025, PR #2850), small-check-domains
+    (rec-6026), ops-portal-sync (rec-5949, PR #2862), persona-host, persona-chain, persona-entry-egress, approved-text and preflight resolver plans, and session-reads
+    (PR #2730).'
+  - 'Sibling role names reused with skip-if-present: data_quality, decision_supersession_waivers, feature_flags, parser_versions, persona_image, persona_verdict_egress,
+    structural_size_budgets. Tell those builds a row may already exist.'
+  - The data_quality folder holds files bound for three homes (release, instance, split), so each gets its own role (consult fork 1); the folder role stays for folder-shaped
+    reads. The data_quality_models/_execute/_runner trio (module-location root, _DQ_DIR patched across the runner tests) is left to rec-6160 beside T1.6 c7, which
+    retires the manifests.
+  - 'Shrink-only per module against the base, both sides under head''s roles (the _zero_lock pattern, Decision 187 cl.1): it never reddens a sibling build and needs
+    no pending list (consult fork 3).'
+  - 'Agreed with the ops-store schema thread (rec-6116, c48): it owns the field_semantics roles and readers; this plan takes version.yaml.'
+  - 'Line-local overlaps: rec-6097 edits scripts/telemetry_capture/switch.py; rec-6109 edits config.personal.yaml keys; persona-entry-egress-onto-resolver edits validate_file_location_roots.py;
+    rebase onto whichever lands first.'
+  - 'scripts/verification_graduation.py is left to rec-6113 (its loader moves with the registry). validate_composite_action_shell_bodies.py and typing/mypy_baseline.py
+    are left to rec-6160: both define check_accounting_baseline checks, so touching them owes the examined()/skipped() adoption (Decision 170 touch-it-fix-it).'
+  - 'Graduated shards kept unchanged (their node ids and commands stay valid; no test node is renamed): arrival-config-excuses-07cb0d3b-session, arrival-config-excuses-rec-5004-key,
+    arrival-config-excuses-rec-5194-session, arrival-config-excuses-reopened-rec-5055-session, arrival-config-records-rec-5055-lost-window, arrival-config-records-rec-5144-lost-window,
+    arrival-config-records-rec-6049-lost-window, arrival-expectations-validator, capture-switch-reads-main, ci-rca-coverage-derive, ci-rca-coverage-gate, dependabot-denylist-excluded-from-pip-groups,
+    dependabot-real-config-excludes-denylisted-deps, ontheloop-placeholder-invariants, persona-verdict-fallback-run-guards, persona-verdict-fixture-run-guards, recs-consumers-read-live-rows,
+    rule-grammar-advisory-leg, session-presence-normalise-key, status-line-emitters, telemetry-arrival-oracle, telemetry-capture-ci-gate.'
+  - Non-Python readers (workflows, Terraform, shell, build manifests) stay literal; rec-6161 adds a tracked-path check before the first move (consult fork 2).
+  - A role-only diff does not select the converted checks under --pre (their pre_globs name config paths, not path-roles.yaml); each move plan adds path-roles.yaml
+    to its readers' pre_globs or relies on the full tier.
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - Re-read path-roles.yaml on origin/main and skip any role a sibling build already added
+  - Re-run the census and drop from scope any module a sibling build already converted
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Add the role rows and the release-classification row and reason, each file with its amendment_log row.
+  - Write scripts/checks/hygiene/_config_role_reads.py and call it from validate_file_location_roots.py; write the acceptance file's fixture cases first and see them
+    fail.
+  - Convert each reader module as its scope row says, keeping every path, message and compared key byte-identical; update each importer in the same commit.
+  - Execute Verification Plan -- run each step; loop until pass (Decision 55).
+  - 'The build squash commit carries ''Resolves: rec-6110''.'
+  - 'Report: what was implemented, verification results, and the census count left for rec-6160.'
+rollback: Revert the squash commit; the role and classification rows are additive and every converted read resolves to today's literal.
