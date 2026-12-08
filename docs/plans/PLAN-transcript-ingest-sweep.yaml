@@ -35,7 +35,8 @@ scope:
       a resource-based policy", matched inside the adapter, which never returns the message: it carries ARNs);
       "readable", "no_such_key" or "access_denied_other" is fence=fail; "error" or any other token is fence=error.
       (2) Writer readiness: describe through scripts.telemetry_capture.transport.make_client; ingest_staged_transcripts
-      missing from actions is writer=unready, red, and step 4 makes no verb call.
+      missing from actions, make_client raising CaptureUnavailable, a non-200 or transport-failed describe, or a
+      non-object body is writer=unready, red, and step 3 makes no verb call; none of these aborts steps 3 (listing) or 4.
       (3) Delivery from S3, before accounting: S3BlobStore.list_staged over the persona-verdict v1 prefix (all pages; its
       BlobStoreUnavailableError or BlobStoreAccessError is s3_listing=incomplete, red, and step 3 is skipped). Each key is
       parsed back to (run_id, run_attempt, job, route) by staging's own patterns (an unparseable key is red on every pass until it leaves the
@@ -62,7 +63,8 @@ scope:
       Prints only fixed tokens, counts, run ids, attempts, job and route names and stamps: per route "end run=<id>
       attempt=<n> job=<job> route=<route> outcome=<token>", per run "account run=<id> attempt=<n> outcome=<token>
       staged=<k>" (k = the run's staged status count, which rec-6084's after-merge step compares with the writer's
-      ingested tuples), "fence=<pass|fail|error>", and one PERSONA_TRANSCRIPT_INGEST summary of every counter (with
+      ingested tuples), "fence=<pass|fail|error>", and one PERSONA_TRANSCRIPT_INGEST summary of every counter (with rate_remaining, from one uncounted /rate_limit
+      read at pass end, and
       cursor=present|missing); never a URL, host, bucket, key, response body or exception message (Decision 290 cl.2).
       Exit 1 on any red token, fence other than pass, writer unready or either listing incomplete; a top-level exception
       prints only its class name. A missing cursor (first deploy or a lost cache) is not red by itself: every listed key
@@ -114,7 +116,8 @@ scope:
       {rid: {attempt, class, recorded_at}}, shas: {sha: {era, recorded_at}}, keys: {"<rid>/<attempt>/<job>/<route>":
       {state: done|held|deferred, outcome, last_modified, first_seen, recorded_at}}}; load (a missing or malformed file
       loads empty and reports missing), save atomically (tmp + os.replace), prune runs, unreadable and shas at 48 h and
-      keys at 8 days (past the 7-day staging expiry). Holds only run ids, attempts, job and route names, sha hex, class
+      a key at 8 days only once it is absent from a complete listing (S3 lifecycle expiry is asynchronous, so a done key
+      still listed is kept and never re-offered). Holds only run ids, attempts, job and route names, sha hex, class
       tokens and stamps. Reuses telemetry_send_cursor's _stamp and _parse by import.
     new_imports: [scripts.personas.telemetry_send_cursor]
   - file: scripts/personas/transcript_ingest_reconcile.py
@@ -124,13 +127,14 @@ scope:
       telemetry_send_reconcile.listed_runs (GitHub's listing of main's admitted persona-verdict runs, read here, not by the
       sweep); account and end tokens per run and route come from the persona-telemetry-send.yml job logs
       (telemetry_send_reconcile._collect and _job_log, imported). Per route the final token is the highest-ranked one
-      seen, not the last: ingested and nothing_owed rank above held and deferred, so a key ingested before or after its
+      seen, not the last (per run: a recorded account outcome outranks deferred_run and held; per route: ingested and nothing_owed rank above held and deferred, so a key ingested before or after its
       run was accounted ends ingested; ingested also ranks above the streak reds held_streak and aging (a later delivery
-      cures them); every other red ranks above ingested, held and deferred. Classes each listed run: delivered
+      cures them); every other red ranks above ingested, held and deferred). Classes each listed run: delivered
       (every route ingested or nothing_owed), pre_capture, red, the named losses (no_artifact rec-5785, upload_failed
       rec-6128), and failing classes held_at_close, deferred_at_close and unaccounted (a listed run with no account line).
       It refuses to classify (too_early, exit 1) when the newest sweep run it read started less than 1 h after the newest
-      listed run's updated_at, so a run that completed late is never read as unaccounted. One
+      listed run's updated_at (read by re-listing through telemetry_send_reconcile._collect with the same admit filter,
+      since listed_runs returns ids only), so a run that completed late is never read as unaccounted. One
       PERSONA_TRANSCRIPT_RECONCILE line of counts, then "unaccounted run=<id>" lines; exit 1 on a failing class, too_early
       or a failed read; fixed tokens only.
     new_imports: [scripts.personas.telemetry_send_reconcile, scripts.personas.telemetry_send_cursor]
@@ -162,18 +166,22 @@ scope:
     action: Modify
     purpose: >-
       SA-14 gains the contents API read at a run's head_sha (the capture-era marker) and names
-      PLAN-transcript-ingest-sweep.yaml; a coupling note that the sweep lists the staging prefix with the CI branch role's
-      existing s3:ListBucket (keys content-free by rec-6081's Decision cl.1); one new amendment_log entry
-      (PLAN-transcript-ingest-sweep, rec-6170: SA-14 names the contents read at head_sha and the staging listing).
+      PLAN-transcript-ingest-sweep.yaml, staying under the row's 800-byte ceiling (about 789 B measured with
+      _structural_assumptions.row_bytes; the staging-listing note goes in the ports.yaml row, not here); one new
+      amendment_log entry (PLAN-transcript-ingest-sweep, rec-6170: SA-14 names the contents read at head_sha).
   - file: docs/contracts/ports.yaml
     action: Modify
     purpose: >-
       PC-01's sweep entry adds the transcript ingest call to the writer, and one new coupling_findings row in PC-06's
-      precedent shape (ports [content_blobs], status open, owning_item "T4.23:c7" like PC-06, Decision 212 cl.3; the next
+      precedent shape (ports [content_blobs, ops_verbs], as PC-06: the sweep reaches staged objects only
+      through the content_blobs s3 adapter and hands their identity to the writer's ops_verbs ingest verb, which reads
+      them through the same adapter; status open, owning_item "T4.23:c7" like PC-06, Decision 212 cl.3; the next
       free PC id) records that scripts/personas/transcript_ingest.py builds the content_blobs s3 adapter for the staging reads (through
       rec-6084's make_staging_store, rooted at the staging prefix, not BlobRoot.from_env's telemetry-blobs root; rec-6084
       owns that constructor), and that the fence-effect guard is meaningful only on the s3 adapter (probe_staged maps
-      S3's 403 context to its token inside the adapter; a local adapter has no bucket policy to probe); one new
+      S3's 403 context to its token inside the adapter; a local adapter has no bucket policy to probe), and that the
+      sweep lists the staging prefix with the CI branch role's existing s3:ListBucket (keys content-free by rec-6081's
+      Decision cl.1); one new
       amendment_log entry
       (PLAN-transcript-ingest-sweep, rec-6170: PC-01 adds the transcript ingest; the staging-read adapter coupling).
   - file: tests/personas/test_transcript_ingest.py
@@ -211,8 +219,9 @@ scope:
     action: Create
     purpose: >-
       test_reconcile_accounts_every_listed_run (delivered, pre_capture, red and named-loss classes from account and end
-      lines; ingested outranks a later held or deferred line for the same route) and
-      test_reconcile_fails_on_held_deferred_unaccounted_too_early_or_read_failure.
+      lines, with the send sweep's own end lines in the same log fixture: only lines carrying job= and route= are read,
+      and telemetry_send_reconcile's END pattern matches no ingest end or account line; ingested outranks a later held or
+      deferred line for the same route) and test_reconcile_fails_on_held_deferred_unaccounted_too_early_or_read_failure.
   - file: tests/ci/test_persona_verdict_unpublished_hosts.py
     action: Modify
     purpose: >-
@@ -276,7 +285,12 @@ item_outcomes:
       day -> runtime check, the deferred and aging counters (the send sweep's 235 rows documents in about 48 h undercount,
       given its open losses rec-6033 and rec-5984)
     capacity_per_pass: assumed 60 verb calls in the 300 s budget -> runtime check, the deferred and aging counters
-    passes_per_day: 24 (EventBridge dispatch hourly at :23, every hour 2026-12-07 19:23Z..2026-12-08 13:23Z)
+    passes_per_day: >-
+      24 (EventBridge dispatch hourly at :23, every hour 2026-12-07 19:23Z..2026-12-08 13:23Z). GitHub API budget:
+      GITHUB_TOKEN's primary limit is 1,000 requests an hour per repository (GitHub REST rate-limit docs, read
+      2026-12-08), shared by every workflow; ingest adds at most 200 counted GETs plus about 5 uncounted listing and
+      rate-limit reads a pass beside the send sweep's 200, and the summary prints rate_remaining from its last
+      /rate_limit read so usage is measured live
     deadline: >-
       7 days (staging expiry); aging reds at 5 days. Worst case: a lost cursor re-offers every listed key, up to 7 days of arrivals (about 6300 at the assumed 900 a day); at 60 a
       pass against about 37.5 arriving an hour the replay drains in about 280 passes, so already-ingested keys over 5 days
@@ -376,7 +390,7 @@ verification_plan:
       The first persona-telemetry-send run created after the merge time prints the ingest summary with fence=pass,
       writer=ready, both listings complete and exit 0 (a missing first cursor is not red by design).
     command: >-
-      MT=<merge time, UTC ISO>; R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&per_page=30"
+      : "${MT:?set MT to the merge time, UTC ISO}" && R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&per_page=30"
       --jq "[.workflow_runs[] | select(.created_at > \"$MT\" and .status == \"completed\")] | last | .id") && test -n "$R"
       && J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs --jq '.jobs[0].id') && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
       | grep -E 'fence=|PERSONA_TRANSCRIPT_INGEST|account run='
@@ -591,6 +605,21 @@ gate_rounds:
       - {id: untraced-rec-6084-interface, severity: nit, origin: judgement, anchor: "pre_implementation_checklist", subject: "LastModified from list_staged and the probe tuple; confirmed by rec-6084 15:37Z and named in the checklist", disposition: applied-wording}
       - {id: staging-disabled-recorded-done, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes", subject: "staging_disabled reds every pass, never recorded done", disposition: applied-wording}
       - {id: recon-send-lines-fixture, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_transcript_ingest_reconcile.py]", subject: "fixture includes send-sweep end lines; only job=/route= lines are read", disposition: build-note}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    findings:
+      - {id: 5d-ports-single-port, severity: blocking, origin: mechanical, anchor: "scope[docs/contracts/ports.yaml].purpose", subject: "a coupling row must name two ports; now [content_blobs, ops_verbs] as PC-06", disposition: fixed}
+      - {id: 5d-sa14-row-limit, severity: nit, origin: mechanical, anchor: "scope[docs/contracts/structural-assumptions.yaml].purpose", subject: "SA-14 800 B ceiling; listing note moved to the ports row", disposition: applied-wording}
+      - {id: 5d-recon-listed-runs-updated-at, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest_reconcile.py].purpose", subject: "updated_at for too_early read via _collect", disposition: applied-wording}
+      - {id: 5d-writer-readiness-forms, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "describe failure forms and the step reference", disposition: applied-wording}
+      - {id: 5d-key-prune-vs-lifecycle-lag, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest_cursor.py].purpose", subject: "prune a key only once absent from a complete listing", disposition: applied-wording}
+      - {id: 12c-vp5-placeholder, severity: nit, origin: mechanical, anchor: "verification_plan step 5", subject: "MT guard instead of a placeholder", disposition: applied-wording}
+      - {id: 298-github-token-rate-budget, severity: nit, origin: judgement, anchor: "item_outcomes.drain", subject: "state the GITHUB_TOKEN limit and print rate_remaining", disposition: applied-wording}
+      - {id: 5d-send-reconcile-regex-pin, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_transcript_ingest_reconcile.py].purpose", subject: "pin that the send reconcile END pattern matches no ingest line", disposition: applied-wording}
+      - {id: 5d-recon-run-level-rank, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest_reconcile.py].purpose", subject: "run-level account precedence", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
