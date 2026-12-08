@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts.checks.contracts import _population
 from scripts.checks.contracts._evaluator_coverage import CoverageRow, LiveTable
 from scripts.contracts_schema import EvaluatorSpec
