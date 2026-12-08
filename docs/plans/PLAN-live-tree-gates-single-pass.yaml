@@ -42,10 +42,13 @@ scope:
   - file: scripts/checks/contracts/validate_contract_drift.py
     action: Modify
     purpose: >-
-      In validate_contract_drift, build the index at most once per call: a local lazy holder that calls
-      _population.check_module_index(<root>) on the first Class D contract whose evaluator is a check, where <root> is the
-      same root the gate passes to the existing _population.resolve_evaluator call (root=_common.ROOT at line ~280 today;
-      the project root if rec-6021's resolver plan builds first), and pass check_module_resolver=<index>.get to that call. No other
+      In validate_contract_drift, build the index at most once per call and only when it is needed: a local lazy holder
+      that calls _population.check_module_index(<root>) the first time resolve_evaluator actually calls its resolver,
+      where <root> is the same root the gate passes to the existing _population.resolve_evaluator call (root=_common.ROOT
+      at line ~280 today; the project root if rec-6021's resolver plan builds first), and pass
+      check_module_resolver=lambda n: <holder>().get(n) to that call. The walk is therefore never paid by a gate call
+      whose resolve_evaluator is stubbed (test_subject_uniqueness.py, test_pass_two.py,
+      test_amendment_retention_wiring.py) or returns early for an unregistered or unsequenced check. No other
       change; every contract basename literal stays in place (Decision 168 evaluator resolution), and the printed
       census and failure lines are unchanged.
     new_imports: []
@@ -80,9 +83,14 @@ scope:
       The coverage gate's mapped test for _population.py (map_source_to_test; 100% required, no coverage_baseline
       entry), so it alone must execute every new line. Add one compact tmp-tree test of check_module_index (within the
       file's 19 SLOC headroom; Decision 128): scripts/checks/a.py registers x through @registry.register("x") and also
-      holds a bare registry.register("y")(f) call, scripts/checks/b.py registers x through @register(name="x") and y
-      through @register("y") on a function nested inside another function (pinning the ast.walk reach), scripts/checks/c.py has a syntax error; the index maps x to a.py and y to b.py, c.py is
-      skipped, and a root with no scripts/checks gives {}. Existing tests and the graduated shards
+      holds a bare registry.register("y")(f) call, scripts/checks/b.py registers x through @register(name="x"), z only
+      through @register(name="z"), and y through @register("y") on a function nested inside another function (pinning
+      the ast.walk reach), scripts/checks/c.py has a syntax error; the index maps x to a.py, y to b.py and z to b.py
+      (pinning the name= leg, which x alone cannot, since a.py shadows it), c.py is skipped, a root with no
+      scripts/checks gives {}, and _find_check_module gives the same module for x, y and z. Write each module text as a
+      compact single-line string so the test fits. If it still does not fit, the Decision 128 fallback is to move an
+      existing test whose _population lines the remaining mapped tests also execute into test__population_index.py
+      (the coverage gate confirms 100% still holds); never raise the budget. Existing tests and the graduated shards
       evaluator-coverage-live-surfaces and evaluator-matcher-rejects-prose-literal stay as they are.
   - file: tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py
     action: Modify
@@ -108,8 +116,8 @@ followon_recs: [rec-6137, rec-6138, rec-6151]
 infrastructure_dependencies: []
 acceptance_criteria:
   - check_module_index equals a one-pass reference built with the existing _call_registers_name predicate on the live
-    tree, agrees with _find_check_module on sampled names and on a tmp tree with duplicate, keyword, non-decorator and
-    unparseable cases, and parses each scripts/checks module once.
+    tree, agrees with _find_check_module on sampled names and on a tmp tree with duplicate, keyword-only, nested,
+    non-decorator and unparseable cases (the index and _find_check_module give the same module for each name), and parses each scripts/checks module once.
   - _population.py stays at 100% coverage from its mapped test, tests/checks/contracts/test__population.py.
   - One validate_contract_drift call builds the check-module index at most once.
   - One validate_account_credential_inventory run parses each ref target file at most once, and an unparseable target
@@ -118,7 +126,8 @@ acceptance_criteria:
     branch's merge-base with origin/main.
   - On the build PR's GitHub pr-validate run, validate_contract_drift takes at most 8 s (16.6-31.5 s on the 12
     pr-validate runs of 2026-12-07/08, median about 24 s), where a check absent from the manifest's ten kept
-    phase_times counts at the smallest kept time.
+    phase_times counts at the smallest kept time (absent with the smallest kept time over 8 s is reported as
+    inconclusive, step 6's ratio then deciding).
   - The five heavy test files plus every test file this plan creates or edits sum, in junit time at HEAD, to at most
     40% of the same set at the branch's merge-base with origin/main (where the new file does not exist), run back to
     back on one machine (214.8 s at main 49b646fd locally on 49b646fd, of which 211.6 s is the five files and 3.2 s the two edited ones).
@@ -184,7 +193,7 @@ verification_plan:
       "$B/base" "$(git merge-base HEAD origin/main)" && G='from scripts.checks.contracts.validate_contract_drift import validate_contract_drift
       as d; from scripts.checks.contracts.validate_account_credential_inventory import
       validate_account_credential_inventory as v; f = []; d(f); v(f); print(f)' && $PY -c "$G" > "$B/head.out" 2>&1
-      && (cd "$B/base" && $PY -c "$G") > "$B/base.out" 2>&1; diff "$B/head.out" "$B/base.out" && echo IDENTICAL;
+      && (cd "$B/base" && $PY -c "$G") > "$B/base.out" 2>&1; sed -i "s#$B/base#$(pwd)#g" "$B/base.out"; diff "$B/head.out" "$B/base.out" && echo IDENTICAL;
       rc=$?; git worktree remove --force "$B/base"; exit $rc
     expected: IDENTICAL printed, exit 0 (measured on main 49b646fd with HEAD equal to main, 53 s locally).
     fix_if: Any diff line - the change altered gate output; fix the code.
@@ -228,9 +237,16 @@ verification_plan:
       "selection-manifest") | .id') && D=$(mktemp -d) && gh api "repos/otl-labs/ontheloop/actions/artifacts/$ART/zip" >
       "$D/a.zip" && unzip -q -o "$D/a.zip" -d "$D" && bin/venv-python -c "import json, sys; pt =
       json.load(open('$D/selection-manifest.json'))['budget']['phase_times']; t = pt.get('validate_contract_drift',
-      min(pt.values())); print(f'run $RUN validate_contract_drift {t:.1f}s'); sys.exit(0 if t <= 8 else 1)"
-    expected: Exit 0 and a printed time at or under 8.0 s, naming the run id.
-    fix_if: Over 8 s - profile the gate on the PR head; a cause outside scope is a plan defect, never a raised threshold.
+      None); m = min(pt.values()); print(f'run $RUN validate_contract_drift {t:.1f}s' if t is not None else f'run $RUN
+      validate_contract_drift absent from kept ten (< min kept {m:.1f}s)'); sys.exit(0 if (t if t is not None else m) <= 8
+      else (2 if t is None else 1))"
+    expected: >-
+      Exit 0 and a printed time at or under 8.0 s, or "absent from kept ten" with a min kept time at or under 8.0 s,
+      naming the run id.
+    fix_if: >-
+      Exit 1 (gate time over 8 s) - profile the gate on the PR head; a cause outside scope is a plan defect, never a
+      raised threshold. Exit 2 (absent, min kept over 8 s) is inconclusive, not a failure: report it with the run id
+      and both times; step 6's same-machine ratio stays the gating proof.
     hermetic: false
     graduation: not-applicable
   - step: 8
@@ -330,3 +346,14 @@ gate_rounds:
       - {id: "5c-2:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "libyaml and pure loader acceptance delta unstated", disposition: fixed}
       - {id: "5c-3:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "nested-def registration reach unpinned", disposition: fixed}
       - {id: "frame-Q3:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "why not resolve registered function objects", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    findings:
+      - {id: "5d-1:verification_plan.step7", severity: nit, origin: judgement, anchor: "verification_plan.step7", subject: "drift gate absent from the ten kept phase_times made step 7 depend on the 10th-slowest phase; absent with min kept over 8 s is now an inconclusive exit 2", disposition: applied-wording}
+      - {id: "12c-1:scope[4].purpose", severity: nit, origin: judgement, anchor: "verification_plan.step1", subject: "name= leg unpinned; tmp tree now registers z only through name= and checks _find_check_module agreement", disposition: applied-wording}
+      - {id: "5d-2:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "eager index build paid by stubbed or early-returning gate calls; resolver is now lazy", disposition: applied-wording}
+      - {id: "12n:scope[4]", severity: nit, origin: mechanical, anchor: "scope[4].purpose", subject: "SLOC fit in test__population.py; compact strings plus a named Decision 128 fallback", disposition: applied-wording}
+      - {id: "5d-3:verification_plan.step5", severity: nit, origin: judgement, anchor: "verification_plan.step5", subject: "worktree path prefix could make step 5 diff on a red tree; base.out prefix rewritten before the diff", disposition: applied-wording}
