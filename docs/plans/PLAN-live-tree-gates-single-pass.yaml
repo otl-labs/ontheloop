@@ -33,7 +33,9 @@ scope:
       the index reads only ast.Call decorators of FunctionDef/AsyncFunctionDef nodes: a bare registry.register("x")(fn)
       call or a class decorator is ignored. The index keeps the AST pass rather than reading the manifests'
       Entry.module (Decision 169) so it answers exactly what _find_check_module answers, the module that holds the
-      registering decorator (Decision 168 cl.2), which the parity tests pin. The index is built per call and never cached at
+      registering decorator (Decision 168 cl.2), which the parity tests pin; for the same reason it does not resolve
+      the registered function objects (inspect.getsourcefile on registry.all_checks() values), whose source file
+      can differ from the decorator's module under a wrapper or re-export. The index is built per call and never cached at
       module level (the package's no-memoization rule, _shared.py merge_base_path_set). _find_check_module is
       unchanged (its single-name caller, scripts/roadmap/wording_check_pending.py, keeps its early exit).
     new_imports: []
@@ -79,7 +81,7 @@ scope:
       entry), so it alone must execute every new line. Add one compact tmp-tree test of check_module_index (within the
       file's 19 SLOC headroom; Decision 128): scripts/checks/a.py registers x through @registry.register("x") and also
       holds a bare registry.register("y")(f) call, scripts/checks/b.py registers x through @register(name="x") and y
-      through @register("y"), scripts/checks/c.py has a syntax error; the index maps x to a.py and y to b.py, c.py is
+      through @register("y") on a function nested inside another function (pinning the ast.walk reach), scripts/checks/c.py has a syntax error; the index maps x to a.py and y to b.py, c.py is
       skipped, and a root with no scripts/checks gives {}. Existing tests and the graduated shards
       evaluator-coverage-live-surfaces and evaluator-matcher-rejects-prose-literal stay as they are.
   - file: tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py
@@ -112,13 +114,14 @@ acceptance_criteria:
   - One validate_contract_drift call builds the check-module index at most once.
   - One validate_account_credential_inventory run parses each ref target file at most once, and an unparseable target
     still fails every ref into it.
-  - The live-tree output of both gates (stdout and the failed list) is identical to origin/main's.
+  - The live-tree output of both gates (stdout and the failed list) at HEAD is identical to the output at the
+    branch's merge-base with origin/main.
   - On the build PR's GitHub pr-validate run, validate_contract_drift takes at most 8 s (16.6-31.5 s on the 12
     pr-validate runs of 2026-12-07/08, median about 24 s), where a check absent from the manifest's ten kept
     phase_times counts at the smallest kept time.
   - The five heavy test files plus every test file this plan creates or edits sum, in junit time at HEAD, to at most
-    40% of the same set at origin/main (where the new file does not exist), run back to back on one machine
-    (214.8 s at origin/main locally on 49b646fd, of which 211.6 s is the five files and 3.2 s the two edited ones).
+    40% of the same set at the branch's merge-base with origin/main (where the new file does not exist), run back to
+    back on one machine (214.8 s at main 49b646fd locally on 49b646fd, of which 211.6 s is the five files and 3.2 s the two edited ones).
   - rec-6136 is closed by the merge's Resolves trailer.
 verification_plan:
   - step: 1
@@ -172,14 +175,16 @@ verification_plan:
   - step: 5
     phase: pre-deploy
     action: >-
-      Both gates' live-tree output (stdout, stderr and the failed list) at HEAD is identical to origin/main's, run in a
-      throwaway worktree with the same interpreter.
+      Both gates' live-tree output (stdout, stderr and the failed list) at HEAD is identical to the branch's merge-base
+      with origin/main (never origin/main itself, whose contracts move several times a day and change the census
+      lines), run in a throwaway worktree with the same interpreter and OTL_PROJECT_ROOT unset so each run reads its
+      own tree.
     command: >-
-      PY=$(bin/venv-python -c 'import sys; print(sys.executable)') && B=$(mktemp -d) && git worktree add -q --detach
-      "$B/base" origin/main && G='from scripts.checks.contracts.validate_contract_drift import validate_contract_drift
+      PY="env -u OTL_PROJECT_ROOT $(bin/venv-python -c 'import sys; print(sys.executable)')" && B=$(mktemp -d) && git worktree add -q --detach
+      "$B/base" "$(git merge-base HEAD origin/main)" && G='from scripts.checks.contracts.validate_contract_drift import validate_contract_drift
       as d; from scripts.checks.contracts.validate_account_credential_inventory import
-      validate_account_credential_inventory as v; f = []; d(f); v(f); print(f)' && "$PY" -c "$G" > "$B/head.out" 2>&1
-      && (cd "$B/base" && "$PY" -c "$G") > "$B/base.out" 2>&1; diff "$B/head.out" "$B/base.out" && echo IDENTICAL;
+      validate_account_credential_inventory as v; f = []; d(f); v(f); print(f)' && $PY -c "$G" > "$B/head.out" 2>&1
+      && (cd "$B/base" && $PY -c "$G") > "$B/base.out" 2>&1; diff "$B/head.out" "$B/base.out" && echo IDENTICAL;
       rc=$?; git worktree remove --force "$B/base"; exit $rc
     expected: IDENTICAL printed, exit 0 (measured on main 49b646fd with HEAD equal to main, 53 s locally).
     fix_if: Any diff line - the change altered gate output; fix the code.
@@ -190,20 +195,20 @@ verification_plan:
     phase: pre-deploy
     action: >-
       Full-tier half, pre-registered: the five heavy test files (the six live-tree drift tests and the inventory tests)
-      plus every test file this plan edits run back to back at origin/main and at HEAD on the same machine and
+      plus every test file this plan edits run back to back at the merge-base with origin/main and at HEAD on the same machine and
       interpreter, and HEAD additionally runs the file this plan creates; HEAD's summed junit time is at most 40% of
-      origin/main's, so runner speed cancels and any new test cost counts against the saving. Measured on main
+      the merge-base's, so runner speed cancels and any new test cost counts against the saving. Measured on main
       49b646fd: 211.6 s locally for the five files (681 s on GitHub push run 47877039896) plus 3.2 s for
       test__population.py and test_evaluator_resolution.py.
     command: >-
-      PY=$(bin/venv-python -c 'import sys; print(sys.executable)') && B=$(mktemp -d) && git worktree add -q --detach
-      "$B/base" origin/main && T='tests/checks/contracts/validate_contract_drift/test_real_population.py
+      PY="env -u OTL_PROJECT_ROOT $(bin/venv-python -c 'import sys; print(sys.executable)')" && B=$(mktemp -d) && git worktree add -q --detach
+      "$B/base" "$(git merge-base HEAD origin/main)" && T='tests/checks/contracts/validate_contract_drift/test_real_population.py
       tests/checks/contracts/validate_contract_drift/test_parse_loader.py
       tests/checks/contracts/validate_contract_drift/test_provisional_and_clean.py
       tests/checks/contracts/validate_contract_drift/test_declared_subtree.py
       tests/checks/contracts/test_validate_account_credential_inventory.py tests/checks/contracts/test__population.py
-      tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py' && "$PY" -m pytest -q
-      --junitxml="$B/head.xml" $T tests/checks/contracts/test__population_index.py > /dev/null; (cd "$B/base" && "$PY" -m pytest -q --junitxml="$B/base.xml" $T > /dev/null); "$PY" -c "import sys,
+      tests/checks/contracts/validate_contract_drift/test_evaluator_resolution.py' && $PY -m pytest -q
+      --junitxml="$B/head.xml" $T tests/checks/contracts/test__population_index.py > /dev/null; (cd "$B/base" && $PY -m pytest -q --junitxml="$B/base.xml" $T > /dev/null); $PY -c "import sys,
       xml.etree.ElementTree as E; s = lambda p: sum(float(c.get('time')) for c in E.parse(p).iter('testcase')); h, b =
       s('$B/head.xml'), s('$B/base.xml'); print(f'head {h:.1f}s base {b:.1f}s ratio {h / b:.2f}'); sys.exit(0 if h <=
       0.4 * b else 1)"; rc=$?; git worktree remove --force "$B/base"; exit $rc
@@ -277,7 +282,7 @@ context:
   - "Measured on main a1b43325/49b646fd: the drift gate is 29.8 s locally with 53 _find_check_module calls, each walking every scripts/checks module (_population.py:265); a one-pass index gave 3.6 s with identical output (advisor, in-memory patch). Inventory gate 2.5 s, 1.93 s of it 17 ref parses over 3 files. Full-tier junit, push run 47877039896: six drift live-tree tests 417 s, inventory tests 264 s. Evidence: /mnt/project-files/canary-timeouts/FINDINGS.md."
   - "GitHub pr-validate drift phase times (12 selection-manifest artifacts, 2026-12-07/08): 16.6, 17.2, 17.8, 18.5, 21.8, 23.4, 24.4, 24.6, 27.1, 27.7, 28.5, 31.5 s. The full-tier saving is gated pre-merge by step 6's same-machine ratio; its GitHub reading (expected about 9-10 worker-min) is rec-6137's baseline seeding."
   - "Kept graduated shards (tests they name are edited additively only): account-credential-inventory-evaluator-tests, contracts-evaluator-must-read-its-contract, evaluator-coverage-live-surfaces, evaluator-matcher-rejects-prose-literal."
-  - "parse_yaml vs yaml.safe_load: the same safe constructor set through libyaml (scripts/contract_rules.py:41); each site keeps its broad except, so an error-class difference cannot change a verdict."
+  - "parse_yaml vs yaml.safe_load: the same safe constructor set through libyaml (scripts/contract_rules.py:41); each site keeps its broad except, so an error-class difference cannot change a verdict. Known, accepted delta: libyaml and the pure loader differ at the edges of what they accept, so an exotic ref target could flip one ref's verdict; step 5 proves equivalence on the live tree, and the sibling drift gate already parses the same contracts through parse_yaml."
   - "Open PRs touching the scope files: none (checked 2026-12-07 18:3xZ). File owner: CI Reform (scripts/checks, tests/checks). Unbuilt overlap: PLAN-contracts-checks-onto-resolver (rec-6021, ws-release-prep) edits _population.py (member prefix, l.157), validate_contract_drift.py (ROOT -> current().project_root) and test_evaluator_resolution.py (_gate_tree fixture); the edits are on different lines and whichever builds second rebases, keeping both. The index takes whatever root the gate passes to resolve_evaluator, so it is correct under either order."
   - "Red overlap (scripts.ci_rca.red_overlap, 2026-12-08 00:3xZ): verdict blocked only by the SLO breaches of rec-6033 (telemetry_send 5xx retry) and rec-6140 (validate_graduated_rerun red at fb1f913), shared files none; both owned by ws-release-prep. Deferred: neither red touches this scope, and this plan does not wait on their repair."
   - "Selection breadth: breadth_waived (6 scope paths, 245 selected of 1,478; predicted CI test half 217.9-829.7 s against an 830 s allowance, elapsed 274.3-987.7 s; no --all-files escalation). The contracts package is widely imported by tests; the scope cannot narrow."
@@ -314,3 +319,14 @@ gate_rounds:
       - {id: "agents:verification_plan.step7", severity: nit, origin: mechanical, anchor: "verification_plan.step7", subject: "gh rather than the GitHub MCP server; kept, as gh api is the REST path these sessions have and merged plans use it", disposition: build-note}
       - {id: "frame:Q3/Q4", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "why the AST index rather than manifest Entry.module", disposition: fixed}
   - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:124e54ba1b7d11404d65da703a37b76ed42c3a70809bf40eaea5d9908927b9cb"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: "5d-1:verification_plan.step5", severity: blocking, origin: judgement, anchor: "verification_plan.step5", subject: "steps 5-6 and two criteria compared against moving origin/main, whose contract churn changes census lines", disposition: fixed}
+      - {id: "5c-1:verification_plan.step5.command", severity: nit, origin: judgement, anchor: "verification_plan.step5", subject: "OTL_PROJECT_ROOT set would make the base run read HEAD", disposition: fixed}
+      - {id: "5c-2:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "libyaml and pure loader acceptance delta unstated", disposition: fixed}
+      - {id: "5c-3:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "nested-def registration reach unpinned", disposition: fixed}
+      - {id: "frame-Q3:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "why not resolve registered function objects", disposition: fixed}
