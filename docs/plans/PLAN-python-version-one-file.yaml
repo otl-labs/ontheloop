@@ -214,7 +214,9 @@ scope:
     purpose: >-
       The canonical run/run-fallback step list pins the new setup step exactly: {"name": "Set up Python", "uses":
       "actions/setup-python", "with": {"python-version-file": "main/.python-version"}} (an exact pin of the new shape,
-      never loosened to "any setup step", Decision 235). No import changes.
+      never loosened to "any setup step", Decision 235). _step_matches lower-cases with values (pre-existing, shared by
+      every pinned step); a case-variant path is refused by the workflow node's case-sensitive checkout-path match
+      instead. No import changes.
     new_imports: []
   - file: docs/contracts/github-actions-evidence.yaml
     action: Modify
@@ -256,7 +258,8 @@ scope:
     purpose: >-
       Claim-preserving in-place repair after its target changed shape (Decision 244 cl.5; the read-path precedent in
       docs/contracts/verification-registry.yaml's governance notes; check_id, plan_slug and graduated_at kept; retiring
-      it instead would need the operator under Decision 235 cl.1): the
+      it instead would need the operator under Decision 235 cl.1; a MAJOR.MINOR.PATCH value is accepted, though setup-python
+      would then pin that exact patch, which a future bump weighs): the
       command no longer greps a REQUIRED_PYTHON_MINOR literal (gone) but asserts .python-version is MAJOR.MINOR[.PATCH],
       bin/venv-python holds no REQUIRED_PYTHON_MINOR="<digits> literal, and a non-comment line of bin/venv-python names
       .python-version (re.search(r'^[^#\n]*[.]python-version', w, re.M)), so a comment alone cannot satisfy it. The
@@ -272,8 +275,10 @@ scope:
       .python-version's MAJOR.MINOR; test_matches_dot_python_version asserts .python-version parses as
       MAJOR.MINOR[.PATCH] and bin/venv-python restates no minor literal; test_matches_every_setup_python_pin_in_workflows
       asserts, for every actions/setup-python step in every workflow, that with holds no python-version key, that
-      python-version-file is .python-version or <path>/.python-version for a path some earlier actions/checkout step of
-      the same job checks out at, and that the step name holds no N.N version. New
+      python-version-file is either .python-version, admitted only when an earlier actions/checkout step of the same job
+      checks out at the root (no path, or path .), or <path>/.python-version for a path an earlier actions/checkout step
+      of the same job checks out at (exact, case-sensitive string), and that the step name holds no N.N version. So a
+      root form in persona-verdict's prepare, smoke, post or wake job (path main only) fails here, before merge. New
       test_matches_pyproject_ruff_target_version: [tool.ruff] target-version equals "py" + MAJOR + MINOR. New class
       TestFallbackReadsPythonVersionFile: test_missing_file_fails_loud (no .venv, no .python-version -> exit 1, stderr
       names .python-version, the PATH interpreter never runs), test_file_names_the_admitted_minor (.python-version 3.99
@@ -294,7 +299,8 @@ scope:
       The throwaway repo builder also writes the checkout's .python-version. New
       test_venv_interpreter_named_by_python_version_file: drift with no .venv, .python-version 3.99 and a stub
       python3.99 on PATH -> the stub is called with -m venv .venv; with no .python-version the run logs a WARNING naming
-      the file and exits non-zero. Graduated shards kept unchanged (every node they name keeps its name):
+      the file, writes no fingerprint and still exits 0 (sync-deps.sh's non-fatal contract: a failed sync never aborts a
+      session). Graduated shards kept unchanged (every node they name keeps its name):
       sync-deps-hermetic-stub-uv-install, sync-deps-install-mode-config-error-non-fatal-test,
       sync-deps-integration-deselect-not-vacuous, sync-deps-missing-tf-version-fails-loudly,
       sync-deps-real-install-marked-integration, sync-deps-tests-immune-to-ambient-install-terraform,
@@ -332,6 +338,12 @@ scope:
       branch and now needs .python-version: the test also copies the checkout's .python-version beside the wrapper.
       Assertions unchanged. Graduated shards kept unchanged (every node they name keeps its name):
       premerge-trailer-attribution, session-trailer-commit-check, session-trailer-oracle-parity.
+  - file: tests/checks/typing/test_pyproject_mypy_flags.py
+    action: Modify
+    purpose: >-
+      Its python_version == "3.12" literal (line 40) becomes a comparison with .python-version's MAJOR.MINOR, so the
+      test stops being a copy; same strictness. Other assertions unchanged. Graduated shards kept unchanged (every node
+      they name keeps its name): mypy-adopted-strictness-flags-pinned-in-pyproject.
 bundled_recommendations: [rec-6154]
 followon_recs: []
 infrastructure_dependencies: []
@@ -351,10 +363,10 @@ verification_plan:
     fix_if: A literal remains - remove it in scope.
     hermetic: true
     graduation: waive
-    graduation_waiver_reason: Step 2's workflow node asserts the same workflow facts and graduates; the bin literal is held by the repaired registry entry.
+    graduation_waiver_reason: Step 2's workflow node asserts the same workflow facts and graduates; bin/venv-python's literal is held by the repaired registry entry, and setup-cloud-env.sh and sync-deps.sh by step 2's 3.99 nodes.
   - step: 2
     phase: pre-deploy
-    action: Run the new and changed nodes; each fails on origin/main and passes on HEAD.
+    action: Run the new and changed nodes; the command fails on origin/main (the workflow node and the 3.99 nodes are red there; two new nodes are merely absent) and passes on HEAD.
     command: >-
       bin/venv-python -m pytest
       tests/test_venv_python.py::TestRequiredMinorPinnedToSources::test_matches_every_setup_python_pin_in_workflows
@@ -372,7 +384,7 @@ verification_plan:
     action: Run every touched suite and the guards that read the workflows.
     command: >-
       bin/venv-python -m pytest tests/test_venv_python.py tests/test_setup_cloud_env.py tests/test_sync_deps.py
-      tests/test_session_session_trailer.py tests/checks/ci_guards tests/ci tests/ci_rca
+      tests/test_session_session_trailer.py tests/checks/typing/test_pyproject_mypy_flags.py tests/checks/ci_guards tests/ci tests/ci_rca
       tests/checks/verification/test__registry_command_portability.py -q
     expected: All pass.
     fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
@@ -382,10 +394,11 @@ verification_plan:
   - step: 4
     phase: pre-deploy
     action: >-
-      Run the wrapper-copying and bin suites in a worktree with no .venv, as pr-validate and main-validate run, so a
+      Run the wrapper-copying and bin suites in a worktree of the working tree (git stash create, so uncommitted edits
+      are included) with no .venv, as pr-validate and main-validate run, so a
       copied bin/venv-python takes its fallback branch (the local full tier cannot see this: the checkout has a .venv).
     command: >-
-      bash -c 'set -o pipefail; r=$(pwd); wt=$(mktemp -d)/wt; git worktree add -q --detach "$wt" HEAD && (cd "$wt" &&
+      bash -c 'set -o pipefail; r=$(pwd); wt=$(mktemp -d)/wt; c=$(git stash create); git worktree add -q --detach "$wt" "${c:-HEAD}" && (cd "$wt" &&
       test ! -e .venv && PATH="$r/.venv/bin:$PATH" "$r/.venv/bin/python" -m pytest
       tests/test_session_session_trailer.py tests/test_venv_python.py tests/test_setup_cloud_env.py tests/test_sync_deps.py
       -q); rc=$?; git worktree remove --force "$wt"; exit $rc'
@@ -428,7 +441,7 @@ verification_plan:
       Python\")] | (map(select(.conclusion == \"success\")) | length > 0) and all(.conclusion != \"failure\")" | grep -qx
       true; echo "$wf run $run SETUP_PYTHON_OK"; done'
     expected: Two lines, one per workflow, each ending SETUP_PYTHON_OK; the row's sha is the proof PR's base.
-    fix_if: A setup step failed or no uncancelled run exists yet - a failure is fixed forward in a new PR before the proof PR; no run yet means wait (or base the proof on a newer main), never record PASS.
+    fix_if: Needs an authenticated gh (the only GitHub surface this session class has; REST only). A setup step failed or no uncancelled run exists yet - a failure is fixed forward in a new PR before the proof PR; no run yet means wait (or base the proof on a newer main), never record PASS.
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A one-time read of live Actions runs after merge; step 2's workflow node guards the shape on every PR.
@@ -690,7 +703,7 @@ test_obligations:
     test_selector: tests/test_setup_cloud_env.py::test_venv_interpreter_named_by_python_version_file
     red_green_expectation: red before (python3.12 is hard-coded), green after
   - source: bin/sync-deps.sh
-    behavior: The venv interpreter comes from .python-version and a missing file warns and fails.
+    behavior: The venv interpreter comes from .python-version; a missing file warns, withholds the fingerprint and still exits 0.
     verification_step: 2
     test_selector: tests/test_sync_deps.py::test_venv_interpreter_named_by_python_version_file
     red_green_expectation: red before (python3.12 is hard-coded), green after
@@ -707,6 +720,7 @@ constraints:
   - Generated pip-compile headers ("autogenerated by pip-compile with Python 3.12" in requirements*.txt) are tool output, not copies; untouched.
   - No Decision text changes.
 context:
+  - "Decision-scout round 3: NO_FLAGS. CITE 301, 247, 235, 244. CONTRADICT none. SPIRIT none. Decisions triaged: 251 of 251. Roadmap items intersected: 9; CONFLICT: 0; RELATED: 9. Serves: NS.4 3/5."
   - "Decision-scout round 2: NO_FLAGS. CITE 301, 247, 235, 244. CONTRADICT none. SPIRIT none. Decisions triaged: 251 of 251. Roadmap items intersected: 9; CONFLICT: 0; RELATED: 9. Serves: NS.4 3/5."
   - "Other 3.12 strings the round-2 scout named, left out on purpose: packages/ontheloop-py/pyproject.toml requires-python >=3.12 is the shipped package's support floor, a different fact from the repo's pin; scripts/session/workflow_dispatcher_probe.py's python3.12 names CloudShell's dnf package for an operator-run probe; build_lambda_packaging.py's 3.12 is the Lambda runtime (rec-6156). The umbrella rec-6119 confirms ownership at its close."
   - "Decision-scout round 1: NO_FLAGS. CITE 301, 247, 235, 244. CONTRADICT none. SPIRIT none. Decisions triaged: 251 of 251. Roadmap items intersected: 9; CONFLICT: 0; RELATED: 9. Serves: NS.4 3/5."
@@ -715,7 +729,7 @@ context:
   - "Checkout paths read from the live workflows (main da21cdbc): 55 setup steps follow one root checkout; 19 follow a second checkout (deploy gate sha, red head, decided sha: all at the root) or a path checkout (persona-verdict path main; reconcile root red sha plus .dispatch-tooling). A gate-sha or red-head checkout makes setup read that commit's .python-version, which equals main's while the file holds 3.12."
   - "A scratch trial of the workflow, contract, coverage and keyed edits on main da21cdbc ran tests/checks/ci_guards, tests/ci, tests/ci_rca, tests/test_venv_python.py and validate --pre: the failures were the tests this plan edits, plus (critique round 1, reproduced) tests/test_session_session_trailer.py, whose copied wrapper falls back in venv-less CI; it is in scope and VP 4 reruns the bin suites venv-less."
   - "closes_criteria is empty on purpose: T4.40 c51 is shared by rec-6119's five children and closes with the umbrella, so naming it here would mark it met early."
-  - "Selection budget (selection_budget --paths over the 52 scope paths, main da21cdbc): 417 selected of 1480, predicted test half 399-1527 s against a 1110 s allowance, verdict breach; the driver is _persona_verdict_keyed.py (228 selected alone), which must change because it pins the step shape. Measured instead of split (rec-6154 is a split child; a second split goes to the operator, Decision 247 cl.5): validate --pre on a scratch commit of the full edit set ran the selection's pytest phase in 258.6 s (11,118 tests, 4 vCPU, like ubuntu-latest), under a quarter of the allowance. Declared breadth; if PR CI still breaches, the build reports a plan defect rather than splitting."
+  - "Selection budget (selection_budget --paths over the 52 scope paths, main da21cdbc): 417 selected of 1480, predicted test half 399-1527 s against a 1110 s allowance, verdict breach; the driver is _persona_verdict_keyed.py (228 selected alone), which must change because it pins the step shape. Measured instead of split (rec-6154 is a split child; a second split goes to the operator, Decision 247 cl.5): validate --pre on a scratch commit of the full edit set ran the selection's pytest phase in 258.6 s (11,118 tests, 4 vCPU, like ubuntu-latest), under a quarter of the allowance. Re-priced after critique round 2 over 54 paths: 418 selected, same prediction. Declared breadth; if PR CI still breaches, the build reports a plan defect rather than splitting."
   - "CODEOWNERS paths in scope (final-diff word from the operator before the build merges, coordinator.yaml standing_authorisation): .github/workflows/terraform-*.yml (4), reconcile.yml, publish-ontheloop.yml, approved-text-approval.yml, deploy-telemetry-content.yml, persona-image-publish.yml, bin/venv-python."
   - "CI Reform (ws-ci-reform) recs rec-4874, rec-5107, rec-5501 and rec-5502 edit .github/workflows/ci.yml: the build posts a #1963 file-edit notice before merging; whichever lands second rebases (the edits here are line-local)."
   - "NEAR_CAP (plan_obligations on main da21cdbc): reconcile.yml 500/513, terraform-apply-sandbox.yml 405/409, persona-verdict.yml 493/500 and deploy-ducklake-lambdas.yml 478/500 effective lines, tests/checks/ci_guards/test_validate_github_settings_apply.py 475/500 SLOC. Relief: every edit there is line-for-line (a key or name swapped in place), netting zero lines; a crossing is a plan defect, never a budget raise."
@@ -740,6 +754,25 @@ gate_rounds:
       - {id: "10:evidence-contract-transition", severity: nit, origin: judgement, anchor: "scope[docs/contracts/github-actions-evidence.yaml].purpose", subject: "pre-merge runs keep the old critical-step name", disposition: fixed}
       - {id: "5d:untraced.setup-python-v7.1.0", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "python-version-file resolution is external; VP 7 proves it after merge", disposition: build-note}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:592b4898fced80d1d05552e379fa67ee09464f660851c1c464e54bfe690e1cb5"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 10
+    findings:
+      - {id: "5d:scope.tests/test_sync_deps.py", severity: blocking, origin: judgement, anchor: "scope[tests/test_sync_deps.py].purpose", subject: "no-file case asserted non-zero exit, but sync-deps.sh install mode always exits 0", disposition: fixed}
+      - {id: "12c-1:scope.tests/test_venv_python.py.workflow-node", severity: blocking, origin: judgement, anchor: "scope[tests/test_venv_python.py].purpose", subject: "root .python-version admitted in a job with no root checkout", disposition: fixed}
+      - {id: "5d:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "worktree of HEAD misses uncommitted build edits", disposition: fixed}
+      - {id: "5d:verification_plan[2].red-before", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "two nodes red only by absence", disposition: fixed}
+      - {id: "12o:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1].graduation_waiver_reason", subject: "waiver names the registry entry for all three bin scripts", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: judgement, anchor: "closes_criteria", subject: "carried from round 1; context explains the empty list", disposition: fixed}
+      - {id: "5b:context.selection-budget", severity: nit, origin: mechanical, anchor: "context", subject: "selection measured over 52 paths", disposition: fixed}
+      - {id: "5c:scope._persona_verdict_keyed.with-case", severity: nit, origin: judgement, anchor: "scope[scripts/checks/ci_guards/_persona_verdict_keyed.py].purpose", subject: "lower-cased with compare admits a case-variant path", disposition: fixed}
+      - {id: "6:context.stray-copy", severity: nit, origin: mechanical, anchor: "context", subject: "tests/checks/typing/test_pyproject_mypy_flags.py:40 holds 3.12", disposition: fixed}
+      - {id: "10:patch-pin", severity: nit, origin: judgement, anchor: "scope[config/agent/verification_registry/entries/python-version-file-matches-required-minor.yaml].purpose", subject: "a patch value pins setup-python exactly", disposition: fixed}
+      - {id: "12c:verification_plan[7].gh", severity: nit, origin: judgement, anchor: "verification_plan[7].command", subject: "VP 7 needs an authenticated gh", disposition: fixed}
+      - {id: "5d:untraced.setup-python-v7.1.0", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "external resolution proven by VP 7", disposition: build-note}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:733aeadb9cc7f0115140cf54c56b80d634cafd062c49f9a84a260180901171d9"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
