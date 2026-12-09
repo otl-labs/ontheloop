@@ -188,7 +188,7 @@ fields:
       PUTs it under a writer-issued, checksum- and length-bound grant (begin_blobs) and sends a row with no content; the
       writer HEAD-verifies the object and sets content_uri before the row commits. content and content_uri are
       representation-only columns: the identity they carry is compared (content_sha256, content_bytes), not them.
-    populated_by: the claude_code producer, after credential scrub, when size <= threshold; the litellm transcript mapper (src/turn_capture/litellm_transcripts.py, rec-6082) fills it from the run's events and content.jsonl.
+    populated_by: the claude_code producer, after credential scrub, when size <= threshold; the litellm transcript mapper (src/turn_capture/litellm_transcripts.py, rec-6082) fills it from the run's events and content.jsonl; a row a public-runner job staged reaches it through the writer's staged ingest (ingest_staged_transcripts), inline when size <= threshold.
     dq_intent:
       content_inline_threshold_bytes: 65536
       full_output_cap_bytes: 8388608
@@ -229,6 +229,7 @@ fields:
           is removed (inline content above the threshold is a 422 row rule) and content.semantics names the claim-check
           route. No threshold, cap, key grammar or content tier changes (Decision 199 cl.5).
         migration_story: No row above the threshold was ever stored inline; no runtime migration is required.
+      - {date: "2026-12-09", semantic_break: false, change_class: governance_note_add, summary: "PLAN-staged-transcript-ingest (rec-6084, Decision 304): populated_by names the staged ingest path for inline rows."}
   content_uri:
     type: str
     iceberg_type: string
@@ -240,10 +241,11 @@ fields:
     semantics: >-
       Replaces the retired local_path/s3_key pointer pair (contract_version 1): one port-relative
       key resolved by whichever adapter is configured, instead of two substrate-specific columns.
-    populated_by: the write boundary, derived from the row's refs and content_sha256 after a HEAD proves the object, when size > threshold.
+    populated_by: the write boundary, derived from the row's refs and content_sha256 after a HEAD proves the object, when size > threshold; on the staged ingest path (ingest_staged_transcripts, Decision 304) the writer first puts the spill itself, then the same HEAD proves it.
     dq_intent: {representation_of: [content_sha256, content_bytes]}
     amendment_log:
       - {date: "2026-10-15", semantic_break: false, change_class: governance_note_add, summary: "PLAN-telemetry-blob-route (slice 2a-2 plan 4): populated_by names the claim-check route; a caller-sent content_uri is refused (400 writer_derived) because the writer derives it after verifying the object. Key grammar unchanged."}
+      - {date: "2026-12-09", semantic_break: false, change_class: governance_note_add, summary: "PLAN-staged-transcript-ingest (rec-6084, Decision 304): populated_by names the staged ingest path, where the writer puts the spill itself before the HEAD."}
   content_omitted_reason:
     type: str
     iceberg_type: string
@@ -254,13 +256,14 @@ fields:
       the RAW source bytes' identity, streamed, never decoded or scrubbed (nothing is stored), and are not cap-bound; the
       reason can hold even when the raw size is within the cap, because decoding and scrubbing a non-UTF-8 source grows it.
       On a withheld_by_policy row nothing about the payload is stored: content_sha256 is the SHA-256 of the empty byte string and
-      content_bytes is 0, because a raw digest of a short output confirms an exact guess.
-    populated_by: the claude_code producer, when a persisted tool output is above the cap (oversize), and from parser_version 8 on every row that would carry content when the tree's host-run sidecar content_policy is withheld (withheld_by_policy); the litellm transcript mapper writes withheld_by_policy for every row when the host-run content_policy is withheld.
+      content_bytes is 0, because a raw digest of a short output confirms an exact guess. On the staged ingest path an oversize row's identity is the staged (scrubbed) payload's, since the raw bytes never leave the run job.
+    populated_by: the claude_code producer, when a persisted tool output is above the cap (oversize), and from parser_version 8 on every row that would carry content when the tree's host-run sidecar content_policy is withheld (withheld_by_policy); the litellm transcript mapper writes withheld_by_policy for every row when the host-run content_policy is withheld; the staged ingest (ingest_staged_transcripts, Decision 304) writes oversize for a staged payload above the cap.
     dq_intent: {accepted_values: {values: [oversize, withheld_by_policy]}}
     amendment_log:
       - {date: "2026-10-29", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-top-level-agent-run (rec-4416): description and semantics qualify the raw-source-bytes identity to an oversize omission row and add the withheld clause."}
       - {date: "2026-10-29", semantic_break: false, change_class: accepted_values_extend, summary: "PLAN-telemetry-top-level-agent-run (rec-4416): withheld_by_policy joins the omission reasons; its rows store the empty digest and zero bytes.", migration_story: "Additive value; no stored row changes."}
       - {date: "2026-10-04", semantic_break: false, change_class: field_add, summary: "PLAN-telemetry-write-conformance (slice 2a-1): new field naming a typed omission."}
+      - {date: "2026-12-09", semantic_break: false, change_class: prose_improvement, summary: "PLAN-staged-transcript-ingest (rec-6084, Decision 304): populated_by names the staged ingest as an oversize writer; semantics states the staged payload's identity."}
   content_sha256:
     type: str
     iceberg_type: string
@@ -351,7 +354,10 @@ governance:
     Provisioned in the production telemetry catalog (Decision 230); production writes begin at PLAN-telemetry-production-flip; the telemetry writer's claim-check route (slice 2a-2): the producer PUTs a
     payload above the threshold under a writer-issued grant (begin_blobs) BEFORE the row write; append_telemetry
     HEAD-verifies the object, sets content_uri and commits the row (orphan sweep for a PUT whose row never commits:
-    rec-4033).
+    rec-4033). A payload a public-runner job staged under transcript-staging/ enters through the writer's ingest_staged_transcripts verb (Decision 304),
+    which reads that one object, masks and checks it, and appends through the same row rules.
+  staged_path_rules:
+    ingest_staged_transcripts: {mask_profile: write_time, on_hit: refuse_object}
 governance_notes: >-
   HYBRID CONTENT MODEL (Decision 199): the "inline content" tier here is a COLUMN-LEVEL choice
   (content vs content_uri), distinct from DuckLake data inlining, which stays DISABLED for
@@ -371,13 +377,14 @@ governance_notes: >-
   (telemetry-event-envelope.yaml PARSER_VERSION 8) carries content_policy withheld, claude_code writes a withheld_by_policy omission row (empty-string digest, zero bytes,
   no content or content_uri, so no blob is delivered) in place of every row that would carry content; the full policy is unchanged.
 amendment_log:
+  - {date: "2026-12-09", semantic_break: false, change_class: governance_note_add, summary: "PLAN-staged-transcript-ingest (rec-6084, Decision 304): populated_by on content, content_uri and content_omitted_reason names the staged ingest path; write_path names the verb; governance.staged_path_rules declares its mask rule."}
   - {date: "2026-12-07", semantic_break: false, change_class: governance_note_add, summary: "PLAN-litellm-transcript-rows (rec-6082)"}
   - {date: "2026-11-20", semantic_break: false, change_class: governance_note_add, summary: "PLAN-existence-step-and-tool-input-link (rec-5440): notes point at the tool_call to tool_input ref link."}
   - {date: "2026-10-30", semantic_break: false, change_class: governance_note_add, summary: "PLAN-telemetry-claude-p-capture-adapter (rec-4424, parser_version 8): governance note and content_omitted_reason populated_by: claude_code writes withheld_by_policy when a tree's host-run sidecar content_policy is withheld.", migration_story: "Note and populated_by only; no stored row changes (no producer withheld a run's text before parser_version 8)."}
   - {date: "2026-10-29", semantic_break: false, change_class: accepted_values_extend, summary: "PLAN-telemetry-top-level-agent-run (rec-4416): withheld_by_policy omission reason with the empty digest and zero bytes. Per-field changes are on their own fields' logs."}
   - {date: "2026-10-25", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-production-catalog bookkeeping: the two not-provisioned-in-production statements now say provisioned in the production telemetry catalog (Decision 230); mechanical status edit, no meaning change."}
   - {date: "2026-10-24", semantic_break: false, change_class: governance_note_add, summary: "PLAN-telemetry-field-realization (T3.20 c7): realization block (who writes each stored column, or who owns its absence); populated_by names the real writer. No column, type or rule change."}
-  - {date: "2026-10-15", semantic_break: false, change_class: governance_note_add, summary: "PLAN-telemetry-blob-route (slice 2a-2 plan 4): write_path and the KNOWN GAPS note name the claim-check route and its owners (rec-4033, rec-4291); the content exemption is removed (field entries on content and content_uri)."}
+  - {date: "2026-10-15", semantic_break: false, change_class: governance_note_add, summary: "PLAN-telemetry-blob-route (slice 2a-2 plan 4); rec-4033, rec-4291"}
   - {date: "2026-10-14", semantic_break: true, change_class: governance_note_add, summary: "PLAN-telemetry-parser-v3 (slice 3b plan P-B): governance note: the claude_code v3 turn-grain transcript row inventory; attachment-derived system rows are not emitted and a fork's inherited records emit none."}
   - {date: "2026-10-05", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-lifecycle-friction-amendment (fork 2 (a))"}
   - date: "2026-10-04"

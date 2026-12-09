@@ -123,6 +123,15 @@ class VerbSpec(BaseModel):
     typed_errors: dict[str, str] | None = None
 
 
+class StagedPathRule(BaseModel):
+    """One staged write path's mask rule (rec-6084): the profile every staged payload passes and what a hit does."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mask_profile: str
+    on_hit: Literal["refuse_object"]
+
+
 class ContractGovernance(BaseModel):
     """Governance block superset across Class A/B/C (INTENT Parts 3C-3E).
 
@@ -145,6 +154,7 @@ class ContractGovernance(BaseModel):
     injection_path: str | None = None
     validation_path: str | None = None
     human_initiated_value: str | None = None
+    staged_path_rules: dict[str, StagedPathRule] | None = None
 
 
 class EvaluatorSpec(BaseModel):
