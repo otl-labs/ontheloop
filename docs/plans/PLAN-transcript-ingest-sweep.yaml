@@ -42,8 +42,9 @@ scope:
       non-object body is writer=unready, red, and step 3 makes no verb call; none of these aborts steps 3 (listing) or 4.
       (3) Delivery from S3, before accounting: StagedStore.list_staged over the persona-verdict v1 prefix (all pages; its
       BlobStoreUnavailableError or BlobStoreAccessError is s3_listing=incomplete, red, and step 3 is skipped). Each key is
-      parsed back to (run_id, run_attempt, job, route) by staging's own patterns (an unparseable key is red on every pass until it leaves the
-      listing, never called and never recorded, since the cursor keys by the parsed tuple). For each key not done in the cursor, oldest first, while the budget allows (stop taking at 130 s left):
+      parsed back to (run_id, run_attempt, job, route) by a round trip (split the key after the listed prefix, int the
+      attempt, and accept only when staging.staging_key(...) returns the same key, so the layout is never restated; an unparseable key is red on every pass until it leaves the
+      listing, never called and never recorded, since the cursor keys by the parsed tuple). For each key not done in the cursor (never-attempted keys first, then held and refused re-offers, each oldest first, so no poison object starves fresh keys), while the budget allows (stop taking at 130 s left):
       one WriterClient.invoke_once per key (never invoke, whose 0/429/503 backoff could spend the pass on one key) of
       {action: ingest_staged_transcripts, project_ref, component: transport.COMPONENT, run_id,
       run_attempt, job, route}. 200 with complete true is ingested. Only the object's own refusals are red and
@@ -51,8 +52,11 @@ scope:
       request_grammar included: the writer refuses the whole object, Decision 210 cl.1). Every other non-held answer
       (400 bad_request, 403 staging_disabled or tenant_unresolved, a 409 other than project_unregistered such as append's
       grain_conflict, 422 blob_not_verified, 500 blob_store_access, or any status not named here) is a writer or
-      config state, not the object's: it reds on every pass and is never recorded done, so the key is re-offered once
-      the writer is fixed and ends by the aging and expiry bounds. Held:
+      config state, not the object's: it reds on every pass and is never recorded done (cursor state refused, its
+      own state, so the held_streak rule never replaces its token), so the key is re-offered once the writer is fixed
+      and ends by the aging and expiry bounds. Its end token is from a closed set chosen by the sweep from (status,
+      error_type), never the writer's text: staging_disabled, tenant_unresolved, bad_request, grain_conflict,
+      blob_not_verified, blob_store_access, else writer_other. Held:
       every status in transport.RETRY_STATUSES (0, 429, 503; the constant is read, never restated; any 503 whatever its
       error_type, so blob_store_unavailable, occ_exhausted and catalog_unavailable alike), 409 project_unregistered, 404
       staged_unreadable on a listed key, a writer timeout (502 or 504 from the runtime), an OSError or TimeoutError
@@ -62,7 +66,7 @@ scope:
       and a repeat call is safe because stored rows collapse, Decision 207). Every held case:
       the first held pass counts held, the same key still held on the next pass reds held_streak, and every later pass
       that still holds it reds again (rec-6033's lesson: a transient reds only when it persists). A key not attempted is
-      deferred; a deferred or held key whose LastModified is over 5 days old reds aging; a not-done cursor key absent from
+      deferred; a deferred, held or refused key whose LastModified is over 5 days old reds aging; a not-done cursor key absent from
       a complete listing reds expired once and is dropped. Each attempted key prints its end line.
       (4) Accounting from GitHub: transcript_ingest_account.account(...) (its own module, below), handed the pass's
       Budget, cursor, S3 listing start time and per-key cursor states.
@@ -121,7 +125,7 @@ scope:
     purpose: >-
       The sweep's cursor, apart from the send sweep's: {baseline_at, runs: {rid: {attempt, recorded_at}}, unreadable:
       {rid: {attempt, class, recorded_at}}, shas: {sha: {era, recorded_at}}, keys: {"<rid>/<attempt>/<job>/<route>":
-      {state: done|held|deferred, outcome, last_modified, first_seen, recorded_at}}}; load (a missing or malformed file
+      {state: done|held|refused|deferred, outcome, last_modified, first_seen, recorded_at}}}; load (a missing or malformed file
       loads empty and reports missing), save atomically (tmp + os.replace), prune runs, unreadable and shas at 48 h and
       a key at 8 days only once it is absent from a complete listing (S3 lifecycle expiry is asynchronous, so a done key
       still listed is kept and never re-offered). Holds only run ids, attempts, job and route names, sha hex, class
@@ -135,8 +139,9 @@ scope:
       sweep); account and end tokens per run and route come from the persona-telemetry-send.yml job logs
       (telemetry_send_reconcile._collect and _job_log, imported). Per route the final token is the highest-ranked one
       seen, not the last (per run: a recorded account outcome outranks deferred_run and held; per route: ingested and nothing_owed rank above held and deferred, so a key ingested before or after its
-      run was accounted ends ingested; ingested also ranks above the streak reds held_streak, aging and staging_disabled (a later delivery
-      cures them); every other red ranks above ingested, held and deferred). Classes each listed run: delivered
+      run was accounted ends ingested; ingested also ranks above the streak reds held_streak and aging and every writer-or-config token
+      (staging_disabled, tenant_unresolved, bad_request, grain_conflict, blob_not_verified, blob_store_access,
+      writer_other: a later delivery cures them); every other red ranks above ingested, held and deferred). Classes each listed run: delivered
       (every route ingested or nothing_owed), pre_capture, red, the named losses (no_artifact rec-5785, upload_failed
       rec-6128), and failing classes held_at_close, deferred_at_close and unaccounted (a listed run with no account line).
       It refuses to classify (too_early, exit 1) when the newest sweep run it read started less than 1 h after the newest
@@ -206,8 +211,10 @@ scope:
       pass 2 accounts the run and its route's end line reads ingested), test_writer_errors_hold_or_record (503
       occ_exhausted, 503 catalog_unavailable, a 503 with an unknown error_type, a raised TimeoutError, 200 complete false
       and 200 with no complete field are each held, not done, and offered again next pass; 403 staging_disabled, 403
-      tenant_unresolved, 409 grain_conflict, 422 blob_not_verified and 500 blob_store_access red and are offered again
-      next pass; 413 and 422 staged_invalid red once and are recorded),
+      tenant_unresolved, 400 bad_request, 409 grain_conflict, 422 blob_not_verified, 500 blob_store_access, a 422 with
+      error_type row_rule (matched on the (status, error_type) pair, not the status) and a status named nowhere (end token
+      writer_other) red with their closed tokens, take cursor state refused, and are offered again next pass after
+      never-attempted keys; 413 and 422 staged_invalid red once and are recorded),
       test_held_key_reds_only_when_still_held_next_pass, test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery
       (a 5xx artifacts listing holds the run and the staged keys still ingest in the same pass; still failing next pass
       reds; a 4xx, bad zip or admit field reds at once; a foreign run is recorded unowed),
@@ -234,7 +241,7 @@ scope:
       test_reconcile_accounts_every_listed_run (delivered, pre_capture, red and named-loss classes from account and end
       lines, with the send sweep's own end lines in the same log fixture: only lines carrying job= and route= are read,
       and telemetry_send_reconcile's END pattern matches no ingest end or account line; ingested outranks a later held or
-      deferred line for the same route) and test_reconcile_fails_on_held_deferred_unaccounted_too_early_or_read_failure.
+      deferred line for the same route, and a route that reds tenant_unresolved then ingests ends delivered) and test_reconcile_fails_on_held_deferred_unaccounted_too_early_or_read_failure.
   - file: tests/ci/test_persona_verdict_unpublished_hosts.py
     action: Modify
     purpose: >-
@@ -482,9 +489,14 @@ test_obligations:
     test_selector: tests/personas/test_transcript_ingest.py::test_key_ingested_before_its_run_is_accounted_ends_ingested
     red_green_expectation: red before (module absent), green after
   - source: scripts/personas/transcript_ingest.py
-    behavior: transient writer faults hold and red only on the second consecutive pass; deterministic faults red once and are recorded
+    behavior: transient writer faults hold and red only on the second consecutive pass
     verification_step: 1
     test_selector: tests/personas/test_transcript_ingest.py::test_held_key_reds_only_when_still_held_next_pass
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/transcript_ingest.py
+    behavior: only 413 and 422 staged_invalid are recorded red; every writer or config refusal reds with a closed token each pass, unrecorded, and is re-offered after never-attempted keys
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest.py::test_writer_errors_hold_or_record
     red_green_expectation: red before (module absent), green after
   - source: scripts/personas/transcript_ingest_account.py
     behavior: run-level GitHub read faults hold one pass or red, foreign runs are recorded unowed, and no run fault stops S3 delivery in the same pass
@@ -660,6 +672,18 @@ gate_rounds:
       - {id: r6-vp5-page-window, severity: nit, origin: mechanical, anchor: "verification_plan step 5", subject: "filter the run listing by created after MT", disposition: applied-wording}
       - {id: r6-unparseable-and-unready-forms-untested, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_transcript_ingest.py].purpose", subject: "cover the unparseable key and every writer-unready form in the named nodes", disposition: build-note}
       - {id: r6-final-call-vs-writer-timeout, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "state and pin what the last call does against the 120 s writer timeout and the 130 s client budget", disposition: build-note}
+  - gate: plan-critique
+    round: 7
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    findings:
+      - {id: A1-amend-reconcile-and-cursor, severity: blocking, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest_reconcile.py].purpose; item_outcomes.outcomes; scope[scripts/personas/transcript_ingest_cursor.py].purpose", subject: "the amendment's writer-or-config class lacked closed tokens, a cursor state and a cure rank in the reconcile", disposition: fixed}
+      - {id: A2-default-branch-tests, severity: nit, origin: judgement, anchor: "scope[tests/personas/test_transcript_ingest.py].purpose", subject: "pin bad_request, a non-staged_invalid 422 and an unnamed status; link the node to an obligation", disposition: applied-wording}
+      - {id: A3-poison-object-starvation, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "never-attempted keys before re-offers", disposition: applied-wording}
+      - {id: A4-ports-pc17-overlap, severity: nit, origin: judgement, anchor: "scope[docs/contracts/ports.yaml].purpose", subject: "extend or cross-reference rec-6084's PC-17 rather than describing the sweep's staging reads twice", disposition: build-note}
+      - {id: A5-round-trip-parse, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "parse keys by a staging_key round trip", disposition: applied-wording}
+      - {id: A6-cites-207-210, severity: nit, origin: mechanical, anchor: cites, subject: "add dec:207 and dec:210 at the next scout run", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
