@@ -49,7 +49,8 @@ scope:
       {action: ingest_staged_transcripts, project_ref, component: transport.COMPONENT, run_id,
       run_attempt, job, route}. 200 with complete true is ingested. Only the object's own refusals are red and
       recorded once: 413 staged_too_large and 422 staged_invalid (any reason, mask_tripwire, payload_identity and
-      request_grammar included: the writer refuses the whole object, Decision 210 cl.1). Every other non-held answer
+      request_grammar included: the writer refuses the whole object, Decision 210 cl.1), matched on those exact
+      (status, error_type) pairs, so a 413 of another error_type is writer_other. Every other non-held answer
       (400 bad_request, 403 staging_disabled or tenant_unresolved, a 409 other than project_unregistered such as append's
       grain_conflict, 422 blob_not_verified, 500 blob_store_access, or any status not named here) is a writer or
       config state, not the object's: it reds on every pass and is never recorded done (cursor state refused, its
@@ -141,7 +142,7 @@ scope:
       seen, not the last (per run: a recorded account outcome outranks deferred_run and held; per route: ingested and nothing_owed rank above held and deferred, so a key ingested before or after its
       run was accounted ends ingested; ingested also ranks above the streak reds held_streak and aging and every writer-or-config token
       (staging_disabled, tenant_unresolved, bad_request, grain_conflict, blob_not_verified, blob_store_access,
-      writer_other: a later delivery cures them); every other red ranks above ingested, held and deferred). Classes each listed run: delivered
+      writer_other: a later delivery cures them; these curable reds rank above held and deferred); every other red ranks above ingested, held and deferred). Classes each listed run: delivered
       (every route ingested or nothing_owed), pre_capture, red, the named losses (no_artifact rec-5785, upload_failed
       rec-6128), and failing classes held_at_close, deferred_at_close and unaccounted (a listed run with no account line).
       It refuses to classify (too_early, exit 1) when the newest sweep run it read started less than 1 h after the newest
@@ -213,7 +214,7 @@ scope:
       and 200 with no complete field are each held, not done, and offered again next pass; 403 staging_disabled, 403
       tenant_unresolved, 400 bad_request, 409 grain_conflict, 422 blob_not_verified, 500 blob_store_access, a 422 with
       error_type row_rule (matched on the (status, error_type) pair, not the status) and a status named nowhere (end token
-      writer_other) red with their closed tokens, take cursor state refused, and are offered again next pass after
+      writer_other), and a 413 with error_type too_many_blobs (writer_other), red with their closed tokens, take cursor state refused, and are offered again next pass after
       never-attempted keys; 413 and 422 staged_invalid red once and are recorded),
       test_held_key_reds_only_when_still_held_next_pass, test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery
       (a 5xx artifacts listing holds the run and the staged keys still ingest in the same pass; still failing next pass
@@ -233,7 +234,7 @@ scope:
   - file: tests/personas/transcript_ingest_fakes.py
     action: Create
     purpose: >-
-      Fake S3 adapter (list_staged pages and failures; probe_staged tokens, modelling one GetObject), fake writer client,
+      Fake S3 adapter (list_staged pages and failures, its keys in the form the real StagedStore returns; probe_staged tokens, modelling one GetObject), fake writer client,
       results-zip builder with transcript status members, fake contents-API answers per sha.
   - file: tests/personas/test_transcript_ingest_reconcile.py
     action: Create
@@ -241,7 +242,8 @@ scope:
       test_reconcile_accounts_every_listed_run (delivered, pre_capture, red and named-loss classes from account and end
       lines, with the send sweep's own end lines in the same log fixture: only lines carrying job= and route= are read,
       and telemetry_send_reconcile's END pattern matches no ingest end or account line; ingested outranks a later held or
-      deferred line for the same route, and a route that reds tenant_unresolved then ingests ends delivered) and test_reconcile_fails_on_held_deferred_unaccounted_too_early_or_read_failure.
+      deferred line for the same route, and a route that reds tenant_unresolved then ingests ends delivered, while one that reds tenant_unresolved then prints
+      deferred ends red, not deferred_at_close) and test_reconcile_fails_on_held_deferred_unaccounted_too_early_or_read_failure.
   - file: tests/ci/test_persona_verdict_unpublished_hosts.py
     action: Modify
     purpose: >-
@@ -277,7 +279,7 @@ item_outcomes:
         run baselined after a missing cursor, repo unreadable, fence fail or error, writer unready, an incomplete GitHub or
         S3 listing
       ends: red
-    - outcome: "writer or config refusal (staging_disabled, tenant_unresolved, a 409 other than project_unregistered, blob_not_verified, blob_store_access, bad_request or an unnamed status): red on every pass; the key is never recorded done and ends ingested once fixed, or red by the aging and expiry bounds"
+    - outcome: "writer or config refusal (staging_disabled, tenant_unresolved, a 409 other than project_unregistered, blob_not_verified, blob_store_access, bad_request or an unnamed status): red on every pass; the key is never recorded done and ends ingested once fixed, or red by the aging and expiry bounds; grain_conflict is a stored-row clash, red until aging and expiry unless the stored rows are resolved"
       ends: red
     - outcome: "unparseable key in the staging listing: red on every pass until it leaves the 7-day listing (not recordable by tuple)"
       ends: red
@@ -684,11 +686,22 @@ gate_rounds:
       - {id: A4-ports-pc17-overlap, severity: nit, origin: judgement, anchor: "scope[docs/contracts/ports.yaml].purpose", subject: "extend or cross-reference rec-6084's PC-17 rather than describing the sweep's staging reads twice", disposition: build-note}
       - {id: A5-round-trip-parse, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "parse keys by a staging_key round trip", disposition: applied-wording}
       - {id: A6-cites-207-210, severity: nit, origin: mechanical, anchor: cites, subject: "add dec:207 and dec:210 at the next scout run", disposition: build-note}
+  - gate: plan-critique
+    round: 8
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    findings:
+      - {id: r8-recon-curable-rank, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest_reconcile.py].purpose", subject: "curable reds rank above held and deferred; one reconcile case", disposition: applied-wording}
+      - {id: r8-recorded-pair-match-413, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "record only on the exact (413, staged_too_large) and (422, staged_invalid) pairs; test a 413 of another error_type", disposition: applied-wording}
+      - {id: r8-list-staged-key-form, severity: nit, origin: judgement, anchor: pre_implementation_checklist, subject: "list_staged keys in staging_key form; fakes model the real form", disposition: applied-wording}
+      - {id: r8-grain-conflict-operator-read, severity: nit, origin: judgement, anchor: item_outcomes.outcomes, subject: "grain_conflict reds until aging and expiry unless stored rows are resolved", disposition: applied-wording}
+      - {id: r8-carried-A4-A6, severity: nit, origin: mechanical, anchor: cites, subject: "cross-reference PC-17; add dec:207 and dec:210 at the next scout run", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
-  - rec-6084's build merged and its verb live (step 4); src/telemetry/staging.py, make_staging_store returning StagedStore (src/common/ducklake_telemetry_staged_store.py) with list_staged / probe_staged on main; list_staged returns each key's LastModified (aware UTC) and staging_key accepts the fence-probe tuple ("0", 1, "run", "fence-probe")
+  - rec-6084's build merged and its verb live (step 4); src/telemetry/staging.py, make_staging_store returning StagedStore (src/common/ducklake_telemetry_staged_store.py) with list_staged / probe_staged on main; list_staged returns each key's LastModified (aware UTC) and staging_key accepts the fence-probe tuple ("0", 1, "run", "fence-probe"); list_staged's returned keys are in staging_key's form (or a documented relative form the parse re-roots)
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
