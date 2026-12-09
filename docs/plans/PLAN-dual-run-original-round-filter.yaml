@@ -1,0 +1,214 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dual-run-original-round-filter
+intent: >-
+  The dual-run tool reads a head's in-session side as its original round only: a repeat row whose definition_sha256 or
+  served_model differs from the original's is dropped before the unstable check, the variance read and pairing, so an
+  excluded calibration repeat never reads as a changed head or becomes the reference, and the N lock (rec-5805,
+  rec-5753) rests on a true variance read (NS.8).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-dual-run-original-round-filter.yaml
+phase: >-
+  T4.29 c4 and T4.28 c5 (DUAL-RUN): rec-6192, a prerequisite of rec-5805's step-5 window read-back (plan_critic) and of
+  rec-5753's read-back (code_reviewer, same function).
+closes_criteria: []
+cites: [dec:221, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/dual_run/judge.py
+    action: Modify
+    purpose: >-
+      Review gains source_event_id: str | None = None (last field, default None): the ULID event id of the transcript
+      row the review's final text came from (FindingRow.source_event_id of its verdict row). Its 48-bit prefix is that
+      text's event time, so string order is final-text order. Nothing else changes.
+  - file: scripts/personas/dual_run/__main__.py
+    action: Modify
+    purpose: >-
+      reviews_by_head copies the verdict row's source_event_id onto each Review; the JSON head entry prints
+      in_session_dropped when non-zero, so a read-back shows each excluded repeat.
+  - file: scripts/personas/dual_run/plan_pairing.py
+    action: Modify
+    purpose: >-
+      reviews copies the verdict row's source_event_id onto each Review. One keyword; nothing else.
+  - file: scripts/personas/dual_run/pairing.py
+    action: Modify
+    purpose: >-
+      New original_rounds(head, *, require_clean) -> (kept, dropped): the clean rows (the existing clean test) ordered by
+      (source_event_id is None, source_event_id, run_ref), so a timed row always precedes an untimed one and ties are
+      deterministic; the anchor is the first usable clean row (the original round); kept are the clean rows whose
+      (definition_sha256, served_model) equal the anchor's exactly, a None on either side never matching; dropped
+      counts the rest. With no usable clean row, kept is every clean row (no_pair and in_session_failure keep their
+      meaning). in_session_side reads kept in place of every clean row and returns the first usable kept row (the
+      original round), never usable[-1]; its docstring says why the Actions lane takes the latest (a later run replaces
+      a failed one) while the in-session lane keeps the original (repeats measure variance). pair_head's
+      variance_changed and repeats read the kept rows on the in-session lane (the Actions lane unchanged), and
+      detail["in_session_dropped"] records the dropped count when non-zero.
+  - file: scripts/personas/dual_run/count.py
+    action: Modify
+    purpose: >-
+      The variance read gains in_session_dropped_heads: judged inputs with any head whose detail in_session_dropped is
+      non-zero (printed beside heads_with_repeats; read by nothing that gates). Nothing else changes.
+  - file: docs/contracts/persona-dual-run.yaml
+    action: Modify
+    purpose: >-
+      Each row's unstable meaning reads "the head's in-session reviews of the original round's definition and served
+      model disagree"; one amendment_log row (correction, semantic_break false): a head's in-session side is its
+      original round (earliest final text) and repeats sharing its definition_sha256 and served_model; other rows are
+      dropped and counted as in_session_dropped; every row is calibrating with n unset, so nothing resets.
+  - file: tests/personas/test_dual_run_count.py
+    action: Modify
+    purpose: >-
+      Add test_a_repeat_on_another_served_model_is_not_read_as_the_heads_repeat (rec-6192 acceptance): a code_reviewer
+      head with an original PROCEED row (served_model opus, earlier source_event_id, run_ref sorting after the
+      repeat's) and a REVISE repeat on another served model pairs (not unstable), its in_session_run_ref is the
+      original's, variance_changed and repeats are false, in_session_dropped is 1, and count_window's variance reads
+      heads_changed 0 and in_session_dropped_heads 1; the same with a matching-model REVISE repeat reads unstable and
+      changed (only mismatches drop). Add test_a_repeat_on_another_definition_is_dropped (definition_sha256 differs,
+      same served_model, and a repeat with served_model None: both dropped), test_the_original_is_the_earliest_usable_final_text
+      (rows listed repeat-first; an earlier unusable row on another model and an untimed row never anchor) and
+      test_the_plan_critic_row_reads_the_same_filter (in_session_side with require_clean False on plan_critic's row
+      drops the mismatched round, and each of the three rows' skip_reason_meaning.unstable names the original round). Graduated shards dual-run-calibration-reads-units and dual-run-count-fixes-units are
+      kept unchanged (every node they name keeps its name and assertions; this plan only adds nodes).
+bundled_recommendations: [rec-6192]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    bin/venv-python -m pytest
+    tests/personas/test_dual_run_count.py::test_a_repeat_on_another_served_model_is_not_read_as_the_heads_repeat -q
+    passes, and fails against main's pairing.py.
+  - The three other new nodes pass; each fails against main's pairing.py.
+  - The dual-run suites and the disposition and seeds suites (pairing.in_session_side callers) pass unchanged.
+  - >-
+    A live plan_critic read-back over 2026-12-09 reads PR 2912's head f243d68d (original round on claude-opus-5-5, an
+    excluded repeat on claude-sonnet-5-5) with in_session_dropped at least 1 and an outcome other than unstable.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The four new nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_dual_run_count.py::test_a_repeat_on_another_served_model_is_not_read_as_the_heads_repeat
+      tests/personas/test_dual_run_count.py::test_a_repeat_on_another_definition_is_dropped
+      tests/personas/test_dual_run_count.py::test_the_original_is_the_earliest_usable_final_text
+      tests/personas/test_dual_run_count.py::test_the_plan_critic_row_reads_the_same_filter -q
+    expected: exit 0, four nodes pass
+    fix_if: a node fails or is missing; fix the source or create the node, never the assertion
+    hermetic: true
+    expected_literals: ["4 passed"]
+    graduation: graduate
+    graduation_check_id: dual-run-original-round-filter-units
+  - step: 2
+    phase: pre-deploy
+    action: The suites that read pairing.in_session_side pass unchanged.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_dual_run.py tests/personas/test_dual_run_count.py
+      tests/personas/test_dual_run_plan_critic.py tests/personas/test_dual_run_plan.py
+      tests/personas/test_dual_run_live_keys.py tests/personas/test_dual_run_code_reviewer.py
+      tests/personas/test_dual_run_seeds.py tests/personas/test_dual_run_scout_alignment.py
+      tests/personas/test_dual_run_strengths.py tests/personas/disposition -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the source, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      A live read-back drops PR 2912's sonnet repeat (the case rec-6192 was filed on) and does not read the head
+      unstable. Counts and outcome only: the build reads no verdict and relays none (calibration blindness).
+    command: >-
+      git fetch origin main -q && GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.dual_run --persona
+      plan_critic --day-from 2026-12-09 --day-to 2026-12-09 --profile agent_platform | bin/venv-python -c "import
+      json,sys; d=json.load(sys.stdin); h=[x for p in d['prs'] if p['change_id']=='2912' for x in p['heads'] if
+      x['head_sha'].startswith('f243d68d')]; raise SystemExit(0 if h and h[0].get('in_session_dropped',0)>=1 and
+      h[0]['outcome']!='unstable' else 1)"
+    expected: exit 0
+    fix_if: >-
+      the head reads no dropped row or unstable; read the head's in-session rows' served_model and source_event_id with
+      findings_read --lane in_session and fix pairing.py forward
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/personas/dual_run/pairing.py
+    behavior: a head's in-session rows whose definition or served model differ from the earliest final text's are dropped before unstable, variance and pairing
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_count.py::test_a_repeat_on_another_served_model_is_not_read_as_the_heads_repeat
+    red_green_expectation: red before (the head reads unstable and changed), green after
+  - source: scripts/personas/dual_run/judge.py
+    behavior: Review carries the final text's source_event_id that orders rounds
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_count.py::test_the_original_is_the_earliest_usable_final_text
+    red_green_expectation: red before (Review has no source_event_id), green after
+  - source: scripts/personas/dual_run/count.py
+    behavior: the variance read counts inputs with a dropped in-session row
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_count.py::test_a_repeat_on_another_served_model_is_not_read_as_the_heads_repeat
+    red_green_expectation: red before (no in_session_dropped_heads key), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: reviews_by_head carries source_event_id and the head entry prints in_session_dropped
+    verification_step: 3
+    command: >-
+      git fetch origin main -q && GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.dual_run --persona
+      plan_critic --day-from 2026-12-09 --day-to 2026-12-09 --profile agent_platform | bin/venv-python -c "import
+      json,sys; d=json.load(sys.stdin); h=[x for p in d['prs'] if p['change_id']=='2912' for x in p['heads'] if
+      x['head_sha'].startswith('f243d68d')]; raise SystemExit(0 if h and h[0].get('in_session_dropped',0)>=1 and
+      h[0]['outcome']!='unstable' else 1)"
+    waiver_reason: proven on live rows by step 3; unit nodes build Reviews directly
+  - source: scripts/personas/dual_run/plan_pairing.py
+    behavior: plan-PR reviews carry source_event_id
+    verification_step: 3
+    command: >-
+      git fetch origin main -q && GH_TOKEN=$(gh auth token) bin/venv-python -m scripts.personas.dual_run --persona
+      plan_critic --day-from 2026-12-09 --day-to 2026-12-09 --profile agent_platform | bin/venv-python -c "import
+      json,sys; d=json.load(sys.stdin); h=[x for p in d['prs'] if p['change_id']=='2912' for x in p['heads'] if
+      x['head_sha'].startswith('f243d68d')]; raise SystemExit(0 if h and h[0].get('in_session_dropped',0)>=1 and
+      h[0]['outcome']!='unstable' else 1)"
+    waiver_reason: proven on live rows by step 3; one keyword copied from the verdict row
+  - source: docs/contracts/persona-dual-run.yaml
+    behavior: every row's unstable meaning names the original round's definition and served model
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_count.py::test_the_plan_critic_row_reads_the_same_filter
+    red_green_expectation: red before (the unstable meanings do not name the original round), green after
+constraints:
+  - "Window: the dual_run tree is a reset source for counting only; a change before n is set does not move D0 (PLAN-code-reviewer-calibration segment rule; PLAN-plan-critic-calibration context, rec-6185 and rec-6192 land before the lock). No persona image input, lane definition, code-review skill, implement.md trial subsection or plan_critic file is touched."
+  - "Read side only: findings.py, findings_read.py and the telemetry_persona_findings contract are unchanged (FindingRow already carries source_event_id); PROJECTION_VERSION does not move."
+  - "Calibration blindness: the build's live step reads counts and outcome of one head; it never reads or relays a plan_critic or code_reviewer verdict of a window PR."
+  - Never weaken an existing assertion to land the change (Decision 235).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Operator approved the approach (\"write the plan\", 2026-12-09 23:05Z, thread cmsg_013uUnYHc1Muc8Nd9vFP7qXy6Uoin1DiF2mmKDFqmcXbnx)."
+  - "rec-6192 (High), filed by the rec-5805 planner 2026-12-09 from the first repeat on PR 2912 (f243d68d): original critique on claude-opus-5-5, repeat on claude-sonnet-5-5; rec-5805 deps include rec-6192 and its step 5 waits for this build. Amendment #2914 sets the repeat's dispatch model."
+  - "Ordering: in-session run_ref is the spawning tool_use id (not time-ordered); agent_run_id's ULID time is the ROOT session start, so a build thread started after the repeat thread would order wrongly. source_event_id is the final text's transcript event ULID (telemetry-event-envelope.yaml event_id), matching rec-5805 step 3's 'final text beyond the original's'."
+  - "rec-6185 (abbreviated subject_sha) is not bundled: its fix crosses findings_read and the subject_sha 40-hex dq_intent of telemetry_persona_findings, a separate outcome; it gets its own plan."
+  - "Blind advisor consult: /mnt/project-files/dual-run-original-round-filter/advisor-brief/ADVICE.md (adopted: final-text ULID order, anchor = earliest clean usable row, one filter for unstable and variance, reference = original, None identity never matches, dropped counts reported)."
+  - "red_overlap 2026-12-09 23:1xZ (main ad2874a4): blocked by slo_breached rec-6140 and rec-6177 (validate_graduated_rerun RCA fallbacks; rec-6140 ws-release-prep) and rec-6174 (egress launcher test flake); shared paths none. Deferral: this plan touches none of their paths and repairs none (operator 2026-12-07: no fixes for unowned reds); the build re-runs red_overlap and its handoff still needs a green full tier."
+  - "rec-5753's read-back reads the same function: tell its planner thread its read-back should wait for this build."
+  - "Decision-scout r1 NO_FLAGS, CITE dec:221 dec:235 (RELATED 229 231 117 299 97/199 275/282 244; new amendment_log row uses Decision 282 terse keys). Decisions triaged: 253 of 253. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:b46730f5a0464484032e4dec5b878fc0cec8243ac065265933d9f36cb6a84a5d"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - judge.py, __main__.py and plan_pairing.py -- Review.source_event_id, copied from the verdict row in both review builders.
+  - pairing.py and count.py -- original_rounds; in_session_side and pair_head read kept rows; in_session_dropped in detail, the head entry and the variance read.
+  - persona-dual-run.yaml -- unstable meanings and the amendment_log row.
+  - tests/personas/test_dual_run_count.py -- the three nodes; run each red against main's pairing.py first.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
