@@ -24,12 +24,14 @@ scope:
     action: Create
     purpose: >-
       The sweep, entry point python -m scripts.personas.transcript_ingest --repo R --cursor P. Every S3 call goes through
-      rec-6084's content_blobs s3 adapter (S3BlobStore in src/common/ducklake_telemetry_blobstore.py, built by
-      rec-6084's make_staging_store(src.common.ducklake_runtime.TELEMETRY_PROD_DATA_PATH, AWS_REGION from the job's env),
-      rooted at the staging prefix; the writer builds its staged reads the same way): this module imports no boto3 or botocore
+      rec-6084's content_blobs s3 adapter: StagedStore in src/common/ducklake_telemetry_staged_store.py, built only
+      through rec-6084's make_staging_store(src.common.ducklake_runtime.TELEMETRY_PROD_DATA_PATH, AWS_REGION from the
+      job's env), rooted at the staging prefix (the writer builds its staged reads the same way; boto3 comes only from
+      the blob store's make_s3_client), with BlobStoreUnavailableError and BlobStoreAccessError from
+      src/common/ducklake_telemetry_blobstore.py: this module imports no boto3 or botocore
       (Decision 293). One pass, in order, on one Budget (300 s); no step's fault aborts a later step, and the cursor is
       saved in a finally block.
-      (1) Fence-effect guard: S3BlobStore.probe_staged(staging.staging_key("0", 1, "run", "fence-probe")) as the job's CI
+      (1) Fence-effect guard: StagedStore.probe_staged(staging.staging_key("0", 1, "run", "fence-probe")) as the job's CI
       branch role. probe_staged issues one GetObject (never HeadObject, whose 403 has no body; agreed with rec-6084) and
       returns a fixed token: fence=pass only on "explicit_resource_deny" (S3's same-account 403 context "explicit deny in
       a resource-based policy", matched inside the adapter, which never returns the message: it carries ARNs);
@@ -38,16 +40,19 @@ scope:
       missing from actions, project_ref (scripts.telemetry_capture.ci_pass.project_ref_home) None, make_client raising
       CaptureUnavailable, a non-200 or transport-failed describe, or a
       non-object body is writer=unready, red, and step 3 makes no verb call; none of these aborts steps 3 (listing) or 4.
-      (3) Delivery from S3, before accounting: S3BlobStore.list_staged over the persona-verdict v1 prefix (all pages; its
+      (3) Delivery from S3, before accounting: StagedStore.list_staged over the persona-verdict v1 prefix (all pages; its
       BlobStoreUnavailableError or BlobStoreAccessError is s3_listing=incomplete, red, and step 3 is skipped). Each key is
       parsed back to (run_id, run_attempt, job, route) by staging's own patterns (an unparseable key is red on every pass until it leaves the
       listing, never called and never recorded, since the cursor keys by the parsed tuple). For each key not done in the cursor, oldest first, while the budget allows (stop taking at 130 s left):
       one WriterClient.invoke_once per key (never invoke, whose 0/429/503 backoff could spend the pass on one key) of
       {action: ingest_staged_transcripts, project_ref, component: transport.COMPONENT, run_id,
-      run_attempt, job, route}. 200 with complete true is ingested. 413 staged_too_large, 422 staged_invalid (any reason,
-      mask_tripwire included: the writer refuses the whole object, Decision 210 cl.1) and any other status are red,
-      recorded once. 403 staging_disabled (a config state, the writer's kill switch) reds on every pass and is never
-      recorded done, so the key is re-offered once staging is re-enabled and ends by the aging and expiry bounds. Held:
+      run_attempt, job, route}. 200 with complete true is ingested. Only the object's own refusals are red and
+      recorded once: 413 staged_too_large and 422 staged_invalid (any reason, mask_tripwire, payload_identity and
+      request_grammar included: the writer refuses the whole object, Decision 210 cl.1). Every other non-held answer
+      (400 bad_request, 403 staging_disabled or tenant_unresolved, a 409 other than project_unregistered such as append's
+      grain_conflict, 422 blob_not_verified, 500 blob_store_access, or any status not named here) is a writer or
+      config state, not the object's: it reds on every pass and is never recorded done, so the key is re-offered once
+      the writer is fixed and ends by the aging and expiry bounds. Held:
       every status in transport.RETRY_STATUSES (0, 429, 503; the constant is read, never restated; any 503 whatever its
       error_type, so blob_store_unavailable, occ_exhausted and catalog_unavailable alike), 409 project_unregistered, 404
       staged_unreadable on a listed key, a writer timeout (502 or 504 from the runtime), an OSError or TimeoutError
@@ -71,7 +76,7 @@ scope:
       prints only its class name. A missing cursor (first deploy or a lost cache) is not red by itself: every listed key
       is re-offered (re-ingest is the writer's no-op), and a listed run older than 23 h (its artifact expired or about
       to) is handled by the baseline_at rule in step 4.
-    new_imports: [scripts.personas.telemetry_send, scripts.personas.transcript_ingest_account, scripts.personas.transcript_ingest_cursor, scripts.telemetry_capture.transport, scripts.telemetry_capture.ci_pass, src.telemetry.staging, src.common.ducklake_runtime, src.common.ducklake_telemetry_blobstore]
+    new_imports: [scripts.personas.telemetry_send, scripts.personas.transcript_ingest_account, scripts.personas.transcript_ingest_cursor, scripts.telemetry_capture.transport, scripts.telemetry_capture.ci_pass, src.telemetry.staging, src.common.ducklake_runtime, src.common.ducklake_telemetry_blobstore, src.common.ducklake_telemetry_staged_store]
   - file: scripts/personas/transcript_ingest_account.py
     action: Create
     purpose: >-
@@ -184,7 +189,7 @@ scope:
       through the content_blobs s3 adapter and hands their identity to the writer's ops_verbs ingest verb, which reads
       them through the same adapter; status open, owning_item "T4.23:c7" like PC-06, Decision 212 cl.3; the next
       free PC id) records that scripts/personas/transcript_ingest.py builds the content_blobs s3 adapter for the staging reads (through
-      rec-6084's make_staging_store, rooted at the staging prefix, not BlobRoot.from_env's telemetry-blobs root; rec-6084
+      rec-6084's make_staging_store (StagedStore in src/common/ducklake_telemetry_staged_store.py), rooted at the staging prefix, not BlobRoot.from_env's telemetry-blobs root; rec-6084
       owns that constructor), and that the fence-effect guard is meaningful only on the s3 adapter (probe_staged maps
       S3's 403 context to its token inside the adapter; a local adapter has no bucket policy to probe), and that the
       sweep lists the staging prefix with the CI branch role's existing s3:ListBucket (keys content-free by rec-6081's
@@ -200,8 +205,9 @@ scope:
       test_key_ingested_before_its_run_is_accounted_ends_ingested (pass 1 ingests the key of a run still in progress;
       pass 2 accounts the run and its route's end line reads ingested), test_writer_errors_hold_or_record (503
       occ_exhausted, 503 catalog_unavailable, a 503 with an unknown error_type, a raised TimeoutError, 200 complete false
-      and 200 with no complete field are each held, not done, and offered again next pass; 403 staging_disabled reds and
-      is offered again next pass; 413 and 422 red once and are recorded),
+      and 200 with no complete field are each held, not done, and offered again next pass; 403 staging_disabled, 403
+      tenant_unresolved, 409 grain_conflict, 422 blob_not_verified and 500 blob_store_access red and are offered again
+      next pass; 413 and 422 staged_invalid red once and are recorded),
       test_held_key_reds_only_when_still_held_next_pass, test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery
       (a 5xx artifacts listing holds the run and the staged keys still ingest in the same pass; still failing next pass
       reds; a 4xx, bad zip or admit field reds at once; a foreign run is recorded unowed),
@@ -259,13 +265,12 @@ item_outcomes:
       accepted_by: rec-6085
     - outcome: >-
         red, recorded once: status failed <class>, skipped deferred, refused or body_cap, unreadable status, status_missing,
-        staged_missing, staged_invalid (mask_tripwire included), staged_too_large, any other
-        writer status, expired_unseen, expired key, aging key, held_streak, unreadable run (http_4xx, body, bad zip, admit
+        staged_missing, staged_invalid (any reason), staged_too_large, expired_unseen, expired key, aging key, held_streak, unreadable run (http_4xx, body, bad zip, admit
         field at once; a transient class on its second pass or when it leaves the listing), account_late, a capture-era
         run baselined after a missing cursor, repo unreadable, fence fail or error, writer unready, an incomplete GitHub or
         S3 listing
       ends: red
-    - outcome: "staging_disabled: red on every pass while the writer's kill switch is on; the key is never recorded done and ends ingested once re-enabled, or red by the aging and expiry bounds"
+    - outcome: "writer or config refusal (staging_disabled, tenant_unresolved, a 409 other than project_unregistered, blob_not_verified, blob_store_access, bad_request or an unnamed status): red on every pass; the key is never recorded done and ends ingested once fixed, or red by the aging and expiry bounds"
       ends: red
     - outcome: "unparseable key in the staging listing: red on every pass until it leaves the 7-day listing (not recordable by tuple)"
       ends: red
@@ -545,7 +550,8 @@ constraints:
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Decision-scout r1 FLAGS_FOUND; CITE 298, 299, 235, 290, 297, 250, 162, 226, 55. Decisions triaged: 251 of 251. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. Decision-scout r2 (after critique r2 added the accounting module) FLAGS_FOUND; CITE adds 212 and 293; Decisions triaged: 251 of 251. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. SPIRIT NS.1 NOTE folded: the staging-read coupling row states status open and owning_item T4.23:c7, and the fence probe is s3-adapter-only. WARN 293 (vendor SDK only in registered adapters): resolved by routing every S3 call through rec-6084's staged-object adapter (no boto3 in scripts/personas/, no new .importlinter edge)."
-  - "Contract with siblings (2026-12-08 threads): rec-6084 staging.py staging_key/status_name/parse_status, S3BlobStore.list_staged/probe_staged (one GetObject), verb errors 404 staged_unreadable, 413, 422 (mask_tripwire included), 503, 409 project_unregistered (retryable), 403 staging_disabled; bucket from ducklake_runtime.TELEMETRY_PROD_DATA_PATH; component transport.COMPONENT. rec-6085: red policy as item_outcomes; every route with a <route>.json gets exactly one status line in the capture era (failure files and no-result routes write skipped no_events); cut-over marker scripts/personas/transcript_stage.py at the run's head_sha (persona-verdict.yml checks out github.sha = the run's head_sha); rec-6085 pins the marker file with a test."
+  - "Amendment 2026-12-09 (rec-6084 plan merged #2901 195b8970, relayed by its planner): the staged reads live on StagedStore in src/common/ducklake_telemetry_staged_store.py (built only through make_staging_store), not S3BlobStore; the verb's full error list adds 400 bad_request, 403 tenant_unresolved and append's pass-through 409 grain_conflict, 422 blob_not_verified, 503 occ_exhausted, plus 500 blob_store_access. Ruling: only the object's own refusals (413, 422 staged_invalid) are recorded red; every other non-held answer is a writer or config state that reds every pass without recording the key, so no fixable writer fault drops a transcript (the r3 staging_disabled rule, generalised). Approach, tier and cites unchanged."
+  - "Contract with siblings (2026-12-08 threads): rec-6084 staging.py staging_key/status_name/parse_status, StagedStore.list_staged/probe_staged (one GetObject), verb errors 400 bad_request, 403 staging_disabled, 403 tenant_unresolved, 404 staged_unreadable, 409 project_unregistered (retryable), 413 staged_too_large, 422 staged_invalid {reason}, 503 blob_store_unavailable, append's pass-through 409 grain_conflict, 422 blob_not_verified, 503 occ_exhausted, and 500 blob_store_access; bucket from ducklake_runtime.TELEMETRY_PROD_DATA_PATH; component transport.COMPONENT. rec-6085: red policy as item_outcomes; every route with a <route>.json gets exactly one status line in the capture era (failure files and no-result routes write skipped no_events); cut-over marker scripts/personas/transcript_stage.py at the run's head_sha (persona-verdict.yml checks out github.sha = the run's head_sha); rec-6085 pins the marker file with a test."
   - "Discovery: S3 listing delivers, status files account. rec-6084's consult (rec-6084/advisor-brief/ADVICE.md Q5) read keys from statuses because the writer has no ListBucket; the sweep's CI branch role does (oidc_ci_roles.tf S3List), and rec-6081's Decision cl.1 keeps keys content-free because bounded roles may list. Listing closes two gaps the status-only path leaves: a lost cursor and a run whose artifact is gone. Operator agreed the approach 2026-12-08 14:54Z."
   - "Fence guard: S3 adds 'with an explicit deny in a resource-based policy' to same-account 403s (AWS S3 User Guide, Troubleshoot access denied (403 Forbidden) errors); the CI branch role holds s3:GetObject on bucket/*, so without the fence a never-staged key answers NoSuchKey."
   - "One job, not two: ingest runs as a step of the send job (job slots are the CI currency, operator 2026-11-27); its own summary line and end lines tell an ingest red from a send red."
@@ -658,7 +664,7 @@ pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
-  - rec-6084's build merged and its verb live (step 4); src/telemetry/staging.py, make_staging_store with list_staged / probe_staged on main; list_staged returns each key's LastModified (aware UTC) and staging_key accepts the fence-probe tuple ("0", 1, "run", "fence-probe")
+  - rec-6084's build merged and its verb live (step 4); src/telemetry/staging.py, make_staging_store returning StagedStore (src/common/ducklake_telemetry_staged_store.py) with list_staged / probe_staged on main; list_staged returns each key's LastModified (aware UTC) and staging_key accepts the fence-probe tuple ("0", 1, "run", "fence-probe")
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
