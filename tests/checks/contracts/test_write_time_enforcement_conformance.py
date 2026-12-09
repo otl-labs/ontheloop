@@ -485,11 +485,11 @@ def test_registration_and_append_verbs_cover_their_boundaries() -> None:
 _REFUSED_AS_NOT_NULL = {"not_null", "schema_gate", "type", "required_ref", "grain_key_null"}
 
 
-def _accepted_refusal(kind: str, column: str, refusal: tuple[str, str | None] | None) -> bool:
+def _accepted_refusal(action: str, kind: str, column: str, refusal: tuple[str, str | None] | None) -> bool:
     if refusal is None:
         return False
     rule, named = refusal
-    if (rule, named) == ("writer_derived", column) and column == "content_uri":
+    if action == "ingest_staged_transcripts" and (rule, named) == ("writer_derived", column) and column == "content_uri":
         return kind in ("uri_above_threshold", "within_cap")
     if kind == "not_null":
         return rule in _REFUSED_AS_NOT_NULL and column in str(named)
@@ -522,7 +522,9 @@ def test_each_writer_adapter_rejects_every_declared_kind(action: str, table: str
             if broken is None:
                 continue
             refusal = outcome(adapter, table, broken)
-            assert _accepted_refusal(kind, column, refusal), f"{action} on {table}: breaking {kind} on {column} -> {refusal}"
+            assert _accepted_refusal(action, kind, column, refusal), (
+                f"{action} on {table}: breaking {kind} on {column} -> {refusal}"
+            )
             exercised.add((kind, column))
     assert exercised == expected, f"{action} on {table}: no scenario exercises {sorted(expected - exercised)}"
     assert expected, f"{table} declares no enforceable rule at all"
