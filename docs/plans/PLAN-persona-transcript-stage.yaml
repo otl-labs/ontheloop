@@ -63,15 +63,18 @@ scope:
       disabled itself mid-run while the file stays readable; also a container timeout or transport abort whose last
       logged turn has no model_call row, content_turn_unmapped), put nothing and write "failed error" by the same rule,
       one test per class; tool_arguments_not_json is not a loss (the row keeps canonical_json of the raw string), so
-      such a run stages, its count only in the envelope's diagnostics, with one test; map_transcripts' Deferred writes "skipped deferred" and Refused "skipped refused"; assume the persona-verdict role again through keyed_run.assume_role with a
-      session policy allowing s3:PutObject on the one key ARN only; one put_object (IfNoneMatch="*", ContentType
-      application/json, no multipart) to staging.staging_key(run_id, run_attempt, job, route) in the bucket named by
+      such a run stages, its count only in the envelope's diagnostics, with one test; map_transcripts' Deferred writes "skipped deferred" and Refused "skipped refused"; one call to the stage callable record_main injects, keyed_run.stage_put(env, region,
+      bucket, key, body, policy), with a session policy (built here) allowing s3:PutObject on the one key ARN only:
+      stage_put assumes the persona-verdict role again and makes one put_object (IfNoneMatch="*", ContentType
+      application/json, no multipart), so this module holds no assume or other credential call (every credential call
+      stays in keyed_run, as persona-request's does; tests/test_sts_call_sites.py::test_no_session_code_mints_credentials
+      flags any dotted .assume_role( call); the key is staging.staging_key(run_id, run_attempt, job, route) in the bucket named by
       src.common.ducklake_runtime.TELEMETRY_PROD_DATA_PATH's netloc (the source rec-6084's writer and rec-6170's sweep
       use, so the chain has one bucket source; no repository-path literal in this shipping module and no import of a
       repository_only check module; never config/config.personal.yaml, whose key PLAN-dead-config-entries deletes),
-      through the put callable record_main injects (keyed_run.put_staged;
-      this module imports no boto3 or botocore, Decision 293), whose client has region_name,
-      endpoint_url https://s3.<region>.amazonaws.com, addressing_style virtual, connect 3 s, read 10 s,
+      (this module imports no boto3 or botocore, Decision 293); put_staged's client has region_name,
+      addressing_style virtual and no endpoint_url (with an explicit endpoint_url boto3 addressed path-style, so the
+      host test failed; the region resolves the regional virtual host the egress row lists), connect 3 s, read 10 s,
       total_max_attempts 2. HTTP 200 or 412 (the key is unique to this run, attempt, job and route and only this role
       can put it, so a 412 is this stage's own earlier attempt) write "staged"; every other end writes exactly one
       staging.format_status line to results/transcript-<route>.status (skipped no_events|deferred|refused|body_cap,
@@ -82,13 +85,15 @@ scope:
     purpose: >-
       sidecar_bytes writes content_policy "full" and run_ref's HostRun literal says "full" (no "withheld" constant
       left); assume_role(env, policy=None) passes policy through to oidc_assume.assume; one closed verb
+      stage_put(env, region, bucket, key, body, policy) -> status token, the only keyed_run call transcript_stage makes
+      for the put: assume_role(env, policy), whose Refusal returns "assume", then put_staged; and its inner helper
       put_staged(creds, region, bucket, key, body) -> status token (a private Session builder shared with _ssm_value;
       Config via boto3.session.Config, never a botocore import; failures classified by HTTP status and class name) is
       the module's only new boto3 use, so .importlinter and import-boundary.yaml gain nothing (Decision 293 cl.2, the
       blind consult's option A; rec-6172 owns moving it behind a storage port so the store is interchangeable). MAX_READS, _reads, _clean_path and _not_examined
       (keyed_run.py:40 and 435-476, about 33 SLOC, SDK-free, called only inside keyed_run) move to the new
       scripts/personas/keyed_reads.py and come back by one import (keyed_run.MAX_READS stays an attribute for the
-      tests), so put_staged (about +25) fits and the file stays <= 500 SLOC (measured at build); record_main moves to
+      tests), so put_staged and stage_put (about +32) fit and the file stays <= 500 SLOC (measured at build); record_main moves to
       transcript_stage (deleted here, so the file does not grow; docstring names the new entry point). No other
       behaviour changes: results/<route>.json, the rows file, the outage marker and GITHUB_OUTPUT stay byte-identical.
   - file: scripts/personas/keyed_reads.py
@@ -160,7 +165,7 @@ scope:
   - file: tests/personas/test_keyed_run.py
     action: Modify
     purpose: >-
-      record_main's test moves to test_transcript_stage.py; _ssm_value's tests pass unchanged; put_staged maps 200/412/403/timeout/connection classes to tokens with a stubbed client; add test_public_rows_file_is_identical_under_either_policy
+      record_main's test moves to test_transcript_stage.py; _ssm_value's tests pass unchanged; put_staged maps 200/412/403/timeout/connection classes to tokens with a stubbed client; stage_put returns "assume" when assume_role refuses (nothing put) and passes the policy through to assume_role, then put_staged's token; add test_public_rows_file_is_identical_under_either_policy
       (the rows file bytes do not depend on content_policy) and assert the sidecar says full.
   - file: tests/personas/test_execute.py
     action: Modify
@@ -181,7 +186,7 @@ scope:
       New coupling row, the next free PC id at build (rec-6084's plan claims PC-17 and rec-6170's adds one more)
       (ports [persona_compute_host, session_capture, content_blobs]; location scripts/personas/transcript_stage.py;
       status open, owning_item rec-6172, Decision 212 cl.3): the GitHub Actions compute host puts transcript bytes to
-      S3 directly through keyed_run.put_staged, bypassing the content_blobs adapter, under Decision 303's staging
+      S3 directly through keyed_run.stage_put (put_staged), bypassing the content_blobs adapter, under Decision 303's staging
       transport; rec-6172's storage port retires it; the Actions run job, not the session_capture adapter, delivers the
       litellm_events adapter's transcript rows, through the staging prefix to the writer verb; another compute host
       needs its own delivery. amendment_log row, compacting the oldest full row per Decision 282's decay rule
@@ -377,7 +382,7 @@ test_obligations:
     test_selector: tests/personas/test_keyed_run.py::test_public_rows_file_is_identical_under_either_policy
     red_green_expectation: red before (sidecar says withheld), green after
   - source: scripts/personas/keyed_run.py
-    behavior: put_staged maps 200 and 412 to staged, 403 to denied, a timeout to timeout, a connection error to network and anything else to error
+    behavior: put_staged maps 200 and 412 to staged, 403 to denied, a timeout to timeout, a connection error to network and anything else to error; stage_put returns assume when assume_role refuses and puts nothing
     verification_step: 1
     test_selector: tests/personas/test_keyed_run.py::test_put_staged_maps_status_classes
     red_green_expectation: red before (no put_staged), green after
@@ -430,12 +435,17 @@ context:
   - "Design: blind consult /mnt/project-files/persona-transcripts-ducklake/rec-6085-consult/ADVICE.md (all eight points adopted; 412 as staged agreed with rec-6084's planner)."
   - "Contract with rec-6084 (agreed 2026-12-08): key, envelope, 48 MiB cap and status grammar live in rec-6084's src/telemetry/staging.py (STAGING_ROOT, PERSONA_VERDICT_SURFACE, LAYOUT_VERSION, staging_key, BODY_CAP_BYTES, format_status, parse_status, status_name); this plan imports them and defines none."
   - "Red rule agreed with rec-6170's planner 2026-12-08: no_events delivered; every other non-staged token and a missing status red; capture era = the run's head_sha holds scripts/personas/transcript_stage.py (confirmed in their merged plan #2900: CAPTURE_MARKER = \"scripts/personas/transcript_stage.py\" in scripts.personas.transcript_ingest, read per head_sha)."
-  - "keyed_run.py is at its 500-SLOC limit: the stage and the stdin entry live in the new module; keyed_run loses record_main and gains the closed put_staged verb (NEAR_CAP: measure against main at build; must stay <= 500)."
+  - "keyed_run.py is at its 500-SLOC limit: the stage and the stdin entry live in the new module; keyed_run loses record_main and gains the closed stage_put verb and its put_staged helper (NEAR_CAP: measure against main at build; must stay <= 500)."
   - "Before build: Decision 303 (rec-6081, merged #2903; cl.2 the bucket-policy fence, cl.3 amends Decision 263 cl.2 to grant s3:PutObject on transcript-staging/persona-verdict/* only) applied by its gated apply; the new coupling row is open, owned by rec-6172 (Decision 212 cl.3: Decision 303 holds the staging transport, not the bypass of content_blobs)."
   - "Operator 2026-12-08 15:09-15:10Z: option A (closed keyed_run.put_staged) FOR NOW; storage for GitHub agents' telemetry and transcripts must become interchangeable (storable anywhere). rec-6172 (storage port, filed 2026-12-08, depends on rec-6085) carries that as its acceptance (staging put and its reader behind a port with a non-AWS adapter possible), related to T4.23 c7 (local content-blob adapter)."
   - "Graduated shards kept unchanged: keyed-run-registry-key, persona-findings-actions-lane-units, persona-guidance-chain-guards, persona-placement-rerun-integrity-read, persona-record-telemetry-first, persona-verdict-fallback-run-units, persona-verdict-first-key-read-units, persona-verdict-fixture-run-units and plan-critic-add-sequence name node ids in tests/personas/test_keyed_run.py, test_execute.py, test_oidc_assume.py and test_run.py; this plan keeps every graduated node id and path (test_record_reads_large_result_and_records_content_status_only, in no registry entry, moves with record_main to test_transcript_stage.py; test_record_sidecar_maps only changes its content_policy assertion to full; test_verbs_name_the_keyed_run_and_not_execute keeps its name) and each stays green."
   - "realization.produced for telemetry_transcripts: this plan's golden is not registered in parser_versions, so validate_telemetry_field_realization does not read it; rec-6173 (Low, depends on rec-6085) folds the cases into the litellm registry golden and owns that realization (rec-6084's plan defers to this golden)."
   - "red_overlap --plan: blocked by Release Prep's SLO-breached reds rec-5906 and rec-6140 (no shared paths). Operator override 2026-12-08 15:59:49Z (card): both rec-6085 plans merge on green."
+  - >-
+    Amendment 2026-12-09 (relayed from the build): transcript_stage's keyed_run.assume_role(env, policy) call is a
+    dotted .assume_role( that tests/test_sts_call_sites.py::test_no_session_code_mints_credentials refuses, so the
+    stage calls one closed keyed_run.stage_put verb that does the re-assume and the put, and holds no credential call;
+    put_staged stays as its inner helper. put_staged's client also drops endpoint_url (boto3 addressed path-style with it).
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:32192f98059257182f154b79177fb72c23647c1eb4344d8d8d06ca21bbef3ba8"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:674807328c73056a4524bdf913903530be5f2221ca14aa730c8ff4d51c6efbc4"}
