@@ -168,7 +168,10 @@ verification_plan:
       refs/pull/<n>/head first). The repeat thread dispatches each repeat as the interim coordinator (Decision 229 cl.1) with
       implement.md Step 5's code-review dispatch, with exactly two substitutions: the worktree is the repository root,
       where every command the reviewer runs runs, and the diff under review is <head> against its merge base with the PR's
-      base.sha (gh REST pulls/<n> .base.sha), never against current main. The worktree's .venv is a symlink to the main
+      base.sha (gh REST pulls/<n> .base.sha), never against current main. The Agent dispatch also sets model to the
+      original review's served model (sonnet for claude-sonnet-5-5, the build threads' model), since a fresh dispatch
+      inherits the repeat thread's own model; the coordinator starts the repeat thread on the build workers' model and
+      effort. The worktree's .venv is a symlink to the main
       checkout's; .gitignore's .venv/ is directory-only and does not match a symlink, so an unslashed .venv line goes in
       the shared info/exclude first (untracked, applies to every worktree), keeping the worktree clean.
     command: |-
@@ -177,10 +180,10 @@ verification_plan:
       0 (a clean worktree) for each of the 10 heads; each repeat's PERSONA_RESULT has subject_sha equal to <head> and
       subject_dirty false; the repeat's own PERSONA_RESULT, kept in the repeat thread's notes and passed to the build session, is the per-head count (the
       read-back prints one run ref per lane per head). A repeat whose
-      definition_sha256 or served model differs from the original review's is excluded and replaced by the next merged
-      PR; the repeat thread checks before each dispatch that its code-review subagent's model and the in-session definition hash
-      match the original review's (the tool cannot exclude a mismatched row, which would read unstable), and dispatches
-      only on a match; an unstable head's report names input drift (main moved since the review) as a possible cause.
+      definition_sha256 differs from the original review's is excluded and replaced by the next merged PR; one whose
+      served model differs is excluded and redone once on the same head with the matching model (rec-6192 drops the
+      excluded row from the read-back); the repeat thread checks before each dispatch that the dispatch model and the
+      in-session definition hash match the original review's, and dispatches only on a match; an unstable head's report names input drift (main moved since the review) as a possible cause.
       The repeats run in one repeat thread started on or after the current D0 (UTC), since step 6 selects in-session
       roots by session start day: the build session started earlier, so it asks the coordinator for that thread. The
       build makes the picks (presence only) and sends the thread <n>, <head> and the current D0, never an Actions
@@ -232,8 +235,10 @@ verification_plan:
   - step: 6
     phase: pre-deploy
     action: >-
-      The window read-back from the branch, after step 5's last re-run concludes. <D0> and <D1> are the window days
-      (constraints). The read takes about 30 minutes for three days, so it runs as a Bash background task (run_in_background,
+      The window read-back from the branch, after step 5's last re-run concludes. It runs only once rec-6192's build has
+      merged and the branch's base contains it (an excluded repeat row is otherwise read as the head's repeat, making the
+      head unstable); the wait delays only the read-back, since trip 1 and the 21-day cap are judged at window close (D1).
+      <D0> and <D1> are the window days (constraints). The read takes about 30 minutes for three days, so it runs as a Bash background task (run_in_background,
       timeout 7200000); a timeout is a typed error under fix_if, routed to this planner, never a partial read.
     command: |-
       GH_TOKEN="$(gh auth token)" bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from <D0> --day-to <D1> --profile agent_platform
@@ -568,6 +573,14 @@ context:
   - "Decision 205 cl.1 burden: the build PR body states the step-5 re-runs' total job-minutes, for T4.15 c10's burden measure (scout r2 NOTE)."
   - "Decision 79 / CD.16: compute_affected_artifacts maps docs/ROADMAP-PLATFORM.yaml to data-pipeline (active), a data-only asset; no build, deploy or smoke test is owed (PCD1-07, CDR1-06 precedent)."
   - "Siblings: rec-5805 (plan_critic calibration, PR #2647), rec-5809 (decision_scout). rec-5751 (seed bank) now gates the c6 flip."
+  - >-
+    Amendment 2026-12-09 (repeat model, relayed from the build; matches rec-5805's #2914): rec-5805's first repeat ran on
+    the repeat thread's own model, not the original's, because a fresh Agent dispatch inherits the session's model.
+    Step 4 now sets the dispatch model to the original review's served model, and a model-mismatched repeat is redone
+    on the same head. rec-6192 (pairing.in_session_side keeps only rows matching the head's original definition and
+    served model) joins rec-5753's dependencies, and step 6 waits for its build. Its dual_run tree change only changes how
+    the window is read, so D0 does not move (constraints[Window]), and as a reset source for counting it lands before the
+    lock. rec-6185 (abbreviated subject_sha) is a reader fix that only recovers pairs; nothing here waits for it.
   - >-
     Amendment 2026-12-07 (capture restored, relayed from the build): capture is back for sessions started from 2026-12-05T18:00:28Z
     (first harness-keyed telemetry_root_sessions row after the outage, read 2026-12-07), and the operator held
