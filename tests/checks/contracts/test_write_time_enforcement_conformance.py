@@ -31,7 +31,9 @@ from src.row_rules.rules import RowRules
 from src.telemetry.append import prepare_batch
 from src.telemetry.gate import GateError, RowRuleGateError
 from tests.fixtures.ducklake_fakes import FakeCon, ops_rec_record
+from tests.fixtures.staged_write_adapter import ingest_staged
 from tests.fixtures.turn_capture_ducklake import load_specs
+from tests.fixtures.write_time_classification import NON_ROW_WRITING
 from tests.fixtures.write_time_registry_less import REGISTRY_LESS
 
 T0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
@@ -391,61 +393,8 @@ _ROW_WRITING = {
         "register_tenant": register,
         "register_project": register,
         "append_telemetry": append_telemetry,
+        "ingest_staged_transcripts": ingest_staged,
     },
-}
-_NON_ROW_WRITING: dict[str, dict[str, str]] = {
-    "src/lambdas/ducklake_writer/handler.py": {
-        "attach_check": "probe",
-        "create_tables": "provisioning: the smoke pair",
-        "write": "the smoke pair's write (ops_smoke_events and the history/current pair carry no row rules)",
-        "create_ops_tables": "provisioning, refused for dormant-free tables only; writes no row",
-        "idempotency_probe": "probe",
-        "partition_probe": "probe",
-        "inlining_probe": "probe",
-        "inlining": "probe",
-        "loudfail_probe": "probe",
-        "churn": "load probe on the smoke pair",
-        "churn_single": "load probe on the smoke pair",
-        "connect_probe": "probe",
-        "reset_warm_connection": "maintenance",
-        "describe": "read",
-    },
-    "src/lambdas/ducklake_telemetry_writer/handler.py": {
-        "attach_check": "probe",
-        "describe": "read",
-        "provision_telemetry": "provisioning: tables and counter seeds, no caller row",
-        "telemetry_probe": "probe",
-        "begin_blobs": "issues claim-check upload grants; writes no row (the row arrives through append_telemetry)",
-    },
-    "src/lambdas/ducklake_telemetry_reader/handler.py": dict.fromkeys(
-        ("attach_check", "describe", "named_read"), "read or probe: the telemetry reader holds no write grant"
-    ),
-    "src/lambdas/ducklake_telemetry_content_reader/handler.py": dict.fromkeys(
-        ("describe", "named_read"), "read: the telemetry content reader holds no write grant"
-    ),
-    "src/lambdas/ducklake_reader/handler.py": dict.fromkeys(
-        (
-            "attach_check read_current partition_prune_check write_probe read_ops_current "
-            "read_ops_history named_read dq_check connect_probe reset_warm_connection describe"
-        ).split(),
-        "read or probe: the reader holds no write grant",
-    ),
-    "src/lambdas/ducklake_maintenance/handler.py": {
-        **dict.fromkeys(
-            (
-                "catalog_reinit restore_drill merge_ops gc_ops catalog_stats reconcile_columns "
-                "clone_catalog control_health reconcile_partitions rewrite_partition_layout "
-                "provision_telemetry_login ensure_catalog_indexes restore_rehearsal merge_ops_gated"
-            ).split(),
-            "maintenance: moves or removes files, writes no caller row",
-        ),
-        "provision_catalog_owner": "provisioning: owner role and ownership, no row",
-        "provision_telemetry_catalog": "provisioning: tables and counter seeds, no caller row",
-    },
-    "src/lambdas/ducklake_maintenance_smoke/handler.py": dict.fromkeys(
-        "merge gc hot_merge breaker_probe create_telemetry_tables".split(),
-        "disposable ducklake_smoke catalog maintenance or provisioning, no caller row",
-    ),
 }
 _REGISTRY_LESS = REGISTRY_LESS
 _REGISTRATION_VERBS = {"register_tenant": "ops_tenants", "register_project": "ops_projects"}
@@ -495,12 +444,12 @@ def test_every_action_and_handler_is_classified() -> None:
             continue
         assert _has_registry(handler), f"{handler} has no action registry and is not in the declared registry-less map"
         actions = _actions(handler)
-        row_writing, other = _ROW_WRITING.get(handler, {}), _NON_ROW_WRITING.get(handler, {})
+        row_writing, other = _ROW_WRITING.get(handler, {}), NON_ROW_WRITING.get(handler, {})
         unclassified = sorted(set(actions) - set(row_writing) - set(other))
         assert not unclassified, f"{handler}: classify {unclassified} as row-writing (with a case) or not (with a reason)"
         stale = sorted((set(row_writing) | set(other)) - set(actions))
         assert not stale and not (set(row_writing) & set(other)), (handler, stale)
-    assert set(_ROW_WRITING) | set(_NON_ROW_WRITING) <= set(handlers)
+    assert set(_ROW_WRITING) | set(NON_ROW_WRITING) <= set(handlers)
 
 
 def _tables(action: str) -> list[str]:
@@ -519,6 +468,8 @@ def _tables(action: str) -> list[str]:
         return [t for t in generic if rt.resolve_table_spec(t).id_keyspace == "writer"]
     if action in _REGISTRATION_VERBS:
         return [_REGISTRATION_VERBS[action]]
+    if action == "ingest_staged_transcripts":
+        return ["telemetry_transcripts"]
     return [t for t, entry in ops.items() if entry.get("write_boundary") == "telemetry_append"]
 
 
@@ -534,10 +485,12 @@ def test_registration_and_append_verbs_cover_their_boundaries() -> None:
 _REFUSED_AS_NOT_NULL = {"not_null", "schema_gate", "type", "required_ref", "grain_key_null"}
 
 
-def _accepted_refusal(kind: str, column: str, refusal: tuple[str, str | None] | None) -> bool:
+def _accepted_refusal(action: str, kind: str, column: str, refusal: tuple[str, str | None] | None) -> bool:
     if refusal is None:
         return False
     rule, named = refusal
+    if action == "ingest_staged_transcripts" and (rule, named) == ("writer_derived", column) and column == "content_uri":
+        return kind in ("uri_above_threshold", "within_cap")
     if kind == "not_null":
         return rule in _REFUSED_AS_NOT_NULL and column in str(named)
     return rule == kind and named == column
@@ -569,7 +522,9 @@ def test_each_writer_adapter_rejects_every_declared_kind(action: str, table: str
             if broken is None:
                 continue
             refusal = outcome(adapter, table, broken)
-            assert _accepted_refusal(kind, column, refusal), f"{action} on {table}: breaking {kind} on {column} -> {refusal}"
+            assert _accepted_refusal(action, kind, column, refusal), (
+                f"{action} on {table}: breaking {kind} on {column} -> {refusal}"
+            )
             exercised.add((kind, column))
     assert exercised == expected, f"{action} on {table}: no scenario exercises {sorted(expected - exercised)}"
     assert expected, f"{table} declares no enforceable rule at all"

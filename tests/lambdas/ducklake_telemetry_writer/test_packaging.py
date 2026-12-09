@@ -29,6 +29,13 @@ _COMMON_MODULES = (
     "src/common/ducklake_telemetry_blobstore.py",
     "src/common/ducklake_telemetry_blobs.py",
     "src/common/ducklake_telemetry_handshake.py",
+    "src/common/ducklake_telemetry_ingest.py",
+    "src/common/ducklake_telemetry_staged_store.py",
+)
+_STAGED_INGEST_BUNDLE = (
+    "src/telemetry/staging.py",
+    "src/lambdas/ducklake_telemetry_writer/telemetry_ingest.py",
+    *(f"src/sensitive_values/{name}.py" for name in ("__init__", "classes", "engine", "profiles")),
 )
 _KERNEL = ("__init__", "append", "gate", "identity", "timestamps")
 
@@ -46,7 +53,7 @@ def test_telemetry_writer_manifest_bundles_the_kernel_and_modules() -> None:
         assert rel in includes, rel
     for rel in (*_COMMON_MODULES, "src/lambdas/ducklake_telemetry_writer/telemetry_actions.py"):
         assert rel in includes, rel
-    for rel in ("src/common/ducklake_partition_layout.py", "src/common/ducklake_maintenance_scope.py"):
+    for rel in ("src/common/ducklake_partition_layout.py", "src/common/ducklake_maintenance_scope.py", *_STAGED_INGEST_BUNDLE):
         assert rel in includes, rel
     assert "src/common/ducklake_maintenance.py" not in includes
     assert manifest["functions"] == [

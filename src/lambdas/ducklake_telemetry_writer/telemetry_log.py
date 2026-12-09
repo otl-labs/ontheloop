@@ -13,6 +13,9 @@ caller value, so a production alarm cannot see another catalog's traffic. That d
 when the recording sink saw values: a directive whose members are absent invalidates the block and drops RequestCount
 with it. The Lambda text log format is required for extraction (the function sets no JSON log format; a test pins that).
 
+An ingest_staged_transcripts line carries the validated run fields (run_id a string of digits), complete and the object's
+counts, and no EMF block: the verb is not a data verb (the sweep is its red signal).
+
 A begin_blobs line carries counts and declared bytes only (items, distinct_keys, existed, granted, stale,
 declared_bytes_total, declared_bytes_max, head_ms); an append_telemetry line carries blob_rows and blob_head_ms. Never a
 presigned URL, key or digest (Decision 101; REVIEW.md C7).
@@ -33,6 +36,17 @@ from src.telemetry.request import COMPONENT_RE, DEFAULT_COMPONENT
 NAMESPACE = "DuckLakeTelemetryWriter"
 DATA_VERBS = frozenset(
     {"append_telemetry", "begin_blobs", "register_tenant", "register_project", "provision_telemetry", "telemetry_probe"}
+)
+INGEST_FIELDS = (
+    "run_id",
+    "run_attempt",
+    "job",
+    "route",
+    "complete",
+    "object_rows",
+    "collapsed",
+    "spilled",
+    "omitted_oversize",
 )
 BLOB_COUNT_FIELDS = (
     "items",
@@ -60,6 +74,8 @@ class RequestStats:
     blob_rows: int | None = None
     blob_head_ms: int | None = None
     blob_counts: dict[str, int] = field(default_factory=dict)  # begin_blobs only
+    ingest: dict[str, Any] = field(default_factory=dict)  # ingest_staged_transcripts only
+    deadline_ms: int | None = None  # absolute epoch ms the invocation ends; read by the verb, never logged
     recorded: dict[str, float] = field(default_factory=dict)
 
     def sink(self, name: str, value: float) -> None:
@@ -135,6 +151,8 @@ def build_request_line(
         line.update(blob_rows=stats.blob_rows, blob_head_ms=stats.blob_head_ms)
     if action == "begin_blobs":
         line.update({name: stats.blob_counts.get(name) for name in BLOB_COUNT_FIELDS})
+    if action == "ingest_staged_transcripts":
+        line.update({name: stats.ingest.get(name) for name in INGEST_FIELDS})
     if action in DATA_VERBS:
         line.update(_emf(action, recorded))
     return line

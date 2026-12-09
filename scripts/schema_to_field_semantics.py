@@ -194,6 +194,7 @@ def _project_contract_table(
     table_class: str = "scd2",
     include_prose: bool = False,
     partition_by: str | None = None,
+    staged_path_rules: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Project a Class A contract's resolved fields into an ops_tables entry.
 
@@ -219,6 +220,7 @@ def _project_contract_table(
             partition_by,
             map_iceberg_type=_map_iceberg_type,
             include_prose=include_prose,
+            staged_path_rules=staged_path_rules,
         )
 
     columns: dict[str, Any] = {}
@@ -363,6 +365,7 @@ def generate(*, include_prose: bool = False) -> dict[str, Any]:
         resolved = resolve_refs(contract_doc, _CONTRACTS_DIR)
         ops_config = contract_table_ops.get(table_id, {})
         partition_by = contract_doc.governance.partition_by if contract_doc.governance else None
+        staged = contract_doc.governance.staged_path_rules if contract_doc.governance else None
         ops_tables[table_id] = _project_contract_table(
             table_id,
             resolved,
@@ -371,6 +374,7 @@ def generate(*, include_prose: bool = False) -> dict[str, Any]:
             table_class=table_class,
             include_prose=include_prose,
             partition_by=partition_by,
+            staged_path_rules={k: v.model_dump() for k, v in staged.items()} if staged else None,
         )
 
     dormant = sidecar.get("dormant_ops_tables", {})
