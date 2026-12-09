@@ -34,34 +34,42 @@ scope:
   - file: scripts/personas/dual_run/__main__.py
     action: Modify
     purpose: >-
-      New key_abbreviated(prs, in_session): for each in_session key of 7 to 39 hex, the heads of every window PR whose
-      sha starts with it; exactly one match appends that key's Review objects (the same objects reviews_by_head or
-      plan_pairing.reviews built, never new ones, so every field they carry, rec-6192's source_event_id included,
-      stays) to that head's in_session; no match or several matches leaves them unkeyed. window_facts calls it right
-      after the prs list is built, before plan_pairing.enrich and pair_window.
+      New key_abbreviated(prs, in_session): for each in_session key of 7 to 39 hex, the distinct head sha values across
+      every window PR that start with it; exactly one distinct sha attaches that key's Review objects (the same
+      objects reviews_by_head or plan_pairing.reviews built, never new ones, so every field they carry, rec-6192's
+      source_event_id included, stays) to every HeadFacts carrying that sha (one commit can sit in two window PRs) by
+      rebinding (head.in_session = [*head.in_session, *reviews]), never an in-place append, since pr_facts aliases the
+      dict's list for a full-sha key; no match or several distinct shas leaves them unkeyed. window_facts calls it
+      right after the prs list is built, before plan_pairing.enrich and pair_window.
   - file: tests/personas/test_dual_run_live_keys.py
     action: Modify
     purpose: >-
       Add test_an_abbreviated_subject_sha_keys_the_pr_head_it_uniquely_prefixes (rec-6185 acceptance): two window PRs;
       an in_session review keyed 90b781b8 lands on the one head starting with it (the same Review object) and on no
       other head; a full-sha key keeps its head. Add test_an_ambiguous_or_unmatched_short_sha_stays_unkeyed: a prefix
-      shared by heads of two PRs, a 6-hex key, a prefix no head has, and a 40-hex key of no window head each add
-      nothing. Graduated shards dual-run-title-head-keying-units and dual-run-read-bounds-units are kept unchanged
+      shared by two distinct head shas, a 6-hex key, a prefix no head has, and a 40-hex key of no window head each add
+      nothing, while one commit listed in two window PRs gets the review on both HeadFacts without duplicating a
+      full-sha key's list. Add test_window_facts_attaches_an_abbreviated_in_session_review (wiring, through the
+      existing _stub_run harness): read_in_session returns a verdict row whose subject_sha is the first 8 hex of a
+      window head, and window_facts returns that head with the review in its in_session. Graduated shards dual-run-title-head-keying-units and dual-run-read-bounds-units are kept unchanged
       (this plan only adds nodes to the file).
   - file: tests/telemetry/test_persona_findings.py
     action: Modify
     purpose: >-
       Add test_the_projection_keeps_an_abbreviated_subject_sha: an in-session result block with subject_sha 90b781b8
-      projects it; 6 hex, uppercase and 41 hex project None. The contract-match node's version pin moves to
-      PROJECTION_VERSION == 3 (a pin moved to the new value, nothing loosened). Graduated shards
+      projects it; 6 hex, uppercase and 41 hex project None. Two version pins move to the new value (nothing
+      loosened): line 62's projection_version 2 -> 3 in test_code_review_findings_block_yields_one_row_per_finding
+      (shard persona-findings-code-review-block) and line 247's PROJECTION_VERSION == 2 -> 3 in
+      test_contract_fields_match_the_row. Graduated shards
       persona-findings-contract-matches-row, persona-findings-code-review-block, persona-findings-every-skill-block,
       persona-findings-lists-cover-contracts and persona-findings-skill-block-in-step are kept unchanged (every node they
       name keeps its name).
   - file: tests/persona_contracts/test_findings_projection_v2.py
     action: Modify
     purpose: >-
-      The version pin moves to contract_version == 3 and PROJECTION_VERSION == 3; every v2 behaviour assertion is
-      kept. Graduated shard persona-findings-actions-lane-units is kept unchanged (every node it names keeps its
+      The version pin at line 41 moves to contract_version == 3 and PROJECTION_VERSION == 3; every v2 behaviour
+      assertion is kept. Add test_the_subject_sha_pattern_matches_the_projection: the contract's subject_sha
+      dq_intent pattern equals findings._SHA.pattern (a drift guard, green on main by design). Graduated shard persona-findings-actions-lane-units is kept unchanged (every node it names keeps its
       name).
 bundled_recommendations: [rec-6185]
 followon_recs: []
@@ -71,7 +79,7 @@ acceptance_criteria:
     bin/venv-python -m pytest
     tests/personas/test_dual_run_live_keys.py::test_an_abbreviated_subject_sha_keys_the_pr_head_it_uniquely_prefixes -q passes,
     and fails against main's __main__.py.
-  - The two other new nodes pass; each fails against main's code.
+  - The other new nodes pass; each fails against main's code, except the pattern drift guard, which is green on main by design.
   - The dual-run, findings and findings_read suites pass with no assertion loosened.
   - >-
     A live plan_critic read-back over 2026-12-08 to 2026-12-09 gives PR 2910's head 90b781b8 an in_session_run_ref
@@ -79,16 +87,18 @@ acceptance_criteria:
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: The three new nodes pass.
+    action: The five new nodes pass.
     command: >-
       bin/venv-python -m pytest
       tests/personas/test_dual_run_live_keys.py::test_an_abbreviated_subject_sha_keys_the_pr_head_it_uniquely_prefixes
       tests/personas/test_dual_run_live_keys.py::test_an_ambiguous_or_unmatched_short_sha_stays_unkeyed
-      tests/telemetry/test_persona_findings.py::test_the_projection_keeps_an_abbreviated_subject_sha -q
-    expected: exit 0, three nodes pass
+      tests/personas/test_dual_run_live_keys.py::test_window_facts_attaches_an_abbreviated_in_session_review
+      tests/telemetry/test_persona_findings.py::test_the_projection_keeps_an_abbreviated_subject_sha
+      tests/persona_contracts/test_findings_projection_v2.py::test_the_subject_sha_pattern_matches_the_projection -q
+    expected: exit 0, five nodes pass
     fix_if: a node fails or is missing; fix the source or create the node, never the assertion
     hermetic: true
-    expected_literals: ["3 passed"]
+    expected_literals: ["5 passed"]
     graduation: graduate
     graduation_check_id: short-commit-id-matching-units
   - step: 2
@@ -118,8 +128,14 @@ verification_plan:
       x['head_sha'].startswith('90b781b8')]; raise SystemExit(0 if h and h[0]['in_session_run_ref'] else 1)"
     expected: exit 0
     fix_if: >-
-      the head has no in_session_run_ref; read the in-session rows' subject_sha with findings_read --lane in_session
-      (counts and keys only) and fix key_abbreviated or the projection forward
+      the head has no in_session_run_ref. Read keys only, never a verdict: bin/venv-python -m
+      scripts.persona_contracts.findings_read --lane in_session --day-from 2026-12-08 --day-to 2026-12-09 --profile
+      agent_platform | bin/venv-python -c "import json,sys; [print(r.get('agent_type'), r.get('subject_sha'),
+      r.get('subject_dirty'), r.get('run_ref')) for r in map(json.loads, sys.stdin) if 'gap' not in r and
+      str(r.get('subject_sha') or '').startswith('90b781b8') and r.get('kind') == 'verdict']". No row: the
+      projection; a row whose subject_dirty is not false: the round is unpairable (require_clean), so report it and
+      the step reads UNPROVEN with that cause, never loosened; a clean row: key_abbreviated or its call, or the head
+      is not listed by pr_facts or carries a typed skip (read the head entry's presence and skip only), fixed forward
     hermetic: false
     graduation: not-applicable
   - step: 4
@@ -150,14 +166,14 @@ constraints:
   - "Window: findings.py PROJECTION_VERSION, the dual_run tree and the findings_read blob are reset sources for counting only; every row is calibrating with n unset, and a read-only change does not move D0 (PLAN-code-reviewer-calibration constraints[Window]; PLAN-plan-critic-calibration context: rec-6185 lands before the lock). No persona image input (docker/persona/Dockerfile copies none of these files), lane definition, code-review skill, implement.md trial subsection or plan_critic file is touched."
   - "Fix in the reader only: the plan-critique and code-review skills are not edited (a skill line asking for the full sha is a lane edit and waits for the N lock)."
   - "Calibration blindness: the live step reads one head's in_session_run_ref only; it never reads or relays a plan_critic or code_reviewer verdict or outcome of a window PR."
-  - Never weaken an existing assertion to land the change (Decision 235); the two version pins move to the new value.
+  - Never weaken an existing assertion to land the change (Decision 235); the three version pins (test_persona_findings.py lines 62 and 247, test_findings_projection_v2.py line 41) move to the new value and no other assertion changes.
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "rec-6185 (Medium): PR 2910's round-1 in-session critique (planner session started 2026-12-08 14:07Z, captured) printed subject_sha 90b781b8; findings.py _sha (40-hex) set None, so step 3's capture gate skipped the head and the read-back cannot pair it. 1 of 8 rounds in that session abbreviated. Acceptance moved to the dual_run node (resolution lives there; read back 2026-12-09 23:07Z)."
   - "telemetry_persona_findings.yaml subject_sha semantics already put PR-head mapping in the dual-run tool, not the relation; the relation is derived at read (realized false), so no stored row migrates."
   - "Uniqueness is across every head of every window PR (not one PR), so one run never pairs two heads. Git's shortest default abbreviation is 7 hex."
   - "rec-6192 (plan dual-run-original-round-filter) edits __main__.py, judge.py, pairing.py and plan_pairing.py: text overlap only. Its planner confirmed (2026-12-09 18:04Z) that original_rounds runs inside pairing after pr_facts, so key_abbreviated before pair_window is filtered like any row; reusing the built Review objects keeps its source_event_id. Whichever build lands second brings main in."
-  - "Follow-on for the rec-5805 planner after merge: PLAN-plan-critic-calibration step 3's capture gate filters on the 40-hex sha and its 'abbreviated subject_sha is unkeyed, rec-6185' clause goes stale; it amends the gate to accept a 7+ hex prefix."
+  - "Follow-on for the rec-5805 planner after the build merges: PLAN-plan-critic-calibration step 3's capture gate filters on the 40-hex sha and its 'abbreviated subject_sha is unkeyed, rec-6185' clause goes stale; it amends the gate to accept a 7+ hex prefix. The handoff note carries this and the build merge report asks the coordinator to route it (an amendment of another plan, not a rec)."
   - "Unbuilt plans scoping the same files (whichever builds second brings main in): PLAN-dual-run-repository-only (__main__.py), PLAN-persona-chain-onto-resolver (findings.py and the two findings test files), PLAN-persona-telemetry-send (the contract)."
   - "plan_critic's persona-dual-run.yaml row has subject_key plan_blob, so window_facts fills the in_session dict by subject_sha (plan_pairing.reviews) and key_abbreviated sees PR 2910's 8-hex round; decision_scout (scout_fingerprint) keys by printed fingerprint and is unaffected; code_reviewer keys by head through reviews_by_head."
   - "Selection budget: breadth_waived (predicted CI test half 212-807s of 807s allowance; KEEP and declare)."
@@ -166,6 +182,20 @@ context:
   - "Operator approved the approach (PRESENTATION.md in /mnt/project-files/short-commit-id-matching/)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:7183626aa44ffeed4574a53937743146c92860f5c68f0c1344e5b331c1982ac0"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: SCM1-01, severity: blocking, origin: mechanical, anchor: "verification_plan[2].fix_if", subject: "three version pins, not two: test_persona_findings.py line 62 (persona-findings-code-review-block node) also pins projection_version 2", disposition: fixed}
+      - {id: SCM1-02, severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "no hermetic node proves window_facts calls key_abbreviated: wiring node through _stub_run added", disposition: fixed}
+      - {id: SCM1-03, severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "uniqueness over distinct sha values; attach to every HeadFacts with that sha by rebinding (pr_facts aliases the dict list)", disposition: fixed}
+      - {id: SCM1-04, severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "live step also needs a clean, listed, unskipped head: fix_if checks subject_dirty and head presence/skip", disposition: fixed}
+      - {id: SCM1-05, severity: nit, origin: judgement, anchor: "verification_plan[3].fix_if", subject: "findings_read prints verdicts: fix_if diagnostic filtered to keys only", disposition: fixed}
+      - {id: SCM1-06, severity: nit, origin: judgement, anchor: "test_obligations[3]", subject: "contract pattern can drift from findings._SHA: drift-guard node added", disposition: fixed}
+      - {id: SCM1-07, severity: nit, origin: judgement, anchor: "context[5]", subject: "rec-5805 gate amendment unowned: handoff note carries it, build merge report routes it via the coordinator", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -176,6 +206,6 @@ execution_steps:
   - findings.py -- _SHA 7 to 40 hex, PROJECTION_VERSION 3.
   - telemetry_persona_findings.yaml -- subject_sha pattern, semantics and field amendment_log row; contract_version 3 and top-level amendment_log row.
   - __main__.py -- key_abbreviated and its call in window_facts after the prs list is built.
-  - tests -- the three new nodes (run each red against main first) and the two version pins.
+  - tests -- the five new nodes (run each red against main first, except the pattern drift guard) and the three version pins.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
