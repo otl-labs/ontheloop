@@ -5,7 +5,8 @@ name: persona-telemetry-send
 # every id-token job under that glob and its egress filter prints every allowed host, so the writer's host would reach a
 # public log. This job runs no egress filter: it holds no inference key, admits only artifacts GitHub records as main's own
 # persona-verdict.yml runs and treats the rows file as data. The writer URL is read at run time and masked before anything
-# else. It is an alarm watched by ci-rca, never a gate and never a required check.
+# else. The same job then runs the transcript ingest sweep (rec-6170: step "Ingest persona transcripts", own cursor) so one job
+# slot serves both. It is an alarm watched by ci-rca, never a gate and never a required check.
 
 on:
   schedule:
@@ -23,7 +24,7 @@ jobs:
   send:
     if: (github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 22
     permissions:
       contents: read
       actions: read
@@ -55,6 +56,14 @@ jobs:
           key: persona-telemetry-sent-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: persona-telemetry-sent-
 
+      - name: Restore the ingest cursor
+        id: restore-ingest-cursor
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .persona-transcript-ingest/cursor.json
+          key: persona-transcript-ingest-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: persona-transcript-ingest-
+
       - name: Configure AWS credentials (OIDC -- github_ci_branch role, telemetry writer invoke)
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         env:
@@ -79,6 +88,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: .venv/bin/python -m scripts.personas.telemetry_send --repo ${{ github.repository }} --cursor .persona-telemetry-send/cursor.json
+
+      - name: Ingest persona transcripts
+        id: ingest-persona-transcripts
+        # A credential failure still runs this step: its fence and writer checks red while GitHub accounting proceeds.
+        if: ${{ !cancelled() && steps.restore-ingest-cursor.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .venv/bin/python -m scripts.personas.transcript_ingest --repo ${{ github.repository }} --cursor .persona-transcript-ingest/cursor.json
+
+      - name: Save the ingest cursor
+        if: ${{ always() && steps.restore-ingest-cursor.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .persona-transcript-ingest/cursor.json
+          key: persona-transcript-ingest-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save the sent-run cursor
         if: always()
