@@ -27,7 +27,7 @@ scope:
     purpose: >-
       The persona-record entry point and the stage. record_main() reads stdin exactly as keyed_run.record_main does
       today (MAX_STDIN cap), calls keyed_run.record(env, cwd, ROOT, raw) and keeps its return code, then calls
-      stage(env, work, root, result) and returns the record code unchanged whatever stage does. The module imports only
+      stage(env, work, root, result, stage_put) (stage_put the injected keyed_run.stage_put, the seam the tests patch) and returns the record code unchanged whatever stage does. The module imports only
       the standard library and keyed_run at top level; src.telemetry.staging, src.common.ducklake_runtime and
       src.turn_capture.litellm_transcripts are imported inside stage(), under its guard, so a broken stage dependency
       cannot stop record() (an ImportError there writes "failed error"; if src.telemetry.staging itself fails to import,
@@ -73,8 +73,8 @@ scope:
       use, so the chain has one bucket source; no repository-path literal in this shipping module and no import of a
       repository_only check module; never config/config.personal.yaml, whose key PLAN-dead-config-entries deletes),
       (this module imports no boto3 or botocore, Decision 293); put_staged's client has region_name,
-      addressing_style virtual and no endpoint_url (with an explicit endpoint_url boto3 addressed path-style, so the
-      host test failed; the region resolves the regional virtual host the egress row lists), connect 3 s, read 10 s,
+      addressing_style virtual and no endpoint_url (the build observed path-style addressing with its explicit
+      endpoint_url client and a failing host test; the region resolves the regional virtual host the egress row lists), connect 3 s, read 10 s,
       total_max_attempts 2. HTTP 200 or 412 (the key is unique to this run, attempt, job and route and only this role
       can put it, so a 412 is this stage's own earlier attempt) write "staged"; every other end writes exactly one
       staging.format_status line to results/transcript-<route>.status (skipped no_events|deferred|refused|body_cap,
@@ -91,9 +91,9 @@ scope:
       Config via boto3.session.Config, never a botocore import; failures classified by HTTP status and class name) is
       the module's only new boto3 use, so .importlinter and import-boundary.yaml gain nothing (Decision 293 cl.2, the
       blind consult's option A; rec-6172 owns moving it behind a storage port so the store is interchangeable). MAX_READS, _reads, _clean_path and _not_examined
-      (keyed_run.py:40 and 435-476, about 33 SLOC, SDK-free, called only inside keyed_run) move to the new
+      (keyed_run.py:40 and 435-476, 39 SLOC, SDK-free, called only inside keyed_run) move to the new
       scripts/personas/keyed_reads.py and come back by one import (keyed_run.MAX_READS stays an attribute for the
-      tests), so put_staged and stage_put (about +32) fit and the file stays <= 500 SLOC (measured at build); record_main moves to
+      tests), so put_staged and stage_put (about +38 with the shared Session builder and the import) fit and the file stays <= 500 SLOC (measured at build; if it lands over 500, also move the SDK-free served_model, served_models and started_at, keyed_run.py:326-355, 26 SLOC, into keyed_reads.py, kept as keyed_run attributes for the tests); record_main moves to
       transcript_stage (deleted here, so the file does not grow; docstring names the new entry point). No other
       behaviour changes: results/<route>.json, the rows file, the outage marker and GITHUB_OUTPUT stay byte-identical.
   - file: scripts/personas/keyed_reads.py
@@ -254,7 +254,7 @@ verification_plan:
       tests/ci/test_persona_verdict_unpublished_hosts.py -q
     expected: Both pass.
     expected_literals: [passed]
-    fix_if: A host mismatch - fix the client settings (addressing style, endpoint, region), never the egress row.
+    fix_if: A host mismatch - fix the client settings (addressing style, region; no endpoint_url), never the egress row.
     hermetic: true
     graduation: waive
     graduation_waiver_reason: The node is step 1's file, graduated there; this step names it so the host coupling is read on its own.
@@ -267,8 +267,8 @@ verification_plan:
       bin/venv-python -m pytest tests/turn_capture/test_litellm_transcripts_golden.py
       tests/telemetry/test_parser_version_registry.py tests/turn_capture/test_litellm_transcripts.py
       tests/personas/test_transcript_stage.py tests/personas/test_keyed_run.py tests/personas/test_keyed_reads.py
-      tests/personas/test_execute.py tests/personas/test_oidc_assume.py tests/personas/test_run.py -q
-    expected: All pass.
+      tests/personas/test_execute.py tests/personas/test_oidc_assume.py tests/personas/test_run.py tests/test_sts_call_sites.py -q
+    expected: All pass (test_sts_call_sites included, so no new module holds a dotted credential call).
     fix_if: A digest mismatch - regenerate only if map_transcripts' rules changed, which this plan does not do.
     hermetic: false
     graduation: waive
@@ -382,7 +382,7 @@ test_obligations:
     test_selector: tests/personas/test_keyed_run.py::test_public_rows_file_is_identical_under_either_policy
     red_green_expectation: red before (sidecar says withheld), green after
   - source: scripts/personas/keyed_run.py
-    behavior: put_staged maps 200 and 412 to staged, 403 to denied, a timeout to timeout, a connection error to network and anything else to error; stage_put returns assume when assume_role refuses and puts nothing
+    behavior: put_staged maps 200 and 412 to staged, 403 to denied, a timeout to timeout, a connection error to network and anything else to error; stage_put returns assume when assume_role refuses and puts nothing, and otherwise passes the policy through to assume_role and returns put_staged's token
     verification_step: 1
     test_selector: tests/personas/test_keyed_run.py::test_put_staged_maps_status_classes
     red_green_expectation: red before (no put_staged), green after
@@ -503,6 +503,17 @@ gate_rounds:
       - {id: N1, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[0]", subject: "tool_arguments_not_json is no loss; name the six red classes", disposition: applied-wording}
       - {id: N2, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "pin 'model-call turn' to call_refs turns; no-model-call no_events in ledger and VP 6", disposition: applied-wording}
       - {id: N3, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[2]", subject: "timeout or abort runs red via content_turn_unmapped; VP 6 reading", disposition: applied-wording}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    findings:
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "moved block is 39 SLOC; name a fallback move if keyed_run lands over 500", disposition: applied-wording}
+      - {id: N2, severity: nit, origin: judgement, anchor: "test_obligations[4].behavior", subject: "stage_put passes the policy through and returns put_staged's token", disposition: applied-wording}
+      - {id: N3, severity: nit, origin: judgement, anchor: "verification_plan[1].fix_if", subject: "endpoint_url cause is the build's observation; fix_if names no endpoint", disposition: applied-wording}
+      - {id: N4, severity: nit, origin: mechanical, anchor: "scope[0].purpose", subject: "stage() signature names the injected stage_put", disposition: applied-wording}
+      - {id: N5, severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "VP 3 runs tests/test_sts_call_sites.py", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
