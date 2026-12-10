@@ -185,6 +185,7 @@ def test_fence_probe_passes_only_on_an_explicit_resource_policy_deny(monkeypatch
     s3.probe = probe
     code, out = ingest(tmp_path, capsys)
     assert f"fence={fence}" in out and (code == 0) == (fence == "pass")
+    assert summary(out)["fence_probe"] == (probe if probe != "something_else" else "other")
     assert s3.probes == ["transcript-staging/persona-verdict/v1/0/1/run/fence-probe.json"]
     assert "403" not in out and "explicit deny" not in out
 
