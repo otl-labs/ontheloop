@@ -332,3 +332,16 @@ def test_persona_producer_filter_and_conflict_count() -> None:
     rows = [_RUNS[0], _prun("R9", "litellm", [], derivation_conflicted=True)]
     code, out = _persona([*_DAY, "--producer", "litellm"], Lister(rows))
     assert code == 0 and out.splitlines()[-1] == "totals runs=1 transcript_rows=0 conflicted=1"
+
+
+def test_persona_builds_the_routed_reader_when_none_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str | None] = []
+
+    def fake(profile: str | None = None) -> Lister:
+        seen.append(profile)
+        return Lister(_RUNS)
+
+    monkeypatch.setattr(cli, "make_routed_reader", fake)
+    out = io.StringIO()
+    code = cli.main(["--profile", "p1", "persona", "code-review", *_DAY], reader=Fake([]), out=out)
+    assert code == 0 and seen == ["p1"] and out.getvalue().splitlines()[-1].startswith("totals runs=2")
