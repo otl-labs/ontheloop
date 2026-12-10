@@ -87,7 +87,7 @@ class TestCiRcaOpenTotal:
             {"source": "ci_rca", "status": "closed"},
             {"source": "tf_drift", "status": "open"},
         ]
-        assert src.ci_rca_open_total(rows) == 8
+        assert src.ci_rca_open_total(rows) == 7
 
     def test_none_stays_none_and_empty_is_zero(self):
         assert src.ci_rca_open_total(None) is None

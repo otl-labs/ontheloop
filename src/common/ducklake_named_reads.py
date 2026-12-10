@@ -36,7 +36,7 @@ _SIGNAL_SOURCES_SQL = ", ".join(f"'{src}'" for src in PREFLIGHT_SIGNAL_SOURCES)
 _SIGNAL = f"source IN ({_SIGNAL_SOURCES_SQL})"
 _OPEN_CRITICAL = "(status = 'open' AND lower(priority) = 'critical')"
 _HEAVY_ROW = (
-    f"({_OPEN_CRITICAL} OR ({_SIGNAL} AND (status IN ('open', 'in_progress') "
+    f"({_OPEN_CRITICAL} OR ({_SIGNAL} AND (status = 'open' "
     "OR created_timestamp > (current_timestamp - INTERVAL 30 DAY))))"
 )
 
@@ -84,7 +84,7 @@ _RECS_RELATED_SQL = (
 # required and empty string is the default for the optional filters. `p` holds the parsed values and the guard (error()
 # is referenced in WHERE so DuckDB cannot optimise it away); column names are explicit everywhere (no SELECT *).
 _RECS_BY_TAG_ZONE = "'[T ][0-9]{2}:[0-9]{2}.*(Z|[+-][0-9]{2}(:?[0-9]{2})?)$'"
-_RECS_BY_TAG_STATUSES = "['open', 'in_progress', 'closed', 'failed', 'declined', 'superseded']"
+_RECS_BY_TAG_STATUSES = "['open', 'closed', 'failed', 'declined', 'superseded']"
 _RECS_BY_TAG_STS = (
     f"CASE status_v WHEN '' THEN ['open'] WHEN 'all' THEN {_RECS_BY_TAG_STATUSES} ELSE string_split(status_v, ',') END"
 )
@@ -100,7 +100,7 @@ _RECS_BY_TAG_SQL = (
     "CAST(max_v AS INTEGER) AS n, "
     "CASE WHEN tag_v = '' THEN error('recs_by_tag: tag must not be empty') "
     f"WHEN NOT list_has_all({_RECS_BY_TAG_STATUSES}, {_RECS_BY_TAG_STS}) "
-    "THEN error('recs_by_tag: status must be open, in_progress, closed, failed, declined, superseded, a comma list "
+    "THEN error('recs_by_tag: status must be open, closed, failed, declined, superseded, a comma list "
     "of them, or all') "
     f"WHEN since_v <> '' AND NOT regexp_matches(since_v, {_RECS_BY_TAG_ZONE}) "
     "THEN error('recs_by_tag: since_ts needs an explicit Z or numeric offset') "
@@ -245,10 +245,10 @@ NAMED_READS: dict[str, NamedRead] = {
             table="ops_recommendations",
             sql=(
                 "SELECT id, title, priority, created_timestamp, file FROM {tbl} "
-                "WHERE source = 'ci_rca' AND status IN ('open', 'in_progress') "
+                "WHERE source = 'ci_rca' AND status = 'open' "
                 "ORDER BY created_timestamp DESC, id LIMIT 5"
             ),
-            description="Most recent open/in-progress CI-RCA recommendations (preflight hard-block surface).",
+            description="Most recent open CI-RCA recommendations (preflight hard-block surface).",
         ),
         NamedRead(
             verb="ci_rca_since",

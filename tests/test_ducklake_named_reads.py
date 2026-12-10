@@ -224,9 +224,9 @@ class TestRecsRelatedVerbV5:
         "open_recs": "5d3ae501947b4b12",  # pragma: allowlist secret
         "recs_for_files": "d9515498c54fa82c",  # pragma: allowlist secret
         "open_recs_tally": "7a7e774f982ccfc5",  # pragma: allowlist secret
-        "preflight_signal_rows": "2c5174d7a4de87ea",  # pragma: allowlist secret
+        "preflight_signal_rows": "c7c4ae43233904ba",  # pragma: allowlist secret  # re-versioned by rec-6155
         "recs_by_title_prefix": "95bc1cd04ce6a316",  # pragma: allowlist secret
-        "ci_rca_open": "054654225c37156d",  # pragma: allowlist secret
+        "ci_rca_open": "fb22857d627aa90d",  # pragma: allowlist secret  # re-versioned by rec-6155
         "ci_rca_since": "d3f176730f71d09f",  # pragma: allowlist secret
         "forward_fix_recursion": "3b20742b42a60fce",  # pragma: allowlist secret
         "budget_bypass_recent": "4cd857dab8b85aa0",  # pragma: allowlist secret
@@ -400,6 +400,7 @@ def _tag_many(n: int):
     [
         {"tag": ""},
         {"status": "bogus"},
+        pytest.param({"status": "in_progress"}, id="in-progress-status"),
         {"status": "open,all"},
         {"since_ts": "2026-11-02T00:00:00"},
         {"since_ts": "2026-11-02"},
@@ -432,12 +433,41 @@ def test_recs_by_tag_registry_shape():
 
 
 def test_recs_by_tag_status_vocabulary_matches_ops_contract():
+    import ast  # noqa: PLC0415
     from pathlib import Path  # noqa: PLC0415
 
     import yaml  # noqa: PLC0415
 
-    cfg = yaml.safe_load(Path("config/agent/data_quality/ops.yaml").read_text(encoding="utf-8"))
-    tests = cfg["tables"]["ops_recommendations"]["columns"]["status"]["tests"]
-    accepted = next(t["accepted_values"]["values"] for t in tests if isinstance(t, dict) and "accepted_values" in t)
-    sql = nr.NAMED_READS["recs_by_tag"].sql
-    assert all(f"'{status}'" in sql for status in accepted)
+    contract = yaml.safe_load(Path("docs/contracts/ops_recommendations.yaml").read_text(encoding="utf-8"))
+    accepted = contract["fields"]["status"]["dq_intent"]["accepted_values"]["values"]
+    listed = ast.literal_eval(nr._RECS_BY_TAG_STATUSES)
+    assert len(listed) == len(set(listed))
+    assert set(listed) == set(accepted)
+
+
+def test_rec_open_reads_exclude_in_progress():
+    duckdb = pytest.importorskip("duckdb", reason="env: duckdb is not installed in the fast tier")
+
+    from tests.fixtures import duckdb_connect  # noqa: PLC0415
+
+    con = duckdb_connect.connect()
+    con.execute("SET TimeZone='UTC'")
+    con.execute(
+        "CREATE TABLE t (id VARCHAR, title VARCHAR, status VARCHAR, source VARCHAR, priority VARCHAR, file VARCHAR, "
+        "automatable BOOLEAN, created_timestamp TIMESTAMPTZ, last_updated_timestamp TIMESTAMPTZ, "
+        "context_v2_json VARCHAR, context VARCHAR, acceptance VARCHAR)"
+    )
+    for rec_id, status in (("rec-1", "open"), ("rec-2", "in_progress")):
+        con.execute(
+            "INSERT INTO t VALUES (?, 't', ?, 'ci_rca', 'High', 'f.py', true, "
+            "current_timestamp - INTERVAL 40 DAY, current_timestamp, '{}', 'ctx', 'acc')",
+            [rec_id, status],
+        )
+    run = lambda verb, *params: con.execute(nr.NAMED_READS[verb].sql.replace("{tbl}", "t"), list(params)).fetchall()  # noqa: E731
+    assert [r[0] for r in run("ci_rca_open")] == ["rec-1"]
+    rows = {r[0]: r for r in run("preflight_signal_rows", "")}
+    assert set(rows) == {"rec-1", "rec-2"}
+    assert rows["rec-1"][10] == "ctx"
+    assert rows["rec-2"][10] is None and rows["rec-2"][11] is None
+    with pytest.raises(duckdb.Error, match="status must be open, closed, failed, declined, superseded"):
+        _tag_run(_tag_con([]), status="in_progress")
