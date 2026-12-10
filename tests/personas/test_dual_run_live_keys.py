@@ -238,3 +238,20 @@ def test_window_facts_attaches_an_abbreviated_in_session_review(monkeypatch: pyt
     heads = [h for pr in win.prs for h in pr.heads]
     assert [h.sha for h in heads] == [H1]
     assert [r.run_ref for r in heads[0].in_session] == ["run-1"]
+
+
+def test_an_abbreviated_round_is_ordered_by_source_event_id_not_list_position() -> None:
+    early = Review(
+        run_ref="early", verdict="PROCEED", findings=(), definition_sha256="d" * 64, served_model="m", dirty=False,
+        parsed=True, source_event_id="ev-1",
+    )  # fmt: skip
+    late = Review(
+        run_ref="late", verdict="PROCEED", findings=(), definition_sha256="d" * 64, served_model="m", dirty=False,
+        parsed=True, source_event_id="ev-9",
+    )  # fmt: skip
+    prs = [_pr(1, H1)]
+    prs[0].heads[0].in_session = [late]
+    tool.key_abbreviated(prs, {H1[:8]: [early]})
+    kept, dropped = pairing.original_rounds(prs[0].heads[0])
+    assert [r.run_ref for r in kept] == ["early", "late"] and dropped == 0
+    assert pairing.in_session_side(prs[0].heads[0])[0] is early
