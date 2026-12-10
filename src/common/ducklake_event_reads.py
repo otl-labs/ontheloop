@@ -152,6 +152,27 @@ def _day(entry: EventRead, name: str, value: Any) -> date:
         raise EventReadInputError(entry.verb, name, "must be an ISO-8601 date (YYYY-MM-DD)") from None
 
 
+def _persona_registry() -> list[str]:
+    """The persona registry keys: field_semantics' telemetry_agents.definition_sha256 required_when.agent_type list."""
+    try:
+        column = rt.load_field_semantics()["ops_tables"][AGENTS]["columns"]["definition_sha256"]
+        keys = column["required_when"]["agent_type"]
+    except (KeyError, TypeError):
+        keys = None
+    if not isinstance(keys, (list, tuple)) or not keys or not all(isinstance(k, str) and k for k in keys):
+        raise rt.DuckLakeRuntimeError("field_semantics carries no persona registry list (definition_sha256 required_when)")
+    return list(keys)
+
+
+def _persona_keys(entry: EventRead, value: Any) -> list[str]:
+    keys = _persona_registry()
+    if isinstance(value, str) and value == "all":
+        return keys
+    if isinstance(value, str) and value in keys:
+        return [value]
+    raise EventReadInputError(entry.verb, "persona", "must be a persona registry key or all")
+
+
 def _midnight(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
 
@@ -177,6 +198,8 @@ def bind_values(entry: EventRead, params: Any) -> dict[str, Any]:
         from src.common.ducklake_event_read_verbs import MAX_TREE_ROWS  # noqa: PLC0415 -- the verbs module imports this one
 
         values["max_rows"] = min(values["max_rows"], MAX_TREE_ROWS)
+    if "persona" in entry.params:
+        values["persona_keys"] = _persona_keys(entry, params["persona"])
     if "as_of" in entry.params:
         values["as_of"] = _as_of(entry, params["as_of"])
     if "day_from" in entry.params:
