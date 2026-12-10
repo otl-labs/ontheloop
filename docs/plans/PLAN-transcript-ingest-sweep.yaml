@@ -17,7 +17,7 @@ phase: >-
   agent-capture-completeness, split of rec-6084). Closes no exit criterion; depends on rec-6084 (writer verb
   ingest_staged_transcripts and src/telemetry/staging.py), which depends on rec-6081 (staging fence); rec-6085 (run job
   stages) depends on this rec.
-cites: [dec:55, dec:162, dec:212, dec:226, dec:235, dec:250, dec:290, dec:293, dec:297, dec:298, dec:299]
+cites: [dec:55, dec:162, dec:207, dec:210, dec:212, dec:226, dec:235, dec:250, dec:290, dec:293, dec:297, dec:298, dec:299, dec:303, dec:304]
 amends: []
 introduces: []
 scope:
@@ -33,14 +33,17 @@ scope:
       (Decision 293). One pass, in order, on one Budget (300 s); no step's fault aborts a later step, and the cursor is
       saved in a finally block.
       (1) Fence-effect guard, run on step 3's listing before its first verb call: StagedStore.probe_staged on the newest
-      listed key that parses (latest last_modified, ties by key) as the job's CI branch role, never on a never-staged key
-      (S3 answers 404 for a missing key to a caller holding s3:ListBucket, so a missing key cannot show the deny; live run
-      48456076889 answered no_such_key). probe_staged issues one GetObject (never HeadObject, whose 403 has no body; agreed
+      listed key under the prefix, parseable or not (latest last_modified, ties by key), as the job's CI branch role; the
+      gate never rests on a never-staged key (live run 48456076889 answered no_such_key for one, cause inferred, see
+      context). The never-staged canary staging_key("0", 1, "run", "fence-probe") is still probed once and printed as
+      fence_canary=<token>, ungated (never red), so the first listed-key pass settles the cause; it stays until rec-6081
+      closes its fence-effect question, and its removal is a follow-up amendment owned by rec-6081. probe_staged issues one GetObject (never HeadObject, whose 403 has no body; agreed
       with rec-6084), closes the body unread and returns a fixed token, printed as fence_probe=<token>: fence=pass only on
       "explicit_resource_deny" (S3's same-account 403 context "explicit deny in a resource-based policy", matched inside the
       adapter, which never returns the message: it carries ARNs); "readable" or "access_denied_other" is fence=fail;
       "no_such_key" (the key left between list and get), "error" or any other token is fence=error; an incomplete listing is
-      fence=error; a complete listing with no parseable key is fence=unprobed (no staged object exists to expose), not red.
+      fence=error; a complete empty listing is fence=unprobed (no staged object exists to expose), not red unless the same
+      pass accounts a capture-era run, when it reds as unprobed_capture_era (a bound, Decision 299 cl.1).
       (2) Writer readiness: describe through scripts.telemetry_capture.transport.make_client; ingest_staged_transcripts
       missing from actions, project_ref (scripts.telemetry_capture.ci_pass.project_ref_home) None, make_client raising
       CaptureUnavailable, a non-200 or transport-failed describe, or a
@@ -224,9 +227,10 @@ scope:
       test_held_key_reds_only_when_still_held_next_pass, test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery
       (a 5xx artifacts listing holds the run and the staged keys still ingest in the same pass; still failing next pass
       reds; a 4xx, bad zip or admit field reds at once; a foreign run is recorded unowed),
-      test_fence_probe_passes_only_on_an_explicit_resource_policy_deny (probes the newest parseable listed key; no_such_key
-      on it, an incomplete listing or an unknown token is fence=error; a complete listing with no parseable key is
-      fence=unprobed and not red; readable and access_denied_other are fence=fail),
+      test_fence_probe_passes_only_on_an_explicit_resource_policy_deny (probes the newest listed key, parseable or not;
+      no_such_key on it, an incomplete listing or an unknown token is fence=error; a complete empty listing is
+      fence=unprobed, not red with no capture-era run accounted and red unprobed_capture_era with one; readable and access_denied_other are fence=fail; the canary's token prints as
+      fence_canary and never changes fence or the exit code),
       test_deferred_and_aging_keys, test_expired_key_reds_once, test_missing_cursor_reoffers_keys_and_baselines_old_runs,
       test_writer_without_the_verb_is_unready_and_red, test_output_holds_no_bucket_key_url_or_message.
   - file: tests/personas/test_transcript_ingest_account.py
@@ -283,7 +287,7 @@ item_outcomes:
         red, recorded once: status failed <class>, skipped deferred, refused or body_cap, unreadable status, status_missing,
         staged_missing, staged_invalid (any reason), staged_too_large, expired_unseen, expired key, aging key, held_streak, unreadable run (http_4xx, body, bad zip, admit
         field at once; a transient class on its second pass or when it leaves the listing), account_late, a capture-era
-        run baselined after a missing cursor, repo unreadable, fence fail or error, writer unready, an incomplete GitHub or
+        run baselined after a missing cursor, repo unreadable, fence fail or error, fence unprobed on a pass that accounts a capture-era run, writer unready, an incomplete GitHub or
         S3 listing
       ends: red
     - outcome: "writer or config refusal (staging_disabled, tenant_unresolved, a 409 other than project_unregistered, blob_not_verified, blob_store_access, bad_request or an unnamed status): red on every pass; the key is never recorded done and ends ingested once fixed, or red by the aging and expiry bounds; grain_conflict is a stored-row clash, red until aging and expiry unless the stored rows are resolved"
@@ -420,16 +424,17 @@ verification_plan:
       a staged key listed prints the ingest summary with fence=pass,
       writer=ready, both listings complete and exit 0 (a missing first cursor is not red by design).
     command: >-
-      : "${MT:?set MT to the merge time, UTC ISO}" && R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&created=>$MT&per_page=100"
-      --jq "[.workflow_runs[] | select(.created_at > \"$MT\" and .status == \"completed\")] | last | .id") && test -n "$R" && [ "$R" != null ]
-      && J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs --jq '.jobs[0].id') && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
-      | grep -E 'fence=|PERSONA_TRANSCRIPT_INGEST|account run='
+      : "${MT:?set MT to the merge time, UTC ISO}" && for R in $(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&created=>$MT&per_page=100"
+      --jq "[.workflow_runs[] | select(.created_at > \"$MT\" and .status == \"completed\")] | reverse | .[].id"); do
+      J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs --jq '.jobs[0].id') && L=$(gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
+      | grep -E 'fence=|fence_probe=|fence_canary=|PERSONA_TRANSCRIPT_INGEST|account run=') && if ! printf '%s\n' "$L" | grep -q 'fence=unprobed';
+      then printf '%s\n' "$L"; F=1; break; fi; done; test "${F:-0}" = 1
     expected: >-
-      A fence=pass line (fence=unprobed means no key was listed: read the next run) and a PERSONA_TRANSCRIPT_INGEST line with s3_listing=complete, writer=ready, listing=complete,
+      The first completed run whose fence is not unprobed prints a fence=pass line and a PERSONA_TRANSCRIPT_INGEST line with s3_listing=complete, writer=ready, listing=complete,
       cursor=missing on the sweep's first-ever run (present after) and no red counter (deferred_run may be above 0: the first pass baselines runs
-      older than 3 h and fully accounts the rest inside the 200-GET cap); before rec-6085 lands, keys=0 and every account
-      line pre_capture, baselined_pre_capture, nothing_owed, foreign or a named loss (no_upload, no_artifact rec-5785,
-      upload_failed rec-6128).
+      older than 3 h and fully accounts the rest inside the 200-GET cap); capture era (rec-6085 merged #2920): keys above 0,
+      staged end lines ingested or deferred, account lines delivered, pre_capture, nothing_owed, foreign or a named loss
+      (no_upload, no_artifact rec-5785, upload_failed rec-6128); fence_canary is recorded for rec-6081, not judged here.
     fix_if: >-
       fence=fail - rec-6081's bucket policy is not in effect for the CI branch role (a blocker for rec-6081's proof, never
       loosened here); fence=error - read fence_probe= and the listing token, fix forward;
@@ -518,7 +523,7 @@ test_obligations:
     behavior: the fence guard probes the newest listed key, passes only on the adapter's explicit_resource_deny token and prints no message
     verification_step: 1
     test_selector: tests/personas/test_transcript_ingest.py::test_fence_probe_passes_only_on_an_explicit_resource_policy_deny
-    red_green_expectation: red before (module absent), green after
+    red_green_expectation: red before (main probes only the never-staged key, maps no_such_key to fail and has no unprobed), green after
   - source: scripts/personas/transcript_ingest_cursor.py
     behavior: a missing cursor re-offers every listed key and baselines old runs (red only when capture-era); entries prune at 48 h and 8 days
     verification_step: 1
@@ -572,12 +577,12 @@ constraints:
   - Never skip, disable or loosen a test or check to get green (Decision 235).
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Decision-scout r1 FLAGS_FOUND; CITE 298, 299, 235, 290, 297, 250, 162, 226, 55. Decisions triaged: 251 of 251. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. Decision-scout r2 (after critique r2 added the accounting module) FLAGS_FOUND; CITE adds 212 and 293; Decisions triaged: 251 of 251. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. SPIRIT NS.1 NOTE folded: the staging-read coupling row states status open and owning_item T4.23:c7, and the fence probe is s3-adapter-only. WARN 293 (vendor SDK only in registered adapters): resolved by routing every S3 call through rec-6084's staged-object adapter (no boto3 in scripts/personas/, no new .importlinter edge)."
+  - "Decision-scout r1 FLAGS_FOUND; CITE 298, 299, 235, 290, 297, 250, 162, 226, 55. Decisions triaged: 251 of 251. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. Decision-scout r2 (after critique r2 added the accounting module) FLAGS_FOUND; CITE adds 212 and 293; Decisions triaged: 251 of 251. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. SPIRIT NS.1 NOTE folded: the staging-read coupling row states status open and owning_item T4.23:c7, and the fence probe is s3-adapter-only. Decision-scout r3 (fence amendment, fp v1:43f0fa9a) FLAGS_FOUND; CITE adds 303, 304, 207, 210; Decisions triaged: 253 of 253. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. WARN 299 (canary stops gating; unprobed not red): unprobed bounded by the capture-era rule, both moves go to the operator's human gate. SPIRIT 303 NOTE folded into the amendment line. Decision-scout r4 (after the cites edit, fp v1:6fb344f0) FLAGS_FOUND; CITE equals the plan's 15 cites; Decisions triaged: 253 of 253. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5. WARN 299 stands until the operator's confirmation is recorded; NOTE 235 cl.1: the gate is retargeted, not removed (a listed key reading readable or access_denied_other is fence=fail), and the canary was red on main, not on this change; the confirmation covers that too. WARN 293 (vendor SDK only in registered adapters): resolved by routing every S3 call through rec-6084's staged-object adapter (no boto3 in scripts/personas/, no new .importlinter edge)."
   - "Amendment 2026-12-09 (rec-6084 plan merged #2901 195b8970, relayed by its planner): the staged reads live on StagedStore in src/common/ducklake_telemetry_staged_store.py (built only through make_staging_store), not S3BlobStore; the verb's full error list adds 400 bad_request, 403 tenant_unresolved and append's pass-through 409 grain_conflict, 422 blob_not_verified, 503 occ_exhausted, plus 500 blob_store_access. Ruling: only the object's own refusals (413, 422 staged_invalid) are recorded red; every other non-held answer is a writer or config state that reds every pass without recording the key, so no fixable writer fault drops a transcript (the r3 staging_disabled rule, generalised). Approach, tier and cites unchanged."
   - "Contract with siblings (2026-12-08 threads): rec-6084 staging.py staging_key/status_name/parse_status, StagedStore.list_staged/probe_staged (one GetObject), verb errors 400 bad_request, 403 staging_disabled, 403 tenant_unresolved, 404 staged_unreadable, 409 project_unregistered (retryable), 413 staged_too_large, 422 staged_invalid {reason}, 503 blob_store_unavailable, append's pass-through 409 grain_conflict, 422 blob_not_verified, 503 occ_exhausted, and 500 blob_store_access; bucket from ducklake_runtime.TELEMETRY_PROD_DATA_PATH; component transport.COMPONENT. rec-6085: red policy as item_outcomes; every route with a <route>.json gets exactly one status line in the capture era (failure files and no-result routes write skipped no_events); cut-over marker scripts/personas/transcript_stage.py at the run's head_sha (persona-verdict.yml checks out github.sha = the run's head_sha); rec-6085 pins the marker file with a test."
   - "Discovery: S3 listing delivers, status files account. rec-6084's consult (rec-6084/advisor-brief/ADVICE.md Q5) read keys from statuses because the writer has no ListBucket; the sweep's CI branch role does (oidc_ci_roles.tf S3List), and rec-6081's Decision cl.1 keeps keys content-free because bounded roles may list. Listing closes two gaps the status-only path leaves: a lost cursor and a run whose artifact is gone. Operator agreed the approach 2026-12-08 14:54Z."
-  - "Fence guard: S3 adds 'with an explicit deny in a resource-based policy' to same-account 403s (AWS S3 User Guide, Troubleshoot access denied (403 Forbidden) errors); the CI branch role holds s3:GetObject on bucket/*, so without the fence a never-staged key answers NoSuchKey."
-  - "Amendment 2026-12-10 (rec-6170 build thread, live run 48456076889): the never-staged probe key answered no_such_key while rec-6081's builder read the deny policy as applied with no drift. S3 answers 404 for a missing key to a caller holding s3:ListBucket, and a missing key cannot tell that apart from a deny that misses the role, so the guard now probes the newest listed staged key. Reading a real object is accepted: the probe runs as the role the fence must deny, so a readable answer exposes nothing that role cannot already read; the body is closed unread and only the token prints. fence=fail is a blocker for rec-6081 (bucket-policy fix there), never loosened here. Approach, tier and cites unchanged."
+  - "Fence guard: S3 adds 'with an explicit deny in a resource-based policy' to same-account 403s (AWS S3 User Guide, Troubleshoot access denied (403 Forbidden) errors); the CI branch role holds s3:GetObject on bucket/*, so without the fence a never-staged key answers NoSuchKey; with it, a never-staged key's answer is unsettled (see the 2026-12-10 amendment)."
+  - "Amendment 2026-12-10 (rec-6170 build thread, live run 48456076889): the never-staged probe key answered no_such_key while rec-6081's builder read the deny policy as applied with no drift. Inferred, not verified: either S3 answers 404 for a missing key to a ListBucket holder before the Deny applies, or the Deny misses the role (the policy's Resource, bucket and role were traced and match); a missing key cannot tell these apart, so the gate now probes the newest listed staged key and the canary prints ungated beside it until a listed-key pass settles which. rec-6081 does not treat the canary's 404 as explained until a listed key reads explicit_resource_deny. Decision 303 cl.2 / 304 (SPIRIT note): the probe attempts the read clause 2 denies; while the Deny holds it reads nothing, and a pass where it does read is red fence=fail, a blocker on rec-6081 (staged_store has no ranged get; a bytes=0-0 probe would be rec-6084's adapter change). Decision 299 cl.1 human gate: the canary's answer stops gating and fence=unprobed is not red with no capture-era run accounted; both moves await the operator's confirmation, recorded here before merge. Reading a real object is accepted: the probe runs as the role the fence must deny, so a readable answer exposes nothing that role cannot already read; the body is closed unread and only the token prints. fence=fail is a blocker for rec-6081 (bucket-policy fix there), never loosened here. Approach, tier and cites unchanged."
   - "One job, not two: ingest runs as a step of the send job (job slots are the CI currency, operator 2026-11-27); its own summary line and end lines tell an ingest red from a send red."
   - "closes_criteria empty: T4.32 c1 and c4 are untouched by a sweep; the merged sibling PLAN-transcript-staging-fence has the same shape."
   - "VP commands use gh REST: the GitHub MCP server is missing from threads (operator ruling 2026-11-30) and VP steps need shell commands; PLAN-persona-telemetry-transient-streak does the same."
@@ -587,6 +592,8 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:bfe0fa72bdd2f1513354994bae7f751c9a1acdcb5a5f5cfd4cee5c9a1c423af7"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:73d1197c2b21b3229b3c02b0057f524bb82459d4a276f4cf428c15f02d7e6419"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:43f0fa9a6df40557bdf15ec5877daeb18051fc9f0a713c48c873a764dca52173"}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6fb344f0cb49303120fc1743460522a1e81a5f3025bd08be1eeb40e23dee044f"}
   - gate: plan-critique
     round: 1
     verdict: REVISE
@@ -707,11 +714,23 @@ gate_rounds:
       - {id: r8-list-staged-key-form, severity: nit, origin: judgement, anchor: pre_implementation_checklist, subject: "list_staged keys in staging_key form; fakes model the real form", disposition: applied-wording}
       - {id: r8-grain-conflict-operator-read, severity: nit, origin: judgement, anchor: item_outcomes.outcomes, subject: "grain_conflict reds until aging and expiry unless stored rows are resolved", disposition: applied-wording}
       - {id: r8-carried-A4-A6, severity: nit, origin: mechanical, anchor: cites, subject: "cross-reference PC-17; add dec:207 and dec:210 at the next scout run", disposition: build-note}
+  - gate: plan-critique
+    round: 9
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    findings:
+      - {id: 5d-context-404-premise, severity: nit, origin: judgement, anchor: "context[Amendment 2026-12-10]; context[Fence guard]", subject: "label the 404 cause inferred, keep an ungated fence_canary beside fence_probe until a listed-key pass settles it", disposition: applied-wording}
+      - {id: 5d-vp5-run-selection, severity: nit, origin: mechanical, anchor: "verification_plan step 5 command", subject: "iterate completed runs oldest first and read the first whose fence is not unprobed", disposition: applied-wording}
+      - {id: 5d-vp5-stale-pre-rec-6085, severity: nit, origin: judgement, anchor: "verification_plan step 5 expected", subject: "state the capture-era expectation", disposition: applied-wording}
+      - {id: 12c-1-fence-obligation-red-before, severity: nit, origin: mechanical, anchor: "test_obligations[test_fence_probe_passes_only_on_an_explicit_resource_policy_deny]", subject: "red-before names main's canary-only probe, not an absent module", disposition: applied-wording}
+      - {id: 5c-unprobed-unparseable-only, severity: nit, origin: judgement, anchor: "scope[scripts/personas/transcript_ingest.py].purpose", subject: "probe the newest listed key whether or not it parses; unprobed means an empty listing only", disposition: applied-wording}
+      - {id: r9-carried-A4-A6, severity: nit, origin: mechanical, anchor: cites, subject: "cross-reference PC-17; add dec:207 and dec:210 at the next scout run", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
-  - rec-6084's build merged and its verb live (step 4); src/telemetry/staging.py, make_staging_store returning StagedStore (src/common/ducklake_telemetry_staged_store.py) with list_staged / probe_staged on main; list_staged returns each key's LastModified (aware UTC) and list_staged's returned keys are in staging_key's form (or a documented relative form the parse re-roots)
+  - rec-6084's build merged and its verb live (step 4); src/telemetry/staging.py, make_staging_store returning StagedStore (src/common/ducklake_telemetry_staged_store.py) with list_staged / probe_staged on main; list_staged returns each key's LastModified (aware UTC) and staging_key accepts the canary tuple ("0", 1, "run", "fence-probe"); list_staged's returned keys are in staging_key's form (or a documented relative form the parse re-roots)
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
