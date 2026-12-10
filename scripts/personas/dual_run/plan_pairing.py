@@ -117,6 +117,7 @@ def reviews(
                 run_outcome=verdict.run_outcome,
                 valid_verdicts=valid,
                 cites=tuple(sorted(r.anchor for r in group if r.kind == "cite" and r.anchor)),
+                source_event_id=verdict.source_event_id,
             )
         )
     return out

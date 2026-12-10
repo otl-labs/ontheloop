@@ -79,6 +79,7 @@ def reviews_by_head(
                 served_model=verdict.served_model,
                 run_outcome=verdict.run_outcome,
                 valid_verdicts=valid,
+                source_event_id=verdict.source_event_id,
             )
         )
     return out
@@ -280,6 +281,11 @@ def read_back(
                         "in_session_run_ref": h.in_session_run_ref,
                         "outcome": h.skip_reason or h.outcome,
                         "in_session_revise": h.detail.get("in_session_revise") if h.in_session_run_ref is not None else None,
+                        **(
+                            {"in_session_dropped": h.detail["in_session_dropped"]}
+                            if h.detail.get("in_session_dropped")
+                            else {}
+                        ),
                         **({"cite_difference": h.detail["cite_difference"]} if h.detail.get("cite_difference") else {}),
                         **({"alignment": h.detail["alignment"]} if h.detail.get("alignment") else {}),
                     }

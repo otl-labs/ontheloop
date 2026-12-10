@@ -272,7 +272,7 @@ def test_two_in_session_runs_on_one_key_with_different_verdicts_are_unstable() -
     assert pairing.pair_pr(facts, ctx())[0].skip_reason == "unstable"
     again = plan_pr(2, [head("h2", 300.0, [rev("litellm:gha:2/1/r", "NO_FLAGS")])])
     prepared(again, {"h2": REAL_FP}, {REAL_FP: [rev("is1", "NO_FLAGS"), rev("is3", "NO_FLAGS")]})
-    assert pairing.pair_pr(again, ctx())[0].in_session_run_ref == "is3"
+    assert pairing.pair_pr(again, ctx())[0].in_session_run_ref == "is1"
 
 
 def test_plan_row_normaliser_cuts_the_anchor_at_its_first_bracket() -> None:
