@@ -32,13 +32,16 @@ scope:
 - file: tests/test_coverage_checker/test_edge_paths.py
   action: Modify
   purpose: >-
-    New class TestGraduationSourcesConcernSplit: one test asserting map_source_to_test resolves
-    scripts/verification_graduation.py to tests/verification_graduation and
-    scripts/checks/verification/validate_graduation_completeness.py to
-    tests/checks/verification/validate_graduation_completeness, each an existing directory; one red-case test that
-    removes each entry from _CONCERN_SPLIT_TEST_PACKAGES with monkeypatch and asserts the source then resolves to a
-    flat test_<stem>.py path that is not a directory. No coverage measurement inside the test (the package conftest
-    recursion guard).
+    New class TestGraduationSourcesConcernSplit with one class-level assertion helper,
+    _assert_routes_to_packages(), asserting map_source_to_test resolves scripts/verification_graduation.py to
+    tests/verification_graduation and scripts/checks/verification/validate_graduation_completeness.py to
+    tests/checks/verification/validate_graduation_completeness, each an existing directory.
+    test_both_sources_route_to_their_test_packages calls the helper. test_a_source_without_its_entry_routes_to_a_flat_file
+    removes each source's entry in turn from _CONCERN_SPLIT_TEST_PACKAGES with monkeypatch (on the module the test
+    file already imports, tests.fixtures.coverage_checker_module's checker), asserts that source then resolves to a
+    flat test_<stem>.py path that is not a directory, and asserts the same helper raises AssertionError, so the
+    standing node is shown to fail when either entry is missing. No coverage measurement inside the test (the
+    package conftest recursion guard).
 bundled_recommendations: [rec-6148]
 followon_recs: []
 infrastructure_dependencies: []
@@ -46,7 +49,8 @@ acceptance_criteria:
 - The old record is in entries/deprecated/ as a 100% rename and no longer loaded by load_entries.
 - A live test_selector record graduation-sources-route-to-test-packages points at the new routing test, is suite-covered
   in validate_graduated_rerun (no child run, no 300 s cap), and was admitted by the registry differential.
-- The new routing test fails when either source loses its _CONCERN_SPLIT_TEST_PACKAGES entry.
+- The step-1 routing assertion raises when either source loses its _CONCERN_SPLIT_TEST_PACKAGES entry (shown directly by
+  the red-case node calling the same helper under monkeypatch).
 - No live graduated record command calls validate_test_coverage, get_changed_source_files or get_status_aware_diff.
 verification_plan:
 - step: 1
@@ -62,6 +66,8 @@ verification_plan:
     origin/main and is refused as tautological at admission.
   graduation: graduate
   graduation_check_id: graduation-sources-route-to-test-packages
+  # The walk writes the shard as: primitive_slot test_selector; check_spec.node_id this step's node id;
+  # guard_target scripts/test_coverage_checker.py; guard_symbol _CONCERN_SPLIT_TEST_PACKAGES; plan_slug this plan.
 - step: 2
   phase: pre-deploy
   hermetic: true
@@ -69,7 +75,10 @@ verification_plan:
   command: bin/venv-python -m pytest tests/test_coverage_checker/test_edge_paths.py::TestGraduationSourcesConcernSplit::test_a_source_without_its_entry_routes_to_a_flat_file
     -q
   expected: 1 passed
-  fix_if: The registry differential admits step 1's record by node absence only (rec-3776), so this red case is the proof it discriminates.
+  fix_if: >-
+    The registry differential admits step 1's record by node absence only (rec-3776), so this red case is the proof
+    it discriminates: removing either entry must flip the routing to a flat non-directory path and make step 1's
+    helper raise AssertionError.
   graduation: waive
   graduation_waiver_reason: Proves step 1's discrimination once; the standing guard is step 1's record.
 - step: 3
@@ -77,6 +86,7 @@ verification_plan:
   hermetic: false
   action: Retirement is a pure rename and the replacement is live and suite-covered
   command: >-
+    test -f config/agent/verification_registry/entries/deprecated/decomposed-sources-route-to-test-packages.yaml &&
     test ! -e config/agent/verification_registry/entries/decomposed-sources-route-to-test-packages.yaml &&
     git diff -M --name-status origin/main -- config/agent/verification_registry/entries | grep -qxF "$(printf
     'R100\tconfig/agent/verification_registry/entries/decomposed-sources-route-to-test-packages.yaml\tconfig/agent/verification_registry/entries/deprecated/decomposed-sources-route-to-test-packages.yaml')"
@@ -106,16 +116,43 @@ verification_plan:
   phase: pre-deploy
   hermetic: false
   action: The registry admits the replacement and the fast tier is green
-  command: bin/venv-python -m scripts.validate --pre
-  expected: exit 0, with validate_verification_registry printing admitted for graduation-sources-route-to-test-packages
+  command: >-
+    bin/venv-python -m scripts.validate --pre 2>&1 | tee /tmp/vr-pre.log; test "${PIPESTATUS[0]}" -eq 0 &&
+    grep -F 'admitted: graduation-sources-route-to-test-packages' /tmp/vr-pre.log && echo PRE_ADMITTED_OK
+  expected: PRE_ADMITTED_OK
   fix_if: Not admitted means the new node exists at origin/main or does not pass at HEAD.
-  graduation: not-applicable
+  graduation: waive
+  graduation_waiver_reason: A scripts.validate invocation is statically refused as a graduate step (vp-red-before.yaml static leg).
+- step: 6
+  phase: pre-deploy
+  hermetic: false
+  action: Full presubmit tier, per handoff_policy (Decision 163).
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: >-
+    Run on the committed clean tree as a tracked background task with a 2 h limit from the top-level session (a
+    timeout is a block, never a pass). Exit 0, then --verify-head attests the HEAD tree.
+  fix_if: >-
+    Fix a finding in the changed files only. A failure outside scope (for example a validate_graduated_rerun red
+    from another record, rec-6140/rec-6177) is never fixed or listed here: run the same check on origin/main, and if
+    it is red there too, report it in the handoff with its output and the origin/main result and hold the hand-off
+    for the coordinator (timeout_disposition blocked); nothing goes on known_red.yaml.
+  graduation: waive
+  graduation_waiver_reason: scripts.validate is the aggregate presubmit entrypoint; graduating it would recurse the harness into its own registry.
 test_obligations:
 - source: tests/test_coverage_checker/test_edge_paths.py
   behavior: The two decomposed graduation sources route to their test packages, and lose that routing without their entries.
-  verification_step: 2
-  test_selector: tests/test_coverage_checker/test_edge_paths.py::TestGraduationSourcesConcernSplit::test_a_source_without_its_entry_routes_to_a_flat_file
-  red_green_expectation: Red before (class absent), green after; the red-case node fails if the routing branch is removed.
+  verification_step: 1
+  test_selector: tests/test_coverage_checker/test_edge_paths.py::TestGraduationSourcesConcernSplit::test_both_sources_route_to_their_test_packages
+  red_green_expectation: >-
+    Red before (class absent), green after. The step-1 node fails when either source's _CONCERN_SPLIT_TEST_PACKAGES
+    entry is removed; the step-2 red-case node shows that directly by calling the same helper under monkeypatch.
+    It is not sensitive to removing map_source_to_test's direct concern-split branch (the mirror and flat-home
+    fallbacks still reach the packages); that branch has its own guard, checker-maps-to-concern-split-package.
+- source: config/agent/verification_registry/entries/deprecated/decomposed-sources-route-to-test-packages.yaml
+  behavior: The retired record sits in the loader-excluded deprecated subtree, byte-identical (a 100% rename).
+  verification_step: 3
+  command: test -f config/agent/verification_registry/entries/deprecated/decomposed-sources-route-to-test-packages.yaml
+  red_green_expectation: red before (the record is live at its old path), green after
 constraints:
 - No rescue agents or workaround loops (Decision 55); nothing loosened to obtain green (Decisions 181, 235). The one dropped
   leg is the operator-confirmed duplicate of the standalone validate_test_coverage full-tier check.
@@ -123,14 +160,29 @@ constraints:
 - PLAN-verification-registry-sharding.yaml is resolved history and stays untouched.
 context:
 - 'Decision-scout r1 NO_FLAGS. CITE dec:244 (cl.5: retire by git mv; retiring a live claim needs dec:235 cl.1 human approval), dec:235, dec:181. Decisions triaged: 250 of 250. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.9 3/5.'
-- 'Cause: rec-6148. Same fix requested earlier by rec-5669 (ws-ci-reform, Medium; red from unrelated coverage misses on main).'
+- 'Cause: rec-6148. Same fix requested earlier by rec-5669 (ws-ci-reform, Medium; red from unrelated coverage misses on main). rec-5669 is NOT bundled: it is owned by ws-ci-reform (coordinator.yaml cross_workspace) and its acceptance names a test file this plan does not create. The coordinator was told 2026-12-07 so CI Reform can close or re-point it after this merges.'
 - 'Measured 2026-12-07 on main ccff56e6: scoped two-source coverage 43 s; in-place scoped edit not admitted (tautological).'
-- 'Precedent for retire-and-replace: verification-registry.yaml governance_notes (cloudtrail-read-only-no-write-verbs; rec-5902). No new note here: the contract is NEAR_CAP (500/500) and 53 of 62 retirements carry none; the replacement record''s plan_slug names this plan.'
+- 'Precedent for retire-and-replace: verification-registry.yaml governance_notes (cloudtrail-read-only-no-write-verbs; rec-5902). No new note here: the contract is NEAR_CAP (500/500) and most retirements carry none (9 of 62 deprecated ids were named in it on 2026-12-07); the replacement record''s plan_slug names this plan.'
 - 'Operator confirmed the retirement under Decision 235 cl.1 / Decision 244 cl.5 on 2026-12-10 (decision card in the planning thread). rec-6148 acceptance amended 2026-12-10 for retire-and-replace.'
 - 'red_overlap 2026-12-10 exit 1 (slo_breached, shared paths none): deferral rationale -- rec-6140, rec-6174, rec-6177 and rec-6197 share no path with this scope; this plan only removes a record and adds a test node, so it cannot widen any of them. rec-6140/rec-6177 are validate_graduated_rerun reds whose failing record is not named in the run log (rec-6146); this record being one of them is UNPROVEN.'
 - 'Kept, nodes untouched: checker-maps-to-concern-split-package, checker-not-self-excluded.'
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:aeebc3afadd26309443297a118c57e5c427c2e65b97213bbdfa67753bf6fc72d"}
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 7
+  category_consistency: []
+  findings:
+  - {id: "5d:test_obligations[0]", severity: blocking, origin: judgement, anchor: "test_obligations[0].red_green_expectation", subject: "rewritten to the entry-removal sensitivity the nodes have; re-linked to step 1's standing node; branch removal named as checker-maps-to-concern-split-package's guard", disposition: fixed}
+  - {id: "12k:context[1]", severity: nit, origin: mechanical, anchor: "context[1]", subject: "rec-5669 disposition stated: owned by ws-ci-reform, not bundled, coordinator told", disposition: fixed}
+  - {id: "12o:verification_plan[4].graduation", severity: nit, origin: judgement, anchor: "verification_plan[4].graduation", subject: "waive with the static-refusal reason", disposition: fixed}
+  - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "red-case node calls the step-1 helper under monkeypatch and expects AssertionError", disposition: fixed}
+  - {id: "10:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[0]", subject: "replacement shard fields stated beside step 1", disposition: fixed}
+  - {id: "10:handoff_policy", severity: nit, origin: judgement, anchor: "verification_plan[5].fix_if", subject: "new full-tier step 6 states the out-of-scope red handling (compare origin/main, report, hold; no known_red)", disposition: fixed}
+  - {id: "12c:verification_plan[4].expected", severity: nit, origin: mechanical, anchor: "verification_plan[4].command", subject: "admitted line now grepped by the command", disposition: fixed}
+  - {id: "5d:context[3]", severity: nit, origin: mechanical, anchor: "context[3]", subject: "stale count replaced with the dated measurement", disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
