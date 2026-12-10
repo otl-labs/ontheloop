@@ -21,7 +21,7 @@ scope:
     Lambda-bundled reader SQL. _HEAVY_ROW's signal arm reads status = 'open' (was IN ('open', 'in_progress'));
     ci_rca_open reads status = 'open' and its description says "Most recent open CI-RCA recommendations";
     _RECS_BY_TAG_STATUSES drops 'in_progress' (five values, the contract's order) and the recs_by_tag guard's error text
-    names only the five. No column, param or paginable change, so NAMED_READS_VERSION stays 6; the read_version of
+    reads exactly "recs_by_tag: status must be open, closed, failed, declined, superseded, a comma list of them, or all". No column, param or paginable change, so NAMED_READS_VERSION stays 6; the read_version of
     preflight_signal_rows, ci_rca_open and recs_by_tag move (their SQL changed), which is the intended stamp.
   new_imports: []
 - file: scripts/ci_rca/red_overlap.py
@@ -47,7 +47,7 @@ scope:
   purpose: >-
     halt.inputs reads "The reds are every open source=ci_rca row of ...". New first amendment_log row, terse (Decision
     282 cl.4): {date: <build date>, semantic_break: false, change_class: prose_improvement, summary: "PLAN-rec-open-set-drop-in-progress
-    (rec-6155): halt.inputs names only the open status, the one open value the rec contract declares; no rule changes."}
+    (rec-6155): halt.inputs narrows to the contract's one open value; no live row changes class."}
 - file: config/agent/data_quality/source_registry.yaml
   action: Modify
   purpose: The reversal_review source description says "unless an open rec titled ..." (drops "or in_progress"); no other key changes.
@@ -64,7 +64,9 @@ scope:
     (c) New test_rec_open_reads_exclude_in_progress (duckdb importorskip like its neighbours): one table holding the
     preflight_signal_rows column set, rows rec-1 source ci_rca status open and rec-2 source ci_rca status in_progress,
     both created 40 days ago with context and acceptance set; ci_rca_open returns only rec-1; preflight_signal_rows
-    (followon_ids '') returns both rows, rec-1 with context set and rec-2 with context and acceptance NULL.
+    (followon_ids '') returns both rows, rec-1 with context set and rec-2 with context and acceptance NULL; and
+    recs_by_tag with status in_progress raises duckdb.Error whose message contains "status must be open, closed, failed,
+    declined, superseded" (the exact text VP 7 greps live).
     (d) TestRecsRelatedVerbV5._PINNED_DIGESTS: the ci_rca_open and preflight_signal_rows digests are replaced by the
     values read_version computes after the change, with a trailing comment "re-versioned by rec-6155"; every other pin
     stays.
@@ -79,6 +81,13 @@ scope:
 - file: tests/session/preflight/test_recs_signals_source.py
   action: Modify
   purpose: TestCiRcaOpenTotal::test_uncapped_and_scoped_to_ci_rca_open_states expects 7 (the in_progress row no longer counts).
+  new_imports: []
+- file: tests/test_session_preflight_cache_serving.py
+  action: Modify
+  purpose: >-
+    _recs_fixture's rec-120 (source ci_rca) becomes status "open" so the fixture still holds six open ci_rca rows and
+    TestVerbEquivalence::test_ci_rca_open_equivalence_with_limit still exercises the LIMIT 5 cap on both the verb and
+    _derive_ci_rca_open; the comments at the fixture header and the len(verb_rows) == 5 assert say "6 open ci_rca recs".
   new_imports: []
 - file: tests/test_ci_rca_red_overlap.py
   action: Modify
@@ -253,16 +262,50 @@ context:
 - read_version re-versions preflight_signal_rows, ci_rca_open and recs_by_tag (their SQL changed); TestRecsRelatedVerbV5's docstring asks for exactly this open re-pin. NAMED_READS_VERSION stays 6 (it tracks registry format, see its comment).
 - Lambda assessment - compute_affected_artifacts names the eight DuckLake artifacts; deploy-ducklake-lambdas.yml watches src/common/ducklake_*.py and deploys the newest full-tier-green main commit (Decision 249, 254 cl.5). The telemetry content reader bundles the file but serves no rec verb and deploys only on its own protective set (Decision 272); it is not redeployed and needs no step.
 - Proof-gated (post-merge-proof.yaml) - VP 7 is after_merge with due days, so the build PR carries no Resolves trailer; the first all-PASS proof PR (docs/plans/proof/rec-open-set-drop-in-progress.yaml) carries Resolves rec-6155.
-- Two tests keep in_progress as an arbitrary non-matching fixture (tests/checks/test__budget_recs.py explicit-in-progress, tests/convergence_health/budget_ingest/test_dedupe.py); both still pass and are out of scope.
+- in_progress fixture inventory - tests/test_session_preflight_cache_serving.py used it as a matching open row (rec-120) and is re-pointed to open (scope) so ci_rca_open's LIMIT 5 still fires; tests/checks/test__budget_recs.py (explicit-in-progress) and tests/convergence_health/budget_ingest/test_dedupe.py use it as a non-matching value, still pass and are out of scope.
 - Overlap - unbuilt PLAN-preflight-reads-through-resolver also edits scripts/preflight/ci_rca_signals.py (different lines); whichever builds second rebases. Unbuilt plans editing source_registry.yaml (batched-main-validate-vehicle, dispatched-loop-liveness-floor, scheduled-workflow-dispatch) touch other entries.
 - Red-overlap deferral - red_overlap exit 1 (2026-12-10), blocked by rec-6140, rec-6174, rec-6177 and rec-6197, each slo_breached with shared paths none. This plan repairs none of them; rec-6140 and rec-6177 have fix work in this workspace, rec-6174 and rec-6197 are untagged. The build's hand-off waits for a green main full tier (Decision 163).
 - Graduated shards kept -convergence-gap-fires-without-perturbing-liveness, convergence-sensor-liveness-signal, named-reads-v4-recs-verbs, preflight-recs-inputs-fail-closed, recs-by-tag-filters-and-orders-newest-first, red-overlap-fails-closed, red-overlap-ordered-rules, telemetry-event-reads-registry (their nodes are unchanged and keep passing); recs-related-verb-registered is kept with two digest pins re-pinned exactly.
-- Decision-scout verdict + CITE list (verbatim decision ids) - round 1 FLAGS_FOUND (SPIRIT NOTE dec:210, deferred above); CITE dec:103, dec:210, dec:226, dec:283, dec:254. Decisions triaged 251 of 251. Roadmap items intersected 5; CONFLICT 0; RELATED 5. Serves NS.5 3/5.
+- Decision-scout verdict + CITE list (verbatim decision ids) - round 2 FLAGS_FOUND (SPIRIT NOTE dec:210, deferred above; round 1 the same); CITE dec:103, dec:210, dec:226, dec:283, dec:254. Decisions triaged 253 of 253. Roadmap items intersected 5; CONFLICT 0; RELATED 5. Serves NS.5 3/5.
 gate_rounds:
 - gate: decision-scout
   round: 1
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:f808649ff4941991b6964308b0067680601f3b9fa00b8fcee63da47ed6ba0f18
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 3
+  findings:
+  - id: 5d:context-fixture-inventory
+    severity: blocking
+    origin: judgement
+    anchor: context[in_progress fixture inventory]
+    subject: tests/test_session_preflight_cache_serving.py used in_progress as a matching row; rec-120 re-pointed to open so ci_rca_open's LIMIT 5 still fires; file added to scope
+    disposition: fixed
+  - id: 12l:phase
+    severity: nit
+    origin: mechanical
+    anchor: phase
+    subject: no closes_criteria on a bug rec under T4.40; rec-6119 owns c51 (PLAN-hook-edit-tools-one-home precedent); kept
+    disposition: fixed
+  - id: 5d:VP7-guard-wording
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[7]
+    subject: the exact guard message is quoted in the scope row and asserted by new test (c), so a reword fails before merge
+    disposition: fixed
+  - id: 12k:red-main-recovery-amendment-class
+    severity: nit
+    origin: judgement
+    anchor: scope[docs/contracts/red-main-recovery.yaml]
+    subject: amendment row says halt.inputs narrows to the contract's one open value; no live row changes class
+    disposition: fixed
+- gate: decision-scout
+  round: 2
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:9b73f5880f05e1669d0dd29739fdb52b5b8ff91e0b79cca62970b074d21acb4c
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
