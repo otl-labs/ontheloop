@@ -48,6 +48,7 @@ WRITER: dict[tuple[int, str | None], str] = {
     (422, "blob_not_verified"): "blob_not_verified",
     (500, "blob_store_access"): "blob_store_access",
 }
+PROBE_TOKENS = frozenset({EXPLICIT_DENY, "readable", "no_such_key", "access_denied_other", "error"})
 HELD_STATUSES = RETRY_STATUSES | {502, 504}
 
 
@@ -77,6 +78,7 @@ class Pass:
         self.counts: Counter[str] = Counter()
         self.lines: list[str] = []
         self.fence = "error"
+        self.probe = "none"
         self.writer = "unready"
         self.s3_listing = "incomplete"
         self.store: Any = None
@@ -95,6 +97,7 @@ class Pass:
         except Exception:  # noqa: BLE001 -- fixed token, never the message
             self.fence = "error"
             return
+        self.probe = probe if probe in PROBE_TOKENS else "other"
         self.fence = {EXPLICIT_DENY: "pass", "readable": "fail", "no_such_key": "fail", "access_denied_other": "fail"}.get(
             probe, "error"
         )
@@ -291,6 +294,7 @@ def summary(p: Pass, acct: Counter[str], present: bool) -> str:
         f"gets={acct['gets']}",
         f"rate_remaining={p.rate_remaining()}",
         f"fence={p.fence}",
+        f"fence_probe={p.probe}",
         f"writer={p.writer}",
         f"s3_listing={p.s3_listing}",
         f"listing={listing}",
