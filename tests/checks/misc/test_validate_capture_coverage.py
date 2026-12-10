@@ -370,3 +370,51 @@ def test_manifest_entries_register_both_tiers() -> None:
 
 def test_repository_registry_passes() -> None:
     assert subject.coverage_problems(REPO) == []
+
+
+def _decided_sections() -> list[tuple[int, dict[str, Any], str]]:
+    from scripts import decisions_md
+
+    text = (REPO / "docs" / "DECISIONS.md").read_text(encoding="utf-8")
+    out = []
+    for match, block in decisions_md.iter_decision_sections(text):
+        env = decisions_md.extract_entry_envelope(block)
+        if env and env.get("status") == "Decided":
+            out.append((int(match.group(1)), env, match.group(0)))
+    return out
+
+
+def _gate_number() -> int:
+    numbers = [n for n, env, head in _decided_sections() if 235 in (env.get("amends") or []) and "config/agents.yaml" in head]
+    assert numbers
+    return max(numbers)
+
+
+def test_capture_decision_delegates_the_registry() -> None:
+    delegating = [
+        n
+        for n, env, _ in _decided_sections()
+        if any(
+            d.get("key") == "config/agents.yaml#surfaces" and d.get("change_rule") == "contract_amendment"
+            for d in env.get("delegates") or []
+        )
+    ]
+    assert delegating
+    number = max(delegating)
+    env = next(e for n, e, _ in _decided_sections() if n == number)
+    assert env["kind"]["value"] == "direction"
+    header = (REPO / "config" / "agents.yaml").read_text(encoding="utf-8")
+    assert f"Decision {number}" in header
+    assert f"Decision {_gate_number()}" in header
+
+
+def test_review_by_remedy_names_the_human_gate(tmp_path: Path) -> None:
+    lapsed = {**PENDING, "review_by": "2026-12-01"}
+    root = _tree(tmp_path, _doc(surfaces=BASE["surfaces"] + [_row(capture=lapsed)]))
+    gate = _gate_number()
+    [problem] = subject.review_by_problems(root, TODAY)
+    assert "Decision 235's human gate" in problem and f"(Decision {gate})" in problem
+    header = (REPO / "config" / "agents.yaml").read_text(encoding="utf-8")
+    flat = " ".join(line.lstrip("# ").strip() for line in header.splitlines() if line.startswith("#"))
+    assert f"Decision 235's human gate (Decision {gate}), with a dated reason comment on the row" in flat
+    assert "renew by a reviewed edit" not in flat
