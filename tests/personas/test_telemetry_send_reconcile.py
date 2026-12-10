@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
 from datetime import UTC, datetime
+from email.message import Message
 from typing import Any
 
 import pytest
@@ -25,6 +28,8 @@ class Fake:
         self.roots: list[str] = []
         self.big = False
         self.paths: list[str] = []
+        self.direct = False
+        self.location = "https://logs.example/"
 
     def run(self, rid: int, **record: Any) -> None:
         base = {
@@ -54,8 +59,12 @@ class Fake:
             return 200, json.dumps({"total_count": 1, "jobs": [{"id": 9000 + i, "started_at": STAMP}]}).encode()
         return 200, json.dumps({"id": 7}).encode()
 
-    def redirect(self, url: str, token: str) -> tuple[int, str | None]:
-        return 302, f"https://logs.example/{url.split('/jobs/')[1].split('/')[0]}"
+    def log_get(self, url: str, token: str, cap: int) -> tuple[int, str | None, bytes]:
+        job = url.split("/jobs/")[1].split("/")[0]
+        if self.direct:
+            status, body = self.body(f"https://direct.example/{job}", cap)
+            return status, None, body
+        return 302, f"{self.location}{job}", b""
 
     def body(self, url: str, cap: int) -> tuple[int, bytes]:
         text = self.logs[int(url.rsplit("/", 1)[1]) - 9000]
@@ -78,7 +87,7 @@ class Reader:
 def fake(monkeypatch: pytest.MonkeyPatch) -> Fake:
     f = Fake()
     monkeypatch.setattr(rec, "request", f.request)
-    monkeypatch.setattr(rec.ts, "_fetch_redirect", f.redirect)
+    monkeypatch.setattr(rec, "_log_get", f.log_get)
     monkeypatch.setattr(rec.ts, "_fetch_body", f.body)
     return f
 
@@ -150,8 +159,21 @@ def test_reconcile_admit_filter_and_last_token_wins(fake, capsys):
     assert "deferred_at_close=0" in out and "delivered=1" in out
 
 
+def test_job_log_accepts_direct_200_body(fake, capsys):
+    fake.run(1)
+    fake.run(2)
+    fake.roots = ["1"]
+    fake.direct = True
+    fake.logs = [_log((1, "sent"), (2, "no_upload"))]
+    code, out = _run(fake, capsys)
+    assert code == 0 and "error=read_failed" not in out
+    line = next(x for x in out.splitlines() if x.startswith("PERSONA_TELEMETRY_RECONCILE window="))
+    assert {"delivered=1", "delivered_nothing=1", "unaccounted=0"} <= set(line.split())
+
+
 @pytest.mark.parametrize(
-    "failure", ["jobs", "reader", "/repos/otl-labs/ontheloop/actions/workflows/persona-verdict", "short", "big"]
+    "failure",
+    ["jobs", "reader", "/repos/otl-labs/ontheloop/actions/workflows/persona-verdict", "short", "big", "direct_big", "http"],
 )
 def test_reconcile_read_failure_is_red(fake, capsys, failure):
     fake.run(1)
@@ -159,10 +181,35 @@ def test_reconcile_read_failure_is_red(fake, capsys, failure):
     fake.logs = [_log((1, "sent"))]
     if failure == "short":
         fake.total_extra = 1
-    elif failure == "big":
-        fake.big = True
+    elif failure in ("big", "direct_big"):
+        fake.big, fake.direct = True, failure == "direct_big"
+    elif failure == "http":
+        fake.location = "http://logs.example/"
     else:
         fake.fail = failure
     code, out = _run(fake, capsys)
     assert code == 1 and "error=read_failed" in out
     assert "://" not in out and "boom" not in out
+
+
+class _Opener:
+    def __init__(self, outcome: Any) -> None:
+        self.outcome = outcome
+
+    def open(self, req: Any, timeout: int) -> Any:
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+class _Resp(io.BytesIO):
+    status = 200
+
+
+def test_log_get_reads_a_capped_200_body_and_returns_a_302_location(monkeypatch):
+    monkeypatch.setattr(rec.urllib.request, "build_opener", lambda *_: _Opener(_Resp(b"abcdef")))
+    assert rec._log_get("https://api.github.com/x", "tok", 2) == (200, None, b"abc")
+    moved = urllib.error.HTTPError("https://api.github.com/x", 302, "Found", Message(), None)
+    moved.headers["Location"] = "https://logs.example/1"
+    monkeypatch.setattr(rec.urllib.request, "build_opener", lambda *_: _Opener(moved))
+    assert rec._log_get("https://api.github.com/x", "tok", 2) == (302, "https://logs.example/1", b"")
