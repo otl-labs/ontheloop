@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 
 
 def _extract_enforced_map(yaml_content: str) -> dict[tuple[str, str | None, str], bool]:
@@ -60,9 +61,8 @@ def _check_graduation_guard(failed: list[str]) -> None:
     print("  Note: --pre skips the enforced graduation guard.")
 
     base = _common.push_context_base() or "origin/main"
-    changed_files = [
-        f for f in _common.get_changed_files() if f.startswith("config/agent/data_quality/") and f.endswith(".yaml")
-    ]
+    dq_prefix = role_rel("data_quality")
+    changed_files = [f for f in _common.get_changed_files() if f.startswith(dq_prefix) and f.endswith(".yaml")]
     if not changed_files:
         registry.examined(0, unit="dq_yaml_files")
         print("  No DQ YAML changes detected -- guard has nothing to check.")

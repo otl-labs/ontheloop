@@ -16,6 +16,7 @@ from scripts.checks import _common
 from scripts.checks.roadmap._plan_rescout_wiring import newest_schema_version
 from scripts.checks.roadmap.validate_plan_documents import validate_plan_documents
 from scripts.roadmap import plan_fingerprint as pf
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 pytestmark = pytest.mark.unit
 
@@ -130,12 +131,15 @@ def test_plan_names_not_given_never_reach_git(tmp_path: Path, capsys, head_sha: 
     assert failed == [] and " re-scout barrier: no added or modified plan in this diff" in out
 
 
-def test_empty_whole_diff_on_a_pull_request_fails(tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "docs" / "plans").mkdir(parents=True)
-    (tmp_path / "docs" / "plans" / "PLAN-x.yaml").write_text(
+def test_empty_whole_diff_on_a_pull_request_fails(
+    fixture_project: Path,  # noqa: F811
+    capsys,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (fixture_project / "docs" / "plans").mkdir(parents=True)
+    (fixture_project / "docs" / "plans" / "PLAN-x.yaml").write_text(
         yaml.safe_dump({**_plan(version=5, value=None), "slug": "x", "plan_path": "docs/plans/PLAN-x.yaml"}), encoding="utf-8"
     )
-    monkeypatch.setattr(_common, "ROOT", tmp_path)
     monkeypatch.setattr(_common, "get_status_aware_diff", lambda root=None: [])
     monkeypatch.setattr(_common, "status_diff_base", lambda root=None: "a" * 40)
     monkeypatch.setattr(_common, "push_context_base", lambda root=None: None)
