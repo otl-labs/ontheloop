@@ -349,8 +349,8 @@ def review_by_problems(root: Path, today: dt.date) -> list[str]:
         date = _parse_date(cap.get("review_by"))
         if cap.get("state") == "pending" and date is not None and date < today:
             out.append(
-                f"{row.get('id')}: review_by {date} has passed; capture the surface, or renew with a reviewed edit that "
-                "sets a new review_by and a dated reason comment on the row"
+                f"{row.get('id')}: review_by {date} has passed; capture the surface, or move review_by later only under "
+                "Decision 235's human gate (Decision 306), with a dated reason comment on the row"
             )
     return out
 
