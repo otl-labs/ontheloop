@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from scripts import telemetry_content as cli
-from src.common.ducklake_reader_client import ReaderInvokeError, ResponseTooLargeError
+from src.common.ducklake_reader_client import ReadDeadlineExceededError, ReaderInvokeError, ResponseTooLargeError
 
 pytestmark = pytest.mark.unit
 
@@ -191,3 +191,140 @@ def test_a_413_at_one_row_per_page_is_final(capsys: pytest.CaptureFixture[str]) 
     fake = Fake([_item(0, "x")], limit=0)
     assert _run(["session", SID], fake)[0] == 1
     assert "response_too_large" in capsys.readouterr().err
+
+
+# --- persona subcommand (rec-6201) -------------------------------------------------------------------------------------
+
+
+def _key(i: int, producer: str = "claude_code") -> dict[str, Any]:
+    return {
+        "producer": producer,
+        "event_id": f"E{i}",
+        "parser_version": 3,
+        "purpose": "response",
+        "origin": "agent",
+        "event_timestamp": "2026-10-01T00:00:00.000000+00:00",
+        "source_ordinal": i,
+        "external_ref": None,
+    }
+
+
+def _prun(run_id: str, producer: str, keys: list[dict[str, Any]], day: str = "2026-10-01", **over: Any) -> dict[str, Any]:
+    return {
+        "persona": "code-review",
+        "producer": producer,
+        "model": "m-1",
+        "agent_run_id": run_id,
+        "session_id": SID if producer == "claude_code" else f"{SID}L",
+        "root_session_id": SID,
+        "session_started_at": f"{day}T10:00:00+00:00",
+        "harness_session_key": None,
+        "branch": "b",
+        "host_run_ref": None,
+        "opened_at": f"{day}T10:00:01+00:00",
+        "outcome": "success",
+        "model_call_count": 2,
+        "tokens_input_total": 10,
+        "tokens_output_total": 5,
+        "transcript_keys": keys,
+        "derivation_conflicted": False,
+        **over,
+    }
+
+
+class Lister:
+    def __init__(self, rows: list[dict[str, Any]], errors: dict[tuple[str, str], Exception] | None = None) -> None:
+        self.rows, self.errors, self.calls = rows, errors or {}, []
+
+    def named(self, verb: str, **p: Any) -> list[dict[str, Any]]:
+        assert verb == "persona_runs_window"
+        self.calls.append((p["persona"], p["day_from"], p["day_to"]))
+        if (p["day_from"], p["day_to"]) in self.errors:
+            raise self.errors[(p["day_from"], p["day_to"])]
+        return [r for r in self.rows if p["day_from"] <= r["session_started_at"][:10] <= p["day_to"]]
+
+
+def _persona(argv: list[str], lister: Any, reader: Any = None) -> tuple[int, str]:
+    out = io.StringIO()
+    code = cli.main(["persona", "code-review", *argv], reader=reader or Fake([]), out=out, lister=lister)
+    return code, out.getvalue()
+
+
+_RUNS = [_prun("R1", "claude_code", [_key(1), _key(2)]), _prun("R2", "litellm", [_key(3, "litellm")], host_run_ref="gha:1")]
+_DAY = ["--from", "2026-10-01", "--to", "2026-10-01"]
+
+
+def test_persona_lists_one_line_per_run_without_keys() -> None:
+    code, out = _persona(_DAY, Lister(_RUNS))
+    lines = out.splitlines()
+    assert code == 0 and len(lines) == 3
+    assert lines[0].startswith("2026-10-01 code-review claude_code m-1 success ") and "rows=2" in lines[0]
+    assert "gha:1" in lines[1] and lines[2] == "totals runs=2 transcript_rows=3 conflicted=0"
+    assert "E1" not in out and "E3" not in out
+
+
+def test_persona_counts_per_day_persona_producer_model() -> None:
+    rows = [*_RUNS, _prun("R3", "claude_code", [], day="2026-10-02", session_id="other")]
+    code, out = _persona(["--from", "2026-10-01", "--to", "2026-10-02", "--counts"], Lister(rows))
+    lines = out.splitlines()
+    assert code == 0
+    assert lines[0] == "2026-10-01 code-review claude_code m-1 runs=1 with_transcript=1 in=10 out=5"
+    assert " litellm " in lines[1] and lines[2].startswith("2026-10-02 code-review claude_code m-1 runs=1 with_transcript=0")
+    assert lines[3] == "totals runs=3 transcript_rows=3 conflicted=0"
+
+
+def test_persona_halves_windows_on_413_504_and_reader_oom() -> None:
+    oom = ReaderInvokeError("named_read", 500, "oom", {"error_type": "unmapped", "error_class": "OutOfMemoryException"})
+    big = ResponseTooLargeError("named_read", "big", None)
+    slow = ReadDeadlineExceededError("named_read", "slow", None)
+    errors = {("2026-10-01", "2026-10-04"): big, ("2026-10-01", "2026-10-02"): slow, ("2026-10-03", "2026-10-04"): oom}
+    lister = Lister(_RUNS, errors)
+    code, out = _persona(["--from", "2026-10-01", "--to", "2026-10-04"], lister)
+    assert code == 0 and out.splitlines()[-1].startswith("totals runs=2")
+    assert [(a, b) for _, a, b in lister.calls] == [
+        ("2026-10-01", "2026-10-04"),
+        ("2026-10-01", "2026-10-02"),
+        ("2026-10-01", "2026-10-01"),
+        ("2026-10-02", "2026-10-02"),
+        ("2026-10-03", "2026-10-04"),
+        ("2026-10-03", "2026-10-03"),
+        ("2026-10-04", "2026-10-04"),
+    ]
+    failing = Lister(_RUNS, {("2026-10-01", "2026-10-01"): big})
+    code, _ = _persona(_DAY, failing)
+    assert code == 1
+
+
+def test_persona_read_litellm_uses_the_session_verb_once() -> None:
+    items = [_item(3, "hello", producer="litellm", purpose="response"), _item(9, "other", producer="litellm")]
+    fake = Fake([{**i, "event_id": f"E{n}"} for n, i in ((3, items[0]), (9, items[1]))])
+    code, out = _persona([*_DAY, "--producer", "litellm", "--read"], Lister(_RUNS), fake)
+    assert code == 0 and "hello" in out and "other" not in out
+    assert [v for v, _ in fake.calls] == ["session_transcript_masked"]
+    assert "run R2 persona=code-review producer=litellm transcript_rows=1 rows_read=1" in out
+
+
+def test_persona_read_claude_code_fetches_only_its_keys() -> None:
+    fake = Fake([], row_texts={"E1": "one", "E2": "two"})
+    code, out = _persona([*_DAY, "--producer", "claude_code", "--read"], Lister(_RUNS), fake)
+    assert code == 0 and "one" in out and "two" in out
+    assert {v for v, _ in fake.calls} == {"transcript_row_masked"}
+    assert "run R1 persona=code-review producer=claude_code transcript_rows=2 rows_read=2" in out
+
+
+def test_persona_read_prints_the_call_count_and_honours_max_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    runs = [*_RUNS, _prun("R4", "claude_code", [], session_id="empty"), _prun("R5", "claude_code", [_key(5)])]
+    fake = Fake([], row_texts={"E1": "one", "E2": "two", "E5": "five"})
+    code, out = _persona([*_DAY, "--producer", "claude_code", "--read", "--max-runs", "1"], Lister(runs), fake)
+    err = capsys.readouterr().err
+    assert code == 0 and "run R1 " in out and "R4" not in out and "R5" not in out
+    assert "read_summary runs=1 transcript_rows=2 rows_read=2 content_calls=" in err
+    assert err.count("read_summary") == 1 and "read_summary" not in out
+    code, out = _persona([*_DAY, "--producer", "claude_code", "--read"], Lister(runs), fake)
+    assert "R4" not in out and "run R5 " in out
+
+
+def test_persona_producer_filter_and_conflict_count() -> None:
+    rows = [_RUNS[0], _prun("R9", "litellm", [], derivation_conflicted=True)]
+    code, out = _persona([*_DAY, "--producer", "litellm"], Lister(rows))
+    assert code == 0 and out.splitlines()[-1] == "totals runs=1 transcript_rows=0 conflicted=1"
