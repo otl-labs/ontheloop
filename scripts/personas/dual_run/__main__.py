@@ -28,8 +28,7 @@ from scripts.personas.dual_run.judge import Finding, HeadFacts, PrFacts, Review
 from scripts.personas.dual_run.registration import REF, Git, GitError, RegistrationError, make_git, tree_hash
 
 ROOT = Path(__file__).resolve().parents[3]
-
-
+_HEX = re.compile(r"^[0-9a-f]+$")
 CI_WORKFLOW = "ci.yml"
 UPDATE_BRANCH_MESSAGE = "Merge branch"
 
@@ -145,6 +144,23 @@ def _single(get: Get, path: str) -> dict[str, Any]:
     if not isinstance(doc, dict):
         raise ReadError("bad_shape")
     return doc
+
+
+def key_abbreviated(prs: list[PrFacts], in_session: dict[str, list[Review]]) -> None:
+    """Attach each abbreviated (7 to 39 hex) in-session key to the one window head sha it uniquely prefixes.
+
+    Reuses the Review objects the dict already holds. Rebinds head.in_session (never appends in place): pr_facts
+    aliases the dict's own list for a full-sha key. No match or several distinct shas leaves the key unkeyed.
+    """
+    heads = [h for pr in prs for h in pr.heads]
+    for key, reviews in in_session.items():
+        if not 7 <= len(key) < 40 or not _HEX.match(key):
+            continue
+        matched = [h for h in heads if h.sha.startswith(key)]
+        if len({h.sha for h in matched}) != 1:
+            continue
+        for head in matched:
+            head.in_session = [*head.in_session, *reviews]
 
 
 def pr_facts(
@@ -440,6 +456,7 @@ def window_facts(persona: str, day_from: str, day_to: str, profile: str | None, 
     else:
         actions = reviews_by_head(actions_rows, key, "actions", valid)
     prs = [pr_facts(_github_get, repo, n, actions, in_session, index, docs[n]) for n in numbers]
+    key_abbreviated(prs, in_session)
     if reg.row.unit == "plan_pr":
         carried = {
             g["head_sha"]: plan_pairing.carried_origin(_github_get, repo, app_id, g["head_sha"], persona)
