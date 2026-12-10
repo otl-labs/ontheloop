@@ -15,7 +15,7 @@ phase: >-
   T4.32 (persona foundation: reading persona evidence for the flip comparison Decision 229 cl.4 calls for; closes no
   criterion). rec-6201 (High, ws-agents-in-github).
 closes_criteria: []
-cites: [dec:79, dec:84, dec:128, dec:199, dec:207, dec:231, dec:236, dec:239, dec:254, dec:272]
+cites: [dec:79, dec:84, dec:128, dec:199, dec:207, dec:229, dec:231, dec:236, dec:239, dec:254, dec:272]
 scope:
   - file: src/common/ducklake_event_read_verbs.py
     action: Modify
@@ -37,7 +37,10 @@ scope:
       tokens_cache_creation_total and usage_missing_count over the run session's model calls after the model-call collapse,
       counted as agent_run_token_rollup counts them, and transcript_keys: a list of structs (producer, event_id,
       parser_version, purpose, origin, event_timestamp, source_ordinal, external_ref) over the run session's deduped
-      transcript rows, never content, content_uri or content_sha256 (Decision 236 cl.2-3; session_tree_rows already serves
+      transcript rows, with event_timestamp rendered in the SQL as ISO-8601 UTC text
+      (strftime(timezone('UTC', event_timestamp), '%Y-%m-%dT%H:%M:%S.%f+00:00')) so every struct field is text or a
+      number: the reader's handler converts only top-level values before json.dumps
+      (src/lambdas/ducklake_telemetry_reader/handler.py action_named_read), so a nested TIMESTAMPTZ would answer 500, never content, content_uri or content_sha256 (Decision 236 cl.2-3; session_tree_rows already serves
       external_ref), ordered by the key session_transcript_masked orders one session by (event_timestamp,
       source_ordinal, block index, full role, purpose rank, producer, event_id, parser_version). That order's three SQL
       expressions are copied from src/common/ducklake_content_read_verbs.py (_PURPOSE_RANK, _BLOCK_INDEX, _FULL_ROLE),
@@ -55,7 +58,10 @@ scope:
       projection already carries as telemetry_agents.definition_sha256 required_when.agent_type (kept equal to
       docs/contracts/executor-personas.yaml personas rows by tests/telemetry/test_definition_sha256_required.py, so the
       list has one source), or the literal all; it binds persona_keys, a list of one key or every key. Anything else is
-      EventReadInputError naming the parameter, never the value. No other verb's binding changes, so the content reader's
+      EventReadInputError naming the parameter, never the value. If the projection carries no
+      required_when.agent_type list (or an empty one), binding fails closed with a runtime error (500), never a 400 and
+      never all bound to an empty list. event_read_version does not hash the key list, so a new persona does not
+      re-version the verb. No other verb's binding changes, so the content reader's
       two verbs bind exactly as before (it bundles this module).
   - file: src/common/event_usage_fields.py
     action: Modify
@@ -65,8 +71,10 @@ scope:
     action: Modify
     purpose: >-
       VERB_FIELDS gains persona_runs_window = (*PERSONA_RUN_FIELDS, *_STAMP_FIELDS) and the import names
-      PERSONA_RUN_FIELDS (489 of 500 SLOC on main 9f11bba5, about +2; if a rebase leaves too little room, the build stops
-      with a plan defect, never a raise, Decision 128).
+      PERSONA_RUN_FIELDS (489 of 500 SLOC on main 9f11bba5, about +2). If a rebase leaves too little room (for example
+      PLAN-agent-proxy-signed-access lands first), the pre-authorized relief is to move the usage verbs' VERB_FIELDS
+      entries into one mapping in src/common/event_usage_fields.py that VERB_FIELDS unpacks (same keys and tuples,
+      pinned by tests/test_event_usage_fields.py); anything larger stops with a plan defect, never a raise (Decision 128).
     new_imports: []
   - file: scripts/telemetry_content.py
     action: Modify
@@ -74,12 +82,17 @@ scope:
       persona subcommand: persona KEY|all --from DAY --to DAY [--producer litellm|claude_code] [--counts] [--read
       [--include-tool-output] [--max-runs N]]. Listing goes through the telemetry reader
       (scripts.telemetry_capture.read_route.make_routed_reader) in windows of at most 7 days (scripts.telemetry_usage.windows,
-      reused, not copied); a window answering 413 is split per day and a single day answering 413 fails with its error type.
+      reused, not copied); a window is halved, down to one day, on the errors scripts.telemetry_usage._Reads halves on (413
+      ResponseTooLargeError, 504 ReadDeadlineExceededError and the reader's OutOfMemoryException 500, through
+      telemetry_usage's predicate, imported, not copied), and a single day that still fails exits with its error type.
       Lean by default (operator 2026-12-10: no redundant payload in agent context): one line per run (day, persona,
       producer, model, outcome, session_id, host_run_ref or branch, model_call_count, tokens in and out, transcript row
       count) and a totals line; transcript keys are never printed. --counts prints only one line per UTC day, persona,
       producer and model (runs, runs with transcript rows, token sums). --read prints each run's masked text through the
-      content reader, framed as the session command frames it, one header per run: a litellm run (its own tree) through
+      content reader, framed as the session command frames it, under one header line per run of the exact form "run
+      <agent_run_id> persona=<key> producer=<producer> transcript_rows=<N> rows_read=<M>", where N is the run's listed
+      key count and M the rows the content reader returned for those keys; --include-tool-output changes only whether
+      tool output bodies print, never which rows are read or counted: a litellm run (its own tree) through
       fetch_session in one paged read; a claude_code run through fetch_row per transcript key, so the parent interactive
       session is never read. It prints the content-reader call count, and --max-runs (default 10) bounds the fan-out
       (Decision 88). A conflicted row is counted on the totals line, never resolved (Decision 207). The module docstring
@@ -120,19 +133,22 @@ scope:
       CONTENT_READS["session_transcript_masked"]'s SQL returns for the tree, run through execute_entry);
       test_tokens_sum_the_run_sessions_model_calls (a duplicated model call counts once, as agent_run_token_rollup
       counts it); test_window_is_the_root_start_day_and_real_projects_only (a run in a tree started the day before falls
-      outside a one-day window, and the drill project never appears).
+      outside a one-day window, and the drill project never appears); test_rows_survive_the_reader_handler_serialization
+      (the verb's rows, run through src.lambdas.ducklake_telemetry_reader.handler.action_named_read with the in-memory
+      connection, json.dumps without error and every transcript key's event_timestamp is a str).
   - file: tests/common/ducklake_event_reads/test_binding.py
     action: Modify
     purpose: >-
       Fast tier: test_persona_binds_a_registry_key_or_all (a key binds a one-key list, all binds the full required_when
       list) and test_unknown_persona_is_refused_without_echo (an unregistered or non-string value raises
-      EventReadInputError naming persona and never the value).
+      EventReadInputError naming persona and never the value); test_persona_binding_fails_closed_without_the_registry_list
+      (a projection with no or an empty required_when.agent_type list raises a runtime error, not EventReadInputError).
   - file: tests/test_telemetry_content.py
     action: Modify
     purpose: >-
       Fake readers: test_persona_lists_one_line_per_run_without_keys; test_persona_counts_per_day_persona_producer_model;
-      test_persona_splits_long_windows_and_a_413_window_per_day; test_persona_read_litellm_uses_the_session_verb_once;
-      test_persona_read_claude_code_fetches_only_its_keys (never the session verb); test_persona_read_prints_the_call_count_and_honours_max_runs;
+      test_persona_halves_windows_on_413_504_and_reader_oom; test_persona_read_litellm_uses_the_session_verb_once;
+      test_persona_read_claude_code_fetches_only_its_keys (never the session verb); test_persona_read_prints_the_call_count_and_honours_max_runs (pins the run header line's exact form);
       test_persona_producer_filter_and_conflict_count.
   - file: tests/test_event_usage_fields.py
     action: Modify
@@ -146,7 +162,7 @@ scope:
     purpose: >-
       test_reader_gate_reads_persona_runs_window (column check, and the refused unregistered persona), and
       test_happy_path_prints_the_fixed_line's exact call sequence gains the two calls (an append, not a weakening).
-bundled_recommendations: []
+bundled_recommendations: [rec-6201]
 followon_recs: [rec-6202, rec-6203, rec-6204]
 infrastructure_dependencies:
   - >-
@@ -156,14 +172,15 @@ infrastructure_dependencies:
     protective set excludes them, so the merge does not wake its operator-gated channel (Decision 272 cl.1); the change is
     inert there (its two verbs bind as before) and Decision 79's step for it is VP 7, read on the next deploy-telemetry-content
     run the operator approves, which this build never dispatches. data-pipeline excludes the event_read modules and reads
-    VERB_FIELDS in no handler. No Terraform, IAM or route change: agent-platform-session already calls the telemetry
+    VERB_FIELDS in no handler, and PROD_SOURCE_PATHSPECS (scripts/convergence_health/code_drift.py) watches neither file,
+    so no data-pipeline deploy follows. No Terraform, IAM or route change: agent-platform-session already calls the telemetry
     reader and the content reader (Decisions 270, 239 cl.1).
 acceptance_criteria:
   - >-
     persona_runs_window is a registered agent-facing 7-day window verb on the telemetry reader that returns only the
     asked persona's runs (or every persona's with all), on both producers, one row per run, with the run's own session,
-    its token totals and its transcript keys in session_transcript_masked's order, and no content, content_uri or
-    content_sha256 anywhere.
+    its token totals and its transcript keys in session_transcript_masked's order, every value JSON-safe through the
+    reader's handler, and no content, content_uri or content_sha256 anywhere.
   - An unregistered persona value is refused as named_read_input without echoing the value.
   - >-
     telemetry_content persona lists runs one line each, prints per-day persona and backend counts, and with --read prints
@@ -180,9 +197,10 @@ verification_plan:
       bin/venv-python -m pytest
       tests/common/ducklake_event_reads/test_binding.py::test_persona_binds_a_registry_key_or_all
       tests/common/ducklake_event_reads/test_binding.py::test_unknown_persona_is_refused_without_echo
+      tests/common/ducklake_event_reads/test_binding.py::test_persona_binding_fails_closed_without_the_registry_list
       tests/test_telemetry_content.py::test_persona_lists_one_line_per_run_without_keys
       tests/test_telemetry_content.py::test_persona_counts_per_day_persona_producer_model
-      tests/test_telemetry_content.py::test_persona_splits_long_windows_and_a_413_window_per_day
+      tests/test_telemetry_content.py::test_persona_halves_windows_on_413_504_and_reader_oom
       tests/test_telemetry_content.py::test_persona_read_litellm_uses_the_session_verb_once
       tests/test_telemetry_content.py::test_persona_read_claude_code_fetches_only_its_keys
       tests/test_telemetry_content.py::test_persona_read_prints_the_call_count_and_honours_max_runs
@@ -206,10 +224,11 @@ verification_plan:
     phase: pre-deploy
     action: The verb's SQL over an in-memory telemetry catalog (rec-6201's acceptance node and the order parity).
     command: bin/venv-python -m pytest tests/telemetry/test_transcripts_by_persona.py -q
-    expected: exit 0 with six tests passing; red before (the verb is not registered).
+    expected: exit 0 with seven tests passing; red before (the verb is not registered).
     fix_if: >-
       a run of another persona or project appears, a claude_code run's keys include a row outside its child session, a
-      key carries content, the order differs from session_transcript_masked's, or a collapsed model call counts twice
+      key carries content, the order differs from session_transcript_masked's, a collapsed model call counts twice, or a
+      row fails the handler's json.dumps
     hermetic: false
     graduation: waive
     graduation_waiver_reason: >-
@@ -280,7 +299,9 @@ verification_plan:
       session's rows.
     fix_if: >-
       rows_read differs from transcript_rows (a key the content reader cannot serve, or the order or dedupe differs), or
-      exit 2 (hash mismatch: stop and RCA, Decision 55)
+      exit 2 (hash mismatch: stop and RCA, Decision 55); no litellm code-review run in the window with transcript rows
+      (public-runner content not yet staged and ingested, Decision 304) is a wait, not a failure, as step 5 treats a
+      missing producer
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -360,7 +381,7 @@ constraints:
   - Calibration windows until the N locks (about 2026-12-16), no edit to code_reviewer.yaml, the code-review skill, the implement.md trial subsection, plan_critic files, scripts/persona_contracts/findings_read.py or scripts/personas/disposition/ (rec-6203 moves those callers later).
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Decision-scout r4 FLAGS_FOUND on the written plan (NOTE 88 resolved by --max-runs default 10, the per-producer read path and the printed call count; worst case is max-runs times transcript keys per claude_code run, 13-22 live). Decisions triaged: 253 of 253. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves NS.6 4/5. CITE: 79, 84, 128, 199, 207, 231, 236, 239, 254, 272."
+  - "Decision-scout r5 FLAGS_FOUND on main c95b19ba with Decisions 305 and 306 (both RELATED: Decision 305 cl.6 restates 236 cl.3 and 239; its public-runner pending rule matches VP 6's litellm wait; no config/agents.yaml row, so 306 has no bearing). NOTE 88 resolved by --max-runs default 10, the per-producer read path and the printed call count; worst case is max-runs times transcript keys per claude_code run, 13-22 live. Decisions triaged: 255 of 255. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves NS.6 4/5. CITE: 79, 84, 128, 199, 207, 229, 231, 236, 239, 254, 272."
   - "Live recon 2026-12-10: telemetry_agents.agent_type already holds the persona registry_key on both producers (litellm code-review run gha:48552616450/1/run/1, model deepseek-flash; claude_code parser_version 11 sub-agent child sessions with 13-22 transcript rows); no capture change is needed."
   - "Blind consult: /mnt/project-files/persona-runs-read/advisor-brief/ADVICE.md (metadata verb on the telemetry reader; keys plus transcript_row_masked; strict persona validation; counts client-side; omit content_uri and content_sha256): adopted whole."
   - "Operator 2026-12-10: approved the approach with the tokens, branch and harness-key columns and a lean CLI; follow-ons rec-6202 (stored findings), rec-6203 (move tree-scan callers), rec-6204 (rank read routes by context bytes) wait for spare usage."
@@ -368,12 +389,30 @@ context:
   - "red_overlap 2026-12-10 14:3xZ: blocked by slo_breached rec-5906, rec-6140 (ws-release-prep), rec-6174 (egress launcher test flake) and rec-6177 (validate_graduated_rerun RCA fallback); shared paths none. Deferral: this plan touches none of their paths and repairs none (operator 2026-12-07: no fixes for unowned reds); the build re-runs red_overlap and its handoff still needs a green full tier."
   - "Kept graduated shards (assertions additive only): telemetry-reader-deploy-gate, telemetry-reader-smoke-covers-verification-verbs, telemetry-reads-gated-on-the-telemetry-reader, telemetry-transcript-content-registry, telemetry-tree-binding-and-row-cap, friction-signature-registration-and-cli."
   - "Precedent for verb SQL in the verbs module, the reader smoke gate and the pending content-reader step: docs/plans/PLAN-friction-signature-coverage.yaml."
-  - "Unbuilt plans also scoping these files (whichever builds second rebases): PLAN-telemetry-planning-cost-reads, PLAN-telemetry-repeated-tool-calls (verbs module), PLAN-agent-proxy-signed-access (reader client)."
+  - "Unbuilt plans also scoping these files (whichever builds second rebases): PLAN-telemetry-planning-cost-reads, PLAN-telemetry-repeated-tool-calls (verbs module), PLAN-agent-proxy-signed-access (reader client), PLAN-table-column-lists-one-source (smoke gate)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:322b69bf836bb0f4b4ec84fc862775862c221b90f5a9de7d06f30f17d51723b0"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:defa8d52f690345243bc1f81f607851505fd8c1cac211cbc7d0b5027abda49e6"}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f1e136b9baf22a55917ea3ac2fec6350acba080fac2eaa1e5fe683770fba923f"}
   - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:625e0eab7461b8863284ed386df538ef5d6f90828ce41ba8c8b2d1507e3d719a"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 9
+    findings:
+      - {id: b1-nested-timestamp, severity: blocking, origin: judgement, anchor: "scope[src/common/ducklake_event_read_verbs.py].purpose", subject: "nested TIMESTAMPTZ in transcript_keys fails the handler's json.dumps (500)", disposition: fixed}
+      - {id: b2-bundled-rec, severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: "rec-6201 missing from bundled_recommendations", disposition: fixed}
+      - {id: n1-read-header, severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "pin the run header form and define transcript_rows vs tool output", disposition: fixed}
+      - {id: n2-window-split, severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_content.py].purpose", subject: "halve on 504 and reader OOM as _Reads does", disposition: fixed}
+      - {id: n3-data-pipeline, severity: nit, origin: judgement, anchor: "infrastructure_dependencies[0]", subject: "state PROD_SOURCE_PATHSPECS watches neither file", disposition: fixed}
+      - {id: n4-closes-criteria, severity: nit, origin: mechanical, anchor: closes_criteria, subject: "empty closes_criteria on in_progress T4.32; phase already says closes no criterion (T4.32 precedent shape)", disposition: disputed}
+      - {id: n5-client-near-cap, severity: nit, origin: mechanical, anchor: "scope[src/common/ducklake_reader_client.py].purpose", subject: "pre-authorize an in-scope relief", disposition: fixed}
+      - {id: n6-fail-closed, severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_event_reads.py].purpose", subject: "binding fails closed without the registry list", disposition: fixed}
+      - {id: n7-litellm-rows, severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "no litellm transcript rows in the window is a wait", disposition: fixed}
+      - {id: n8-cite-229, severity: nit, origin: judgement, anchor: cites, subject: "phase names Decision 229 cl.4 but cites omit it", disposition: fixed}
+      - {id: n9-unbuilt-plan, severity: nit, origin: mechanical, anchor: "context[unbuilt plans]", subject: "name PLAN-table-column-lists-one-source", disposition: fixed}
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ccf4eda739e7f3ee8d90835f6ba6c498a530464d32c3afc9232a8d56d0bf62ce"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
