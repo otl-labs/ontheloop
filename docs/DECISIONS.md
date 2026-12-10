@@ -2,6 +2,166 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 306: Capturing less is weakening -- moving a config/agents.yaml row out of captured, or a pending row's review-by date later, needs Decision 235's human gate (amends Decision 235 clause 1) (Decided)
+
+```yaml
+number: 306
+status: Decided
+decided_date: "2026-12-10"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 adds every change that makes a model-calling surface less captured to Decision 235 cl.1's
+    human-gated class; undone, such a change merges on a reviewed edit and the surface's content stops being
+    captured with no human gate.
+amends: [235]
+plan: agent-capture-decision
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it widens Decision 235 cl.1, a ratified clause older than Decision 276 that changes only by an entry (cl.7);
+    a dated note on 235 (amendment_forms, considered) cannot change a clause's meaning, implement-scope-boundary.yaml
+    (considered) lists only the class a check derives and none derives this member yet, Decision 299's class holds
+    item outcomes, not registry rows, and Decision 279 cl.2 puts a gate clause in its own entry, not in the capture
+    entry.
+```
+
+**Status:** Decided
+**Date:** 2026-12-10
+**Warehouse ID:** dec-306 (per Decision 84 backfill)
+
+**Problem:** config/agents.yaml's rows change by contract amendment (Decision 276). A reviewed edit could move a
+captured surface to pending, or renew a pending row's review-by date without end, and the surface's content would
+stop being captured with no human gate.
+
+**Intent:** Capturing less of what an agent does needs the same human gate as weakening a check.
+
+**Decision:**
+1. **Less capture is weakening (amends Decision 235 cl.1).** A change that moves a config/agents.yaml row from
+   captured to pending or exempt, or moves a pending row's review-by date later, is in Decision 235 cl.1's class
+   and needs its human gate. A new surface registered as pending, and a row moving to captured, need none.
+2. **Coverage (Decision 181 cl.2).** validate_capture_review_by reds a pending row past its review-by date and its
+   remedy names this gate; no check compares a row's state or date at base and head, so implement-scope-boundary.yaml's
+   derived class is unchanged and a clause 1 change is judged at plan time; rec-6103 owns this residual.
+
+**Options considered:** A gate sentence in the capture entry -- rejected: Decision 279 cl.2 puts a gate clause in
+its own entry. Renewal by reviewed edit -- rejected: a pending row renewed without end is an exemption no Decision
+grants.
+
+```yaml reversal-conditions
+decision: 306
+review_by: 2027-06-30
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: gate-rubber-stamp
+    kind: manual
+    description: "In a quarter with at least five clause 1 changes put to the operator, every one is approved unrevised."
+```
+
+**Related:** Decisions 181, 235 (amended), 276, 279, 299; rec-6100, rec-6101, rec-6103.
+
+---
+
+## Decision 305: Every agent run captures everything it does and thinks, wherever it runs and wherever its capture is stored -- every model-calling surface sits on one config/agents.yaml row, and content is withheld only under a Decision clause or, until its rec lands, on a pending row (amends Decision 300 clause 3 and Decision 231 clauses 1-2) (Decided)
+
+```yaml
+number: 305
+status: Decided
+decided_date: "2026-12-10"
+kind:
+  value: direction
+  justification: >-
+    Yes: its deciding own clause is cl.4 (only a Decided Decision clause, a human-approved record, exempts a
+    surface); it also amends kind-less Decision 231 (Decision 279 cl.2).
+    Undone, a surface may ship counts-only or nothing and no check turns red.
+amends: [300, 231]
+serves: [NS.6, NS.1]
+plan: agent-capture-decision
+delegates:
+  - key: config/agents.yaml#surfaces
+    change_rule: contract_amendment
+    bounds: {text: "One row per model-calling surface, captured, pending (a rec-NNNN owner and a review-by date; only for a surface not captured) or exempt only by citing a Decided Decision clause that requires the withholding; a new ground for withholding is a new Decision."}
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it extends Decision 231 cl.1-2 from the offline lane to every run and adds content facts to Decision 300
+    cl.3's oracle; config/agents.yaml and telemetry_transcripts.yaml (considered) hold rows and field meaning, not a
+    rule across every host; a dated note on 300 alone (amendment_forms, considered) cannot also move 231.
+```
+
+**Status:** Decided
+**Date:** 2026-12-10
+**Warehouse ID:** dec-305 (per Decision 84 backfill)
+
+**Problem:** No Decision requires that an agent run's content is captured. The GitHub Actions verdict personas
+shipped counts-only, local persona runs say full yet store nothing, and the @claude workflow sits in no list, with
+no red: withholding needs no reason, Decision 300's suite checks counts only, and no list ties each model-calling
+surface to an adapter or a ground for withholding.
+
+**Intent:** Every agent run can be replayed and studied from what it did and thought, so the loop improves from
+real traces (Decision 221), and no surface goes dark without a red.
+
+**Decision:**
+1. **Scope.** An agent run is any process this project starts that sends a prompt to a model: sessions and their
+   subagents, personas on any host, CI agents, scheduled agents, smokes and probes. No class is too small.
+2. **Full by default (amends 300 cl.3).** A run's capture holds its system prompt, opening input, every model
+   turn's response, its reasoning in the form the provider returns it, every tool call's arguments and result, every
+   message the harness injects, and its final output. Counts alone are not capture. Reasoning a provider returns
+   only summarised or encrypted is stored in that form, scrubbed like all content; reasoning it never returns is a provider limit, not
+   withheld content. Decision 300's scenarios state
+   these content facts too. Every secret and private value, such as a credential or an account id, is scrubbed
+   before content is stored (Decision 224 cl.2); a scrubbed value is not withheld content.
+3. **Any host, any store.** The rule names no host, runtime or store. A new host reaches it through the
+   session_capture adapter for the evidence it leaves (Decision 300 cl.4), and a new store through the ops_verbs
+   and content_blobs adapters (Decision 300 cl.1), each held to the same facts.
+4. **One list.** Every model-calling surface sits on exactly one row of config/agents.yaml, which other files
+   reference and never copy. A row names the agent, where it runs and one capture state: captured (the adapters
+   whose evidence it leaves; capture never selects an adapter from the row, Decision 300 cl.4), exempt (the content withheld, the Decision clause that requires it, and where the bytes live) or
+   pending (its owning rec and a review-by date), only for a surface not captured; a pending row may withhold
+   content only until its rec lands. A repo check enforces the list (Coverage). Only a Decided Decision clause
+   makes a surface exempt, such as plan review (Decision 238 cl.1) or, when an evaluation lane runs, its sealed-set
+   inputs (Decision 231 cl.3, Decision 221 cl.2); never a rec. An exempt row names its clause. The coverage check's
+   blind spots are known gaps, not exemptions.
+5. **Loss is typed (amends 231 cl.1-2).** No persona run, on any lane, is dropped at write, and its reasoning is
+   captured as cl.2 says. A payload not stored is a row with an omission reason; a run not delivered is counted against an
+   independent denominator (Decision 250). A class a runtime cannot carry is a declared adapter gap (Decision 300
+   cl.3), never an exemption.
+6. **Storage is not serving.** Decisions 236 cl.3, 238 cl.1 and 239 stand: captured content is read only masked
+   or fenced, and retention stays the operator's (Decision 239 cl.4). A surface on a public runner captures only
+   through a private path and stays pending until it has one (Decision 290 cl.2).
+
+**Options considered:** counts-only capture for verdict personas (rejected: the loop cannot learn why a verdict
+was wrong); a registry inside telemetry's capture.yaml (rejected: hosts, images and capture would each keep a copy;
+operator 2026-12-07); exempting probes and smokes (rejected: a carve-out costs more than one row); the gate on
+moving a row out of captured inside this entry (rejected: Decision 279 cl.2 puts a gate clause in its own entry,
+the gate entry of the same date).
+
+**Coverage (Decision 181 cl.2):** cl.1, cl.4 -- validate_capture_coverage (every PR) and validate_capture_review_by
+(full tier: pending rows past review-by), the writer's withheld rule (rec-6096), and the two checked copies until
+rec-6097 and rec-6098 make them references; cl.2 -- the session_capture
+conformance suite's content facts (rec-6082); the write-time scrub, whose missing classes and detector gaps rec-6105
+(secret classes) and rec-4657 (private classes, account ids and ARNs first) own (a value no scrub class matches is a known gap, not withheld content);
+cl.5 -- Decision 250's arrival checks; cl.3, cl.6 -- procedural, held by the decision scout and plan critique.
+
+```yaml reversal-conditions
+decision: 305
+review_by: 2027-06-07
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: pending-outlives-review
+    kind: manual
+    description: "A pending row is renewed past its review-by date twice: re-decide whether that surface is captured, exempted by a new Decision or retired."
+  - id: capture-cost-outgrows-value
+    kind: manual
+    description: "Stored transcript cost outgrows what the operator accepts: re-decide the default, never by a silent cut."
+```
+
+**Related:** Decisions 177, 199 (content tier), 210, 221, 224, 231 (amended), 235, 236, 238, 239, 250, 276, 279, 290,
+299, 300 (amended);
+rec-6079, rec-6081 to rec-6086, rec-6092 to rec-6098, rec-4657, rec-6100, rec-6101, rec-6103, rec-6105.
+
+---
+
 ## Decision 304: A public-runner transcript reaches the catalog through one writer-read staged object (amends Decision 84 I-4, Decision 199 clause 5 and Decision 212 clause 4) (Decided)
 
 ```yaml
@@ -447,6 +607,8 @@ conditions:
 
 **Related:** Decisions 184 (amended), 199, 205, 206, 207, 212 (amended), 224 (amended), 228, 239; rec-6049, rec-6054, rec-6055,
 rec-6056, rec-6057.
+
+> **Amended by Decision 305 (2026-12-10):** Clause 3's scenarios also state the content facts Decision 305 cl.2 lists; an implemented adapter that cannot carry one declares a gap under Decision 235's gate (Decision 305 cl.2 and cl.5).
 
 ---
 
@@ -5520,6 +5682,8 @@ conditions:
 
 > **Amended by Decision 299 (2026-12-03):** Clause 1's class now also holds every change that moves a pipeline outcome from red to not red or loosens its bound.
 
+> **Amended by Decision 306 (2026-12-10):** Clause 1's class now also holds every change that moves a config/agents.yaml row out of captured or a pending row's review-by date later.
+
 ---
 
 ## Decision 234: User-owned persona execution -- a sandboxed per-run clone host, owner-only subscriptions and a forge-neutral core (amends Decision 206 clause 2 and Decision 212 clause 5) (Decided)
@@ -5786,6 +5950,8 @@ c1, c10 (cl.3); c6 (cl.4); the parked status -- validate_platform_roadmap.
 224, 229; rec-4028, rec-4433..rec-4436.
 
 > **Update (2026-11-02):** Promoted: this entry's intent is carried as NS.6 in docs/contracts/north-star.yaml; clauses unchanged.
+
+> **Amended by Decision 305 (2026-12-10):** Clause 1's no-drop rule and clause 2's raw-reasoning capture (read as the reasoning the provider returns) hold for every persona run on any lane, not only this offline lane; clause 3's isolation of the sealed set stands (Decision 305 cl.4 and cl.5).
 
 ---
 

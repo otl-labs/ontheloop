@@ -17,6 +17,8 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.session.protected_action_match import EDIT_TOOLS
+
 _REPO_ROOT = Path(__file__).parent.parent.parent
 _HOOK_PATH = _REPO_ROOT / ".claude" / "hooks" / "handoff_evidence_gate.py"
 _SHIM_PATH = _REPO_ROOT / ".claude" / "hooks" / "handoff_evidence_gate.sh"
@@ -416,6 +418,7 @@ def test_settings_registers_gate_on_push_and_remote_write_tools() -> None:
 
     original_entry = pre_tool_use[0]
     assert original_entry["matcher"] == "Edit|Write|MultiEdit|NotebookEdit|Bash"
+    assert set(original_entry["matcher"].split("|")) - {"Bash"} == EDIT_TOOLS
     commands = [h["command"] for h in original_entry["hooks"]]
     assert any("never_on_main.py" in c for c in commands)
     for command in commands:
