@@ -36,8 +36,7 @@ _SIGNAL_SOURCES_SQL = ", ".join(f"'{src}'" for src in PREFLIGHT_SIGNAL_SOURCES)
 _SIGNAL = f"source IN ({_SIGNAL_SOURCES_SQL})"
 _OPEN_CRITICAL = "(status = 'open' AND lower(priority) = 'critical')"
 _HEAVY_ROW = (
-    f"({_OPEN_CRITICAL} OR ({_SIGNAL} AND (status = 'open' "
-    "OR created_timestamp > (current_timestamp - INTERVAL 30 DAY))))"
+    f"({_OPEN_CRITICAL} OR ({_SIGNAL} AND (status = 'open' OR created_timestamp > (current_timestamp - INTERVAL 30 DAY))))"
 )
 
 # recs_related (Decision 215 cl.3): the five binds are unnested exactly once each, in params order (files, near, terms,
