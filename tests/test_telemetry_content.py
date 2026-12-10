@@ -277,7 +277,11 @@ def test_persona_halves_windows_on_413_504_and_reader_oom() -> None:
     oom = ReaderInvokeError("named_read", 500, "oom", {"error_type": "unmapped", "error_class": "OutOfMemoryException"})
     big = ResponseTooLargeError("named_read", "big", None)
     slow = ReadDeadlineExceededError("named_read", "slow", None)
-    errors = {("2026-10-01", "2026-10-04"): big, ("2026-10-01", "2026-10-02"): slow, ("2026-10-03", "2026-10-04"): oom}
+    errors: dict[tuple[str, str], Exception] = {
+        ("2026-10-01", "2026-10-04"): big,
+        ("2026-10-01", "2026-10-02"): slow,
+        ("2026-10-03", "2026-10-04"): oom,
+    }
     lister = Lister(_RUNS, errors)
     code, out = _persona(["--from", "2026-10-01", "--to", "2026-10-04"], lister)
     assert code == 0 and out.splitlines()[-1].startswith("totals runs=2")
