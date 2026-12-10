@@ -279,3 +279,20 @@ class TestPathRolesGlob:
     def test_a_table_only_diff_matches_the_project_configuration_gate(self, path: str) -> None:
         globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
         assert any(fnmatch(path, glob) for glob in globs)
+
+
+def test_role_reading_entries_select_on_the_role_table() -> None:
+    names = {
+        "validate_ports_contract",
+        "validate_telemetry_field_realization",
+        "validate_telemetry_metadata_keys",
+        "validate_prompt_compliance",
+        "validate_instruction_architecture_layers",
+        "validate_ops_rule_source",
+        "validate_write_time_enforcement_conformance",
+        "validate_project_configuration",
+    }
+    entries = {entry.name: entry for entry in _manifest.ENTRIES}
+    assert names <= set(entries)
+    for name in sorted(names):
+        assert any(fnmatch("docs/contracts/path-roles.yaml", g) for g in entries[name].pre_globs), name

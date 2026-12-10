@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -153,3 +154,14 @@ def test_nothing_secret_is_printed(monkeypatch: pytest.MonkeyPatch, capsys: pyte
     assert text == f"OIDC-ASSUME role={oidc_assume.ROLE} expect=ok got=ok\n"
     for secret in (JWT, ACCOUNT_OK, "secretvalue", "tokenvalue", "FAKEACCESS", "arn:aws"):
         assert secret not in text
+
+
+def test_policy_adds_one_form_field_and_none_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[urllib.request.Request] = []
+    _opener(monkeypatch, 200, STS_OK, seen)
+    oidc_assume.assume(oidc_assume.ROLE, JWT, ENV)
+    oidc_assume.assume(oidc_assume.ROLE, JWT, ENV, policy='{"Version":"2012-10-17"}')
+    plain = dict(urllib.parse.parse_qsl((seen[0].data or b"").decode()))
+    scoped = dict(urllib.parse.parse_qsl((seen[1].data or b"").decode()))
+    assert "Policy" not in plain
+    assert scoped.pop("Policy") == '{"Version":"2012-10-17"}' and scoped == plain

@@ -9,6 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.checks.contracts import _shared
+from scripts.paths import current, use_project
+from tests.fixtures.project_root import make_fixture_project
 
 
 def _fake_run(returncode: int, stdout: str = "") -> callable:
@@ -102,9 +104,9 @@ class TestBaselineClassDEnvelopes:
 
 
 class TestLoadPromptCompliance:
-    def test_missing_module_returns_none(self, monkeypatch) -> None:
-        monkeypatch.setattr(_shared._common, "ROOT", Path("/nonexistent-root-for-this-test"))
-        assert _shared._load_prompt_compliance() is None
+    def test_missing_module_returns_none(self, tmp_path) -> None:
+        with use_project(make_fixture_project(tmp_path)):
+            assert _shared._load_prompt_compliance() is None
 
     def test_loads_real_module(self) -> None:
         mod = _shared._load_prompt_compliance()
@@ -114,7 +116,7 @@ class TestLoadPromptCompliance:
     def test_injects_and_restores_sys_path_when_root_absent(self, monkeypatch) -> None:
         import sys
 
-        root_str = str(_shared._common.ROOT)
+        root_str = str(current().project_root)
         # Strip ALL occurrences in one step (sys.path can carry duplicates -- e.g. under
         # pytest-xdist workers) so the injected/removed branch is exercised.
         monkeypatch.setattr(sys, "path", [p for p in sys.path if p != root_str])

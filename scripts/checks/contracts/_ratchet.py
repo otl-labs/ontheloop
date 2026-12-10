@@ -24,8 +24,9 @@ from typing import Callable
 import yaml
 
 from scripts.checks import _marker_guard
+from scripts.paths import contract_rel
 
-_RATCHET_REL_PATH = "docs/contracts/contract-population.yaml"
+_RATCHET_REL_PATH = contract_rel("contract-population.yaml")
 _RATCHET_TOKEN = "raise-approved"
 
 GRANDFATHERED_MAX_KEY = "grandfathered_max"

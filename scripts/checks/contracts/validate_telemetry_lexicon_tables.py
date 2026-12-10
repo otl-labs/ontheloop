@@ -12,8 +12,9 @@ from typing import Any
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
 from scripts.contracts import ContractValidationError, load_contract, resolve_refs
+from scripts.paths import contracts_dir as _contracts_dir
 from scripts.telemetry_fact_index.contracts import parse_address
 
 _CONTRACT_NAME = "telemetry-lexicon.yaml"
@@ -94,7 +95,7 @@ def validate_telemetry_lexicon_tables(failed: list[str], *, contracts_dir: Path 
     """Fail if a canonical_tables entry does not resolve to a Class A contract, or a collapses
     target does not name a canonical table."""
     print("\n=== Telemetry-lexicon canonical-tables resolution ===")
-    target_dir = contracts_dir if contracts_dir is not None else _common.ROOT / "docs" / "contracts"
+    target_dir = contracts_dir if contracts_dir is not None else _contracts_dir()
     path = target_dir / _CONTRACT_NAME
 
     if not path.is_file():

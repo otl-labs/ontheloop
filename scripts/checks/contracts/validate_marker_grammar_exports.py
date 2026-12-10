@@ -12,7 +12,8 @@ from pathlib import Path
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
+from scripts.paths import contracts_dir as _contracts_dir
 
 _CONTRACT_NAME = "marker-grammar.yaml"
 
@@ -31,7 +32,7 @@ def _dig(data: object, *keys: str) -> object:
 def validate_marker_grammar_exports(failed: list[str], *, contracts_dir: Path | None = None) -> None:
     """Fail if marker-grammar.yaml's declared exports diverge from _marker_guard.__all__."""
     print("\n=== Marker-grammar export parity ===")
-    target_dir = contracts_dir if contracts_dir is not None else _common.ROOT / "docs" / "contracts"
+    target_dir = contracts_dir if contracts_dir is not None else _contracts_dir()
     path = target_dir / _CONTRACT_NAME
 
     if not path.is_file():

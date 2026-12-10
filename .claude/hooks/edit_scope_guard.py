@@ -12,7 +12,7 @@ Behaviour:
     File NOT in scope        -> exit 2 DENY  (fail-closed)
     Plan unreadable/invalid  -> exit 2 DENY  (fail-closed)
 
-Applies to: Edit, Write, MultiEdit, NotebookEdit tools only.
+Applies to: the file-editing tools in protected_action_match.EDIT_TOOLS only (see Tool set below).
 Bash is NOT gated -- the hook is for file mutations, not shell commands.
 
 Failure-mode: malformed input JSON -> exit 0 ALLOW (defensive, per never_on_main precedent).
@@ -21,6 +21,12 @@ Failure-mode: malformed input JSON -> exit 0 ALLOW (defensive, per never_on_main
 Activation (how /implement sets CLAUDE_ACTIVE_PLAN or the marker file) is a separate
 integration concern.  This baseline ships the mechanism + registration + tests, inert until
 a plan context is declared.
+
+## Tool set
+The file-editing tool names come from scripts.session.protected_action_match.EDIT_TOOLS (the one home), imported at
+module load with the project root appended to sys.path. This hook therefore depends on that module and its stdlib-only
+closure in the working tree. If the import fails for any reason, the hook degrades to treating every tool except Bash
+as a file mutation, a superset of the registered matcher, so it never gates less.
 
 Rule HB-1: every block message ends with its own versioned marker line; src/turn_capture/markers.py holds the grammar.
 """
@@ -32,9 +38,20 @@ import os
 import sys
 from pathlib import Path
 
-_MUTATING_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 _ROOT = Path(__file__).parent.parent.parent  # .claude/hooks/ -> project root
 _MARKER_FILE = _ROOT / ".claude" / "active_plan"
+
+sys.path.append(str(_ROOT))
+try:
+    from scripts.session.protected_action_match import EDIT_TOOLS
+except Exception:
+    EDIT_TOOLS = None
+
+
+def _is_mutating(tool_name: str) -> bool:
+    if EDIT_TOOLS is None:
+        return tool_name != "Bash"
+    return tool_name in EDIT_TOOLS
 
 
 def _active_plan_path() -> Path | None:
@@ -92,7 +109,7 @@ def main() -> int:
         return 0  # malformed input -- allow (defensive)
 
     tool_name = payload.get("tool_name", "")
-    if tool_name not in _MUTATING_TOOLS:
+    if not _is_mutating(tool_name):
         return 0  # not a file-mutation tool -- always allow
 
     active = _active_plan_path()

@@ -12,6 +12,7 @@ _SETTING = "DUCKLAKE_FIELD_SEMANTICS_PATH"
 
 
 def assert_no_function_pins_the_schema_path(texts: dict[str, str]) -> None:
+    assert texts, "no terraform files were scanned; the guard would pass on an empty tree"
     pinned = sorted(name for name, text in texts.items() if _SETTING in text)
     assert not pinned, f"{_SETTING} is set in {pinned}; the loader default resolves the schema path"
 
@@ -30,3 +31,12 @@ def test_schema_path_guard_rejects_a_pin() -> None:
         assert "b.tf" in str(err)
     else:
         raise AssertionError("guard accepted a pinned file")
+
+
+def test_schema_path_guard_rejects_an_empty_scan() -> None:
+    try:
+        assert_no_function_pins_the_schema_path({})
+    except AssertionError as err:
+        assert "scanned" in str(err)
+    else:
+        raise AssertionError("guard accepted an empty scan")
