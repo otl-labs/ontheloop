@@ -10,8 +10,9 @@ import yaml
 
 from scripts.checks import _common
 from scripts.contract_rules import parse_yaml
+from scripts.paths import CONTRACTS_REL, current, role
 
-_CONTRACTS_TREE_SPEC = "docs/contracts"
+_CONTRACTS_TREE_SPEC = CONTRACTS_REL
 
 
 def merge_base_path_set(root: Path, merge_base: str) -> set[str] | None:
@@ -137,14 +138,14 @@ def baseline_class_d_envelopes(root: Path, merge_base: str, candidate_paths: set
 
 def _load_prompt_compliance():
     """Lazy-load prompt_compliance to avoid import-time subprocess calls."""
-    compliance_path = _common.ROOT / "scripts" / "prompt_compliance.py"
+    compliance_path = role("prompt_compliance")
     if not compliance_path.exists():
         return None
     spec = importlib.util.spec_from_file_location("prompt_compliance", compliance_path)
     mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
 
     # Ensure repo root is in sys.path so intra-package imports resolve
-    root_str = str(_common.ROOT)
+    root_str = str(current().project_root)
     injected = root_str not in sys.path
     if injected:
         sys.path.insert(0, root_str)

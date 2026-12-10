@@ -28,6 +28,7 @@ from scripts.checks.contracts._ratchet import (  # noqa: F401 -- re-export after
     validate_ratchet_pins,
 )
 from scripts.contracts_schema import EvaluatorSpec
+from scripts.paths import CONTRACTS_REL
 
 # ---------------------------------------------------------------------------
 # Shape classification (ritual / Class D / unshaped) + Class-A/B smuggling
@@ -154,7 +155,7 @@ def _subtree_failures(contracts_dir: Path, row: dict[str, Any]) -> list[str]:
     for entry in idx.get(str(row.get("members_key")), []) or []:
         for field in row.get("member_fields", []):
             if isinstance(entry, dict) and isinstance(entry.get(field), str):
-                members.add(entry[field].removeprefix("docs/contracts/"))
+                members.add(entry[field].removeprefix(f"{CONTRACTS_REL}/"))
     present = {f.relative_to(contracts_dir).as_posix() for f in scan_tree(contracts_dir / sub)}
     extensions = tuple(row.get("extensions", []))
     out += [f"{label}: {rel} is not listed as a member by {index_name}" for rel in sorted(present - members)]

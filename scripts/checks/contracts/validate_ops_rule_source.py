@@ -21,11 +21,9 @@ import yaml
 from scripts import contract_rules
 from scripts.checks import _common, registry
 from scripts.checks.contracts import _ops_rule_bindings, _rule_grammar, _rule_ratchet
+from scripts.paths import CONTRACTS_REL, current
 
 CHECK_REL = "scripts/checks/contracts/validate_ops_rule_source.py"
-_CONTRACTS_REL = "docs/contracts"
-_REGISTRY_REL = _rule_ratchet.REGISTRY_REL
-_FIELD_SEMANTICS_REL = _rule_ratchet.FIELD_SEMANTICS_REL
 
 
 def _git(root: Path, *args: str) -> Any:
@@ -51,16 +49,16 @@ def _write_base(root: Path, base: str, rel: str, dest: Path) -> str | None:
 
 def _base_snapshot(root: Path, base: str, dest: Path) -> None:
     """Materialise the merge-base's field_semantics, source registry, every in-scope contract and its $ref targets."""
-    _write_base(root, base, _REGISTRY_REL, dest)
-    text = _write_base(root, base, _FIELD_SEMANTICS_REL, dest)
+    _write_base(root, base, _rule_ratchet.registry_rel(), dest)
+    text = _write_base(root, base, _rule_ratchet.field_semantics_rel(), dest)
     doc = contract_rules.parse_yaml(text) if text else None
     for table in ((doc or {}).get("ops_tables") or {}) if isinstance(doc, dict) else ():
-        body = _write_base(root, base, f"{_CONTRACTS_REL}/{table}.yaml", dest)
+        body = _write_base(root, base, f"{CONTRACTS_REL}/{table}.yaml", dest)
         contract = contract_rules.parse_yaml(body) if body else None
         for spec in ((contract or {}).get("fields") or {}).values() if isinstance(contract, dict) else ():
             ref = spec.get("$ref") if isinstance(spec, dict) else None
             if ref:
-                _write_base(root, base, f"{_CONTRACTS_REL}/{ref.partition('#')[0]}", dest)
+                _write_base(root, base, f"{CONTRACTS_REL}/{ref.partition('#')[0]}", dest)
 
 
 def _base_has_check(root: Path, base: str) -> bool:
@@ -80,7 +78,7 @@ def _declaration_errors(root: Path) -> tuple[list[str], int, int, dict[str, Any]
     tables = _rule_ratchet.in_scope_tables(root)
     for table in tables:
         try:
-            fields, intents, table_class = _rule_grammar.read_table(table, root / _CONTRACTS_REL, root)
+            fields, intents, table_class = _rule_grammar.read_table(table, root / CONTRACTS_REL, root)
         except (ValueError, OSError) as exc:
             errors.append(f"{table}: contract unreadable: {exc}")
             continue
@@ -95,9 +93,9 @@ def _declaration_errors(root: Path) -> tuple[list[str], int, int, dict[str, Any]
 def validate_ops_rule_source(failed: list[str], *, root: Path | None = None) -> None:
     """Fail on a malformed or loosened rule declaration, a retired `enforced` key, or ops.yaml/status vocabulary drift."""
     print("\n=== Ops rule source ===")
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
     errors, examined, table_count, recs = _declaration_errors(root)
-    ban, scanned = _rule_grammar.enforced_ban_errors(root / _CONTRACTS_REL)
+    ban, scanned = _rule_grammar.enforced_ban_errors(root / CONTRACTS_REL)
     errors.extend(ban)
     if recs:
         try:

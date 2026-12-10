@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING
 from scripts.checks import _common, registry
 from scripts.checks.contracts import _amendment_retention, _evaluator_coverage, _population, _shared
 from scripts.contract_rules import parse_yaml
+from scripts.paths import CONTRACTS_REL, contract, current
+from scripts.paths import contracts_dir as _contracts_dir
 
 if TYPE_CHECKING:
     from scripts.contracts_schema import ContractDocument, ContractMeta
@@ -35,7 +37,7 @@ if TYPE_CHECKING:
 # evaluator declaration resolve (executable-context basename match, not a docstring mention).
 _CONTRACT_POPULATION = "contract-population.yaml"
 
-_DOCS_CONTRACTS_PREFIX = "docs/contracts/"
+_DOCS_CONTRACTS_PREFIX = f"{CONTRACTS_REL}/"
 
 
 @registry.register("validate_contract_drift", owner="platform")
@@ -52,15 +54,16 @@ def validate_contract_drift(
     """
     print("\n=== Contract drift gate (CD.25 + T2.56 population gate) ===")
 
-    target_dir = contracts_dir if contracts_dir is not None else _common.ROOT / "docs" / "contracts"
+    project_root = current().project_root
+    target_dir = contracts_dir if contracts_dir is not None else _contracts_dir()
     if not target_dir.is_dir():
         failed.append(f"Contract drift (fail-closed): {target_dir} does not exist -- docs/contracts/ is required.")
         registry.skipped(f"{target_dir} does not exist")
         return
 
-    router = router_path if router_path is not None else _common.ROOT / "docs" / "contracts" / "file-router.yaml"
+    router = router_path if router_path is not None else contract("file-router.yaml")
 
-    root_str = str(_common.ROOT)
+    root_str = str(project_root)
     injected = root_str not in sys.path
     if injected:
         sys.path.insert(0, root_str)
@@ -82,7 +85,7 @@ def validate_contract_drift(
 
         # ---- baseline resolution (once per run; every reader below is a fresh git call, no
         # module-level memoization -- see _shared.py for why) ----
-        baseline_reachable = _common.origin_main_reachable(_common.ROOT)
+        baseline_reachable = _common.origin_main_reachable(project_root)
         merge_base: str | None = None
         baseline_paths: set[str] = set()
         rename_map: dict[str, str] = {}
@@ -95,16 +98,16 @@ def validate_contract_drift(
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                cwd=_common.ROOT,
+                cwd=project_root,
             )
             if mb_result.returncode == 0:
                 merge_base = mb_result.stdout.strip()
 
         if merge_base:
-            bp = _shared.merge_base_path_set(_common.ROOT, merge_base)
+            bp = _shared.merge_base_path_set(project_root, merge_base)
             if bp is not None:
                 baseline_paths = bp
-            rm = _shared.rename_map(_common.ROOT, merge_base)
+            rm = _shared.rename_map(project_root, merge_base)
             if rm is not None:
                 rename_map = rm
             depth1_yaml_baseline = {
@@ -114,7 +117,7 @@ def validate_contract_drift(
                 and "/" not in p[len(_DOCS_CONTRACTS_PREFIX) :]
                 and Path(p).suffix in (".yaml", ".yml")
             }
-            envelopes = _shared.baseline_class_d_envelopes(_common.ROOT, merge_base, depth1_yaml_baseline)
+            envelopes = _shared.baseline_class_d_envelopes(project_root, merge_base, depth1_yaml_baseline)
             if envelopes is not None:
                 id_index = envelopes
         else:
@@ -136,7 +139,7 @@ def validate_contract_drift(
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                cwd=_common.ROOT,
+                cwd=project_root,
             )
             if result.returncode != 0:
                 return None
@@ -169,7 +172,7 @@ def validate_contract_drift(
 
         def _module_index() -> dict[str, Path]:
             if not _index_holder:
-                _index_holder.append(_population.check_module_index(_common.ROOT))
+                _index_holder.append(_population.check_module_index(project_root))
             return _index_holder[0]
 
         class_d_bodies: dict[str, list[str]] = {}
@@ -287,7 +290,7 @@ def validate_contract_drift(
             resolves, detail = _population.resolve_evaluator(
                 name,
                 meta.evaluator,
-                root=_common.ROOT,
+                root=project_root,
                 live_table=live_table,
                 coverage=coverage_rows,
                 body=body,
@@ -316,7 +319,7 @@ def validate_contract_drift(
         if not arch_path.is_file():
             print(f"  advisory-SKIP: retired-marker guard -- no instruction-architecture.yaml in {target_dir}")
         elif live_table_ok:
-            for err in _evaluator_coverage.retired_marker_errors(_common.ROOT, live_table):
+            for err in _evaluator_coverage.retired_marker_errors(project_root, live_table):
                 failed.append(f"Contract drift (coverage): {err}")
         totals = [0, 0, 0, 0]
         for name in sorted(class_d_metas):
@@ -344,12 +347,12 @@ def validate_contract_drift(
         # ---- Pass 2: diff-aware checks ----
         if baseline_available:
             diff_result = _common.run(
-                ["git", "diff", "--name-only", f"{merge_base}..HEAD", "--", "docs/contracts/"],
+                ["git", "diff", "--name-only", f"{merge_base}..HEAD", "--", f"{CONTRACTS_REL}/"],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                cwd=_common.ROOT,
+                cwd=project_root,
             )
             changed_names = {Path(line.strip()).name for line in diff_result.stdout.splitlines() if line.strip()}
 
