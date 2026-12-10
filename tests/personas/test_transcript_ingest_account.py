@@ -75,7 +75,8 @@ def test_marker_read_fault_holds_one_pass_then_reds(monkeypatch, tmp_path, capsy
 
 
 def test_accounting_is_capped_defers_runs_and_reds_late_ones(monkeypatch, tmp_path, capsys) -> None:
-    github, _, _ = install(monkeypatch)
+    github, s3, _ = install(monkeypatch)
+    s3.add(900, "plan_critic", hours_ago=2)
     monkeypatch.setattr(acct, "GET_CAP", 3)
     for rid, hours in ((831, 25), (832, 5), (833, 4), (834, 3)):
         _run(github, rid, {"code_reviewer": "skipped no_events"}, hours_ago=hours)

@@ -49,6 +49,16 @@ WRITER: dict[tuple[int, str | None], str] = {
     (500, "blob_store_access"): "blob_store_access",
 }
 PROBE_TOKENS = frozenset({EXPLICIT_DENY, "readable", "no_such_key", "access_denied_other", "error"})
+FENCE_FAIL = frozenset({"readable", "access_denied_other"})
+CAPTURE_ERA_TOKENS = (
+    "accounted",
+    "red",
+    "no_upload",
+    "upload_failed",
+    "no_artifact",
+    "expired_unseen",
+    "baselined_capture_era",
+)
 HELD_STATUSES = RETRY_STATUSES | {502, 504}
 
 
@@ -79,6 +89,8 @@ class Pass:
         self.lines: list[str] = []
         self.fence = "error"
         self.probe = "none"
+        self.canary = "none"
+        self.fence_red = False
         self.writer = "unready"
         self.s3_listing = "incomplete"
         self.store: Any = None
@@ -93,14 +105,27 @@ class Pass:
     def open_store(self) -> None:
         try:
             self.store = make_staging_store(TELEMETRY_PROD_DATA_PATH, os.environ.get("AWS_REGION", ""))
-            probe = self.store.probe_staged(staging.staging_key(*FENCE_KEY))
+        except Exception:  # noqa: BLE001 -- fixed token, never the message
+            return
+        try:
+            canary = self.store.probe_staged(staging.staging_key(*FENCE_KEY))
+        except Exception:  # noqa: BLE001 -- fixed token, never the message
+            canary = "error"
+        self.canary = canary if canary in PROBE_TOKENS else "other"
+
+    def guard(self, listed: list[tuple[str, Any]]) -> None:
+        """Fence-effect guard on the newest listed staged key (parseable or not), before any verb call."""
+        if not listed:
+            self.fence = "unprobed"
+            return
+        newest = max(listed, key=lambda item: (item[1], item[0]))[0]
+        try:
+            probe = self.store.probe_staged(newest)
         except Exception:  # noqa: BLE001 -- fixed token, never the message
             self.fence = "error"
             return
         self.probe = probe if probe in PROBE_TOKENS else "other"
-        self.fence = {EXPLICIT_DENY: "pass", "readable": "fail", "no_such_key": "fail", "access_denied_other": "fail"}.get(
-            probe, "error"
-        )
+        self.fence = "pass" if probe == EXPLICIT_DENY else "fail" if probe in FENCE_FAIL else "error"
 
     def ready(self) -> None:
         self.project_ref = project_ref_home(Path.cwd())
@@ -133,6 +158,7 @@ class Pass:
         except (BlobStoreUnavailableError, BlobStoreAccessError, ValueError):
             return
         self.s3_listing = "complete"
+        self.guard(listed)
         keys: dict[str, Any] = self.cursor["keys"]
         offers: list[tuple[int, datetime, str, tuple[str, int, str, str]]] = []
         names: set[str] = set()
@@ -254,6 +280,7 @@ def run_pass(args: argparse.Namespace) -> int:
             cur.save(cursor_path, cursor, now)
         except OSError:
             p.counts["exception"] += 1
+    p.fence_red = p.fence == "unprobed" and any(acct[t] for t in CAPTURE_ERA_TOKENS)
     for line in [*p.lines, *lines]:
         print(line)
     print(f"fence={p.fence}")
@@ -262,7 +289,8 @@ def run_pass(args: argparse.Namespace) -> int:
     runs_red = acct["red"] + acct["unreadable"] + acct["account_late"] + acct["repo_unreadable"] + acct["listing_incomplete"]
     runs_red += acct["baselined_capture_era"] + acct["expired_unseen"]
     red = c["refused"] + c["held_streak"] + c["aging"] + c["expired"] + c["unparseable"] + c["recorded_red"] + c["exception"]
-    return 1 if red or runs_red or p.fence != "pass" or p.writer != "ready" or p.s3_listing != "complete" else 0
+    fence_bad = p.fence_red or p.fence not in ("pass", "unprobed")
+    return 1 if red or runs_red or fence_bad or p.writer != "ready" or p.s3_listing != "complete" else 0
 
 
 def summary(p: Pass, acct: Counter[str], present: bool) -> str:
@@ -295,6 +323,8 @@ def summary(p: Pass, acct: Counter[str], present: bool) -> str:
         f"rate_remaining={p.rate_remaining()}",
         f"fence={p.fence}",
         f"fence_probe={p.probe}",
+        f"fence_canary={p.canary}",
+        f"unprobed_capture_era={int(p.fence_red)}",
         f"writer={p.writer}",
         f"s3_listing={p.s3_listing}",
         f"listing={listing}",
