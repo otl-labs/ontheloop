@@ -12,6 +12,8 @@ import json
 import os
 import re
 import sys
+import urllib.error
+import urllib.request
 from collections import Counter
 from datetime import datetime, timedelta
 from typing import Any
@@ -129,12 +131,23 @@ def last_tokens(repo: str, token: str, t0: datetime) -> dict[str, str]:
     return last
 
 
-def _job_log(repo: str, token: str, job_id: Any) -> str:
+def _log_get(url: str, token: str, cap: int) -> tuple[int, str | None, bytes]:
+    """One authorised GET that follows nothing: (status, Location, body read to cap + 1 on a 200)."""
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "User-Agent": "persona-telemetry-send"})  # noqa: S310
     try:
-        status, location = ts._fetch_redirect(f"https://api.github.com/repos/{repo}/actions/jobs/{int(job_id)}/logs", token)
-        if status != 302 or not location or not location.startswith("https://"):
-            raise ReadFailed
-        status, body = ts._fetch_body(location, ts.BODY_CAP)
+        with urllib.request.build_opener(ts._NoRedirect).open(req, timeout=60) as resp:  # noqa: S310
+            return resp.status, None, resp.read(cap + 1)
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers.get("Location"), b""
+
+
+def _job_log(repo: str, token: str, job_id: Any) -> str:
+    """The job's log from a 302 to its https Location, or from a 200 when a proxy already followed it."""
+    try:
+        url = f"https://api.github.com/repos/{repo}/actions/jobs/{int(job_id)}/logs"
+        status, location, body = _log_get(url, token, ts.BODY_CAP)
+        if status == 302 and location and location.startswith("https://"):
+            status, body = ts._fetch_body(location, ts.BODY_CAP)
     except (OSError, TimeoutError, ValueError, TypeError):
         raise ReadFailed from None
     if status != 200 or len(body) > ts.BODY_CAP:
