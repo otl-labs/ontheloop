@@ -156,6 +156,25 @@ def _build_size_limit_bytes() -> int:
     return _load_build_contract()["size_limit_bytes"]
 
 
+def _build_lambda_runtime() -> str:
+    """Lambda runtime identifier from the build contract; no fallback copy (rec-6156)."""
+    import re  # noqa: PLC0415
+
+    import yaml  # noqa: PLC0415
+
+    try:
+        value = yaml.safe_load(_BUILD_CONTRACT_PATH.read_text(encoding="utf-8"))["lambda_runtime"]
+    except Exception as exc:
+        raise ValueError(f"lambda_runtime unreadable in {_BUILD_CONTRACT_PATH}: {exc!r}") from exc
+    if not isinstance(value, str) or not re.fullmatch(r"python3\.[0-9]+", value):
+        raise ValueError(f"lambda_runtime in {_BUILD_CONTRACT_PATH} must match python3.N, got {value!r}")
+    return value
+
+
+def _build_lambda_python_version() -> str:
+    return _build_lambda_runtime().removeprefix("python")
+
+
 def _build_prod_function_names() -> list[str]:
     return list(_load_build_contract()["deploy_targets"]["prod_functions"])
 
