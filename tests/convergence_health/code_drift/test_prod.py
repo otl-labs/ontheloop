@@ -168,7 +168,7 @@ class TestDetectProdCodeDrift:
         assert len(head_calls) == 1
         argv = head_calls[0]
         assert "src/data/handlers" in argv
-        assert "config/lambda/data-pipeline" in argv
+        assert "config/lambda/scheduled_workflow_dispatcher" in argv
 
     def test_prod_source_pathspecs_cover_the_prod_handler_tree(self) -> None:
         """Every prod-class handler edit must be visible to the drift sensor: the handler tree
@@ -176,8 +176,24 @@ class TestDetectProdCodeDrift:
         from scripts.convergence_health import PROD_SOURCE_PATHSPECS
 
         assert "src/data/handlers" in PROD_SOURCE_PATHSPECS
-        assert "config/lambda/data-pipeline" in PROD_SOURCE_PATHSPECS
         assert "config/lambda/scheduled_workflow_dispatcher" in PROD_SOURCE_PATHSPECS
+        from scripts.lambda_manifest import load_all
+
+        for entry in load_all()["data-pipeline"].config:
+            assert entry.rstrip("/") in PROD_SOURCE_PATHSPECS
+
+    def test_every_drift_pathspec_names_an_existing_path(self) -> None:
+        from pathlib import Path
+
+        from scripts.convergence_health import code_drift
+
+        root = Path(code_drift.__file__).resolve().parents[2]
+        specs = [
+            *code_drift.PROD_SOURCE_PATHSPECS,
+            *code_drift.DUCKLAKE_SOURCE_PATHSPECS,
+            *code_drift.TELEMETRY_CONTENT_SOURCE_PATHSPECS,
+        ]
+        assert all(list(root.glob(spec)) for spec in specs)
 
     def test_rec_fields_shape_on_file(self) -> None:
         captured: dict[str, Any] = {}

@@ -14,6 +14,7 @@ from scripts.lambda_manifest import (
     _copytree_ignore,
     _is_excluded,
     compute_affected_artifacts,
+    dead_config_entries,
     derive_lambda_file_patterns,
     load,
     load_all,
@@ -320,3 +321,38 @@ class TestExcludesField:
         ):
             patterns = derive_lambda_file_patterns()
         assert "src/common/ducklake_runtime.py" not in patterns
+
+
+# ---------------------------------------------------------------------------
+# Dead config entries
+# ---------------------------------------------------------------------------
+
+
+class TestDeadConfigEntries:
+    def test_missing_and_gitkeep_only_folders_are_dead(self, tmp_path):
+        (tmp_path / "keep").mkdir()
+        (tmp_path / "keep" / ".gitkeep").write_text("")
+        (tmp_path / "live").mkdir()
+        (tmp_path / "live" / "a.yaml").write_text("x: 1")
+        (tmp_path / "f.yaml").write_text("x: 1")
+        entries = ["missing/", "keep/", "live/", "f.yaml", "../escape/", str(tmp_path.parent) + "/"]
+        m = LambdaManifest(artifact="a.zip", config=entries)
+        assert dead_config_entries(m, root=tmp_path) == ["missing/", "keep/", "../escape/", str(tmp_path.parent) + "/"]
+
+    def test_live_manifests_name_no_dead_config_entry(self):
+        assert {n: dead_config_entries(m) for n, m in load_all().items() if dead_config_entries(m)} == {}
+
+    def test_cmd_validate_fails_a_manifest_naming_a_dead_config_entry(self, tmp_path, capsys):
+        import argparse
+
+        from scripts import lambda_manifest
+
+        lam = tmp_path / "lambdas"
+        (lam / "one").mkdir(parents=True)
+        (lam / "one" / "manifest.yaml").write_text("artifact: one.zip\nconfig:\n  - config/lambda/ducklake/\n")
+        with patch.object(lambda_manifest, "_LAMBDAS_DIR", lam):
+            assert lambda_manifest.cmd_validate(argparse.Namespace()) == 0
+            (lam / "two").mkdir()
+            (lam / "two" / "manifest.yaml").write_text("artifact: two.zip\nconfig:\n  - config/lambda/no-such-folder/\n")
+            assert lambda_manifest.cmd_validate(argparse.Namespace()) == 1
+        assert "config/lambda/no-such-folder/" in capsys.readouterr().out

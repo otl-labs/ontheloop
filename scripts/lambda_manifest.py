@@ -56,6 +56,22 @@ def load(manifest_path: Path) -> LambdaManifest:
     return LambdaManifest.model_validate(raw)
 
 
+def dead_config_entries(manifest: LambdaManifest, root: Path = ROOT) -> list[str]:
+    """config[] entries that resolve outside root, or name neither a file nor a folder holding a file besides .gitkeep."""
+    root_resolved = root.resolve()
+    dead: list[str] = []
+    for entry in manifest.config:
+        target = (root / entry.rstrip("/")).resolve()
+        if root_resolved != target and root_resolved not in target.parents:
+            dead.append(entry)
+        elif target.is_file():
+            if target.name == ".gitkeep":
+                dead.append(entry)
+        elif not (target.is_dir() and any(p.is_file() and p.name != ".gitkeep" for p in target.rglob("*"))):
+            dead.append(entry)
+    return dead
+
+
 def load_all() -> dict[str, LambdaManifest]:
     """Load all manifests under src/lambdas/<name>/manifest.yaml.
 
@@ -318,8 +334,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
             print(f"  SKIP: {child.name}/ has no manifest.yaml (coverage check will catch this)")
             continue
         try:
-            load(mp)
-            print(f"  OK   {child.name}/manifest.yaml")
+            dead = dead_config_entries(load(mp))
+            if dead:
+                print(f"  FAIL {child.name}/manifest.yaml: dead config entries: {', '.join(dead)}")
+                ok = False
+            else:
+                print(f"  OK   {child.name}/manifest.yaml")
         except Exception as exc:
             print(f"  FAIL {child.name}/manifest.yaml: {exc}")
             ok = False
