@@ -32,11 +32,15 @@ scope:
       src/common/ducklake_telemetry_blobstore.py: this module imports no boto3 or botocore
       (Decision 293). One pass, in order, on one Budget (300 s); no step's fault aborts a later step, and the cursor is
       saved in a finally block.
-      (1) Fence-effect guard: StagedStore.probe_staged(staging.staging_key("0", 1, "run", "fence-probe")) as the job's CI
-      branch role. probe_staged issues one GetObject (never HeadObject, whose 403 has no body; agreed with rec-6084) and
-      returns a fixed token: fence=pass only on "explicit_resource_deny" (S3's same-account 403 context "explicit deny in
-      a resource-based policy", matched inside the adapter, which never returns the message: it carries ARNs);
-      "readable", "no_such_key" or "access_denied_other" is fence=fail; "error" or any other token is fence=error.
+      (1) Fence-effect guard, run on step 3's listing before its first verb call: StagedStore.probe_staged on the newest
+      listed key that parses (latest last_modified, ties by key) as the job's CI branch role, never on a never-staged key
+      (S3 answers 404 for a missing key to a caller holding s3:ListBucket, so a missing key cannot show the deny; live run
+      48456076889 answered no_such_key). probe_staged issues one GetObject (never HeadObject, whose 403 has no body; agreed
+      with rec-6084), closes the body unread and returns a fixed token, printed as fence_probe=<token>: fence=pass only on
+      "explicit_resource_deny" (S3's same-account 403 context "explicit deny in a resource-based policy", matched inside the
+      adapter, which never returns the message: it carries ARNs); "readable" or "access_denied_other" is fence=fail;
+      "no_such_key" (the key left between list and get), "error" or any other token is fence=error; an incomplete listing is
+      fence=error; a complete listing with no parseable key is fence=unprobed (no staged object exists to expose), not red.
       (2) Writer readiness: describe through scripts.telemetry_capture.transport.make_client; ingest_staged_transcripts
       missing from actions, project_ref (scripts.telemetry_capture.ci_pass.project_ref_home) None, make_client raising
       CaptureUnavailable, a non-200 or transport-failed describe, or a
@@ -75,10 +79,10 @@ scope:
       Prints only fixed tokens, counts, run ids, attempts, job and route names and stamps: per route "end run=<id>
       attempt=<n> job=<job> route=<route> outcome=<token>", per run "account run=<id> attempt=<n> outcome=<token>
       staged=<k>" (k = the run's staged status count, which rec-6084's after-merge step compares with the writer's
-      ingested tuples), "fence=<pass|fail|error>", and one PERSONA_TRANSCRIPT_INGEST summary of every counter (with rate_remaining, from one uncounted /rate_limit
+      ingested tuples), "fence=<pass|fail|error|unprobed>", and one PERSONA_TRANSCRIPT_INGEST summary of every counter (with rate_remaining, from one uncounted /rate_limit
       read at pass end, and
       cursor=present|missing); never a URL, host, bucket, key, response body or exception message (Decision 290 cl.2).
-      Exit 1 on any red token, fence other than pass, writer unready or either listing incomplete; a top-level exception
+      Exit 1 on any red token, fence other than pass or unprobed, writer unready or either listing incomplete; a top-level exception
       prints only its class name. A missing cursor (first deploy or a lost cache) is not red by itself: every listed key
       is re-offered (re-ingest is the writer's no-op), and a listed run older than 23 h (its artifact expired or about
       to) is handled by the baseline_at rule in step 4.
@@ -220,7 +224,9 @@ scope:
       test_held_key_reds_only_when_still_held_next_pass, test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery
       (a 5xx artifacts listing holds the run and the staged keys still ingest in the same pass; still failing next pass
       reds; a 4xx, bad zip or admit field reds at once; a foreign run is recorded unowed),
-      test_fence_probe_passes_only_on_an_explicit_resource_policy_deny,
+      test_fence_probe_passes_only_on_an_explicit_resource_policy_deny (probes the newest parseable listed key; no_such_key
+      on it, an incomplete listing or an unknown token is fence=error; a complete listing with no parseable key is
+      fence=unprobed and not red; readable and access_denied_other are fence=fail),
       test_deferred_and_aging_keys, test_expired_key_reds_once, test_missing_cursor_reoffers_keys_and_baselines_old_runs,
       test_writer_without_the_verb_is_unready_and_red, test_output_holds_no_bucket_key_url_or_message.
   - file: tests/personas/test_transcript_ingest_account.py
@@ -335,7 +341,7 @@ acceptance_criteria:
   - Each staged key in the prefix is offered to the writer until it is ingested, recorded red or expires red; re-passes make no second call for a done key.
   - Every main persona-verdict run in the listing window gets one account line and each of its routes one end line; every status token and run-level read fault ends delivered, red or a named loss per item_outcomes, and no run fault stops delivery.
   - A transient writer or GitHub read fault reds only when the same key or run is still failing on the next pass.
-  - The fence guard passes only on S3's explicit resource-policy deny and never prints the error message.
+  - The fence guard probes a real listed staged key, passes only on S3's explicit resource-policy deny and never prints the error message or any body byte.
   - The send sweep, its cursor and its files are untouched; no covered persona-verdict job runs the ingest module.
   - rec-6170's acceptance node passes on main at the implementation merge.
 verification_plan:
@@ -410,7 +416,8 @@ verification_plan:
   - step: 5
     phase: post-deploy
     action: >-
-      The first persona-telemetry-send run created after the merge time prints the ingest summary with fence=pass,
+      The first persona-telemetry-send run created after the merge time (for the fence amendment: after its build merges) with
+      a staged key listed prints the ingest summary with fence=pass,
       writer=ready, both listings complete and exit 0 (a missing first cursor is not red by design).
     command: >-
       : "${MT:?set MT to the merge time, UTC ISO}" && R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&created=>$MT&per_page=100"
@@ -418,13 +425,14 @@ verification_plan:
       && J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs --jq '.jobs[0].id') && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
       | grep -E 'fence=|PERSONA_TRANSCRIPT_INGEST|account run='
     expected: >-
-      A fence=pass line and a PERSONA_TRANSCRIPT_INGEST line with s3_listing=complete, writer=ready, listing=complete,
-      cursor=missing on this first run and no red counter (deferred_run may be above 0: the first pass baselines runs
+      A fence=pass line (fence=unprobed means no key was listed: read the next run) and a PERSONA_TRANSCRIPT_INGEST line with s3_listing=complete, writer=ready, listing=complete,
+      cursor=missing on the sweep's first-ever run (present after) and no red counter (deferred_run may be above 0: the first pass baselines runs
       older than 3 h and fully accounts the rest inside the 200-GET cap); before rec-6085 lands, keys=0 and every account
       line pre_capture, baselined_pre_capture, nothing_owed, foreign or a named loss (no_upload, no_artifact rec-5785,
       upload_failed rec-6128).
     fix_if: >-
-      fence=fail - rec-6081's bucket policy is not in effect (a blocker for rec-6081's proof, never loosened here);
+      fence=fail - rec-6081's bucket policy is not in effect for the CI branch role (a blocker for rec-6081's proof, never
+      loosened here); fence=error - read fence_probe= and the listing token, fix forward;
       writer=unready - rec-6084's verb not deployed; any other red - fix forward in a new PR.
     hermetic: false
     after_merge: true
@@ -507,7 +515,7 @@ test_obligations:
     test_selector: tests/personas/test_transcript_ingest.py::test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery
     red_green_expectation: red before (module absent), green after
   - source: scripts/personas/transcript_ingest.py
-    behavior: the fence guard passes only on the adapter's explicit_resource_deny token and prints no message
+    behavior: the fence guard probes the newest listed key, passes only on the adapter's explicit_resource_deny token and prints no message
     verification_step: 1
     test_selector: tests/personas/test_transcript_ingest.py::test_fence_probe_passes_only_on_an_explicit_resource_policy_deny
     red_green_expectation: red before (module absent), green after
@@ -569,6 +577,7 @@ context:
   - "Contract with siblings (2026-12-08 threads): rec-6084 staging.py staging_key/status_name/parse_status, StagedStore.list_staged/probe_staged (one GetObject), verb errors 400 bad_request, 403 staging_disabled, 403 tenant_unresolved, 404 staged_unreadable, 409 project_unregistered (retryable), 413 staged_too_large, 422 staged_invalid {reason}, 503 blob_store_unavailable, append's pass-through 409 grain_conflict, 422 blob_not_verified, 503 occ_exhausted, and 500 blob_store_access; bucket from ducklake_runtime.TELEMETRY_PROD_DATA_PATH; component transport.COMPONENT. rec-6085: red policy as item_outcomes; every route with a <route>.json gets exactly one status line in the capture era (failure files and no-result routes write skipped no_events); cut-over marker scripts/personas/transcript_stage.py at the run's head_sha (persona-verdict.yml checks out github.sha = the run's head_sha); rec-6085 pins the marker file with a test."
   - "Discovery: S3 listing delivers, status files account. rec-6084's consult (rec-6084/advisor-brief/ADVICE.md Q5) read keys from statuses because the writer has no ListBucket; the sweep's CI branch role does (oidc_ci_roles.tf S3List), and rec-6081's Decision cl.1 keeps keys content-free because bounded roles may list. Listing closes two gaps the status-only path leaves: a lost cursor and a run whose artifact is gone. Operator agreed the approach 2026-12-08 14:54Z."
   - "Fence guard: S3 adds 'with an explicit deny in a resource-based policy' to same-account 403s (AWS S3 User Guide, Troubleshoot access denied (403 Forbidden) errors); the CI branch role holds s3:GetObject on bucket/*, so without the fence a never-staged key answers NoSuchKey."
+  - "Amendment 2026-12-10 (rec-6170 build thread, live run 48456076889): the never-staged probe key answered no_such_key while rec-6081's builder read the deny policy as applied with no drift. S3 answers 404 for a missing key to a caller holding s3:ListBucket, and a missing key cannot tell that apart from a deny that misses the role, so the guard now probes the newest listed staged key. Reading a real object is accepted: the probe runs as the role the fence must deny, so a readable answer exposes nothing that role cannot already read; the body is closed unread and only the token prints. fence=fail is a blocker for rec-6081 (bucket-policy fix there), never loosened here. Approach, tier and cites unchanged."
   - "One job, not two: ingest runs as a step of the send job (job slots are the CI currency, operator 2026-11-27); its own summary line and end lines tell an ingest red from a send red."
   - "closes_criteria empty: T4.32 c1 and c4 are untouched by a sweep; the merged sibling PLAN-transcript-staging-fence has the same shape."
   - "VP commands use gh REST: the GitHub MCP server is missing from threads (operator ruling 2026-11-30) and VP steps need shell commands; PLAN-persona-telemetry-transient-streak does the same."
@@ -702,7 +711,7 @@ pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
-  - rec-6084's build merged and its verb live (step 4); src/telemetry/staging.py, make_staging_store returning StagedStore (src/common/ducklake_telemetry_staged_store.py) with list_staged / probe_staged on main; list_staged returns each key's LastModified (aware UTC) and staging_key accepts the fence-probe tuple ("0", 1, "run", "fence-probe"); list_staged's returned keys are in staging_key's form (or a documented relative form the parse re-roots)
+  - rec-6084's build merged and its verb live (step 4); src/telemetry/staging.py, make_staging_store returning StagedStore (src/common/ducklake_telemetry_staged_store.py) with list_staged / probe_staged on main; list_staged returns each key's LastModified (aware UTC) and list_staged's returned keys are in staging_key's form (or a documented relative form the parse re-roots)
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
