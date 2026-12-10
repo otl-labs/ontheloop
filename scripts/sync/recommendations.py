@@ -17,6 +17,8 @@ import logging
 import sys
 from pathlib import Path
 
+from scripts.paths import current
+
 try:
     import boto3
 
@@ -29,8 +31,11 @@ from scripts.aws_profile import resolve_aws_profile
 
 logger = logging.getLogger(__name__)
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-_LOCAL_RECS_FILE = _REPO_ROOT / "logs" / ".recommendations-log.jsonl"
+
+def _local_recs_file() -> Path:
+    return current().project_root / "logs" / ".recommendations-log.jsonl"
+
+
 _DYNAMODB_TABLE = "agent-platform-counters"
 _AWS_REGION = "eu-west-2"
 _SSO_PROFILE = "agent_platform"
@@ -38,10 +43,11 @@ _SSO_PROFILE = "agent_platform"
 
 def _read_local_recs() -> list[dict]:
     """Read local .recommendations-log.jsonl."""
-    if not _LOCAL_RECS_FILE.exists():
+    local_file = _local_recs_file()
+    if not local_file.exists():
         return []
     entries: list[dict] = []
-    for lineno, line in enumerate(_LOCAL_RECS_FILE.read_text(encoding="utf-8").splitlines(), 1):
+    for lineno, line in enumerate(local_file.read_text(encoding="utf-8").splitlines(), 1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue

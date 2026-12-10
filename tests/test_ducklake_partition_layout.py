@@ -60,17 +60,23 @@ def _semantics() -> dict:
                 "write_mode": "control",
             },
         },
-        "fields": _COLUMNS,
-        "partition_transforms": {
-            "history": "year(created_timestamp), month(created_timestamp), day(created_timestamp)",
-            "current": "bucket(8, rec_id)",
-        },
-        "tables": {
-            "history": {
-                "name": "ducklake_smoke_history",
-                "partition": "year(created_timestamp), month(created_timestamp), day(created_timestamp)",
-            },
-            "current": {"name": "ducklake_smoke_current", "partition": "bucket(8, rec_id)"},
+        "adapters": {
+            "ducklake": {
+                "smoke_harness": {
+                    "fields": _COLUMNS,
+                    "partition_transforms": {
+                        "history": "year(created_timestamp), month(created_timestamp), day(created_timestamp)",
+                        "current": "bucket(8, rec_id)",
+                    },
+                    "tables": {
+                        "history": {
+                            "name": "ducklake_smoke_history",
+                            "partition": "year(created_timestamp), month(created_timestamp), day(created_timestamp)",
+                        },
+                        "current": {"name": "ducklake_smoke_current", "partition": "bucket(8, rec_id)"},
+                    },
+                }
+            }
         },
     }
 

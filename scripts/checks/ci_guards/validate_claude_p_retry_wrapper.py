@@ -1,20 +1,19 @@
 """claude -p retry wrapper enforcement (Decision 73, Decision 92)
-and its capture pairing (PLAN-telemetry-claude-p-capture-adapter)."""
+and its capture pairing (PLAN-telemetry-claude-p-capture-adapter); exempt call sites come from config/agents.yaml."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.misc.validate_capture_coverage import exempt_call_sites
 
 WRAPPER = "claude_p_retry.sh"
 CAPTURE_ACTION = ".github/actions/telemetry-ci-capture"
 CAPTURE_FILE = Path("config") / "telemetry" / "capture.yaml"
-UNCAPTURED_OWNER = re.compile(r"rec-\d+")
 ACTION_SUFFIXES = (".yml", ".yaml", ".sh")
 ALWAYS = ("always()", "${{ always() }}")
 
@@ -115,38 +114,29 @@ def _listed_problems(root: Path, listed: list[dict], sites_in: dict[str, int]) -
     out: list[str] = []
     for entry in listed:
         path = entry.get("workflow")
-        if path == ".github/workflows/claude.yml":
-            out.append("claude.yml appears in ci_workflows")
-        elif not isinstance(path, str) or not (root / path).is_file():
+        if not isinstance(path, str) or not (root / path).is_file():
             out.append(f"ci_workflows entry names a workflow that does not exist: {path}")
         elif not sites_in.get(path):
             out.append(f"{Path(path).name}: ci_workflows entry has no claude_p_retry.sh call-site job")
     return out
 
 
-def _exempt_problems(exempt_entries: list[dict], wrapper_actions: set[str]) -> list[str]:
-    out: list[str] = []
-    for entry in exempt_entries:
-        site, owner = _action_path(entry.get("call_site")), entry.get("owner")
-        if site == ".github/workflows/claude.yml":
-            out.append("claude.yml appears in ci_uncaptured")
-        elif site not in wrapper_actions:
-            out.append(f"stale ci_uncaptured entry: {site} is not a claude_p_retry.sh call site")
-        if not isinstance(owner, str) or not UNCAPTURED_OWNER.fullmatch(owner):
-            out.append(f"ci_uncaptured entry for {site} has no rec-NNNN owner")
-    return out
+def _exempt_problems(exempt_sites: set[str], wrapper_actions: set[str]) -> list[str]:
+    return [
+        f"stale exemption: {site} is not a claude_p_retry.sh call site (config/agents.yaml)"
+        for site in sorted(exempt_sites - wrapper_actions)
+    ]
 
 
 def _check_pairing(root: Path) -> list[str]:
     """Rule 2: every claude_p_retry.sh call site job holds exactly one proper capture step unless exempt; the allow-list and
-    the pending exemptions agree with the call sites that exist."""
+    the exemptions agree with the call sites that exist."""
     out: list[str] = []
     switch = _load(root / CAPTURE_FILE)
     switch = switch if isinstance(switch, dict) else {}
     listed = [e for e in switch.get("ci_workflows") or [] if isinstance(e, dict)]
-    exempt_entries = [e for e in switch.get("ci_uncaptured") or [] if isinstance(e, dict)]
     listed_paths = {e.get("workflow") for e in listed}
-    exempt_sites = {_action_path(e.get("call_site")) for e in exempt_entries}
+    exempt_sites = exempt_call_sites(root)
     wrapper_actions = _wrapper_actions(root / ".github" / "actions")
     paired_in: set[str] = set()
     sites_in: dict[str, int] = {}
@@ -172,7 +162,7 @@ def _check_pairing(root: Path) -> list[str]:
     for rel in sorted(paired_in - listed_paths):
         out.append(f"{Path(rel).name}: a paired workflow is not a ci_workflows entry in {CAPTURE_FILE.as_posix()}")
     out.extend(_listed_problems(root, listed, sites_in))
-    out.extend(_exempt_problems(exempt_entries, wrapper_actions))
+    out.extend(_exempt_problems(exempt_sites, wrapper_actions))
     return out
 
 
@@ -180,7 +170,8 @@ def _check_pairing(root: Path) -> list[str]:
 def validate_claude_p_retry_wrapper(failed: list[str]) -> None:
     """Enforce that every `claude -p` invocation in CI workflows and composite actions routes through
     scripts/ci/claude_p_retry.sh,
-    and that every claude_p_retry.sh call-site job is paired with the telemetry-ci-capture action (or a pending exemption).
+    and that every claude_p_retry.sh call-site job is paired with the telemetry-ci-capture action
+    (or an exempt row of config/agents.yaml).
 
     Parity with _TRANSIENT_CLAUDE_SIGNATURES (this file) and scripts/ci/claude_p_retry.sh.
     Decision 73: validate.py is the single source of truth for CI checks. Decision 92.
@@ -202,4 +193,4 @@ def validate_claude_p_retry_wrapper(failed: list[str]) -> None:
         print(f"  FAIL: {problem}")
         failed.append(f"claude_p_retry capture pairing: {problem}")
     if not problems:
-        print("  PASS: every claude_p_retry.sh call site is paired with telemetry-ci-capture or a pending exemption")
+        print("  PASS: every claude_p_retry.sh call site is paired with telemetry-ci-capture or an exemption")

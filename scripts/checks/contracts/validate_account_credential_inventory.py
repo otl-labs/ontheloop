@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.checks import _common, registry
+from scripts.contract_rules import parse_yaml
 
 _CONTRACT = "docs/contracts/account-credential-inventory.yaml"
 _LABEL = "Account credential inventory"
@@ -47,9 +48,7 @@ _PAYER_FOR_STATUS = {
 def load_contract(repo_root: Path) -> dict | None:
     """Parsed contract, or None after registry.skipped() when it is missing or unparseable."""
     try:
-        import yaml
-
-        data = yaml.safe_load((repo_root / _CONTRACT).read_text(encoding="utf-8"))
+        data = parse_yaml((repo_root / _CONTRACT).read_text(encoding="utf-8"))
     except Exception as exc:  # noqa: BLE001 -- never raise at check time
         registry.skipped(f"{_CONTRACT} unreadable: {type(exc).__name__}")
         return None
@@ -215,24 +214,33 @@ def _resolve_node(node: Any, parts: list[str]) -> bool:
     return False
 
 
-def _ref_resolves(root: Path, ref: str) -> bool:
+_UNPARSEABLE = object()
+
+
+def _ref_resolves(root: Path, ref: str, *, parsed: dict[Path, Any] | None = None) -> bool:
     path, _, dotted = ref.partition("#")
     target = (root / path).resolve()
     if not dotted or not target.is_relative_to(root.resolve()) or not target.is_file():
         return False
-    try:
-        import yaml
-
-        node = yaml.safe_load(target.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 -- an unparseable target is an unresolved ref
+    if parsed is not None and target in parsed:
+        node = parsed[target]
+    else:
+        try:
+            node = parse_yaml(target.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 -- an unparseable target is an unresolved ref
+            node = _UNPARSEABLE
+        if parsed is not None:
+            parsed[target] = node
+    if node is _UNPARSEABLE:
         return False
     return _resolve_node(node, dotted.split("."))
 
 
 def _check_refs_and_follows(root: Path, entries: dict[str, dict], failed: list[str]) -> None:
     """Invariants (4) and (5)."""
+    parsed: dict[Path, Any] = {}
     for rid, row in entries.items():
-        if "ref" in row and not _ref_resolves(root, str(row["ref"])):
+        if "ref" in row and not _ref_resolves(root, str(row["ref"]), parsed=parsed):
             failed.append(f"{_LABEL}: {rid}: ref {row['ref']!r} does not resolve")
         if "expires" in row and _date(row["expires"]) is None:
             failed.append(f"{_LABEL}: {rid}: expires is not an ISO date")
@@ -288,9 +296,7 @@ def _base_contract(root: Path) -> dict | None:
     if result.returncode != 0:
         return None
     try:
-        import yaml
-
-        data = yaml.safe_load(result.stdout)
+        data = parse_yaml(result.stdout)
     except Exception:  # noqa: BLE001 -- an unparseable base skips the invariant
         return None
     return data if isinstance(data, dict) else None

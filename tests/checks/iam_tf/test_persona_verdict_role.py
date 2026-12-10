@@ -234,10 +234,15 @@ _EXPECTED_SIDS = {
     "TelemetryWriterUrlParameterRead": (["ssm:GetParameter"], [f"{_SSM}/agent-platform/ducklake/telemetry_writer_url"]),
     "TelemetryWriterInvoke": (["lambda:InvokeFunctionUrl"], [_WRITER, f"{_WRITER}:*"]),
     "TelemetryWriterInvokeViaUrlOnly": (["lambda:InvokeFunction"], [_WRITER, f"{_WRITER}:*"]),
+    "TranscriptStagingPut": (
+        ["s3:PutObject"],
+        ["${aws_s3_bucket.data_lake.arn}/${local.transcript_staging_persona_verdict_prefix}/*"],
+    ),
 }
+_STAGING_SID = "TranscriptStagingPut"
+_STAGING_ATTRIBUTES = ["sid", "effect", "actions", "resources"]
 _FORBIDDEN_POLICY_TEXT = (
     "secretsmanager",
-    "s3:",
     "telemetry-writer-smoke",
     "smoke_function",
     "telemetry-reader",
@@ -324,6 +329,12 @@ def policy_problems(text: str) -> list[str]:
         and re.search(r'values\s*=\s*\["true"\]', via[2])
     ):
         problems.append("TelemetryWriterInvokeViaUrlOnly lacks the Bool lambda:InvokedViaFunctionUrl condition")
+    staging = seen.get(_STAGING_SID)
+    rest = _strip_comments(doc).replace(staging[2], "") if staging is not None else _strip_comments(doc)
+    if "s3:" in rest:
+        problems.append(f"document names s3: outside {_STAGING_SID}")
+    if staging is not None and re.findall(r"^\s*(\w+)\s*=", staging[2], re.M) != _STAGING_ATTRIBUTES:
+        problems.append(f"{_STAGING_SID} attributes are not exactly {_STAGING_ATTRIBUTES}")
     problems += [f"document names {t}" for t in _FORBIDDEN_POLICY_TEXT if t in _strip_comments(doc)]
     return problems
 
@@ -367,7 +378,7 @@ def test_trust_is_one_environment_and_workflow_bound_statement() -> None:
     assert trust_problems(_read(_ROLE_FILE)) == []
 
 
-def test_policy_is_exactly_the_four_statements() -> None:
+def test_policy_is_exactly_the_five_statements() -> None:
     assert policy_problems(_read(_ROLE_FILE)) == []
 
 
@@ -413,6 +424,30 @@ def test_red_policy() -> None:
     assert policy_problems(base.replace(f'      "{_WRITER}",\n', f'      "{_WRITER}",\n      {smoke}', 1))
     no_condition = re.sub(r"\n    condition \{.*?\n    \}\n", "\n", base, count=1, flags=re.S)
     assert any("Bool" in p for p in policy_problems(no_condition))
+
+
+def test_red_staging_statement() -> None:
+    base = _read(_ROLE_FILE)
+    other_s3 = (
+        '  statement {\n    sid       = "Other"\n    effect    = "Allow"\n'
+        '    actions   = ["s3:GetObject"]\n    resources = ["*"]\n  }\n\n'
+    )
+    assert policy_problems(base.replace("  statement {\n", other_s3 + "  statement {\n", 1))
+    stray = base.replace('actions = ["lambda:InvokeFunctionUrl"]', 'actions = ["lambda:InvokeFunctionUrl", "s3:GetObject"]')
+    assert stray != base
+    assert any("outside" in p for p in policy_problems(stray))
+    staged = 'actions   = ["s3:PutObject"]'
+    assert staged in base
+    for mutated in (
+        base.replace(staged, 'actions   = ["s3:PutObject", "s3:GetObject"]'),
+        base.replace("${local.transcript_staging_persona_verdict_prefix}/*", "${local.transcript_staging_data_prefix}/*"),
+        base.replace(staged, staged + '\n    not_actions = ["s3:GetObject"]'),
+        base.replace(
+            staged, staged + '\n    condition {\n      test = "Bool"\n      variable = "x"\n      values = ["y"]\n    }'
+        ),
+    ):
+        assert mutated != base
+        assert policy_problems(mutated)
 
 
 def test_red_readers() -> None:

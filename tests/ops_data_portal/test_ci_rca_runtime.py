@@ -22,8 +22,8 @@ import pytest
 duckdb = pytest.importorskip("duckdb")
 from pydantic import ValidationError  # noqa: E402
 
-from scripts.ops_portal import ci_rca_schema as _ci_rca_schema_mod  # noqa: E402
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS  # noqa: E402
+from tests.fixtures.portal_project import use_portal_root  # noqa: E402
 
 _CI_RCA_FIELDS = {
     **_VALID_FIELDS,
@@ -123,7 +123,7 @@ class TestCiRcaCrossCheckSpine:
 
         ctx = self._ctx_v2()
         ctx["evidence_bundle_ref"] = {"sha256": "a" * 64, "s3_uri": "", "upload_status": "ok"}
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)  # should not raise
 
     def test_sha256_mismatch_always_loud_fails(self, tmp_path):
@@ -140,7 +140,7 @@ class TestCiRcaCrossCheckSpine:
         )
         ctx = self._ctx_v2()
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="SHA-256 mismatch"):
                 p._run_ci_rca_cross_check(ctx)
 
@@ -152,11 +152,11 @@ class TestCiRcaCrossCheckSpine:
         ctx = self._ctx_v2(earliest_viable_gate="pre")
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
+            use_portal_root(tmp_path),
         ):
             with pytest.raises(ValueError, match="check-1"):
                 p._run_ci_rca_cross_check(ctx)
@@ -169,12 +169,11 @@ class TestCiRcaCrossCheckSpine:
         ctx = self._ctx_v2(earliest_viable_gate="pre")
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
-        with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
-        ):
+        p._ci_rca_strict_mode_cache = None  # the warn read above cached this same path
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="check-2"):
                 p._run_ci_rca_cross_check(ctx)
 
@@ -187,11 +186,11 @@ class TestCiRcaCrossCheckSpine:
         ctx["detection_gap"]["escape_mode"] = "tier_misplaced"
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
+            use_portal_root(tmp_path),
         ):
             with pytest.raises(ValueError, match="check-3"):
                 p._run_ci_rca_cross_check(ctx)
@@ -206,11 +205,11 @@ class TestCiRcaCrossCheckSpine:
         ctx["detection_gap"]["escape_mode"] = "tier_misplaced"
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
+            use_portal_root(tmp_path),
         ):
             with pytest.raises(ValueError, match="check-3"):
                 p._run_ci_rca_cross_check(ctx)
@@ -225,11 +224,11 @@ class TestCiRcaCrossCheckSpine:
         ctx = self._ctx_v2()  # detection_gap carries no escape_mode key -- agent_escape is None
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
+            use_portal_root(tmp_path),
         ):
             p._run_ci_rca_cross_check(ctx)  # must not raise
 
@@ -242,11 +241,11 @@ class TestCiRcaCrossCheckSpine:
         ctx["detection_gap"]["gap_explanation"] = "author did not run the tests before merging"
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
+            use_portal_root(tmp_path),
         ):
             with pytest.raises(ValueError, match="check-4"):
                 p._run_ci_rca_cross_check(ctx)
@@ -260,7 +259,7 @@ class TestCiRcaCrossCheckSpine:
         ctx["detection_gap"]["escape_mode"] = "tier_misplaced"
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)  # must not raise
 
     def test_emit_dir_reachable_when_absent_from_pending_dir(self, tmp_path, monkeypatch):
@@ -292,18 +291,17 @@ class TestCiRcaCrossCheckSpine:
         ctx = self._ctx_v2(earliest_viable_gate="pre")  # deliberately disagrees with bundle's "CI"
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)  # warn mode: must not raise
         assert ctx["warn_mode_reject"]["reasons"] == ["cross_check_check_2"]
 
         ctx2 = self._ctx_v2(earliest_viable_gate="pre")
         ctx2["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
-        with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
-        ):
+        p._ci_rca_strict_mode_cache = None  # the warn read above cached this same path
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="check-2"):
                 p._run_ci_rca_cross_check(ctx2)
 

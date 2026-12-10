@@ -258,7 +258,7 @@ def test_maintenance_policy_absent_from_sidecar_raises(tmp_path: Path) -> None:
     maintenance_policy must raise (KeyError), never silently emit a projection without it."""
     sidecar_path = _ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
     sidecar = yaml.safe_load(sidecar_path.read_text(encoding="utf-8"))
-    del sidecar["maintenance_policy"]
+    del sidecar["adapters"]["ducklake"]["maintenance_policy"]
     tmp_sidecar = tmp_path / "field_semantics.static.yaml"
     tmp_sidecar.write_text(yaml.dump(sidecar), encoding="utf-8")
 
@@ -583,3 +583,24 @@ def test_table_rule_projection_fails_closed() -> None:
             proj_mod._table_rules("t", intents, columns)
     grouped = proj_mod._table_rules("t", {"body": {"exactly_one_of": {"fields": ["body", "blob"]}}}, columns)
     assert grouped == {"exactly_one_of": [["body", "blob"]]}
+
+
+_STAGED_RULE = {"mask_profile": "write_time", "on_hit": "refuse_object"}
+
+
+def _transcripts(**kwargs):
+    doc = load_contract(_CONTRACTS_DIR / "telemetry_transcripts.yaml")
+    return _project(
+        "telemetry_transcripts", resolve_refs(doc, _CONTRACTS_DIR), partition_by=doc.governance.partition_by, **kwargs
+    )
+
+
+def test_staged_path_rules_project_verbatim_and_fail_closed() -> None:
+    assert _transcripts(staged_path_rules={"v": _STAGED_RULE})["staged_path_rules"] == {"v": _STAGED_RULE}
+    assert "staged_path_rules" not in _transcripts()
+    for bad in ({"v": {"mask_profile": "write_time"}}, {"v": {**_STAGED_RULE, "x": 1}}, {"v": "write_time"}):
+        with pytest.raises(ValueError, match="staged_path_rules"):
+            _transcripts(staged_path_rules=bad)
+    ops = generate()["ops_tables"]
+    assert ops["telemetry_transcripts"]["staged_path_rules"] == {"ingest_staged_transcripts": _STAGED_RULE}
+    assert "staged_path_rules" not in ops["telemetry_sessions"]

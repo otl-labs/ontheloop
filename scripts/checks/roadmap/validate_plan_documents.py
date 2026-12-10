@@ -8,7 +8,13 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from scripts.checks import _common, registry
-from scripts.checks.roadmap import _plan_category_verdicts, _plan_critique_end, _plan_rescout_wiring, _plan_sidecar_approval
+from scripts.checks.roadmap import (
+    _plan_category_verdicts,
+    _plan_critique_end,
+    _plan_render_refusal,
+    _plan_rescout_wiring,
+    _plan_sidecar_approval,
+)
 from scripts.roadmap import approved_text_provenance as prov
 
 _NON_BEHAVIOR_PREFIXES = ("tests/", "docs/plans/")
@@ -244,6 +250,7 @@ def validate_plan_documents(
                 approval_failures, approval_advisories = _approval_gaps(path, doc, wording_base, in_push, deadline)
                 errors += approval_failures
                 advisories += approval_advisories
+            errors += _plan_render_refusal.run(path, doc, _common.ROOT, sidecar_slugs)
             (errors if on_plan_pr else advisories).extend(gaps)
             if path.name in added_names:
                 span = context_block_lines(path)

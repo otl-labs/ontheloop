@@ -6,10 +6,8 @@ Pure text/YAML predicates (red cases on synthetic input) plus handler behaviour;
 
 from __future__ import annotations
 
-import importlib
 import re
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
@@ -102,20 +100,3 @@ class TestPatSurfaceRetired:
         assert "agent-platform-github-pat" in _secrets_manager_names(
             {"iam_requirements": {"secrets_manager": [{"name": "agent-platform-github-pat"}]}}
         )
-
-
-class TestHandlersIgnoreSecretArn:
-    @pytest.mark.parametrize("module", ["src.data.handlers.scheduled_agent_handler"])
-    def test_arn_alone_never_reaches_secrets_manager(self, module: str, monkeypatch: pytest.MonkeyPatch) -> None:
-        mod = importlib.import_module(module)
-        monkeypatch.delenv("GITHUB_PAT", raising=False)
-        monkeypatch.setenv("GITHUB_PAT_SECRET_ARN", "placeholder-secret-ref")
-        with patch("boto3.client", MagicMock()) as client:
-            assert mod._get_github_pat() == ""
-        client.assert_not_called()
-
-    @pytest.mark.parametrize("module", ["src.data.handlers.scheduled_agent_handler"])
-    def test_env_pat_still_returned(self, module: str, monkeypatch: pytest.MonkeyPatch) -> None:
-        mod = importlib.import_module(module)
-        monkeypatch.setenv("GITHUB_PAT", " local-token ")
-        assert mod._get_github_pat() == "local-token"

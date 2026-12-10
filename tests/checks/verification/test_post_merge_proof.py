@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+import yaml
 
 from scripts.checks.verification import post_merge_proof as pmp
 from scripts.checks.verification import proof_file as pf
@@ -152,3 +153,107 @@ def test_evidence_shapes_refuse_an_empty_list_and_a_root_flip_reads_its_files(tm
     first = pr.commit(root, "everything in one root commit")
     proof = {"plan": pr.SLUG, "implementation_merge": first, "rows": []}
     assert pmp.implementation_merge_errors(pr.plan_mapping(declared=True), proof, root, "HEAD") == []
+
+
+def _gated(command, bundled=("rec-1",), gated=True):
+    step = {"step": 1, "after_merge": True, "command": command}
+    if gated:
+        step["after_merge_due_days"] = 7
+    return {"bundled_recommendations": list(bundled), "verification_plan": [step]}
+
+
+def test_circular_steps_flags_only_own_bundled_rec_names():
+    assert pmp.circular_steps(_gated("read rec-1 closed")) != []
+    assert pmp.circular_steps(_gated("git log --grep 'Resolves: rec-1'")) != []
+    assert pmp.circular_steps(_gated("pytest tests/x.py::test_y")) == []
+    assert pmp.circular_steps(_gated("read rec-10 closed")) == []
+    assert pmp.circular_steps(_gated("read rec-2 closed")) == []
+    assert pmp.circular_steps(_gated("read rec-1 closed", gated=False)) == []
+    assert pmp.circular_steps(_gated("read rec-1 closed", bundled=())) == []
+    assert pmp.circular_steps({"verification_plan": ["junk", {"step": 1, "after_merge_due_days": 3}]}) == []
+    assert pmp.circular_steps(_gated("read REC-1 closed")) == []
+
+
+def test_circular_steps_fails_closed_on_malformed_input():
+    bare = _gated("x")
+    bare["bundled_recommendations"] = "rec-1"
+    assert len(pmp.circular_steps(bare)) == 1
+    assert len(pmp.circular_steps(_gated(None))) == 1
+    assert len(pmp.circular_steps(_gated(["a"]))) == 1
+    null = _gated("read rec-1")
+    null["bundled_recommendations"] = None
+    assert pmp.circular_steps(null) == []
+
+
+def test_circular_cli_exit_codes(tmp_path, capsys):
+    bad, good = tmp_path / "bad.yaml", tmp_path / "good.yaml"
+    bad.write_text(yaml.safe_dump(_gated("read rec-1 closed")), encoding="utf-8")
+    good.write_text(yaml.safe_dump(_gated("pytest x")), encoding="utf-8")
+    assert pmp.main(["--circular", str(bad)]) == 1
+    assert "only at the first all-PASS proof merge" in capsys.readouterr().out
+    assert pmp.main(["--circular", str(good)]) == 0
+    assert pmp.main(["--circular", str(tmp_path / "missing.yaml")]) == 2
+    scalar = tmp_path / "scalar.yaml"
+    scalar.write_text("just text\n", encoding="utf-8")
+    assert pmp.main(["--circular", str(scalar)]) == 2
+    assert pmp.main([]) == 2
+
+
+def _post_deploy(command, *, step=2, bundled=("rec-1",), **extra):
+    row = {"step": step, "phase": "post-deploy", "command": command, **extra}
+    return {"bundled_recommendations": list(bundled), "verification_plan": [row]}
+
+
+def test_own_rec_read_steps_flags_only_new_ungated_post_deploy_reads():
+    assert pmp.own_rec_read_steps(_post_deploy("read rec-1 closed"), None) != []
+    assert pmp.own_rec_read_steps(_post_deploy("git log --grep 'Resolves.*rec-1'"), None) != []
+    two = _post_deploy("read rec-1 closed")
+    two["verification_plan"].append({"step": 3, "phase": "post-deploy", "command": "read rec-1 closed"})
+    assert len(pmp.own_rec_read_steps(two, None)) == 2
+    unchanged = _post_deploy("read rec-1 closed")
+    assert pmp.own_rec_read_steps(unchanged, unchanged) == []
+    edited = pmp.own_rec_read_steps(_post_deploy("read rec-1 closed now"), unchanged)
+    assert edited != [] and "step 2" in edited[0] and "rec-1" in edited[0] and "step_shapes" in edited[0]
+    added = unchanged | {
+        "verification_plan": unchanged["verification_plan"]
+        + [_post_deploy("read rec-1")["verification_plan"][0] | {"step": 3}]
+    }
+    assert len(pmp.own_rec_read_steps(added, unchanged)) == 1
+    pre = {"bundled_recommendations": ["rec-1"], "verification_plan": [{"step": 1, "phase": "pre-deploy", "command": "rec-1"}]}
+    assert pmp.own_rec_read_steps(pre, None) == []
+    assert pmp.own_rec_read_steps(_post_deploy("read rec-1 closed", after_merge=True, after_merge_due_days=3), None) == []
+    assert pmp.own_rec_read_steps(_post_deploy("read rec-1 closed", after_merge_due_days=3), None) == []
+    assert pmp.own_rec_read_steps(_post_deploy("read rec-2 closed"), None) == []
+    assert pmp.own_rec_read_steps(_post_deploy("read rec-10 closed"), None) == []
+    assert pmp.own_rec_read_steps(_post_deploy("read REC-1 closed"), None) == []
+    assert pmp.own_rec_read_steps(_post_deploy("read rec-1 closed", bundled=()), None) == []
+
+
+def test_own_rec_read_steps_fails_closed_on_malformed_input():
+    assert pmp.own_rec_read_steps({"bundled_recommendations": "rec-1"}, None) != []
+    assert pmp.own_rec_read_steps({"bundled_recommendations": [1]}, None) != []
+    bad = {"bundled_recommendations": ["rec-1"], "verification_plan": [{"step": 2, "phase": "post-deploy", "command": 7}]}
+    assert "not a string" in pmp.own_rec_read_steps(bad, None)[0]
+    assert pmp.own_rec_read_steps({"verification_plan": ["junk", {"step": 1}]}, None) == []
+    assert pmp.own_rec_read_steps(None, None) == []
+
+
+def test_gated_rec_closure_step_has_a_passable_route():
+    """rec-5927 acceptance: the prescribed form of a V3 proof-gated plan gives no reader a finding."""
+    from scripts.roadmap import vp_evidence
+    from scripts.roadmap.plan_document import PlanDocument
+    from tests.fixtures.plan_document_helpers import _mutate
+
+    proving = {
+        "step": 1, "phase": "post-deploy", "action": "a", "expected": "ok", "fix_if": "f", "hermetic": False,
+        "command": "git merge-base --is-ancestor <merge_sha> origin/main && pytest tests/x.py::test_y -q",
+        "after_merge": True, "after_merge_reason": "proves the merge", "after_merge_due_days": 3,
+    }  # fmt: skip
+    data = _mutate(verification_tier="V3", verification_plan=[proving], bundled_recommendations=["rec-1"])
+    assert pmp.circular_steps(data) == [] and pmp.own_rec_read_steps(data, None) == []
+    doc = PlanDocument.model_validate(data)
+    assert vp_evidence.due_days_findings({"p": doc}, (), {f"PLAN-{doc.slug}.yaml"}) == []
+    assert vp_evidence.pre_merge_post_deploy_steps(doc) == []
+    named = dict(proving, command=proving["command"] + " rec-1")
+    message = pmp.circular_steps(dict(data, verification_plan=[named]))[0]
+    assert "drop any rec-closed read" in message

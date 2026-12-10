@@ -2,9 +2,9 @@
 
 persona-request builds the one launcher request {persona, provider, input, key} on stdout: the OIDC token is
 claim-checked, the persona-verdict role is assumed, and the provider key is read from SSM in-process and written only to the
-pipe. persona-record reads the launcher's stdout result on stdin and writes results/<route>.json for post, plus the host-run
-sidecar and the telemetry rows file (never sent). Stdlib plus boto3, jsonschema and yaml; imports nothing from
-scripts.telemetry_capture, so post never loads it.
+pipe. persona-record (entry point scripts.personas.transcript_stage.record_main) reads the launcher's stdout result on
+stdin and writes results/<route>.json for post, plus the host-run sidecar and the telemetry rows file (never sent).
+Stdlib plus boto3, jsonschema and yaml; imports nothing from scripts.telemetry_capture, so post never loads it.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import jsonschema
 import yaml
 
 from scripts.personas import execute, oidc_assume, telemetry_rows
+from scripts.personas.keyed_reads import MAX_READS, not_examined, reads  # noqa: F401 - MAX_READS stays an attribute
 from scripts.personas.keyed_sequence import SELECTOR, retry_ordinal
 from src.persona_hosts import image_pin
 from src.turn_capture import host_run, refs, transcript
@@ -36,8 +37,6 @@ PROJECT_CONFIGURATION = "docs/contracts/project-configuration.yaml"
 KEY_ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
 JOB_ROLES = {"run": "primary", "run-fallback": "warm_fetched_escape_hatch"}
 SETTINGS = Path(".claude") / "settings.json"
-MAX_STDIN = 8 * 1024 * 1024
-MAX_READS = 2000
 TREE_CHUNK = 1 << 20
 ROUTE = re.compile(r"^[a-z][a-z0-9_]*$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -130,7 +129,7 @@ def prepared_request(work: Path, root: Path, env: Mapping[str, str] | None = Non
     return route, body
 
 
-def assume_role(env: Mapping[str, str]) -> dict[str, str]:
+def assume_role(env: Mapping[str, str], policy: str | None = None) -> dict[str, str]:
     """Claim-check the OIDC token and assume the persona-verdict role; only fixed marker lines reach stderr."""
     try:
         with contextlib.redirect_stdout(sys.stderr):
@@ -140,7 +139,7 @@ def assume_role(env: Mapping[str, str]) -> dict[str, str]:
             print(f"OIDC-CLAIMS sub={sub} job_workflow_ref={ref}", flush=True)
             if not sub.endswith(ENV_SUFFIX) or ref != env.get("GITHUB_REPOSITORY", "") + WORKFLOW_REF:
                 raise Refusal("claims")
-            outcome = oidc_assume.assume(oidc_assume.ROLE, jwt, env)
+            outcome = oidc_assume.assume(oidc_assume.ROLE, jwt, env, policy)
             oidc_assume.report(oidc_assume.ROLE, "ok", outcome)
     except oidc_assume.OidcError:
         raise Refusal("oidc") from None
@@ -149,13 +148,55 @@ def assume_role(env: Mapping[str, str]) -> dict[str, str]:
     return outcome.credentials
 
 
-def _ssm_value(creds: Mapping[str, str], region: str, parameter: str) -> str:
-    session = boto3.Session(
+def _session(creds: Mapping[str, str], region: str) -> boto3.Session:
+    return boto3.Session(
         aws_access_key_id=creds["AccessKeyId"],
         aws_secret_access_key=creds["SecretAccessKey"],
         aws_session_token=creds["SessionToken"],
         region_name=region,
     )
+
+
+def stage_put(env: Mapping[str, str], region: str, bucket: str, key: str, body: bytes, policy: str) -> str:
+    """Re-assume the persona-verdict role under the one-key session policy, then put; "assume" when the role cannot be had."""
+    try:
+        creds = assume_role(env, policy)
+    except Refusal:
+        return "assume"
+    return put_staged(creds, region, bucket, key, body)
+
+
+def put_staged(creds: Mapping[str, str], region: str, bucket: str, key: str, body: bytes) -> str:
+    """One create-only put of the staged transcript: "staged" (200 or 412) or a failed class; never raises."""
+    try:
+        config = boto3.session.Config(
+            region_name=region,
+            s3={"addressing_style": "virtual"},
+            connect_timeout=3,
+            read_timeout=10,
+            retries={"total_max_attempts": 2},
+        )
+        client = _session(creds, region).client("s3", region_name=region, config=config)
+        client.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json", IfNoneMatch="*")
+    except Exception as exc:  # noqa: BLE001 - classified by status and class name only
+        response = getattr(exc, "response", None)
+        meta = response.get("ResponseMetadata") if isinstance(response, dict) else None
+        status = meta.get("HTTPStatusCode") if isinstance(meta, dict) else None
+        name = type(exc).__name__
+        if status == 412:
+            return "staged"
+        if status in (401, 403):
+            return "denied"
+        if "Timeout" in name:
+            return "timeout"
+        if "Connect" in name or "Endpoint" in name:
+            return "network"
+        return "error"
+    return "staged"
+
+
+def _ssm_value(creds: Mapping[str, str], region: str, parameter: str) -> str:
+    session = _session(creds, region)
     try:
         value = session.client("ssm", region_name=region).get_parameter(Name=parameter, WithDecryption=True)
         key = value["Parameter"]["Value"]
@@ -307,7 +348,7 @@ def sidecar_bytes(env: Mapping[str, str], root: Path, agent: str) -> bytes | Non
         "schema_version": host_run.SCHEMA_VERSION,
         "project_ref": ref,
         "agent": agent,
-        "content_policy": "withheld",
+        "content_policy": "full",
         "host": host,
     }
     return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -319,7 +360,7 @@ def run_ref(env: Mapping[str, str]) -> str | None:
     ordinal = retry_ordinal(env)
     if not (DIGITS.match(run_id) and ATTEMPT.match(attempt) and job in JOB_ROLES) or ordinal is None:
         return None
-    host = host_run.HostRun("", "", "withheld", run_id, attempt, job, ordinal, "workflow_run", "", WORKFLOW_PATH, "", "", None)
+    host = host_run.HostRun("", "", "full", run_id, attempt, job, ordinal, "workflow_run", "", WORKFLOW_PATH, "", "", None)
     return refs.litellm_run_ref(refs.litellm_root_ref(host_run.render_host_run_ref(host)))
 
 
@@ -432,50 +473,6 @@ def record(env: Mapping[str, str], work: Path, root: Path, raw: bytes) -> int:
     return code
 
 
-def _reads(events: Any) -> tuple[list[dict[str, Any]], bool] | None:
-    turns = events.get("turns") if isinstance(events, dict) else None
-    if not isinstance(turns, list):
-        return None
-    reads: list[dict[str, Any]] = []
-    dropped = False
-    for turn in turns:
-        rows = turn.get("reads") if isinstance(turn, dict) else None
-        if rows is None:
-            continue
-        if not isinstance(rows, list):
-            return None
-        for row in rows:
-            if not isinstance(row, dict):
-                return None
-            if len(reads) >= MAX_READS:
-                dropped = True
-            else:
-                reads.append(row)
-    return reads, dropped
-
-
-def _clean_path(value: Any) -> str:
-    return "/".join(p for p in str(value).split("/") if p not in ("", "."))
-
-
-def _not_examined(body: Any, reads: list[dict[str, Any]]) -> list[str] | None:
-    hits = body.get("reference_hits") if isinstance(body, dict) else None
-    if not isinstance(hits, dict):
-        return None
-    read = {
-        _clean_path(r.get("path"))
-        for r in reads
-        if r.get("tree") == "head" and r.get("op") == "read" and r.get("result") == "ok"
-    }
-    out: set[str] = set()
-    for term in hits.get("terms") or []:
-        for hit in (term.get("hits") or []) if isinstance(term, dict) else []:
-            path = _clean_path(hit.get("path")) if isinstance(hit, dict) else ""
-            if path and hit.get("in_bundle") is False and path not in read:
-                out.add(path)
-    return sorted(out)
-
-
 def _record_routes(env: Mapping[str, str], work: Path) -> list[str] | None:
     """The routes this record covers: the one PERSONA_ROUTE names, else the listed ones; None for a refused selector."""
     doc = _json(work / "prepared" / "routes.json")
@@ -542,6 +539,7 @@ def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, An
         "timed_out": result["timed_out"],
         "stdout": result["stdout"],
         "image_digest": image_pin.load_pin(root).digest,
+        "content_status": c if (c := result.get("content_status")) in ("ok", "absent", "oversize_or_unreadable") else None,
     }
     if guidance:
         recorded["guidance"] = guidance
@@ -552,7 +550,7 @@ def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, An
         recorded["definition_sha256"] = digest if isinstance(digest, str) and HEX64.match(digest) else None
         recorded["served_models"] = served_models(result.get("events"))
         recorded["served_model"] = served_model(result.get("events"))
-    found = _reads(result.get("events"))
+    found = reads(result.get("events"))
     resolution = _json(work / "prepared" / "resolution.json")
     recorded["trees"] = {
         "head": resolution.get("head_sha") if isinstance(resolution, dict) else None,
@@ -564,13 +562,8 @@ def _record(env: Mapping[str, str], work: Path, root: Path, result: dict[str, An
         recorded["reads"] = found[0]
         if found[1]:
             recorded["reads_dropped"] = True
-        unseen = _not_examined(_json(work / "prepared" / f"input-{route}.json"), found[0])
+        unseen = not_examined(_json(work / "prepared" / f"input-{route}.json"), found[0])
         if unseen is not None:
             recorded["not_examined"] = unseen
     put(route, recorded)
     return 0
-
-
-def record_main(argv: Sequence[str] = ()) -> int:
-    raw = sys.stdin.buffer.read(MAX_STDIN + 1)
-    return record(os.environ, Path.cwd(), ROOT, raw if len(raw) <= MAX_STDIN else b"")

@@ -2,7 +2,7 @@
 # Machine-parseable config data (Decision 86 compliant -- not a prose-architecture doc).
 #
 # Contains four kinds of non-contract content spliced into the generated output:
-#   1. smoke section (tables/fields/derivation_timing/partition_transforms/connection_settings)
+#   1. adapters.ducklake (smoke_harness tables/fields/..., connection_settings, maintenance_policy)
 #   2. dormant ops_tables (ops_priority_queue, ops_execution_plans) --
 #      no Class A contract yet; included verbatim in the generated ops_tables block
 #   3. smoke_ops_tables (ops_smoke_events) -- append-only kernel proof (T1.14); no Class A
@@ -16,259 +16,262 @@
 # Editable home for all non-contract config.
 # field_semantics.yaml is pure generator output -- edit HERE, then re-run the generator.
 
-# ---------------------------------------------------------------------------
-# Maintenance policy matrix (compaction-scope-policy-matrix, Decision 191): declares, per table
-# CLASS x maintenance VERB, whether that verb applies and why. action_merge_ops enumerates the
-# production catalog UNFILTERED (no naming-convention predicate anywhere in the path), classifies
-# every discovered table via this same sidecar's write_mode declarations (src/common/
-# ducklake_maintenance_scope.py::classify_table), then consults this matrix cell to decide whether
-# to touch it. Both the class universe (scd2 | append_only | control | smoke_harness -- every
-# distinct write_mode value across ops_tables, PLUS smoke_harness when this sidecar declares a
-# `tables:` block -- Decision 191 amendment, PLAN-ducklake-smoke-harness-classification) and the
-# verb universe (VERB_UNIVERSE in ducklake_maintenance_scope.py) are DECLARED independently of
-# this matrix's own keys -- see
-# scripts/checks/contracts/validate_maintenance_policy_matrix.py, which fails the build if the
-# matrix is missing a cell, missing a reason on a false cell, or names a class outside the
-# declared universe. Regenerates into config/lambda/ducklake/field_semantics.yaml (the Lambda-
-# bundled asset) via scripts/schema_to_field_semantics.py's maintenance_policy passthrough --
-# EDIT HERE, never the generated file.
-#
-# CATALOG-WIDE VERBS TAKE NO CELL (production-gc-and-storage-stability, T2.18 c2). This matrix
-# governs PER-TABLE-SCOPED verbs only -- its production consumers are
-# scope.resolve_scope, called from src/lambdas/ducklake_maintenance/handler.py's merge_ops
-# dispatch (verb="merge_ops") and src/lambdas/ducklake_maintenance/partition_actions.py's
-# action_reconcile_partitions / action_rewrite_partition_layout (verb="reconcile_partitions" /
-# verb="rewrite_partition_layout", Decision 204) and src/common/ducklake_current_compaction.py's
-# compact_current_tables, called from merge_ops (verb="rewrite_current_deletes"). gc_ops (the production destructive-GC pass,
-# src/common/ducklake_gc_ops.py) is
-# CATALOG-WIDE: its live-set collection enumerates every table unconditionally and its destructive
-# primitives (expire_snapshots/cleanup_old_files/delete_orphaned_files) take a catalog, not a table
-# list, so no maintenance_policy cell could ever scope it -- excluding a class from a per-table
-# cell would not stop that class's files being expired/cleaned/orphan-deleted, it would only narrow
-# what the G1/G3 guards and referenced_missing can SEE. VERB_UNIVERSE therefore never gains a
-# gc_ops entry and this matrix never gains a gc_ops column.
-# ---------------------------------------------------------------------------
-maintenance_policy:
-  scd2:
-    merge_ops:
-      apply: true
-      reason: >-
-        Standard SCD2 history/current pair; the target of the every-6h non-destructive production
-        compaction cadence (Decision 88 cl.1(iii)).
-    reconcile_partitions:
-      apply: true
-      reason: >-
-        Decision 204: the history/current pair's live partition spec is compared to its declared
-        calendar-day spec and ALTERed on mismatch (no-op-free).
-    rewrite_partition_layout:
-      apply: true
-      reason: >-
-        Decision 204: a history table with legacy-scheme (day-of-month) files is re-laid onto the
-        declared calendar-day scheme under a row-preserving, digest-proven transaction; the verb
-        itself refuses a non-history table (current projections rebuild from history, Decision 81
-        cl.8).
-    rewrite_current_deletes:
-      apply: true
-      reason: >-
-        Decision 88 amended (PLAN-ops-current-table-compaction, rec-5179): the current side's
-        delete-bearing files are rewritten at an explicit delete threshold, proved row- and
-        digest-preserving, before the merge consolidates them; the verb itself skips a history side.
-  append_only:
-    merge_ops:
-      apply: true
-      reason: >-
-        History-only append table (no current projection); its live file count still grows with
-        write volume and benefits from the same non-destructive small-file compaction.
-    reconcile_partitions:
-      apply: true
-      reason: >-
-        Decision 204: same live-vs-declared partition comparison and ALTER as scd2 -- an
-        append-only table has no current projection to compare, only its one history table.
-    rewrite_partition_layout:
-      apply: true
-      reason: >-
-        Decision 204: the append-only table's history-class rows are re-laid onto the declared
-        calendar-day scheme by the same row-preserving, digest-proven transaction as scd2 history.
-    rewrite_current_deletes:
-      apply: false
-      reason: >-
-        An append-only table has no current projection and so no delete files to rewrite.
-  control:
-    merge_ops:
-      apply: true
-      reason: >-
-        rec-3762: a control table's live files also grow with churn -- ops_entity_counters is the
-        writer-owned entity-id allocation serialization point (Decision 84 I-2) and had never been
-        compacted because the naming-convention predicate this plan retires could not match it
-        (measured 2026-09-12: 26.5 percent of the catalog's live file set). Included by declared policy
-        cell, not a naming accident. OCC contention with concurrent allocation is verified
-        empirically by this plan's VP12 (a real merge window vs. a probe file_rec allocation), not
-        assumed away by exclusion.
-    reconcile_partitions:
-      apply: true
-      reason: >-
-        Decision 204: a control table's declared spec is its own identity partition -- comparing it
-        against the live spec still detects drift, even though the identity spec never changes in
-        practice.
-    rewrite_partition_layout:
-      apply: false
-      reason: >-
-        Decision 204: ops_entity_counters is the writer-internal entity-id allocation counter
-        (Decision 84 I-2); its identity partition spec never drifts, and a delete-all rewrite
-        transaction would contend with the same-table allocation serialization the counter exists
-        to provide.
-    rewrite_current_deletes:
-      apply: false
-      reason: >-
-        ops_entity_counters is the writer-internal entity-id allocation counter (Decision 84 I-2);
-        a rewrite would contend with the allocation serialization the counter exists to provide
-        (rec-5201).
-  smoke_harness:
-    merge_ops:
-      apply: true
-      reason: >-
-        Decision 191 amendment (PLAN-ducklake-smoke-harness-classification, rec-3864): bounds the
-        production-resident smoke-harness pair's live-file footprint left by operator-run churn
-        probes (Decision 88 egress). A probe overlapping a :30 pass may fail that one table's
-        merge under Decision 191's per-table isolation, surfacing as MergeOpsPassFailed --
-        accepted.
-    reconcile_partitions:
-      apply: false
-      reason: >-
-        The pair's partition layout is owned by its creator's create_scd2_tables force_recreate
-        from the declared spec and the deploy channel's --lambda-reader gate reads
-        ducklake_smoke_current; its drift is reported read-only (the `skipped` key), never
-        ALTERed.
-    rewrite_partition_layout:
-      apply: false
-      reason: >-
-        Same as reconcile_partitions: the pair's layout is owned by its creator's
-        create_scd2_tables force_recreate, never re-laid by this verb.
-    rewrite_current_deletes:
-      apply: true
-      reason: >-
-        Decision 88 amended (PLAN-ops-current-table-compaction): the production-resident smoke-harness
-        current table is the in-pass canary, compacted first; a probe overlapping the pass may fail
-        that one table under per-table isolation, surfacing as MergeOpsPassFailed -- accepted.
+adapters:
+  ducklake:
+    # ---------------------------------------------------------------------------
+    # Maintenance policy matrix (compaction-scope-policy-matrix, Decision 191): declares, per table
+    # CLASS x maintenance VERB, whether that verb applies and why. action_merge_ops enumerates the
+    # production catalog UNFILTERED (no naming-convention predicate anywhere in the path), classifies
+    # every discovered table via this same sidecar's write_mode declarations (src/common/
+    # ducklake_maintenance_scope.py::classify_table), then consults this matrix cell to decide whether
+    # to touch it. Both the class universe (scd2 | append_only | control | smoke_harness -- every
+    # distinct write_mode value across ops_tables, PLUS smoke_harness when this sidecar declares a
+    # `tables:` block -- Decision 191 amendment, PLAN-ducklake-smoke-harness-classification) and the
+    # verb universe (VERB_UNIVERSE in ducklake_maintenance_scope.py) are DECLARED independently of
+    # this matrix's own keys -- see
+    # scripts/checks/contracts/validate_maintenance_policy_matrix.py, which fails the build if the
+    # matrix is missing a cell, missing a reason on a false cell, or names a class outside the
+    # declared universe. Regenerates into config/lambda/ducklake/field_semantics.yaml (the Lambda-
+    # bundled asset) via scripts/schema_to_field_semantics.py's maintenance_policy passthrough --
+    # EDIT HERE, never the generated file.
+    #
+    # CATALOG-WIDE VERBS TAKE NO CELL (production-gc-and-storage-stability, T2.18 c2). This matrix
+    # governs PER-TABLE-SCOPED verbs only -- its production consumers are
+    # scope.resolve_scope, called from src/lambdas/ducklake_maintenance/handler.py's merge_ops
+    # dispatch (verb="merge_ops") and src/lambdas/ducklake_maintenance/partition_actions.py's
+    # action_reconcile_partitions / action_rewrite_partition_layout (verb="reconcile_partitions" /
+    # verb="rewrite_partition_layout", Decision 204) and src/common/ducklake_current_compaction.py's
+    # compact_current_tables, called from merge_ops (verb="rewrite_current_deletes"). gc_ops (the production destructive-GC pass,
+    # src/common/ducklake_gc_ops.py) is
+    # CATALOG-WIDE: its live-set collection enumerates every table unconditionally and its destructive
+    # primitives (expire_snapshots/cleanup_old_files/delete_orphaned_files) take a catalog, not a table
+    # list, so no maintenance_policy cell could ever scope it -- excluding a class from a per-table
+    # cell would not stop that class's files being expired/cleaned/orphan-deleted, it would only narrow
+    # what the G1/G3 guards and referenced_missing can SEE. VERB_UNIVERSE therefore never gains a
+    # gc_ops entry and this matrix never gains a gc_ops column.
+    # ---------------------------------------------------------------------------
+    maintenance_policy:
+      scd2:
+        merge_ops:
+          apply: true
+          reason: >-
+            Standard SCD2 history/current pair; the target of the every-6h non-destructive production
+            compaction cadence (Decision 88 cl.1(iii)).
+        reconcile_partitions:
+          apply: true
+          reason: >-
+            Decision 204: the history/current pair's live partition spec is compared to its declared
+            calendar-day spec and ALTERed on mismatch (no-op-free).
+        rewrite_partition_layout:
+          apply: true
+          reason: >-
+            Decision 204: a history table with legacy-scheme (day-of-month) files is re-laid onto the
+            declared calendar-day scheme under a row-preserving, digest-proven transaction; the verb
+            itself refuses a non-history table (current projections rebuild from history, Decision 81
+            cl.8).
+        rewrite_current_deletes:
+          apply: true
+          reason: >-
+            Decision 88 amended (PLAN-ops-current-table-compaction, rec-5179): the current side's
+            delete-bearing files are rewritten at an explicit delete threshold, proved row- and
+            digest-preserving, before the merge consolidates them; the verb itself skips a history side.
+      append_only:
+        merge_ops:
+          apply: true
+          reason: >-
+            History-only append table (no current projection); its live file count still grows with
+            write volume and benefits from the same non-destructive small-file compaction.
+        reconcile_partitions:
+          apply: true
+          reason: >-
+            Decision 204: same live-vs-declared partition comparison and ALTER as scd2 -- an
+            append-only table has no current projection to compare, only its one history table.
+        rewrite_partition_layout:
+          apply: true
+          reason: >-
+            Decision 204: the append-only table's history-class rows are re-laid onto the declared
+            calendar-day scheme by the same row-preserving, digest-proven transaction as scd2 history.
+        rewrite_current_deletes:
+          apply: false
+          reason: >-
+            An append-only table has no current projection and so no delete files to rewrite.
+      control:
+        merge_ops:
+          apply: true
+          reason: >-
+            rec-3762: a control table's live files also grow with churn -- ops_entity_counters is the
+            writer-owned entity-id allocation serialization point (Decision 84 I-2) and had never been
+            compacted because the naming-convention predicate this plan retires could not match it
+            (measured 2026-09-12: 26.5 percent of the catalog's live file set). Included by declared policy
+            cell, not a naming accident. OCC contention with concurrent allocation is verified
+            empirically by this plan's VP12 (a real merge window vs. a probe file_rec allocation), not
+            assumed away by exclusion.
+        reconcile_partitions:
+          apply: true
+          reason: >-
+            Decision 204: a control table's declared spec is its own identity partition -- comparing it
+            against the live spec still detects drift, even though the identity spec never changes in
+            practice.
+        rewrite_partition_layout:
+          apply: false
+          reason: >-
+            Decision 204: ops_entity_counters is the writer-internal entity-id allocation counter
+            (Decision 84 I-2); its identity partition spec never drifts, and a delete-all rewrite
+            transaction would contend with the same-table allocation serialization the counter exists
+            to provide.
+        rewrite_current_deletes:
+          apply: false
+          reason: >-
+            ops_entity_counters is the writer-internal entity-id allocation counter (Decision 84 I-2);
+            a rewrite would contend with the allocation serialization the counter exists to provide
+            (rec-5201).
+      smoke_harness:
+        merge_ops:
+          apply: true
+          reason: >-
+            Decision 191 amendment (PLAN-ducklake-smoke-harness-classification, rec-3864): bounds the
+            production-resident smoke-harness pair's live-file footprint left by operator-run churn
+            probes (Decision 88 egress). A probe overlapping a :30 pass may fail that one table's
+            merge under Decision 191's per-table isolation, surfacing as MergeOpsPassFailed --
+            accepted.
+        reconcile_partitions:
+          apply: false
+          reason: >-
+            The pair's partition layout is owned by its creator's create_scd2_tables force_recreate
+            from the declared spec and the deploy channel's --lambda-reader gate reads
+            ducklake_smoke_current; its drift is reported read-only (the `skipped` key), never
+            ALTERed.
+        rewrite_partition_layout:
+          apply: false
+          reason: >-
+            Same as reconcile_partitions: the pair's layout is owned by its creator's
+            create_scd2_tables force_recreate, never re-laid by this verb.
+        rewrite_current_deletes:
+          apply: true
+          reason: >-
+            Decision 88 amended (PLAN-ops-current-table-compaction): the production-resident smoke-harness
+            current table is the in-pass canary, compacted first; a probe overlapping the pass may fail
+            that one table under per-table isolation, surfacing as MergeOpsPassFailed -- accepted.
 
-# ---------------------------------------------------------------------------
-# Smoke table definitions (smoke schema drives the test harness)
-# ---------------------------------------------------------------------------
-tables:
-  history:
-    name: ducklake_smoke_history
-    purpose: append source-of-truth; one row per logical write attempt; deduplicated by ULID
-    partition: "year(created_timestamp), month(created_timestamp), day(created_timestamp)"
-    partition_timing: ALTER before first write (post-ALTER-only semantics, CD.33 M-5)
-    inlining: "ducklake_default_data_inlining_row_limit = 0 (smoke issue #921)"
+    smoke_harness:
+      # ---------------------------------------------------------------------------
+      # Smoke table definitions (smoke schema drives the test harness)
+      # ---------------------------------------------------------------------------
+      tables:
+        history:
+          name: ducklake_smoke_history
+          purpose: append source-of-truth; one row per logical write attempt; deduplicated by ULID
+          partition: "year(created_timestamp), month(created_timestamp), day(created_timestamp)"
+          partition_timing: ALTER before first write (post-ALTER-only semantics, CD.33 M-5)
+          inlining: "ducklake_default_data_inlining_row_limit = 0 (smoke issue #921)"
 
-  current:
-    name: ducklake_smoke_current
-    purpose: Type-1 write-through projection; one row per rec_id (latest version only)
-    partition: "bucket(8, rec_id)"
-    partition_timing: ALTER before first write
-    inlining: "ducklake_default_data_inlining_row_limit = 0"
+        current:
+          name: ducklake_smoke_current
+          purpose: Type-1 write-through projection; one row per rec_id (latest version only)
+          partition: "bucket(8, rec_id)"
+          partition_timing: ALTER before first write
+          inlining: "ducklake_default_data_inlining_row_limit = 0"
 
-fields:
-  ulid:
-    role: derived
-    sql_type: VARCHAR
-    nullable: false
-    derivation: >
-      Monotonic ULID minted once at op-start via python-ulid, OUTSIDE the OCC-retry loop.
-      Reused unchanged on every retry iteration.
-      Serves as the logical PK of the history table and the idempotency key:
-      MERGE INTO history ON ulid = source.ulid / WHEN NOT MATCHED THEN INSERT.
-    key_role: history logical PK; idempotency dedup key in the MERGE-on-ULID append
-    partition_role: none
-    verified_by: >
-      VP idempotency probe: same op retried N times -> identical ULID in every attempt ->
-      MERGE deduplicates to exactly 1 history row.
+      fields:
+        ulid:
+          role: derived
+          sql_type: VARCHAR
+          nullable: false
+          derivation: >
+            Monotonic ULID minted once at op-start via python-ulid, OUTSIDE the OCC-retry loop.
+            Reused unchanged on every retry iteration.
+            Serves as the logical PK of the history table and the idempotency key:
+            MERGE INTO history ON ulid = source.ulid / WHEN NOT MATCHED THEN INSERT.
+          key_role: history logical PK; idempotency dedup key in the MERGE-on-ULID append
+          partition_role: none
+          verified_by: >
+            VP idempotency probe: same op retried N times -> identical ULID in every attempt ->
+            MERGE deduplicates to exactly 1 history row.
 
-  rec_id:
-    role: input
-    sql_type: VARCHAR
-    nullable: false
-    derivation: null
-    description: >
-      Natural key supplied by the caller (e.g. a DynamoDB-allocated recommendation ID).
-      Validated present and non-empty by the schema gate.
-      For new records: must not already exist in the current projection (schema gate validates).
-      For updates: must already exist in current (schema gate validates).
-    key_role: natural key; MERGE key for current write-through projection
-    partition_role: bucket(8, rec_id) on ducklake_smoke_current
-    verified_by: >
-      VP current-uniqueness: same rec_id written twice -> exactly 1 current row,
-      exactly 2 history rows.
+        rec_id:
+          role: input
+          sql_type: VARCHAR
+          nullable: false
+          derivation: null
+          description: >
+            Natural key supplied by the caller (e.g. a DynamoDB-allocated recommendation ID).
+            Validated present and non-empty by the schema gate.
+            For new records: must not already exist in the current projection (schema gate validates).
+            For updates: must already exist in current (schema gate validates).
+          key_role: natural key; MERGE key for current write-through projection
+          partition_role: bucket(8, rec_id) on ducklake_smoke_current
+          verified_by: >
+            VP current-uniqueness: same rec_id written twice -> exactly 1 current row,
+            exactly 2 history rows.
 
-  created_timestamp:
-    role: derived
-    sql_type: TIMESTAMP WITH TIME ZONE
-    nullable: false
-    derivation: >
-      High-precision now() minted ONCE at op-start, OUTSIDE the OCC-retry loop.
-      On INSERT (new record): written as the creation time.
-      On UPDATE (existing record): the EXISTING value from current is CARRIED UNCHANGED --
-      it is NEVER re-stamped. This preserves the original insert time across all future versions.
-    key_role: none (non-key)
-    partition_role: year(created_timestamp), month(created_timestamp), day(created_timestamp) on ducklake_smoke_history
-    verified_by: >
-      VP partition probe: two rows sharing a day-of-month across a month/year boundary (e.g.
-      2026-01-24 and 2026-02-24) land in DISTINCT calendar-day partitions, not merged into one
-      day=24 partition (Decision 137) -> date-filter prunes correctly.
+        created_timestamp:
+          role: derived
+          sql_type: TIMESTAMP WITH TIME ZONE
+          nullable: false
+          derivation: >
+            High-precision now() minted ONCE at op-start, OUTSIDE the OCC-retry loop.
+            On INSERT (new record): written as the creation time.
+            On UPDATE (existing record): the EXISTING value from current is CARRIED UNCHANGED --
+            it is NEVER re-stamped. This preserves the original insert time across all future versions.
+          key_role: none (non-key)
+          partition_role: year(created_timestamp), month(created_timestamp), day(created_timestamp) on ducklake_smoke_history
+          verified_by: >
+            VP partition probe: two rows sharing a day-of-month across a month/year boundary (e.g.
+            2026-01-24 and 2026-02-24) land in DISTINCT calendar-day partitions, not merged into one
+            day=24 partition (Decision 137) -> date-filter prunes correctly.
 
-  last_updated_timestamp:
-    role: derived
-    sql_type: TIMESTAMP WITH TIME ZONE
-    nullable: false
-    derivation: >
-      High-precision now() minted ONCE at op-start, OUTSIDE the OCC-retry loop.
-      Stable across all retry iterations of the SAME write attempt.
-      Used for SCD2 ordering / tiebreak (together with ulid) to select the latest version.
-    key_role: SCD2 ordering key (tiebreak by ulid when timestamps collide)
-    partition_role: none
-    verified_by: >
-      VP: two retries of the same write -> same last_updated_timestamp in both attempts ->
-      latest-per-rec_id selection in current is deterministic.
+        last_updated_timestamp:
+          role: derived
+          sql_type: TIMESTAMP WITH TIME ZONE
+          nullable: false
+          derivation: >
+            High-precision now() minted ONCE at op-start, OUTSIDE the OCC-retry loop.
+            Stable across all retry iterations of the SAME write attempt.
+            Used for SCD2 ordering / tiebreak (together with ulid) to select the latest version.
+          key_role: SCD2 ordering key (tiebreak by ulid when timestamps collide)
+          partition_role: none
+          verified_by: >
+            VP: two retries of the same write -> same last_updated_timestamp in both attempts ->
+            latest-per-rec_id selection in current is deterministic.
 
-  payload:
-    role: input
-    sql_type: VARCHAR
-    nullable: true
-    derivation: null
-    description: >
-      Opaque business field stand-in (smoke table only; real ops_* fields are T2.19).
-      Optional -- may be null. Validated by the schema gate: unknown fields (not in this
-      contract) raise SchemaGateError; mis-typed fields raise SchemaGateError.
-    key_role: none
-    partition_role: none
-    verified_by: >
-      VP schema gate: a write with an unknown field key raises SchemaGateError;
-      a write with a mis-typed payload raises SchemaGateError.
+        payload:
+          role: input
+          sql_type: VARCHAR
+          nullable: true
+          derivation: null
+          description: >
+            Opaque business field stand-in (smoke table only; real ops_* fields are T2.19).
+            Optional -- may be null. Validated by the schema gate: unknown fields (not in this
+            contract) raise SchemaGateError; mis-typed fields raise SchemaGateError.
+          key_role: none
+          partition_role: none
+          verified_by: >
+            VP schema gate: a write with an unknown field key raises SchemaGateError;
+            a write with a mis-typed payload raises SchemaGateError.
 
-derivation_timing:
-  mint_outside_retry_loop:
-    - ulid               # monotonic ULID, reused on retry
-    - last_updated_timestamp  # stable timestamp, reused on retry
-  mint_on_first_insert_carry_on_update:
-    - created_timestamp  # minted at op-start; for updates, carried from existing current row
-  input_fields:
-    - rec_id
-    - payload
+      derivation_timing:
+        mint_outside_retry_loop:
+          - ulid               # monotonic ULID, reused on retry
+          - last_updated_timestamp  # stable timestamp, reused on retry
+        mint_on_first_insert_carry_on_update:
+          - created_timestamp  # minted at op-start; for updates, carried from existing current row
+        input_fields:
+          - rec_id
+          - payload
 
-partition_transforms:
-  history: "year(created_timestamp), month(created_timestamp), day(created_timestamp)"
-  current: "bucket(8, rec_id)"
+      partition_transforms:
+        history: "year(created_timestamp), month(created_timestamp), day(created_timestamp)"
+        current: "bucket(8, rec_id)"
 
-connection_settings:
-  ducklake_default_data_inlining_row_limit: 0
-  autoinstall_known_extensions: false
-  autoload_known_extensions: false
-  custom_extension_repository: ""
+    connection_settings:
+      ducklake_default_data_inlining_row_limit: 0
+      autoinstall_known_extensions: false
+      autoload_known_extensions: false
+      custom_extension_repository: ""
 
-# ---------------------------------------------------------------------------
-# Dormant ops_* tables (no Class A contract; included verbatim in generator output)
-# ---------------------------------------------------------------------------
+    # ---------------------------------------------------------------------------
+    # Dormant ops_* tables (no Class A contract; included verbatim in generator output)
+    # ---------------------------------------------------------------------------
 dormant_ops_tables:
   ops_priority_queue:
     status: dormant  # no producer (the retired executor was deleted, rec-5868); current-state is the Decision-70 latest-queue_run set

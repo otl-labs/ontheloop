@@ -168,6 +168,26 @@ class TestValidContracts:
         with pytest.raises(ValidationError):
             ContractGovernance.model_validate({"merge_key": "id", "unknown_key": "oops"})
 
+    def test_governance_staged_path_rules_validate(self) -> None:
+        rule = {"mask_profile": "write_time", "on_hit": "refuse_object"}
+        gov = ContractGovernance.model_validate({"staged_path_rules": {"ingest_staged_transcripts": rule}})
+        assert gov.staged_path_rules is not None
+        assert gov.staged_path_rules["ingest_staged_transcripts"].mask_profile == "write_time"
+        assert ContractGovernance().staged_path_rules is None
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            {"x": {"mask_profile": "write_time", "on_hit": "drop_row"}},
+            {"x": {"mask_profile": "write_time", "on_hit": "refuse_object", "extra": 1}},
+            {"x": {"on_hit": "refuse_object"}},
+            ["write_time"],
+        ],
+    )
+    def test_governance_staged_path_rules_refuse_bad_shapes(self, bad: object) -> None:
+        with pytest.raises(ValidationError):
+            ContractGovernance.model_validate({"staged_path_rules": bad})
+
     def test_verbspec_defaults(self) -> None:
         verb = VerbSpec()
         assert verb.payload_schema_ref is None

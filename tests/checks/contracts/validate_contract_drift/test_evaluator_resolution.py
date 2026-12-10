@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts.checks.contracts import _population
 from scripts.checks.contracts._evaluator_coverage import CoverageRow, LiveTable
 from scripts.contracts_schema import EvaluatorSpec
@@ -286,3 +288,17 @@ def test_gate_fails_closed_on_malformed_coverage_table_and_unknown_row(
     failed = []
     validate_contract_drift(failed, contracts_dir=contracts)
     assert len(failed) == 1 and "ghost.yaml" in failed[0], failed
+
+
+class TestIndexBuiltOncePerGateCall:
+    def test_gate_builds_the_index_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[Path] = []
+        real = _population.check_module_index
+
+        def spy(root: Path) -> dict[str, Path]:
+            calls.append(root)
+            return real(root)
+
+        monkeypatch.setattr(_population, "check_module_index", spy)
+        validate_contract_drift([])
+        assert len(calls) == 1

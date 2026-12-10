@@ -13,6 +13,7 @@ import re
 import sys
 import urllib.parse
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -27,8 +28,7 @@ from scripts.personas.dual_run.judge import Finding, HeadFacts, PrFacts, Review
 from scripts.personas.dual_run.registration import REF, Git, GitError, RegistrationError, make_git, tree_hash
 
 ROOT = Path(__file__).resolve().parents[3]
-
-
+_HEX = re.compile(r"^[0-9a-f]+$")
 CI_WORKFLOW = "ci.yml"
 UPDATE_BRANCH_MESSAGE = "Merge branch"
 
@@ -78,6 +78,7 @@ def reviews_by_head(
                 served_model=verdict.served_model,
                 run_outcome=verdict.run_outcome,
                 valid_verdicts=valid,
+                source_event_id=verdict.source_event_id,
             )
         )
     return out
@@ -143,6 +144,23 @@ def _single(get: Get, path: str) -> dict[str, Any]:
     if not isinstance(doc, dict):
         raise ReadError("bad_shape")
     return doc
+
+
+def key_abbreviated(prs: list[PrFacts], in_session: dict[str, list[Review]]) -> None:
+    """Attach each abbreviated (7 to 39 hex) in-session key to the one window head sha it uniquely prefixes.
+
+    Reuses the Review objects the dict already holds. Rebinds head.in_session (never appends in place): pr_facts
+    aliases the dict's own list for a full-sha key. No match or several distinct shas leaves the key unkeyed.
+    """
+    heads = [h for pr in prs for h in pr.heads]
+    for key, reviews in in_session.items():
+        if not 7 <= len(key) < 40 or not _HEX.match(key):
+            continue
+        matched = [h for h in heads if h.sha.startswith(key)]
+        if len({h.sha for h in matched}) != 1:
+            continue
+        for head in matched:
+            head.in_session = [*head.in_session, *reviews]
 
 
 def pr_facts(
@@ -279,6 +297,11 @@ def read_back(
                         "in_session_run_ref": h.in_session_run_ref,
                         "outcome": h.skip_reason or h.outcome,
                         "in_session_revise": h.detail.get("in_session_revise") if h.in_session_run_ref is not None else None,
+                        **(
+                            {"in_session_dropped": h.detail["in_session_dropped"]}
+                            if h.detail.get("in_session_dropped")
+                            else {}
+                        ),
                         **({"cite_difference": h.detail["cite_difference"]} if h.detail.get("cite_difference") else {}),
                         **({"alignment": h.detail["alignment"]} if h.detail.get("alignment") else {}),
                     }
@@ -298,6 +321,7 @@ def read_back(
         "variance": reads.variance,
         "divergent_high": [d for d in found if d["kind"] == "divergent_high"],
         "undisposed": undisposed,
+        "strengths": records.strengths(recs.valid, found, records.vocabularies(reg.row.disposition)),
     }
     if reg.row.unit == "plan_pr":
         heads = [h for p in reads.prs for h in p.heads]
@@ -369,7 +393,25 @@ def _show_at(git: Git, repo: str) -> plan_pairing.ShowAt:
     return at
 
 
-def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Path = ROOT) -> dict[str, object]:
+@dataclass
+class Window:
+    """The window's PR facts after the lanes' reviews are attached, plus what the read-back needs to count them."""
+
+    reg: registration.Registration
+    git: Git
+    repo: str
+    app_id: int
+    through: str
+    prs: list[PrFacts]
+    ctx: pairing.Context
+    docs: dict[int, dict[str, Any]]
+    lookback: str
+    named: Any
+    content: Any
+
+
+def window_facts(persona: str, day_from: str, day_to: str, profile: str | None, root: Path = ROOT) -> Window:
+    """Every window PR's facts with both lanes' reviews, plan-PR enrichment included (the read-back's reading glue)."""
     findings_read._days(day_from, day_to)
     git = make_git(root)
     reg = registration.load_registration(git, persona)
@@ -414,6 +456,7 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
     else:
         actions = reviews_by_head(actions_rows, key, "actions", valid)
     prs = [pr_facts(_github_get, repo, n, actions, in_session, index, docs[n]) for n in numbers]
+    key_abbreviated(prs, in_session)
     if reg.row.unit == "plan_pr":
         carried = {
             g["head_sha"]: plan_pairing.carried_origin(_github_get, repo, app_id, g["head_sha"], persona)
@@ -426,7 +469,13 @@ def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Pat
         for facts in prs:
             plan_pairing.enrich(facts, reg.row, persona, show_at, trees, rounds, carried, rescout)
     ctx = pairing.Context(reg.row, pairing.branch_prefixes(git), pairing.advisory_reader(git, persona))
-    outcomes = pair_window(prs, ctx)
+    return Window(reg, git, repo, app_id, through, prs, ctx, docs, min(lookback, day_from), named, content)
+
+
+def run(persona: str, day_from: str, day_to: str, profile: str | None, root: Path = ROOT) -> dict[str, object]:
+    win = window_facts(persona, day_from, day_to, profile, root)
+    reg, git, through = win.reg, win.git, win.through
+    outcomes = pair_window(win.prs, win.ctx)
     until = (datetime.fromisoformat(through).replace(tzinfo=UTC) + timedelta(days=1)).timestamp()
     return read_back(
         git,

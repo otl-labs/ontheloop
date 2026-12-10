@@ -10,10 +10,16 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import role_rel
 from scripts.roadmap.plan_document import PlanDocument, load
 
 PENDING_HEADING = "## Post-merge verification"
-EXEMPT_REL = "scripts/roadmap/due_days_exempt.yaml"
+
+
+def exempt_rel() -> str:
+    return role_rel("due_days_exempt")
+
+
 _Pairs = tuple[tuple[str, int], ...]
 
 
@@ -38,18 +44,18 @@ def parse_exempt(text: str) -> _Pairs:
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        raise ValueError(f"{EXEMPT_REL}: not valid YAML: {exc}") from exc
+        raise ValueError(f"{exempt_rel()}: not valid YAML: {exc}") from exc
     rows = data.get("exempt") if isinstance(data, dict) and set(data) == {"exempt"} else None
     if not isinstance(rows, list):
-        raise ValueError(f"{EXEMPT_REL}: must be a mapping whose only key is 'exempt', a list")
+        raise ValueError(f"{exempt_rel()}: must be a mapping whose only key is 'exempt', a list")
     pairs: list[tuple[str, int]] = []
     for row in rows:
         ok = isinstance(row, dict) and set(row) == {"slug", "step"}
         if not (ok and isinstance(row["slug"], str) and row["slug"] and type(row["step"]) is int):
-            raise ValueError(f"{EXEMPT_REL}: each row needs exactly slug (non-empty str) and step (int): {row!r}")
+            raise ValueError(f"{exempt_rel()}: each row needs exactly slug (non-empty str) and step (int): {row!r}")
         pairs.append((row["slug"], row["step"]))
     if len(set(pairs)) != len(pairs):
-        raise ValueError(f"{EXEMPT_REL}: duplicate (slug, step) pair")
+        raise ValueError(f"{exempt_rel()}: duplicate (slug, step) pair")
     return tuple(pairs)
 
 
@@ -80,7 +86,7 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def exemption_additions(root: Path, base: str) -> list[str]:
-    path = root / EXEMPT_REL
+    path = root / exempt_rel()
     if not path.is_file():
         return []
     try:
@@ -89,11 +95,11 @@ def exemption_additions(root: Path, base: str) -> list[str]:
         return [str(exc)]
     if not head:
         return []
-    if _git(root, "cat-file", "-e", f"{base}:{EXEMPT_REL}").returncode == 0:
-        shown = _git(root, "show", f"{base}:{EXEMPT_REL}")
+    if _git(root, "cat-file", "-e", f"{base}:{exempt_rel()}").returncode == 0:
+        shown = _git(root, "show", f"{base}:{exempt_rel()}")
         try:
             if shown.returncode != 0:
-                raise ValueError(f"{EXEMPT_REL}: git show at the base failed: {shown.stderr.strip()}")
+                raise ValueError(f"{exempt_rel()}: git show at the base failed: {shown.stderr.strip()}")
             before = set(parse_exempt(shown.stdout))
         except ValueError as exc:
             return [f"{exc}; the release valve is an operator merge of the repair (Decision 245 cl.3)"]
@@ -102,7 +108,7 @@ def exemption_additions(root: Path, base: str) -> list[str]:
             for slug, step in head
             if (slug, step) not in before
         ]
-    grep = _git(root, "grep", "-q", "due_days_exempt", base, "--", ".", ":(exclude)docs/plans/")
+    grep = _git(root, "grep", "-q", "due_days_exempt", base, "--", ".", f":(exclude){role_rel('plans')}")
     if grep.returncode == 1:
         return []
     if grep.returncode == 0:
@@ -120,7 +126,7 @@ def repo_due_days(
 ) -> tuple[list[str], list[str]]:
     if not real:
         return due_days_findings(docs, (), present_names), []
-    path = root / EXEMPT_REL
+    path = root / exempt_rel()
     try:
         pins = parse_exempt(path.read_text(encoding="utf-8")) if path.is_file() else ()
     except ValueError as exc:

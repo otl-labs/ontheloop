@@ -2,6 +2,366 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 304: A public-runner transcript reaches the catalog through one writer-read staged object (amends Decision 84 I-4, Decision 199 clause 5 and Decision 212 clause 4) (Decided)
+
+```yaml
+number: 304
+status: Decided
+decided_date: "2026-12-09"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 lets an object's bytes become catalog rows for the first time and clause 4 admits a bounded write
+    buffer; undone, verdict persona transcripts from public runners never reach the store.
+amends: [84, 199, 212]
+serves: [NS.5]
+plan: staged-transcript-ingest
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decision 199's 2026-10-04 Update sends any further content-tier change to a numbered Decision, and Decision 84
+    I-4 and Decision 212 cl.4 are ruled text; a governance note in ducklake_telemetry_writer.yaml (considered) cannot
+    amend either, and the writer contract's own claim-check rule is the text this entry overturns.
+```
+
+**Status:** Decided
+**Date:** 2026-12-09
+**Warehouse ID:** dec-304 (per Decision 84 backfill)
+
+**Problem:** The operator's rule (2026-12-07) is that everything an agent does and thinks is captured, wherever it
+runs (rec-6079). Verdict persona jobs on public GitHub runners may not call the telemetry writer (the rec-5358 ruling),
+so they stage their transcript under transcript-staging/, which only the telemetry writer role can read (Decision
+303, rec-6081). Today no object's bytes become catalog rows: ROADMAP T2.36 c2 and c4 and their guard test
+forbid it.
+
+**Intent:** A verdict persona run's full transcript reaches telemetry_transcripts through the telemetry writer's own
+row rules, with nothing of a bad object written and nothing silently lost.
+
+**Decision:**
+1. **One ingest path.** The telemetry writer's verb ingest_staged_transcripts is the one case where an object's bytes
+   become catalog rows (re-grounding T2.36 c2 and c4). Given a run's id, attempt, job and route, it builds the staging
+   key itself, reads that one object (no listing, no caller-supplied key) and appends its rows only through
+   append_request, so every row rule, the grain and the re-send collapse apply (Decisions 207, 210). The writer never
+   deletes the object; the staging expiry does.
+2. **Whole-object refusal.** A row of another run, a producer other than litellm, a malformed envelope or any hit of
+   the write-time mask, or a row any row-local rule refuses, refuses the whole object, and nothing of it is written
+   (Decision 210 cl.1): every row-local rule and the in-object grain check run over all of the object's rows before the
+   first write. A large object is written in several appends, so two failures can leave its earlier rows stored: a
+   transient failure, which a re-ingest completes by collapse, and a grain conflict with an already stored row, which
+   is red and partly written. The sweep stays red in both cases until the object is whole. The mask rule is a
+   write-path rule declared in telemetry_transcripts.yaml and bound to this path: rows from a public runner are
+   re-checked at the boundary that admits them, while the ordinary append path's producers mask at source (CD.40).
+3. **Content tier (amends 199 cl.5 and 212 cl.4).** On this path the writer itself spills a payload above 64 KiB into
+   its content-addressed blob root, which the existing check verifies before the row commits; above the 8 MiB cap the
+   row is a typed oversize omission whose identity is the staged, already-scrubbed payload's. The content blobs port
+   carries the staged read (read_staged) beyond payloads over 64 KiB, and the writer's own put of a spill (put_blob),
+   both provisional verbs (coupling PC-17).
+4. **Bounded buffer (amends 84 I-4).** The staged object is the one bounded exception to "no write buffering": the
+   writer pulls it, it expires 7 days after it is written, nothing is replayed after expiry, and a missed or refused
+   ingest turns the sweep red (rec-6170, Decision 298). Every other failed write still fails loudly at its call site.
+5. **Guards (Decision 235 cl.1).** The tests that enforced the old rule follow clause 1. Decision 235 cl.1 says
+   weakening to obtain green stays forbidden at every rung and a check red on the change is never eligible; neither
+   half bars this planned change, which follows a re-decided rule; the operator's approval of this entry is cl.1's
+   human approval. Beside its get_blob seam (rec-4291) the object-ingest guard admits only these calls,
+   each bound to its file and function: get_object in the staged store's _get_staged, put_object in the blob store's
+   put_blob, list_objects_v2 in count_objects, _exact_key_present and list_staged; only this verb calls the staged
+   read. It stays red on any other object read or writer S3 call. The writer's pinned verb list gains
+   ingest_staged_transcripts and nothing else; the blob-route contract test takes the port's two new verbs, the
+   rewritten claim-check rule and a dated T2.36 bracket; the write-time conformance test proves the two content_uri
+   rules on this path by the writer_derived refusal, since only the writer sets content_uri (Decision 244 cl.5).
+   It is no precedent for another seam.
+
+**Options considered:** inline-only rows with a typed omission above 64 KiB (rejected by the operator 2026-12-08: those
+payloads would be lost for good once the staged object expires); letting the sweep's CI role read staging and reuse
+the existing grant-and-append verbs (rejected: it reopens the staging fence); a separate ingest Lambda (rejected: a
+second writer principal and deploy channel for one path).
+
+**Coverage (Decision 181 cl.2):** cl.1 to cl.3 -- tests/lambdas/ducklake_telemetry_writer/test_telemetry_ingest.py and
+tests/common/test_ducklake_telemetry_ingest.py; cl.5 --
+tests/common/test_ducklake_telemetry_blobstore.py::test_no_ducklake_bundle_ingests_from_object_storage and
+tests/checks/contracts/test_telemetry_blob_contracts.py; cl.4 --
+rec-6170's sweep tests; a live staged read of a real run -- unenforced until rec-6085 stages one (the plan's
+after-merge reconcile).
+
+```yaml reversal-conditions
+decision: 304
+review_by: 2027-06-08
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: second-ingest-seam
+    kind: manual
+    description: "Another surface needs an object ingested into the catalog: re-decide clause 1 rather than add a seam to the guard."
+  - id: staged-mask-hit
+    kind: manual
+    description: "A staged object is refused for mask_tripwire: the run job's scrub missed a secret; re-read whether masking at source stays primary for public runners."
+```
+
+**Related:** Decisions 84 (amended), 181, 192, 199 (amended), 207, 210, 212 (amended), 230, 235, 236, 239, 290, 291,
+293, 298, 300, 303; rec-5358, rec-6079, rec-6081, rec-6084, rec-6085, rec-6170.
+
+---
+
+## Decision 303: Transcripts from public runners leave through a private staging prefix that the data-lake bucket policy fences, not the permissions boundary (amends Decision 230 clause 5, Decision 258 clause 2, Decision 263 clause 2, Decision 270 clause 5 and Decision 291 clause 2) (Decided)
+
+```yaml
+number: 303
+status: Decided
+decided_date: "2026-12-08"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 2 moves a data-plane fence out of the layer only CloudShell can change and clause 4 sets how long
+    transcripts are kept; undone, persona transcripts from public runners have no private way out and stay uncaptured.
+amends: [230, 258, 263, 270, 291]
+serves: [NS.7]
+plan: transcript-staging-fence
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decision 258 cl.3 makes where a fence lives the operator's re-decision by entry, as Decisions 270 and 273
+    did, and Decision 263 cl.2 closes the role's grant list; a dated note on 230 (amendment_forms, considered) cannot
+    also re-decide under 258 or reopen 263's list; a contract governance note (considered) holds no fence rule.
+```
+
+**Status:** Decided
+**Date:** 2026-12-08
+**Warehouse ID:** dec-303 (per Decision 84 backfill)
+
+**Problem:** The operator's rule (2026-12-07) is that everything an agent does and thinks is captured, wherever it
+runs (rec-6079). The verdict persona jobs run on public GitHub runners: their artifacts are public and the egress
+filter prints every allowed endpoint into the public log, so they may not call the telemetry writer (the rec-5358
+ruling). Their transcripts need a private way out. Data-plane fences live in the permissions boundary (Decisions 230
+cl.5, 270 cl.5, 273 cl.6), but the boundary renders 5,812 of its 6,144 bytes, at Decision 273 cl.6's trigger, so a
+new fence there fires Decision 258 cl.3's re-decision; and some principals that reach the bucket carry no boundary.
+
+**Intent:** A public-runner job can hand its full transcript to the telemetry writer privately, and nobody else can
+read, change or delete it on the way.
+
+**Decision:**
+1. **Staging prefix.** transcript-staging/ on the data-lake bucket holds transcripts that a run on a public runner
+   cannot hand to the telemetry writer. Each surface writes under its own sub-prefix, transcript-staging/<surface>/;
+   the verdict persona jobs are the first (persona-verdict/). Object keys carry run identifiers only, never content,
+   because bounded roles may still list the bucket.
+2. **Fence (the operator's re-decision under Decision 258 cl.3, 2026-12-07; amends 230 cl.5 and 270 cl.5 for this
+   prefix only).** The data-lake bucket policy, not the permissions boundary, fences the prefix for every principal,
+   bounded or not: only the telemetry writer role reads an object (s3:GetObject*); only a surface's own role writes
+   one (s3:PutObject*), and every write carries If-None-Match, so no object is overwritten; only PlatformAdmin deletes
+   (s3:DeleteObject*), as the purge path for a scrub miss. The Denies name object actions on this prefix only, never a
+   bucket-policy or bucket-configuration action, so they cannot lock out policy management. Residual: an agent PR that
+   edits the bucket policy, plus the operator's tf-gated-apply approval (the resource-policy guard row routes every
+   bucket-policy change there, Decision 277), can drop the fence, a residual accepted against Decision 143 cl.1 as
+   Decision 273's was; code that runs as the telemetry writer role reads staged text, inside Decision 239 cl.6's
+   writer residual; a boundary copy, which only CloudShell removes, follows once rec-6090 splits the boundary
+   (rec-6091). The boundary's trigger stays 5,812 bytes and every other
+   fence stays in the boundary.
+3. **Grants (amends 263 cl.2 and 291 cl.2).** The persona-verdict role gains s3:PutObject on
+   transcript-staging/persona-verdict/* and nothing else; the telemetry writer role's S3 reach gains s3:GetObject on
+   transcript-staging/*, read-only, beside its catalog data prefix and blob root. A new surface adds its own role's
+   put exception and grant. The persona-verdict role's guard test banned any s3: text in its policy because the role
+   had no S3 access; it now admits s3: only inside this one pinned statement, because the role needs its first S3
+   write wherever the fence lives (a Decision 235 cl.1 loosening; the operator's approval of this entry confirms
+   it). It is no precedent for loosening another role's pinned test, nor for fencing in a bucket policy: this fence's
+   long-term home is one explicit permissions boundary (rec-6090, then rec-6091).
+4. **Retention (Decision 239 cl.4).** Staged objects expire 7 days after they are written and their noncurrent
+   versions 1 day later. Staging is a hand-off, never a store: no catalog row references a staging key, so the expiry
+   deletes no referenced data, and Decision 192's rule against expiring lakehouse prefixes stands.
+
+**Options considered:** a boundary copy as well (deferred to rec-6091: 279 of the 332 spare bytes, a CloudShell apply
+first, and no room left for rec-5058's RDS denies); the boundary alone, as first filed (rejected: it misses principals
+without a boundary, at the same cost); a public artifact or a direct writer call from the job (rejected: the rec-5358
+ruling).
+
+**Coverage (Decision 181 cl.2):** cl.1 to cl.3 -- tests/checks/iam_tf/test_transcript_staging_fence.py and
+tests/checks/iam_tf/test_persona_verdict_role.py; cl.4 -- tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py;
+the live effect of the Denies and of If-None-Match -- unenforced until rec-6084's and rec-6085's first runs.
+
+```yaml reversal-conditions
+decision: 303
+review_by: 2027-06-07
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: boundary-split-lands
+    kind: manual
+    description: "rec-6090 gives the boundary room: add the boundary copy (rec-6091), re-read clause 2's residual and whether the bucket-policy fence still earns its place."
+  - id: staging-key-referenced
+    kind: manual
+    description: "A catalog row references a transcript-staging/ key: clause 4's expiry would delete referenced data; re-decide retention."
+```
+
+**Related:** Decisions 143, 192, 205, 209, 230 (amended), 236, 239, 257, 258 (amended), 263 (amended), 270 (amended),
+273, 277, 279, 291 (amended); rec-5058, rec-5358, rec-6079, rec-6081, rec-6084, rec-6085, rec-6090, rec-6091.
+
+---
+
+## Decision 302: Retire the dormant scheduled-agent dispatcher and its repository surfaces; scheduled agents return only as a registered, fully captured rebuild under T4.12 (amends Decision 138) (Decided)
+
+```yaml
+number: 302
+status: Decided
+decided_date: "2026-12-07"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 removes an agent surface On The Loop shipped and clause 3 sets the terms of its return; undone,
+    the dispatcher stays to be retrofitted for full content capture.
+amends: [138]
+plan: retire-scheduled-agent-surfaces
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: Decision 187 cl.4 authorizes a tier demotion only by a Decision whose body names the check, and
+    Decision 279 cl.5 needs that entry to be direction; build-lambda.yaml (considered) can drop the functions
+    but cannot authorize the demotions; a dated note on Decision 61 (amendment_forms, considered) cannot either.
+```
+
+**Status:** Decided
+**Date:** 2026-12-07
+**Warehouse ID:** dec-302 (per Decision 84 backfill)
+
+**Problem:** The scheduled-agent dispatcher and the findings processor it alone feeds have never run an agent in
+this account: the schedule is disabled, the GitHub Models token was deleted on 2026-10-26, and only deploy smokes
+invoke them. rec-6079 requires every model-calling surface to capture everything its agent does or cite an
+exemption. Retrofitting a surface that never ran costs more than rebuilding it where T4.12 already places it.
+
+**Intent:** No scheduled-agent code, configuration or guard remains until T4.12 rebuilds scheduled agents as a
+registered, fully captured surface.
+
+**Decision:**
+1. **Retire.** The dispatcher and findings-processor handlers and Lambdas, scripts/run_scheduled_agent.py,
+   scripts/llm/github_models_client.py, .github/agents/schedule.yaml, .github/prompts/scheduled/ and the
+   scheduled_agent_log_only hook are removed, with their AWS resources (rec-6086 to rec-6089). This carries out
+   Decision 61's deferred retirement of the findings processor.
+2. **Checks.** validate_scheduled_agent_logs, validate_prompt_files and validate_cli_tools_in_prompts lose their only
+   subjects and retire mark-then-drop (Decision 187 cl.5): demoted to unsequenced citing this entry, then deleted.
+   check_source_registry drops its schedule.yaml leg and keeps its producer-module scan.
+3. **Rebuild.** Scheduled agents return only through T4.12, on Decision 205 cl.3-4's placement and lane, as a
+   surface in rec-6079's capture registry. The rule the hook held, that an unattended agent writes only its own
+   logs, becomes a T4.12 criterion, not retained code (amends Decision 138's "scheduled_agent_log_only.py stays").
+4. **Kept.** Decision 117's boundary_patterns for these paths stay, so a rebuild meets the same executor leash.
+   Objects already in S3 stay.
+
+**Options considered:** retrofitting the dispatcher for full capture (rejected: it never ran, its token is gone,
+and Decision 205 cl.3 already moves scheduled agents elsewhere); keeping the three checks for a rebuild (rejected: a
+guard with no subject is dead code, and the rebuild brings its own).
+
+**Coverage (Decision 181 cl.2):** cl.1 -- the plan's stale-reference sweep; cl.2 -- validate_tier_demotion_markers
+and, after rec-6087, the checks' absence; cl.3 and cl.4 -- advisory.
+
+```yaml reversal-conditions
+decision: 302
+review_by: 2027-06-07
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: rebuild-needs-old-code
+    kind: manual
+    description: "T4.12's rebuild needs the retired dispatcher's code: restore it from git history through a plan and re-decide."
+```
+
+**Related:** Decisions 48, 61, 116, 117, 122, 138 (amended), 173, 187, 205, 244; rec-6079, rec-6080, rec-6086,
+rec-6087, rec-6088, rec-6089.
+
+---
+
+## Decision 301: This repository configures itself the way an adopter will -- each config file has one home by who would own it in an adopter's repository, recorded in one destinations ledger; names follow ports, every shared list lives once and is referenced by id, and the engine pin is a hash-locked requirement set (amends Decision 296 clauses 3 and 6) (Decided)
+
+```yaml
+number: 301
+status: Decided
+decided_date: "2026-12-07"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 decides where every configuration file of this repository and of an adopter's lives, and clause 7
+    changes how the engine pin is written and installed; undone, config/ stays a catch-all that no adopter has and
+    the pin stays a format no package tool reads.
+amends: [296]
+serves: [NS.1, NS.4, NS.9]
+plan: config-layout-direction
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: clause 7 amends Decision 296 cl.3 and cl.6, which name the pin's file and change only by an entry;
+    release-classification.yaml (considered) holds the ledger rows, not the rule; config/CLAUDE.md (considered)
+    binds only this repository's folder, not where an adopter's equivalent lives; a dated note on Decision 296
+    (amendment_forms, considered) cannot carry the sorting, naming and registry rules, which amend no prior entry.
+```
+
+**Status:** Decided
+**Date:** 2026-12-07
+**Warehouse ID:** dec-301 (per Decision 84 backfill)
+
+**Problem:** config/ holds 47 hand-edited files and 2,006 verification-registry entries with no rule for what
+belongs there. Settings, instance lists, shipped defaults, this repository's deployment files and generated
+schema sit side by side; the same list is kept in several files (agent ids in five, each schedule in four, table
+names and enums in contracts and code), and folders carry vendor names for port functions. An adopter will have
+none of this layout: its settings live in ontheloop/project.yaml (Decisions 224, 295) and its instance content
+under ontheloop/ (Decision 211 cl.5). Decision 296 cl.6 writes the engine pin in a format of its own, which no
+package tool installs or bumps.
+
+**Intent:** This repository is configured the way an adopter will be, so every file it keeps has one obvious
+home, every fact is written once, and the release is exercised on the adopter's path before it ships.
+
+**Decision:**
+1. **Homes.** Each configuration file has the home its adopter equivalent would have: an adopter setting in
+   ontheloop/project.yaml (Decision 224); adopter instance content under ontheloop/<area>/ (the resolver's instance
+   root); a shipped default or schema as release package data (Decision 292 cl.7); one clone's state under
+   ontheloop/.local/ (Decision 295); this repository's own deployment and development files outside ontheloop/,
+   in config/ or beside their reader. A file holding two kinds splits.
+2. **Ledger.** docs/contracts/release-classification.yaml `destinations` names the home of every tracked file under
+   config/ before it moves, and a file docs/contracts/project-configuration.yaml names as a setting's current home is
+   listed under a home that holds settings; a new file there takes an entry in the change that adds it, and a move
+   updates its entry in the change that moves it. Moves are T4.40's criteria, one plan each.
+3. **Names.** A folder, file or key names the port or On The Loop concept it serves; a vendor name appears only as
+   an adapter id that equals the docs/contracts/ports.yaml id, one level down. Deployed resource names stay frozen
+   (Decision 290 cl.7).
+4. **One list.** Each concept (agents, schedules, tables, enums, pins, ratchets) has one registry, and other files
+   reference its ids. A copy is allowed only where its reader cannot read the registry (Terraform, a Lambda bundle,
+   an image, a workflow expression), and then it is generated with a drift check or held equal by an existing
+   check. This binds code constants and workflow literals as well as configuration files.
+5. **Path roles.** A file that ships, is read by a shipping module, or whose ledger home differs from its place has
+   a docs/contracts/path-roles.yaml row before it moves, and its readers read through the role. Other files keep
+   literal paths.
+6. **Old paths.** A ratified Decision that quotes a config/ path keeps its wording (Decision 177) and reads as the
+   same file at its new place, which its path-roles row (clause 5) or its moving plan's dated note names; for a
+   split file, as the part that holds what the Decision names (Decision 297 cl.1's register reads as the
+   register's new home, Decision 117's boundary_patterns as the one resolved list).
+7. **Engine pin (amends Decision 296 cl.3 and cl.6).** The pin is a requirement set of its own that names the
+   build's version and the wheel's sha256 and hash-locks the wheel's dependencies too; it is installed with hash
+   checking into an isolated environment, the way an adopter's CI installs the release, and its header records the
+   source commit. It is not this repository's own lock, which installs the package editable (Decision 292 cl.3). It
+   joins Decision 117 boundary_patterns when created; an agent may open a pin change, only the operator merges one,
+   and the pin it replaces judges it. Where Decision 296 cl.3 and its note on Decision 185 cl.3 name
+   config/engine_pin.yaml, they read as this pin.
+
+**Options considered:** grouping config/ by kind of file (rejected: an adopter has no config/, so the layout would
+be exercised nowhere else); a new contract for the ledger (rejected: a second per-path table beside
+release-classification.yaml); recording each destination on its path-roles row (rejected: a role names where a file
+is now); moving this repository's deployment files beside their readers now (rejected: they stay repository_only,
+and Decisions and about ten workflows quote their paths); keeping cl.6's custom YAML pin (rejected by the operator,
+2026-12-07: no package tool reads it and it pins the wheel but not its dependencies).
+
+**Coverage (Decision 181 cl.2):** cl.2 -- validate_release_classification (destinations leg); cl.5 --
+validate_file_location_roots for shipping modules, advisory for other readers until their criterion lands; cl.1,
+cl.3, cl.4 and cl.6 -- T4.40 c41 to c51; cl.7 -- T4.40 c37 (rec-5594) and T4.24 c3.
+
+```yaml reversal-conditions
+decision: 301
+review_by: 2027-06-30
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: adopter-layout-diverges
+    kind: manual
+    description: "otl init writes an adopter layout that differs from the homes in clause 1: re-decide clause 1 against init's layout."
+  - id: pin-install-unworkable
+    kind: manual
+    description: "No hash-checked install of the pinned wheel works in this repository's CI before a PyPI release: re-decide clause 7."
+```
+
+**Related:** Decisions 117, 177, 185, 197, 211, 212, 224, 290, 292, 295, 296, 297; T4.40, T4.24;
+audits/release-boundary-79f93f087.yaml K22.
+
+---
+
 ## Decision 300: Session capture is a port -- each agent runtime's session evidence becomes telemetry rows through a registered adapter, held to one conformance suite whose scenarios, not any adapter, are the oracle (amends Decision 184 clause 4, Decision 212 clauses 2, 6 and 8 and Decision 224 clause 4) (Decided)
 
 ```yaml
@@ -420,6 +780,8 @@ conditions:
 
 **Related:** Decisions 79, 83, 93, 117, 143, 181, 184, 185, 196, 205, 229, 240, 252, 276, 279, 292, 294; rec-5562,
 rec-5593, rec-5594, rec-5683, rec-5849; T2.58, T4.1, T4.21, T4.22, T4.24.
+
+> **Amended by Decision 301 (2026-12-07):** Clauses 3 and 6 name no config/engine_pin.yaml: the pin is a requirement set that hash-locks the build's wheel and its dependencies, installed with hash checking into an isolated environment; its operator-only merge and boundary_patterns entry are unchanged (Decision 301 cl.7).
 
 ---
 
@@ -843,6 +1205,8 @@ conditions:
 
 **Related:** Decision 213 (superseded), 91 (amended), 216, 230, 237, 255 and 270 (carried forward), 143, 165, 181,
 202, 204, 239, 256, 283, 284, 285; rec-5449.
+
+> **Amended by Decision 303 (2026-12-08):** Clause 2's telemetry writer role also reads transcript-staging/ (s3:GetObject only), the staging prefix the data-lake bucket policy fences (Decision 303 cl.3).
 
 ---
 
@@ -2653,6 +3017,8 @@ conditions:
 
 > **Amended by Decision 273 (2026-11-18):** Clause 5's size reads as the boundary's minified PROD rendering with Decision 273's DenyVerdictAppKeyRead, as the build that lands that entry measures it; the operator re-decided on 2026-11-18 that the new fence also lives in the boundary.
 
+> **Amended by Decision 303 (2026-12-08):** Clause 5's "every fence stays in the boundary" does not cover transcript-staging/, which the data-lake bucket policy fences (Decision 303 cl.2).
+
 ---
 
 ## Decision 269: The rec portal reports glossary findings on rec text instead of refusing the write, and a repository-state rule may be declared advisory (amends Decisions 240 clause 5 and 210) (Decided)
@@ -3124,6 +3490,8 @@ conditions:
 
 > **Update (2026-11-27):** The 2026-11-24 Update's premise that the persona path's pull_request trigger is secretless reads with Decision 205's 2026-11-27 Update: the CI upstream holds secrets of its own, and the pull_request refusal still rests on this role's one trust statement (cl.2), which no pull_request subject meets.
 
+> **Amended by Decision 303 (2026-12-08):** Clause 2's grant list gains s3:PutObject on transcript-staging/persona-verdict/* and nothing else (Decision 303 cl.3).
+
 ---
 
 ## Decision 262: A plan PR whose last decision-scout row is BLOCK fails its check, with no exemption and no agent override -- the operator's admin bypass merge is the release valve (amends Decision 83) (Decided)
@@ -3246,6 +3614,8 @@ conditions:
 > **Amended by Decision 270 (2026-11-17):** The operator re-decided under clause 3: every fence stays in the boundary, the URL-only Denies use prefix names, and clause 2's trigger size becomes 5427 bytes. Clauses 1 and 3 stand.
 
 > **Amended by Decision 273 (2026-11-18):** The operator re-decided under clause 3 on 2026-11-18: the verdict App key's Deny also lives in the boundary, and clause 2's trigger size becomes Decision 273 cl.6's. Clauses 1 and 3 stand.
+
+> **Amended by Decision 303 (2026-12-08):** The operator re-decided under clause 3 on 2026-12-07: the transcript staging fence lives in the data-lake bucket policy, not the boundary; clause 2's trigger size is unchanged. Clauses 1 and 3 stand.
 
 ---
 
@@ -5472,6 +5842,8 @@ conditions:
 
 [Amendment 2026-11-17, Decision 270: cl.5's fence names the shared writer and reader by prefix, and its exception for the content reader is role telemetry-content-reader.]
 
+[Amendment 2026-12-08, Decision 303: cl.5's fence does not cover transcript-staging/, which the data-lake bucket policy fences instead (Decision 303 cl.2).]
+
 ---
 
 ## Decision 229: Persona-first migration -- each persona ships as its own item to an interim coordinator before any loop host, personas never invoke personas, the operator only launches compute-plane personas, and T4.15 becomes implement_agent on Fargate (amends Decision 217 clause 8 and Decision 205 clauses 1 and 6) (Decided)
@@ -6668,6 +7040,8 @@ conditions:
 
 > **Amended by Decision 300 (2026-12-06):** session_capture is a port (clause 6); its oracle is its conformance suite's scenarios, not an adapter (clause 2), and its adapter follows each session's evidence, so the project file names none (clause 8) (Decision 300 cl.1, cl.3 and cl.4).
 
+> **Amended by Decision 304 (2026-12-09):** Clause 4's content blobs port also carries the telemetry writer's staged read (read_staged), beyond payloads over 64 KiB, and the writer's own put of a spill (put_blob) (Decision 304 cl.3; coupling PC-17).
+
 ---
 
 ## Decision 211: Brownfield adoption model -- otl init attaches to the code and its history, replaces only the change process and builds the verification plane; the house style is an optional profile and autonomy is earned by coverage (Decided)
@@ -7542,6 +7916,8 @@ conditions:
 [Amendment 2026-10-25, PLAN-telemetry-reader-and-smoke-twin (Decision 236 cl.3): production serves no transcript content until a named consumer needs it (rec-4481).]
 
 > **Update (2026-11-03):** CD.40 is ratified onto this Decision. This is a ratification record, not a clause-1 or clause-5 note: it adds and changes no clause. Each CD.40 clause already lives elsewhere: ops_session_log is retired, not migrated (Decision 78's 2026-09-22 amendment, T2.26); docs/SESSION_LOG.md is retired by deletion (Decisions 127 and 174, #1696), and no earlier history was imported, so no imported-row flag exists; turn-grain rows go through the telemetry writer (clause 1 here, Decision 213); a materialized session aggregate (the audit's ops_sessions, not telemetry_sessions) waits on the derived-read-too-costly condition above, which rec-4833 watches; and the hook-side credential scrub stays a launch criterion (telemetry_transcripts.yaml, T3.20 c1), because snapshot retention defeats redaction after the write.
+
+[Amendment 2026-12-09, Decision 304: on the staged ingest path the telemetry writer spills a payload above 64 KiB itself, and a payload above the cap becomes an oversize omission whose identity is the staged payload's (Decision 304 cl.3).]
 
 ---
 
@@ -11403,6 +11779,8 @@ Supersedes CIRCA-03's grouping-fingerprint contract; resolves rec-2710 and rec-2
 
 **Related:** CD.5 (this ratifies it), T0.10 (gated item, complete; scope-(c) exemption discharged by this Decision), CD.4 / Decision 139 (sibling portability-hedge ratification in the same wave), Decision 84 (DECISIONS.md canonical + portal backfill), Decision 105 (candidate-decision ratification lane).
 
+> **Update (2026-12-07):** Decision 302 amends this entry: scheduled_agent_log_only.py is deleted with the scheduled agents it guarded; the never_on_main and pre-commit layers this entry keeps are unchanged.
+
 ---
 
 ## Decision 137: Ratify CD.9 -- partition-every-table uniform rule (substance already ratified by proxy via Decisions 78/81; this closes the locus gap) (Decided)
@@ -12269,6 +12647,8 @@ Decision-121 layer reconciliation stand.]
 
 > **Update (2026-09-28):** Decision 206 clause 3 records the clarified reading of this entry's LiteLLM rule, not an amendment: every AI API call On The Loop code makes goes through LiteLLM, and a Claude Code run under an end user's own subscription is not such a call, so the claude_cli backend is subscription-only and every API key, BYOK included, runs on the litellm backend. This is the commitment, realized at T4.2 for the executor and at T4.12 for the github-models scheduled-agent and findings-processor path (Decision 173 clause 5). Tiers, roles and reversal conditions are unchanged.
 
+> **Update (2026-12-07):** Decision 302 removes the github-models scheduled-agent and findings-processor path, so its realization at T4.12 is a rebuild, not a migration.
+
 ---
 
 ## Decision 121: Retire docs/contracts/cli-json-output.md rather than convert it -- T-1.17 exempted from the CD.25 conversion wave (Decided)
@@ -12590,6 +12970,8 @@ and owes a further dated annotation here.]
 > **Amended by Decision 205 (2026-09-28):** Every unattended agent in a deployment On The Loop operates routes to the LiteLLM API-key lane, so the judgment agents (rec-curator, transcript-review, prompt-quality) no longer route to claude -p there; realization stays with T4.12. The claude -p lane survives as the user-owned CLI backend class (Decision 205 clause 4); ci-rca and subagent-plan-review keep it until T4.26. copilot-sdk and gemini stay retired.
 
 > **Update (2026-09-28):** Decision 206 specifies the user-owned CLI backend class that Decision 205 clause 4 keeps this entry's claude -p lane as -- one end user's own subscription on user-owned substrate, never the hosted paid plane; moving ci-rca and subagent-plan-review off claude -p stays T4.26's.
+
+> **Update (2026-12-07):** Decision 302 deletes scheduled_agent_handler.py and schedule.yaml, so this entry's realization text is historical; routing for rebuilt scheduled agents follows Decision 205 cl.4 under T4.12.
 
 ---
 
@@ -13980,6 +14362,8 @@ queue current-state semantics referenced here are this decision's own `priority_
 
 > **Update (2026-11-13):** Decision 255 cl.5: I-1's "closed reader/writer Function-URL boundary" reads as the closed named-verb boundary over the Function URL or the named API route.
 
+> **Amended by Decision 304 (2026-12-09):** I-4 has one bounded exception: a transcript a public-runner job stages under transcript-staging/, which the telemetry writer pulls and which expires after 7 days (Decision 304 cl.4).
+
 ---
 
 ## Decision 83: Branch Protection Now Active -- Amends Decision 89 Premise (Decided)
@@ -14674,6 +15058,8 @@ Specific consequences:
 
 **Related:** `docs/plans/PLAN-cc-scheduled-agents.md` (strategic plan), `docs/plans/PLAN-cc-scheduled-agents-phase-1.md` (this implementation), Decision 51 (Local-First Outbox, superseded by Decision 78), Decision 50 (Iceberg ops data store, superseded by Decision 78)
 
+> **Update (2026-12-07):** Decision 302 carries out this entry's deferred retirement of the findings-processor Lambda, together with the dispatcher; the source-field rule stands for scheduled agents rebuilt under T4.12.
+
 ---
 
 ## Decision 89: GitHub Branch Protection Not Available -- CI Enforcement as the Only Merge Gate (Decided)
@@ -14900,6 +15286,8 @@ The rec-curator pipeline (rec-448 through rec-451) shipped with passing acceptan
 [Amendment 2026-09-26, audit criterion-shape-forks-9d25d918 Q2: automated detection exists since T3.17 -- validate_tier_floor (--pre, scripts/checks/roadmap/validate_tier_floor.py) computes this entry's highest-tier-wins floor over a plan's scope paths -- but it evaluates schema_version-2 plans only (7 of 474 at 74cecbf7); schema_version 3-5 plans are unmeasured and every new plan must be schema_version 5, so this Limitation remains live for current authoring. Widening the check is rec-3285. No criterion-grain tier exists or is claimed (Decision 197 clause-8 walk input Q2: drop-the-field).]
 
 **Decision status:** Decided -- April 2026
+
+> **Update (2026-12-07):** Decision 302 retires .github/agents/schedule.yaml, .github/prompts/scheduled/ and the scheduled-agent handlers; their rows in this entry's V3 trigger list are historical.
 
 ## Decision 44: Executor Self-Modification Boundary (Decided)
 

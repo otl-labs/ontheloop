@@ -8,8 +8,6 @@ import urllib.error
 import urllib.request
 import zipfile
 from datetime import timedelta
-from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -22,54 +20,28 @@ from tests.personas.telemetry_send_fakes import (
     ROOT,
     FakeGitHub,
     FakeWriter,
+    count,
     document,
+    install_api,
+    install_writer,
     make_zip,
+    sweep,
     telemetry_zip,
 )
 
 HOST = "abc123def.lambda-url.eu-west-2.on.aws"
 URL = f"https://{HOST}/"
-BASELINE = "2026-11-25T00:00:00Z"
 REAL_FETCH_BODY = ts._fetch_body
 
 
 @pytest.fixture
-def api(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeGitHub:
-    fake = FakeGitHub()
-    monkeypatch.chdir(ROOT)
-    monkeypatch.setenv("GH_TOKEN", "gh-token-value")
-    monkeypatch.setattr(ts, "request", fake.request)
-    monkeypatch.setattr(ts, "_fetch_redirect", fake.fetch_redirect)
-    monkeypatch.setattr(ts, "_fetch_body", fake.fetch_body)
-    monkeypatch.setattr(ts, "_utcnow", lambda: NOW)
-    monkeypatch.setattr(ts.time, "sleep", lambda _s: None)
-    return fake
+def api(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
+    return install_api(monkeypatch)
 
 
 @pytest.fixture
 def writer(monkeypatch: pytest.MonkeyPatch) -> FakeWriter:
-    client = FakeWriter()
-    protocol = SimpleNamespace(max_items=10, inline_threshold_bytes=100000, cap_bytes=1000000)
-    monkeypatch.setattr(ts, "make_client", lambda env, state, budget: client)
-    monkeypatch.setattr(ts, "_describe", lambda c: (protocol, "catalog"))
-    return client
-
-
-def sweep(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], *, cursor: bool = True, dry: bool = False
-) -> tuple[int, str, str]:
-    path = tmp_path / "cursor.json"
-    if cursor and not path.exists():
-        path.write_text(json.dumps({"baseline_at": BASELINE, "runs": {}}), encoding="utf-8")
-    argv = ["--repo", "otl-labs/ontheloop", "--cursor", str(path)] + (["--dry-run"] if dry else [])
-    code = ts.main(argv)
-    captured = capsys.readouterr()
-    return code, captured.out, captured.err
-
-
-def count(out: str, name: str) -> int:
-    line = next(x for x in out.splitlines() if x.startswith("PERSONA_TELEMETRY_SEND runs="))
-    return int(next(p for p in line.split() if p.startswith(f"{name}=")).split("=")[1])
+    return install_writer(monkeypatch)
 
 
 def test_rows_file_is_sent_without_publishing_writer_host(api, writer, tmp_path, capsys, monkeypatch):
@@ -287,6 +259,9 @@ EXPECTED_LINES = {
 }
 
 
+TRANSIENT_FIRST = {"artifacts_500", "jobs_500", "urlerror"}
+
+
 @pytest.mark.parametrize(
     "failure",
     ["artifacts_403", "artifacts_500", "jobs_500", "urlerror", "repo_404", "missing_field", "missing_id", "listing", "pages"],
@@ -324,6 +299,11 @@ def test_unreadable_provenance_and_listing_red_and_retry(api, writer, tmp_path, 
 
         api.request = paged  # type: ignore[method-assign]
         monkeypatch.setattr(ts, "request", paged)
+    if failure in TRANSIENT_FIRST:
+        code, out, _ = sweep(tmp_path, capsys)
+        assert code == 0 and count(out, "transient") == 1 and count(out, "unreadable") == 0
+        assert EXPECTED_LINES[failure][0].replace("unreadable", "transient", 1) in out.splitlines()
+        api.paths.clear()
     code, out, err = sweep(tmp_path, capsys)
     assert code == 1
     assert "gh-token-value" not in out + err and "boom" not in out + err
@@ -521,16 +501,38 @@ def test_unreadable_run_prints_its_id_and_retries_once(api, writer, tmp_path, ca
 
 def test_unreadable_persistent_read_reds_and_prints_its_run(api, writer, tmp_path, capsys):
     api.add_run(801)
-    api.fail_first.append(["/runs/801/artifacts?", False, 500, 2])
+    api.fail_first.append(["/runs/801/artifacts?", False, 500, 4])
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and "transient run=801 attempt=1 stage=artifacts class=http_5xx tries=2" in out.splitlines()
     code, out, _ = sweep(tmp_path, capsys)
     assert code == 1 and "unreadable run=801 attempt=1 stage=artifacts class=http_5xx tries=2" in out.splitlines()
     assert "801" not in json.loads((tmp_path / "cursor.json").read_text())["runs"]
+
+
+def test_transient_unreadable_reds_only_when_it_persists_across_sweeps(api, writer, tmp_path, capsys):
+    path = tmp_path / "cursor.json"
+    api.add_run(801)
+    api.add_run(802)
+    api.fail_first.append(["/runs/801/jobs?", False, 503, 2])
+    api.fail_first.append(["/runs/802/jobs?", False, 502, 4])
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and count(out, "transient") == 2 and count(out, "unreadable") == 0
+    assert "transient run=801 attempt=1 stage=jobs class=http_5xx tries=2" in out.splitlines()
+    assert set(json.loads(path.read_text())["unreadable"]) == {"801", "802"}
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 1 and count(out, "unreadable") == 1 and count(out, "transient") == 0
+    assert "unreadable run=802 attempt=1 stage=jobs class=http_5xx tries=2" in out.splitlines()
+    saved = json.loads(path.read_text())
+    assert "801" in saved["runs"] and set(saved["unreadable"]) == {"802"}
 
 
 def test_unreadable_retry_bounds(api, writer, tmp_path, capsys, monkeypatch):
     for rid in range(701, 708):
         api.add_run(rid)
     api.fail["/artifacts?"] = 500
+    code, out, _ = sweep(tmp_path, capsys)
+    assert code == 0 and count(out, "transient") == 7 and count(out, "unreadable") == 0
+    api.paths.clear()
     code, out, _ = sweep(tmp_path, capsys)
     lines = [x for x in out.splitlines() if x.startswith("unreadable run=")]
     assert code == 1 and count(out, "unreadable") == 7 and len(lines) == 7
@@ -557,7 +559,12 @@ def test_unreadable_cut_or_list_body_counts_and_sweep_continues(api, writer, tmp
     api.add_run(812)
     api.add_artifact(812, telemetry_zip(812))
     api.fail_first.append(["/runs/811/artifacts?", False, answer, 2])
+    if cls == "network":
+        code, out, _ = sweep(tmp_path, capsys)
+        assert code == 0 and count(out, "transient") == 1 and count(out, "sent") == 1
+        api.fail_first.append(["/runs/811/artifacts?", False, answer, 2])
+        writer.payloads.clear()
     code, out, _ = sweep(tmp_path, capsys)
-    assert code == 1 and count(out, "unreadable") == 1 and count(out, "sent") == 1
+    assert code == 1 and count(out, "unreadable") == 1 and count(out, "sent") == (0 if cls == "network" else 1)
     assert f"unreadable run=811 attempt=1 stage=artifacts class={cls} tries=2" in out.splitlines()
     assert "error=" not in out and "://" not in out

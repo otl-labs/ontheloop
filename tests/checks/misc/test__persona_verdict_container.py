@@ -36,6 +36,9 @@ def _problems(tmp_path: Path, edit: Callable[[Docs], None] | None = None) -> lis
     for rel in (v.INFERENCE_PROVIDER, ".github/workflows/persona-verdict.yml", c.SEQUENCE):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text((LIVE / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    reg = tmp_path / "terraform/personal/account_names.tf"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    reg.write_text((LIVE / "terraform/personal/account_names.tf").read_text(encoding="utf-8"), encoding="utf-8")
     (tmp_path / v.LIST_FILE).write_text(yaml.safe_dump(docs["cfg"]), encoding="utf-8")
     wf = tmp_path / ".github/workflows"
     wf.mkdir(parents=True, exist_ok=True)
@@ -295,3 +298,23 @@ def test_the_run_job_persona_line_is_the_keyed_sequence_line_only() -> None:
     assert c.RUN_PERSONA_LINE.endswith("keyed-sequence")
     assert not c.is_launcher_line(c.RUN_PERSONA_LINE)
     assert "persona-request" not in c.RUN_PERSONA_LINE
+
+
+def _run_row(d: Docs) -> list[str]:
+    return d["cfg"]["jobs"][c.VERDICT]["run"]
+
+
+def test_run_row_requires_the_staging_host(tmp_path: Path) -> None:
+    assert c.STAGING_HOST in yaml.safe_load((LIVE / v.LIST_FILE).read_text(encoding="utf-8"))["jobs"][c.VERDICT]["run"]
+    assert _problems(tmp_path / "ok") == []
+    generic = "s3.{aws_region}.amazonaws.com:443"
+    literal = "agent-platform-data-lake.s3.{aws_region}.amazonaws.com:443"
+    cases = {
+        "missing": lambda d: _run_row(d).remove(c.STAGING_HOST),
+        "generic": lambda d: _run_row(d).__setitem__(_run_row(d).index(c.STAGING_HOST), generic),
+        "literal": lambda d: _run_row(d).__setitem__(_run_row(d).index(c.STAGING_HOST), literal),
+        "smoke": lambda d: d["cfg"]["jobs"][c.VERDICT]["smoke"].append(c.STAGING_HOST),
+        "post": lambda d: d["cfg"]["jobs"][c.VERDICT]["post"].append(c.STAGING_HOST),
+    }
+    for name, edit in cases.items():
+        assert _problems(tmp_path / name, edit), name

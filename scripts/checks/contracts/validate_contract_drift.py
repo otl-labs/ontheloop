@@ -165,6 +165,13 @@ def validate_contract_drift(
                 coverage_rows = loaded_rows
         class_d_shaped: set[str] = set()
         class_d_kinds: dict[str, str] = {}
+        _index_holder: list[dict[str, Path]] = []
+
+        def _module_index() -> dict[str, Path]:
+            if not _index_holder:
+                _index_holder.append(_population.check_module_index(_common.ROOT))
+            return _index_holder[0]
+
         class_d_bodies: dict[str, list[str]] = {}
 
         # ---- extension/depth conformance over the WHOLE tree (not just *.yaml/*.yml) ----
@@ -278,7 +285,13 @@ def validate_contract_drift(
 
             body = _evaluator_coverage.body_keys(data)
             resolves, detail = _population.resolve_evaluator(
-                name, meta.evaluator, root=_common.ROOT, live_table=live_table, coverage=coverage_rows, body=body
+                name,
+                meta.evaluator,
+                root=_common.ROOT,
+                live_table=live_table,
+                coverage=coverage_rows,
+                body=body,
+                check_module_resolver=lambda n: _module_index().get(n),
             )
             if not resolves:
                 failed.append(f"Contract drift (evaluator): {name}: evaluator does not resolve -- {detail}")

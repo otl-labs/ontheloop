@@ -25,8 +25,8 @@ import pytest
 
 duckdb = pytest.importorskip("duckdb")
 
-from scripts.ops_portal import ci_rca_schema as _ci_rca_schema_mod  # noqa: E402
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS  # noqa: E402
+from tests.fixtures.portal_project import use_portal_root  # noqa: E402
 
 
 class TestCiRcaFingerprintDedup:
@@ -165,7 +165,7 @@ class TestCiRcaFingerprintDedup:
         sha, bundle_data = self._make_bundle(tmp_path)
         ctx = self._ctx_v2()
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)
         assert ctx["fingerprint"] == bundle_data["fingerprint"]
         assert ctx["failure_category"] == bundle_data["failure_category"]
@@ -187,7 +187,7 @@ class TestCiRcaFingerprintDedup:
         sha, bundle_data = self._make_bundle(tmp_path, affected_nodeids=["tests/test_a.py::test_a"], escape_class="capped")
         ctx = self._ctx_v2()
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)
         assert ctx["affected_nodeids"] == bundle_data["affected_nodeids"]
         assert ctx["escape_class"] == bundle_data["escape_class"]
@@ -200,7 +200,7 @@ class TestCiRcaFingerprintDedup:
         sha, _ = self._make_bundle(tmp_path)
         ctx = self._ctx_v2()
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)
         assert "affected_nodeids" not in ctx
         assert "escape_class" not in ctx
@@ -217,7 +217,7 @@ class TestCiRcaFingerprintDedup:
         fields = {**_VALID_FIELDS, "source": "ci_rca"}
 
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint", return_value="rec-999") as mock_find,
             patch.object(p, "bump_ci_rca_occurrence") as mock_bump,
             patch.object(p, "_ducklake_write") as mock_write,
@@ -243,7 +243,7 @@ class TestCiRcaFingerprintDedup:
         fields = {**_VALID_FIELDS, "source": "ci_rca"}
 
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint", return_value=None) as mock_find,
             patch.object(p, "closed_head_of_chain", return_value=None),
             patch.object(p, "_ducklake_write", return_value={"key": "rec-800"}) as mock_write,
@@ -267,7 +267,7 @@ class TestCiRcaFingerprintDedup:
         fields = {**_VALID_FIELDS, "source": "ci_rca"}
 
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint") as mock_find,
             patch.object(p, "_ducklake_write", return_value={"key": "rec-801"}),
             patch.object(p, "RECS_JSONL", tmp_path / "recs.jsonl"),
@@ -298,7 +298,7 @@ class TestCiRcaFingerprintDedup:
         existing_ctx = json.dumps({"fingerprint": self._FINGERPRINT, "occurrence_count": 1})
 
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint", return_value="rec-999"),
             patch.object(p, "_fetch_rec_from_reader", return_value={"id": "rec-999", "context_v2_json": existing_ctx}),
             patch.object(p, "update_rec", return_value=True) as mock_update,

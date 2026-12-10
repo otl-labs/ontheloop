@@ -51,6 +51,24 @@ class Mapped:
 
 
 @dataclass(frozen=True)
+class TurnRefs:
+    """One turn's non-probe model_call rows: the successful one (None for a loss-only turn) and the last of any outcome."""
+
+    success: dict[str, Any] | None
+    last: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class CallRefs:
+    """The row identities litellm_transcripts hangs its rows on: per turn number, the rows map_run emits."""
+
+    session: str
+    pin: datetime
+    host: HostRun | LocalRun
+    turns: dict[int, TurnRefs]
+
+
+@dataclass(frozen=True)
 class Deferred:
     reason: str
 
@@ -102,6 +120,7 @@ class _Builder:
         self.run = litellm_run_ref(self.session)
         self.diag: Counter[str] = Counter()
         self._position = 0
+        self.refs: dict[int, TurnRefs] = {}
         self.ctx = Ctx(
             PRODUCER,
             PRODUCER_VERSION,
@@ -208,6 +227,11 @@ class _Builder:
             metadata=canonical_json(meta),
         )
 
+    def _note(self, number: int, row: dict[str, Any], ok: bool) -> None:
+        before = self.refs.get(number)
+        success = row if ok else before.success if before else None
+        self.refs[number] = TurnRefs(success, row)
+
     def model_calls(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for turn in self.turns:
@@ -229,8 +253,10 @@ class _Builder:
                 entry = entries[index]
                 if entry.get("outcome") != "ok":
                     rows.append(self.loss_row(len(rows) + 1, turn, entry))
+                    self._note(turn["turn"], rows[-1], False)
                 elif isinstance(turn.get("record"), dict):
                     rows.append(self.record_row(len(rows) + 1, turn, turn["record"], False))
+                    self._note(turn["turn"], rows[-1], True)
                 else:
                     self.diag["ok_without_record"] += 1
         return rows
@@ -314,7 +340,7 @@ class _Builder:
         return rows
 
 
-def map_run(events: Any, host_run: bytes | None) -> Mapped | Deferred | Refused:
+def _build(events: Any, host_run: bytes | None) -> _Builder | Deferred | Refused:
     if not isinstance(events, dict) or not isinstance(events.get("header"), dict):
         return Refused("events file has no header")
     head = events["header"]
@@ -325,7 +351,22 @@ def map_run(events: Any, host_run: bytes | None) -> Mapped | Deferred | Refused:
     host = parse_persona_host_run(host_run)
     if host is None:
         return Deferred("host-run sidecar is missing or invalid")
-    build = _Builder(events, host)
+    return _Builder(events, host)
+
+
+def call_refs(events: Any, host_run: bytes | None) -> CallRefs | Deferred | Refused:
+    """LT-3 seam: per turn number, the successful and the last non-probe model_call row map_run emits for this evidence."""
+    build = _build(events, host_run)
+    if not isinstance(build, _Builder):
+        return build
+    build.model_calls()
+    return CallRefs(build.session, build.pin, build.host, build.refs)
+
+
+def map_run(events: Any, host_run: bytes | None) -> Mapped | Deferred | Refused:
+    build = _build(events, host_run)
+    if not isinstance(build, _Builder):
+        return build
     calls = build.model_calls()
     closes = len(calls) + 1
     agents = build.agents(closes)

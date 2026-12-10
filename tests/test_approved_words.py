@@ -327,3 +327,28 @@ class TestTldr:
         assert aw.main(argv) == 2
         captured = capsys.readouterr()
         assert captured.out == "" and "APPROVED-WORDS REFUSED" in captured.err and "no tldr" in captured.err
+
+
+@pytest.mark.parametrize(
+    ("over", "match"),
+    [
+        ({"tldr": "x" * 601}, "tldr is over 600 characters"),
+        ({"tldr": None}, "sidecar carries no tldr"),
+        ({"tldr": "  \n"}, "sidecar carries no tldr"),
+        ({"tldr": "a‮b"}, "tldr carries a control"),
+        ({"blocks": [aw.Block(**_blk("a", "a b", file="docs/../x.md"))]}, "block file"),
+    ],
+    ids=["over-cap", "missing", "blank", "bidi", "dotdot-file"],
+)
+def test_check_renderable_refuses_what_render_refuses(base_dir, over, match) -> None:
+    sidecar = _sidecar(_blk("a", "a b")).model_copy(update={"tldr": TLDR, **over})
+    with pytest.raises(aw.RenderRefused, match=match) as direct:
+        aw.check_renderable(sidecar)
+    approved = aw.approved_digest(sidecar)
+    with pytest.raises(aw.RenderRefused, match=match) as rendered:
+        aw.render_page(sidecar, SLUG, approved, review_page.fingerprint(approved), base_dir)
+    assert str(direct.value) == str(rendered.value)
+
+
+def test_check_renderable_passes_a_600_character_tldr() -> None:
+    aw.check_renderable(_sidecar(_blk("a", "a b")).model_copy(update={"tldr": "x" * 600}))

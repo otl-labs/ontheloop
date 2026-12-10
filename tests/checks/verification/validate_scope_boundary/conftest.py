@@ -128,6 +128,7 @@ def _init_repo(repo: Path) -> None:
     _git(repo, ["init", "-q"])
     _git(repo, ["config", "user.email", "test@example.com"])
     _git(repo, ["config", "user.name", "Test"])
+    _git(repo, ["config", "commit.gpgsign", "false"])
 
 
 def _commit_all(repo: Path, message: str) -> str:

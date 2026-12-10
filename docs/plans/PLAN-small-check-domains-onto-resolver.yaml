@@ -1,0 +1,644 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: small-check-domains-onto-resolver
+intent: >-
+  Move the hygiene, structural, sloc, prose, typing and prompts check domains and the four shared root helpers
+  (_marker_guard, _marker_guard_state_options, _precommit_scope, _pytest_diff) onto the path resolver (rec-6026, a split
+  child of rec-5575), so an adopter's project runs these checks against its own budgets, contracts, decision files,
+  requirements and test tree instead of this checkout's: the 25 gated repository paths in 16 shipping modules and the 2
+  module-location roots in hygiene go to zero, and the per-directory zero lock then holds scripts/checks/,
+  scripts/checks/hygiene/, structural/, sloc/ and prose/ there. Every resolved path stays byte-identical in this
+  repository.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-small-check-domains-onto-resolver.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-6026, Low, a split child of rec-5575 filed 2026-12-04; the umbrella
+  rec-5575 closes when every child has, so closes_criteria is empty here and the Tier Item Freshness Gate is skipped).
+closes_criteria: []
+cites: [dec:131, dec:165, dec:187, dec:211, dec:282, dec:292]
+amends: []
+introduces: []
+scope:
+  - file: docs/contracts/path-roles.yaml
+    action: Modify
+    purpose: >-
+      Six project roles, root project, required true, sorted into roles by name (named for the target file stem, the
+      file's advisory convergence rule): check_accounting_baseline config/check_accounting_baseline.yaml, prose_budgets
+      config/prose_budgets.yaml, requirements_fast requirements-fast.txt, requirements_in requirements.in, sloc_budgets
+      config/sloc_budgets.yaml, structural_size_budgets config/structural_size_budgets.yaml. A row already on
+      origin/main at build time with the same name and path (rec-5948 adds check_accounting_baseline, prose_budgets and
+      sloc_budgets; rec-5949 requirements_in; rec-6025 requirements_fast; rec-5950 structural_size_budgets) is kept, not
+      added twice. One amendment_log row naming this plan and the roles it added.
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      Rows with a paths field, next free SA ids at build time, each under the 800 B row limit, plus one amendment_log
+      row. (a) .pre-commit-config.yaml: location scripts/checks/_precommit_scope.py, paths [.pre-commit-config.yaml];
+      pre-commit reads its config only at the project root, so the check reads the file there. (b) pyproject.toml:
+      location scripts/checks/, paths [pyproject.toml]; pytest and coverage read their [tool.*] tables from
+      pyproject.toml at the project root, so the check helpers that read them do too; status open (an adopter whose
+      Python project is below the project root breaks it). If rec-6025's build already added a pyproject.toml row whose
+      location covers scripts/checks/_pytest_diff.py, add nothing for (b). (c) .github/prompts/: location
+      scripts/checks/sloc/complexity.py, paths [.github/prompts/]; the advisory complexity leg scans the prompt-file
+      location GitHub fixes; the scheduled-agent retirement (rec-6086/rec-6087) deletes the leg and this row together.
+      If that retirement has already removed the leg's literal at build time, add no row (c).
+  - file: docs/contracts/marker-grammar.yaml
+    action: Modify
+    purpose: >-
+      binding_surface.exports gains registry_rel then base_registry_rel, appended at the end in that order in both it and
+      _marker_guard.__all__ (validate_marker_grammar_exports compares the two lists in order); one terse amendment_log row (Decision 275 cl.4 form): RegistrySpec gains the
+      optional role and contract locators, resolved at call time, the base read through the base's role table. Run
+      bin/venv-python -m scripts.checks.contracts.amendment_compact --check docs/contracts/marker-grammar.yaml after
+      adding the row and compact only the rows the tool selects (Decision 282 cl.1); never hand-compact. tokens and authorization_mechanics (the gated keys) are untouched.
+  - file: scripts/checks/_marker_guard_state_options.py
+    action: Modify
+    purpose: >-
+      New registry_rel(spec) -> str: role_rel(spec.role) when role is set, contract_rel(spec.contract) when contract is
+      set, else spec.rel_path; ValueError naming the spec's label unless exactly one of the three is set (validated
+      here at call time, never in __post_init__, so import never raises). New base_registry_rel(spec, reader) -> str,
+      the registry's path at the base (Decision 187: the PR that raises a budget must not move the file that pins it):
+      for a role spec it returns base_role_rel(spec.role, reader), any other spec registry_rel(spec). New
+      base_role_rel(name, reader) -> str: reads the base role table through reader(scripts.paths.roles.ROLES_REL),
+      parses it with scripts.paths.roles.parse_roles and returns the base row's path only when that row's root maps
+      to project_root; when the base table is unreadable or empty, does not parse (PathRoleError or a YAML error),
+      lacks the role (first introduction, as in this build) or roots it elsewhere (instance, runtime, release), it
+      returns role_rel(name) (the head path). The table is read from the project's git base, while
+      scripts.paths.roles.load_roles reads release_root; the two agree here (release == project) and an adopter's base
+      read falls back to the head path until rec-5581 gives the base its own role table. base_corpus reads the decision
+      pair at the base through base_role_rel("decisions", reader) and base_role_rel("decisions_archive", reader), so a
+      PR that repoints either role still reads the base corpus at its base path and a spent mention cannot authorize a
+      raise (the same Decision 187 hold, applied to the corpus that pins freshness); it names registry_rel(spec) in its
+      message; _floor
+      reads Path(root) / contract_rel("approval-routing.yaml"). _DECISIONS_REL, _ARCHIVE_REL and _MAP_REL are deleted.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/_marker_guard.py
+    action: Modify
+    purpose: >-
+      RegistrySpec becomes @dataclass(frozen=True, kw_only=True) (every construction is by keyword today) with rel_path
+      defaulting to "" and two new optional fields role: str | None = None and contract: str | None = None; the
+      docstring names the three locators. registry_rel is imported from _marker_guard_state_options and added to
+      __all__ with base_registry_rel (the __all__ comment's name count goes from nine to eleven). check_diff,
+      check_state_diff and check_present_markers read _common.ROOT / registry_rel(spec) for the head, hand
+      base_registry_rel(spec, reader) to the base reader and name the head path in messages, check_state_diff's
+      ValueError included. load_decision_bodies loops over
+      decision_rels(); _DECISIONS_REL_PATH and _DECISIONS_ARCHIVE_REL_PATH are deleted.
+    new_imports: [scripts.decisions_md]
+  - file: scripts/checks/_pytest_diff.py
+    action: Modify
+    purpose: >-
+      The heavy-dependency set reads _common.ROOT / role_rel("requirements_in") and role_rel("requirements_fast") at
+      call time. The pyproject.toml read (line 201) stays, excused by the structural-assumptions row. NEAR_CAP (496 of
+      500 SLOC on a4e1db4): the edit adds one SLOC (the scripts.paths import; the two reads are rewritten in place).
+      Relief, measured on origin/main at build: if that one line would take the file past 500, stop and report a plan
+      defect (amendment mode); never a budget raise.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/hygiene/validate_check_accounting.py
+    action: Modify
+    purpose: >-
+      _BASELINE_REL_PATH and _CONTRACT_REL_PATH are deleted: the contract reads _common.ROOT /
+      contract_rel("check-accounting.yaml") and the baseline _common.ROOT / role_rel("check_accounting_baseline");
+      leg (c)'s shrink-only base read uses base_role_rel("check_accounting_baseline", reader) (base_role_rel imported
+      from scripts.checks._marker_guard_state_options), where reader is _marker_guard.default_base_reader looked up as
+      an attribute at call time (the module's tests patch that attribute; a from-import would escape the patch), so
+      re-pointing the role cannot skip it; messages name the head
+      path; all at call time.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/hygiene/validate_declaring_coverage.py
+    action: Modify
+    purpose: >-
+      _CONTRACT_REL_PATH is deleted; the default read and the two messages use contract_rel("check-accounting.yaml")
+      (pure) at call time. The contract_path test seam stays.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/hygiene/validate_no_cross_test_imports.py
+    action: Modify
+    purpose: >-
+      Scans every **/*.py under each root that scripts.checks._testpaths.declared_test_roots(_common.ROOT) (rec-6025)
+      returns in its declared state (("tests",) here). In its undeclared state (no testpaths key) it records
+      registry.skipped(<the accessor's reason>), prints it and scans nothing: a loud, accounted skip, never a silent
+      pass and never a failure, because Decision 211 cl.2 keeps this house-style guard from becoming an adoption
+      precondition for a project that configures pytest without testpaths. In its invalid state (the accessor never
+      raises and carries a reason) it appends one failure carrying that reason and scans nothing: the project declared
+      a test tree the guard cannot honour (Decision 131 cl.2 generalised to the project's declared test tree). The accessor already refuses as invalid an
+      empty list, an absolute, escaping or glob entry and a shadowing pytest config (interface below); this guard adds
+      the two forms left to the caller: a declared root that is not a directory under _common.ROOT appends one failure
+      naming it, and overlapping roots (tests and tests/unit) scan each file once (de-duplicated on each path's
+      resolved form as the key, while the original unresolved paths are what is scanned and made relative to
+      _common.ROOT, sorted). In this repository, a PR that removes testpaths from pyproject.toml is caught by rec-6025's
+      census, which fails on a missing testpaths key, so the undeclared skip cannot silently weaken the guard here.
+    new_imports: [scripts.checks._testpaths]
+  - file: scripts/checks/hygiene/validate_placement.py
+    action: Modify
+    purpose: The default router read is _common.ROOT / contract_rel("file-router.yaml"); the router_path seam stays.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/hygiene/validate_prose_allowlist.py
+    action: Modify
+    purpose: The default router read is _common.ROOT / contract_rel("file-router.yaml"); the router_path seam stays.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/hygiene/derived_list_scan.py
+    action: Modify
+    purpose: >-
+      ROOT (Path(__file__).parents[3]) is deleted; --root defaults to None and is read as current().project_root after
+      argparse, through a function-local "from scripts.paths import current" inside the args.root is None branch only,
+      so the module's import closure is unchanged (test_derived_list_scan.py's
+      test_check_names_resolve_without_importing_checks passes --root and pins that closure).
+  - file: scripts/checks/hygiene/validate_licence_consistency.py
+    action: Modify
+    purpose: _REPO_ROOT (Path(__file__).parents[3]) is deleted; _read joins rel onto _common.ROOT at call time.
+    new_imports: [scripts.checks._common]
+  - file: scripts/checks/structural/_byte_budget.py
+    action: Modify
+    purpose: _ROSTER_DIR becomes CONTRACTS_REL + "/" (scripts.paths, a pure constant), the same "docs/contracts/" value.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/structural/_byte_raises.py
+    action: Modify
+    purpose: >-
+      _REGISTRY_REL_PATH is deleted; _DIFF_SPEC and _STATE_SPEC bind role="structural_size_budgets"; the current read
+      uses registry_rel(_DIFF_SPEC). violations() computes key = _marker_guard.base_registry_rel(_DIFF_SPEC, outer)
+      once, from the outer reader, before defining the reader closure, which compares rel == key (never passing the
+      closure itself to base_registry_rel, which would recurse).
+  - file: scripts/checks/structural/_classify.py
+    action: Modify
+    purpose: _REGISTRY_REL_PATH is deleted; the budgets read is _common.ROOT / role_rel("structural_size_budgets") at call time.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/structural/budget_raises.py
+    action: Modify
+    purpose: >-
+      _REGISTRY_REL_PATH is deleted; _BUDGET_SPEC and _LONG_LINE_SPEC bind role="structural_size_budgets"; the current
+      read and the E4 and skip messages use registry_rel(_BUDGET_SPEC); the base read and the readers handed to
+      both check_diff calls follow validate_sloc_budget_raises's rel-aware pattern (key =
+      base_registry_rel(_BUDGET_SPEC, reader)). The module docstring's "SAME
+      rel_path" seam note reads "SAME registry".
+  - file: scripts/checks/sloc/sloc_limits.py
+    action: Modify
+    purpose: The budget read and the --update-sloc-budgets write both use _common.ROOT / role_rel("sloc_budgets") at call time.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/sloc/validate_sloc_budget_raises.py
+    action: Modify
+    purpose: >-
+      _BUDGETS_REL_PATH is deleted; _SPEC binds role="sloc_budgets"; the current read and the skip messages use
+      _marker_guard.registry_rel(_SPEC). The base read is reader = base_reader or default_base_reader; key =
+      base_registry_rel(_SPEC, reader); base_text = reader(key); check_diff gets the rel-aware reader lambda rel:
+      base_text if rel == key else reader(rel), so its own base_registry_rel call reads the real base role table and
+      lands on the same key (never a rel-ignoring reader whose text would be parsed as a role table).
+  - file: scripts/checks/prose/prose_limits.py
+    action: Modify
+    purpose: _BUDGETS_REL_PATH is deleted; the budget read and both messages use role_rel("prose_budgets") at call time.
+    new_imports: [scripts.paths]
+  - file: scripts/checks/prose/prose_budget_raises.py
+    action: Modify
+    purpose: >-
+      _BUDGETS_REL_PATH is deleted; _SPEC binds role="prose_budgets"; the current read and the skip messages use
+      _marker_guard.registry_rel(_SPEC); the base read and the reader handed to check_diff follow
+      validate_sloc_budget_raises's rel-aware pattern (key = base_registry_rel(_SPEC, reader)).
+  - file: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py
+    action: Create
+    purpose: >-
+      The acceptance file. test_small_check_domains_hold_zero_sites: _repo_paths._all_sites over the live checkout
+      finds no gated, unexcused site in a module under scripts/checks/{hygiene,structural,sloc,prose,typing,prompts}/
+      or a depth-1 scripts/checks/*.py helper, and validate_file_location_roots.root_sites finds no root in any
+      scripts/checks/hygiene/*.py. test_resolved_names_are_byte_identical: role_rel of the six roles, contract_rel of
+      the three contracts and registry_rel of the six migrated specs equal today's literals.
+      test_every_live_spec_names_one_locator: every RegistrySpec bound at import in a scripts/checks module (found by
+      walking the package) has exactly one locator set and registry_rel resolves it.
+      test_raise_guards_read_base_at_base_role_path: validate_sloc_budget_raises, validate_prose_budget_raises,
+      validate_structural_size_budget_raises (through _byte_raises.violations too) and validate_check_accounting's
+      leg (c) are driven with a recording base reader whose path-roles text maps their role to another project path;
+      each asks for its registry at that base path and never at the head path.
+      test_derived_list_scan_defaults_to_project_root: derived_list_scan.main() run without --root inside
+      use_project(fixture root) scans that root.
+  - file: tests/checks/test__marker_guard.py
+    action: Modify
+    purpose: >-
+      The three live-registry loops (lines 214, 257, 584) read _common.ROOT / _marker_guard.registry_rel(spec), and the
+      assertion messages at lines 226 and 593 name spec.label in place of spec.rel_path (shorter, so no wrap), through
+      the module import already at line 21, so the file gains no line (499 of 500 SLOC); relief, measured at build: if
+      ruff format wraps any rewritten line, shorten that expression (a spec.label message, no new local), never a
+      budget raise. Graduated shards
+      marker-guard-bare-root-not-authorizing, marker-guard-composite-key-authorization,
+      marker-guard-live-markers-authorized, marker-guard-section-extractor-comment-immune,
+      marker-guard-section-extractor-excludes-class-table, marker-guard-supersession-hop and
+      mypy-moved-from-same-diff-proof are kept unchanged (every node they name keeps its name).
+  - file: tests/checks/test__marker_guard_state_options.py
+    action: Modify
+    purpose: >-
+      New node test_registry_rel_resolves_each_locator: a role, a contract and a rel_path spec each resolve to the
+      expected relative path; a spec with no locator or two raises ValueError naming its label at call time, and
+      constructing it does not raise. New node test_base_read_follows_base_role_table: a base reader whose role table
+      maps the role to another path is asked for that path; one with no table, an unparseable table, no such role or
+      the role under a non-project root is asked for registry_rel(spec). New node
+      test_base_corpus_reads_base_decision_roles: a base reader whose role table maps decisions and decisions_archive
+      to other project paths is asked for those paths, and base_corpus returns their bodies rather than a SKIP. Graduated shards marker-guard-kind-floor and marker-guard-state-options are kept unchanged
+      (every node they name keeps its name).
+  - file: tests/checks/structural/test_budget_raises.py
+    action: Modify
+    purpose: >-
+      Line 176 asserts registry_rel(_BUDGET_SPEC) == registry_rel(_LONG_LINE_SPEC) (both specs bind one registry).
+      test_base_is_read_once_for_every_leg's allowed set (line 459) gains docs/contracts/path-roles.yaml (the base
+      role-table read); line 458's count of one registry read stays, and the guard keeps its current_path.exists()
+      check ahead of any base_registry_rel call so line 293's calls == [] holds.
+  - file: tests/checks/hygiene/test_validate_no_cross_test_imports.py
+    action: Modify
+    purpose: >-
+      Each tmp_path project writes a pyproject.toml declaring testpaths = ["tests"]. New nodes
+      test_scan_follows_declared_testpaths (testpaths = ["suite"]: a cross-test import under suite/ fails, one under
+      tests/ is not scanned) and test_undeclared_and_invalid_testpaths (no testpaths key: no failure and one
+      registry.skipped carrying the accessor's reason; an empty list: one failure carrying its reason) and test_declared_root_edge_forms (a declared root that is not
+      a directory gives one failure naming it; roots tests and tests/unit report a violation once). No new resolver ROOT patch target.
+  - file: scripts/checks/hygiene/_manifest.py
+    action: Modify
+    purpose: >-
+      The two hygiene gates whose inputs this plan widens keep full --pre recall: validate_no_cross_test_imports's
+      pre_globs gain scripts/checks/_testpaths.py (its new import, which validate_pre_glob_closure requires) and
+      pyproject.toml (the testpaths it now reads); validate_check_accounting's pre_globs gain
+      docs/contracts/path-roles.yaml (its baseline role). The raise guards (sloc, prose, structural) carry no
+      pre_globs and run on every diff. The "tests/**" glob stays literal: an adopter declaring other testpaths gets the
+      guard on the full tier only until the manifest globs move onto the resolver (pre_globs are repository-relative
+      manifest data; that migration belongs to rec-5575's manifest-glob follow-on, named in context).
+  - file: tests/checks/hygiene/test__manifest.py
+    action: Modify
+    purpose: >-
+      TestPromotedGateClosures._CLOSURE_INPUTS gains validate_no_cross_test_imports (scripts/checks/_testpaths.py,
+      pyproject.toml) and validate_check_accounting (docs/contracts/path-roles.yaml); the class's parametrised nodes
+      then fail without the new globs and its README.md anti-vacuity node covers both. Graduated shard
+      check-accounting-registered-both-tiers is kept unchanged (every node it names keeps its name).
+  - file: tests/checks/hygiene/test_validate_licence_consistency.py
+    action: Modify
+    purpose: The patch of _REPO_ROOT (line 81) becomes the fixture_project fixture with the same files written under it.
+bundled_recommendations: [rec-6026]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The six domains and the four root helpers hold zero gated, unexcused repository paths and hygiene holds zero module-location roots, so the zero lock holds scripts/checks/, hygiene/, structural/, sloc/ and prose/ at zero.
+  - Every resolved budget, contract, decision, requirements and test path equals today's literal in this repository, and every import-bound RegistrySpec names exactly one locator (the five specs built inside functions are keyword-built with rel_path and resolve through registry_rel at call time).
+  - The cross-test-import guard scans the project's declared test directories, skips loudly (accounted, with the reason) when none are declared, and fails when the declaration is invalid or names a missing directory.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance nodes; each fails on origin/main and passes on HEAD.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+      tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_resolved_names_are_byte_identical
+      tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_every_live_spec_names_one_locator
+      tests/checks/test__marker_guard_state_options.py::test_registry_rel_resolves_each_locator
+      tests/checks/test__marker_guard_state_options.py::test_base_read_follows_base_role_table
+      tests/checks/test__marker_guard_state_options.py::test_base_corpus_reads_base_decision_roles
+      tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_derived_list_scan_defaults_to_project_root
+      tests/checks/hygiene/test_validate_no_cross_test_imports.py::test_scan_follows_declared_testpaths
+      tests/checks/hygiene/test_validate_no_cross_test_imports.py::test_undeclared_and_invalid_testpaths
+      tests/checks/hygiene/test_validate_no_cross_test_imports.py::test_declared_root_edge_forms
+      tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_raise_guards_read_base_at_base_role_path -q
+    expected: All eleven pass.
+    fix_if: A failure - fix the migration, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: resolver-small-check-domains
+  - step: 2
+    phase: pre-deploy
+    action: Run every touched suite.
+    command: >-
+      bin/venv-python -m pytest tests/checks/test__marker_guard.py tests/checks/test__marker_guard_state_options.py
+      tests/checks/test__precommit_scope.py tests/checks/hygiene tests/checks/structural tests/checks/sloc
+      tests/checks/prose tests/checks/typing tests/checks/prompts tests/validate/test_pytest_diff.py
+      tests/validate/test_pytest_diff_coverage.py tests/validate/test_pytest_diff_reactive.py
+      tests/validate/test_pytest_diff_runtime_dep_artifact.py tests/checks/ci_guards/test__workflow_shell_bodies.py
+      tests/checks/contracts/test__path_roles.py tests/checks/contracts/test__structural_assumptions.py
+      tests/checks/contracts/test_validate_marker_grammar_exports.py tests/test_paths_roles.py -q
+    expected: All pass.
+    fix_if: A failure - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier runs these suites on change through the checks and paths pre_globs.
+  - step: 3
+    phase: pre-deploy
+    action: Prove the live role, assumption-row, census, root and marker-export checks pass.
+    command: >-
+      bin/venv-python -c "from scripts.checks.contracts.validate_project_configuration import validate_project_configuration as c;
+      from scripts.checks.contracts.validate_ports_contract import validate_ports_contract as p;
+      from scripts.checks.hygiene.validate_file_location_roots import validate_file_location_roots as v;
+      from scripts.checks.contracts.validate_marker_grammar_exports import validate_marker_grammar_exports as m;
+      f = []; c(f); p(f); v(f); m(f); assert not f, f; print('LIVE_CHECKS_OK')"
+    expected: LIVE_CHECKS_OK.
+    fix_if: A finding - fix the role or assumption rows or the migration; never relax a check.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: All four checks run in the fast tier on every PR, which is the live proof.
+  - step: 4
+    phase: pre-deploy
+    action: Prove the migrated checks give the same verdict on this repository as on main.
+    command: >-
+      bin/venv-python -c "from scripts.checks.sloc.sloc_limits import validate_sloc_limits as s;
+      from scripts.checks.prose.prose_limits import validate_prose_limits as p;
+      from scripts.checks.hygiene.validate_no_cross_test_imports import validate_no_cross_test_imports as x;
+      from scripts.checks.hygiene.validate_placement import validate_placement as pl;
+      from scripts.checks.hygiene.validate_check_accounting import validate_check_accounting as a;
+      f = []; s(f); p(f); x(f); pl(f); a(f); assert not f, f; print('SAME_VERDICT_OK')"
+    expected: SAME_VERDICT_OK.
+    fix_if: A finding absent on main - a resolved path differs from today's literal; fix the migration.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Each check runs in the fast or full tier on every PR; this step is the one-off same-verdict read.
+  - step: 5
+    phase: pre-deploy
+    action: Run the fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: A guard fails - fix inside scope; a fix outside scope is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and PR CI runs this tier on every PR.
+  - step: 6
+    phase: pre-deploy
+    action: Run the full tier before hand-off (tracked background run, 2 h limit) and read its verdict.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: A completed full-tier pass for HEAD.
+    fix_if: A failure - fix in scope and re-run; outside scope is a plan defect, never a hand-off to PR CI.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and the full tier runs post-merge on main.
+  - step: 7
+    phase: post-deploy
+    action: >-
+      rec-6026's acceptance node passes on main at the implementation merge, so the first all-PASS proof PR
+      (docs/plans/proof/small-check-domains-onto-resolver.yaml, post-merge-proof.yaml), which alone carries Resolves:
+      rec-6026 (the build PR carries none), can close it; whether it closed is read after that proof merge, outside the
+      proof rows.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites -q
+    expected: The node passes on a checkout of the proof PR's base (the main tip, a descendant of the implementation merge), recorded as the row's sha.
+    fix_if: The node fails on main - fix forward in a new PR before the proof PR, never by editing the acceptance (Decision 235).
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The node is step 1's, graduated by the build (resolver-small-check-domains); this step only re-reads it on the merged main.
+    after_merge: true
+    after_merge_reason: The acceptance must hold on the merged main that the proof PR's trailer closes against.
+    after_merge_due_days: 2
+  - step: 8
+    phase: post-deploy
+    action: After the proof PR merges, read rec-6026 back closed (post-merge-proof.yaml authoring; outside the proof rows).
+    command: >-
+      bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader;
+      rows, _ = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-6026']);
+      assert rows and rows[0]['status'] == 'closed', rows; print('REC_6026_CLOSED')"
+    expected: REC_6026_CLOSED.
+    fix_if: Still open after the proof merge - read the proof PR's closure job; never close by hand.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-off warehouse read of the rec's status after the proof merge; nothing to rerun.
+test_obligations:
+  - source: scripts/checks/_marker_guard_state_options.py
+    behavior: registry_rel resolves exactly one locator at call time and refuses none or two.
+    verification_step: 1
+    test_selector: tests/checks/test__marker_guard_state_options.py::test_registry_rel_resolves_each_locator
+    red_green_expectation: red before (registry_rel absent), green after
+  - source: scripts/checks/_marker_guard_state_options.py
+    behavior: The base read follows the base's role table, so a PR cannot move the registry that pins its own raise.
+    verification_step: 1
+    test_selector: tests/checks/test__marker_guard_state_options.py::test_base_read_follows_base_role_table
+    red_green_expectation: red before (base_registry_rel absent), green after
+  - source: scripts/checks/_marker_guard_state_options.py
+    behavior: >-
+      base_corpus reads the decision pair at the base role paths: with a base role table that maps decisions elsewhere,
+      the corpus is read at that base path and freshness is still enforced, never skipped.
+    verification_step: 1
+    test_selector: tests/checks/test__marker_guard_state_options.py::test_base_corpus_reads_base_decision_roles
+    red_green_expectation: red before (base_corpus reads the head decision paths and skips), green after
+  - source: scripts/checks/sloc/validate_sloc_budget_raises.py
+    behavior: The guard reads its base registry at the base role path, so a PR cannot move the file that pins its raise.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_raise_guards_read_base_at_base_role_path
+    red_green_expectation: red before (the base read names the head literal), green after
+  - source: scripts/checks/structural/_byte_raises.py
+    behavior: The byte and budget raise legs read their base registry at the base role path.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_raise_guards_read_base_at_base_role_path
+    red_green_expectation: red before, green after
+  - source: scripts/checks/hygiene/_manifest.py
+    behavior: A diff touching only the guards' new inputs (the testpaths helper, pyproject.toml, path-roles.yaml) still selects them in --pre.
+    verification_step: 2
+    test_selector: tests/checks/hygiene/test__manifest.py::TestPromotedGateClosures
+    red_green_expectation: red before (the new closure rows are unmatched), green after
+  - source: scripts/checks/_marker_guard.py
+    behavior: Every live spec names one locator and resolves to today's registry path.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_every_live_spec_names_one_locator
+    red_green_expectation: red before (registry_rel absent), green after
+  - source: scripts/checks/_pytest_diff.py
+    behavior: No gated path remains; the requirements reads resolve byte-identically.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before (25 gated sites), green after
+  - source: scripts/checks/hygiene/validate_check_accounting.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/hygiene/validate_declaring_coverage.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/hygiene/validate_no_cross_test_imports.py
+    behavior: The guard scans the declared test directories.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_validate_no_cross_test_imports.py::test_scan_follows_declared_testpaths
+    red_green_expectation: red before (the guard scans tests/ whatever is declared), green after
+  - source: scripts/checks/hygiene/validate_no_cross_test_imports.py
+    behavior: A missing declared root fails loudly and overlapping roots report once.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_validate_no_cross_test_imports.py::test_declared_root_edge_forms
+    red_green_expectation: red before (the guard ignores testpaths), green after
+  - source: scripts/checks/hygiene/validate_placement.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/hygiene/validate_prose_allowlist.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/hygiene/derived_list_scan.py
+    behavior: No module-location root remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before (2 roots in hygiene), green after
+  - source: scripts/checks/hygiene/derived_list_scan.py
+    behavior: Without --root, main() scans current().project_root (the derived-list-scan workflow's invocation).
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_derived_list_scan_defaults_to_project_root
+    red_green_expectation: red before (the default is the module-location root), green after
+  - source: scripts/checks/hygiene/validate_licence_consistency.py
+    behavior: No module-location root remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/structural/_byte_budget.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/structural/_byte_raises.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/structural/_classify.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/structural/budget_raises.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/sloc/sloc_limits.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/sloc/validate_sloc_budget_raises.py
+    behavior: No gated path remains; the spec resolves to today's path.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_resolved_names_are_byte_identical
+    red_green_expectation: red before (roles absent), green after
+  - source: scripts/checks/prose/prose_limits.py
+    behavior: No gated path remains.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    red_green_expectation: red before, green after
+  - source: scripts/checks/prose/prose_budget_raises.py
+    behavior: No gated path remains; the spec resolves to today's path.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_resolved_names_are_byte_identical
+    red_green_expectation: red before (roles absent), green after
+  - source: docs/contracts/path-roles.yaml
+    behavior: The six roles resolve to today's paths and pass the role rules.
+    verification_step: 1
+    test_selector: tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_resolved_names_are_byte_identical
+    red_green_expectation: red before (roles absent), green after
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: The tool-fixed literals are excused and no excusal is stale.
+    verification_step: 2
+    test_selector: tests/checks/contracts/test__structural_assumptions.py
+    waiver_reason: Data rows under the existing counter rules (shape, stale and row-size checks); step 3 runs them live and no rule is added.
+  - source: docs/contracts/marker-grammar.yaml
+    behavior: binding_surface.exports equals _marker_guard.__all__.
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_marker_grammar_exports.py
+    waiver_reason: A data row under the existing exports check; step 3 runs it live and no rule is added.
+constraints:
+  - Behaviour-neutral in this repository - every resolved path, git argument and message names today's value; the one new behaviour is the cross-test-import guard following declared testpaths (["tests"] here), skipping loudly when none are declared and failing on an invalid declaration.
+  - Role reads run at call time, never at import; contract_rel and CONTRACTS_REL are pure and allowed anywhere. A module-level RegistrySpec carries a role name only, so import still never raises.
+  - Active-project reads join onto _common.ROOT (call-time current().project_root), so tests that patch it keep steering; no test gains a resolver ROOT patch target (the patch-site ratchet).
+  - The decisions pair is consumed from scripts.decisions_md.decision_rels() (rec-6022); this plan authors no copy of it.
+  - _precommit_scope.py, complexity.py and the pyproject.toml read in _pytest_diff.py are not edited; their literals are excused rows.
+  - New docstrings, comments and messages in these shipped modules cite no Decision number (write otl-NNN or nothing; Decision 294 cl.4); the Decision references in this plan's scope rows are rationale for the reader, not text to copy.
+  - No other domain's RegistrySpec moves to a locator here; specs outside scope keep rel_path (their domains' plans).
+context:
+  - "Decision-scout round 2: FLAGS_FOUND. CITE dec:131, dec:165, dec:187, dec:211, dec:282, dec:292. Decisions triaged: 249 of 249. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 4/5. NOTE dec:211 cl.2 (undeclared testpaths as an adoption precondition) -> pivot: undeclared is an accounted skip with its reason, invalid still fails."
+  - "Decision-scout round 1: FLAGS_FOUND. CITE dec:131, dec:165, dec:211, dec:292. Decisions triaged: 249 of 249. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 4/5. WARN dec:282 (marker-grammar amendment_log at keep_full) -> pivot: compact one row, terse new row. SPIRIT dec:187 (head role list steering the base read) -> pivot: base_registry_rel reads the base role table; the adopter settings override (rec-5581) inherits the same base-side read when it lands."
+  - "Primary rec rec-6026 (tag ws-release-prep since 2026-12-07); approach approved by the operator 2026-12-07 16:31Z; blind Fable consult /mnt/project-files/decision-growth/rec-6026/advisor-brief/ADVICE.md (Q1 locator fields, Q2 tool-fixed rows, Q4 prompts leg excused, Q5 decisions pair low-layer)."
+  - "Sites measured on main a4e1db4 (_repo_paths._all_sites): 25 gated, 0 excused; root_sites: derived_list_scan.py:33, validate_licence_consistency.py:46. The rec's counts (hygiene 15/11, typing 1, prompts 1) predate rec-6020's triage."
+  - "Interface with rec-6025 (agreed with its planner through the coordinator, 2026-12-07 16:41Z; recorded in /mnt/project-files/rec-6025/APPROACH.md): scripts/checks/_testpaths.declared_test_roots(project_root) never raises and returns one of three states: declared (a non-empty tuple of repository-relative POSIX roots), undeclared (no testpaths key, with a reason) or invalid (an empty list, an absolute, escaping or glob entry, or a shadowing higher-precedence pytest config, with a reason); the caller chooses whether to fail. If rec-6025's merged plan names it differently, this plan takes a scope amendment before its build. One pyproject.toml structural-assumptions row at location scripts/checks/ is rec-6025's to add; this plan adds it only if absent."
+  - "Builds after rec-6025 (creates scripts/checks/_testpaths.py and the requirements_fast role) and rec-6022 (decision_rels() in scripts/decisions_md.py, re-exported by decisions/_baseline; agreed with its planner 2026-12-07 16:19Z, PR #2839). rec-6020, rec-5941 and rec-5954 are closed."
+  - "Fork notices (decided with notice): pyproject.toml row at scripts/checks/ (one row for every check helper that reads pytest or coverage config, shared with rec-6025's _testpaths.py rather than a second row per module); registry_rel lives in _marker_guard_state_options (no import cycle) and _marker_guard re-exports it."
+  - "Shared files: path-roles.yaml and structural-assumptions.yaml (every migration adds rows; whichever builds second rebases and keeps one row per name). PLAN-roadmap-plan-tooling-resolver (rec-5948, building) adds check_accounting_baseline, prose_budgets and sloc_budgets; PLAN-ops-portal-sync-onto-resolver requirements_in; PLAN-approved-text-resolver structural_size_budgets."
+  - "Code owners: scripts/checks/_marker_guard*.py and tests/checks/test__marker_guard*.py are operator-owned and on the executor boundary list; this is a human-steered plan and the build PR touches them."
+  - "Related recs (recs_related): rec-3740 (marker-guard helpers read _common.ROOT, not a caller root) stays separate; _common.ROOT is already call-time. rec-5783 (_precommit_scope hardening, Agents in GitHub) is untouched (this plan does not edit that file). rec-3027, rec-3086, rec-3021, rec-2994, rec-3739 (marker-guard semantics) are untouched."
+  - "Not in scope: validate_first_party_packages (repository_only, ungated, no tests literal); rec-6025's APPROACH.md expected this plan to move it onto declared_test_roots, which it does not (it holds no gated site); hand-off back to rec-6025 sent through the coordinator 2026-12-07. decisions_md.py's own _REPO_ROOT pair is rec-6022's file."
+  - "Hand-off: manifest pre_globs (e.g. validate_no_cross_test_imports's tests/**) stay repository literals; making them follow an adopter's declared testpaths is left to rec-5575's umbrella (a follow-on rec filed by the build if none exists at build time)."
+  - "Row (c) hand-off: the stale-exemption leg of validate_file_location_roots fails row (c) once complexity.py's .github/prompts literal is gone, so whichever change deletes the leg (rec-6086/rec-6087, Agents in GitHub; its merged plan does not yet scope complexity.py) must delete the row with it; notice posted on issue #1963 2026-12-07."
+  - "Selection breadth: breadth_waived (29 scope paths, figures measured at 27; predicted CI test half 126.5-482.1 s, elapsed 182.9-640.1 s; no --all-files escalation; the marker guard is imported widely)."
+  - "Red overlap (scripts.ci_rca.red_overlap, 2026-12-07 16:5xZ): blocked only by the SLO breaches of rec-6033 and rec-6042, shared files none; deferred as for the sibling resolver plans (rec-6042's fix is in flight in this project; neither red touches this scope)."
+  - "Zero lock: scripts/checks/ depth-1 reaches zero only with the four helpers here (9 of its 9 gated sites); typing/ and prompts/ are already at zero."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - tests/test_paths_roles.py::test_unknown_role_fails_loudly is growth-safe on origin/main (rec-5948 built); else a scope amendment before adding roles
+  - scripts/checks/_testpaths.py exists on origin/main (rec-6025 built)
+  - scripts.decisions_md.decision_rels exists on origin/main (rec-6022 built)
+  - docs/PROJECT_CONTEXT.md read
+execution_steps:
+  - Add the missing roles and the amendment_log row to path-roles.yaml; add the structural-assumptions rows (next free SA ids) and amendment_log row; add registry_rel and base_registry_rel to marker-grammar.yaml binding_surface.exports with its amendment_log row.
+  - Add registry_rel and the RegistrySpec locator fields; move every in-guard read and every in-scope spec onto them.
+  - Migrate each module per its scope row; delete each listed constant and both Path(__file__) roots.
+  - Update the tests per their scope rows and write the acceptance file.
+  - Run VP 1-6.
+  - 'The build squash commit carries no Resolves trailer (proof-gated, post-merge-proof.yaml); Resolves: rec-6026 rides the first all-PASS proof PR, after VP 7 reads PASS.'
+  - 'Report: what was implemented, verification results, and rec-6026 read back as open (proof-gated; it closes at the first all-PASS proof merge).'
+  - 'After merge: run VP 7 on the main tip and open the proof PR (docs/plans/proof/small-check-domains-onto-resolver.yaml, implementation_merge = the build squash sha, Resolves: rec-6026); after it merges, read rec-6026 closed.'
+rollback: Revert the squash commit; the roles and rows are additive and no reader outside scope depends on the removed constants.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f67fb522c237cfb1d2cb00a379fc1225fa6c3a79c3153b6f2df606e87eacb227"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 5
+    nits: 5
+    findings:
+      - {id: "12k:bundled_recommendations", severity: blocking, origin: mechanical, anchor: "bundled_recommendations", subject: "rec-6026 not bundled, so the proof PR trailer would be refused", disposition: fixed}
+      - {id: "5c-B:scope[3].purpose", severity: blocking, origin: judgement, anchor: "scope[3].purpose", subject: "base_registry_rel ignored a base role under a non-project root", disposition: fixed}
+      - {id: "5c-T:scope[8].purpose", severity: blocking, origin: judgement, anchor: "scope[8].purpose", subject: "glob, missing, escaping and overlapping testpaths forms unexamined", disposition: fixed}
+      - {id: "PD:context[3]", severity: blocking, origin: judgement, anchor: "context[3]", subject: "declared_test_roots interface named in no plan", disposition: fixed}
+      - {id: "12c-1:test_obligations[2]", severity: blocking, origin: judgement, anchor: "test_obligations[2]", subject: "base-read wiring in the raise guards untested end to end", disposition: fixed}
+      - {id: "N-BR:scope[14].purpose", severity: nit, origin: judgement, anchor: "scope[14].purpose", subject: "reader closure passed to base_registry_rel would recurse", disposition: fixed}
+      - {id: "N-CA:scope[6].purpose", severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "check-accounting leg (c) base read used the head role path", disposition: fixed}
+      - {id: "N-SA:scope[1].purpose", severity: nit, origin: mechanical, anchor: "scope[1].purpose", subject: "row (c) stale if rec-6087 lands first", disposition: fixed}
+      - {id: "N-LC:scope[12].purpose", severity: nit, origin: judgement, anchor: "scope[12].purpose", subject: "licence read joined current() not _common.ROOT", disposition: fixed}
+      - {id: "N-MG:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "__all__ comment count and rel_path messages stale", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    findings:
+      - {id: "PG:scope[8].purpose", severity: blocking, origin: mechanical, anchor: "scope[8].purpose", subject: "new _testpaths import outside validate_no_cross_test_imports pre_globs", disposition: fixed}
+      - {id: "5c-DI:scope[8].purpose", severity: blocking, origin: judgement, anchor: "scope[8].purpose", subject: "pyproject-only and path-roles-only diffs skip the two hygiene gates in --pre", disposition: fixed}
+      - {id: "SLOC:scope[20].purpose", severity: nit, origin: mechanical, anchor: "scope[20].purpose", subject: "registry_rel message wraps past the 500 SLOC cap", disposition: fixed}
+      - {id: "12k:verification_plan", severity: nit, origin: mechanical, anchor: "verification_plan", subject: "no VP step reads rec-6026 closed", disposition: fixed}
+      - {id: "RD:scope[17].purpose", severity: nit, origin: judgement, anchor: "scope[17].purpose", subject: "rel-ignoring readers parsed as role tables", disposition: fixed}
+      - {id: "DD:scope[8].purpose", severity: nit, origin: judgement, anchor: "scope[8].purpose", subject: "resolved paths break relative_to", disposition: fixed}
+      - {id: "FP:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "first-party packages line contradicts rec-6025 APPROACH", disposition: fixed}
+      - {id: "SA:scope[1].purpose", severity: nit, origin: mechanical, anchor: "scope[1].purpose", subject: "row (c) hand-off unrecorded with the retirement owner", disposition: fixed}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6515fa63e651f2371a758328961a02f0da52932fbea1af6f674ec3776641ead6"}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    findings:
+      - {id: "DLS:scope[derived_list_scan.py].purpose", severity: blocking, origin: mechanical, anchor: "scope[scripts/checks/hygiene/derived_list_scan.py]", subject: "module-level scripts.paths import breaks the pinned import closure test", disposition: fixed}
+      - {id: "TBR:scope[test_budget_raises.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/checks/structural/test_budget_raises.py]", subject: "line 459 allowed set lacks the base role-table read", disposition: fixed}
+      - {id: "KR:pre_implementation_checklist", severity: nit, origin: mechanical, anchor: "pre_implementation_checklist", subject: "known-roles literal in tests/test_paths_roles.py", disposition: fixed}
+      - {id: "294:constraints", severity: nit, origin: judgement, anchor: "constraints", subject: "Decision numbers in new shipped text", disposition: fixed}
+      - {id: "CA:scope[validate_check_accounting.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_check_accounting.py]", subject: "from-import of default_base_reader escapes the tests' patch", disposition: fixed}
+      - {id: "PG:scope[_manifest.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/_manifest.py]", subject: "tests/** pre_glob stays literal for adopters", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    findings:
+      - {id: "5c-DC:scope[_marker_guard_state_options.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/_marker_guard_state_options.py]", subject: "base_corpus read the decision pair at head role paths, so a repointed role skipped freshness; the rec-6022 _baseline sibling read is filed as rec-6130", disposition: fixed}
+      - {id: "N-AC:scope[marker-grammar.yaml].purpose", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/marker-grammar.yaml]", subject: "amendment_log is at keep_full, so a terse row compacts nothing", disposition: fixed}
+      - {id: "N-EX:execution_steps[0]", severity: nit, origin: mechanical, anchor: "execution_steps[0]", subject: "step names registry_rel only, scope adds base_registry_rel too", disposition: fixed}
+      - {id: "N-LS:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "live-spec node covers import-bound specs only", disposition: fixed}
+      - {id: "N-RT:scope[_marker_guard_state_options.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/_marker_guard_state_options.py]", subject: "base role table read from project base, load_roles from release_root", disposition: fixed}
+      - {id: "N-DLS:test_obligations[derived_list_scan.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/hygiene/derived_list_scan.py]", subject: "no node runs main() without --root", disposition: fixed}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    findings:
+      - {id: "N-MG:scope[marker-grammar.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/marker-grammar.yaml]", subject: "state_diff_mechanics (5) body still names the literal decision pair; amend it and add a binding_surface sentence on the two helpers", disposition: build-note}
+      - {id: "N-TP:scope[validate_no_cross_test_imports.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/hygiene/validate_no_cross_test_imports.py]", subject: "name rec-6025's census as the control against removing testpaths", disposition: applied-wording}
+      - {id: "N-TE:scope[_marker_guard_state_options.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/_marker_guard_state_options.py]", subject: "unhashable base-table YAML raises TypeError; widen the fallback or state it is deliberately loud", disposition: build-note}
+      - {id: "N-LC:scope[test_validate_licence_consistency.py]", severity: nit, origin: judgement, anchor: "scope[tests/checks/hygiene/test_validate_licence_consistency.py]", subject: "_run and _tree write under tmp_path while fixture_project roots at tmp_path/project; enter use_project on the tree root", disposition: build-note}
+      - {id: "N-EX:scope[marker-grammar.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/marker-grammar.yaml]", subject: "export parity compares order; state one order", disposition: applied-wording}
+      - {id: "N-BW:context[Selection breadth]", severity: nit, origin: mechanical, anchor: "context[Selection breadth]", subject: "breadth waiver counted 27 scope paths, scope has 29", disposition: applied-wording}

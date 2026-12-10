@@ -27,7 +27,7 @@ def test_unknown_role_fails_loudly(fixture_project: Path) -> None:
         role("no_such_role")
     text = str(err.value)
     assert ROLES_REL in text
-    assert "decisions, decisions_archive, decisions_index, plans, post_merge_proof_contract, roadmap, roadmap_archive" in text
+    assert text.endswith("known roles: " + ", ".join(sorted(role_table())))
 
 
 def test_each_root_joins_its_path(tmp_path: Path) -> None:

@@ -16,16 +16,26 @@ from src.common import ducklake_runtime as rt
 from tests.fixtures.ops_portal_records import VALID_FIELDS
 
 _SEMANTICS = {
-    "fields": {
-        "ulid": {"role": "derived", "sql_type": "VARCHAR", "nullable": False},
-        "rec_id": {"role": "input", "sql_type": "VARCHAR", "nullable": False},
-        "created_timestamp": {"role": "derived", "sql_type": "TIMESTAMP WITH TIME ZONE", "nullable": False},
-        "last_updated_timestamp": {"role": "derived", "sql_type": "TIMESTAMP WITH TIME ZONE", "nullable": False},
-        "payload": {"role": "input", "sql_type": "VARCHAR", "nullable": True},
-    },
-    "partition_transforms": {
-        "history": "year(created_timestamp), month(created_timestamp), day(created_timestamp)",
-        "current": "bucket(8, rec_id)",
+    "adapters": {
+        "ducklake": {
+            "smoke_harness": {
+                "fields": {
+                    "ulid": {"role": "derived", "sql_type": "VARCHAR", "nullable": False},
+                    "rec_id": {"role": "input", "sql_type": "VARCHAR", "nullable": False},
+                    "created_timestamp": {"role": "derived", "sql_type": "TIMESTAMP WITH TIME ZONE", "nullable": False},
+                    "last_updated_timestamp": {
+                        "role": "derived",
+                        "sql_type": "TIMESTAMP WITH TIME ZONE",
+                        "nullable": False,
+                    },
+                    "payload": {"role": "input", "sql_type": "VARCHAR", "nullable": True},
+                },
+                "partition_transforms": {
+                    "history": "year(created_timestamp), month(created_timestamp), day(created_timestamp)",
+                    "current": "bucket(8, rec_id)",
+                },
+            }
+        }
     },
 }
 
