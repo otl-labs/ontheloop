@@ -27,9 +27,44 @@ from typing import Any
 import yaml
 
 from scripts.checks import registry
-from scripts.paths import contract_rel, current, role_rel
+from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
+from scripts.paths import contracts_dir as _contracts_dir
 
-TABLES = ("telemetry_sessions", "telemetry_observations", "telemetry_agents", "telemetry_transcripts")
+_LEXICON_NAME = "telemetry-lexicon.yaml"
+
+
+def _lexicon_tables(data: object) -> object:
+    cur = data
+    for key in ("lexicon", "model", "canonical_tables"):
+        cur = cur.get(key) if isinstance(cur, dict) else None
+    return cur
+
+
+class LexiconTablesError(ValueError):
+    """The telemetry lexicon's canonical_tables cannot be read as a non-empty list of unique names."""
+
+
+def canonical_tables(contracts_dir: Path | None = None) -> tuple[str, ...]:
+    """The one reader of the telemetry table registry: lexicon.model.canonical_tables, in file order."""
+    path = (contracts_dir if contracts_dir is not None else _contracts_dir()) / _LEXICON_NAME
+    if not path.is_file():
+        raise LexiconTablesError(f"{path} not found")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise LexiconTablesError(f"could not read/parse {path}: {exc}") from exc
+    canonical = _lexicon_tables(data)
+    if not isinstance(canonical, list) or not canonical:
+        raise LexiconTablesError(f"{path} missing or empty 'lexicon.model.canonical_tables'")
+    bad = [t for t in canonical if not isinstance(t, str)]
+    if bad:
+        raise LexiconTablesError(f"{path} canonical_tables has non-string entries: {bad}")
+    dupes = sorted({t for t in canonical if canonical.count(t) > 1})
+    if dupes:
+        raise LexiconTablesError(f"{path} canonical_tables has duplicated entries: {dupes}")
+    return tuple(canonical)
+
+
 WRITE_BOUNDARY = "write_boundary"
 _OWNER_RE = re.compile(r"^(rec-[0-9]+|T-?[0-9]+(\.[0-9]+)*[a-z]?:c[0-9]+)$")
 _REC_RE = re.compile(r"^rec-[0-9]+$")
@@ -274,7 +309,7 @@ def realization_errors(inputs: dict[str, Any]) -> tuple[list[str], int]:
     """Errors and the number of stored fields examined, over injected parsed inputs."""
     errors: list[str] = []
     examined = 0
-    for table in TABLES:
+    for table in inputs["contracts"]:
         table_errors, count = _table_errors(table, inputs)
         errors.extend(table_errors)
         examined += count
@@ -283,7 +318,7 @@ def realization_errors(inputs: dict[str, Any]) -> tuple[list[str], int]:
 
 def _rec_owned(contracts: dict[str, Any]) -> list[tuple[str, str, list[str]]]:
     out: list[tuple[str, str, list[str]]] = []
-    for table in TABLES:
+    for table in contracts:
         block = (contracts.get(table) or {}).get("realization") or {}
         for placement in ("unproduced", "retired"):
             for owner, names in (block.get(placement) or {}).items():
@@ -321,7 +356,8 @@ def owner_errors(contracts: dict[str, Any], rows: list[dict[str, Any]], missing:
 
 
 def load_contracts(root: Path) -> dict[str, Any]:
-    return {t: yaml.safe_load((root / contract_rel(f"{t}.yaml")).read_text(encoding="utf-8")) for t in TABLES}
+    tables = canonical_tables(root / CONTRACTS_REL)
+    return {t: yaml.safe_load((root / contract_rel(f"{t}.yaml")).read_text(encoding="utf-8")) for t in tables}
 
 
 def load_inputs(root: Path) -> dict[str, Any]:
@@ -356,14 +392,14 @@ def validate_telemetry_field_realization(failed: list[str], *, root: Path | None
     print("\n=== Telemetry field realization ===")
     root = root if root is not None else current().project_root
     try:
-        errors, examined = realization_errors(load_inputs(root))
+        inputs = load_inputs(root)
+        errors, examined = realization_errors(inputs)
+        tables = len(inputs["contracts"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:
-        errors, examined = [f"inputs unreadable: {exc!r}"], 0
+        errors, examined, tables = [f"inputs unreadable: {exc!r}"], 0, 0
     registry.examined(examined, unit="fields")
     for err in errors:
         print(f"  FAIL: {err}")
         failed.append(f"Telemetry field realization: {err}")
     if not errors:
-        print(
-            f"  PASS: {examined} stored fields across {len(TABLES)} telemetry contracts are credited to a writer or an owner."
-        )
+        print(f"  PASS: {examined} stored fields across {tables} telemetry contracts are credited to a writer or an owner.")

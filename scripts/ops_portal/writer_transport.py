@@ -32,9 +32,6 @@ _DUCKLAKE_WRITER_FUNCTION_NAME = "agent-platform-ducklake-writer"
 # SSM path declared in src/lambdas/ducklake_writer/manifest.yaml runtime_config[] (Decision 79 SSOT).
 _DUCKLAKE_WRITER_SSM_PATH = "/agent-platform/ducklake/writer_url"
 
-# Portal table -> DuckLake ops_* table (the writer/reader select schema by this name).
-_PORTAL_TABLE_NAMES = ("ops_recommendations", "ops_decisions")
-
 # Writer 5xx statuses retried once the request is idempotent (Neon scale-to-zero cold resume --
 # same rationale as the reader's transient retry, src/common/ducklake_reader_client.py).
 _WRITER_TRANSIENT_STATUS = (502, 503, 504)

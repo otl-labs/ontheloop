@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from scripts.data_quality_compile import _compile_column_test, load_checks
+from src.common.ducklake_scd2_schema import ops_table_names
 
 
 @pytest.fixture
@@ -262,6 +263,6 @@ def test_tombstone_check_is_a_key_absent_request():
     checks = dq.build_tombstone_checks([{"table": "ops_recommendations", "id": "rec-9"}], database="agent_platform")
     assert checks and checks[0].test_type == "tombstone_resurrection"
     assert (checks[0].kind, checks[0].params) == ("key_absent", {"column": "id", "value": "rec-9"})
-    assert checks[0].table in dq._OPS_TABLES  # so main() flips it to backend=ducklake
+    assert checks[0].table in ops_table_names()  # so main() flips it to backend=ducklake
     assert dq.build_tombstone_checks([{"table": "ops_recommendations", "id": "rec-9"}], table_filter="other") == []
     assert dq.build_tombstone_checks([{"table": "", "id": "x"}]) == []

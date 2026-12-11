@@ -226,6 +226,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             "docs/contracts/path-roles.yaml",
             "docs/contracts/telemetry_*.yaml",
+            "docs/contracts/telemetry-lexicon.yaml",
             "config/telemetry/parser_versions.yaml",
             "tests/fixtures/turn_capture/golden/**",
             "config/lambda/ducklake/field_semantics.yaml",
@@ -246,6 +247,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/contracts/path-roles.yaml",
             "scripts/checks/_decision_chain.py",
             "docs/contracts/telemetry_*.yaml",
+            "docs/contracts/telemetry-lexicon.yaml",
             "docs/contracts/telemetry-metadata-keys.yaml",
             "config/telemetry/parser_versions.yaml",
             "tests/fixtures/turn_capture/golden/**",

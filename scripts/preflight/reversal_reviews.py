@@ -1,7 +1,7 @@
 """Overdue reversal-review sensor (rec-5264): every due or fired stanza gets exactly one owning rec.
 
 Reads decision_conditions.evaluate(); for each stanza that is fired, manual-review-due or MALFORMED, looks for an
-open or in_progress rec titled "Review Decision N ..." or "Supersede Decision N ..." (two fixed title-prefix sweeps,
+open rec titled "Review Decision N ..." or "Supersede Decision N ..." (two fixed title-prefix sweeps,
 run only when something is due) and, when none exists, files one. Alarm-not-gate (Decision 55): it never closes or
 edits a rec, a filed rec closes through its acceptance command, and a reader or portal failure raises (Decision 84
 I-4, no outbox). A closed owner on a still-due stanza gets a new rec.
@@ -21,7 +21,7 @@ from scripts.preflight.decision_conditions import DecisionConditionState, evalua
 SOURCE = "reversal_review"
 _SWEEPS = ("Review Decision %", "Supersede Decision %")
 _OWNER_RE = re.compile(r"^(?:Review|Supersede) Decision (\d+)\b")
-_OPEN = ("open", "in_progress")
+_OPEN = ("open",)
 _DUE = ("fired", "manual-review-due", "MALFORMED")
 
 

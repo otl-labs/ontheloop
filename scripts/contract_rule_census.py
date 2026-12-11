@@ -16,12 +16,23 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any
 
-from scripts.contract_rules import DeclaredRule, declared_rules
+from scripts.contract_rules import CONTRACTS_DIR, DeclaredRule, declared_rules
 from scripts.data_quality_execute import run_checks
 from scripts.data_quality_models import Check, dq_request
+from src.common.ducklake_control_tables import is_control_table
+from src.common.ducklake_scd2_schema import ops_table_names, table_write_boundary
 from src.row_rules.rules import WRITER_REFERENCE_KINDS, WRITER_SHAPE_KINDS
 
-TABLES = ("ops_recommendations", "ops_decisions")
+
+def census_tables() -> tuple[str, ...]:
+    """The contract-backed generic-verb ops tables: the writer's own routing (no write_boundary, not a control table)."""
+    return tuple(
+        t
+        for t in ops_table_names()
+        if table_write_boundary(t) is None and not is_control_table(t) and (CONTRACTS_DIR / f"{t}.yaml").is_file()
+    )
+
+
 EXIT_OK, EXIT_VIOLATIONS, EXIT_UNCLEAN = 0, 1, 2
 
 
@@ -138,11 +149,11 @@ def census(tables: tuple[str, ...], *, dry_run: bool = False) -> tuple[int, list
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--table", choices=TABLES, help="census one table (default: both)")
+    parser.add_argument("--table", choices=census_tables(), help="census one table (default: both)")
     parser.add_argument("--json", action="store_true", help="print the per-rule results as JSON")
     parser.add_argument("--dry-run", action="store_true", help="print the dq_check requests; no reader is contacted")
     args = parser.parse_args(argv)
-    tables = (args.table,) if args.table else TABLES
+    tables = (args.table,) if args.table else census_tables()
     try:
         code, lines, rows = census(tables, dry_run=args.dry_run)
     except ValueError as exc:

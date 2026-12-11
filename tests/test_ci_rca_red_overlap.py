@@ -215,6 +215,10 @@ class TestInputs:
         assert len(verdict["reds"]) == 6
         assert reader.calls == [("preflight_signal_rows", {"followon_ids": ""})]
 
+    def test_in_progress_row_is_not_a_red(self, tmp_path: Path) -> None:
+        verdict, _ = _run(tmp_path, [_red("rec-1"), _red("rec-2", status="in_progress")])
+        assert [r["id"] for r in verdict["reds"]] == ["rec-1"]
+
     def test_unparseable_context_is_not_track_a(self, tmp_path: Path) -> None:
         verdict, _ = _run(tmp_path, [_red(context_v2_json="{not json")], files=["scripts/b.py"])
         assert verdict["reds"][0]["track"] == "product_regression"

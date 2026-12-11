@@ -326,6 +326,16 @@ class TestDeriveCiRcaClosed:
         assert [r["id"] for r in result] == ["rec-920", "rec-921"]
 
 
+class TestDeriveCiRcaOpen:
+    def test_open_only(self) -> None:
+        rows = [
+            {"id": "rec-1", "source": "ci_rca", "status": "open", "created_timestamp": "2026-06-27T08:00:00Z"},
+            {"id": "rec-2", "source": "ci_rca", "status": "in_progress", "created_timestamp": "2026-06-27T09:00:00Z"},
+            {"id": "rec-3", "source": "ci_rca", "status": "closed", "created_timestamp": "2026-06-27T10:00:00Z"},
+        ]
+        assert [r["id"] for r in _preflight._derive_ci_rca_open(rows)] == ["rec-1"]
+
+
 class TestDeriveCiRcaDisputeOpen:
     """Unit tests for _derive_ci_rca_dispute_open() -- filter/sort/cap."""
 
@@ -348,7 +358,7 @@ class TestDeriveCiRcaDisputeOpen:
         }
 
     def test_filters_by_source_and_open_status(self) -> None:
-        """Only source=ci_rca_evidence_dispute + status in (open, in_progress) rows are returned."""
+        """Only source=ci_rca_evidence_dispute + status open rows are returned."""
         rows = [
             self._make_row("rec-101", status="open"),
             self._make_row("rec-102", status="in_progress"),
@@ -357,7 +367,7 @@ class TestDeriveCiRcaDisputeOpen:
             self._make_row("rec-105", source="planning", status="open"),
         ]
         result = _preflight._derive_ci_rca_dispute_open(rows)
-        assert {r["id"] for r in result} == {"rec-101", "rec-102"}
+        assert {r["id"] for r in result} == {"rec-101"}
 
     def test_newest_first_ordering(self) -> None:
         """Results are ordered newest-first by created_timestamp."""

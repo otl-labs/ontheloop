@@ -326,7 +326,7 @@ RUN_RED = [
     (
         "drop-step",
         "are not exactly the 14 canonical steps",
-        lambda d: d["jobs"]["run"]["steps"].remove(_run_named(d, "Set up Python 3.12")),
+        lambda d: d["jobs"]["run"]["steps"].remove(_run_named(d, "Set up Python")),
     ),
     (
         "uses-unpinned",
@@ -336,7 +336,7 @@ RUN_RED = [
     (
         "uses-other",
         "differs from its canonical mapping",
-        lambda d: _run_named(d, "Set up Python 3.12").update({"uses": "actions/cache@" + "a" * 40}),
+        lambda d: _run_named(d, "Set up Python").update({"uses": "actions/cache@" + "a" * 40}),
     ),
     (
         "mkdir-run",
@@ -351,7 +351,7 @@ RUN_RED = [
     (
         "with-value",
         "differs from its canonical mapping",
-        lambda d: _run_named(d, "Set up Python 3.12")["with"].update({"python-version": "3.11"}),
+        lambda d: _run_named(d, "Set up Python")["with"].update({"python-version-file": ".python-version"}),
     ),
     (
         "id-changed",

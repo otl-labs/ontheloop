@@ -14,6 +14,7 @@ from scripts.lambda_manifest import (
     _copytree_ignore,
     _is_excluded,
     compute_affected_artifacts,
+    dead_config_entries,
     derive_lambda_file_patterns,
     load,
     load_all,
@@ -172,9 +173,29 @@ class TestStageBundle:
         mock_result.returncode = 0
         with patch("scripts.lambda_manifest.ROOT", tmp_path):
             with patch("scripts.lambda_manifest.subprocess.run", return_value=mock_result) as mock_run:
-                stage_bundle(m, stage_dir, skip_pip=False)
+                stage_bundle(m, stage_dir, skip_pip=False, python_version="3.12")
         calls = [c for c in mock_run.call_args_list if "mypkg" in str(c)]
         assert len(calls) == 1
+
+    def test_pip_uses_python_version(self, tmp_path):
+        stage_dir = tmp_path / "stage"
+        stage_dir.mkdir()
+        m = LambdaManifest(artifact="a.zip", pip_packages=["mypkg==1.0"])
+        with patch("scripts.lambda_manifest.ROOT", tmp_path):
+            with patch("scripts.lambda_manifest.subprocess.run", return_value=MagicMock(returncode=0)) as mock_run:
+                stage_bundle(m, stage_dir, skip_pip=False, python_version="3.99")
+        cmd = mock_run.call_args.args[0]
+        assert cmd[cmd.index("--python-version") + 1] == "3.99"
+
+    def test_pip_without_python_version_raises(self, tmp_path):
+        stage_dir = tmp_path / "stage"
+        stage_dir.mkdir()
+        m = LambdaManifest(artifact="a.zip", pip_packages=["mypkg==1.0"])
+        with patch("scripts.lambda_manifest.ROOT", tmp_path):
+            with patch("scripts.lambda_manifest.subprocess.run") as mock_run:
+                with pytest.raises(ValueError, match="python_version"):
+                    stage_bundle(m, stage_dir, skip_pip=False)
+        assert mock_run.call_count == 0
 
     def test_skip_pip_true_no_subprocess(self, tmp_path):
         stage_dir = tmp_path / "stage"
@@ -195,7 +216,7 @@ class TestStageBundle:
         with patch("scripts.lambda_manifest.ROOT", tmp_path):
             with patch("scripts.lambda_manifest.subprocess.run", return_value=fail_mock):
                 with pytest.raises(SystemExit):
-                    stage_bundle(m, stage_dir, skip_pip=False)
+                    stage_bundle(m, stage_dir, skip_pip=False, python_version="3.12")
 
     def test_handler_staged_from_includes(self, tmp_path):
         src_dir = tmp_path / "src"
@@ -320,3 +341,50 @@ class TestExcludesField:
         ):
             patterns = derive_lambda_file_patterns()
         assert "src/common/ducklake_runtime.py" not in patterns
+
+
+# ---------------------------------------------------------------------------
+# Dead config entries
+# ---------------------------------------------------------------------------
+
+
+class TestDeadConfigEntries:
+    def test_missing_and_gitkeep_only_folders_are_dead(self, tmp_path):
+        (tmp_path / "keep").mkdir()
+        (tmp_path / "keep" / ".gitkeep").write_text("")
+        (tmp_path / "live").mkdir()
+        (tmp_path / "live" / "a.yaml").write_text("x: 1")
+        (tmp_path / "f.yaml").write_text("x: 1")
+        entries = ["missing/", "keep/", "keep/.gitkeep", "live/", "f.yaml", "../escape/", str(tmp_path.parent) + "/"]
+        m = LambdaManifest(artifact="a.zip", config=entries)
+        assert dead_config_entries(m, root=tmp_path) == [
+            "missing/",
+            "keep/",
+            "keep/.gitkeep",
+            "../escape/",
+            str(tmp_path.parent) + "/",
+        ]
+
+    def test_absolute_entry_inside_the_root_is_live(self, tmp_path):
+        (tmp_path / "live").mkdir()
+        (tmp_path / "live" / "a.yaml").write_text("x: 1")
+        m = LambdaManifest(artifact="a.zip", config=[str(tmp_path / "live")])
+        assert dead_config_entries(m, root=tmp_path) == []
+
+    def test_live_manifests_name_no_dead_config_entry(self):
+        assert {n: dead_config_entries(m) for n, m in load_all().items() if dead_config_entries(m)} == {}
+
+    def test_cmd_validate_fails_a_manifest_naming_a_dead_config_entry(self, tmp_path, capsys):
+        import argparse
+
+        from scripts import lambda_manifest
+
+        lam = tmp_path / "lambdas"
+        (lam / "one").mkdir(parents=True)
+        (lam / "one" / "manifest.yaml").write_text("artifact: one.zip\nconfig:\n  - config/lambda/ducklake/\n")
+        with patch.object(lambda_manifest, "_LAMBDAS_DIR", lam):
+            assert lambda_manifest.cmd_validate(argparse.Namespace()) == 0
+            (lam / "two").mkdir()
+            (lam / "two" / "manifest.yaml").write_text("artifact: two.zip\nconfig:\n  - config/lambda/no-such-folder/\n")
+            assert lambda_manifest.cmd_validate(argparse.Namespace()) == 1
+        assert "config/lambda/no-such-folder/" in capsys.readouterr().out

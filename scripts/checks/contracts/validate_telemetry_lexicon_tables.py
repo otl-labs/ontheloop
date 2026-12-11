@@ -13,20 +13,108 @@ from typing import Any
 import yaml
 
 from scripts.checks import registry
+from scripts.checks.contracts.validate_telemetry_field_realization import LexiconTablesError, canonical_tables
 from scripts.contracts import ContractValidationError, load_contract, resolve_refs
 from scripts.paths import contracts_dir as _contracts_dir
 from scripts.telemetry_fact_index.contracts import parse_address
 
 _CONTRACT_NAME = "telemetry-lexicon.yaml"
+_TABLE_LIST_LEGS = 7
+_GATHER_ERRORS = (ImportError, KeyError, ValueError, TypeError, AttributeError, OSError, yaml.YAMLError)
+
+
+def column_oracle(table: str, semantics: dict[str, Any]) -> frozenset[str]:
+    """The projection's caller-known columns: role "input" columns plus each key plan's ref field."""
+    from src.telemetry.identity import KEY_PLANS  # noqa: PLC0415
+
+    columns = semantics["ops_tables"][table]["columns"]
+    inputs = {name for name, spec in columns.items() if (spec or {}).get("role") == "input"}
+    return frozenset(inputs | {plan.ref_field for plan in KEY_PLANS[table].values()})
+
+
+def _gather_copies() -> dict[str, Any]:
+    """The live copies the equality legs compare; function-local from-imports keep the check's import cost and cycles away."""
+    import re  # noqa: PLC0415
+
+    from scripts.telemetry_capture.verify_due import FINGERPRINTED_TABLES  # noqa: PLC0415
+    from scripts.telemetry_verify.orphans import _TABLES as ORPHAN_TABLES  # noqa: PLC0415
+    from src.common.ducklake_event_read_sql import TELEMETRY_HEALTH_SQL  # noqa: PLC0415
+    from src.common.ducklake_event_reads import _EVENT_TABLES  # noqa: PLC0415
+    from src.common.ducklake_scd2_schema import (  # noqa: PLC0415
+        load_field_semantics,
+        ops_table_names,
+        table_write_boundary,
+    )
+    from src.telemetry.identity import KEY_PLANS  # noqa: PLC0415
+    from src.turn_capture.observations import OBSERVATION_COLUMNS  # noqa: PLC0415
+    from src.turn_capture.record_turn import TABLES as RECORD_TURN_TABLES  # noqa: PLC0415
+    from src.turn_capture.sessions import AGENT_COLUMNS, SESSION_COLUMNS  # noqa: PLC0415
+    from src.turn_capture.transcripts import TRANSCRIPT_COLUMNS  # noqa: PLC0415
+
+    semantics = load_field_semantics()
+    column_tuples = {
+        "telemetry_sessions": SESSION_COLUMNS,
+        "telemetry_agents": AGENT_COLUMNS,
+        "telemetry_observations": OBSERVATION_COLUMNS,
+        "telemetry_transcripts": TRANSCRIPT_COLUMNS,
+    }
+    copies: dict[str, Any] = {
+        "src/turn_capture/record_turn.py TABLES": set(RECORD_TURN_TABLES),
+        "src/telemetry/identity.py KEY_PLANS": set(KEY_PLANS),
+        "src/common/ducklake_event_read_sql.py TELEMETRY_HEALTH_SQL": set(
+            re.findall(r"'(telemetry_\w+)'", TELEMETRY_HEALTH_SQL)
+        ),
+        "scripts/telemetry_capture/verify_due.py FINGERPRINTED_TABLES": set(FINGERPRINTED_TABLES),
+        "bundled projection telemetry_append tables": {
+            t for t in ops_table_names(semantics) if table_write_boundary(t, semantics) == "telemetry_append"
+        },
+        "src/common/ducklake_event_reads.py _EVENT_TABLES": set(_EVENT_TABLES),
+        "scripts/telemetry_verify/orphans.py _TABLES": set(ORPHAN_TABLES),
+    }
+    copies["columns"] = {table: (tuple(cols), column_oracle(table, semantics)) for table, cols in column_tuples.items()}
+    return copies
+
+
+def copy_errors(canonical: tuple[str, ...] | list[str], copies: dict[str, Any] | None = None) -> list[str]:
+    """One error line per drifted copy of the canonical table list or of a turn_capture column tuple (Decision 301 cl.4)."""
+    if copies is None:
+        try:
+            copies = _gather_copies()
+        except _GATHER_ERRORS as exc:
+            return [f"copy legs: could not gather the live copies: {type(exc).__name__}: {exc}"]
+    errors: list[str] = []
+    want = set(canonical)
+    for name, held in copies.items():
+        if name == "columns":
+            continue
+        if not held:
+            errors.append(f"{name}: no table names found")
+            continue
+        if set(held) != want:
+            errors.append(f"{name}: missing {sorted(want - set(held))}, extra {sorted(set(held) - want)}")
+    for table in canonical:
+        pair = (copies.get("columns") or {}).get(table)
+        if pair is None:
+            errors.append(f"turn_capture column tuple for {table}: no tuple mapped to this canonical table")
+            continue
+        cols, known = pair
+        if len(set(cols)) != len(cols):
+            errors.append(
+                f"turn_capture column tuple for {table}: duplicated columns {sorted({c for c in cols if cols.count(c) > 1})}"
+            )
+        if set(cols) != set(known):
+            errors.append(
+                f"turn_capture column tuple for {table}: missing {sorted(set(known) - set(cols))}, "
+                f"extra {sorted(set(cols) - set(known))}"
+            )
+    return errors
 
 
 def _dig(data: object, *keys: str) -> object:
     """Walk nested mappings by `keys`; returns None the moment any level is not a mapping."""
     cur = data
     for key in keys:
-        if not isinstance(cur, dict):
-            return None
-        cur = cur.get(key)
+        cur = cur.get(key) if isinstance(cur, dict) else None
     return cur
 
 
@@ -109,17 +197,21 @@ def validate_telemetry_lexicon_tables(failed: list[str], *, contracts_dir: Path 
         registry.skipped(f"{_CONTRACT_NAME} not parseable")
         return
 
-    canonical = _dig(data, "lexicon", "model", "canonical_tables")
-    if not isinstance(canonical, list) or not canonical:
-        failed.append(f"Telemetry-lexicon canonical-tables: {path} missing or empty 'lexicon.model.canonical_tables'")
+    try:
+        canonical = list(canonical_tables(target_dir))
+    except LexiconTablesError as exc:
+        failed.append(f"Telemetry-lexicon canonical-tables: {exc}")
         registry.skipped(f"{_CONTRACT_NAME} missing or empty 'lexicon.model.canonical_tables'")
         return
 
     facts_errors, facts_examined = _facts_errors(target_dir, _dig(data, "lexicon", "terms"))
-    registry.examined(len(canonical) + facts_examined, unit="canonical_tables and facts entries")
+    legs = copy_errors(canonical) if contracts_dir is None else []
+    leg_count = 0 if contracts_dir is not None else _TABLE_LIST_LEGS + len(canonical)
+    registry.examined(len(canonical) + facts_examined + leg_count, unit="canonical_tables, facts entries and copy legs")
     failed.extend(f"Telemetry-lexicon facts: {err}" for err in facts_errors)
-    canonical_set = {t for t in canonical if isinstance(t, str)}
-    unresolved = sorted(t for t in canonical if not (isinstance(t, str) and _resolves_to_class_a(target_dir, t)))
+    failed.extend(f"Telemetry-lexicon copies: {err}" for err in legs)
+    canonical_set = set(canonical)
+    unresolved = sorted(t for t in canonical if not _resolves_to_class_a(target_dir, t))
     if unresolved:
         failed.append(
             f"Telemetry-lexicon canonical-tables: {_CONTRACT_NAME} canonical_tables entr(y/ies) do not "
@@ -139,8 +231,8 @@ def validate_telemetry_lexicon_tables(failed: list[str], *, contracts_dir: Path 
             f"canonical table: {bad_collapses}"
         )
 
-    if not unresolved and not bad_collapses and not facts_errors:
+    if not unresolved and not bad_collapses and not facts_errors and not legs:
         print(
             f"  PASS: {_CONTRACT_NAME} -- {len(canonical)} canonical_tables resolve to Class A contracts, "
-            f"all collapses targets are canonical."
+            f"all collapses targets are canonical" + (f"; {leg_count} copy legs hold equal." if leg_count else ".")
         )

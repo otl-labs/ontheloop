@@ -20,7 +20,7 @@ PRE_GAUGE_STEPS = [
     None,
     None,
     "Configure AWS credentials (OIDC -- github_ci_branch role)",
-    "Set up Python 3.12",
+    "Set up Python",
     "Install Python dependencies (venv)",
     "Assess convergence health and escalate",
     "Detect DuckLake code drift (T2.38 / Decision 125/126)",

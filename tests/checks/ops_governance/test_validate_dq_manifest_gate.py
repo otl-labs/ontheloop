@@ -1,10 +1,18 @@
 """Tests for validate_dq_manifest_gate() -- allowlist enforcement."""
 
 from pathlib import Path
-from unittest.mock import patch
 
 from scripts.checks import registry
 from scripts.checks.ops_governance.validate_dq_manifest_gate import validate_dq_manifest_gate
+from scripts.paths import use_project
+from tests.fixtures.project_root import project_file_rel
+
+
+def _project(root: Path):
+    marker = root / project_file_rel()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("schema_version: 1\n", encoding="utf-8")
+    return use_project(root)
 
 
 class TestValidateDqManifestGate:
@@ -32,7 +40,7 @@ class TestValidateDqManifestGate:
         (dec_dir / "ops_recommendations.yaml").write_text(manifest_yaml, encoding="utf-8")
 
     def _run(self, tmp_path: Path) -> list[str]:
-        with patch("scripts.checks._common.ROOT", tmp_path):
+        with _project(tmp_path):
             failed: list[str] = []
             validate_dq_manifest_gate(failed)
         return failed
@@ -106,7 +114,7 @@ def _declared(root: Path | None) -> tuple[list[str], registry._Declaration | Non
     if root is None:
         validate_dq_manifest_gate(failed)
     else:
-        with patch("scripts.checks._common.ROOT", root):
+        with _project(root):
             validate_dq_manifest_gate(failed)
     return failed, registry.pop_declaration()
 

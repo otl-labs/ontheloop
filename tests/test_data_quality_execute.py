@@ -56,7 +56,7 @@ def test_run_checks_profile_defaults_to_none():
 
 
 def test_apply_backend_routing_pins_ops_tables_and_appends_clause8():
-    """Every _OPS_TABLES check is pinned to the DuckLake reader and the clause-8 checks are appended."""
+    """Every ops_table_names() check is pinned to the DuckLake reader and the clause-8 checks are appended."""
     import scripts.data_quality_runner as dq
 
     recs = Check("ops_recommendations", "file", "not_null", "not_null", "recs file not null", params={"column": "file"})
@@ -116,7 +116,12 @@ def test_ops_backend_unconditionally_ducklake(monkeypatch):
 def test_ducklake_ops_tables_set():
     import scripts.data_quality_runner as dq
 
-    assert dq._OPS_TABLES == frozenset({"ops_recommendations", "ops_decisions", "ops_priority_queue", "ops_execution_plans"})
+    names = ("ops_recommendations", "ops_decisions", "ops_priority_queue", "ops_execution_plans")
+    checks = [dq.Check(t, "id", "not_null", "not_null", "d", params={"column": "id"}) for t in (*names, "elsewhere_table")]
+    for c in checks:
+        c.backend = "elsewhere"
+    routed = {c.table: c.backend for c in dq.apply_backend_routing(checks, "agent_platform", table_filter="no_such_table")}
+    assert {routed[t] for t in names} == {"ducklake"} and routed["elsewhere_table"] == "elsewhere"
 
 
 def test_verdict_for_pass_fail_unenforced_hardgate():
