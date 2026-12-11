@@ -1,0 +1,254 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: sweep-hidden-runs
+intent: >-
+  The persona transcript sweep and its reconcile list main's persona-verdict runs without GitHub's status=completed
+  filter, which hides some runs that are completed, and keep only completed runs themselves, so every ingested route
+  ends with an account line and the reconcile's outside count sees every run (NS.6); a run still not completed 24 h
+  after it was created reds as account_late instead of leaving the window unseen.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-sweep-hidden-runs.yaml
+implementation_declared: false
+phase: >-
+  T4.32 (persona foundation): rec-6225, found by rec-6084's step 9 reconcile of 2026-12-10; a defect in the merged
+  PLAN-transcript-ingest-sweep (rec-6170) listing.
+closes_criteria: []
+cites: [dec:235, dec:250, dec:298, dec:304]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/transcript_ingest_account.py
+    action: Modify
+    purpose: >-
+      list_runs drops "status" from its query (created >= now - LISTING_HOURS, per_page, page only) and returns every
+      row; Accounting.run skips a row whose status is not "completed" right after the recorded() check and before the
+      cap/defer check (so a recorded run is never re-accounted and an unfinished one never prints deferred_run): no line and no cursor write
+      while now - created is at most LATE (24 h), so a later pass accounts it once it completes; past LATE it is
+      recorded and accounted account_late (the existing red token), so a run that never completes (a job left
+      waiting) ends red, once. A row with no parseable created_at keeps today's unreadable path. LISTING_HOURS 26 -> 42,
+      so a run late at 24 h stays listed for 18 h of passes, more than Decision 250's 16 h GitHub-cron worst gap if the
+      AWS-clock dispatch stops (the same margin serves deferred_run), and 42 h stays under the cursor's 48 h RUN_PRUNE so
+      a recorded run is never re-accounted while listed; paging, PAGE_CAP and
+      every other token are unchanged; listing completeness still means the last page was short.
+  - file: scripts/personas/transcript_ingest_reconcile.py
+    action: Modify
+    purpose: >-
+      sweep_logs lists persona-telemetry-send runs with branch=main and created only, keeping status == "completed"
+      rows client-side; newest_updated lists persona-verdict runs with created only and keeps status == "completed"
+      rows before its admit check. The SETTLE rule, ranks and classes are unchanged.
+  - file: scripts/personas/telemetry_send_reconcile.py
+    action: Modify
+    purpose: >-
+      listed_runs (the shared outside listing both reconciles import) queries created only and adds status ==
+      "completed" to its client-side admit check; _collect's total_count completeness rule is unchanged. last_tokens
+      is left to rec-6226 with telemetry_send.py (the send sweep's own listing), so this plan never edits
+      telemetry_send.py (rec-6033, ws-release-prep). Effect on the send reconcile: a completed run the filter hid is
+      now listed, so it reads unaccounted (red) until rec-6226 lands: a true red, never a new silence.
+  - file: tests/personas/transcript_ingest_fakes.py
+    action: Modify
+    purpose: >-
+      ContentsGitHub models GitHub's filter: a listing whose query carries status=completed drops every row whose
+      status is not "completed" and every run added with filter_hidden=True; without it every row is served; add_run accepts status (default "completed"). Existing callers are
+      unchanged.
+  - file: tests/personas/test_transcript_ingest_account.py
+    action: Modify
+    purpose: >-
+      test_every_ingested_route_ends_with_an_account_line (rec-6225 acceptance): a completed run added with
+      filter_hidden=True whose staged route the pass ingests prints its end line and "account run=<id> attempt=1
+      outcome=accounted staged=1", and the listing path the fake saw carries no status parameter.
+      test_an_unfinished_run_is_skipped_then_reds_late: a run with status in_progress created 2 h ago prints no
+      account line and is not in the cursor; the same run created 25 h ago prints outcome=account_late and is
+      recorded; a second pass past LATE with the run still unfinished prints no account line; once recorded it is not
+      accounted again when it later reads completed.
+  - file: tests/personas/test_transcript_ingest_reconcile.py
+    action: Modify
+    purpose: >-
+      test_reconcile_lists_runs_the_status_filter_hides: listed_runs, newest_updated and sweep_logs (through the
+      module's own fake request) send no status parameter, keep completed rows, and drop an in_progress row; a
+      completed run that a status-filtered listing would hide is listed and, with its account and end lines in the
+      log fixture, classed delivered.
+  - file: tests/personas/test_telemetry_send_reconcile.py
+    action: Modify
+    purpose: >-
+      test_listed_runs_keeps_completed_rows_without_the_status_filter: the listing path carries no status parameter,
+      a completed row is listed and an in_progress row is not. Existing nodes keep every assertion; any fake row that
+      lacks a status field gains status "completed" (a fixture shape change, not an assertion change).
+bundled_recommendations: [rec-6225]
+followon_recs: [rec-6226]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    bin/venv-python -m pytest
+    tests/personas/test_transcript_ingest_account.py::test_every_ingested_route_ends_with_an_account_line -q passes, and
+    fails against main's transcript_ingest_account.py.
+  - The other new nodes pass and each fails against main's code.
+  - The transcript ingest, telemetry send reconcile and telemetry send suites pass with no assertion loosened.
+  - >-
+    Live: the shared listed_runs over 2026-12-10 lists 48567037460 and 48585594055, the two rec-6225 runs that the
+    status=completed listing hides.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The four new nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_transcript_ingest_account.py::test_every_ingested_route_ends_with_an_account_line
+      tests/personas/test_transcript_ingest_account.py::test_an_unfinished_run_is_skipped_then_reds_late
+      tests/personas/test_transcript_ingest_reconcile.py::test_reconcile_lists_runs_the_status_filter_hides
+      tests/personas/test_telemetry_send_reconcile.py::test_listed_runs_keeps_completed_rows_without_the_status_filter -q
+    expected: exit 0, four nodes pass
+    fix_if: a node fails or is missing; fix the source or create the node, never the assertion
+    hermetic: true
+    expected_literals: ["4 passed"]
+    graduation: graduate
+    graduation_check_id: sweep-hidden-runs-units
+  - step: 2
+    phase: pre-deploy
+    action: The suites that read the listings pass unchanged.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_transcript_ingest.py tests/personas/test_transcript_ingest_account.py
+      tests/personas/test_transcript_ingest_reconcile.py tests/personas/test_telemetry_send_reconcile.py
+      tests/personas/test_telemetry_send.py tests/ci/test_persona_verdict_unpublished_hosts.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the source, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Live read: the shared listed_runs over 2026-12-10 holds both rec-6225 runs (run ids only; no log, verdict or
+      transcript is read).
+    command: >-
+      GH_TOKEN=$(gh auth token) bin/venv-python -c "import os; from datetime import datetime, timezone; from
+      scripts.personas import telemetry_send_reconcile as r; t0 = datetime(2026, 12, 10, tzinfo=timezone.utc); t1 =
+      datetime(2026, 12, 11, tzinfo=timezone.utc); got = r.listed_runs('otl-labs/ontheloop', os.environ['GH_TOKEN'],
+      t0, t1); raise SystemExit(0 if {'48567037460', '48585594055'} <= got else 1)"
+    expected: exit 0
+    fix_if: >-
+      empty GH_TOKEN or an HTTP error is BLOCKED (token or network), recorded, never a pass; exit 1 with a listing -
+      listed_runs still filters by status or drops the runs in its admit check; read the two runs' status,
+      path, event and head_branch with gh api repos/otl-labs/ontheloop/actions/runs/<id> and fix forward
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Reconcile one closed window (Decision 298 cl.5): T0 = the first full UTC hour after the first post-merge sweep, T1 =
+      T0 + 24 h, read at least 3 h after T1 (the reconcile refuses too_early otherwise).
+    command: >-
+      : "${T0:?set T0}" && T1=$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ) && TOK=$(gh auth token) && test -n "$TOK"
+      && GH_TOKEN="$TOK" bin/venv-python -m scripts.personas.transcript_ingest_reconcile --repo otl-labs/ontheloop --from "$T0" --to "$T1"
+    expected: >-
+      Exit 0 and a PERSONA_TRANSCRIPT_RECONCILE line with unaccounted=0, held_at_close=0 and deferred_at_close=0; T0 and
+      T1 recorded in the PR follow-up.
+    fix_if: >-
+      No token or no T0 is BLOCKED, recorded, never a pass; too_early means read later; unaccounted names a run this plan
+      still misses, fix forward; a named-loss class is recorded on its accepting rec with the run ids.
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Needs a 24 h window of real post-merge sweeps.
+    after_merge_due_days: 3
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/personas/transcript_ingest_account.py
+    behavior: a completed run the status filter hides is listed and accounted; the query carries no status parameter
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest_account.py::test_every_ingested_route_ends_with_an_account_line
+    red_green_expectation: red before (main's query carries status=completed, so the hidden run gets no account line), green after
+  - source: scripts/personas/transcript_ingest_account.py
+    behavior: an unfinished run is skipped until 24 h after creation, then reds account_late once
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest_account.py::test_an_unfinished_run_is_skipped_then_reds_late
+    red_green_expectation: red before (main never sees an unfinished run, so no account_late), green after
+  - source: scripts/personas/transcript_ingest_reconcile.py
+    behavior: sweep_logs and newest_updated list without the status filter and keep completed rows
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest_reconcile.py::test_reconcile_lists_runs_the_status_filter_hides
+    red_green_expectation: red before (status=completed in the path), green after
+  - source: scripts/personas/telemetry_send_reconcile.py
+    behavior: listed_runs lists without the status filter and keeps completed rows
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send_reconcile.py::test_listed_runs_keeps_completed_rows_without_the_status_filter
+    red_green_expectation: red before (status=completed in the path), green after
+  - source: tests/personas/transcript_ingest_fakes.py
+    behavior: the fake drops a filter_hidden run only from a status-filtered listing
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest_account.py::test_every_ingested_route_ends_with_an_account_line
+    red_green_expectation: red before (no filter_hidden), green after
+item_outcomes:
+  pipeline: true
+  outcomes:
+    - {outcome: "a completed main persona-verdict run hidden by GitHub's status=completed filter: listed and accounted like any run (PLAN-transcript-ingest-sweep item_outcomes, unchanged)", ends: delivered}
+    - {outcome: "account_late: a listed run not completed within 24 h of creation; recorded once, never left to fall out of the window unseen", ends: red}
+  denominator: >-
+    Run grain: GitHub's listing of main's persona-verdict.yml runs created in the window with no status filter, kept to
+    completed rows and the admit fields, read by the reconcile step itself (telemetry_send_reconcile.listed_runs), never
+    by the sweep. Route grain: the writer's log of ingested tuples per day, which rec-6084's step 9 compares with the
+    sweep's staged=k.
+  reconcile_step: 5
+constraints:
+  - "Never edit scripts/personas/telemetry_send.py (rec-6033, ws-release-prep); its listing is rec-6226's."
+  - "Print rule unchanged (Decision 290 cl.2): run ids, attempts, job and route names and fixed tokens only."
+  - Never weaken an existing assertion to land the change (Decision 235); fake rows gaining a status field are fixture shape, not assertions.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "rec-6225 (Medium): rec-6084's step 9 reconcile of 2026-12-10 counted 49 complete ingest tuples in the writer log and 46 staged in sweep account lines; runs 48567037460 (attempt 2, 2 routes) and 48585594055 (attempt 1, 1 route) have end outcome=ingested lines and no account line in any sweep log."
+  - "Cause (measured 2026-12-11): the Actions list-workflow-runs query with status=completed omits some completed runs. persona-verdict.yml created 2026-12-10: 139 completed runs unfiltered, 133 with status=completed; the 6 hidden (48552105890, 48567037460, 48570808739, 48582947054, 48585594055, 48590651218, plus the stuck waiting run 48584788679 unfiltered only) stay hidden a day later, so it is not index lag; 12-09 hid 2 of 80. The run, its check suite and its jobs all read completed. Delivery still ingested the hidden runs' objects (it lists S3, not GitHub), so only accounting and the outside count missed them. GitHub documents no such behaviour; cause inside GitHub inferred."
+  - "closes_criteria empty: T4.32 c1 (transport and credential) and c4 (scout-input fingerprint) are untouched by this listing fix."
+  - "account_late is timed from created_at, which a re-run keeps: a re-run still unfinished 24 h after creation would red account_late falsely. Accepted: all 99 persona-verdict re-runs 2026-12-01..12-11 started within 0.3 h of creation (critique r1 measured)."
+  - "Send reconcile ordering: once this merges, PLAN-persona-telemetry-transient-streak step 9 (rec-6033's after-merge send reconcile, expected unaccounted=0) lists the hidden runs and reads unaccounted>0 until rec-6226 lands; that red is rec-6226's, not a rec-6033 regression (its planner and Release Prep are told at merge)."
+  - "Run 48584788679 has sat in status waiting since 2026-12-10 15:47Z (its post job waits); a run that never completes is never accounted today, hence the 24 h account_late bound."
+  - "rec-6226 (High, filed 2026-12-11 by this planner): the send sweep (telemetry_send.py:179) and the send reconcile's last_tokens (telemetry_send_reconcile.py:123) carry the same filter, so hidden runs' model-call telemetry is never sent; this plan fixes only the shared listed_runs."
+  - "After the merge the coordinator routes rec-6084's step 9 rerun on a closed UTC day; runs created before the merge that fell out of the 26 h window stay unaccounted in sweep logs (the window already passed), so that rerun reads a day after the merge."
+  - "red_overlap at plan time (2026-12-11 16:0xZ): blocked only by slo_breached on rec-5906, rec-6174, rec-6197 and rec-6207, none sharing a file. Deferral: this plan neither touches nor repairs those reds; the build re-runs red_overlap and waits while an overlapping red is open."
+  - "Selection budget: within_budget (predicted CI test half 8-26 s of 180 s); declared as one unit."
+  - "Unbuilt PLAN-telemetry-reconcile-direct-log also scopes telemetry_send_reconcile.py and its test: whichever builds second brings main in."
+  - "account_late margin (Decision 298 cl.3): a run is first late at 24 h (LATE) and now leaves the listing at 42 h (LISTING_HOURS, was 26 h). The sweep is dispatched hourly from the AWS clock (Decision 297; workflow_dispatch, with the GitHub cron '23 * * * *' as backup): 99 main runs 2026-12-07 19:23Z..2026-12-11 15:23Z, worst gap 1.17 h (persona-telemetry-send.yml listing read 2026-12-11). The 18 h margin also covers Decision 250's 16 h GitHub-cron worst gap, so a stuck run still reds if the AWS-clock dispatch stops. Size: persona-verdict.yml runs on all branches, worst day 445 (2026-12-07; 58 to 234 on 12-05, 12-06, 12-08..12-10, read 2026-12-11), so a 42 h listing holds at most about 780 rows at the worst measured rate, under PAGE_CAP x PAGE_SIZE = 1000; an overflow drops the oldest rows and counts listing_incomplete (unchanged)."
+  - "The reconcile's listed_runs keeps completed rows only, so a run that never completes is outside its count; the sweep's account_late is that run's red."
+  - "Dual-run plan_critic (CI persona, head 40276404, run 48818056986) REVISE, 2 blocking: (6) the 6 h account_late margin left a stuck run unseen under the 16 h GitHub-cron gap -> fixed, LISTING_HOURS 42; (12c-1) the recorded-once limb for a still-unfinished late run and the skip order -> already fixed at critique r1 (SHR1-01). Nits: VP3 fix_if now separates a missing token (BLOCKED); drain is optional and unchanged from PLAN-transcript-ingest-sweep (no new arrival stream); the red-before limb is VP1 red_green_expectation; closes_criteria reason is the SHR1-04 line."
+  - "Decision-scout r2 FLAGS_FOUND (fp v1:9ba5835c): CITE unchanged; WARN 298 cl.3 (24-26 h margin vs worst cadence): resolved by LISTING_HOURS 30 (now 42, see the dual-run line) and the measured AWS-clock cadence line; NOTE 100 kept. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
+  - "Decision-scout r1 FLAGS_FOUND (fp v1:979d8477); CITE 298, 250, 235, 304; NOTE 298 cl.3 (cadence against the 24-26 h margin: context line added); NOTE 100 (native status filter dropped: measured omission, one-field client filter, kept). Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
+  - "Operator approval of the approach: Benjamin chose \"Write the plan\" on decision card cmsg_013uUnYHc1Muc8Nd9vFP7qXy7QiP53mEP3dkY4zHmBMAMN, 2026-12-11 16:07:32Z (drop the status filter, keep completed rows client-side, an unfinished run past 24 h reds account_late)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:979d8477f3c25824f7d9b3c3831ef8ad71251bf92758224c04b423705b9c1f9a"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9ba5835c5d974affc68397341db51322d1e7650efd84a8a677d438ee0f0eab6d"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: SHR1-01, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "place the unfinished-row skip after recorded() and before the cap check; assert a second late pass prints nothing", disposition: applied-wording}
+      - {id: SHR1-02, severity: nit, origin: judgement, anchor: "test_obligations[1].red_green_expectation", subject: "the fake serves unfinished rows on main; the fake now drops non-completed rows from a status-filtered listing", disposition: applied-wording}
+      - {id: SHR1-03, severity: nit, origin: mechanical, anchor: "context[1]", subject: "48552105890 is also hidden on 12-10", disposition: applied-wording}
+      - {id: SHR1-04, severity: nit, origin: mechanical, anchor: closes_criteria, subject: "record why T4.32 c1 and c4 stay open", disposition: applied-wording}
+      - {id: SHR1-05, severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "name PLAN-persona-telemetry-transient-streak step 9 and its ordering against rec-6226", disposition: applied-wording}
+      - {id: SHR1-06, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "account_late timed from created_at misreads a late re-run; accepted with measurement", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - transcript_ingest_account.py -- list_runs without status; Accounting.run skips unfinished rows, account_late past LATE.
+  - transcript_ingest_reconcile.py and telemetry_send_reconcile.py -- listings without status, completed kept client-side.
+  - tests and fakes -- the four new nodes (run each red against main first) and the fake's filter_hidden.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the PR: the listings return to status=completed and hidden runs go unaccounted again; nothing stored changes
+  shape (the cursor's runs map gains only entries it already holds).
