@@ -25,9 +25,9 @@ from typing import Any, Callable, cast
 
 import yaml
 
-from scripts.ops_portal._common import _REPO_ROOT
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.writer_transport import _project_ops_record
+from scripts.paths import contract
 from src.common.ducklake_scd2_schema import SchemaGateError, resolve_table_spec, schema_gate
 from src.common.ducklake_write_rules import (
     WRITER_REFERENCE_KINDS,
@@ -38,7 +38,12 @@ from src.common.ducklake_write_rules import (
 from src.row_rules.rules import RowRules
 
 _PLACEHOLDER_ULID = "0" * 26
-_GLOSSARY_PATH = _REPO_ROOT / "docs" / "contracts" / "glossary.yaml"
+
+
+def _glossary_path() -> Path:
+    return contract("glossary.yaml")
+
+
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -181,7 +186,7 @@ class _GlossaryLint:
             return
         from scripts.checks.contracts import _glossary_words  # noqa: PLC0415
 
-        contract = _load_glossary(_GLOSSARY_PATH)
+        contract = _load_glossary(_glossary_path())
         known = _glossary_words.identifiers(contract)
         held = {s.strip() for s in _SENTENCE_END.split(str((self._existing or {}).get(column) or ""))}
         for sentence in _SENTENCE_END.split(str(value)):

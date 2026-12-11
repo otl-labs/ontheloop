@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from src.common.ducklake_scd2_schema import load_field_semantics
+from src.common.ducklake_scd2_schema import ducklake_adapter, load_field_semantics
 
 # The declared maintenance-verb universe. DECLARED independently of maintenance_policy's own keys
 # -- scripts/checks/contracts/validate_maintenance_policy_matrix.py imports this constant (never
@@ -35,7 +35,7 @@ VERB_UNIVERSE: tuple[str, ...] = (
 )
 
 # The production-resident smoke-harness pair's maintenance class (Decision 191 amendment,
-# PLAN-ducklake-smoke-harness-classification): sourced from field_semantics' `tables:` block
+# PLAN-ducklake-smoke-harness-classification): sourced from field_semantics' adapters.ducklake.smoke_harness.tables block
 # (declared data), never inferred from a "smoke" name pattern.
 SMOKE_HARNESS_CLASS = "smoke_harness"
 
@@ -79,7 +79,7 @@ def build_registry(semantics: dict[str, Any] | None = None) -> dict[str, Classif
             if current_table:
                 out[current_table] = ClassifiedTable(current_table, table_id, write_mode, "current")
 
-    smoke_tables = semantics.get("tables")
+    smoke_tables = (ducklake_adapter(semantics).get("smoke_harness") or {}).get("tables")
     if smoke_tables:
         for side in ("history", "current"):
             side_spec = smoke_tables.get(side)
@@ -88,7 +88,8 @@ def build_registry(semantics: dict[str, Any] | None = None) -> dict[str, Classif
             physical_name = side_spec["name"]
             if physical_name in out:
                 raise DuckLakeMaintenanceScopeError(
-                    f"smoke_harness table {physical_name!r} (declared under `tables.{side}.name`) collides "
+                    f"smoke_harness table {physical_name!r} (declared under "
+                    f"`adapters.ducklake.smoke_harness.tables.{side}.name`) collides "
                     "with a physical table name already declared under ops_tables -- registry membership "
                     "must be unambiguous"
                 )
@@ -99,11 +100,11 @@ def build_registry(semantics: dict[str, Any] | None = None) -> dict[str, Classif
 def class_universe(semantics: dict[str, Any] | None = None) -> frozenset[str]:
     """The DECLARED table-class universe: every distinct write_mode value across ops_tables
     (absent write_mode defaults to "scd2"), plus smoke_harness when field_semantics declares a
-    `tables:` block. Never read from maintenance_policy's own keys."""
+    adapters.ducklake.smoke_harness.tables block. Never read from maintenance_policy's own keys."""
     semantics = semantics if semantics is not None else load_field_semantics()
     ops_tables = semantics.get("ops_tables", {})
     universe = {spec.get("write_mode", "scd2") for spec in ops_tables.values()}
-    if semantics.get("tables"):
+    if (ducklake_adapter(semantics).get("smoke_harness") or {}).get("tables"):
         universe.add(SMOKE_HARNESS_CLASS)
     return frozenset(universe)
 
@@ -125,10 +126,10 @@ def load_policy(semantics: dict[str, Any] | None = None) -> dict[str, dict[str, 
     fail closed rather than silently treating every table as unclassified.
     """
     semantics = semantics if semantics is not None else load_field_semantics()
-    policy = semantics.get("maintenance_policy")
+    policy = ducklake_adapter(semantics).get("maintenance_policy")
     if not policy:
         raise DuckLakeMaintenanceScopeError(
-            "maintenance_policy is absent from field_semantics.yaml -- edit "
+            "adapters.ducklake.maintenance_policy is absent from field_semantics.yaml -- edit "
             "config/lambda/ducklake/field_semantics.static.yaml and regenerate via "
             "scripts.schema_to_field_semantics (never hand-edit field_semantics.yaml)"
         )

@@ -18,7 +18,7 @@ from src.common import ducklake_scd2_schema as schema
 
 pytestmark = pytest.mark.unit
 
-_SEMANTICS = {
+_SMOKE_HARNESS = {
     "fields": {
         "ulid": {"role": "derived", "sql_type": "VARCHAR", "nullable": False},
         "rec_id": {"role": "input", "sql_type": "VARCHAR", "nullable": False},
@@ -31,6 +31,7 @@ _SEMANTICS = {
         "current": "bucket(8, rec_id)",
     },
 }
+_SEMANTICS = {"adapters": {"ducklake": {"smoke_harness": _SMOKE_HARNESS}}}
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +103,12 @@ def test_facade_reexports_pre_split_surface():
     """The facade's names are a superset of the pre-split surface, plus exactly the named additions."""
     names = {n for n in vars(schema) if not n.startswith("__")}
     assert _PRE_SPLIT_SURFACE <= names, sorted(_PRE_SPLIT_SURFACE - names)
-    assert names - _PRE_SPLIT_SURFACE == {"is_event_table", "table_write_boundary"}
+    assert names - _PRE_SPLIT_SURFACE == {
+        "DUCKLAKE_ADAPTER_ID",
+        "ducklake_adapter",
+        "is_event_table",
+        "table_write_boundary",
+    }
 
 
 def test_facade_reexports_are_the_extracted_modules_objects():
@@ -132,7 +138,7 @@ def test_constants_present():
 
 
 def test_order_columns_ulid_lead_timestamps_tail():
-    ordered = schema._order_columns(_SEMANTICS["fields"], "rec_id")
+    ordered = schema._order_columns(_SMOKE_HARNESS["fields"], "rec_id")
     names = [c for c, _ in ordered]
     assert names[0] == "ulid"
     assert names[1] == "rec_id"  # merge key first among inputs
@@ -140,7 +146,7 @@ def test_order_columns_ulid_lead_timestamps_tail():
 
 
 def test_order_columns_other_inputs_middle():
-    ordered = schema._order_columns(_SEMANTICS["fields"], "rec_id")
+    ordered = schema._order_columns(_SMOKE_HARNESS["fields"], "rec_id")
     names = [c for c, _ in ordered]
     assert "payload" in names
     payload_idx = names.index("payload")
@@ -153,13 +159,16 @@ def test_order_columns_keeps_writer_derived_columns():
     schema_gate still refuses it from a caller; every current non-event registry entry orders exactly
     ulid, merge key, inputs, envelope tail, as before."""
     fields = {
-        **_SEMANTICS["fields"],
+        **_SMOKE_HARNESS["fields"],
         "purpose": {"role": "derived", "sql_type": "VARCHAR", "nullable": False},
     }
     names = [c for c, _ in schema._order_columns(fields, "rec_id")]
     assert names == ["ulid", "rec_id", "payload", "purpose", "created_timestamp", "last_updated_timestamp"]
     with pytest.raises(schema.SchemaGateError, match="derived"):
-        schema.schema_gate({"rec_id": "x", "purpose": "drill"}, {**_SEMANTICS, "fields": fields})
+        schema.schema_gate(
+            {"rec_id": "x", "purpose": "drill"},
+            {"adapters": {"ducklake": {"smoke_harness": {**_SMOKE_HARNESS, "fields": fields}}}},
+        )
     envelope = {"ulid", "created_timestamp", "last_updated_timestamp"}
     semantics = schema.load_field_semantics()
     for table, entry in semantics["ops_tables"].items():
@@ -436,8 +445,9 @@ def test_field_semantics_path_default(monkeypatch):
 def test_load_real_contract(monkeypatch):
     monkeypatch.delenv(schema._FIELD_SEMANTICS_ENV, raising=False)
     out = schema.load_field_semantics()
-    assert "ulid" in out["fields"]
-    assert out["fields"]["ulid"]["role"] == "derived"
+    fields = schema.ducklake_adapter(out)["smoke_harness"]["fields"]
+    assert "ulid" in fields
+    assert fields["ulid"]["role"] == "derived"
 
 
 # ---------------------------------------------------------------------------
@@ -696,3 +706,24 @@ def test_check_rec_status_transition_noop_for_undeclared_table():
 
 def test_status_transition_error_is_ducklake_runtime_error():
     assert issubclass(schema.StatusTransitionError, schema.DuckLakeRuntimeError)
+
+
+def test_smoke_spec_reads_adapter_block():
+    """resolve_table_spec(None) reads fields from adapters.ducklake.smoke_harness; a stray top-level key is ignored."""
+    edited = {
+        "fields": {"stray": {"role": "input", "sql_type": "VARCHAR", "nullable": True}},
+        "adapters": {
+            "ducklake": {
+                "smoke_harness": {
+                    **_SMOKE_HARNESS,
+                    "fields": {
+                        **_SMOKE_HARNESS["fields"],
+                        "extra": {"role": "input", "sql_type": "VARCHAR", "nullable": True},
+                    },
+                }
+            }
+        },
+    }
+    fields = schema.resolve_table_spec(None, edited).fields
+    assert "extra" in fields
+    assert "stray" not in fields

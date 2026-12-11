@@ -21,7 +21,7 @@ import pytest
 from src.common import ducklake_gc_ops as gc_ops_mod
 from src.common import ducklake_maintenance as maint
 from src.common import ducklake_maintenance_scope as scope
-from src.common.ducklake_scd2_schema import load_field_semantics
+from src.common.ducklake_scd2_schema import ducklake_adapter, load_field_semantics
 
 pytestmark = pytest.mark.unit
 
@@ -482,7 +482,7 @@ class TestMatrixCarriesNoCatalogWideVerb:
 
     def test_matrix_carries_no_gc_ops_cell(self) -> None:
         semantics = load_field_semantics()
-        policy = semantics["maintenance_policy"]
+        policy = ducklake_adapter(semantics)["maintenance_policy"]
         assert policy, "maintenance_policy must not be empty"
         for table_class, verbs in policy.items():
             assert "gc_ops" not in verbs, f"class {table_class!r} carries a gc_ops cell -- catalog-wide verbs take no cell"

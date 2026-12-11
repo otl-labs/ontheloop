@@ -10,7 +10,16 @@ from unittest.mock import patch
 from pydantic import BaseModel
 
 from scripts.checks.ops_governance.validate_pydantic_yaml_drift import _check_drift_for_table, validate_pydantic_yaml_drift
+from scripts.paths import use_project
 from src.schemas.annotations import DqAcceptedValues, DqDeleted, DqNotNull, migrating
+from tests.fixtures.project_root import project_file_rel
+
+
+def _project(root: Path):
+    marker = root / project_file_rel()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("schema_version: 1\n", encoding="utf-8")
+    return use_project(root)
 
 
 def _table(columns: dict) -> dict:
@@ -175,7 +184,7 @@ def _write_ops_yaml(root: Path, body: str) -> None:
 
 def _run_wrapper(root: Path) -> list[str]:
     failed: list[str] = []
-    with patch("scripts.checks._common.ROOT", root):
+    with _project(root):
         validate_pydantic_yaml_drift(failed)
     return failed
 
@@ -222,3 +231,16 @@ class TestPydanticYamlDriftWrapper:
         failed = _run_wrapper(tmp_path)
         assert failed == ["Pydantic-YAML drift"]
         assert "Unexpected error" in capsys.readouterr().out
+
+
+def test_clean_run_declares_the_compared_fields() -> None:
+    from scripts.checks import registry
+
+    registry.pop_declaration()
+    failed: list[str] = []
+    validate_pydantic_yaml_drift(failed)
+    decl = registry.pop_declaration()
+    assert failed == []
+    assert decl is not None
+    assert (decl.kind, decl.unit) == ("examined", "compared fields")
+    assert decl.count > 0

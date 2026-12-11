@@ -3,14 +3,15 @@
 Every table the DuckLake writer can write must be accounted for by exactly one arm, and for every contract-backed table what
 the contract DECLARES equals what the writer ENFORCES: the declared write-decidable rules (scripts.contract_rules, the one
 reader) are compared kind by kind with the RowRules the engine builds from that table's generated field_semantics.yaml entry
-(the object the writer evaluates). Inventory = the writer's own registries: every ops_tables key and the `tables:` block of
-field_semantics.yaml, plus the control registry (the same union validate_table_registration treats as writer-reachable).
+(the object the writer evaluates). Inventory = the writer's own registries: every ops_tables key and the
+adapters.ducklake.smoke_harness.tables block of field_semantics.yaml, plus the control registry
+(the same union validate_table_registration treats as writer-reachable).
 
 Arms: (1) contract SCD2 or event table: declared equals enforced; (2) control table: not_null only, on exactly the columns
 the control registry marks nullable false; (3) contract-less dormant table: write_boundary dormant and a pending_contract
 row_rule_source whose owner resolves to a roadmap criterion; (4) smoke table: the frozen id with a smoke_harness
-disposition; (5) the `tables:` block holds exactly the smoke harness pair. Imports scripts.contract_rules,
-src.row_rules.rules, src.common.ducklake_control_tables and PyYAML only.
+disposition; (5) the adapters.ducklake.smoke_harness.tables block holds exactly the smoke harness pair.
+Imports scripts.contract_rules, src.row_rules.rules, src.common.ducklake_control_tables and PyYAML only.
 """
 
 from __future__ import annotations
@@ -23,8 +24,10 @@ from typing import Any
 import yaml
 
 from scripts import contract_rules
-from scripts.checks import _common, registry
+from scripts.checks import registry
+from scripts.paths import CONTRACTS_REL, current, role_rel
 from src.common import ducklake_control_tables as control
+from src.common.ducklake_partition_spec import ducklake_adapter
 from src.common.ducklake_write_rules import WRITER_REFERENCE_KINDS, json_object_columns, json_object_spec, reference_columns
 from src.row_rules.rules import (
     EXEMPTABLE_LEGS,
@@ -34,10 +37,6 @@ from src.row_rules.rules import (
     RuleProjectionError,
 )
 
-_FS_REL = "config/lambda/ducklake/field_semantics.yaml"
-_STATIC_REL = "config/lambda/ducklake/field_semantics.static.yaml"
-_OPS_YAML_REL = "config/agent/data_quality/ops.yaml"
-_ROADMAP_REL = "docs/ROADMAP-PLATFORM.yaml"
 SMOKE_IDS = frozenset({"ops_smoke_events"})
 SMOKE_PAIR = frozenset({"history", "current"})
 _SHAPE_KEYS = frozenset({"role", "sql_type", "nullable", "description", "semantics"})
@@ -291,9 +290,11 @@ def conformance_errors(
     errors: list[str] = []
     examined = 0
     ops_tables = fs.get("ops_tables") or {}
-    if set((fs.get("tables") or {})) != SMOKE_PAIR:
+    smoke_tables = (ducklake_adapter(fs).get("smoke_harness") or {}).get("tables") or {}
+    if set(smoke_tables) != SMOKE_PAIR:
         errors.append(
-            f"field_semantics tables: block holds {sorted(fs.get('tables') or {})}, expected exactly {sorted(SMOKE_PAIR)}"
+            f"field_semantics adapters.ducklake.smoke_harness.tables holds {sorted(smoke_tables)}, "
+            f"expected exactly {sorted(SMOKE_PAIR)}"
         )
     for table in sorted(set(ops_tables) | set(control_names)):
         entry = ops_tables.get(table)
@@ -326,11 +327,11 @@ def conformance_errors(
 
 
 def _load(root: Path) -> dict[str, Any]:
-    ops = contract_rules.parse_yaml((root / _OPS_YAML_REL).read_text(encoding="utf-8")) or {}
+    ops = contract_rules.parse_yaml((root / role_rel("data_quality") / "ops.yaml").read_text(encoding="utf-8")) or {}
     return {
-        "fs": contract_rules.parse_yaml((root / _FS_REL).read_text(encoding="utf-8")) or {},
-        "static": contract_rules.parse_yaml((root / _STATIC_REL).read_text(encoding="utf-8")) or {},
-        "roadmap_text": (root / _ROADMAP_REL).read_text(encoding="utf-8"),
+        "fs": contract_rules.parse_yaml((root / role_rel("field_semantics")).read_text(encoding="utf-8")) or {},
+        "static": contract_rules.parse_yaml((root / role_rel("field_semantics_static")).read_text(encoding="utf-8")) or {},
+        "roadmap_text": (root / role_rel("roadmap")).read_text(encoding="utf-8"),
         "ops_yaml_tables": set((ops.get("tables") or {})),
     }
 
@@ -339,13 +340,13 @@ def _load(root: Path) -> dict[str, Any]:
 def validate_write_time_enforcement_conformance(failed: list[str], *, root: Path | None = None) -> None:
     """Fail when a writer table matches no arm or a contract's declared rules differ from what the writer enforces."""
     print("\n=== Write-time enforcement conformance ===")
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
     try:
         inputs = _load(root)
         errors, examined = conformance_errors(
             inputs["fs"],
             inputs["static"],
-            contracts_dir=root / "docs" / "contracts",
+            contracts_dir=root / CONTRACTS_REL,
             repo_root=root,
             control_names=control.control_table_names(),
             roadmap_text=inputs["roadmap_text"],

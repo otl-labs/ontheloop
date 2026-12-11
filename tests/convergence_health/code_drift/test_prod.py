@@ -24,14 +24,13 @@ from unittest.mock import MagicMock, patch
 import boto3  # noqa: F401
 import pytest
 
+from scripts.build_lambda_config import _build_prod_function_names
 from scripts.convergence_health import detect_prod_code_drift
 from tests.fixtures import rewritten_repo as rw
 
 from .conftest import GitRunnerStub, _FakeDeployRecordsS3, _RecordingS3
 
-_ALL_PROD_FUNCTIONS = {
-    "agent-platform-workflow-dispatcher",
-}
+_ALL_PROD_FUNCTIONS = set(_build_prod_function_names())
 
 
 class TestFindOpenProdDriftRec:
@@ -168,7 +167,7 @@ class TestDetectProdCodeDrift:
         assert len(head_calls) == 1
         argv = head_calls[0]
         assert "src/data/handlers" in argv
-        assert "config/lambda/data-pipeline" in argv
+        assert "config/lambda/scheduled_workflow_dispatcher" in argv
 
     def test_prod_source_pathspecs_cover_the_prod_handler_tree(self) -> None:
         """Every prod-class handler edit must be visible to the drift sensor: the handler tree
@@ -176,8 +175,24 @@ class TestDetectProdCodeDrift:
         from scripts.convergence_health import PROD_SOURCE_PATHSPECS
 
         assert "src/data/handlers" in PROD_SOURCE_PATHSPECS
-        assert "config/lambda/data-pipeline" in PROD_SOURCE_PATHSPECS
         assert "config/lambda/scheduled_workflow_dispatcher" in PROD_SOURCE_PATHSPECS
+        from scripts.lambda_manifest import load_all
+
+        for entry in load_all()["data-pipeline"].config:
+            assert entry.rstrip("/") in PROD_SOURCE_PATHSPECS
+
+    def test_every_drift_pathspec_names_an_existing_path(self) -> None:
+        from pathlib import Path
+
+        from scripts.convergence_health import code_drift
+
+        root = Path(code_drift.__file__).resolve().parents[2]
+        specs = [
+            *code_drift.PROD_SOURCE_PATHSPECS,
+            *code_drift.DUCKLAKE_SOURCE_PATHSPECS,
+            *code_drift.TELEMETRY_CONTENT_SOURCE_PATHSPECS,
+        ]
+        assert all(list(root.glob(spec)) for spec in specs)
 
     def test_rec_fields_shape_on_file(self) -> None:
         captured: dict[str, Any] = {}
@@ -405,7 +420,12 @@ class TestSettledGreenTarget:
         assert self._run(stub, lambda: "SHA_T", sha="SHA_REC")["action"] == "none"
 
     def test_function_list_comes_from_the_build_contract(self) -> None:
-        from scripts.build_lambda_config import _build_prod_function_names
-        from scripts.convergence_health import _PROD_FUNCTION_NAMES
-
-        assert list(_PROD_FUNCTION_NAMES) == _build_prod_function_names()
+        seen_functions: set[str] = set()
+        with patch("scripts.build_lambda_config._build_prod_function_names", return_value=["agent-platform-only-one"]):
+            detect_prod_code_drift(
+                git_runner=lambda argv: "SHA_OLD",
+                s3_client=_RecordingS3(seen_functions, expected_key_prefix="deploy-records/prod/"),
+                portal_caller=lambda a, f: "rec-x",
+                open_recs=[],
+            )
+        assert seen_functions == {"agent-platform-only-one"}

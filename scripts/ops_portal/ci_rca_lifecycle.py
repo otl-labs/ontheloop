@@ -24,10 +24,10 @@ from typing import Optional
 
 from scripts.checks.verification import proof_file
 from scripts.history_scrub.commit_map import CommitMap
-from scripts.ops_portal._common import ROOT
 from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, derive_ci_rca_priority, preventive_deficiency
 from scripts.ops_portal.closure_gate import changed_files, closure_stamps_applicable, confirmed_repair_track
 from scripts.ops_portal.trailer_closure_gate import merge_leg_refuses
+from scripts.paths import current
 
 logger = logging.getLogger(__name__)
 
@@ -260,7 +260,7 @@ def stamp_fixed_by_sha(rec_id: str, fixed_by_sha: str, profile: Optional[str] = 
     except (json.JSONDecodeError, TypeError):
         ctx = {}
     ctx["fixed_by_sha"] = fixed_by_sha
-    confirmed = confirmed_repair_track(fixed_by_sha, ROOT)
+    confirmed = confirmed_repair_track(fixed_by_sha, current().project_root)
     if confirmed is not None:
         ctx["repair_track_confirmed"] = confirmed
     update_rec(rec_id, {"context_v2_json": json.dumps(ctx)}, profile=profile)
@@ -462,7 +462,7 @@ def close_recs_from_trailer(
         update_rec,
     )
 
-    changed = changed_files(commit_sha, ROOT)
+    changed = changed_files(commit_sha, current().project_root)
     if merge_leg_refuses(changed):
         heading = _MERGE_LEG_EMPTY_REFUSAL_MARKER if not changed else _MERGE_LEG_PLAN_ONLY_REFUSAL_MARKER
         shape = "empty or unresolvable" if not changed else "confined to docs/plans/"
@@ -471,8 +471,8 @@ def close_recs_from_trailer(
         _mirror_refusal_to_step_summary(heading, marker)
         return 0
 
-    proof_gated = set(proof_file.closing_refusal(ids, commit_sha, changed, ROOT))
-    fix = proof_file.fix_sha(commit_sha, changed, ROOT)
+    proof_gated = set(proof_file.closing_refusal(ids, commit_sha, changed, current().project_root))
+    fix = proof_file.fix_sha(commit_sha, changed, current().project_root)
     resolution = f"Auto-closed by rec-autoclose workflow: merge commit {commit_sha} (run: {run_url})"
     exit_code = 0
 

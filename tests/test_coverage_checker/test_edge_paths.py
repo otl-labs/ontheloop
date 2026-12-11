@@ -148,3 +148,33 @@ class TestGetChangedSourceFilesEdgePaths:
         skipped rather than raising."""
         result = get_changed_source_files(files=["/definitely-not-under-repo-root/module.py"])
         assert result == []
+
+
+class TestGraduationSourcesConcernSplit:
+    _EXPECTED = {
+        "scripts/verification_graduation.py": "tests/verification_graduation",
+        "scripts/checks/verification/validate_graduation_completeness.py": (
+            "tests/checks/verification/validate_graduation_completeness"
+        ),
+    }
+
+    @classmethod
+    def _assert_routes_to_packages(cls) -> None:
+        for source, package in cls._EXPECTED.items():
+            routed = checker.map_source_to_test(ROOT / source)
+            assert routed == ROOT / package, (source, routed)
+            assert routed.is_dir(), (source, routed)
+
+    def test_both_sources_route_to_their_test_packages(self) -> None:
+        """Both decomposed graduation sources resolve to an existing test package directory."""
+        self._assert_routes_to_packages()
+
+    def test_a_source_without_its_entry_routes_to_a_flat_file(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Without its _CONCERN_SPLIT_TEST_PACKAGES entry each source resolves to a flat file and the helper raises."""
+        for source in self._EXPECTED:
+            monkeypatch.setattr(checker, "_CONCERN_SPLIT_TEST_PACKAGES", checker._CONCERN_SPLIT_TEST_PACKAGES - {source})
+            routed = checker.map_source_to_test(ROOT / source)
+            assert routed is not None and routed.suffix == ".py" and not routed.is_dir(), (source, routed)
+            with pytest.raises(AssertionError):
+                self._assert_routes_to_packages()
+            monkeypatch.undo()

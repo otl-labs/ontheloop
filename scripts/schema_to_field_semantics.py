@@ -4,7 +4,7 @@ Makes field_semantics.yaml a GENERATED projection of the ratified Class A contra
 (docs/contracts/ops_recommendations.yaml, docs/contracts/ops_decisions.yaml) so the
 contract is the single source of truth for the DuckLake runtime field map (T2.33).
 
-Non-contract content (smoke section, dormant tables, operational keys) lives in
+Non-contract content (the adapters.ducklake block, dormant tables, operational keys) lives in
 config/lambda/ducklake/field_semantics.static.yaml (the sidecar). The generator
 merges contract projection + sidecar to emit the whole field_semantics.yaml.
 
@@ -48,6 +48,8 @@ import yaml
 
 from scripts.field_semantics_rule_projection import refuse_contract_overlap, validate_sidecar_rules
 from src.common.ducklake_partition_spec import (
+    DUCKLAKE_ADAPTER_ID,
+    ducklake_adapter,
     parse_partition_by,
     resolve_partition_block,
     validate_projection_partitions,
@@ -57,14 +59,6 @@ ROOT = Path(__file__).parent.parent
 _CONTRACTS_DIR = ROOT / "docs" / "contracts"
 _SIDECAR_PATH = ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
 _OUTPUT_PATH = ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml"
-
-_GENERATED_HEADER = """\
-# GENERATED -- DO NOT EDIT (scripts/schema_to_field_semantics.py)
-# Source of truth: docs/contracts/ops_recommendations.yaml, docs/contracts/ops_decisions.yaml
-# Non-contract content: config/lambda/ducklake/field_semantics.static.yaml (the sidecar)
-# To update: edit the contract or sidecar, then run: bin/venv-python -m scripts.schema_to_field_semantics
-# Drift gate: bin/venv-python -m scripts.schema_to_field_semantics --check (non-zero on drift)
-"""
 
 _CONTRACT_TABLE_IDS = (
     "ops_recommendations",
@@ -77,6 +71,7 @@ _CONTRACT_TABLE_IDS = (
     "ops_tenants",
     "ops_projects",
 )
+_SMOKE_HARNESS_KEYS = ("tables", "fields", "derivation_timing", "partition_transforms")
 _DORMANT_TABLE_IDS = ("ops_priority_queue", "ops_execution_plans")
 # Append-only smoke tables (T1.14): no Class A contract, no current projection
 # (write_mode: append_only -> current_table absent); spliced verbatim from the sidecar.
@@ -199,6 +194,7 @@ def _project_contract_table(
     table_class: str = "scd2",
     include_prose: bool = False,
     partition_by: str | None = None,
+    staged_path_rules: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Project a Class A contract's resolved fields into an ops_tables entry.
 
@@ -224,6 +220,7 @@ def _project_contract_table(
             partition_by,
             map_iceberg_type=_map_iceberg_type,
             include_prose=include_prose,
+            staged_path_rules=staged_path_rules,
         )
 
     columns: dict[str, Any] = {}
@@ -339,16 +336,14 @@ def generate(*, include_prose: bool = False) -> dict[str, Any]:
 
     sidecar = yaml.safe_load(_SIDECAR_PATH.read_text(encoding="utf-8"))
 
+    adapter = ducklake_adapter(sidecar)
+    smoke_harness = {key: adapter["smoke_harness"][key] for key in _SMOKE_HARNESS_KEYS}
     doc: dict[str, Any] = {}
-    for key in (
-        "tables",
-        "fields",
-        "derivation_timing",
-        "partition_transforms",
-        "connection_settings",
-        "maintenance_policy",
-    ):
-        doc[key] = sidecar[key]
+    ducklake_block = {
+        "connection_settings": adapter["connection_settings"],
+        "maintenance_policy": adapter["maintenance_policy"],
+        "smoke_harness": smoke_harness,
+    }
 
     ops_tables: dict[str, Any] = {}
     contract_table_ops: dict[str, Any] = sidecar.get("contract_table_ops", {})
@@ -370,6 +365,7 @@ def generate(*, include_prose: bool = False) -> dict[str, Any]:
         resolved = resolve_refs(contract_doc, _CONTRACTS_DIR)
         ops_config = contract_table_ops.get(table_id, {})
         partition_by = contract_doc.governance.partition_by if contract_doc.governance else None
+        staged = contract_doc.governance.staged_path_rules if contract_doc.governance else None
         ops_tables[table_id] = _project_contract_table(
             table_id,
             resolved,
@@ -378,6 +374,7 @@ def generate(*, include_prose: bool = False) -> dict[str, Any]:
             table_class=table_class,
             include_prose=include_prose,
             partition_by=partition_by,
+            staged_path_rules={k: v.model_dump() for k, v in staged.items()} if staged else None,
         )
 
     dormant = sidecar.get("dormant_ops_tables", {})
@@ -402,14 +399,28 @@ def generate(*, include_prose: bool = False) -> dict[str, Any]:
 
     doc["ops_tables"] = ops_tables
     doc["telemetry_joins"] = _telemetry_joins()
+    doc["adapters"] = {DUCKLAKE_ADAPTER_ID: ducklake_block}
     validate_projection_partitions(doc)
     return doc
+
+
+def _generated_header() -> str:
+    """The provenance header, built from this module's own constants so it cannot drift from them."""
+    return (
+        "# GENERATED -- DO NOT EDIT (scripts/schema_to_field_semantics.py)\n"
+        f"# Source of truth: docs/contracts/<id>.yaml for the {len(_CONTRACT_TABLE_IDS)} Class A tables: "
+        f"{', '.join(_CONTRACT_TABLE_IDS)}\n"
+        "# Non-contract content (dormant and smoke ops tables, per-table ops keys, adapters block): "
+        f"{_SIDECAR_PATH.relative_to(ROOT).as_posix()}\n"
+        "# To update: edit the contract or sidecar, then run: bin/venv-python -m scripts.schema_to_field_semantics\n"
+        "# Drift gate: bin/venv-python -m scripts.schema_to_field_semantics --check (non-zero on drift)\n"
+    )
 
 
 def _emit_yaml(doc: dict[str, Any]) -> str:
     """Emit the document as deterministic canonical YAML (header + block style, sorted=False)."""
     body = yaml.dump(doc, default_flow_style=False, sort_keys=False, allow_unicode=True, width=120)
-    return _GENERATED_HEADER + "\n" + body
+    return _generated_header() + "\n" + body
 
 
 def generate_mechanical_slice() -> str:
@@ -419,7 +430,10 @@ def generate_mechanical_slice() -> str:
 
 
 def generate_semantic_slice() -> str:
-    """Emit only description/semantics per column (semantic write-guidance surface)."""
+    """Emit only description/semantics per column (semantic write-guidance surface).
+
+    Emits no GENERATED header by design: a transient stdout surface, not a committed file (rec-2320).
+    """
     doc = generate(include_prose=True)
     ops = doc.get("ops_tables", {})
     semantic_ops: dict[str, Any] = {}

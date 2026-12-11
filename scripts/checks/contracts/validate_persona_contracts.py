@@ -23,6 +23,7 @@ import yaml
 from pydantic import ValidationError
 
 from scripts.checks import _common, registry
+from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
 from scripts.persona_contracts import guidance_evidence
 from scripts.persona_contracts.render import render, sha256_hex
 from scripts.persona_contracts.schema import (
@@ -36,9 +37,7 @@ from scripts.persona_contracts.schema import (
     resolve_values_ref,
 )
 
-_INDEX_REL = "docs/contracts/executor-personas.yaml"
-_CAPS_REL = "config/agent/executor/capabilities.yaml"
-_REGISTRY_REL = "config/agent/data_quality/source_registry.yaml"
+_INDEX_REL = contract_rel("executor-personas.yaml")
 _MCP_SERVER = "scripts/agent_sdk/mcp_server.py"
 _LABEL = "Persona contracts"
 VERDICT_RULE_KINDS = frozenset({"verdict", "fixture"})
@@ -51,7 +50,7 @@ _READ_TREE_CAPS = ("max_calls", "max_read_bytes", "max_search_results", "max_tot
 _HEAD_FILLED = ("change_id", "head_sha", "plan")
 _LEASH_PATHS = (
     _INDEX_REL,
-    "docs/contracts/personas/",
+    f"{CONTRACTS_REL}/personas/",
     "scripts/persona_contracts/",
     "scripts/checks/contracts/validate_persona_contracts.py",
     "scripts/checks/contracts/validate_persona_contract_binding.py",
@@ -195,7 +194,7 @@ def _budget_failures(persona: str, budget: dict[str, Any], index: PersonaIndex, 
 
 
 def _registry_ids(root: Path) -> set[str] | None:
-    raw = _load_raw(root / _REGISTRY_REL)
+    raw = _load_raw(root / role_rel("data_quality") / "source_registry.yaml")
     entries = raw.get("entries") if raw else None
     if not isinstance(entries, list):
         return None
@@ -213,7 +212,7 @@ def _registry_key_failures(index: PersonaIndex, root: Path) -> list[str]:
         return []
     ids = _registry_ids(root)
     if ids is None:
-        return [f"{_LABEL}: {_REGISTRY_REL} is unreadable"]
+        return [f"{_LABEL}: {role_rel('data_quality')}source_registry.yaml is unreadable"]
     out = [
         f"{_LABEL}: {r.persona}: registry_key '{r.registry_key}' is not a registered canonical_id"
         for r in keyed
@@ -482,7 +481,7 @@ def _fixture_failures(index: PersonaIndex) -> list[str]:
 
 
 def _leash_failures(root: Path, index: PersonaIndex | None = None) -> list[str]:
-    caps = _load_raw(root / _CAPS_REL) or {}
+    caps = _load_raw(root / role_rel("executor_capabilities")) or {}
     patterns = caps.get("boundary_patterns") or []
     paths = list(_LEASH_PATHS)
     if index is not None:
@@ -505,7 +504,7 @@ def _evidence_guard(index: PersonaIndex, root: Path) -> list[str]:
 
 @registry.register("validate_persona_contracts", owner="platform")
 def validate_persona_contracts(failed: list[str], root: Path | None = None) -> None:
-    root = root or _common.ROOT
+    root = root or current().project_root
     try:
         index = load_index(root)
     except (OSError, ValueError, yaml.YAMLError) as exc:

@@ -307,7 +307,7 @@ def test_planner_and_apply_reads_list_the_new_roles() -> None:
 
 def test_maintenance_smoke_reads_only_the_smoke_maintainer_secret() -> None:
     text = (_TERRAFORM_PERSONAL_DIR / "ducklake_maintenance_smoke.tf").read_text(encoding="utf-8")
-    assert "DUCKLAKE_DSN_PARAMETER        = local.secret_parameter_names.smoke_maintainer_dsn" in text
+    assert re.search(r"DUCKLAKE_DSN_PARAMETER\s*=\s*local\.secret_parameter_names\.smoke_maintainer_dsn", text)
     read = re.search(r'Sid\s*=\s*"NeonDsnParameterRead".*?Resource\s*=\s*\[([^\]]*)\]', text, re.S)
     assert read is not None
     assert [r.strip() for r in read.group(1).split(",") if r.strip()] == [

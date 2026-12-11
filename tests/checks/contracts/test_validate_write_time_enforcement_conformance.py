@@ -85,7 +85,7 @@ def _world() -> dict[str, Any]:
         },
     }
     fs = {
-        "tables": {"history": {}, "current": {}},
+        "adapters": {"ducklake": {"smoke_harness": {"tables": {"history": {}, "current": {}}}}},
         "ops_tables": {
             "demo_scd2": {
                 "columns": {
@@ -262,7 +262,11 @@ _ARMS: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
         "carries rule key(s) ['min_length']",
     ),
     ("ops-yaml-table-missing-from-the-registry", lambda w: w.update(ops_yaml={"demo_scd2", "ghost"}), "names table 'ghost'"),
-    ("tables-block-widened", lambda w: w["fs"]["tables"].update(extra={}), "tables: block holds"),
+    (
+        "tables-block-widened",
+        lambda w: w["fs"]["adapters"]["ducklake"]["smoke_harness"]["tables"].update(extra={}),
+        "smoke_harness.tables holds",
+    ),
 ]
 
 

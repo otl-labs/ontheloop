@@ -18,8 +18,8 @@ from src.common.ducklake_reader_client import DuckLakeReader
 
 
 def _derive_ci_rca_open(rows: list[dict]) -> list[dict]:
-    """Client-side `ci_rca_open` verb: open/in-progress ci_rca recs, newest first, capped at 5."""
-    matched = [r for r in rows if r.get("source") == "ci_rca" and r.get("status") in ("open", "in_progress")]
+    """Client-side `ci_rca_open` verb: open ci_rca recs, newest first, capped at 5."""
+    matched = [r for r in rows if r.get("source") == "ci_rca" and r.get("status") == "open"]
     matched.sort(key=lambda r: _common._row_ts(r) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     return [
         {
@@ -35,8 +35,8 @@ def _derive_ci_rca_open(rows: list[dict]) -> list[dict]:
 
 
 def _derive_ci_rca_dispute_open(rows: list[dict]) -> list[dict]:
-    """Client-side derive: open/in-progress ci_rca_evidence_dispute recs, newest first, capped at 5."""
-    matched = [r for r in rows if r.get("source") == "ci_rca_evidence_dispute" and r.get("status") in ("open", "in_progress")]
+    """Client-side derive: open ci_rca_evidence_dispute recs, newest first, capped at 5."""
+    matched = [r for r in rows if r.get("source") == "ci_rca_evidence_dispute" and r.get("status") == "open"]
     matched.sort(key=lambda r: _common._row_ts(r) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     return [
         {

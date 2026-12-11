@@ -39,6 +39,8 @@ SELF_CHECK = PROBE_PREFIX + "egress-self-check"
 RUN_SELF_CHECK = RUN_PREFIX + "egress-self-check"
 RUN_FLOOR = f"sudo {RUN_PREFIX}{CONTAINER_VERB}"
 AWS_HOSTS = ("sts.{aws_region}.amazonaws.com:443", "ssm.{aws_region}.amazonaws.com:443")
+BUCKET_TOKEN = "{data_lake_bucket}"
+STAGING_HOST = BUCKET_TOKEN + ".s3.{aws_region}.amazonaws.com:443"
 INFERENCE_PROVIDER = "docs/contracts/inference-provider.yaml"
 LIST_FILE = "config/persona_verdict_egress.yaml"
 SECRET_REF = re.compile(r"(?<![\w.])secrets\b(?!\.GITHUB_TOKEN\b)", re.I)
@@ -194,10 +196,11 @@ def _run_order_problems(
         out.append(f"{where}: the second probe must be the step before the final self-check and follow the persona step")
     if not steps or runs[-1] != RUN_SELF_CHECK:
         out.append(f"{where}: the last step of a container job must be the final self-check")
-    want = sorted([*(AWS_HOSTS), BLOB_HOST, *([host] if host else [])])
+    want = sorted([*(AWS_HOSTS), BLOB_HOST, STAGING_HOST, *([host] if host else [])])
     if host is not None and sorted(map(str, row)) != want:
         out.append(
-            f"{where}: the run job's row must be exactly the role's provider host {host}, {BLOB_HOST} and the AWS hosts"
+            f"{where}: the run job's row must be exactly the role's provider host {host}, "
+            f"{BLOB_HOST}, {STAGING_HOST} and the AWS hosts"
         )
     return out
 

@@ -14,7 +14,8 @@ from pathlib import Path
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
+from scripts.paths import contracts_dir as _contracts_dir
 
 _CONTRACT_NAME = "inference-provider.yaml"
 
@@ -156,7 +157,7 @@ def _check_capability_class(failed: list[str], target_dir: Path, data: dict) -> 
 def validate_inference_provider_registry(failed: list[str], *, contracts_dir: Path | None = None) -> None:
     """Fail if provider_defaults or retired_providers drift from scripts/llm/model_registry.py."""
     print("\n=== Inference-provider registry parity ===")
-    target_dir = contracts_dir if contracts_dir is not None else _common.ROOT / "docs" / "contracts"
+    target_dir = contracts_dir if contracts_dir is not None else _contracts_dir()
     path = target_dir / _CONTRACT_NAME
 
     if not path.is_file():

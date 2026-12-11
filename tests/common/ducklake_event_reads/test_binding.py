@@ -179,3 +179,32 @@ def test_render_refuses_an_unbound_placeholder() -> None:
     broken = dataclasses.replace(_STATE, sql=_STATE.sql + " {nope}")
     with pytest.raises(rt.DuckLakeRuntimeError, match="unbound"):
         ev.render_sql(broken)
+
+
+_PERSONAS = verbs.EVENT_READS["persona_runs_window"]
+_PERSONA_WINDOW = {"day_from": "2026-09-25", "day_to": "2026-09-25"}
+
+
+def test_persona_binds_a_registry_key_or_all() -> None:
+    registry = ev._persona_registry()
+    assert "code-review" in registry
+    one = ev.bind_values(_PERSONAS, {"persona": "code-review", **_PERSONA_WINDOW})
+    assert one["persona_keys"] == ["code-review"]
+    assert ev.bind_values(_PERSONAS, {"persona": "all", **_PERSONA_WINDOW})["persona_keys"] == registry
+
+
+@pytest.mark.parametrize("bad", ["not-a-persona-SECRET", "", 7, None, ["code-review"], "ALL"])
+def test_unknown_persona_is_refused_without_echo(bad: Any) -> None:
+    with pytest.raises(ev.EventReadInputError) as raised:
+        ev.bind_values(_PERSONAS, {"persona": bad, **_PERSONA_WINDOW})
+    assert raised.value.param == "persona" and "SECRET" not in str(raised.value)
+
+
+@pytest.mark.parametrize("projection", [{}, {"agent_type": []}, {"agent_type": "code-review"}, None])
+def test_persona_binding_fails_closed_without_the_registry_list(monkeypatch: pytest.MonkeyPatch, projection: Any) -> None:
+    column: dict[str, Any] = {} if projection is None else {"required_when": projection}
+    semantics = {"ops_tables": {"telemetry_agents": {"columns": {"definition_sha256": column}}}}
+    monkeypatch.setattr(rt, "load_field_semantics", lambda: semantics)
+    with pytest.raises(rt.DuckLakeRuntimeError) as raised:
+        ev.bind_values(_PERSONAS, {"persona": "all", **_PERSONA_WINDOW})
+    assert not isinstance(raised.value, ev.EventReadInputError)

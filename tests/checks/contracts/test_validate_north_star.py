@@ -153,6 +153,16 @@ def test_retired_id_against_base_passes(repo: Path, capsys: pytest.CaptureFixtur
     assert failed == [], capsys.readouterr().out
 
 
+def test_base_without_contract_is_ignored(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # pragma: allowlist secret
+    bare = _git(repo, "commit-tree", empty, "-m", "no contract")
+    child = _git(repo, "commit-tree", _git(repo, "rev-parse", "HEAD^{tree}"), "-p", bare, "-m", "add contract")
+    _git(repo, "update-ref", "refs/remotes/origin/main", bare)
+    _git(repo, "reset", "-q", "--soft", child)
+    failed, _ = _run(repo)
+    assert failed == [], capsys.readouterr().out
+
+
 def test_no_base_skips_base_leg_only(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
     failed, _ = _run(repo)
