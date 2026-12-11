@@ -190,11 +190,18 @@ verification_plan:
       in-session definition hash match the original review's, and dispatches only on a match; an unstable head's report names input drift (main moved since the review) as a possible cause.
       The repeats run in one repeat thread started on or after the current D0 (UTC), since step 6 selects in-session
       roots by session start day: the build session started earlier, so it asks the coordinator for that thread. The
-      build makes the picks (presence only) and sends the thread <n>, <head> and the current D0, never an Actions
+      build makes the picks (presence only) and sends the thread <n>, <head>, <from> and the current D0, never an Actions
       result; the thread reads no Actions check and no original verdict, and makes the model and definition match
       above. Capture gate, run as a background task (each read day loads every root tree), printing the
-      head's code-review run count and (definition_sha256, served_model) pairs, never a verdict, from the current D0
-      through the day of the read (never wider than step 6 reads): bin/venv-python -c "from scripts.persona_contracts import findings_read as f; from scripts.telemetry_capture import read_route as r; p='agent_platform'; rows=[x for x in f.read_in_session(r.make_routed_reader(p).named, r.content_reader(p), '<D0>', '<today>') if x.agent_type == 'code-review' and x.subject_sha == '<head>']; print(len({x.agent_run_id for x in rows}), sorted({(x.definition_sha256, x.served_model) for x in rows}, key=str))". Before a dispatch the
+      head's code-review run count and (definition_sha256, served_model) pairs, never a verdict, from <from> through
+      the day of the read (never wider than step 6 reads). <from> is the earlier of the PR's lookback day (two
+      UTC days before the PR's first persona-verdict run, dual_run's lookback_day rule applied to the PR) and the current
+      D0, dual_run's min(lookback, day_from) applied to the PR: it covers a build session started before D0 and every
+      thread started on or after D0, and step 6 reads from the earlier of the window's lookback day and D0, so this gate
+      is never the wider one. Every read for one head, before and after its repeat, uses the same <from>, recomputed
+      after a D0 move. A row counts when its subject_sha is
+      <head> or a 7-to-39-hex prefix of it that prefixes no other window PR head (the reader keeps abbreviated values and
+      the read-back keys them that way since rec-6185): bin/venv-python -c "from scripts.persona_contracts import findings_read as f; from scripts.telemetry_capture import read_route as r; p='agent_platform'; rows=[x for x in f.read_in_session(r.make_routed_reader(p).named, r.content_reader(p), '<from>', '<today>') if x.agent_type == 'code-review' and '<head>'.startswith(x.subject_sha or '-')]; print(len({x.agent_run_id for x in rows}), sorted({(x.definition_sha256, x.served_model) for x in rows}, key=str))". Before a dispatch the
       original review must give a count of at least 1 (else the head may give no pair in step 6 and is skipped for the
       next merged PR; an original from a thread started on or after D0 that still reads 0 at least 15 minutes after its
       review means capture is dark: route to this planner); at least 15 minutes after each repeat (telemetry lag) the count must be one higher, and for the
@@ -478,14 +485,14 @@ constraints:
     because step 6 reads the whole window once with the tool on the branch's base; they stay reset sources for counting.
     Re-application: every D0 move before the first read-back replaces a repeat thread started before the new D0 (the
     fresh thread repeats every step-4 head still in the window that passes the original-review gate, which governs), asks the coordinator again for the hand-off below, reads
-    the capture gates from the new D0, and replaces any pick the move drops; a move found at or after the first
+    the capture gates with the new D0 (a repeat thread started before it is replaced; each head's <from> is recomputed as the earlier of its PR's lookback day and the new D0), and replaces any pick the move drops; a move found at or after the first
     read-back re-applies nothing, and its shortfall routes as step 6's fix_if says. Unread originals: step 6 selects in-session roots by session
-    start day, from 2 days before the window's earliest head run (dual_run lookback_day), so a head whose original review
+    start day, from 2 days before the window's earliest head run (dual_run lookback_day) or D0, whichever is earlier, so a head whose original review
     ran in a session started earlier, or before R or resumed from such a session, reads no_pair; that counts toward
     unpaired_share (code_reviewer ceiling 0.3), whose breach is stop trip 2, never cured by changing the window.
     Pre-registered handling: at window start and after each D0 move the build asks the coordinator to hand the remaining
     work of every build thread started before D0 (M's day included) to a fresh thread before it opens or pushes a window
-    code PR, and to start the repeat thread on D0; originals already reviewed in older threads stay no_pair. Step-5 heads
+    code PR, and to start the repeat thread on D0; originals already reviewed in threads started before the earlier of the window's lookback day and D0 stay no_pair. Step-5 heads
     a move drops are replaced only by heads whose original run is under 24 hours old (retention-days 1); a shortfall is
     trip 1. The window closes on the first day D1 by which all the minimums hold: at least 20 closed window code PRs with
     at least one paired head (b of the N rule, so the counting node's b >= 20 holds), step 3's clean run, 20 step-5 heads
@@ -588,6 +595,12 @@ context:
   - "Decision 79 / CD.16: compute_affected_artifacts maps docs/ROADMAP-PLATFORM.yaml to data-pipeline (active), a data-only asset; no build, deploy or smoke test is owed (PCD1-07, CDR1-06 precedent)."
   - "Siblings: rec-5805 (plan_critic calibration, PR #2647), rec-5809 (decision_scout). rec-5751 (seed bank) now gates the c6 flip."
   - >-
+    Amendment 2026-12-11 (capture gate range, relayed from the build; follows rec-5805's #2913 and #2924, with one <from> for both reads of a head): the original
+    review's gate read from D0 and matched the full sha only, so 10 of 20 picked heads read 0 (the build's count) although step 6 reads
+    roots from the lookback day and keys abbreviated shas. The gate now reads from the earlier of the PR's lookback day and D0
+    for both reads of a head (CRL1-01, CRM1-01) and counts 7+ hex prefixes. A head still at 0 is skipped, and an unpaired breach stays
+    trip 2 (no D0 move cures it). Ruled to the build before this amendment merged.
+  - >-
     Amendment 2026-12-10 (lane-absent PRs, relayed from the build): the straddler scan found Dependabot PR #2714
     (created before M, open, rebased on D0 with a code_reviewer Actions run that failed "author not on allowlist"). Its
     branch matches no agent_branch_prefixes entry, so the tool reads it no_in_session_lane and it enters no figure;
@@ -602,14 +615,14 @@ context:
     variance_changed and repeats (CRI1-01; relayed for rec-6192's planner, with CRI1-05: the original row needs an order
     the pairing layer can read). Its dual_run tree change only changes how
     the window is read, so D0 does not move (constraints[Window]), and as a reset source for counting it lands before the
-    lock. rec-6185 (abbreviated subject_sha) is a reader fix that only recovers pairs; nothing here waits for it.
+    lock. rec-6185 (abbreviated subject_sha) is a reader fix that only recovers pairs; nothing here waits for it (the step-4 gate keys its prefixes since Amendment 2026-12-11).
   - >-
     Amendment 2026-12-07 (capture restored, relayed from the build): capture is back for sessions started from 2026-12-05T18:00:28Z
     (first harness-keyed telemetry_root_sessions row after the outage, read 2026-12-07), and the operator held
     rec-6055..6057 as a fallback (2026-12-07 10:17Z), so no rec-6057 build is coming. rec-6057 leaves the prerequisites,
     M and step 2, and rec-5753's dependencies. The pin is stale (image inputs changed after #2741), so the window starts
     after the re-pin the start check forces, which also postdates R (constraints[Window]); nothing read since the void
-    window is used. Step 4's repeats run in a fresh thread started on or after the current D0, both capture gates read
+    window is used. Step 4's repeats run in a fresh thread started on or after the current D0 (gate range superseded by Amendment 2026-12-11), both capture gates read
     from it through the day of the read (in-session roots are selected by session start day), and every D0 move before
     the first read-back re-applies these rules (straddler tracking ported from rec-5805's #2823); a later uncaptured repeat
     stops instead of being replaced, since it can only mean capture went dark again (cause of the restore unknown).
@@ -868,6 +881,42 @@ gate_rounds:
       - {id: CRK1-02, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "code PR definition applies plan-wide, trip 6 and the N rule included", disposition: applied-wording}
       - {id: CRK1-03, severity: nit, origin: mechanical, anchor: "constraints[Window]", subject: "listing names .head.ref", disposition: applied-wording}
       - {id: CRK1-04, severity: nit, origin: mechanical, anchor: "constraints[Window]", subject: "mark_pr marks pending or uncounted (calibrating)", disposition: applied-wording}
+  - gate: plan-critique
+    round: 18
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: CRL1-01, severity: blocking, origin: judgement, anchor: "verification_plan[4].expected", subject: "one-higher check compared counts over different day ranges; both reads use the PR's lookback day", disposition: fixed}
+      - {id: CRL1-02, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "build sends the repeat thread <from>", disposition: fixed}
+      - {id: CRL1-03, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "prefix counts only when it prefixes no other window head", disposition: fixed}
+      - {id: CRL1-04, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "stay no_pair qualified to threads before the window's lookback day", disposition: fixed}
+      - {id: CRL1-05, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "per-PR gate is narrower than step 6's window lookback", disposition: fixed}
+      - {id: CRL1-06, severity: nit, origin: judgement, anchor: "context[Amendment 2026-12-11]", subject: "10 of 20 attributed to the build's count", disposition: fixed}
+  - gate: plan-critique
+    round: 19
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    category_consistency: []
+    findings:
+      - {id: CRM1-01, severity: blocking, origin: judgement, anchor: "verification_plan[4].expected", subject: "<from> at the PR's lookback day missed threads started on or after D0 before it; <from> = earlier of lookback day and D0", disposition: fixed}
+      - {id: CRM1-02, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "prefix uniqueness is in prose only; build checks it by hand", disposition: build-note}
+      - {id: CRM1-03, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "step 6 reads from the earlier of the window lookback and D0", disposition: fixed}
+      - {id: CRM1-04, severity: nit, origin: mechanical, anchor: "context[Amendment 2026-12-11]", subject: "no longer identical to #2913/#2924; wording says follows, one <from>", disposition: fixed}
+  - gate: plan-critique
+    round: 20
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: CRN1-01, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "after a D0 move a replaced thread's repeat row can satisfy the original's count; discount its run ids", disposition: build-note}
+      - {id: CRN1-02, severity: nit, origin: judgement, anchor: "context[Amendment 2026-12-11]", subject: "heads skipped under the old gate: step-4 picks stand (step 4 done); step 5 bounded by 24-hour retention", disposition: build-note}
+      - {id: CRN1-03, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "unread-originals sentence says lookback day or D0, whichever is earlier", disposition: applied-wording}
+      - {id: CRN1-04, severity: nit, origin: judgement, anchor: "context[Amendment 2026-12-11]", subject: "a head at 0 is skipped, not necessarily no_pair", disposition: applied-wording}
+      - {id: CRN1-05, severity: nit, origin: judgement, anchor: "context[Amendment 2026-12-07]", subject: "older context entries marked superseded on the gate range", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
