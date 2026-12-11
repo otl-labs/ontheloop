@@ -365,6 +365,12 @@ class TestDeadConfigEntries:
             str(tmp_path.parent) + "/",
         ]
 
+    def test_absolute_entry_inside_the_root_is_live(self, tmp_path):
+        (tmp_path / "live").mkdir()
+        (tmp_path / "live" / "a.yaml").write_text("x: 1")
+        m = LambdaManifest(artifact="a.zip", config=[str(tmp_path / "live")])
+        assert dead_config_entries(m, root=tmp_path) == []
+
     def test_live_manifests_name_no_dead_config_entry(self):
         assert {n: dead_config_entries(m) for n, m in load_all().items() if dead_config_entries(m)} == {}
 
