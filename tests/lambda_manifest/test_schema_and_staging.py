@@ -172,9 +172,29 @@ class TestStageBundle:
         mock_result.returncode = 0
         with patch("scripts.lambda_manifest.ROOT", tmp_path):
             with patch("scripts.lambda_manifest.subprocess.run", return_value=mock_result) as mock_run:
-                stage_bundle(m, stage_dir, skip_pip=False)
+                stage_bundle(m, stage_dir, skip_pip=False, python_version="3.12")
         calls = [c for c in mock_run.call_args_list if "mypkg" in str(c)]
         assert len(calls) == 1
+
+    def test_pip_uses_python_version(self, tmp_path):
+        stage_dir = tmp_path / "stage"
+        stage_dir.mkdir()
+        m = LambdaManifest(artifact="a.zip", pip_packages=["mypkg==1.0"])
+        with patch("scripts.lambda_manifest.ROOT", tmp_path):
+            with patch("scripts.lambda_manifest.subprocess.run", return_value=MagicMock(returncode=0)) as mock_run:
+                stage_bundle(m, stage_dir, skip_pip=False, python_version="3.99")
+        cmd = mock_run.call_args.args[0]
+        assert cmd[cmd.index("--python-version") + 1] == "3.99"
+
+    def test_pip_without_python_version_raises(self, tmp_path):
+        stage_dir = tmp_path / "stage"
+        stage_dir.mkdir()
+        m = LambdaManifest(artifact="a.zip", pip_packages=["mypkg==1.0"])
+        with patch("scripts.lambda_manifest.ROOT", tmp_path):
+            with patch("scripts.lambda_manifest.subprocess.run") as mock_run:
+                with pytest.raises(ValueError, match="python_version"):
+                    stage_bundle(m, stage_dir, skip_pip=False)
+        assert mock_run.call_count == 0
 
     def test_skip_pip_true_no_subprocess(self, tmp_path):
         stage_dir = tmp_path / "stage"
@@ -195,7 +215,7 @@ class TestStageBundle:
         with patch("scripts.lambda_manifest.ROOT", tmp_path):
             with patch("scripts.lambda_manifest.subprocess.run", return_value=fail_mock):
                 with pytest.raises(SystemExit):
-                    stage_bundle(m, stage_dir, skip_pip=False)
+                    stage_bundle(m, stage_dir, skip_pip=False, python_version="3.12")
 
     def test_handler_staged_from_includes(self, tmp_path):
         src_dir = tmp_path / "src"

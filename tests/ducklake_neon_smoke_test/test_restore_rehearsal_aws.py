@@ -228,7 +228,10 @@ def test_create_target_without_callback():
 def test_create_function_settings_environment_and_concurrency():
     lam = MagicMock()
     lam.create_function.return_value = {"CodeSha256": "sha", "Environment": {"Variables": {"X": "leak"}}}
-    with patch.object(aws.canary, "_wait_function_active") as wait:
+    with (
+        patch.object(aws.canary, "_wait_function_active") as wait,
+        patch("scripts.build_lambda_config._build_lambda_runtime", return_value="python3.99"),
+    ):
         sha = aws.create_function(
             _sess(**{"lambda": lam}),
             aws.RESTORE_FN,
@@ -242,7 +245,7 @@ def test_create_function_settings_environment_and_concurrency():
     kw = lam.create_function.call_args.kwargs
     assert sha == "sha"
     assert kw["EphemeralStorage"] == {"Size": 10240} and kw["Timeout"] == 900 and kw["MemorySize"] == 1536
-    assert kw["Runtime"] == "python3.12" and kw["Handler"] == "src.lambdas.ducklake_maintenance.handler.handler"
+    assert kw["Runtime"] == "python3.99" and kw["Handler"] == "src.lambdas.ducklake_maintenance.handler.handler"
     assert kw["Architectures"] == ["x86_64"] and kw["Role"] == "restore-role-arn" and kw["Layers"] == ["l1"]
     assert kw["Code"] == {"S3Bucket": aws.BUCKET, "S3Key": "lambda-packages/s/ducklake-maintenance.zip"}
     assert kw["Environment"] == {"Variables": {"DUCKLAKE_RESTORE_TARGET_DSN": "uri"}}
