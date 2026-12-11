@@ -8,9 +8,10 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
 from scripts.contracts import load_contract, resolve_refs
 from scripts.telemetry_fact_index import project
-from scripts.telemetry_fact_index.contracts import TABLES, project_contracts
+from scripts.telemetry_fact_index.contracts import project_contracts, tables
 from tests.telemetry_fact_index import _contract, _field, make_root
 
 REPO = Path(__file__).resolve().parents[2]
@@ -76,6 +77,10 @@ def test_added_field_appears_with_no_other_file_changed(tmp_path: Path) -> None:
 
 def test_every_resolved_real_field_has_a_row() -> None:
     addresses = {r.address for r in project(REPO)}
-    for table in TABLES:
+    for table in tables():
         for name in resolve_refs(load_contract(REPO / "docs" / "contracts" / f"{table}.yaml"), REPO / "docs" / "contracts"):
             assert f"{table}.{name}" in addresses
+
+
+def test_tables_is_the_registry_plus_persona_findings() -> None:
+    assert tables() == (*canonical_tables(), "telemetry_persona_findings")

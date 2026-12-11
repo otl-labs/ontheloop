@@ -336,9 +336,10 @@ class OwnersReader(FakeReader):
     @staticmethod
     def _fields(ids: list[str]) -> list[str]:
         from scripts.checks.contracts import validate_telemetry_field_realization as realization
+        from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
 
         names: list[str] = []
-        for table in realization.TABLES:
+        for table in canonical_tables():
             block = realization.load_contracts(Path(__file__).resolve().parents[2])[table]["realization"]
             for placement in ("unproduced", "retired"):
                 for fields in (block.get(placement) or {}).values():

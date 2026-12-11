@@ -30,6 +30,7 @@ from typing import Any
 
 import yaml
 
+from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
 from scripts.ducklake_smoke import core
 from scripts.history_scrub.commit_map import CommitMap
 from scripts.telemetry_capture import transport
@@ -47,7 +48,6 @@ GOLDEN = ROOT / "tests" / "fixtures" / "turn_capture" / "golden"
 EXPECTATIONS = ("derived_golden_state.yaml", "derived_golden_rollups.yaml")
 EXPECTATION_DIR = ROOT / "tests" / "telemetry" / "fixtures"
 WRITER_FUNCTION = "agent-platform-ducklake-telemetry-writer"
-HEALTH_TABLES = frozenset({"telemetry_sessions", "telemetry_observations", "telemetry_transcripts", "telemetry_agents"})
 RECORD_BUCKET = "agent-platform-data-lake"
 SESSION_VERBS = (
     "session_state_and_duration",
@@ -67,6 +67,10 @@ ACCEPTANCE = (
 )
 _ROOT_FILE = re.compile(r"^([^/]+)\.jsonl$")
 _TIMED = frozenset({"as_of", "last_event_timestamp", "session_started_at", "event_timestamp"})
+
+
+def health_tables() -> frozenset[str]:
+    return frozenset(canonical_tables())
 
 
 class ReplayStop(RuntimeError):
@@ -233,8 +237,8 @@ class _Run:
             raise ReplayStop("reader_" + type(exc).__name__) from None
         tables = [row.get("table_name") for row in rows]
         if (
-            len(tables) != len(HEALTH_TABLES)
-            or set(tables) != HEALTH_TABLES
+            len(tables) != len(health_tables())
+            or set(tables) != health_tables()
             or any(row.get("meta_schema") != catalog for row in rows)
             or (own_reader and paired_catalog(binding) != catalog)
         ):

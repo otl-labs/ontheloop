@@ -18,6 +18,109 @@ from scripts.paths import contracts_dir as _contracts_dir
 from scripts.telemetry_fact_index.contracts import parse_address
 
 _CONTRACT_NAME = "telemetry-lexicon.yaml"
+_COLUMN_TUPLES = {
+    "telemetry_sessions": ("src.turn_capture.sessions", "SESSION_COLUMNS"),
+    "telemetry_agents": ("src.turn_capture.sessions", "AGENT_COLUMNS"),
+    "telemetry_observations": ("src.turn_capture.observations", "OBSERVATION_COLUMNS"),
+    "telemetry_transcripts": ("src.turn_capture.transcripts", "TRANSCRIPT_COLUMNS"),
+}
+_TABLE_LIST_LEGS = 7
+_GATHER_ERRORS = (ImportError, KeyError, ValueError, TypeError, AttributeError, OSError, yaml.YAMLError)
+
+
+class LexiconTablesError(ValueError):
+    """The telemetry lexicon's canonical_tables cannot be read as a non-empty list of unique names."""
+
+
+def canonical_tables(contracts_dir: Path | None = None) -> tuple[str, ...]:
+    """The one reader of the telemetry table registry: lexicon.model.canonical_tables, in file order."""
+    path = (contracts_dir if contracts_dir is not None else _contracts_dir()) / _CONTRACT_NAME
+    if not path.is_file():
+        raise LexiconTablesError(f"{path} not found")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise LexiconTablesError(f"could not read/parse {path}: {exc}") from exc
+    canonical = _dig(data, "lexicon", "model", "canonical_tables")
+    if not isinstance(canonical, list) or not canonical:
+        raise LexiconTablesError(f"{path} missing or empty 'lexicon.model.canonical_tables'")
+    bad = [t for t in canonical if not isinstance(t, str)]
+    if bad:
+        raise LexiconTablesError(f"{path} canonical_tables has non-string entries: {bad}")
+    dupes = sorted({t for t in canonical if canonical.count(t) > 1})
+    if dupes:
+        raise LexiconTablesError(f"{path} canonical_tables has duplicated entries: {dupes}")
+    return tuple(canonical)
+
+
+def _gather_copies() -> dict[str, Any]:
+    """The live copies the equality legs compare; function-local imports keep the check's import cost and cycles away."""
+    import importlib
+    import re
+
+    from scripts.telemetry_capture import verify_due
+    from scripts.telemetry_verify import orphans
+    from src.common import ducklake_event_read_sql, ducklake_event_reads
+    from src.common.ducklake_scd2_schema import load_field_semantics, ops_table_names, table_write_boundary
+    from src.telemetry import identity
+    from src.telemetry.append import EventTableSpec
+    from src.turn_capture import record_turn
+
+    semantics = load_field_semantics()
+    copies: dict[str, Any] = {
+        "src/turn_capture/record_turn.py TABLES": set(record_turn.TABLES),
+        "src/telemetry/identity.py KEY_PLANS": set(identity.KEY_PLANS),
+        "src/common/ducklake_event_read_sql.py TELEMETRY_HEALTH_SQL": set(
+            re.findall(r"'(telemetry_\w+)'", ducklake_event_read_sql.TELEMETRY_HEALTH_SQL)
+        ),
+        "scripts/telemetry_capture/verify_due.py FINGERPRINTED_TABLES": set(verify_due.FINGERPRINTED_TABLES),
+        "bundled projection telemetry_append tables": {
+            t for t in ops_table_names(semantics) if table_write_boundary(t, semantics) == "telemetry_append"
+        },
+        "src/common/ducklake_event_reads.py _EVENT_TABLES": set(ducklake_event_reads._EVENT_TABLES),
+        "scripts/telemetry_verify/orphans.py _TABLES": set(orphans._TABLES),
+    }
+    columns: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {}
+    for table, (module, name) in _COLUMN_TUPLES.items():
+        known = EventTableSpec.from_projection(table, semantics["ops_tables"][table]).caller_known_columns
+        columns[table] = (tuple(getattr(importlib.import_module(module), name)), known)
+    copies["columns"] = columns
+    return copies
+
+
+def copy_errors(canonical: tuple[str, ...] | list[str], copies: dict[str, Any] | None = None) -> list[str]:
+    """One error line per drifted copy of the canonical table list or of a turn_capture column tuple (Decision 301 cl.4)."""
+    if copies is None:
+        try:
+            copies = _gather_copies()
+        except _GATHER_ERRORS as exc:
+            return [f"copy legs: could not gather the live copies: {type(exc).__name__}: {exc}"]
+    errors: list[str] = []
+    want = set(canonical)
+    for name, held in copies.items():
+        if name == "columns":
+            continue
+        if not held:
+            errors.append(f"{name}: no table names found")
+            continue
+        if set(held) != want:
+            errors.append(f"{name}: missing {sorted(want - set(held))}, extra {sorted(set(held) - want)}")
+    for table in canonical:
+        pair = (copies.get("columns") or {}).get(table)
+        if pair is None:
+            errors.append(f"turn_capture column tuple for {table}: no tuple mapped to this canonical table")
+            continue
+        cols, known = pair
+        if len(set(cols)) != len(cols):
+            errors.append(
+                f"turn_capture column tuple for {table}: duplicated columns {sorted({c for c in cols if cols.count(c) > 1})}"
+            )
+        if set(cols) != set(known):
+            errors.append(
+                f"turn_capture column tuple for {table}: missing {sorted(set(known) - set(cols))}, "
+                f"extra {sorted(set(cols) - set(known))}"
+            )
+    return errors
 
 
 def _dig(data: object, *keys: str) -> object:
@@ -109,17 +212,21 @@ def validate_telemetry_lexicon_tables(failed: list[str], *, contracts_dir: Path 
         registry.skipped(f"{_CONTRACT_NAME} not parseable")
         return
 
-    canonical = _dig(data, "lexicon", "model", "canonical_tables")
-    if not isinstance(canonical, list) or not canonical:
-        failed.append(f"Telemetry-lexicon canonical-tables: {path} missing or empty 'lexicon.model.canonical_tables'")
+    try:
+        canonical = list(canonical_tables(target_dir))
+    except LexiconTablesError as exc:
+        failed.append(f"Telemetry-lexicon canonical-tables: {exc}")
         registry.skipped(f"{_CONTRACT_NAME} missing or empty 'lexicon.model.canonical_tables'")
         return
 
     facts_errors, facts_examined = _facts_errors(target_dir, _dig(data, "lexicon", "terms"))
-    registry.examined(len(canonical) + facts_examined, unit="canonical_tables and facts entries")
+    legs = copy_errors(canonical) if contracts_dir is None else []
+    leg_count = 0 if contracts_dir is not None else _TABLE_LIST_LEGS + len(canonical)
+    registry.examined(len(canonical) + facts_examined + leg_count, unit="canonical_tables, facts entries and copy legs")
     failed.extend(f"Telemetry-lexicon facts: {err}" for err in facts_errors)
-    canonical_set = {t for t in canonical if isinstance(t, str)}
-    unresolved = sorted(t for t in canonical if not (isinstance(t, str) and _resolves_to_class_a(target_dir, t)))
+    failed.extend(f"Telemetry-lexicon copies: {err}" for err in legs)
+    canonical_set = set(canonical)
+    unresolved = sorted(t for t in canonical if not _resolves_to_class_a(target_dir, t))
     if unresolved:
         failed.append(
             f"Telemetry-lexicon canonical-tables: {_CONTRACT_NAME} canonical_tables entr(y/ies) do not "
@@ -139,8 +246,8 @@ def validate_telemetry_lexicon_tables(failed: list[str], *, contracts_dir: Path 
             f"canonical table: {bad_collapses}"
         )
 
-    if not unresolved and not bad_collapses and not facts_errors:
+    if not unresolved and not bad_collapses and not facts_errors and not legs:
         print(
             f"  PASS: {_CONTRACT_NAME} -- {len(canonical)} canonical_tables resolve to Class A contracts, "
-            f"all collapses targets are canonical."
+            f"all collapses targets are canonical" + (f"; {leg_count} copy legs hold equal." if leg_count else ".")
         )

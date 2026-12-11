@@ -11,12 +11,9 @@ import yaml
 from scripts.data_quality_compile import build_clause8_checks
 from scripts.data_quality_models import _DQ_DIR, Check, CheckResult, RunResult
 from scripts.ops_portal.reader_transient import is_reader_unavailable as _is_reader_unavailable
+from src.common.ducklake_scd2_schema import ops_table_names
 
 logger = logging.getLogger(__name__)
-
-# Ops governance tables on the DuckLake closed boundary (Decision 84 I-1): their checks route
-# to the reader, which is the sole backend.
-_OPS_TABLES: frozenset[str] = frozenset({"ops_recommendations", "ops_decisions", "ops_priority_queue", "ops_execution_plans"})
 
 
 def _ops_backend() -> str:
@@ -90,8 +87,9 @@ def apply_backend_routing(all_checks: list[Check], database: str, *, table_filte
 
     Shared by main() and the DQ scaffold route so both go through the closed reader. Mutates and returns *all_checks*.
     """
+    ops_tables = frozenset(ops_table_names())
     for c in all_checks:
-        if c.table in _OPS_TABLES:
+        if c.table in ops_tables:
             c.backend = "ducklake"
     ops_spec_yaml = yaml.safe_load((_DQ_DIR / "ops.yaml").read_text(encoding="utf-8")) or {}
     all_checks.extend(build_clause8_checks(ops_spec_yaml, database, table_filter=table_filter))

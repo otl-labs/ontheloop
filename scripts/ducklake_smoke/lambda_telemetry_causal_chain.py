@@ -186,8 +186,8 @@ class _Probe:
             raise Stop("unavailable", "reader_binding") from None
         tables = [row.get("table_name") for row in rows]
         if (
-            set(tables) != golden.HEALTH_TABLES
-            or len(tables) != len(golden.HEALTH_TABLES)
+            set(tables) != golden.health_tables()
+            or len(tables) != len(golden.health_tables())
             or any(row.get("meta_schema") != self.env.catalog for row in rows)
             or (own_reader and paired_catalog(binding) != self.env.catalog)
         ):

@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
 from scripts.ducklake_smoke import telemetry_blob_vectors as vec
 from scripts.ducklake_smoke.lambda_telemetry_append_gates import _Gate
 from scripts.ducklake_smoke.lambda_telemetry_gates import _ULID, _body, _diagnostics, _error_type, _expect_ok, _fail
@@ -98,7 +99,7 @@ def _check_protocol(gate: _Gate) -> bd.BlobProtocol:
     if protocol.inline_threshold_bytes != vec.THRESHOLD_BYTES or protocol.cap_bytes != vec.CAP_BYTES:
         raise _fail("blob_protocol threshold or cap differ from the bundled projection's")
     schema = body.get("schema")
-    tables = {"telemetry_sessions", "telemetry_observations", "telemetry_transcripts", "telemetry_agents"}
+    tables = set(canonical_tables())
     if not isinstance(schema, dict) or set(schema) != tables:
         raise _fail("describe schema view is not the four event tables")
     for entry in schema.values():

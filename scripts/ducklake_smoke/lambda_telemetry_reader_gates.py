@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
+from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
 from scripts.ducklake_smoke import core, lambda_ec_gates, lambda_telemetry_gates
 from src.common.ducklake_event_read_verbs import EVENT_READS
 from src.common.ducklake_reader_client import VERB_FIELDS
@@ -23,7 +24,6 @@ _FUNCTION_NAME = "agent-platform-ducklake-telemetry-reader"
 _PROD_META_SCHEMA = "ducklake_telemetry"
 _LOGIN = "ducklake_telemetry_reader"
 _SERVED = frozenset(EVENT_READS) - {"transcript_content"}
-_TABLES = frozenset({"telemetry_sessions", "telemetry_observations", "telemetry_transcripts", "telemetry_agents"})
 _OPS_VERB = "open_recs_tally"
 _USAGE_VERBS = (
     "model_usage_rollup",
@@ -124,7 +124,7 @@ def _check_reads(url: str, profile: str | None, region: str) -> None:
     )
     rows = health.get("rows")
     tables = {row.get("table_name") for row in rows if isinstance(row, dict)} if isinstance(rows, list) else set()
-    if tables != _TABLES:
+    if tables != frozenset(canonical_tables()):
         raise _fail(f"telemetry_health_count named {len(tables)} tables (want the four event tables)")
     today = datetime.now(timezone.utc).date()
     window = {"day_from": (today - timedelta(days=1)).isoformat(), "day_to": today.isoformat()}

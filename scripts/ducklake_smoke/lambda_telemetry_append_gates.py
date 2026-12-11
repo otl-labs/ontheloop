@@ -19,12 +19,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
 from scripts.ducklake_smoke import core
 from scripts.ducklake_smoke import telemetry_append_vectors as vec
 from scripts.ducklake_smoke.lambda_telemetry_gates import _ULID, _body, _diagnostics, _error_type, _expect_ok, _fail
 
 _CONCURRENT_APPENDS = 3
-_EVENT_TABLES = tuple(vec.GOLDEN_ROWS)
 
 
 class _Gate:
@@ -57,7 +57,7 @@ def _files(probe: dict[str, Any]) -> int:
     files = probe.get("data_files")
     if not isinstance(files, dict):
         return 0
-    return sum(int(v.get("files", 0)) for t, v in files.items() if t in _EVENT_TABLES and isinstance(v, dict))
+    return sum(int(v.get("files", 0)) for t, v in files.items() if t in canonical_tables() and isinstance(v, dict))
 
 
 def _commit_ms(body: dict[str, Any], check: str) -> int:
@@ -70,7 +70,7 @@ def _commit_ms(body: dict[str, Any], check: str) -> int:
 
 def _tables(body: dict[str, Any], check: str) -> dict[str, dict[str, int]]:
     tables = body.get("tables")
-    if not isinstance(tables, dict) or set(tables) != set(_EVENT_TABLES):
+    if not isinstance(tables, dict) or set(tables) != set(canonical_tables()):
         raise _fail(f"{check}: response tables are not the four event tables")
     return tables
 

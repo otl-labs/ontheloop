@@ -10,14 +10,16 @@ from typing import Any
 import yaml
 
 from scripts.contracts import load_contract, resolve_refs
+from scripts.paths.roots import CONTRACTS_REL
 
-TABLES = (
-    "telemetry_sessions",
-    "telemetry_observations",
-    "telemetry_agents",
-    "telemetry_transcripts",
-    "telemetry_persona_findings",
-)
+
+def tables(root: Path | None = None) -> tuple[str, ...]:
+    """The telemetry contract tables: the lexicon registry plus the persona-findings contract outside the event journals."""
+    from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables  # noqa: PLC0415 -- circular
+
+    registered = canonical_tables() if root is None else canonical_tables(root / CONTRACTS_REL)
+    return (*registered, "telemetry_persona_findings")
+
 
 _ADDRESS_RE = re.compile(
     r"^(?P<table>[a-z_]+)\.(?P<column>[a-z0-9_]+)(?:#(?P<key>[A-Za-z0-9_.-]+))?(?:\[(?P<disc>[^\]]*)\])?$"
@@ -127,7 +129,7 @@ def project_contracts(root: Path, registered_verbs: set[str]) -> list[FactRow]:
     """Rows for the five telemetry contracts; `registered_verbs` decides when a read-derived fact counts as served."""
     contracts_dir = root / "docs" / "contracts"
     rows: list[FactRow] = []
-    for table in TABLES:
+    for table in tables(root):
         path = contracts_dir / f"{table}.yaml"
         doc = load_contract(path)
         resolved = resolve_refs(doc, contracts_dir)

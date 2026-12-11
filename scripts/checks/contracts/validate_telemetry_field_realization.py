@@ -27,9 +27,9 @@ from typing import Any
 import yaml
 
 from scripts.checks import registry
-from scripts.paths import contract_rel, current, role_rel
+from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
+from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
 
-TABLES = ("telemetry_sessions", "telemetry_observations", "telemetry_agents", "telemetry_transcripts")
 WRITE_BOUNDARY = "write_boundary"
 _OWNER_RE = re.compile(r"^(rec-[0-9]+|T-?[0-9]+(\.[0-9]+)*[a-z]?:c[0-9]+)$")
 _REC_RE = re.compile(r"^rec-[0-9]+$")
@@ -274,7 +274,7 @@ def realization_errors(inputs: dict[str, Any]) -> tuple[list[str], int]:
     """Errors and the number of stored fields examined, over injected parsed inputs."""
     errors: list[str] = []
     examined = 0
-    for table in TABLES:
+    for table in inputs["contracts"]:
         table_errors, count = _table_errors(table, inputs)
         errors.extend(table_errors)
         examined += count
@@ -283,7 +283,7 @@ def realization_errors(inputs: dict[str, Any]) -> tuple[list[str], int]:
 
 def _rec_owned(contracts: dict[str, Any]) -> list[tuple[str, str, list[str]]]:
     out: list[tuple[str, str, list[str]]] = []
-    for table in TABLES:
+    for table in contracts:
         block = (contracts.get(table) or {}).get("realization") or {}
         for placement in ("unproduced", "retired"):
             for owner, names in (block.get(placement) or {}).items():
@@ -321,7 +321,8 @@ def owner_errors(contracts: dict[str, Any], rows: list[dict[str, Any]], missing:
 
 
 def load_contracts(root: Path) -> dict[str, Any]:
-    return {t: yaml.safe_load((root / contract_rel(f"{t}.yaml")).read_text(encoding="utf-8")) for t in TABLES}
+    tables = canonical_tables(root / CONTRACTS_REL)
+    return {t: yaml.safe_load((root / contract_rel(f"{t}.yaml")).read_text(encoding="utf-8")) for t in tables}
 
 
 def load_inputs(root: Path) -> dict[str, Any]:
@@ -356,14 +357,14 @@ def validate_telemetry_field_realization(failed: list[str], *, root: Path | None
     print("\n=== Telemetry field realization ===")
     root = root if root is not None else current().project_root
     try:
-        errors, examined = realization_errors(load_inputs(root))
+        inputs = load_inputs(root)
+        errors, examined = realization_errors(inputs)
+        tables = len(inputs["contracts"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:
-        errors, examined = [f"inputs unreadable: {exc!r}"], 0
+        errors, examined, tables = [f"inputs unreadable: {exc!r}"], 0, 0
     registry.examined(examined, unit="fields")
     for err in errors:
         print(f"  FAIL: {err}")
         failed.append(f"Telemetry field realization: {err}")
     if not errors:
-        print(
-            f"  PASS: {examined} stored fields across {len(TABLES)} telemetry contracts are credited to a writer or an owner."
-        )
+        print(f"  PASS: {examined} stored fields across {tables} telemetry contracts are credited to a writer or an owner.")
