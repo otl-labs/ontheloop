@@ -28,8 +28,10 @@ scope:
       cap/defer check (so a recorded run is never re-accounted and an unfinished one never prints deferred_run): no line and no cursor write
       while now - created is at most LATE (24 h), so a later pass accounts it once it completes; past LATE it is
       recorded and accounted account_late (the existing red token), so a run that never completes (a job left
-      waiting) ends red, once. A row with no parseable created_at keeps today's unreadable path. LISTING_HOURS 26 -> 30,
-      so a run late at 24 h stays listed for 6 h of passes (the same margin serves deferred_run); paging, PAGE_CAP and
+      waiting) ends red, once. A row with no parseable created_at keeps today's unreadable path. LISTING_HOURS 26 -> 42,
+      so a run late at 24 h stays listed for 18 h of passes, more than Decision 250's 16 h GitHub-cron worst gap if the
+      AWS-clock dispatch stops (the same margin serves deferred_run), and 42 h stays under the cursor's 48 h RUN_PRUNE so
+      a recorded run is never re-accounted while listed; paging, PAGE_CAP and
       every other token are unchanged; listing completeness still means the last page was short.
   - file: scripts/personas/transcript_ingest_reconcile.py
     action: Modify
@@ -127,7 +129,8 @@ verification_plan:
       t0, t1); raise SystemExit(0 if {'48567037460', '48585594055'} <= got else 1)"
     expected: exit 0
     fix_if: >-
-      exit 1 - listed_runs still filters by status or drops the runs in its admit check; read the two runs' status,
+      empty GH_TOKEN or an HTTP error is BLOCKED (token or network), recorded, never a pass; exit 1 with a listing -
+      listed_runs still filters by status or drops the runs in its admit check; read the two runs' status,
       path, event and head_branch with gh api repos/otl-labs/ontheloop/actions/runs/<id> and fix forward
     hermetic: false
     graduation: not-applicable
@@ -204,7 +207,7 @@ context:
   - "rec-6225 (Medium): rec-6084's step 9 reconcile of 2026-12-10 counted 49 complete ingest tuples in the writer log and 46 staged in sweep account lines; runs 48567037460 (attempt 2, 2 routes) and 48585594055 (attempt 1, 1 route) have end outcome=ingested lines and no account line in any sweep log."
   - "Cause (measured 2026-12-11): the Actions list-workflow-runs query with status=completed omits some completed runs. persona-verdict.yml created 2026-12-10: 139 completed runs unfiltered, 133 with status=completed; the 6 hidden (48552105890, 48567037460, 48570808739, 48582947054, 48585594055, 48590651218, plus the stuck waiting run 48584788679 unfiltered only) stay hidden a day later, so it is not index lag; 12-09 hid 2 of 80. The run, its check suite and its jobs all read completed. Delivery still ingested the hidden runs' objects (it lists S3, not GitHub), so only accounting and the outside count missed them. GitHub documents no such behaviour; cause inside GitHub inferred."
   - "closes_criteria empty: T4.32 c1 (transport and credential) and c4 (scout-input fingerprint) are untouched by this listing fix."
-  - "account_late is timed from created_at, which a re-run keeps: a re-run started 23-30 h after creation would red account_late falsely. Accepted: all 99 persona-verdict re-runs 2026-12-01..12-11 started within 0.3 h of creation (critique r1 measured)."
+  - "account_late is timed from created_at, which a re-run keeps: a re-run still unfinished 24 h after creation would red account_late falsely. Accepted: all 99 persona-verdict re-runs 2026-12-01..12-11 started within 0.3 h of creation (critique r1 measured)."
   - "Send reconcile ordering: once this merges, PLAN-persona-telemetry-transient-streak step 9 (rec-6033's after-merge send reconcile, expected unaccounted=0) lists the hidden runs and reads unaccounted>0 until rec-6226 lands; that red is rec-6226's, not a rec-6033 regression (its planner and Release Prep are told at merge)."
   - "Run 48584788679 has sat in status waiting since 2026-12-10 15:47Z (its post job waits); a run that never completes is never accounted today, hence the 24 h account_late bound."
   - "rec-6226 (High, filed 2026-12-11 by this planner): the send sweep (telemetry_send.py:179) and the send reconcile's last_tokens (telemetry_send_reconcile.py:123) carry the same filter, so hidden runs' model-call telemetry is never sent; this plan fixes only the shared listed_runs."
@@ -212,9 +215,10 @@ context:
   - "red_overlap at plan time (2026-12-11 16:0xZ): blocked only by slo_breached on rec-5906, rec-6174, rec-6197 and rec-6207, none sharing a file. Deferral: this plan neither touches nor repairs those reds; the build re-runs red_overlap and waits while an overlapping red is open."
   - "Selection budget: within_budget (predicted CI test half 8-26 s of 180 s); declared as one unit."
   - "Unbuilt PLAN-telemetry-reconcile-direct-log also scopes telemetry_send_reconcile.py and its test: whichever builds second brings main in."
-  - "account_late margin (Decision 298 cl.3): a run is first late at 24 h (LATE) and now leaves the listing at 30 h (LISTING_HOURS, was 26 h). The sweep is dispatched hourly from the AWS clock (Decision 297; workflow_dispatch, with the GitHub cron '23 * * * *' as backup): 99 main runs 2026-12-07 19:23Z..2026-12-11 15:23Z, worst gap 1.17 h (persona-telemetry-send.yml listing read 2026-12-11). Decision 250's 16 h worst gap measured GitHub cron alone, which is no longer the primary trigger; the 6 h margin covers five of the worst measured gaps."
+  - "account_late margin (Decision 298 cl.3): a run is first late at 24 h (LATE) and now leaves the listing at 42 h (LISTING_HOURS, was 26 h). The sweep is dispatched hourly from the AWS clock (Decision 297; workflow_dispatch, with the GitHub cron '23 * * * *' as backup): 99 main runs 2026-12-07 19:23Z..2026-12-11 15:23Z, worst gap 1.17 h (persona-telemetry-send.yml listing read 2026-12-11). The 18 h margin also covers Decision 250's 16 h GitHub-cron worst gap, so a stuck run still reds if the AWS-clock dispatch stops. Size: persona-verdict.yml runs on all branches, worst day 445 (2026-12-07; 58 to 234 on 12-05, 12-06, 12-08..12-10, read 2026-12-11), so a 42 h listing holds at most about 780 rows at the worst measured rate, under PAGE_CAP x PAGE_SIZE = 1000; an overflow drops the oldest rows and counts listing_incomplete (unchanged)."
   - "The reconcile's listed_runs keeps completed rows only, so a run that never completes is outside its count; the sweep's account_late is that run's red."
-  - "Decision-scout r2 FLAGS_FOUND (fp v1:9ba5835c): CITE unchanged; WARN 298 cl.3 (24-26 h margin vs worst cadence): resolved by LISTING_HOURS 30 and the measured AWS-clock cadence line; NOTE 100 kept. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
+  - "Dual-run plan_critic (CI persona, head 40276404, run 48818056986) REVISE, 2 blocking: (6) the 6 h account_late margin left a stuck run unseen under the 16 h GitHub-cron gap -> fixed, LISTING_HOURS 42; (12c-1) the recorded-once limb for a still-unfinished late run and the skip order -> already fixed at critique r1 (SHR1-01). Nits: VP3 fix_if now separates a missing token (BLOCKED); drain is optional and unchanged from PLAN-transcript-ingest-sweep (no new arrival stream); the red-before limb is VP1 red_green_expectation; closes_criteria reason is the SHR1-04 line."
+  - "Decision-scout r2 FLAGS_FOUND (fp v1:9ba5835c): CITE unchanged; WARN 298 cl.3 (24-26 h margin vs worst cadence): resolved by LISTING_HOURS 30 (now 42, see the dual-run line) and the measured AWS-clock cadence line; NOTE 100 kept. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
   - "Decision-scout r1 FLAGS_FOUND (fp v1:979d8477); CITE 298, 250, 235, 304; NOTE 298 cl.3 (cadence against the 24-26 h margin: context line added); NOTE 100 (native status filter dropped: measured omission, one-field client filter, kept). Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 3/5."
   - "Operator approval of the approach: pending (decision card 2026-12-11)."
 gate_rounds:
