@@ -190,15 +190,16 @@ verification_plan:
       in-session definition hash match the original review's, and dispatches only on a match; an unstable head's report names input drift (main moved since the review) as a possible cause.
       The repeats run in one repeat thread started on or after the current D0 (UTC), since step 6 selects in-session
       roots by session start day: the build session started earlier, so it asks the coordinator for that thread. The
-      build makes the picks (presence only) and sends the thread <n>, <head> and the current D0, never an Actions
+      build makes the picks (presence only) and sends the thread <n>, <head>, <from> and the current D0, never an Actions
       result; the thread reads no Actions check and no original verdict, and makes the model and definition match
       above. Capture gate, run as a background task (each read day loads every root tree), printing the
       head's code-review run count and (definition_sha256, served_model) pairs, never a verdict, from <from> through
-      the day of the read (never wider than step 6 reads). <from> is, for an original review, the PR's lookback day (two
-      UTC days before the PR's first persona-verdict run, dual_run lookback_day, since step 6 reads roots from there and
-      a build session started before D0 still pairs), and for a repeat the current D0. A row counts when its subject_sha
-      is <head> or a 7-to-39-hex prefix of it (the reader keeps abbreviated values and the read-back keys them to the
-      window head they uniquely prefix since rec-6185): bin/venv-python -c "from scripts.persona_contracts import findings_read as f; from scripts.telemetry_capture import read_route as r; p='agent_platform'; rows=[x for x in f.read_in_session(r.make_routed_reader(p).named, r.content_reader(p), '<from>', '<today>') if x.agent_type == 'code-review' and '<head>'.startswith(x.subject_sha or '-')]; print(len({x.agent_run_id for x in rows}), sorted({(x.definition_sha256, x.served_model) for x in rows}, key=str))". Before a dispatch the
+      the day of the read (never wider than step 6 reads). <from> is the PR's lookback day (two UTC days before
+      the PR's first persona-verdict run, dual_run's lookback_day rule applied to the PR; step 6 reads from the window's
+      earliest such day, so this gate is the narrower one and a build session started before D0 can still pair), and
+      every read for one head, before and after its repeat, uses the same <from>. A row counts when its subject_sha is
+      <head> or a 7-to-39-hex prefix of it that prefixes no other window PR head (the reader keeps abbreviated values and
+      the read-back keys them that way since rec-6185): bin/venv-python -c "from scripts.persona_contracts import findings_read as f; from scripts.telemetry_capture import read_route as r; p='agent_platform'; rows=[x for x in f.read_in_session(r.make_routed_reader(p).named, r.content_reader(p), '<from>', '<today>') if x.agent_type == 'code-review' and '<head>'.startswith(x.subject_sha or '-')]; print(len({x.agent_run_id for x in rows}), sorted({(x.definition_sha256, x.served_model) for x in rows}, key=str))". Before a dispatch the
       original review must give a count of at least 1 (else the head may give no pair in step 6 and is skipped for the
       next merged PR; an original from a thread started on or after D0 that still reads 0 at least 15 minutes after its
       review means capture is dark: route to this planner); at least 15 minutes after each repeat (telemetry lag) the count must be one higher, and for the
@@ -482,14 +483,14 @@ constraints:
     because step 6 reads the whole window once with the tool on the branch's base; they stay reset sources for counting.
     Re-application: every D0 move before the first read-back replaces a repeat thread started before the new D0 (the
     fresh thread repeats every step-4 head still in the window that passes the original-review gate, which governs), asks the coordinator again for the hand-off below, reads
-    the capture gates from the new D0, and replaces any pick the move drops; a move found at or after the first
+    the capture gates with the new D0 (a repeat thread started before it is replaced; <from> stays each PR's lookback day), and replaces any pick the move drops; a move found at or after the first
     read-back re-applies nothing, and its shortfall routes as step 6's fix_if says. Unread originals: step 6 selects in-session roots by session
     start day, from 2 days before the window's earliest head run (dual_run lookback_day), so a head whose original review
     ran in a session started earlier, or before R or resumed from such a session, reads no_pair; that counts toward
     unpaired_share (code_reviewer ceiling 0.3), whose breach is stop trip 2, never cured by changing the window.
     Pre-registered handling: at window start and after each D0 move the build asks the coordinator to hand the remaining
     work of every build thread started before D0 (M's day included) to a fresh thread before it opens or pushes a window
-    code PR, and to start the repeat thread on D0; originals already reviewed in older threads stay no_pair. Step-5 heads
+    code PR, and to start the repeat thread on D0; originals already reviewed in threads started before the window's lookback day stay no_pair. Step-5 heads
     a move drops are replaced only by heads whose original run is under 24 hours old (retention-days 1); a shortfall is
     trip 1. The window closes on the first day D1 by which all the minimums hold: at least 20 closed window code PRs with
     at least one paired head (b of the N rule, so the counting node's b >= 20 holds), step 3's clean run, 20 step-5 heads
@@ -593,9 +594,9 @@ context:
   - "Siblings: rec-5805 (plan_critic calibration, PR #2647), rec-5809 (decision_scout). rec-5751 (seed bank) now gates the c6 flip."
   - >-
     Amendment 2026-12-11 (capture gate range, relayed from the build; matches rec-5805's #2913 and #2924): the original
-    review's gate read from D0 and matched the full sha only, so 10 of 20 picked heads read 0 although step 6 reads
+    review's gate read from D0 and matched the full sha only, so 10 of 20 picked heads read 0 (the build's count) although step 6 reads
     roots from the lookback day and keys abbreviated shas. The original's gate now reads from the PR's lookback day and
-    counts 7+ hex prefixes; repeats still read from D0. A head still at 0 is no_pair, and an unpaired breach stays
+    counts 7+ hex prefixes, and the after-repeat read uses the same day (CRL1-01). A head still at 0 is no_pair, and an unpaired breach stays
     trip 2 (no D0 move cures it). Ruled to the build before this amendment merged.
   - >-
     Amendment 2026-12-10 (lane-absent PRs, relayed from the build): the straddler scan found Dependabot PR #2714
@@ -878,6 +879,19 @@ gate_rounds:
       - {id: CRK1-02, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "code PR definition applies plan-wide, trip 6 and the N rule included", disposition: applied-wording}
       - {id: CRK1-03, severity: nit, origin: mechanical, anchor: "constraints[Window]", subject: "listing names .head.ref", disposition: applied-wording}
       - {id: CRK1-04, severity: nit, origin: mechanical, anchor: "constraints[Window]", subject: "mark_pr marks pending or uncounted (calibrating)", disposition: applied-wording}
+  - gate: plan-critique
+    round: 18
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: CRL1-01, severity: blocking, origin: judgement, anchor: "verification_plan[4].expected", subject: "one-higher check compared counts over different day ranges; both reads use the PR's lookback day", disposition: fixed}
+      - {id: CRL1-02, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "build sends the repeat thread <from>", disposition: fixed}
+      - {id: CRL1-03, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "prefix counts only when it prefixes no other window head", disposition: fixed}
+      - {id: CRL1-04, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "stay no_pair qualified to threads before the window's lookback day", disposition: fixed}
+      - {id: CRL1-05, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "per-PR gate is narrower than step 6's window lookback", disposition: fixed}
+      - {id: CRL1-06, severity: nit, origin: judgement, anchor: "context[Amendment 2026-12-11]", subject: "10 of 20 attributed to the build's count", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
