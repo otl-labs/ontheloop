@@ -23,7 +23,7 @@ from scripts.ops_portal.closure_gate import parse_context_json
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = ROOT / "docs" / "contracts" / "red-main-recovery.yaml"
 REPORT_PATH = ROOT / "logs" / ".preflight-report.json"
-_OPEN_STATES = ("open", "in_progress")
+_OPEN_STATES = ("open",)
 _SHARED_CAP = 20
 _ACTIONS = {"Create": "A", "Modify": "M", "Delete": "D"}
 

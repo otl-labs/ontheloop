@@ -34,7 +34,6 @@ _DELETED_PUSH_GLOBS = {
         "scripts/llm/utils.py",
         "scripts/s3_log_store.py",
         "scripts/tool_runtime.py",
-        "config/lambda/data-pipeline/**",
     ],
 }
 

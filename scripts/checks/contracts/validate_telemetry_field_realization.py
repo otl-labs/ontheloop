@@ -26,16 +26,14 @@ from typing import Any
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
+from scripts.paths import contract_rel, current, role_rel
 
 TABLES = ("telemetry_sessions", "telemetry_observations", "telemetry_agents", "telemetry_transcripts")
 WRITE_BOUNDARY = "write_boundary"
 _OWNER_RE = re.compile(r"^(rec-[0-9]+|T-?[0-9]+(\.[0-9]+)*[a-z]?:c[0-9]+)$")
 _REC_RE = re.compile(r"^rec-[0-9]+$")
 _CRITERION_RE = re.compile(r"^(T-?[0-9]+(?:\.[0-9]+)*[a-z]?):(c[0-9]+)$")
-_PARSER_VERSIONS_REL = "config/telemetry/parser_versions.yaml"
-_FS_REL = "config/lambda/ducklake/field_semantics.yaml"
-_ROADMAP_REL = "docs/ROADMAP-PLATFORM.yaml"
 
 
 def stored_fields(contract: dict[str, Any]) -> list[str]:
@@ -323,12 +321,12 @@ def owner_errors(contracts: dict[str, Any], rows: list[dict[str, Any]], missing:
 
 
 def load_contracts(root: Path) -> dict[str, Any]:
-    return {t: yaml.safe_load((root / "docs" / "contracts" / f"{t}.yaml").read_text(encoding="utf-8")) for t in TABLES}
+    return {t: yaml.safe_load((root / contract_rel(f"{t}.yaml")).read_text(encoding="utf-8")) for t in TABLES}
 
 
 def load_inputs(root: Path) -> dict[str, Any]:
     contracts = load_contracts(root)
-    versions = yaml.safe_load((root / _PARSER_VERSIONS_REL).read_text(encoding="utf-8"))
+    versions = yaml.safe_load((root / role_rel("parser_versions")).read_text(encoding="utf-8"))
     producers = versions["producers"]
     golden: dict[str, Any] = {}
     for producer, spec in producers.items():
@@ -347,8 +345,8 @@ def load_inputs(root: Path) -> dict[str, Any]:
         "contracts": contracts,
         "producers": list(producers),
         "golden": golden,
-        "field_semantics": yaml.safe_load((root / _FS_REL).read_text(encoding="utf-8")),
-        "roadmap_text": (root / _ROADMAP_REL).read_text(encoding="utf-8"),
+        "field_semantics": yaml.safe_load((root / role_rel("field_semantics")).read_text(encoding="utf-8")),
+        "roadmap_text": (root / role_rel("roadmap")).read_text(encoding="utf-8"),
     }
 
 
@@ -356,7 +354,7 @@ def load_inputs(root: Path) -> dict[str, Any]:
 def validate_telemetry_field_realization(failed: list[str], *, root: Path | None = None) -> None:
     """Fail when a telemetry contract's realization block disagrees with the producer corpus, writer or roadmap."""
     print("\n=== Telemetry field realization ===")
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
     try:
         errors, examined = realization_errors(load_inputs(root))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:

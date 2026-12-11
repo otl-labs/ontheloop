@@ -8,7 +8,7 @@ from typing import Any
 
 import yaml
 
-from scripts.persona_contracts import ROOT
+from scripts.persona_contracts import ROOT, findings
 from scripts.persona_contracts.findings import BLOCK_MARKER, PROJECTION_VERSION, RunIdentity, project_result, restrict_result
 
 CONTRACT = ROOT / "docs" / "contracts" / "telemetry_persona_findings.yaml"
@@ -38,7 +38,7 @@ def test_a_persona_failure_projects_one_parsed_row_with_its_failure_id() -> None
     doc = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     assert "run_outcome is persona_failure" in doc["fields"]["verdict"]["semantics"]
     assert "persona failure" in doc["fields"]["parse_status"]["semantics"]
-    assert doc["contract"]["contract_version"] == 2 and PROJECTION_VERSION == 2
+    assert doc["contract"]["contract_version"] == 3 and PROJECTION_VERSION == 3
 
 
 def test_unreadable_blocks_and_restrict_result() -> None:
@@ -94,3 +94,8 @@ def test_host_failure_and_run_identity_reach_every_row() -> None:
             "1" * 40,
         )
     assert Path(CONTRACT).exists()
+
+
+def test_the_subject_sha_pattern_matches_the_projection() -> None:
+    doc = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    assert doc["fields"]["subject_sha"]["dq_intent"]["pattern"] == findings._SHA.pattern

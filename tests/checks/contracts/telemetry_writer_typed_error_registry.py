@@ -9,6 +9,7 @@ E = W + "test_telemetry_edge.py::"
 TA = W + "test_telemetry_actions.py::"
 CA = C + "test_ducklake_telemetry_append.py::"
 CB = C + "test_ducklake_telemetry_blobs.py::"
+I = W + "test_telemetry_ingest.py::"  # noqa: E741
 CR = C + "test_ducklake_telemetry_registration.py::"
 
 # (verb, typed_error) -> (test node, basis, anchor). verb: the node drives that verb's real entry to the error, anchored by the
@@ -54,6 +55,56 @@ TYPED_ERROR_TESTS: dict[tuple[str, str], tuple[str, str, str | None]] = {
     ),
     ("begin_blobs", "tenant_unresolved"): (E + "test_begin_blobs_edge_response_and_refusals", "verb", "begin"),
     ("begin_blobs", "too_many_blobs"): (E + "test_begin_blobs_edge_response_and_refusals", "verb", "begin"),
+    ("ingest_staged_transcripts", "bad_request"): (
+        I + "test_ingest_validates_the_request_before_any_read",
+        "verb",
+        "call",
+    ),
+    ("ingest_staged_transcripts", "tenant_unresolved"): (
+        I + "test_ingest_needs_a_tenant_and_a_registered_project",
+        "verb",
+        "call",
+    ),
+    ("ingest_staged_transcripts", "project_unregistered"): (
+        I + "test_ingest_needs_a_tenant_and_a_registered_project",
+        "verb",
+        "call",
+    ),
+    ("ingest_staged_transcripts", "staging_disabled"): (
+        I + "test_ingest_is_refused_on_the_smoke_twin_before_any_s3_call",
+        "verb",
+        "call",
+    ),
+    ("ingest_staged_transcripts", "staged_unreadable"): (
+        I + "test_ingest_maps_the_staged_store_errors_value_free",
+        "verb",
+        "call",
+    ),
+    ("ingest_staged_transcripts", "staged_too_large"): (
+        I + "test_ingest_maps_the_staged_store_errors_value_free",
+        "verb",
+        "call",
+    ),
+    ("ingest_staged_transcripts", "staged_invalid"): (
+        I + "test_ingest_refuses_rows_whose_run_does_not_match_the_key",
+        "verb",
+        "call",
+    ),
+    ("ingest_staged_transcripts", "blob_not_verified"): (
+        I + "test_ingest_maps_the_blob_store_answers",
+        "verb",
+        "call",
+    ),
+    ("ingest_staged_transcripts", "blob_store_unavailable"): (
+        I + "test_ingest_maps_the_blob_store_answers",
+        "verb",
+        "call",
+    ),
+    ("ingest_staged_transcripts", "projection_defect"): (
+        I + "test_ingest_reads_the_declared_staged_mask_rule",
+        "verb",
+        "call",
+    ),
     ("describe", "projection_defect"): (
         E + "test_describe_verbs_and_the_payload_rule_come_from_the_projection",
         "layer",
@@ -89,43 +140,85 @@ TYPED_ERROR_TESTS: dict[tuple[str, str], tuple[str, str, str | None]] = {
 }
 # shared rows: (typed error, node) -> the verbs whose contract declares it
 SHARED_ROWS = (
-    ("blob_grant_self_check", H + "test_blob_faults_answer_a_typed_500", ("append_telemetry", "begin_blobs")),
-    ("blob_integrity", H + "test_blob_faults_answer_a_typed_500", ("append_telemetry", "begin_blobs")),
-    ("blob_store_access", H + "test_blob_faults_answer_a_typed_500", ("append_telemetry", "begin_blobs")),
+    (
+        "blob_grant_self_check",
+        H + "test_blob_faults_answer_a_typed_500",
+        ("append_telemetry", "begin_blobs"),
+    ),
+    (
+        "blob_integrity",
+        H + "test_blob_faults_answer_a_typed_500",
+        ("append_telemetry", "begin_blobs"),
+    ),
+    (
+        "blob_store_access",
+        H + "test_blob_faults_answer_a_typed_500",
+        ("append_telemetry", "begin_blobs", "ingest_staged_transcripts"),
+    ),
     (
         "catalog_unavailable",
         H + "test_dead_connection_at_connect_is_503",
-        ("append_telemetry", "begin_blobs", "provision_telemetry", "register_tenant", "register_project"),
+        (
+            "append_telemetry",
+            "begin_blobs",
+            "ingest_staged_transcripts",
+            "provision_telemetry",
+            "register_tenant",
+            "register_project",
+        ),
     ),
-    ("grain_conflict", H + "test_error_map_rows_for_kernel_errors", ("append_telemetry",)),
+    ("grain_conflict", H + "test_error_map_rows_for_kernel_errors", ("append_telemetry", "ingest_staged_transcripts")),
     (
         "missing_caller_identity",
         H + "test_missing_or_partial_identity_is_403",
-        ("append_telemetry", "begin_blobs", "describe", "provision_telemetry", "register_tenant", "register_project"),
+        (
+            "append_telemetry",
+            "begin_blobs",
+            "describe",
+            "ingest_staged_transcripts",
+            "provision_telemetry",
+            "register_tenant",
+            "register_project",
+        ),
     ),
     (
         "occ_exhausted",
         H + "test_error_map_rows_for_registration_errors",
-        ("begin_blobs", "provision_telemetry", "register_tenant", "register_project"),
+        ("begin_blobs", "ingest_staged_transcripts", "provision_telemetry", "register_tenant", "register_project"),
     ),
     ("occ_exhausted", H + "test_masked_exhaustion_logs_its_retry_count", ("append_telemetry",)),
     ("row_rule", H + "test_error_map_rows_for_registration_errors", ("begin_blobs", "register_project")),
     ("runtime", H + "test_error_map_rows_for_registration_errors", ("register_tenant", "register_project")),
-    ("runtime", H + "test_runtime_error_is_500", ("append_telemetry", "begin_blobs")),
+    ("runtime", H + "test_runtime_error_is_500", ("append_telemetry", "begin_blobs", "ingest_staged_transcripts")),
     (
         "schema_gate",
         H + "test_error_map_rows_for_registration_errors",
-        ("begin_blobs", "provision_telemetry", "register_tenant", "register_project"),
+        ("begin_blobs", "ingest_staged_transcripts", "provision_telemetry", "register_tenant", "register_project"),
     ),
     (
         "telemetry_env_unset",
         H + "test_unset_env_is_500",
-        ("append_telemetry", "begin_blobs", "provision_telemetry", "register_tenant", "register_project"),
+        (
+            "append_telemetry",
+            "begin_blobs",
+            "ingest_staged_transcripts",
+            "provision_telemetry",
+            "register_tenant",
+            "register_project",
+        ),
     ),
     (
         "unmapped",
         H + "test_unexpected_exception_is_a_typed_500",
-        ("append_telemetry", "begin_blobs", "describe", "provision_telemetry", "register_tenant", "register_project"),
+        (
+            "append_telemetry",
+            "begin_blobs",
+            "describe",
+            "ingest_staged_transcripts",
+            "provision_telemetry",
+            "register_tenant",
+            "register_project",
+        ),
     ),
 )
 TYPED_ERROR_TESTS.update({(v, e): (node, "shared", None) for e, node, verbs in SHARED_ROWS for v in verbs})

@@ -16,10 +16,18 @@ from typing import Any
 
 from scripts import contract_rules
 from scripts.checks.contracts._rule_grammar import CONTENT_THRESHOLD, table_class_of
+from scripts.paths import CONTRACTS_REL, role_rel
 from src.row_rules.rules import EXEMPTABLE_LEGS, WRITER_SHAPE_KINDS
 
-FIELD_SEMANTICS_REL = "config/lambda/ducklake/field_semantics.yaml"
-REGISTRY_REL = "config/agent/data_quality/source_registry.yaml"
+
+def field_semantics_rel() -> str:
+    return role_rel("field_semantics")
+
+
+def registry_rel() -> str:
+    return role_rel("data_quality") + "source_registry.yaml"
+
+
 CENSUS_TOKEN = re.compile(r"census:\s*0 violators \(\d{4}-\d{2}-\d{2}\)")
 _CONTENT_LEG_KEYS = {
     CONTENT_THRESHOLD: ("inline_within_threshold", "uri_above_threshold"),
@@ -39,23 +47,23 @@ class TableView:
 
 
 def in_scope_tables(root: Path) -> list[str]:
-    path = root / FIELD_SEMANTICS_REL
+    path = root / field_semantics_rel()
     if not path.is_file():
         return []
     doc = contract_rules.parse_yaml(path.read_text(encoding="utf-8")) or {}
-    contracts = root / "docs" / "contracts"
+    contracts = root / CONTRACTS_REL
     return [t for t in (doc.get("ops_tables") or {}) if (contracts / f"{t}.yaml").is_file()]
 
 
 def registry_ids(root: Path) -> set[str]:
-    path = root / REGISTRY_REL
+    path = root / registry_rel()
     doc = contract_rules.parse_yaml(path.read_text(encoding="utf-8")) if path.is_file() else None
     entries = (doc or {}).get("entries") or []
     return {e["canonical_id"] for e in entries if isinstance(e, dict) and "canonical_id" in e}
 
 
 def view_of(root: Path, table: str) -> TableView:
-    contracts = root / "docs" / "contracts"
+    contracts = root / CONTRACTS_REL
     raw = contract_rules.load_yaml(contracts / f"{table}.yaml")
     intents = contract_rules.read_intents(
         table, {}, contracts_dir=contracts, repo_root=root, registry_key_ref=contract_rules.REGISTRY_KEY_REF

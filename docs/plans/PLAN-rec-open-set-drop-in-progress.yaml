@@ -1,0 +1,357 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: rec-open-set-drop-in-progress
+intent: >-
+  Rec reads stop treating in_progress as a recommendation status: the open set every rec read uses becomes exactly the
+  contract's open status, and recs_by_tag accepts only the contract's five statuses, so the code agrees with the one
+  status vocabulary the ops_recommendations contract declares (rec-6155, found under T4.40 c51).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-rec-open-set-drop-in-progress.yaml
+phase: T4.40 (bug rec-6155 found under c51; closes no criterion, rec-6119 closes c51)
+cites: [dec:103, dec:210, dec:226, dec:254, dec:283]
+amends: []
+introduces: []
+scope:
+- file: src/common/ducklake_named_reads.py
+  action: Modify
+  purpose: >-
+    Lambda-bundled reader SQL. _HEAVY_ROW's signal arm reads status = 'open' (was IN ('open', 'in_progress'));
+    ci_rca_open reads status = 'open' and its description says "Most recent open CI-RCA recommendations";
+    _RECS_BY_TAG_STATUSES drops 'in_progress' (five values, the contract's order) and the recs_by_tag guard's error text
+    reads exactly "recs_by_tag: status must be open, closed, failed, declined, superseded, a comma list of them, or all". No column, param or paginable change, so NAMED_READS_VERSION stays 6; the read_version of
+    preflight_signal_rows, ci_rca_open and recs_by_tag move (their SQL changed), which is the intended stamp.
+  new_imports: []
+- file: scripts/ci_rca/red_overlap.py
+  action: Modify
+  purpose: _OPEN_STATES = ("open",); nothing else changes (an undeterminable red, a selector fallback or a failed read still blocks, Decision 226 cl.3).
+  new_imports: []
+- file: scripts/preflight/recs_signals_source.py
+  action: Modify
+  purpose: _OPEN_STATES = ("open",); the ci_rca_open_total docstring says open source=ci_rca rows.
+  new_imports: []
+- file: scripts/preflight/reversal_reviews.py
+  action: Modify
+  purpose: _OPEN = ("open",); the module docstring says an open rec.
+  new_imports: []
+- file: scripts/preflight/ci_rca_signals.py
+  action: Modify
+  purpose: >-
+    _derive_ci_rca_open and _derive_ci_rca_dispute_open match status == "open"; their docstrings say open. The file is at
+    490 of 500 SLOC; the edit must not add a line (each change is in place).
+  new_imports: []
+- file: docs/contracts/red-main-recovery.yaml
+  action: Modify
+  purpose: >-
+    halt.inputs reads "The reds are every open source=ci_rca row of ...". New first amendment_log row, terse (Decision
+    282 cl.4): {date: <build date>, semantic_break: false, change_class: prose_improvement, summary: "PLAN-rec-open-set-drop-in-progress
+    (rec-6155): halt.inputs narrows to the contract's one open value; no live row changes class."}
+- file: config/agent/data_quality/source_registry.yaml
+  action: Modify
+  purpose: The reversal_review source description says "unless an open rec titled ..." (drops "or in_progress"); no other key changes.
+- file: .claude/agents/scheduled/ci-rca.md
+  action: Modify
+  purpose: The ci_rca_open bullet reads "title and file of up to 5 open ci_rca recs."; no other line changes.
+- file: tests/test_ducklake_named_reads.py
+  action: Modify
+  purpose: >-
+    (a) test_recs_by_tag_status_vocabulary_matches_ops_contract reads docs/contracts/ops_recommendations.yaml
+    fields.status.dq_intent.accepted_values.values (not the DQ backstop ops.yaml) and asserts
+    ast.literal_eval(nr._RECS_BY_TAG_STATUSES) has no duplicate and equals that list as a set (was a subset check).
+    (b) test_recs_by_tag_guards_raise gains pytest.param({"status": "in_progress"}, id="in-progress-status").
+    (c) New test_rec_open_reads_exclude_in_progress (duckdb importorskip like its neighbours): one table holding the
+    preflight_signal_rows column set, rows rec-1 source ci_rca status open and rec-2 source ci_rca status in_progress,
+    both created 40 days ago with context and acceptance set; ci_rca_open returns only rec-1; preflight_signal_rows
+    (followon_ids '') returns both rows, rec-1 with context set and rec-2 with context and acceptance NULL; and
+    recs_by_tag with status in_progress raises duckdb.Error whose message contains "status must be open, closed, failed,
+    declined, superseded" (the exact text VP 7 greps live).
+    (d) TestRecsRelatedVerbV5._PINNED_DIGESTS: the ci_rca_open and preflight_signal_rows digests are replaced by the
+    values read_version computes after the change, with a trailing comment "re-versioned by rec-6155"; every other pin
+    stays.
+  new_imports: []
+- file: tests/session/preflight/test_ci_rca_signals.py
+  action: Modify
+  purpose: >-
+    TestDeriveCiRcaDisputeOpen::test_filters_by_source_and_open_status expects {"rec-101"} (rec-102 is in_progress) and
+    its docstring says status open. New class TestDeriveCiRcaOpen with test_open_only: rows open, in_progress and closed,
+    all source ci_rca; _preflight._derive_ci_rca_open returns only the open row's id.
+  new_imports: []
+- file: tests/session/preflight/test_recs_signals_source.py
+  action: Modify
+  purpose: TestCiRcaOpenTotal::test_uncapped_and_scoped_to_ci_rca_open_states expects 7 (the in_progress row no longer counts).
+  new_imports: []
+- file: tests/test_session_preflight_cache_serving.py
+  action: Modify
+  purpose: >-
+    _recs_fixture's rec-120 (source ci_rca) becomes status "open" so the fixture still holds six open ci_rca rows and
+    TestVerbEquivalence::test_ci_rca_open_equivalence_with_limit still exercises the LIMIT 5 cap on both the verb and
+    _derive_ci_rca_open; the comments at the fixture header and the len(verb_rows) == 5 assert say "6 open ci_rca recs".
+  new_imports: []
+- file: tests/test_ci_rca_red_overlap.py
+  action: Modify
+  purpose: >-
+    New TestInputs::test_in_progress_row_is_not_a_red: rows [_red("rec-1"), _red("rec-2", status="in_progress")] through
+    _run; verdict["reds"] lists only rec-1.
+  new_imports: []
+- file: tests/test_reversal_reviews.py
+  action: Modify
+  purpose: >-
+    test_owned_by_either_prefix_files_nothing's owner row uses status "open" (it used in_progress as the owner). New
+    test_in_progress_owner_does_not_own_a_review: Store([{"id": "rec-1", "status": "in_progress", "title": "Review
+    Decision 901 before X"}]) over an overdue 901 stanza files exactly one rec.
+  new_imports: []
+bundled_recommendations: [rec-6155]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- rec-6155's acceptance holds - ! grep -q "'in_progress'" src/common/ducklake_named_reads.py.
+- No in_progress string remains in the eight non-test scope files (VP 4).
+- recs_by_tag's status list equals the contract's five values as a set and refuses status=in_progress; ci_rca_open, the preflight heavy-row predicate, red_overlap, recs_signals_source, reversal_reviews and the two ci_rca_signals derivations treat only open as open (tests per site).
+- After the deploy, the live reader serves the new ci_rca_open and recs_by_tag definitions and refuses recs_by_tag status=in_progress (VP 7).
+- No new test file, check or CI job; docs/contracts/ops_recommendations.yaml is unchanged.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The changed and new pure-Python nodes pass.
+  command: bin/venv-python -m pytest tests/test_ducklake_named_reads.py::test_recs_by_tag_status_vocabulary_matches_ops_contract
+    tests/test_ducklake_named_reads.py::TestRecsRelatedVerbV5::test_no_pre_existing_verb_is_reversioned
+    tests/session/preflight/test_ci_rca_signals.py::TestDeriveCiRcaDisputeOpen::test_filters_by_source_and_open_status
+    tests/session/preflight/test_ci_rca_signals.py::TestDeriveCiRcaOpen::test_open_only
+    tests/session/preflight/test_recs_signals_source.py::TestCiRcaOpenTotal::test_uncapped_and_scoped_to_ci_rca_open_states
+    tests/test_ci_rca_red_overlap.py::TestInputs::test_in_progress_row_is_not_a_red
+    tests/test_reversal_reviews.py::test_owned_by_either_prefix_files_nothing tests/test_reversal_reviews.py::test_in_progress_owner_does_not_own_a_review
+    -q
+  expected: exit 0, nine passed (the parametrized owner test is two), no failures, errors or skips
+  fix_if: a node fails; fix the source, never the assertion
+  hermetic: true
+  expected_literals:
+  - 9 passed
+  graduation: waive
+  graduation_waiver_reason: the nodes sit in suites pr-validate already selects for these sources; a registry row would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: The DuckDB nodes over the real verb SQL pass.
+  command: bin/venv-python -m pytest tests/test_ducklake_named_reads.py::test_rec_open_reads_exclude_in_progress tests/test_ducklake_named_reads.py::test_recs_by_tag_guards_raise
+    tests/test_ducklake_named_reads.py::test_recs_by_tag_filters_and_orders_newest_first -q -rs
+  expected: exit 0, fourteen passed (the guard test is twelve cases), nothing skipped; a skip means duckdb is missing from the venv and the step has not run
+  fix_if: a node fails; fix the SQL, never the assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: duckdb is absent from the fast tier, so a hermetic replay would skip; test_recs_by_tag_filters_and_orders_newest_first is already graduated
+- step: 3
+  phase: pre-deploy
+  action: Red-before - the discriminating nodes fail against the merge-base sources.
+  command: git fetch origin main --quiet && R=$(pwd) && W=$(mktemp -d) && git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+    && for f in tests/test_ducklake_named_reads.py tests/session/preflight/test_ci_rca_signals.py tests/session/preflight/test_recs_signals_source.py
+    tests/test_ci_rca_red_overlap.py tests/test_reversal_reviews.py; do cp "$f" "$W/$f"; done && (cd "$W" && "$R/bin/venv-python" -m pytest
+    tests/test_ducklake_named_reads.py::test_recs_by_tag_status_vocabulary_matches_ops_contract "tests/test_ducklake_named_reads.py::test_recs_by_tag_guards_raise[in-progress-status]"
+    tests/test_ducklake_named_reads.py::test_rec_open_reads_exclude_in_progress tests/test_ducklake_named_reads.py::TestRecsRelatedVerbV5::test_no_pre_existing_verb_is_reversioned
+    tests/session/preflight/test_ci_rca_signals.py::TestDeriveCiRcaDisputeOpen::test_filters_by_source_and_open_status
+    tests/session/preflight/test_ci_rca_signals.py::TestDeriveCiRcaOpen::test_open_only
+    tests/session/preflight/test_recs_signals_source.py::TestCiRcaOpenTotal::test_uncapped_and_scoped_to_ci_rca_open_states
+    tests/test_ci_rca_red_overlap.py::TestInputs::test_in_progress_row_is_not_a_red tests/test_reversal_reviews.py::test_in_progress_owner_does_not_own_a_review
+    -q; echo "rc=$?"); git worktree remove --force "$W"
+  expected: pytest reports 9 failed and no error or skip (a collection or import error does not count), each failure on its assertion, and prints a nonzero rc; the worktree is removed and the checkout is untouched
+  fix_if: a node passes or errors on the merge base; it does not discriminate, so tighten it until the old open set fails it
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 4
+  phase: pre-deploy
+  action: rec-6155's acceptance holds and no scope file outside tests still names in_progress.
+  command: '! grep -q "''in_progress''" src/common/ducklake_named_reads.py && ! grep -n "in_progress" src/common/ducklake_named_reads.py scripts/ci_rca/red_overlap.py
+    scripts/preflight/recs_signals_source.py scripts/preflight/reversal_reviews.py scripts/preflight/ci_rca_signals.py docs/contracts/red-main-recovery.yaml
+    config/agent/data_quality/source_registry.yaml .claude/agents/scheduled/ci-rca.md && echo swept'
+  expected: exit 0 and prints swept
+  fix_if: a line still names in_progress; edit it in place (never re-spell the word to dodge the grep)
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the tests of steps 1-2 hold the behaviour for good; the grep is the rec's closure probe
+- step: 5
+  phase: pre-deploy
+  action: Every touched suite passes whole, the ops-rule and contract checks pass, and the files that must not change are unchanged.
+  command: bin/venv-python -m pytest tests/test_ducklake_named_reads.py tests/session/preflight/test_ci_rca_signals.py tests/session/preflight/test_recs_signals_source.py
+    tests/test_ci_rca_red_overlap.py tests/test_reversal_reviews.py tests/session/preflight/test_correlation.py tests/test_session_preflight_cache_serving.py
+    tests/common/ducklake_reader_client/test_verb_fields_parity.py tests/checks/contracts/test_validate_ops_rule_source.py tests/test_ci_rca_prompt_contract.py
+    tests/checks/ops_governance/test_check_source_registry.py tests/ci_rca/test_recovery_policy_surfaces.py -q && git fetch origin main --quiet
+    && git diff --quiet origin/main -- docs/contracts/ops_recommendations.yaml config/agent/data_quality/ops.yaml && echo unchanged
+  expected: exit 0, no failures, then prints unchanged
+  fix_if: a node fails (fix the source, never the assertion); a diff on a must-not-change file is reverted
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: whole-file suites already in the fast and full tiers; the diff half is PR-relative
+- step: 6
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a timeout is a block, never a pass); exit 0,
+    then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+- step: 7
+  phase: post-deploy
+  action: >-
+    After deploy-ducklake-lambdas.yml ships a main commit that holds this change (Decision 254 cl.5, the gate picks the
+    newest full-tier-green commit), the live reader serves the new definitions and refuses status=in_progress. The proof
+    row's evidence_url is that deploy run.
+  command: >-
+    bin/venv-python -c "from src.common import ducklake_named_reads as nr; from src.common.ducklake_reader_client import make_reader;
+    r=make_reader(profile='agent_platform'); d=r.describe(); live={v: d[v]['read_version'] for v in ('ci_rca_open','recs_by_tag')};
+    want={v: nr.read_version(v) for v in live}; print('versions-match' if live == want else ('versions-differ', live, want))"
+    && bin/venv-python -c "from src.common.ducklake_reader_client import make_reader; r=make_reader(profile='agent_platform');
+    r.named('recs_by_tag', tag='ws-release-prep', status='in_progress', since_ts='', priority='', source='', before='', max_rows='1')"
+    2>&1 | grep -c "status must be open, closed, failed, declined, superseded"
+  expected: prints versions-match (the live read_version of ci_rca_open and recs_by_tag equal the merged code's), then 1 (the live guard refuses in_progress with the five-value message), run from a checkout of the merged main
+  fix_if: a read_version differs - the deploy has not shipped a commit holding this change (read the deploy-ducklake-lambdas.yml run and the deploy gate); the guard message still lists in_progress - same cause; never break-glass deploy without the operator (Decision 249 cl.4)
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: the reader Lambda ships through the governed deploy channel only after merge and a green full tier
+  after_merge_due_days: 3
+test_obligations:
+- source: src/common/ducklake_named_reads.py
+  behavior: ci_rca_open and the preflight heavy-row predicate treat only open as open; recs_by_tag accepts exactly the contract's five statuses and refuses in_progress
+  verification_step: 2
+  test_selector: tests/test_ducklake_named_reads.py::test_rec_open_reads_exclude_in_progress
+  red_green_expectation: red before (the in_progress row is returned and carries context), green after
+- source: src/common/ducklake_named_reads.py
+  behavior: the recs_by_tag status list equals the contract's accepted values, not a superset
+  verification_step: 1
+  test_selector: tests/test_ducklake_named_reads.py::test_recs_by_tag_status_vocabulary_matches_ops_contract
+  red_green_expectation: red before (in_progress is an extra value), green after
+- source: scripts/ci_rca/red_overlap.py
+  behavior: an in_progress ci_rca row is not a red
+  verification_step: 1
+  test_selector: tests/test_ci_rca_red_overlap.py::TestInputs::test_in_progress_row_is_not_a_red
+  red_green_expectation: red before (the row is evaluated as a red), green after
+- source: scripts/preflight/recs_signals_source.py
+  behavior: ci_rca_open_total counts only open ci_rca rows
+  verification_step: 1
+  test_selector: tests/session/preflight/test_recs_signals_source.py::TestCiRcaOpenTotal::test_uncapped_and_scoped_to_ci_rca_open_states
+  red_green_expectation: red before (counts 8), green after (7)
+- source: scripts/preflight/reversal_reviews.py
+  behavior: an in_progress rec does not own a review, so the overdue stanza files one rec
+  verification_step: 1
+  test_selector: tests/test_reversal_reviews.py::test_in_progress_owner_does_not_own_a_review
+  red_green_expectation: red before (files nothing, owned by rec-1), green after
+- source: scripts/preflight/ci_rca_signals.py
+  behavior: the client-side ci_rca_open derivation returns only open ci_rca rows
+  verification_step: 1
+  test_selector: tests/session/preflight/test_ci_rca_signals.py::TestDeriveCiRcaOpen::test_open_only
+  red_green_expectation: red before (the in_progress row is returned), green after
+- source: scripts/preflight/ci_rca_signals.py
+  behavior: the dispute derivation returns only open ci_rca_evidence_dispute rows
+  verification_step: 1
+  test_selector: tests/session/preflight/test_ci_rca_signals.py::TestDeriveCiRcaDisputeOpen::test_filters_by_source_and_open_status
+  red_green_expectation: red before (rec-102 is returned), green after
+- source: docs/contracts/red-main-recovery.yaml
+  behavior: halt.inputs prose names only the open status, matching red_overlap's _OPEN_STATES; the new amendment_log row is well formed
+  verification_step: 6
+  command: bin/venv-python -m scripts.validate
+  waiver_reason: Prose and amendment-log only; red_overlap's behaviour is held by its own test obligation, and the contract schema and amendment checks in the presubmit tiers are the standing checks over the file.
+- source: config/agent/data_quality/source_registry.yaml
+  behavior: the reversal_review source description says an open rec owns a review, matching reversal_reviews' _OPEN
+  verification_step: 6
+  command: bin/venv-python -m scripts.validate
+  waiver_reason: One description string changes and no key; reversal_reviews' behaviour is held by its own test obligation, and the source-registry check in the presubmit tiers is the standing check over the file.
+weakening_dispositions:
+- candidate: "[assertion-changed] tests/session/preflight/test_ci_rca_signals.py::TestDeriveCiRcaDisputeOpen::test_filters_by_source_and_open_status"
+  disposition: planned-change
+  cite: "test_obligations[6]"
+- candidate: "[assertion-changed] tests/session/preflight/test_recs_signals_source.py::TestCiRcaOpenTotal::test_uncapped_and_scoped_to_ci_rca_open_states"
+  disposition: planned-change
+  cite: "test_obligations[3]"
+- candidate: "[assertion-changed] tests/test_ducklake_named_reads.py::test_recs_by_tag_status_vocabulary_matches_ops_contract"
+  disposition: planned-change
+  cite: "test_obligations[1]"
+- candidate: "[skip-added] tests/test_ducklake_named_reads.py::test_rec_open_reads_exclude_in_progress"
+  disposition: owned-skip
+  cite: "env: duckdb is not installed in the fast tier"
+constraints:
+- No new test file, check or CI job (operator ruling 2026-12-08); tests go in the existing files named in scope.
+- docs/contracts/ops_recommendations.yaml and config/agent/data_quality/ops.yaml are not edited; the contract already declares the five values.
+- ci_rca_signals.py is NEAR_CAP (490 of 500 SLOC); every edit there is in place and adds no line.
+- No break-glass Lambda deploy; the reader ships only through deploy-ducklake-lambdas.yml (Decision 249 cl.4, 283 cl.1).
+- Never weaken an assertion to pass (Decision 235); the two digest pins are re-pinned exactly, never removed.
+context:
+- "Evidence in_progress is dead (2026-12-08 count_by_status: closed 1815, declined 101, open 2726, superseded 221; none in_progress). The portal CLI choices, the writer's STATUS_TRANSITIONS and RecRecord's Literal refuse it; ops_recommendations.yaml status amendment 2026-10-04 (rec-4158). So the reads drop it and the contract is unchanged (Decision 103, 210 cl.4)."
+- Approach and approval - /mnt/project-files/rec-6155/APPROACH.md; operator "write the plan" 2026-12-10. No fork for the operator; no gated wording (every prose file is notice class, approval-routing.yaml).
+- Deferred with notice (scout SPIRIT NOTE dec:210 cl.3, single rule source) - the open set stays a literal at six sites after this plan; rec-6158 (depends on rec-6155) makes them derive from or be held equal to the contract inside _ops_rule_bindings.
+- recs_by_tag status=in_progress becomes a typed input error instead of an empty result; no caller in the repository passes it (grep). Callers of ci_rca_open, preflight_signal_rows and recs_by_tag see the same columns.
+- read_version re-versions preflight_signal_rows, ci_rca_open and recs_by_tag (their SQL changed); TestRecsRelatedVerbV5's docstring asks for exactly this open re-pin. NAMED_READS_VERSION stays 6 (it tracks registry format, see its comment).
+- Lambda assessment - compute_affected_artifacts names the eight DuckLake artifacts; deploy-ducklake-lambdas.yml watches src/common/ducklake_*.py and deploys the newest full-tier-green main commit (Decision 249, 254 cl.5). The telemetry content reader bundles the file but serves no rec verb and deploys only on its own protective set (Decision 272); it is not redeployed and needs no step.
+- Proof-gated (post-merge-proof.yaml) - VP 7 is after_merge with due days, so the build PR carries no Resolves trailer; the first all-PASS proof PR (docs/plans/proof/rec-open-set-drop-in-progress.yaml) carries Resolves rec-6155.
+- in_progress fixture inventory - tests/test_session_preflight_cache_serving.py used it as a matching open row (rec-120) and is re-pointed to open (scope) so ci_rca_open's LIMIT 5 still fires; tests/checks/test__budget_recs.py (explicit-in-progress) and tests/convergence_health/budget_ingest/test_dedupe.py use it as a non-matching value, still pass and are out of scope.
+- Overlap - unbuilt PLAN-preflight-reads-through-resolver also edits scripts/preflight/ci_rca_signals.py (different lines, and it adds an import to that NEAR_CAP file) and tests/test_session_preflight_cache_serving.py; whichever builds second rebases and re-measures ci_rca_signals.py SLOC. Unbuilt plans editing source_registry.yaml (batched-main-validate-vehicle, dispatched-loop-liveness-floor, scheduled-workflow-dispatch) touch other entries.
+- Red-overlap deferral - red_overlap exit 1 (2026-12-10), blocked by rec-6140, rec-6174, rec-6177 and rec-6197, each slo_breached with shared paths none. This plan repairs none of them; rec-6140 and rec-6177 have fix work in this workspace, rec-6174 and rec-6197 are untagged. The build's hand-off waits for a green main full tier (Decision 163).
+- Graduated shards kept -convergence-gap-fires-without-perturbing-liveness, convergence-sensor-liveness-signal, named-reads-v4-recs-verbs, preflight-recs-inputs-fail-closed, recs-by-tag-filters-and-orders-newest-first, red-overlap-fails-closed, red-overlap-ordered-rules, telemetry-event-reads-registry (their nodes are unchanged and keep passing); recs-related-verb-registered is kept with two digest pins re-pinned exactly.
+- Decision-scout verdict + CITE list (verbatim decision ids) - round 2 FLAGS_FOUND (SPIRIT NOTE dec:210, deferred above; round 1 the same); CITE dec:103, dec:210, dec:226, dec:283, dec:254. Decisions triaged 253 of 253. Roadmap items intersected 5; CONFLICT 0; RELATED 5. Serves NS.5 3/5.
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:f808649ff4941991b6964308b0067680601f3b9fa00b8fcee63da47ed6ba0f18
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 3
+  findings:
+  - id: 5d:context-fixture-inventory
+    severity: blocking
+    origin: judgement
+    anchor: context[in_progress fixture inventory]
+    subject: tests/test_session_preflight_cache_serving.py used in_progress as a matching row; rec-120 re-pointed to open so ci_rca_open's LIMIT 5 still fires; file added to scope
+    disposition: fixed
+  - id: 12l:phase
+    severity: nit
+    origin: mechanical
+    anchor: phase
+    subject: no closes_criteria on a bug rec under T4.40; rec-6119 owns c51 (PLAN-hook-edit-tools-one-home precedent); kept
+    disposition: fixed
+  - id: 5d:VP7-guard-wording
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[7]
+    subject: the exact guard message is quoted in the scope row and asserted by new test (c), so a reword fails before merge
+    disposition: fixed
+  - id: 12k:red-main-recovery-amendment-class
+    severity: nit
+    origin: judgement
+    anchor: scope[docs/contracts/red-main-recovery.yaml]
+    subject: amendment row says halt.inputs narrows to the contract's one open value; no live row changes class
+    disposition: fixed
+- gate: decision-scout
+  round: 2
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:9b73f5880f05e1669d0dd29739fdb52b5b8ff91e0b79cca62970b074d21acb4c
+- gate: plan-critique
+  round: 2
+  verdict: PROCEED
+  blocking: 0
+  nits: 6
+  findings:
+  - {id: 12l:phase, severity: nit, origin: mechanical, anchor: phase, subject: "no closes_criteria on a bug rec under T4.40; rec-6119 owns c51; kept as round 1", disposition: applied-wording}
+  - {id: 12n:ci-rca-signals-near-cap, severity: nit, origin: mechanical, anchor: "scope[scripts/preflight/ci_rca_signals.py]", subject: "measure ci_rca_signals.py SLOC against main at build time before editing; edits stay in place and the file stays at or under 500", disposition: build-note}
+  - {id: 5d:scope-test-named-reads-c-fixture-columns, severity: nit, origin: judgement, anchor: "scope[tests/test_ducklake_named_reads.py].purpose", subject: "test (c)'s recs_by_tag leg runs on _tag_con (or a table with effort and tags), else the error is a BinderException without the guard message", disposition: build-note}
+  - {id: 5d:context-overlap-resolver, severity: nit, origin: mechanical, anchor: "context[Overlap]", subject: "context names the resolver plan's cache-serving test overlap and its import into ci_rca_signals.py", disposition: applied-wording}
+  - {id: 5d:vp4-hyphen-variant, severity: nit, origin: mechanical, anchor: "verification_plan[4]", subject: "also sweep the hyphen spelling (grep in[_-]progress) so the open/in-progress docstrings and the ci_rca_open description are caught", disposition: build-note}
+  - {id: 11:acceptance-criteria-4-unproved-half, severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "report git diff --diff-filter=A --name-only origin/main -- tests scripts/checks .github/workflows as empty in the build PR", disposition: build-note}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- src/common/ducklake_named_reads.py - the three SQL edits, the guard message and the ci_rca_open description, as scope says.
+- The four scripts - the open tuples become ("open",) and the docstrings say open; ci_rca_signals.py edits in place.
+- The three prose files - one line each; the red-main-recovery.yaml amendment_log row first in its list.
+- The five test files - as scope says; compute the two new digests with nr.read_version after the source edit and pin them.
+- Execute Verification Plan steps 1-6 - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55).
+- 'Report: what was implemented, verification results; the build PR carries no Resolves trailer (proof-gated).'
+rollback: Revert the build commit; the reader redeploys the old SQL on the next green main through the same channel.

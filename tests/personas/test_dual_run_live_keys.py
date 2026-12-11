@@ -179,3 +179,79 @@ def test_a_findings_read_change_on_main_resets_the_count(monkeypatch: pytest.Mon
     monkeypatch.setattr(count, "selection_at", lambda git, rev, persona: "same")
     monkeypatch.setattr(count, "commits", lambda git, paths: [("c1", 1), ("c2", 2), ("c3", 3)])
     assert count.main_resets(None, PERSONA) == [3.0]  # type: ignore[arg-type]
+
+
+def _head(sha_: str) -> tool.HeadFacts:
+    return tool.HeadFacts(sha=sha_, committed_at=0.0)
+
+
+def _pr(number: int, *shas: str) -> tool.PrFacts:
+    return tool.PrFacts(number, "claude/x", "open", None, None, (), [_head(s) for s in shas])
+
+
+def test_an_abbreviated_subject_sha_keys_the_pr_head_it_uniquely_prefixes() -> None:
+    short, full = _review("short"), _review("full")
+    prs = [_pr(1, H1, H2), _pr(2, H3)]
+    full_list = [full]
+    prs[1].heads[0].in_session = full_list
+    in_session = {H1[:8]: [short], H3: full_list}
+    tool.key_abbreviated(prs, in_session)
+    assert prs[0].heads[0].in_session == [short] and prs[0].heads[0].in_session[0] is short
+    assert prs[0].heads[1].in_session == []
+    assert prs[1].heads[0].in_session == [full]
+
+
+def test_an_ambiguous_or_unmatched_short_sha_stays_unkeyed() -> None:
+    twin = H1[:10] + "ff" + "0" * 28
+    prs = [_pr(1, H1, twin), _pr(2, H2)]
+    in_session = {
+        H1[:7]: [_review("ambiguous")],
+        H1[:6]: [_review("too_short")],
+        "bbbbbbbb": [_review("no_head")],
+        sha("c3"): [_review("full_no_head")],
+    }
+    tool.key_abbreviated(prs, in_session)
+    assert all(h.in_session == [] for pr in prs for h in pr.heads)
+    shared = [_pr(1, H1), _pr(2, H1)]
+    keyed = [_review("full_key")]
+    shared[0].heads[0].in_session = keyed
+    tool.key_abbreviated(shared, {H1: keyed, H1[:8]: [_review("short")]})
+    assert [r.run_ref for r in shared[0].heads[0].in_session] == ["full_key", "short"]
+    assert [r.run_ref for r in shared[1].heads[0].in_session] == ["short"]
+    assert [r.run_ref for r in keyed] == ["full_key"]
+
+
+def test_window_facts_attaches_an_abbreviated_in_session_review(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.persona_contracts.findings import FindingRow
+
+    runs = [verdict_run(H1, "2026-11-27T10:00:00Z")]
+    commits = [_commit(H1, "2026-11-27T09:00:00Z")]
+    get = FakeGet(commits, tip=H1, verdict_runs=runs, commit_pulls={H1: [7]}, pr_created_at="2026-11-27T08:00:00Z")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    _stub_run(monkeypatch, get)
+    row = FindingRow(
+        None, None, "r1", 0, findings_read._registry_keys()[PERSONA], "d" * 64, "in_session", "verdict", "PROCEED",
+        None, None, None, None, H1[:8], False, "parsed", 3, "ev-1", "run-1", "ok", None, "m",
+    )  # fmt: skip
+    monkeypatch.setattr(findings_read, "read_in_session", lambda *a: [row])
+    win = tool.window_facts(PERSONA, "2026-11-27", "2026-11-27", None)
+    heads = [h for pr in win.prs for h in pr.heads]
+    assert [h.sha for h in heads] == [H1]
+    assert [r.run_ref for r in heads[0].in_session] == ["run-1"]
+
+
+def test_an_abbreviated_round_is_ordered_by_source_event_id_not_list_position() -> None:
+    early = Review(
+        run_ref="early", verdict="PROCEED", findings=(), definition_sha256="d" * 64, served_model="m", dirty=False,
+        parsed=True, source_event_id="ev-1",
+    )  # fmt: skip
+    late = Review(
+        run_ref="late", verdict="PROCEED", findings=(), definition_sha256="d" * 64, served_model="m", dirty=False,
+        parsed=True, source_event_id="ev-9",
+    )  # fmt: skip
+    prs = [_pr(1, H1)]
+    prs[0].heads[0].in_session = [late]
+    tool.key_abbreviated(prs, {H1[:8]: [early]})
+    kept, dropped = pairing.original_rounds(prs[0].heads[0])
+    assert [r.run_ref for r in kept] == ["early", "late"] and dropped == 0
+    assert pairing.in_session_side(prs[0].heads[0])[0] is early

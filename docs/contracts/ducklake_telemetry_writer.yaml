@@ -166,6 +166,43 @@ verbs:
       missing_caller_identity: "no signed caller identity (403)"
       telemetry_env_unset: "a required environment pin is not set (500)"
       projection_defect: "the bundled projection declares no transcripts payload rule (threshold and cap): a build defect (500)"
+  ingest_staged_transcripts:
+    payload_schema_ref: >-
+      event envelope {action: "ingest_staged_transcripts", project_ref, run_id, run_attempt, job, route, component?}. No other
+      key. The writer builds the staging key from run_id (digits), run_attempt (integer >= 1), job (run or run-fallback) and
+      route, reads that one object (at most 48 MiB, no listing) and appends its rows through append_request only; a
+      refusal of any row (reason envelope, producer, payload_identity, mask_tripwire, request_grammar, row_rule,
+      grain_conflict or run_binding) refuses the whole object before any write. Rationale: Decision 304. A repeat call is safe.
+    response_codes:
+      200: "body {ok, complete, object_bytes, tables {telemetry_transcripts {submitted, collapsed, inserted}}, spilled, omitted_oversize, diagnostics}; complete false means it stopped between chunks on the time margin: repeat the call"
+      400: "bad_request: field names the rule, never a value"
+      403: "tenant_unresolved; staging_disabled (the smoke twin); missing_caller_identity"
+      404: "staged_unreadable: a fixed reason token; a missing and a denied object look alike"
+      409: "project_unregistered (retryable); grain_conflict on a later chunk (partly written, red)"
+      413: "staged_too_large: the object is over 48 MiB"
+      422: "staged_invalid {reason}: a whole-object refusal, nothing written; blob_not_verified; schema_gate"
+      500: "blob_store_access (a denied put is a deploy defect); runtime; telemetry_env_unset; projection_defect; unmapped"
+      503: "blob_store_unavailable; occ_exhausted (retryable); catalog_unavailable"
+    typed_errors:
+      bad_request: "a malformed request or run field (400)"
+      tenant_unresolved: "the signed caller has no registered tenant (403)"
+      staging_disabled: "the smoke twin takes no staged object (403)"
+      staged_unreadable: "the staged object is absent or denied; a fixed reason (404)"
+      project_unregistered: "the run's project is not registered (409)"
+      staged_too_large: "the staged object is over its cap (413)"
+      staged_invalid: "a whole-object check failed; reason names it (422)"
+      grain_conflict: "a later chunk conflicts with a stored row: partly written (409)"
+      blob_not_verified: "a spilled payload failed its HEAD check (422)"
+      blob_store_unavailable: "the blob store throttled, 5xx or timed out (503)"
+      blob_store_access: "an S3 client error other than the above (500)"
+      occ_exhausted: "OCC retry budget exhausted; repeat (503)"
+      missing_caller_identity: "no signed caller identity (403)"
+      telemetry_env_unset: "a required environment pin is not set (500)"
+      projection_defect: "the bundled projection declares no payload or staged mask rule (500)"
+      schema_gate: "the bundled projection does not resolve a table (422)"
+      runtime: "loud-fail on a missing runtime dependency (500)"
+      unmapped: "an exception no row maps (500)"
+      catalog_unavailable: "a dead catalog connection (503)"
   describe:
     payload_schema_ref: >-
       event envelope {action: "describe"}. Connectionless: returns the sorted action list, the pinned catalog's
@@ -259,7 +296,7 @@ audit_invariants:
   - "Within a request the data batches precede the telemetry_sessions marker batch. Inside one transaction the order has no visibility effect, so this is a producer tripwire for the cross-request order the producer owns (telemetry-event-envelope.yaml R7)."
   - "The size cap is len(json.dumps(S)), S the request body string as delivered: ASCII-escaped, so it equals the measure Lambda's 6 MiB event limit applies to for an ASCII body and is an upper bound when the body carries non-ASCII (measured 2026-10-09)."
   - "No append_telemetry response or log line carries a caller value (a row value, an undeclared name, principal.ref): errors locate by table, row index, column and reason only."
-  - "Claim-check rule (T2.36 c2/c4, Decision 199 cl.5): a producer PUTs payload bytes only under a begin_blobs grant (single object, content-addressed, SHA-256- and length-bound, at most 15 minutes), issued after the writer resolved the tenant and project and derived the key; append_telemetry verifies the object by HEAD and writes content_uri, so every write stays writer-authorised and writer-committed (Decision 81 cl.7 as read by Decision 213 cl.2) through the content_blobs port (Decision 212 cl.4). The writer never reads, puts or deletes object bytes; a failed append fails loudly and nothing is queued or replayed (Decision 84 I-4); no process ever ingests an object into the catalog; an unreferenced object is deleted by the maintenance sweep (rec-4033), never ingested. Enforced by the writer-bundle S3-surface test (head_object, presigned put_object and list_objects_v2 only). The blob-root write fence is Decision 230 cl.5's permissions-boundary deny: only the telemetry writer roles put to the blob root, only the admin maintenance role deletes under it and never by version (DeleteObjectVersion is denied to every bounded principal), and PlatformAdmin stays the unbounded break-glass operator (Decision 144 cl.3)."
+  - "Claim-check rule (T2.36 c2/c4, Decision 199 cl.5): a producer PUTs payload bytes only under a begin_blobs grant (single object, content-addressed, SHA-256- and length-bound, at most 15 minutes), issued after the writer resolved the tenant and project and derived the key; append_telemetry verifies the object by HEAD and writes content_uri, so every write stays writer-authorised and writer-committed (Decision 81 cl.7 as read by Decision 213 cl.2) through the content_blobs port (Decision 212 cl.4). The writer never deletes object bytes; it reads them in one case only (ingest_staged_transcripts: one object under transcript-staging/ whose key it builds) and puts only spills it derived itself; a failed append fails loudly and nothing is queued or replayed (Decision 84 I-4); no other process ingests an object into the catalog; the staged object is Decision 304's one bounded exception to I-4 (writer-pulled, expires after 7 days; a missed ingest turns rec-6170's sweep red); an unreferenced object is deleted by the maintenance sweep (rec-4033), never ingested. Enforced by the writer-bundle S3-surface test (read_staged, put_blob, head_object, presigned put_object and list_objects_v2 only). The blob-root write fence is Decision 230 cl.5's permissions-boundary deny: only the telemetry writer roles put to the blob root, only the admin maintenance role deletes under it and never by version (DeleteObjectVersion is denied to every bounded principal), and PlatformAdmin stays the unbounded break-glass operator (Decision 144 cl.3)."
   - "A blob row whose object is missing or older than 7 days commits only as the no-op of an identical stored row for a missing or stale object (else 422 blob_not_verified, nothing written), so an identical re-send inserts nothing whatever the object's age or presence; begin_blobs re-grants any missing or stale object and never an integrity fault. The 7 days is a writer mechanism constant cross-pinned to the code by a test; the stored-row check is a commit precondition for an unverifiable blob, not a data rule (Decision 210 cl.2(a))."
   - "Every blob row this writer commits from 2026-10-15 on has content_bytes equal to its object's length: each row is either HEAD-verified on its own declared size or declares the same size as the verified first row of its content_uri, and no earlier row can differ, because the producer helper checks each payload's length before any call and no vector sends a same-object pair with two sizes. An identical re-send therefore never reaches size_mismatch. size_mismatch is decided before the transaction, so it precedes the stored-row grain check: a re-send under a stored grain key with a different content_bytes answers 422 size_mismatch, not 409 grain_conflict. Two rows under one grain key in one request remain the in-batch 409 (Decision 207)."
   - "Operator writes: an operator object write under the blob prefix must be a checksum-signed PUT under a begin_blobs grant, or it pages: an object stored without its SHA-256 checksum, or with one that differs from its key, answers blob_integrity (500) on its next verify and pages through Url5xxCount."
@@ -282,68 +319,12 @@ governance_notes: >-
   ingestion_shape: per_request_commit -- recorded in storage-substrate.yaml tables.telemetry_tables.ingestion_shape (rec-4218),
   with the production column set beside it in tables.telemetry_tables.production_column_set. This contract holds only the pointer.
 amendment_log:
-  - date: "2026-11-17"
-    semantic_break: false
-    change_class: field_add
-    summary: >-
-      PLAN-telemetry-writer-principal-registry (rec-4420, rec-5177; T3.22 c4): principal_classes gains
-      github_ci_persona_verdict (Decision 263's role, granted since #2064); the principal-classes residual points at
-      docs/contracts/telemetry-writer-principals.yaml, which declares each class's identity, grant statements, open
-      path, project scope and admitting Decision, and at validate_telemetry_writer_principals.
-    migration_story: >-
-      No verb, request, response or error behaviour changes; the handler is unchanged. The registry declares grants
-      that already exist.
-  - date: "2026-11-14"
-    semantic_break: false
-    change_class: prose_improvement
-    summary: >-
-      PLAN-telemetry-writer-session-producer (rec-5153; Decisions 255 and 256): governance.principal_classes gains
-      agent-platform-session, the proxy-held agent session user, beside github_ci_branch and PlatformDev; the
-      description, auth_type, the four 403 rows, the missing_caller_identity invariant and the principal-classes
-      residual name both open paths, the Function URL and the REST API's telemetry/writer route; governance_notes
-      drops a clause that named principal_classes as unchanged.
-    migration_story: >-
-      No verb, request, response or error behaviour changes: the handler has accepted the REST caller shape since
-      PLAN-agent-proxy-signed-access, and the session user's appends already land in the house tenant (Decision 200),
-      so only the declared producer set and its prose catch up.
-  - date: "2026-10-29"
-    semantic_break: false
-    change_class: governance_note_add
-    summary: >-
-      PLAN-ratify-telemetry-writer-contract: status provisional_v0 -> ratified after the re-ratification trigger
-      (production_invocations >= 500) was observed on 2026-10-29 at 1,836 invocations, with Benjamin's approval after the
-      Step 10 multi-perspective critique. provisional_v0 keeps its trigger and gains trigger_observed_at and the production
-      census. audit_invariants: the unknown-action line names unknown_action, the pre-dispatch rule and what the test
-      enforces; the no-502 invariant is narrowed to except its existing handler-level steps, declared as the rec-4317
-      residual (no code change); the rec-4492 spill residual; the principal-classes residual (turn capture's writer client
-      now signs as PlatformDev).
-      Ratification adds no mechanical lock beyond tests/checks/contracts/test_telemetry_writer_ratification.py, which pins
-      the verb set and every declared typed error to a named test; the CD.25 drift gate checks only status transitions and
-      description text.
-    migration_story: >-
-      No verb, request, response or error behaviour changes. Turn capture signs as PlatformDev instead of the ambient
-      AWS_PROFILE role; the tenant is the signed account (Decision 200), so rows land in the same tenant and only caller_role
-      changes.
-  - date: "2026-10-29"
-    semantic_break: false
-    change_class: field_add
-    summary: >-
-      PLAN-ratify-telemetry-writer-contract declares 19 (verb, typed_error) pairs the handler already answered:
-      missing_caller_identity (403) and telemetry_env_unset (500) on the five verbs other than describe; projection_defect
-      (500) on describe and begin_blobs; row_rule and schema_gate (422), runtime (500) and occ_exhausted (503) on
-      begin_blobs; row_rule and schema_gate (422) on register_tenant; schema_gate (422) on provision_telemetry. The 422s of
-      writer-built records and the bundled projection are declared as defects that do not page (rec-4712). Each verb's
-      response_codes name them; begin_blobs' 503 line names catalog_unavailable on any dead connection.
-    migration_story: >-
-      Documents existing behaviour: no handler change; the handler already gave these answers, though none occurred in the
-      production census.
-  - date: "2026-10-29"
-    semantic_break: false
-    change_class: prose_improvement
-    summary: >-
-      PLAN-ratify-telemetry-writer-contract: provision_telemetry.payload_schema_ref names both table creators, matching
-      write_path: ducklake_maintenance's operator-invoked provision_telemetry_catalog on ducklake_telemetry (Decision 230
-      cl.4) and ducklake_maintenance_smoke's create_telemetry_tables on ducklake_smoke (Decision 216).
+  - {date: "2026-12-09", semantic_break: false, change_class: field_add, summary: "PLAN-staged-transcript-ingest (rec-6084, Decision 304): adds the ingest_staged_transcripts verb and its claim-check exception."}
+  - {date: "2026-11-17", semantic_break: false, change_class: field_add, summary: "PLAN-telemetry-writer-principal-registry (rec-4420, rec-5177; T3.22): persona-verdict principal class (Decision 263)."}
+  - {date: "2026-11-14", semantic_break: false, change_class: prose_improvement, summary: "PLAN-telemetry-writer-session-producer (rec-5153; Decision 255, Decision 256, Decision 200): agent session user; PLAN-agent-proxy-signed-access."}
+  - {date: "2026-10-29", semantic_break: false, change_class: governance_note_add, summary: "PLAN-ratify-telemetry-writer-contract: ratified; CD.25, rec-4317, rec-4492, Decision 200."}
+  - {date: "2026-10-29", semantic_break: false, change_class: field_add, summary: "PLAN-ratify-telemetry-writer-contract: 19 declared (verb, typed_error) pairs; rec-4712."}
+  - {date: "2026-10-29", semantic_break: false, change_class: prose_improvement, summary: "PLAN-ratify-telemetry-writer-contract: provision_telemetry names both table creators; Decision 230, Decision 216."}
   - date: "2026-10-26"
     semantic_break: true
     change_class: governance_note_add

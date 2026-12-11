@@ -11,6 +11,7 @@ import yaml
 
 from scripts.checks import _common
 from scripts.checks.roadmap import _plan_rescout_barrier, _plan_rescout_wiring
+from scripts.paths import role_table
 from scripts.roadmap import plan_fingerprint
 from scripts.session import merge_scout_inputs as msi
 from tests.fixtures import merge_overlap_repos as fx
@@ -280,6 +281,9 @@ def test_refusal_names_the_plan_and_the_moved_key(tmp_path: Path) -> None:
 
 
 def test_tree_files_suffice_for_the_fingerprint() -> None:
+    # The role table is release config read once per process, not a scout tree input; load it first so the
+    # recorded set does not depend on which test ran before this one (rec-6140).
+    role_table()
     _RECORDING["opened"].clear()
     _RECORDING["on"] = True
     try:

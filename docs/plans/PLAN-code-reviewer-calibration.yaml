@@ -18,7 +18,7 @@ phase: >-
   (count fixes), rec-5851 (one v3-evidence rule for both lanes), the persona image re-pin carrying code_reviewer
   contract v6, and prerequisites rec-5904 (the /implement merge hold on the advisory run), rec-5905 (the in-session
   pairing fix), both filed at sign-off, rec-5901 (the read-back prints the N rule's inputs), rec-5909 (the holds read unfiltered
-  run listings), and the in-session lane's capture, back for sessions started from 2026-12-05T18:00:28Z after the 2026-12-04 outage
+  run listings), rec-6192 (before step 6's read-back), and the in-session lane's capture, back for sessions started from 2026-12-05T18:00:28Z after the 2026-12-04 outage
   (rec-6049; rec-6055..6057 held as a fallback, operator 2026-12-07). c5 stays open until the flip plan reads N consecutive counted code PRs.
 closes_criteria: []
 cites: [dec:205, dec:221, dec:229, dec:235, dec:247]
@@ -166,9 +166,13 @@ verification_plan:
       head carrying a clean original in-session review, in a clean detached worktree. $SCRATCH is the repeat thread's scratchpad directory (expected below), <n> the PR number,
       <head> the full 40-hex head sha (merged PR branches are deleted on merge, so the head is fetched from
       refs/pull/<n>/head first). The repeat thread dispatches each repeat as the interim coordinator (Decision 229 cl.1) with
-      implement.md Step 5's code-review dispatch, with exactly two substitutions: the worktree is the repository root,
+      implement.md Step 5's code-review dispatch, with exactly two substitutions plus the model below: the worktree is the repository root,
       where every command the reviewer runs runs, and the diff under review is <head> against its merge base with the PR's
-      base.sha (gh REST pulls/<n> .base.sha), never against current main. The worktree's .venv is a symlink to the main
+      base.sha (gh REST pulls/<n> .base.sha), never against current main. The Agent dispatch also sets model to the
+      original review's served model, the alias (sonnet, opus or haiku) of the served_model the capture gate below prints
+      for the head's original, since a fresh dispatch inherits the repeat thread's own model; the coordinator starts the
+      repeat thread on the build workers' model and effort. Capture rows carry no effort, so an effort mismatch cannot be
+      read back: the repeat thread records its own effort in its notes with each repeat. The worktree's .venv is a symlink to the main
       checkout's; .gitignore's .venv/ is directory-only and does not match a symlink, so an unslashed .venv line goes in
       the shared info/exclude first (untracked, applies to every worktree), keeping the worktree clean.
     command: |-
@@ -177,10 +181,13 @@ verification_plan:
       0 (a clean worktree) for each of the 10 heads; each repeat's PERSONA_RESULT has subject_sha equal to <head> and
       subject_dirty false; the repeat's own PERSONA_RESULT, kept in the repeat thread's notes and passed to the build session, is the per-head count (the
       read-back prints one run ref per lane per head). A repeat whose
-      definition_sha256 or served model differs from the original review's is excluded and replaced by the next merged
-      PR; the repeat thread checks before each dispatch that its code-review subagent's model and the in-session definition hash
-      match the original review's (the tool cannot exclude a mismatched row, which would read unstable), and dispatches
-      only on a match; an unstable head's report names input drift (main moved since the review) as a possible cause.
+      definition_sha256 differs from the original review's is excluded and replaced by the next merged PR; one whose
+      served model differs is excluded and redone once on the same head with the matching model, and the matching
+      repeat's PERSONA_RESULT is then the per-head count; if the redo's served model differs too (an alias resolving to
+      another version), the head is excluded and replaced by the next merged PR, and the build routes it to this planner.
+      rec-6192's build drops excluded rows from the read-back: from the in-session reference and from the head's
+      variance_changed and repeats figures (step 6); the repeat thread checks before each dispatch that the dispatch model and the
+      in-session definition hash match the original review's, and dispatches only on a match; an unstable head's report names input drift (main moved since the review) as a possible cause.
       The repeats run in one repeat thread started on or after the current D0 (UTC), since step 6 selects in-session
       roots by session start day: the build session started earlier, so it asks the coordinator for that thread. The
       build makes the picks (presence only) and sends the thread <n>, <head> and the current D0, never an Actions
@@ -232,11 +239,18 @@ verification_plan:
   - step: 6
     phase: pre-deploy
     action: >-
-      The window read-back from the branch, after step 5's last re-run concludes. <D0> and <D1> are the window days
-      (constraints). The read takes about 30 minutes for three days, so it runs as a Bash background task (run_in_background,
+      The window read-back from the branch, after step 5's last re-run concludes. It runs only once rec-6192's build has
+      merged and the branch's base contains it, with in_session_side and pair_head's variance_changed and repeats all
+      reading only the rows that match the head's original review (pairing.py reads head.in_session raw for both
+      figures today, so an excluded repeat would count as a changed and repeated head against max_changed_heads 1 and
+      the 30-head minimum). Trip 1 and the 21-day cap are judged at window close (D1), but the wait extends every hold
+      that runs until the read-back (pushes to pre-M code PRs, non-urgent re-pins and lane edits), and a re-pin before
+      the first read-back still restarts the window, so the build asks the coordinator now to have rec-6192 built
+      before D1.
+      <D0> and <D1> are the window days (constraints). The read takes about 30 minutes for three days, so it runs as a Bash background task (run_in_background,
       timeout 7200000); a timeout is a typed error under fix_if, routed to this planner, never a partial read.
     command: |-
-      GH_TOKEN="$(gh auth token)" bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from <D0> --day-to <D1> --profile agent_platform
+      bin/venv-python -m pytest <rec-6192 acceptance nodes> -q && GH_TOKEN="$(gh auth token)" bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from <D0> --day-to <D1> --profile agent_platform
     expected: >-
       One JSON object with status calibrating, variance.heads_with_repeats at least 30, variance.heads_changed and
       variance.untrusted, the figures the stop trips read, and rec-5901's n_rule_inputs {revise_prs: a, paired_prs: b}, the
@@ -245,7 +259,7 @@ verification_plan:
       per head): for each step-5 head, gh api "repos/otl-labs/ontheloop/commits/<sha>/check-runs?filter=all&per_page=100"
       --jq '[.check_runs[] | select(.name == "persona-verdict/code_reviewer" and .app.id == <verdict app id>)] | length'
       prints at least 3; for each step-4 head, the repeat's own PERSONA_RESULT (step 4).
-    fix_if: A typed error, heads_with_repeats below 30, n_rule_inputs absent from the code_reviewer read-back, or a step-5 head with fewer than three verdict-app checks; route to this planner.
+    fix_if: rec-6192's acceptance (read from the rec when step 6 runs) names no node covering variance_changed and repeats, or a node fails; a typed error, heads_with_repeats below 30, n_rule_inputs absent from the code_reviewer read-back, or a step-5 head with fewer than three verdict-app checks; route to this planner.
     hermetic: false
     graduation: not-applicable
   - step: 7
@@ -442,10 +456,15 @@ constraints:
     296); M is that merge and no window day precedes it. The window opened 2026-12-05 (M f69f9914) is void; nothing
     from it carries over. D0 starts as the UTC day after M's day, so the tool's day-granular run index holds no run older
     than M; in steps 3 to 6 D0 is the current D0. Straddlers: the tool reads each listed PR whole, so a code PR created
-    before M (gh REST pulls/<n> created_at) with a run in the window brings pre-M heads in. Before every step-4 or
+    before M (gh REST pulls/<n> created_at) with a run in the window brings pre-M heads in. A code PR throughout this plan
+    (this rule, the picks, step 6's check, stop trip 6 and the N rule) is one the tool reads with an in-session lane: its branch (pulls/<n> .head.ref) matches a
+    git-ops.yaml agent_branch_prefixes entry and it is not an audit-only or persona-image pin PR. A PR the tool marks
+    no_in_session_lane (a Dependabot PR, a pin PR) enters no figure (count.py drops lane_absent PRs from every share and
+    variance input, and mark_pr marks it only pending or uncounted, calibrating), so it is no straddler, moves no D0, needs no hold and
+    is never picked. Before every step-4 or
     step-5 pick, and once more at window close before D1 is fixed and step 6 runs, the build lists every code PR, in
     any state, with a persona-verdict run created on or after the current D0 (dual_run window_pr_numbers over the
-    current D0 through today, plus gh REST pulls/<n> created_at and changed paths; presence only, no check or comment
+    current D0 through today, plus gh REST pulls/<n> created_at, .head.ref and changed paths; presence only, no check or comment
     text), and for those created before M sets the current D0 to the UTC day after their latest such run (the maximum over the
     run index entries of the PR's commits, as earliest_run takes the minimum); heads are
     picked only from code PRs created after M whose first code_reviewer Actions run is on or after the current D0, so
@@ -568,6 +587,22 @@ context:
   - "Decision 205 cl.1 burden: the build PR body states the step-5 re-runs' total job-minutes, for T4.15 c10's burden measure (scout r2 NOTE)."
   - "Decision 79 / CD.16: compute_affected_artifacts maps docs/ROADMAP-PLATFORM.yaml to data-pipeline (active), a data-only asset; no build, deploy or smoke test is owed (PCD1-07, CDR1-06 precedent)."
   - "Siblings: rec-5805 (plan_critic calibration, PR #2647), rec-5809 (decision_scout). rec-5751 (seed bank) now gates the c6 flip."
+  - >-
+    Amendment 2026-12-10 (lane-absent PRs, relayed from the build): the straddler scan found Dependabot PR #2714
+    (created before M, open, rebased on D0 with a code_reviewer Actions run that failed "author not on allowlist"). Its
+    branch matches no agent_branch_prefixes entry, so the tool reads it no_in_session_lane and it enters no figure;
+    constraints[Window] now says a code PR there is a lane-present one, so D0 stays 2026-12-09. Ruled to the build
+    before this amendment merged.
+  - >-
+    Amendment 2026-12-09 (repeat model, relayed from the build; matches rec-5805's #2914): rec-5805's first repeat ran on
+    the repeat thread's own model, not the original's, because a fresh Agent dispatch inherits the session's model.
+    Step 4 now sets the dispatch model to the original review's served model, and a model-mismatched repeat is redone
+    on the same head. rec-6192 (pairing.in_session_side keeps only rows matching the head's original definition and
+    served model) joins rec-5753's dependencies, and step 6 waits for its build, which must also filter pair_head's
+    variance_changed and repeats (CRI1-01; relayed for rec-6192's planner, with CRI1-05: the original row needs an order
+    the pairing layer can read). Its dual_run tree change only changes how
+    the window is read, so D0 does not move (constraints[Window]), and as a reset source for counting it lands before the
+    lock. rec-6185 (abbreviated subject_sha) is a reader fix that only recovers pairs; nothing here waits for it.
   - >-
     Amendment 2026-12-07 (capture restored, relayed from the build): capture is back for sessions started from 2026-12-05T18:00:28Z
     (first harness-keyed telemetry_root_sessions row after the outage, read 2026-12-07), and the operator held
@@ -797,6 +832,42 @@ gate_rounds:
       - {id: CRH1-04, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "gate may also print subject_dirty (presence only) to tell a dirty original from dark capture", disposition: build-note}
       - {id: CRH1-05, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "after a move the original-review gate governs re-repeats", disposition: applied-wording}
       - {id: CRH1-06, severity: nit, origin: judgement, anchor: "verification_plan[5].action", subject: "apply the original-review gate before each step-5 pick", disposition: build-note}
+  - gate: plan-critique
+    round: 15
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: CRI1-01, severity: blocking, origin: judgement, anchor: "verification_plan[4].expected", subject: "rec-6192 as filed leaves pair_head's variance_changed and repeats reading excluded rows; step 6 waits for both filtered", disposition: fixed}
+      - {id: CRI1-02, severity: nit, origin: mechanical, anchor: "verification_plan[6].command", subject: "step 6 runs rec-6192's acceptance nodes before the read", disposition: fixed}
+      - {id: CRI1-03, severity: nit, origin: judgement, anchor: "verification_plan[6].action", subject: "the wait extends the read-back holds; build asks for rec-6192 before D1", disposition: fixed}
+      - {id: CRI1-04, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "redo mismatch replaced and routed; model alias from the gate's served_model; matching repeat counts", disposition: fixed}
+      - {id: CRI1-05, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "rec-6192 needs an order to find the original row; relayed to its planner", disposition: build-note}
+      - {id: CRI1-06, severity: nit, origin: mechanical, anchor: "phase", subject: "rec-6192 named in phase", disposition: fixed}
+      - {id: CRI1-07, severity: nit, origin: judgement, anchor: "verification_plan[4].action", subject: "effort is not in capture rows; repeat thread records its effort", disposition: fixed}
+  - gate: plan-critique
+    round: 16
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: CRJ1-01, severity: nit, origin: judgement, anchor: "verification_plan[4].action", subject: "two substitutions plus the model", disposition: applied-wording}
+      - {id: CRJ1-02, severity: nit, origin: judgement, anchor: "verification_plan[4].action", subject: "an original model with no Agent alias: omit model only when the thread's own model matches, else skip the head", disposition: build-note}
+      - {id: CRJ1-03, severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "record the original's gate pair before the first dispatch; an original with two pairs is skipped", disposition: build-note}
+      - {id: CRJ1-04, severity: nit, origin: judgement, anchor: "verification_plan[6].action", subject: "bound the rec-6192 wait (about D1 + 7 days), then report to the coordinator and this planner", disposition: build-note}
+  - gate: plan-critique
+    round: 17
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: CRK1-01, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "a lane-absent PR still widens the read range (window_facts backfill, lookback_day); check at close that none has a run before D0", disposition: build-note}
+      - {id: CRK1-02, severity: nit, origin: judgement, anchor: "constraints[Window]", subject: "code PR definition applies plan-wide, trip 6 and the N rule included", disposition: applied-wording}
+      - {id: CRK1-03, severity: nit, origin: mechanical, anchor: "constraints[Window]", subject: "listing names .head.ref", disposition: applied-wording}
+      - {id: CRK1-04, severity: nit, origin: mechanical, anchor: "constraints[Window]", subject: "mark_pr marks pending or uncounted (calibrating)", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read

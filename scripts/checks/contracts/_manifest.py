@@ -22,6 +22,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_prompt_compliance",
         pre=True,
         pre_globs=(
+            "docs/contracts/path-roles.yaml",
             ".claude/skills/**",
             "docs/contracts/instruction-architecture.yaml",
             "scripts/contract_rules.py",
@@ -41,6 +42,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_instruction_architecture_layers",
         pre=True,
         pre_globs=(
+            "docs/contracts/path-roles.yaml",
             "docs/contracts/instruction-architecture.yaml",
             "scripts/contract_rules.py",
             "scripts/prompt_compliance.py",
@@ -222,6 +224,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_telemetry_field_realization",
         pre=True,
         pre_globs=(
+            "docs/contracts/path-roles.yaml",
             "docs/contracts/telemetry_*.yaml",
             "config/telemetry/parser_versions.yaml",
             "tests/fixtures/turn_capture/golden/**",
@@ -240,6 +243,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_telemetry_metadata_keys",
         pre=True,
         pre_globs=(
+            "docs/contracts/path-roles.yaml",
             "scripts/checks/_decision_chain.py",
             "docs/contracts/telemetry_*.yaml",
             "docs/contracts/telemetry-metadata-keys.yaml",
@@ -313,6 +317,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_ports_contract",
         pre=True,
         pre_globs=(
+            "docs/contracts/path-roles.yaml",
             "docs/contracts/ports.yaml",
             "docs/contracts/structural-assumptions.yaml",
             "docs/contracts/inference-provider.yaml",

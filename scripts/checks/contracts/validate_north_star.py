@@ -14,10 +14,11 @@ from scripts.checks import _common, registry
 from scripts.contract_rules import parse_yaml
 from scripts.decisions_md import decision_header_numbers
 from scripts.north_star_models import NorthStarDocument, parse_north_star
+from scripts.paths import contract_rel, current, role_rel
 
 _CONTRACT = "north-star.yaml"
 _LABEL = "North star"
-_REL = "docs/contracts/north-star.yaml"
+_REL = contract_rel("north-star.yaml")
 _CORE_IDS = tuple(f"NS.{n}" for n in range(1, 6))
 _POINTER = {"source": _REL}
 _BEGIN = (
@@ -97,10 +98,10 @@ def _ids_leg(doc: NorthStarDocument, root: Path) -> list[str]:
 
 def _roadmap_leg(root: Path) -> list[str]:
     try:
-        data = parse_yaml((root / "docs" / "ROADMAP-PLATFORM.yaml").read_text(encoding="utf-8"))
+        data = parse_yaml((root / role_rel("roadmap")).read_text(encoding="utf-8"))
         value = data.get("north_star")
     except (OSError, AttributeError, ValueError) as exc:
-        return [f"ROADMAP: docs/ROADMAP-PLATFORM.yaml is unreadable: {exc}"]
+        return [f"ROADMAP: {role_rel('roadmap')} is unreadable: {exc}"]
     if value != _POINTER:
         return [f"ROADMAP: north_star is {value!r}, not exactly {_POINTER!r}"]
     return []
@@ -108,7 +109,7 @@ def _roadmap_leg(root: Path) -> list[str]:
 
 def _boundary_leg(root: Path) -> list[str]:
     try:
-        caps = parse_yaml((root / "config" / "agent" / "executor" / "capabilities.yaml").read_text(encoding="utf-8"))
+        caps = parse_yaml((root / role_rel("executor_capabilities")).read_text(encoding="utf-8"))
         patterns = caps.get("boundary_patterns") or []
     except (OSError, AttributeError, ValueError) as exc:
         return [f"BOUNDARY: capabilities.yaml is unreadable: {exc}"]
@@ -119,9 +120,9 @@ def _boundary_leg(root: Path) -> list[str]:
 
 def _readme_leg(doc: NorthStarDocument, root: Path) -> list[str]:
     try:
-        lines = (root / "README.md").read_text(encoding="utf-8").splitlines()
+        lines = (root / role_rel("readme")).read_text(encoding="utf-8").splitlines()
     except OSError as exc:
-        return [f"README: README.md is unreadable: {exc}"]
+        return [f"README: {role_rel('readme')} is unreadable: {exc}"]
     begins = [i for i, line in enumerate(lines) if line.startswith("<!-- north-star:begin")]
     ends = [i for i, line in enumerate(lines) if line == _END]
     if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
@@ -135,8 +136,8 @@ def _readme_leg(doc: NorthStarDocument, root: Path) -> list[str]:
 def validate_north_star(failed: list[str], root: Path | None = None) -> None:
     """Fail if the north-star contract is malformed, mis-carried, mis-ordered, or its projections drift."""
     print("\n=== North star (north-star.yaml) ===")
-    base_dir = root if root is not None else _common.ROOT
-    path = base_dir / "docs" / "contracts" / _CONTRACT
+    base_dir = root if root is not None else current().project_root
+    path = base_dir / contract_rel(_CONTRACT)
     try:
         doc = parse_north_star(path.read_text(encoding="utf-8"), str(path))
     except (OSError, ValueError) as exc:
@@ -144,7 +145,7 @@ def validate_north_star(failed: list[str], root: Path | None = None) -> None:
         print(f"  FAIL: {path}: {exc}")
         registry.skipped(f"{_CONTRACT} not loadable")
         return
-    headers = decision_header_numbers(paths=[base_dir / "docs" / "DECISIONS.md", base_dir / "docs" / "DECISIONS_ARCHIVE.md"])
+    headers = decision_header_numbers(paths=[base_dir / role_rel("decisions"), base_dir / role_rel("decisions_archive")])
     findings = [
         *_contract_leg(doc, headers),
         *_carried_leg(doc, headers),
