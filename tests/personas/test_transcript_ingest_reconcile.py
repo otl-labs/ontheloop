@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -110,3 +111,37 @@ def test_reconcile_passes_a_delivered_window(monkeypatch, capsys) -> None:
     monkeypatch.setattr(tr, "newest_updated", lambda *a: datetime(2026, 12, 1, 23, 0, tzinfo=UTC))
     assert tr.reconcile("o/r", "t", T0, T1) == 0
     assert "delivered=1" in capsys.readouterr().out
+
+
+def test_reconcile_lists_runs_the_status_filter_hides(monkeypatch) -> None:
+    paths: list[str] = []
+
+    def row(rid: int, status: str, **extra) -> dict:
+        return {
+            "id": rid,
+            "status": status,
+            "created_at": "2026-12-01T10:00:00Z",
+            "updated_at": "2026-12-01T10:30:00Z",
+            "head_branch": "main",
+            "path": base.ts.WORKFLOW_PATH,
+            "event": "workflow_run",
+            "repository": {"id": 7},
+            "head_repository": {"id": 7},
+        } | extra
+
+    def request(method, url, token, body=None, accept=""):
+        paths.append(url)
+        if "/jobs?" in url:
+            return 200, json.dumps({"total_count": 0, "jobs": []}).encode()
+        if "/runs?" in url:
+            rows = [row(1, "completed"), row(2, "in_progress")]
+            return 200, json.dumps({"total_count": 2, "workflow_runs": rows if "page=1" in url else []}).encode()
+        return 200, b'{"id": 7}'
+
+    monkeypatch.setattr(base, "request", request)
+    assert base.listed_runs("o/r", "t", T0, T1) == {"1"}
+    assert tr.newest_updated("o/r", "t", T0, T1) == datetime(2026, 12, 1, 10, 30, tzinfo=UTC)
+    monkeypatch.setattr(base, "_job_log", lambda *a: "")
+    logs, newest = tr.sweep_logs("o/r", "t", T0)
+    assert newest == datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    assert [p for p in paths if "/runs?" in p] and all("status=" not in p for p in paths)

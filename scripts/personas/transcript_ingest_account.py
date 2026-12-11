@@ -20,7 +20,7 @@ from scripts.personas.transcript_ingest_cursor import DELIVERED, DONE, INGESTED,
 from src.telemetry import staging
 
 CAPTURE_MARKER = "scripts/personas/transcript_stage.py"
-LISTING_HOURS = 26
+LISTING_HOURS = 42
 GET_CAP = 200
 STOP_S = 60.0
 LATE = timedelta(hours=24)
@@ -62,9 +62,7 @@ class Accounting:
         since = _stamp(self.sw.now - timedelta(hours=LISTING_HOURS))
         runs: list[dict[str, Any]] = []
         for page in range(1, ts.PAGE_CAP + 1):
-            query = urllib.parse.urlencode(
-                {"created": f">={since}", "status": "completed", "per_page": ts.PAGE_SIZE, "page": page}, safe=">="
-            )
+            query = urllib.parse.urlencode({"created": f">={since}", "per_page": ts.PAGE_SIZE, "page": page}, safe=">=")
             try:
                 batch = self.sw.get(
                     f"/repos/{self.sw.repo}/actions/workflows/{ts.WORKFLOW}/runs?{query}", stage="listing", counted=False
@@ -121,6 +119,11 @@ class Accounting:
             self.record(rid, attempt)
             return
         if self.recorded(rid, attempt):
+            return
+        if run.get("status") != "completed":
+            if self.sw.now - created > LATE:
+                self.record(rid, attempt)
+                self.account(rid, attempt, "account_late")
             return
         if self.stopped or self.sw.gets >= GET_CAP or self.sw.budget.remaining() < STOP_S:
             self.defer(rid, attempt, created)
