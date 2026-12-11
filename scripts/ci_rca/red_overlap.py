@@ -132,6 +132,7 @@ def _work_from_plan(plan_path: Path) -> tuple[list[tuple[str, str]], list[str]]:
 
 
 def _fetch_reds(reader: Any) -> list[dict]:
+    """Open source=ci_rca rows; preflight_signal_rows also carries the other signal sources and closed rows."""
     rows = reader.named("preflight_signal_rows", followon_ids="")
     return [dict(r) for r in rows if r.get("source") == "ci_rca" and r.get("status") in _OPEN_STATES]
 
