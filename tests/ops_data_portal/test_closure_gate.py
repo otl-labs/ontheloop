@@ -24,8 +24,10 @@ from scripts.ops_portal.closure_gate import (
     KIND_STRENGTH,
     WAIVER_CATEGORIES,
     AcceptanceVerdictRefused,
+    _bound_statuses,
     _fix_commit_touches,
     _fixture_kind_fact,
+    _resolved_set,
     assert_acceptance_verdict,
     changed_files,
     closure_stamps_applicable,
@@ -477,3 +479,19 @@ class TestConfirmedRepairTrack:
         ):
             stamp_fixed_by_sha("rec-1", "abc1234")
         assert "repair_track_confirmed" not in json.loads(mock_update.call_args[0][1]["context_v2_json"])
+
+
+def test_bound_statuses_read_the_contract(tmp_path) -> None:
+    from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
+
+    tmp_contract = tmp_path / "ops_recommendations.yaml"
+    tmp_contract.write_text(
+        yaml.safe_dump({"fields": {"status": {"status_sets": {"resolved": ["closed"]}}}}), encoding="utf-8"
+    )
+    _resolved_set.cache_clear()
+    try:
+        assert _resolved_set(tmp_contract) == frozenset({"closed"})
+        _resolved_set.cache_clear()
+        assert _bound_statuses() == STATUS_TRANSITIONS["ops_recommendations"]["resolved"]
+    finally:
+        _resolved_set.cache_clear()

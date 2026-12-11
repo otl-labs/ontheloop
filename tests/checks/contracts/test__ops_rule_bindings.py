@@ -18,7 +18,10 @@ _REPO = Path(__file__).resolve().parents[3]
 _OPS = "config/agent/data_quality/ops.yaml"
 _EARLIER_NN = "exclude_before is earlier than the contract's not_null date"
 _EARLIER_AV = "exclude_before is earlier than the contract's accepted_values"
-_SOURCES = (_OPS, "src/common/ducklake_scd2_schema.py", "src/schemas/rec.py")
+_PERSONAS = tuple(f"docs/contracts/personas/{n}.yaml" for n in ("plan_agent", "implement_agent", "code_reviewer"))
+_READS = "src/common/ducklake_named_reads.py"
+_SCD2 = "src/common/ducklake_scd2_schema.py"
+_SOURCES = (_OPS, _SCD2, "src/schemas/rec.py", _READS, *_PERSONAS)
 
 
 @pytest.fixture
@@ -131,3 +134,118 @@ def test_module_assign_reads_plain_and_annotated_assignments() -> None:
 def test_literal_strings_refuses_anything_that_is_not_a_literal_collection() -> None:
     assert bindings._literal_strings(ast.parse("frozenset(build())", mode="eval").body) is None
     assert bindings._literal_strings(ast.parse("'text'", mode="eval").body) is None
+
+
+def _edit_text(root: Path, rel: str, old: str, new: str) -> None:
+    text = (root / rel).read_text(encoding="utf-8")
+    assert old in text, (rel, old)
+    (root / rel).write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def _status_sets_cases() -> list[Any]:
+    def sets(value: Any) -> Any:
+        return lambda fields, root: fields["status"].__setitem__("status_sets", value)
+
+    def writer(old: str, new: str) -> Any:
+        return lambda fields, root: _edit_text(root, _SCD2, old, new)
+
+    return [
+        pytest.param(
+            writer('"closed", "declined", "superseded"})', '"closed", "declined"})'), "resolved", id="resolved-moved"
+        ),
+        pytest.param(
+            writer('_ACTIVE_REC_STATUSES = frozenset({"open"})', '_ACTIVE_REC_STATUSES = frozenset({"open", "failed"})'),
+            "active",
+            id="active-moved",
+        ),
+        pytest.param(lambda fields, root: fields["status"].pop("status_sets"), "exactly the keys", id="absent"),
+        pytest.param(sets({"open": ["open"]}), "exactly the keys", id="resolved-key-missing"),
+        pytest.param(
+            sets({"open": "open", "resolved": ["closed", "declined", "superseded"]}), "lists of strings", id="open-string"
+        ),
+        pytest.param(
+            sets({"open": ["open", "closed"], "resolved": ["closed", "declined", "superseded"]}), "overlap", id="overlap"
+        ),
+        pytest.param(
+            sets({"open": ["open", "paused"], "resolved": ["closed", "declined", "superseded"]}),
+            "outside the status vocabulary",
+            id="outside",
+        ),
+        pytest.param(
+            sets({"open": ["open"], "resolved": ["closed", "declined", "superseded"], "terminal": ["failed"]}),
+            "exactly the keys",
+            id="extra-key",
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("mutate", "message"), _status_sets_cases())
+def test_status_sets_equal_the_writer(tmp_path: Path, recs, mutate, message: str) -> None:
+    fields, intents = recs
+    fields = yaml.safe_load(yaml.safe_dump(fields))
+    root = _root(tmp_path)
+    mutate(fields, root)
+    errors = bindings._status_sets_errors(root, fields, intents)
+    assert any(message in e for e in errors), errors
+    assert bindings._status_sets_errors(_root(tmp_path / "ok"), recs[0], intents) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ('Literal["XS", "S", "M", "L", "XL"]', 'Literal["XS", "S", "M", "L"]', "RecPayload.effort Literal"),
+        (
+            'DqAcceptedValues(values=("low", "medium", "high"))',
+            'DqAcceptedValues(values=("low", "medium"))',
+            "RecPayload.risk DqAcceptedValues",
+        ),
+        (
+            'Literal["low", "medium", "high"],\n        DqNotNull(write_time=True),',
+            "RISK_ALIAS,\n        DqNotNull(write_time=True),",
+            "RecPayload.risk Literal",
+        ),
+        ("    risk: Annotated[", "    risk_gone: Annotated[", "RecPayload.risk is missing"),
+    ],
+)
+def test_rec_model_fields_bound(tmp_path: Path, recs, old: str, new: str, message: str) -> None:
+    root = _root(tmp_path)
+    assert bindings._rec_model_errors(root, recs[1]) == []
+    _edit_text(root, "src/schemas/rec.py", old, new)
+    errors = bindings._rec_model_errors(root, recs[1])
+    assert any(message in e and "src/schemas/rec.py" in e for e in errors), errors
+
+
+def test_persona_enum_missing_fails(tmp_path: Path, recs) -> None:
+    root = _root(tmp_path)
+    assert bindings._persona_errors(root, recs[1]) == []
+    plan = _PERSONAS[0]
+    _edit_text(root, plan, "risk: {type: string, enum: [low, medium, high]}", "risk: {type: string}")
+    assert any("no risk enum found" in e and plan in e for e in bindings._persona_errors(root, recs[1]))
+    root = _root(tmp_path / "second")
+    _edit_text(root, plan, "risk: {type: string, enum: [low, medium, high]}", "risk: {type: string, enum: low}")
+    assert any("not a list" in e and plan in e for e in bindings._persona_errors(root, recs[1]))
+    root = _root(tmp_path / "later")
+    (root / plan).write_text(
+        (root / plan).read_text(encoding="utf-8") + "extra:\n  input:\n    risk: {type: string, enum: [low]}\n",
+        encoding="utf-8",
+    )
+    assert any("differs from the risk enum ['low']" in e for e in bindings._persona_errors(root, recs[1]))
+
+
+@pytest.mark.parametrize(
+    ("clause", "value"),
+    [
+        ("status='in_progress'", "in_progress"),
+        ("status <> 'paused'", "paused"),
+        ("status IN ('open', 'paused')", "paused"),
+        ("\"status\" = 'paused'", "paused"),
+    ],
+)
+def test_named_read_status_literals(tmp_path: Path, recs, clause: str, value: str) -> None:
+    root = _root(tmp_path)
+    assert bindings._named_read_errors(root, recs[1]) == []
+    (root / _READS).write_text(
+        (root / _READS).read_text(encoding="utf-8") + f'\nQ = "SELECT 1 WHERE {clause}"\n', encoding="utf-8"
+    )
+    errors = bindings._named_read_errors(root, recs[1])
+    assert any(_READS in e and f"'{value}'" in e for e in errors), errors
