@@ -24,7 +24,8 @@ scope:
     action: Modify
     purpose: >-
       list_runs drops "status" from its query (created >= now - LISTING_HOURS, per_page, page only) and returns every
-      row; Accounting.run skips a row whose status is not "completed" before any read: no line and no cursor write
+      row; Accounting.run skips a row whose status is not "completed" right after the recorded() check and before the
+      cap/defer check (so a recorded run is never re-accounted and an unfinished one never prints deferred_run): no line and no cursor write
       while now - created is at most LATE (24 h), so a later pass accounts it once it completes; past LATE it is
       recorded and accounted account_late (the existing red token), so a run that never completes (a job left
       waiting) ends red, once. A row with no parseable created_at keeps today's unreadable path. LISTING_HOURS 26 -> 30,
@@ -47,8 +48,8 @@ scope:
   - file: tests/personas/transcript_ingest_fakes.py
     action: Modify
     purpose: >-
-      ContentsGitHub models GitHub's filter: a run added with filter_hidden=True is dropped from a listing whose query
-      carries status=completed and kept otherwise; add_run accepts status (default "completed"). Existing callers are
+      ContentsGitHub models GitHub's filter: a listing whose query carries status=completed drops every row whose
+      status is not "completed" and every run added with filter_hidden=True; without it every row is served; add_run accepts status (default "completed"). Existing callers are
       unchanged.
   - file: tests/personas/test_transcript_ingest_account.py
     action: Modify
@@ -58,7 +59,8 @@ scope:
       outcome=accounted staged=1", and the listing path the fake saw carries no status parameter.
       test_an_unfinished_run_is_skipped_then_reds_late: a run with status in_progress created 2 h ago prints no
       account line and is not in the cursor; the same run created 25 h ago prints outcome=account_late and is
-      recorded; once recorded it is not accounted again when it later reads completed.
+      recorded; a second pass past LATE with the run still unfinished prints no account line; once recorded it is not
+      accounted again when it later reads completed.
   - file: tests/personas/test_transcript_ingest_reconcile.py
     action: Modify
     purpose: >-
@@ -200,7 +202,10 @@ constraints:
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "rec-6225 (Medium): rec-6084's step 9 reconcile of 2026-12-10 counted 49 complete ingest tuples in the writer log and 46 staged in sweep account lines; runs 48567037460 (attempt 2, 2 routes) and 48585594055 (attempt 1, 1 route) have end outcome=ingested lines and no account line in any sweep log."
-  - "Cause (measured 2026-12-11): the Actions list-workflow-runs query with status=completed omits some completed runs. persona-verdict.yml created 2026-12-10: 139 completed runs unfiltered, 133 with status=completed; the 6 hidden (48567037460, 48570808739, 48582947054, 48585594055, 48590651218, plus the stuck waiting run 48584788679 unfiltered only) stay hidden a day later, so it is not index lag; 12-09 hid 2 of 80. The run, its check suite and its jobs all read completed. Delivery still ingested the hidden runs' objects (it lists S3, not GitHub), so only accounting and the outside count missed them. GitHub documents no such behaviour; cause inside GitHub inferred."
+  - "Cause (measured 2026-12-11): the Actions list-workflow-runs query with status=completed omits some completed runs. persona-verdict.yml created 2026-12-10: 139 completed runs unfiltered, 133 with status=completed; the 6 hidden (48552105890, 48567037460, 48570808739, 48582947054, 48585594055, 48590651218, plus the stuck waiting run 48584788679 unfiltered only) stay hidden a day later, so it is not index lag; 12-09 hid 2 of 80. The run, its check suite and its jobs all read completed. Delivery still ingested the hidden runs' objects (it lists S3, not GitHub), so only accounting and the outside count missed them. GitHub documents no such behaviour; cause inside GitHub inferred."
+  - "closes_criteria empty: T4.32 c1 (transport and credential) and c4 (scout-input fingerprint) are untouched by this listing fix."
+  - "account_late is timed from created_at, which a re-run keeps: a re-run started 23-30 h after creation would red account_late falsely. Accepted: all 99 persona-verdict re-runs 2026-12-01..12-11 started within 0.3 h of creation (critique r1 measured)."
+  - "Send reconcile ordering: once this merges, PLAN-persona-telemetry-transient-streak step 9 (rec-6033's after-merge send reconcile, expected unaccounted=0) lists the hidden runs and reads unaccounted>0 until rec-6226 lands; that red is rec-6226's, not a rec-6033 regression (its planner and Release Prep are told at merge)."
   - "Run 48584788679 has sat in status waiting since 2026-12-10 15:47Z (its post job waits); a run that never completes is never accounted today, hence the 24 h account_late bound."
   - "rec-6226 (High, filed 2026-12-11 by this planner): the send sweep (telemetry_send.py:179) and the send reconcile's last_tokens (telemetry_send_reconcile.py:123) carry the same filter, so hidden runs' model-call telemetry is never sent; this plan fixes only the shared listed_runs."
   - "After the merge the coordinator routes rec-6084's step 9 rerun on a closed UTC day; runs created before the merge that fell out of the 26 h window stay unaccounted in sweep logs (the window already passed), so that rerun reads a day after the merge."
@@ -215,6 +220,19 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:979d8477f3c25824f7d9b3c3831ef8ad71251bf92758224c04b423705b9c1f9a"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9ba5835c5d974affc68397341db51322d1e7650efd84a8a677d438ee0f0eab6d"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: SHR1-01, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "place the unfinished-row skip after recorded() and before the cap check; assert a second late pass prints nothing", disposition: applied-wording}
+      - {id: SHR1-02, severity: nit, origin: judgement, anchor: "test_obligations[1].red_green_expectation", subject: "the fake serves unfinished rows on main; the fake now drops non-completed rows from a status-filtered listing", disposition: applied-wording}
+      - {id: SHR1-03, severity: nit, origin: mechanical, anchor: "context[1]", subject: "48552105890 is also hidden on 12-10", disposition: applied-wording}
+      - {id: SHR1-04, severity: nit, origin: mechanical, anchor: closes_criteria, subject: "record why T4.32 c1 and c4 stay open", disposition: applied-wording}
+      - {id: SHR1-05, severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "name PLAN-persona-telemetry-transient-streak step 9 and its ordering against rec-6226", disposition: applied-wording}
+      - {id: SHR1-06, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "account_late timed from created_at misreads a late re-run; accepted with measurement", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
