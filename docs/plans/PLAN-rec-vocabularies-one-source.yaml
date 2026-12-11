@@ -21,7 +21,8 @@ scope:
   action: Modify
   purpose: >-
     fields.status gains one flow-style line after dq_intent, `status_sets: {open: [open], resolved: [closed, declined,
-    superseded]}` (failed is in neither set), and a new first row in fields.status.amendment_log, one flow-style line:
+    superseded]}` (failed is in neither set), and a new last row (the field logs run oldest-first) in
+    fields.status.amendment_log, one flow-style line:
     {date: <build date>, semantic_break: false, change_class: field_add, summary: "PLAN-rec-vocabularies-one-source
     (rec-6158): status declares its open and resolved sets; the writer's STATUS_TRANSITIONS sets are held equal to
     them.", migration_story: "Declaration only; every reader keeps the same values."}. The file is NEAR_CAP (headroom
@@ -40,7 +41,7 @@ scope:
     New legs, all read by ast, yaml or text, never by import; each failing closed with a message naming its source
     when the source cannot be read. Outcome per input form:
     (a) writer sets. status_sets is read from raw_fields["status"]. Absent, not a mapping, missing the open or the
-    resolved key, a value that is not a list of strings, the two lists overlapping, or a value outside the status
+    resolved key, any key other than open and resolved, a value that is not a list of strings, the two lists overlapping, or a value outside the status
     vocabulary: each an error. STATUS_TRANSITIONS["ops_recommendations"] "active" must equal status_sets open and
     "resolved" must equal status_sets resolved (_scd2_status takes the inner key; an unreadable or computed set is
     the existing "could not read" error).
@@ -51,21 +52,29 @@ scope:
     error naming the field and which half.
     (c) personas. In docs/contracts/personas/plan_agent.yaml and implement_agent.yaml the output-schema effort,
     priority and risk enums, and in code_reviewer.yaml the effort and risk enums (found by walking the yaml for those
-    keys with an `enum` list), must equal the contract's values; an expected enum not found, or an unreadable file, is
-    an error. code_reviewer severity is a separate vocabulary and is not bound.
+    keys with an `enum` list); every occurrence of such a key must equal the contract's values (not only the first:
+    a later input-schema copy would drift the same way), and each expected key must occur at least once; a miss, a
+    drift or an unreadable file is an error. Paths are named through scripts.paths.contract_rel("personas/<name>.yaml")
+    joined to the check's root, never a docs/contracts literal (validate_file_location_roots gates literals in this
+    module). code_reviewer severity is a separate vocabulary and is not bound.
     (d) reader SQL. Over the text of src/common/ducklake_named_reads.py, every match of
     `\bstatus\s*(?:=|<>|!=)\s*'([^']*)'` (any spacing) and every quoted value inside `\bstatus\s+(?:NOT\s+)?IN\s*\(`
-    ... `)` must be a contract status value; otherwise an error naming the value. Declared out of scope by name: values
-    built at run time (f-string or parameter) are not seen, and the leg scans the whole module, so a future status
-    literal for ops_decisions or ops_priority_queue in this module would be refused (none exists today: their verbs
-    at lines 296-309 carry none); that author narrows the leg then.
+    ... `)` must be a contract status value; otherwise an error naming the value. The column may be written status or
+    "status" (the pattern takes an optional double quote around the name). Declared out of scope by name, none
+    present today (grep for `[a-z_]+\(status\)|CASE status|status (LIKE|IN|NOT)|"status"|list_contains\([^)]*status\)`
+    finds only CASE status_v at line 88, list_contains(p.sts, r.status) at 115 with no literal, and a parameter name at
+    195): a function-wrapped column (lower(status) = 'x'), CASE status WHEN 'x', status LIKE 'x',
+    list_contains(['x'], status), and values built at run time (f-string or parameter); a future author adding one of
+    these forms widens the leg in that change. The leg scans the whole module, so a future status literal for
+    ops_decisions or ops_priority_queue here would be refused (none today: their verbs at lines 296-309 carry none);
+    that author narrows the leg then.
     binding_errors returns the new legs after the existing two; the module docstring names them.
   new_imports: []
 - file: scripts/ops_portal/cli.py
   action: Modify
   purpose: >-
     _build_parser reads the choices for --effort, --priority, --risk and --status from the contract itself:
-    contract_rules.load_yaml(current() / CONTRACTS_REL / "ops_recommendations.yaml")["fields"][<field>]["dq_intent"]
+    contract_rules.load_yaml(contract("ops_recommendations.yaml"))["fields"][<field>]["dq_intent"]
     ["accepted_values"]["values"], read inside _build_parser (nothing is read at module import). An unreadable file or
     a missing key raises at parser build, never falls back to a literal. Not through load_field_semantics: importing
     src.common into scripts/ops_portal/** leaves src/common outside validate_merge_step's and
@@ -97,20 +106,21 @@ scope:
 - file: scripts/ops_portal/closure_gate.py
   action: Modify
   purpose: >-
-    The module constant _BOUND_STATUSES is replaced by an lru_cached _bound_statuses() returning
-    frozenset(yaml.safe_load((current() / CONTRACTS_REL / "ops_recommendations.yaml").read_text(encoding="utf-8"))
-    ["fields"]["status"]["status_sets"]["resolved"]), read at first call (never at import), with yaml (third-party) and
-    CONTRACTS_REL from the already-imported scripts.paths; its two call sites (the two bound-transition guards) call
-    it. A missing file or key raises at call, never falls back. Neither a STATUS_TRANSITIONS nor a scripts.contract_rules
+    The module constant _BOUND_STATUSES is replaced by _bound_statuses(), which returns
+    _resolved_set(contract("ops_recommendations.yaml")); _resolved_set(path) is lru_cached keyed on the resolved path
+    (so a scripts.paths.use_project switch reads its own project's contract) and returns
+    frozenset(yaml.safe_load(path.read_text(encoding="utf-8"))["fields"]["status"]["status_sets"]["resolved"]). Read
+    at first call, never at import, with yaml (third-party) and contract from the already-imported scripts.paths; the
+    two bound-transition guards call _bound_statuses(). A missing file or key raises at call, never falls back. Neither a STATUS_TRANSITIONS nor a scripts.contract_rules
     import: closure_gate is in validate_merge_step's and validate_post_merge_proof's closures, whose pre_globs cover
     neither src/common nor scripts/contract_rules.py (context, Gated closures).
   new_imports: []
 - file: tests/ops_data_portal/test_closure_gate.py
   action: Modify
   purpose: >-
-    New module-level test_bound_statuses_read_the_contract: with the contract read patched to a status_sets resolved
-    of [closed], _bound_statuses() is {closed} (cache cleared before and after); unpatched it equals
-    STATUS_TRANSITIONS["ops_recommendations"]["resolved"].
+    New module-level test_bound_statuses_read_the_contract: _resolved_set(tmp contract) for a tmp yaml whose
+    fields.status.status_sets.resolved is [closed] returns {closed}; _bound_statuses() on the real tree equals
+    STATUS_TRANSITIONS["ops_recommendations"]["resolved"] (the cache is cleared before and after).
   new_imports: []
 - file: tests/test_contracts_schema.py
   action: Modify
@@ -137,13 +147,15 @@ scope:
     DqAcceptedValues drifted, the risk field annotated with an alias name, the field removed; each gives an error
     naming the field); test_persona_enum_missing_fails (an expected enum removed from a persona copy);
     test_named_read_status_literals (parametrized over appended `status='in_progress'`, `status <> 'paused'` and
-    `status IN ('open', 'paused')`; each refused). test_status_sources_fail_closed keeps every assertion.
+    `status IN ('open', 'paused')`, `"status" = 'paused'`; each refused); test_status_sets_equal_the_writer also
+    takes an extra-key case (`terminal: [failed]`, refused) and test_persona_enum_missing_fails a case where a second
+    occurrence of an expected key drifts while the first matches (refused). test_status_sources_fail_closed keeps every assertion.
   new_imports: []
 - file: tests/ops_data_portal/test_cli.py
   action: Modify
   purpose: >-
-    New module-level test_rec_enum_choices_read_the_contract: monkeypatch scripts.ops_portal.cli's contract read (the
-    contract_rules.load_yaml it calls) to a contract whose effort, priority, risk and status values differ from
+    New module-level test_rec_enum_choices_read_the_contract: monkeypatch scripts.contract_rules.load_yaml (cli.py
+    calls it as contract_rules.load_yaml) to return a contract whose effort, priority, risk and status values differ from
     today's; the parser's choices for the four flags equal the patched lists.
   new_imports: []
 bundled_recommendations: [rec-6158]
@@ -152,7 +164,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
 - rec-6158's acceptance holds - cli.py no longer spells the priority choices, and test_effort_priority_risk_vocabularies_equal_contract passes.
 - Six script readers hold no open or resolved status literal - five read the writer's STATUS_TRANSITIONS and closure_gate reads the contract's status_sets (VP 3 grep).
-- validate_ops_rule_source fails when the writer's sets, a rec model list, a persona enum or a named-read status literal drifts from the contract (tests per leg and input form).
+- validate_ops_rule_source fails when the writer's sets, a rec model list, any persona enum occurrence, or a named-read status literal written in the =, <>, != or [NOT] IN form (status or "status") drifts from the contract (tests per leg and input form); the forms scope declares out of scope are not covered.
 - No file under src/ or config/lambda changes and the field_semantics projection is unchanged (VP 4), so no Lambda artifact changes and nothing deploys.
 - No new test file, check or CI job.
 verification_plan:
@@ -174,12 +186,12 @@ verification_plan:
   action: Red-before - the discriminating nodes fail against the merge-base sources.
   command: git fetch origin main --quiet && R=$(pwd) && W=$(mktemp -d) && git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
     && for f in tests/checks/contracts/test_validate_ops_rule_source.py tests/checks/contracts/test__ops_rule_bindings.py tests/test_contracts_schema.py
-    tests/ops_data_portal/test_cli.py; do cp "$f" "$W/$f"; done && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest
+    tests/ops_data_portal/test_cli.py tests/ops_data_portal/test_closure_gate.py; do cp "$f" "$W/$f"; done && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest
     tests/checks/contracts/test_validate_ops_rule_source.py::test_effort_priority_risk_vocabularies_equal_contract
     tests/checks/contracts/test__ops_rule_bindings.py::test_status_sets_equal_the_writer tests/checks/contracts/test__ops_rule_bindings.py::test_rec_model_fields_bound
     tests/checks/contracts/test__ops_rule_bindings.py::test_persona_enum_missing_fails tests/checks/contracts/test__ops_rule_bindings.py::test_named_read_status_literals
     tests/test_contracts_schema.py::test_field_spec_accepts_status_sets tests/ops_data_portal/test_cli.py::test_rec_enum_choices_read_the_contract
-    -q; echo "rc=$?"); git worktree remove --force "$W"
+    tests/ops_data_portal/test_closure_gate.py::test_bound_statuses_read_the_contract -q; echo "rc=$?"); git worktree remove --force "$W"
   expected: no selected case passes (each fails on an assertion, a refused key or a missing binding attribute), a nonzero rc prints, the worktree is removed and the checkout is untouched
   fix_if: a case passes on the merge base; it does not discriminate, so tighten it
   hermetic: false
@@ -203,7 +215,8 @@ verification_plan:
   command: bin/venv-python -m pytest tests/checks/contracts/test_validate_ops_rule_source.py tests/checks/contracts/test__ops_rule_bindings.py
     tests/ops_data_portal/test_cli.py tests/test_contracts_schema.py tests/test_rec.py tests/test_ci_rca_red_overlap.py tests/session/preflight/test_recs_signals_source.py
     tests/test_reversal_reviews.py tests/convergence_health/budget_ingest/test_dedupe.py tests/convergence_health/test_sensor_liveness.py
-    tests/convergence_health/test_sensor_liveness_episodes.py tests/test_ducklake_named_reads.py tests/ops_data_portal/test_closure_gate.py -q && bin/venv-python -m scripts.schema_to_field_semantics
+    tests/convergence_health/test_sensor_liveness_episodes.py tests/test_ducklake_named_reads.py tests/ops_data_portal/test_closure_gate.py
+    tests/ops_portal/test_portal_reads_through_resolver.py -q && bin/venv-python -m scripts.schema_to_field_semantics
     --check && git fetch origin main --quiet && git diff --quiet origin/main -- src config/lambda && echo unchanged
   expected: exit 0, no failures, the generator check passes, then prints unchanged
   fix_if: a node fails (fix the source, never the assertion); the projection or a src/ or config/lambda file differs - revert it, this plan deploys nothing
@@ -300,14 +313,14 @@ constraints:
 context:
 - Approach and approval - /mnt/project-files/code-list-copies/rec-6158/APPROACH.md (blind Fable consult advisor-brief/ADVICE.md); operator "write the plan" 2026-12-11 15:38Z. No fork for the operator; no gated wording (ops_recommendations.yaml is notice class).
 - 'Gated closures - plan_obligations refuses a src.common import from scripts/ops_portal/** (validate_merge_step and validate_post_merge_proof pre_globs); adding the globs to scripts/checks/verification/_manifest.py measured a fast-tier breach (n_selected 362). So cli.py reads the contract through scripts.contract_rules (outside those closures) and closure_gate.py reads it with yaml and scripts.paths, which it already imports (scout r2 resolution).'
-- 'Revised at critique r1 - rec.py is no longer edited (it sits in the active data-pipeline bundle through includes src/; leg (b) binds its existing literals instead); scripts/contracts_schema.py joins scope (FieldSpec is extra="forbid"); the _manifest.py edit is dropped (redundant globs, and it drove the measured breadth). With that, the five readers outside scripts/ops_portal import and the round-0 follow-on rec-6227 is declined as no longer needed.'
+- 'Revised at critique r1 - rec.py is no longer edited (it sits in the active data-pipeline bundle through includes src/; leg (b) binds its existing literals instead); scripts/contracts_schema.py joins scope (FieldSpec is extra="forbid"); the _manifest.py edit is dropped (redundant globs, and it drove the measured breadth). With that, the five readers outside scripts/ops_portal import, and this planner declined the round-0 follow-on rec-6227 on 2026-12-11 (read back declined).'
 - 'Selection breadth - selection_budget on this scope (2026-12-11) - n_selected 161, test half 198-762s of 1110s, breadth_waived: breadth_waived declared.'
 - Left with notice - the reader Lambda's `status = 'open'` predicates stay literal (templating needs a deploy for no gain); leg (d) holds each to the vocabulary. scripts/preflight/ci_rca_signals.py (490/500 SLOC) keeps its inline `== "open"` single-value matches. code_reviewer severity reuses the priority words but is a separate vocabulary. _RECS_BY_TAG_STATUSES is already held equal by tests/test_ducklake_named_reads.py::test_recs_by_tag_status_vocabulary_matches_ops_contract (rec-6155) and gets no second leg.
 - 'Deferred with notice (scout WARN dec:301 cl.4) - copies kept where the reader could read the registry: src/schemas/rec.py''s Literal and DqAcceptedValues lists (static typing needs a literal, src.schemas may import no first-party package, and the file is Lambda-bundled) (each held equal by validate_ops_rule_source, which T4.40 c51''s wording asks for); and ci_rca_signals.py''s three inline "open" matches, which no leg binds: adding the file breaches the fast tier (measured) and it is NEAR_CAP, so its owning rec is rec-6228 (filed, depends on rec-6158). STATUS_TRANSITIONS stays the writer''s runtime copy (dec:210 cl.3), held equal.'
 - Import note - the five readers now import src.common.ducklake_scd2_schema (write_validators already does); the "mirrored to keep the import graph free" comments were convention, no .importlinter contract forbids it (checked).
 - 'Depends on rec-6155''s build (#2946, merged 68775822) - the open set is ("open",) everywhere.'
 - Overlap - unbuilt PLAN-merge-annotate-producer scopes scripts/checks/contracts/_manifest.py, which this plan no longer edits. Unbuilt PLAN-preflight-reads-through-resolver edits scripts/preflight files (other lines); whichever builds second rebases.
-- Graduated shards kept - cli-repair-dependency-tokens-verb, ops-row-rules-ratchet, ops-rule-source-parity, ops-yaml-no-write-time-role, portal-cli-dry-run-rejected-outside-purge, portal-cli-file-rec-risk-optional, portal-cli-update-rec-field-fidelity, ci-rca-confirmed-repair-track, closure-stamp-containment, closure-stamp-contract-parity, trailer-acceptance-verdict-refuses-non-holds, trailer-gate-merge-leg-predicate, contract-per-write-attribute, none-grandfathered-kind-unrepresentable (their nodes are unchanged and keep passing).
+- Graduated shards kept - cli-repair-dependency-tokens-verb, ops-row-rules-ratchet, ops-rule-source-parity, ops-yaml-no-write-time-role, portal-cli-dry-run-rejected-outside-purge, portal-cli-file-rec-risk-optional, portal-cli-update-rec-field-fidelity, ci-rca-confirmed-repair-track, closure-stamp-containment, closure-stamp-contract-parity, trailer-acceptance-verdict-refuses-non-holds, trailer-gate-merge-leg-predicate, contract-per-write-attribute, none-grandfathered-kind-unrepresentable, ops-portal-sync-onto-resolver (its node tests/ops_portal/test_portal_reads_through_resolver.py scans cli.py and closure_gate.py and is in VP 4) (their nodes are unchanged and keep passing).
 - Red-overlap deferral - red_overlap exit 1 (2026-12-11), blocked by rec-6174 and rec-6207, each slo_breached with shared paths none. This plan repairs neither (both untagged here). The build's hand-off waits for a green main full tier (Decision 163).
 - 'Decision-scout verdict + CITE list (verbatim decision ids) - round 3 FLAGS_FOUND (WARN dec:301 cl.4: ci_rca_signals only, deferred to rec-6228, above); round 2 the same WARN on closure_gate, which now reads the contract; round 1 FLAGS_FOUND (same WARN). CITE dec:210, dec:301. Decisions triaged: 255 of 255. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves NS.5 4/5.'
 gate_rounds:
@@ -338,6 +351,20 @@ gate_rounds:
   round: 3
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:410702a4c320dee4a81a7e9c82375101b6b62c878eb3a65900d559b26c01a4f1
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 7
+  findings:
+  - {id: "5c:scope.ops_rule_bindings.input_forms", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/contracts/_ops_rule_bindings.py]", subject: "extra status_sets key refused; every persona occurrence bound; leg (d) out-of-scope forms named; AC3 narrowed; tests per form", disposition: fixed}
+  - {id: "5d:scope.contract_reads", severity: nit, origin: mechanical, anchor: "scope[scripts/ops_portal/cli.py]", subject: "reads go through scripts.paths.contract / contract_rel", disposition: applied-wording}
+  - {id: "5d:context.shards", severity: nit, origin: mechanical, anchor: "verification_plan[4]", subject: "ops-portal-sync-onto-resolver kept, its node in VP 4", disposition: applied-wording}
+  - {id: "12c-1:vp2.closure_gate_red", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "closure_gate node and file added to VP 2", disposition: applied-wording}
+  - {id: "5d:scope.closure_gate.cache", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/closure_gate.py]", subject: "cache keyed on the resolved path; test calls _resolved_set directly", disposition: applied-wording}
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: phase, subject: "child rec; rec-6119 closes c51; kept", disposition: applied-wording}
+  - {id: "12k:context.rec-6227", severity: nit, origin: judgement, anchor: "context[Revised at critique r1]", subject: "rec-6227 declined by this planner, read back", disposition: applied-wording}
+  - {id: "nit:scope.amendment_row_order", severity: nit, origin: judgement, anchor: "scope[docs/contracts/ops_recommendations.yaml]", subject: "row appended last", disposition: applied-wording}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
