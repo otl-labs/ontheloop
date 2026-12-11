@@ -20,6 +20,13 @@ from pathlib import Path
 import pytest
 
 _SCRIPT_SRC = Path(__file__).resolve().parent.parent / "bin" / "sync-deps.sh"
+_VERSION_FILE = _SCRIPT_SRC.parent.parent / ".python-version"
+
+
+def _declared_interpreter() -> str:
+    """python<MAJOR.MINOR> as the script derives it from the checkout's .python-version."""
+    major, minor = _VERSION_FILE.read_text(encoding="utf-8").strip().split(".")[:2]
+    return f"python{major}.{minor}"
 
 
 def _make_fake_repo(
@@ -40,6 +47,7 @@ def _make_fake_repo(
     (repo / "bin" / "sync-deps.sh").chmod(0o755)
     (repo / "requirements.txt").write_text(requirements, encoding="utf-8")
     (repo / "requirements-dev.txt").write_text(requirements_dev, encoding="utf-8")
+    shutil.copy(_VERSION_FILE, repo / ".python-version")
     if terraform_version is not None:
         (repo / "config").mkdir()
         (repo / "config" / "terraform-version").write_text(f"{terraform_version}\n", encoding="utf-8")
@@ -341,20 +349,48 @@ class TestHermeticInstall:
         assert "in sync" in final_check.stdout
 
     def test_venv_creation_branch_with_stub_uv(self, tmp_path: Path) -> None:
-        python312 = shutil.which("python3.12")
-        if python312 is None:
-            pytest.skip("python3.12 not found on PATH -- cannot exercise the venv-creation branch")
-        python312_dir = str(Path(python312).parent)
+        interpreter = _declared_interpreter()
+        found = shutil.which(interpreter)
+        if found is None:
+            pytest.skip(f"{interpreter} not found on PATH -- cannot exercise the venv-creation branch")
+        interpreter_dir = str(Path(found).parent)
 
         repo = _make_fake_repo(tmp_path)
         stub_dir = tmp_path / "stub"
         stub_dir.mkdir()
         _write_stub_uv(stub_dir, tmp_path / "uv.log")
-        env = {"PATH": f"{stub_dir}:{python312_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
+        env = {"PATH": f"{stub_dir}:{interpreter_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
 
         result = _run_sync(repo, env=env)
         assert result.returncode == 0, result.stdout + result.stderr
-        assert "creating .venv with python3.12" in result.stdout
+        assert f"creating .venv with {interpreter}" in result.stdout
         assert (repo / ".venv" / "bin" / "python").exists()
         fp_file = repo / ".venv" / ".requirements-fingerprint"
         assert fp_file.read_text(encoding="utf-8") == _expected_fingerprint(repo)
+
+
+@pytest.mark.parametrize("declared", ["3.99", "3.99.1"])
+def test_venv_interpreter_named_by_python_version_file(tmp_path: Path, declared: str) -> None:
+    repo = _make_fake_repo(tmp_path)
+    (repo / ".python-version").write_text(f"{declared}\n", encoding="utf-8")
+    stub_dir = tmp_path / "stub"
+    stub_dir.mkdir()
+    _write_stub_uv(stub_dir, tmp_path / "uv.log")
+    argv_log = tmp_path / "python399.log"
+    stub = stub_dir / "python3.99"
+    stub.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{argv_log}"\n', encoding="utf-8")
+    stub.chmod(0o755)
+    env = {"PATH": f"{stub_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
+
+    result = _run_sync(repo, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "-m venv .venv" in argv_log.read_text(encoding="utf-8").splitlines()
+
+    argv_log.unlink()
+    bare = _make_fake_repo(tmp_path / "bare")
+    (bare / ".python-version").unlink()
+    result = _run_sync(bare, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARNING" in result.stdout and ".python-version" in result.stdout
+    assert not argv_log.exists()
+    assert not (bare / ".venv" / ".requirements-fingerprint").exists()

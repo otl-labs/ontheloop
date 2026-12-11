@@ -18,8 +18,12 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
-_WRAPPER_SRC = Path(__file__).parent.parent / "bin" / "venv-python"
+_REPO_ROOT = Path(__file__).parent.parent
+_WRAPPER_SRC = _REPO_ROOT / "bin" / "venv-python"
+_VERSION_FILE = _REPO_ROOT / ".python-version"
+_VERSION_RE = re.compile(r"([0-9]+)\.([0-9]+)(?:\.[0-9]+)?")
 _EXEC_BITS = stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH
 
 
@@ -29,6 +33,7 @@ def _install_wrapper(repo: Path) -> Path:
     dest = bin_dir / "venv-python"
     shutil.copy(_WRAPPER_SRC, dest)
     dest.chmod(dest.stat().st_mode | _EXEC_BITS)
+    shutil.copy(_VERSION_FILE, repo / ".python-version")
     return dest
 
 
@@ -153,11 +158,10 @@ exec "{sys.executable}" "$@"
 
 
 def _required_minor() -> str:
-    for line in _WRAPPER_SRC.read_text(encoding="utf-8").splitlines():
-        match = re.match(r'^REQUIRED_PYTHON_MINOR="([0-9]+\.[0-9]+)"$', line.strip())
-        if match:
-            return match.group(1)
-    raise AssertionError("bin/venv-python does not declare REQUIRED_PYTHON_MINOR")
+    declared = _VERSION_FILE.read_text(encoding="utf-8").strip()
+    match = _VERSION_RE.fullmatch(declared)
+    assert match, f".python-version {declared!r} is not MAJOR.MINOR[.PATCH]"
+    return f"{match.group(1)}.{match.group(2)}"
 
 
 class TestFallbackVersionGate:
@@ -227,32 +231,114 @@ class TestFallbackVersionGate:
 
 
 class TestRequiredMinorPinnedToSources:
-    """REQUIRED_PYTHON_MINOR is restated in shell, so it is pinned to its sources by test."""
+    """.python-version is the one source; every copy that cannot read it is held equal to it here."""
 
     def test_matches_pyproject_mypy_python_version(self) -> None:
-        pyproject = tomllib.loads((_WRAPPER_SRC.parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
+        pyproject = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         assert pyproject["tool"]["mypy"]["python_version"] == _required_minor()
 
+    def test_matches_pyproject_ruff_target_version(self) -> None:
+        pyproject = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        assert pyproject["tool"]["ruff"]["target-version"] == "py" + _required_minor().replace(".", "")
+
     def test_matches_dot_python_version(self) -> None:
-        """.python-version is what dependabot resolves the pip-compile closure under, so a closure
-        compiled against a different minor would not match the interpreter CI installs it on."""
-        declared = (_WRAPPER_SRC.parent.parent / ".python-version").read_text(encoding="utf-8").strip()
-        minor = _required_minor()
-        assert declared == minor or declared.startswith(f"{minor}."), (
-            f".python-version {declared!r} does not name REQUIRED_PYTHON_MINOR {minor!r}"
-        )
+        """.python-version is what dependabot resolves the pip-compile closure under and what the wrapper's
+        fallback reads, so it must parse, and the wrapper must not restate a minor beside it."""
+        declared = _VERSION_FILE.read_text(encoding="utf-8").strip()
+        assert _VERSION_RE.fullmatch(declared), f".python-version {declared!r} is not MAJOR.MINOR[.PATCH]"
+        assert not re.search(r'REQUIRED_PYTHON_MINOR="[0-9]', _WRAPPER_SRC.read_text(encoding="utf-8"))
 
     def test_matches_every_setup_python_pin_in_workflows(self) -> None:
-        workflows = sorted((_WRAPPER_SRC.parent.parent / ".github" / "workflows").glob("*.yml"))
+        workflows = sorted((_REPO_ROOT / ".github" / "workflows").glob("*.yml"))
         assert workflows, "no workflow files found"
-        pinned: dict[str, set[str]] = {}
+        problems: list[str] = []
+        setup_steps = 0
         for workflow in workflows:
-            found = set(re.findall(r"python-version:\s*['\"]?([0-9]+\.[0-9]+)", workflow.read_text(encoding="utf-8")))
-            if found:
-                pinned[workflow.name] = found
-        assert pinned, "no setup-python pins found in any workflow"
-        off_target = {name: sorted(v) for name, v in pinned.items() if v != {_required_minor()}}
-        assert not off_target, f"workflow python-version pins disagree with REQUIRED_PYTHON_MINOR: {off_target}"
+            doc = yaml.safe_load(workflow.read_text(encoding="utf-8")) or {}
+            for job_id, job in (doc.get("jobs") or {}).items():
+                checkout_paths: set[str] = set()
+                for step in job.get("steps") or []:
+                    uses = str(step.get("uses", ""))
+                    with_ = step.get("with") or {}
+                    if uses.startswith("actions/checkout@"):
+                        path = str(with_.get("path", "."))
+                        checkout_paths.add("." if path in ("", ".") else path)
+                        continue
+                    if not uses.startswith("actions/setup-python@"):
+                        continue
+                    setup_steps += 1
+                    where = f"{workflow.name}:{job_id}:{step.get('name')!r}"
+                    if "python-version" in with_:
+                        problems.append(f"{where} writes python-version")
+                    admitted = {".python-version" if p == "." else f"{p}/.python-version" for p in checkout_paths}
+                    if with_.get("python-version-file") not in admitted:
+                        problems.append(f"{where} python-version-file {with_.get('python-version-file')!r} not in {admitted}")
+                    if re.search(r"[0-9]+\.[0-9]+", str(step.get("name", ""))):
+                        problems.append(f"{where} names a version")
+        assert setup_steps, "no setup-python steps found in any workflow"
+        assert not problems, problems
+
+
+def _make_on_target_interpreter(path: Path) -> None:
+    """A shim whose qualify-probe always passes, standing in for an interpreter on the declared minor."""
+    script = (
+        '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *SystemExit*) exit 0 ;; esac; done\n'
+        f'exec "{sys.executable}" "$@"\n'
+    )
+    path.write_text(script, encoding="utf-8")
+    path.chmod(path.stat().st_mode | _EXEC_BITS)
+
+
+class TestFallbackReadsPythonVersionFile:
+    """The fallback takes its minor from .python-version and fails loud without it; a present .venv reads nothing."""
+
+    def _run(self, wrapper: Path, fake_dir: Path) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ)
+        env["PATH"] = f"{fake_dir}:{env['PATH']}"
+        return subprocess.run([str(wrapper), "-c", "print('ran')"], capture_output=True, text=True, encoding="utf-8", env=env)
+
+    def test_missing_file_fails_loud(self, tmp_path: Path) -> None:
+        wrapper = _install_wrapper(tmp_path)
+        (tmp_path / ".python-version").unlink()
+        fake_dir = tmp_path / "fakebin"
+        fake_dir.mkdir()
+        for name in ("python3", "python"):
+            (fake_dir / name).write_text("#!/usr/bin/env bash\necho interpreter-ran\nexit 0\n", encoding="utf-8")
+            (fake_dir / name).chmod(0o755)
+        result = self._run(wrapper, fake_dir)
+        assert result.returncode == 1
+        assert ".python-version" in result.stderr
+        assert "interpreter-ran" not in result.stdout
+
+    @pytest.mark.parametrize("declared", ["3.99", "3.99.1"])
+    def test_file_names_the_admitted_minor(self, tmp_path: Path, declared: str) -> None:
+        wrapper = _install_wrapper(tmp_path)
+        (tmp_path / ".python-version").write_text(f"{declared}\n", encoding="utf-8")
+        admitted = tmp_path / "admitted"
+        admitted.mkdir()
+        for name in ("python3", "python"):
+            _make_on_target_interpreter(admitted / name)
+        result = self._run(wrapper, admitted)
+        assert result.returncode == 0, result.stderr
+        assert "ran" in result.stdout
+
+        rejected = tmp_path / "rejected"
+        rejected.mkdir()
+        _make_off_version_interpreter(rejected / "python3", reported_minor="3.12")
+        _make_off_version_interpreter(rejected / "python", reported_minor="3.12")
+        result = self._run(wrapper, rejected)
+        assert result.returncode == 1
+        assert "3.99" in result.stderr
+
+    def test_present_venv_ignores_the_file(self, tmp_path: Path) -> None:
+        wrapper = _install_wrapper(tmp_path)
+        (tmp_path / ".python-version").unlink()
+        venv_bin = tmp_path / ".venv" / "bin"
+        venv_bin.mkdir(parents=True)
+        _make_fake_interpreter(venv_bin / "python", importable=True)
+        result = subprocess.run([str(wrapper), "-c", "print('venv-ran')"], capture_output=True, text=True, encoding="utf-8")
+        assert result.returncode == 0, result.stderr
+        assert "venv-ran" in result.stdout
 
 
 class TestVenvPythonOverride:
