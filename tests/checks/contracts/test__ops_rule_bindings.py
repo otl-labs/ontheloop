@@ -159,6 +159,11 @@ def _status_sets_cases() -> list[Any]:
             id="active-moved",
         ),
         pytest.param(lambda fields, root: fields["status"].pop("status_sets"), "exactly the keys", id="absent"),
+        pytest.param(
+            writer("STATUS_TRANSITIONS: dict", "STATUS_TRANSITIONS_RENAMED: dict"),
+            "could not read the STATUS_TRANSITIONS active set",
+            id="writer-unreadable",
+        ),
         pytest.param(sets({"open": ["open"]}), "exactly the keys", id="resolved-key-missing"),
         pytest.param(
             sets({"open": "open", "resolved": ["closed", "declined", "superseded"]}), "lists of strings", id="open-string"
