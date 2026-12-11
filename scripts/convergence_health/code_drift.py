@@ -280,7 +280,7 @@ def detect_ducklake_code_drift(
 # Prod-class code-drift alarm (T2.43 / Decision 125/126)
 #
 # Mirrors detect_ducklake_code_drift exactly, scoped to the prod-class function
-# named workflow-dispatcher, and its
+# in build-lambda.yaml deploy_targets.prod_functions, and its
 # deploy-records/prod/<function>.json records (read_deploy_record channel="prod"). ANY stale
 # function triggers exactly ONE deduped prod_code_drift rec (never one per function). Never
 # writes a deploy record; never redeploys; never runs build_lambda. Alarm-not-gate (priority
@@ -302,11 +302,8 @@ PROD_SOURCE_PATHSPECS: tuple[str, ...] = (
     "scripts/llm/utils.py",
     "scripts/s3_log_store.py",
     "scripts/tool_runtime.py",
-    "config/lambda/data-pipeline",
     "config/lambda/scheduled_workflow_dispatcher",
 )
-
-_PROD_FUNCTION_NAMES: tuple[str, ...] = ("agent-platform-workflow-dispatcher",)
 
 
 def _build_prod_drift_context(stale_functions: list[str], latest_sha: str, note: str = "") -> str:
@@ -350,7 +347,7 @@ def detect_prod_code_drift(
     """Idempotent prod-class code-drift alarm: file/update/close exactly one rec per episode.
 
     Mirrors detect_ducklake_code_drift; see that function's docstring for the argument contract.
-    The only differences: the three prod-class function names (vs the four ducklake functions),
+    The only differences: the prod-class functions of build-lambda.yaml deploy_targets.prod_functions (vs ducklake's),
     PROD_SOURCE_PATHSPECS (vs DUCKLAKE_SOURCE_PATHSPECS), source="prod_code_drift" (vs
     "ducklake_code_drift"), and read_deploy_record(..., channel="prod") (vs the ducklake default).
 

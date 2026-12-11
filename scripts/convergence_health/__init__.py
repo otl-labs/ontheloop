@@ -64,7 +64,6 @@ from scripts.convergence_health.budget_ingest import (
     ingest_budget_breaches,
 )
 from scripts.convergence_health.code_drift import (
-    _PROD_FUNCTION_NAMES,
     DUCKLAKE_SOURCE_PATHSPECS,
     PROD_SOURCE_PATHSPECS,
     detect_ducklake_code_drift,
@@ -114,7 +113,6 @@ __all__ = [
     "DUCKLAKE_SOURCE_PATHSPECS",
     "PROD_SOURCE_PATHSPECS",
     "HealthVerdict",
-    "_PROD_FUNCTION_NAMES",
     "_RESOLUTION_PERSISTENTLY_RED",
     "_RESOLUTION_STALE_GREEN_BACKLOG",
     "_RESOLUTION_STUCK_APPROVAL",
