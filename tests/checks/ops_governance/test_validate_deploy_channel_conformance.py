@@ -13,6 +13,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks.ops_governance.validate_deploy_channel_conformance import (
     _actual_decoupled_state,
     _doc_state_from_channel_class,
@@ -109,7 +111,7 @@ resource "aws_lambda_function" "writer" {
 
 _PROD_TF_DECOUPLED = """
 resource "aws_lambda_function" "scheduled_agent_dispatcher" {
-  function_name = "agent-platform-scheduled-agent-dispatcher"
+  function_name = "agent-platform-workflow-dispatcher"
   source_code_hash = try(filemd5("a.zip"), null)
 
   lifecycle {
@@ -129,7 +131,7 @@ resource "aws_lambda_function" "findings_processor" {
 
 _PROD_TF_COUPLED = """
 resource "aws_lambda_function" "scheduled_agent_dispatcher" {
-  function_name = "agent-platform-scheduled-agent-dispatcher"
+  function_name = "agent-platform-workflow-dispatcher"
   source_code_hash = try(filemd5("a.zip"), null)
 }
 
@@ -141,7 +143,7 @@ resource "aws_lambda_function" "findings_processor" {
 
 _PROD_TF_MIXED = """
 resource "aws_lambda_function" "scheduled_agent_dispatcher" {
-  function_name = "agent-platform-scheduled-agent-dispatcher"
+  function_name = "agent-platform-workflow-dispatcher"
   source_code_hash = try(filemd5("a.zip"), null)
 
   lifecycle {
@@ -155,7 +157,15 @@ resource "aws_lambda_function" "findings_processor" {
 }
 """
 
-_BUILD_LAMBDA_CHANNELS_COMPLETE = """
+_BUILD_HEAD = """lambda_runtime: python3.12
+deploy_targets:
+  prod_functions:
+    - agent-platform-workflow-dispatcher
+"""
+
+_BUILD_LAMBDA_CHANNELS_COMPLETE = (
+    _BUILD_HEAD
+    + """
 deploy_channels:
   ducklake_functions:
     root: terraform/personal
@@ -166,13 +176,16 @@ deploy_channels:
     governed_channel: .github/workflows/deploy-prod-lambdas.yml
     break_glass_only: "bin/venv-python -m scripts.build_lambda --deploy"
 """
+)
 
 _BUILD_LAMBDA_DECOUPLED = _BUILD_LAMBDA_CHANNELS_COMPLETE.format(
     ducklake_channel_class="terraform_personal_ignore_changes_decoupled"
 )
 _BUILD_LAMBDA_COUPLED = _BUILD_LAMBDA_CHANNELS_COMPLETE.format(ducklake_channel_class="terraform_personal_filemd5_coupled")
 
-_BUILD_LAMBDA_PROD_CHANNELS_INCOMPLETE = """
+_BUILD_LAMBDA_PROD_CHANNELS_INCOMPLETE = (
+    _BUILD_HEAD
+    + """
 deploy_channels:
   ducklake_functions:
     root: terraform/personal
@@ -181,6 +194,7 @@ deploy_channels:
     root: terraform/personal
     channel_class: decoupled_build_pipeline
 """
+)
 
 _TAXONOMY_YAML_TEMPLATE = """conformance:
   ducklake_class: {ducklake_marker}
@@ -203,6 +217,43 @@ _DISPATCHER_TF_DECOUPLED = (
 )
 
 
+_RUNTIME_TF = (
+    'resource "aws_lambda_layer_version" "l" {\n  compatible_runtimes = ["python3.12"]\n  runtime = "python3.12"\n}\n'
+)
+_MANIFEST = "functions:\n  - agent-platform-workflow-dispatcher\n"
+_WORKFLOW = (
+    "jobs:\n  x:\n    steps:\n      - run: python3 -m scripts.ci.deploy_gate freshness --channel prod --expected-sha S "
+    "agent-platform-workflow-dispatcher\n"
+    "      - run: aws lambda invoke --function-name agent-platform-workflow-dispatcher out\n"
+)
+
+
+def _write_tree(tmp_path: Path, tf: str, build_lambda: str, taxonomy: str, prod_tf: str = _PROD_TF_DECOUPLED) -> None:
+    personal_dir = tmp_path / "terraform" / "personal"
+    personal_dir.mkdir(parents=True, exist_ok=True)
+    (personal_dir / "ducklake_lambdas.tf").write_text(tf, encoding="utf-8")
+    (personal_dir / "prod_lambdas.tf").write_text(prod_tf, encoding="utf-8")
+    (personal_dir / "runtime_copies.tf").write_text(_RUNTIME_TF, encoding="utf-8")
+    (personal_dir / "notes.md").write_text('runtime = "python3.1"\n', encoding="utf-8")
+    contracts_dir = tmp_path / "docs" / "contracts"
+    contracts_dir.mkdir(parents=True, exist_ok=True)
+    (contracts_dir / "build-lambda.yaml").write_text(build_lambda, encoding="utf-8")
+    (contracts_dir / "environment-taxonomy.yaml").write_text(taxonomy, encoding="utf-8")
+    manifest_dir = tmp_path / "src" / "lambdas" / "data-pipeline"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    (manifest_dir / "manifest.yaml").write_text(_MANIFEST, encoding="utf-8")
+    workflow_dir = tmp_path / ".github" / "workflows"
+    workflow_dir.mkdir(parents=True, exist_ok=True)
+    (workflow_dir / "deploy-prod-lambdas.yml").write_text(_WORKFLOW, encoding="utf-8")
+
+
+def _run_check(tmp_path: Path) -> list[str]:
+    with patch("scripts.checks._common.ROOT", tmp_path):
+        failed: list[str] = []
+        validate_deploy_channel_conformance(failed)
+    return failed
+
+
 class TestValidateDeployChannelConformance:
     def _write(
         self,
@@ -212,21 +263,10 @@ class TestValidateDeployChannelConformance:
         taxonomy: str,
         prod_tf: str = _PROD_TF_DECOUPLED,
     ) -> None:
-        personal_dir = tmp_path / "terraform" / "personal"
-        personal_dir.mkdir(parents=True, exist_ok=True)
-        (personal_dir / "ducklake_lambdas.tf").write_text(tf, encoding="utf-8")
-        (personal_dir / "prod_lambdas.tf").write_text(prod_tf, encoding="utf-8")
-
-        contracts_dir = tmp_path / "docs" / "contracts"
-        contracts_dir.mkdir(parents=True, exist_ok=True)
-        (contracts_dir / "build-lambda.yaml").write_text(build_lambda, encoding="utf-8")
-        (contracts_dir / "environment-taxonomy.yaml").write_text(taxonomy, encoding="utf-8")
+        _write_tree(tmp_path, tf, build_lambda, taxonomy, prod_tf)
 
     def _run(self, tmp_path: Path) -> list[str]:
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_deploy_channel_conformance(failed)
-        return failed
+        return _run_check(tmp_path)
 
     def test_matching_decoupled_state_passes(self, tmp_path: Path) -> None:
         self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
@@ -244,20 +284,22 @@ class TestValidateDeployChannelConformance:
         assert "build-lambda.yaml" in failed[0]
         assert "decoupled" in failed[0] and "coupled" in failed[0]
 
-    def test_stale_taxonomy_conformance_marker_fails(self, tmp_path: Path) -> None:
-        """Actual state is decoupled but environment-taxonomy.yaml still claims COUPLED."""
-        self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_COUPLED)
+    @pytest.mark.parametrize(
+        ("taxonomy", "expected"),
+        [
+            (_TAXONOMY_COUPLED, "environment-taxonomy.yaml"),
+            (_TAXONOMY_DUCKLAKE_AMBIGUOUS, "ambiguous"),
+            (_TAXONOMY_PROD_COUPLED, "prod"),
+            (_TAXONOMY_PROD_AMBIGUOUS, "ambiguous"),
+            (_TAXONOMY_PROD_MISSING_KEY, "conformance.prod_class"),
+        ],
+    )
+    def test_taxonomy_marker_cases_fail(self, tmp_path: Path, taxonomy: str, expected: str) -> None:
+        self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, taxonomy)
         failed = self._run(tmp_path)
         assert len(failed) == 1
         assert "environment-taxonomy.yaml" in failed[0]
-
-    def test_ducklake_ambiguous_conformance_value_fails(self, tmp_path: Path) -> None:
-        """conformance.ducklake_class is present but neither 'DECOUPLED' nor 'COUPLED'."""
-        self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DUCKLAKE_AMBIGUOUS)
-        failed = self._run(tmp_path)
-        assert len(failed) == 1
-        assert "environment-taxonomy.yaml" in failed[0]
-        assert "ambiguous" in failed[0]
+        assert expected in failed[0]
 
     def test_ducklake_missing_conformance_key_fails(self, tmp_path: Path) -> None:
         """conformance.ducklake_class is absent entirely -- a typed read that silently defaults on
@@ -269,13 +311,8 @@ class TestValidateDeployChannelConformance:
         assert "conformance.ducklake_class" in failed[0]
 
     def test_no_ducklake_functions_found_fails(self, tmp_path: Path) -> None:
-        personal_dir = tmp_path / "terraform" / "personal"
-        personal_dir.mkdir(parents=True, exist_ok=True)
-        (personal_dir / "prod_lambdas.tf").write_text(_PROD_TF_DECOUPLED, encoding="utf-8")
-        contracts_dir = tmp_path / "docs" / "contracts"
-        contracts_dir.mkdir(parents=True, exist_ok=True)
-        (contracts_dir / "build-lambda.yaml").write_text(_BUILD_LAMBDA_DECOUPLED, encoding="utf-8")
-        (contracts_dir / "environment-taxonomy.yaml").write_text(_TAXONOMY_DECOUPLED, encoding="utf-8")
+        self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
+        (tmp_path / "terraform" / "personal" / "ducklake_lambdas.tf").unlink()
         failed = self._run(tmp_path)
         assert len(failed) == 1
         assert "no aws_lambda_function resources found" in failed[0]
@@ -315,13 +352,8 @@ class TestValidateDeployChannelConformance:
 
     def test_prod_no_functions_found_fails(self, tmp_path: Path) -> None:
         """prod_lambdas.tf absent entirely -- cannot determine the prod class's actual state."""
-        personal_dir = tmp_path / "terraform" / "personal"
-        personal_dir.mkdir(parents=True, exist_ok=True)
-        (personal_dir / "ducklake_lambdas.tf").write_text(_TF_DECOUPLED, encoding="utf-8")
-        contracts_dir = tmp_path / "docs" / "contracts"
-        contracts_dir.mkdir(parents=True, exist_ok=True)
-        (contracts_dir / "build-lambda.yaml").write_text(_BUILD_LAMBDA_DECOUPLED, encoding="utf-8")
-        (contracts_dir / "environment-taxonomy.yaml").write_text(_TAXONOMY_DECOUPLED, encoding="utf-8")
+        self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
+        (tmp_path / "terraform" / "personal" / "prod_lambdas.tf").unlink()
         failed = self._run(tmp_path)
         assert len(failed) == 1
         assert "no aws_lambda_function resources found" in failed[0]
@@ -333,34 +365,6 @@ class TestValidateDeployChannelConformance:
         assert len(failed) == 1
         assert "partial rollout" in failed[0]
         assert "prod" in failed[0]
-
-    def test_prod_stale_taxonomy_marker_fails(self, tmp_path: Path) -> None:
-        """prod is actually decoupled but conformance.prod_class still claims COUPLED -- the check
-        must catch this WITHOUT tripping the ducklake class's own comparison, since
-        conformance.ducklake_class (which stays DECOUPLED) is an independent typed field."""
-        self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_PROD_COUPLED, prod_tf=_PROD_TF_DECOUPLED)
-        failed = self._run(tmp_path)
-        assert len(failed) == 1
-        assert "environment-taxonomy.yaml" in failed[0]
-        assert "prod" in failed[0]
-
-    def test_prod_ambiguous_conformance_value_fails(self, tmp_path: Path) -> None:
-        """conformance.prod_class is present but neither 'DECOUPLED' nor 'COUPLED'."""
-        self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_PROD_AMBIGUOUS, prod_tf=_PROD_TF_DECOUPLED)
-        failed = self._run(tmp_path)
-        assert len(failed) == 1
-        assert "environment-taxonomy.yaml" in failed[0]
-        assert "ambiguous" in failed[0]
-        assert "prod" in failed[0]
-
-    def test_prod_missing_conformance_key_fails(self, tmp_path: Path) -> None:
-        """conformance.prod_class is absent entirely -- a typed read that silently defaults on a
-        missing key would be a vacuous pass; this must FAIL loudly instead."""
-        self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_PROD_MISSING_KEY, prod_tf=_PROD_TF_DECOUPLED)
-        failed = self._run(tmp_path)
-        assert len(failed) == 1
-        assert "environment-taxonomy.yaml" in failed[0]
-        assert "conformance.prod_class" in failed[0]
 
     def test_prod_missing_governed_channel_fails(self, tmp_path: Path) -> None:
         """build-lambda.yaml deploy_channels.prod_functions is missing governed_channel/
@@ -456,22 +460,11 @@ class TestDeployChannelBlockExtraction:
 
     @staticmethod
     def _write(tmp_path: Path, tf: str, prod_tf: str = _PROD_TF_DECOUPLED) -> None:
-        personal_dir = tmp_path / "terraform" / "personal"
-        personal_dir.mkdir(parents=True, exist_ok=True)
-        (personal_dir / "ducklake_lambdas.tf").write_text(tf, encoding="utf-8")
-        (personal_dir / "prod_lambdas.tf").write_text(prod_tf, encoding="utf-8")
-
-        contracts_dir = tmp_path / "docs" / "contracts"
-        contracts_dir.mkdir(parents=True, exist_ok=True)
-        (contracts_dir / "build-lambda.yaml").write_text(_BUILD_LAMBDA_DECOUPLED, encoding="utf-8")
-        (contracts_dir / "environment-taxonomy.yaml").write_text(_TAXONOMY_DECOUPLED, encoding="utf-8")
+        _write_tree(tmp_path, tf, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED, prod_tf)
 
     @staticmethod
     def _run(tmp_path: Path) -> list[str]:
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            failed: list[str] = []
-            validate_deploy_channel_conformance(failed)
-        return failed
+        return _run_check(tmp_path)
 
     def test_coupled_first_partial_rollout_is_still_reported(self, tmp_path: Path) -> None:
         """A COUPLED resource preceding a decoupled one is still a partial rollout -- a block
@@ -501,3 +494,115 @@ class TestDeployChannelBlockExtraction:
         failed = self._run(tmp_path)
         assert failed == []
         assert "PASS: docs and terraform/personal agree" in capsys.readouterr().out
+
+
+_PERSONAL = Path("terraform") / "personal"
+_WF = Path(".github") / "workflows" / "deploy-prod-lambdas.yml"
+_DISP = "agent-platform-workflow-dispatcher"
+
+
+def _agreeing(tmp_path: Path) -> None:
+    _write_tree(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
+
+
+def _put(tmp_path: Path, rel: Path | str, text: str) -> None:
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _sub(tmp_path: Path, rel: Path | str, old: str, new: str) -> None:
+    path = tmp_path / rel
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+_RT = _PERSONAL / "runtime_copies.tf"
+_BL = Path("docs") / "contracts" / "build-lambda.yaml"
+_MANIFEST_PATH = Path("src") / "lambdas" / "data-pipeline" / "manifest.yaml"
+
+
+_RUNTIME_CASES = [
+    ("agree", lambda t: None, None),
+    ("runtime", lambda t: _sub(t, _RT, 'runtime = "python3.12"', 'runtime = "python3.13"'), "runtime_copies.tf"),
+    ("compat", lambda t: _sub(t, _RT, '["python3.12"]', '["python3.12", "python3.13"]'), "runtime_copies.tf"),
+    (
+        "multiline",
+        lambda t: _put(
+            t, _RT, 'resource "x" "y" {\n  compatible_runtimes = [\n    "python3.12",\n    "python3.11",\n  ]\n}\n'
+        ),
+        "runtime_copies.tf",
+    ),
+    ("local", lambda t: _put(t, _RT, 'resource "x" "y" {\n  runtime = local.x\n}\n'), "runtime_copies.tf"),
+    ("missing-key", lambda t: _sub(t, _BL, "lambda_runtime: python3.12\n", ""), "lambda_runtime"),
+    ("malformed", lambda t: _sub(t, _BL, "lambda_runtime: python3.12", "lambda_runtime: python3"), "lambda_runtime"),
+    ("none", lambda t: (t / _RT).unlink(), "no Lambda runtime found"),
+    ("tf-json", lambda t: _put(t, "terraform/personal/x.tf.json", "{}"), "x.tf.json"),
+    ("contract-unparseable", lambda t: _put(t, _BL, "lambda_runtime: [unterminated"), "cannot read/parse"),
+]
+
+
+@pytest.mark.parametrize(("mutate", "expected"), [c[1:] for c in _RUNTIME_CASES], ids=[c[0] for c in _RUNTIME_CASES])
+def test_lambda_runtime_copies_equal_contract(tmp_path: Path, mutate, expected: str | None) -> None:
+    _agreeing(tmp_path)
+    mutate(tmp_path)
+    failed = _run_check(tmp_path)
+    if expected is None:
+        assert failed == []
+    else:
+        assert any(expected in f for f in failed), failed
+
+
+_LOCAL_TF = (
+    'locals {\n  disp = "agent-platform-workflow-dispatcher"\n}\n'
+    'resource "aws_lambda_function" "d" {\n  function_name = local.disp\n'
+    "  lifecycle {\n    ignore_changes = [source_code_hash]\n  }\n}\n"
+)
+_LOCAL_TWICE_TF = _LOCAL_TF + 'locals {\n  disp = "agent-platform-other"\n}\n'
+_PROD_TF_PATH = _PERSONAL / "prod_lambdas.tf"
+
+_NAME_CASES = [
+    ("agree", lambda t: None, None),
+    ("manifest", lambda t: _sub(t, _MANIFEST_PATH, _DISP, _DISP + "x"), "manifest.yaml"),
+    ("freshness", lambda t: _sub(t, _WF, "S " + _DISP, "S " + _DISP + "x"), "deploy-prod-lambdas.yml"),
+    ("tf-name", lambda t: _sub(t, _PROD_TF_PATH, _DISP, _DISP + "x"), "prod Terraform"),
+    ("fn-var-quoted", lambda t: _sub(t, _WF, "--function-name " + _DISP, '--function-name "$FN"'), "--function-name"),
+    ("fn-var-equals", lambda t: _sub(t, _WF, "--function-name " + _DISP, "--function-name=$FN"), "--function-name"),
+    (
+        "fn-other",
+        lambda t: _sub(t, _WF, "--function-name " + _DISP, "--function-name agent-platform-other"),
+        "agent-platform-other",
+    ),
+    ("local-resolves", lambda t: _put(t, _PROD_TF_PATH, _LOCAL_TF), None),
+    ("local-twice", lambda t: _put(t, _PROD_TF_PATH, _LOCAL_TWICE_TF), "unresolved or ambiguous"),
+    ("manifest-unparseable", lambda t: _put(t, _MANIFEST_PATH, "functions: [unterminated"), "cannot read/parse"),
+    ("workflow-missing", lambda t: (t / _WF).unlink(), "missing or unreadable"),
+    ("no-freshness-line", lambda t: _put(t, _WF, "jobs: {}\n"), "no 'deploy_gate freshness"),
+    ("empty", lambda t: _sub(t, _BL, "  prod_functions:\n    - " + _DISP + "\n", "  prod_functions: []\n"), "prod_functions"),
+]
+
+
+@pytest.mark.parametrize(("mutate", "expected"), [c[1:] for c in _NAME_CASES], ids=[c[0] for c in _NAME_CASES])
+def test_prod_function_name_copies_equal_contract(tmp_path: Path, mutate, expected: str | None) -> None:
+    _agreeing(tmp_path)
+    mutate(tmp_path)
+    failed = _run_check(tmp_path)
+    if expected is None:
+        assert failed == []
+    else:
+        assert any(expected in f for f in failed), failed
+
+
+@pytest.mark.parametrize("name", ["runtime_copies.tf", "prod_lambdas.tf"])
+def test_copy_legs_fail_closed_on_unreadable_terraform(tmp_path: Path, monkeypatch, name: str) -> None:
+    _agreeing(tmp_path)
+    real = Path.read_text
+
+    def read_text(self: Path, *args, **kwargs):
+        if self.name == name:
+            raise OSError("boom")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert any("cannot read" in f and name in f for f in _run_check(tmp_path))

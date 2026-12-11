@@ -115,7 +115,9 @@ def _copytree_ignore(excludes: list[str]) -> "Callable[[str, list[str]], set[str
     return _ignore
 
 
-def stage_bundle(manifest: LambdaManifest, stage_dir: Path, *, skip_pip: bool = True) -> None:
+def stage_bundle(
+    manifest: LambdaManifest, stage_dir: Path, *, skip_pip: bool = True, python_version: str | None = None
+) -> None:
     """Stage all manifest-declared files into stage_dir.
 
     Replicates the file-set that the old copytree approach produced, driven
@@ -158,6 +160,8 @@ def stage_bundle(manifest: LambdaManifest, stage_dir: Path, *, skip_pip: bool = 
         _copy_path(path.rstrip("/"))
 
     if not skip_pip and manifest.pip_packages:
+        if python_version is None:
+            raise ValueError("stage_bundle: python_version is required when pip runs")
         for pkg in manifest.pip_packages:
             result = subprocess.run(
                 [
@@ -175,7 +179,7 @@ def stage_bundle(manifest: LambdaManifest, stage_dir: Path, *, skip_pip: bool = 
                     "--implementation",
                     "cp",
                     "--python-version",
-                    "3.12",
+                    python_version,
                     "--only-binary=:all:",
                     "--quiet",
                 ],

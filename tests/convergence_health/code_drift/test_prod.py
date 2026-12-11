@@ -24,14 +24,13 @@ from unittest.mock import MagicMock, patch
 import boto3  # noqa: F401
 import pytest
 
+from scripts.build_lambda_config import _build_prod_function_names
 from scripts.convergence_health import detect_prod_code_drift
 from tests.fixtures import rewritten_repo as rw
 
 from .conftest import GitRunnerStub, _FakeDeployRecordsS3, _RecordingS3
 
-_ALL_PROD_FUNCTIONS = {
-    "agent-platform-workflow-dispatcher",
-}
+_ALL_PROD_FUNCTIONS = set(_build_prod_function_names())
 
 
 class TestFindOpenProdDriftRec:
@@ -421,7 +420,12 @@ class TestSettledGreenTarget:
         assert self._run(stub, lambda: "SHA_T", sha="SHA_REC")["action"] == "none"
 
     def test_function_list_comes_from_the_build_contract(self) -> None:
-        from scripts.build_lambda_config import _build_prod_function_names
-        from scripts.convergence_health import _PROD_FUNCTION_NAMES
-
-        assert list(_PROD_FUNCTION_NAMES) == _build_prod_function_names()
+        seen_functions: set[str] = set()
+        with patch("scripts.build_lambda_config._build_prod_function_names", return_value=["agent-platform-only-one"]):
+            detect_prod_code_drift(
+                git_runner=lambda argv: "SHA_OLD",
+                s3_client=_RecordingS3(seen_functions, expected_key_prefix="deploy-records/prod/"),
+                portal_caller=lambda a, f: "rec-x",
+                open_recs=[],
+            )
+        assert seen_functions == {"agent-platform-only-one"}
