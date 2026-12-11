@@ -114,9 +114,7 @@ def _dig(data: object, *keys: str) -> object:
     """Walk nested mappings by `keys`; returns None the moment any level is not a mapping."""
     cur = data
     for key in keys:
-        if not isinstance(cur, dict):
-            return None
-        cur = cur.get(key)
+        cur = cur.get(key) if isinstance(cur, dict) else None
     return cur
 
 

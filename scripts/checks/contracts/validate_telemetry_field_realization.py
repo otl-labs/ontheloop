@@ -36,9 +36,7 @@ _LEXICON_NAME = "telemetry-lexicon.yaml"
 def _lexicon_tables(data: object) -> object:
     cur = data
     for key in ("lexicon", "model", "canonical_tables"):
-        if not isinstance(cur, dict):
-            return None
-        cur = cur.get(key)
+        cur = cur.get(key) if isinstance(cur, dict) else None
     return cur
 
 
