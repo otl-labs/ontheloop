@@ -291,15 +291,15 @@ def _prod_tf_names(failed: list[str]) -> set[str] | None:
                 return None
     assigned: dict[str, set[str]] = {}
     for text in texts:
-        for m in re.finditer(r'^\s*(\w+)\s*=\s*"([^"\n]*)"\s*$', text, re.MULTILINE):
-            assigned.setdefault(m.group(1), set()).add(m.group(2))
+        for assignment in re.finditer(r'^\s*(\w+)\s*=\s*"([^"\n]*)"\s*$', text, re.MULTILINE):
+            assigned.setdefault(assignment.group(1), set()).add(assignment.group(2))
     names: set[str] = set()
     for text in texts:
         for block in _extract_function_blocks(text).values():
-            m = _FUNCTION_NAME_RE.search(block)
-            if m is None:
+            found = _FUNCTION_NAME_RE.search(block)
+            if found is None:
                 continue
-            raw = m.group(1)
+            raw = found.group(1)
             ref = _LOCAL_REF_RE.match(raw)
             if raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
                 names.add(raw[1:-1])
@@ -311,10 +311,49 @@ def _prod_tf_names(failed: list[str]) -> set[str] | None:
     return names
 
 
-def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
-    """prod_functions equals the manifest and workflow copies and is a subset of the prod Terraform names."""
+def _check_manifest_names(failed: list[str], want: set[str]) -> None:
     import yaml as _yaml  # noqa: PLC0415
 
+    manifest = _common.ROOT / "src" / "lambdas" / "data-pipeline" / "manifest.yaml"
+    try:
+        listed = (_yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}).get("functions") or []
+    except (OSError, _yaml.YAMLError) as exc:
+        failed.append(f"Deploy-channel conformance: cannot read/parse {manifest}: {exc}")
+        return
+    if set(listed) != want:
+        failed.append(
+            f"Deploy-channel conformance: {manifest} functions {sorted(listed)} differ from prod_functions {sorted(want)}."
+        )
+
+
+def _check_workflow_names(failed: list[str], contract: dict, want: set[str]) -> None:
+    channel = ((contract.get("deploy_channels") or {}).get("prod_functions") or {}).get("governed_channel")
+    if not channel:
+        return  # reported by _prod_channels_complete
+    wf_rel = str(channel).split()[0]
+    try:
+        lines = (_common.ROOT / wf_rel).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        failed.append(f"Deploy-channel conformance: prod workflow {wf_rel!r} (governed_channel) is missing or unreadable.")
+        return
+    fresh = [set(_PROD_NAME_RE.findall(ln)) for ln in lines if _FRESHNESS_MARK in ln]
+    if not fresh:
+        failed.append(f"Deploy-channel conformance: {wf_rel} has no '{_FRESHNESS_MARK}' line.")
+    failed.extend(
+        f"Deploy-channel conformance: {wf_rel} freshness names {sorted(names)} differ from prod_functions {sorted(want)}."
+        for names in fresh
+        if names != want
+    )
+    failed.extend(
+        f"Deploy-channel conformance: {wf_rel} --function-name {arg} is not a literal prod_functions member {sorted(want)}."
+        for ln in lines
+        for arg in _FUNCTION_NAME_ARG_RE.findall(ln)
+        if arg.strip("\"'") not in want
+    )
+
+
+def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
+    """prod_functions equals the manifest and workflow copies and is a subset of the prod Terraform names."""
     declared = (contract.get("deploy_targets") or {}).get("prod_functions")
     if not isinstance(declared, list) or not declared or not all(isinstance(n, str) for n in declared):
         failed.append(
@@ -322,47 +361,8 @@ def _check_prod_name_copies(failed: list[str], contract: dict) -> None:
         )
         return
     want = set(declared)
-
-    manifest = _common.ROOT / "src" / "lambdas" / "data-pipeline" / "manifest.yaml"
-    try:
-        listed = (_yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}).get("functions")
-    except (OSError, _yaml.YAMLError) as exc:
-        failed.append(f"Deploy-channel conformance: cannot read/parse {manifest}: {exc}")
-        listed = None
-    else:
-        if set(listed or []) != want:
-            failed.append(
-                f"Deploy-channel conformance: {manifest} functions {sorted(listed or [])} differ from "
-                f"prod_functions {sorted(want)}."
-            )
-
-    channel = ((contract.get("deploy_channels") or {}).get("prod_functions") or {}).get("governed_channel", "")
-    wf_rel = str(channel).split()[0] if channel else ""
-    wf = _common.ROOT / wf_rel if wf_rel else None
-    if wf is None:
-        pass  # an empty governed_channel is already reported by _prod_channels_complete
-    elif not wf.is_file():
-        failed.append(f"Deploy-channel conformance: prod workflow {wf_rel!r} (governed_channel) is missing or unreadable.")
-    else:
-        lines = wf.read_text(encoding="utf-8").splitlines()
-        fresh = [set(_PROD_NAME_RE.findall(ln)) for ln in lines if _FRESHNESS_MARK in ln]
-        if not fresh:
-            failed.append(f"Deploy-channel conformance: {wf_rel} has no '{_FRESHNESS_MARK}' line.")
-        for names in fresh:
-            if names != want:
-                failed.append(
-                    f"Deploy-channel conformance: {wf_rel} freshness names {sorted(names)} differ from "
-                    f"prod_functions {sorted(want)}."
-                )
-        for ln in lines:
-            for arg in _FUNCTION_NAME_ARG_RE.findall(ln):
-                value = arg.strip("\"'")
-                if value not in want:
-                    failed.append(
-                        f"Deploy-channel conformance: {wf_rel} --function-name {arg} is not a literal "
-                        f"prod_functions member {sorted(want)}."
-                    )
-
+    _check_manifest_names(failed, want)
+    _check_workflow_names(failed, contract, want)
     if any("no aws_lambda_function resources found" in f for f in failed):
         return
     tf_names = _prod_tf_names(failed)

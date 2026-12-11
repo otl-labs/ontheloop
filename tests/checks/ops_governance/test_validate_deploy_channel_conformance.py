@@ -234,6 +234,7 @@ def _write_tree(tmp_path: Path, tf: str, build_lambda: str, taxonomy: str, prod_
     (personal_dir / "ducklake_lambdas.tf").write_text(tf, encoding="utf-8")
     (personal_dir / "prod_lambdas.tf").write_text(prod_tf, encoding="utf-8")
     (personal_dir / "runtime_copies.tf").write_text(_RUNTIME_TF, encoding="utf-8")
+    (personal_dir / "notes.md").write_text('runtime = "python3.1"\n', encoding="utf-8")
     contracts_dir = tmp_path / "docs" / "contracts"
     contracts_dir.mkdir(parents=True, exist_ok=True)
     (contracts_dir / "build-lambda.yaml").write_text(build_lambda, encoding="utf-8")
@@ -522,24 +523,23 @@ _BL = Path("docs") / "contracts" / "build-lambda.yaml"
 _MANIFEST_PATH = Path("src") / "lambdas" / "data-pipeline" / "manifest.yaml"
 
 
-def _rt(text: str):
-    return lambda t: _put(t, _RT, text)
-
-
 _RUNTIME_CASES = [
     ("agree", lambda t: None, None),
     ("runtime", lambda t: _sub(t, _RT, 'runtime = "python3.12"', 'runtime = "python3.13"'), "runtime_copies.tf"),
     ("compat", lambda t: _sub(t, _RT, '["python3.12"]', '["python3.12", "python3.13"]'), "runtime_copies.tf"),
     (
         "multiline",
-        _rt('resource "x" "y" {\n  compatible_runtimes = [\n    "python3.12",\n    "python3.11",\n  ]\n}\n'),
+        lambda t: _put(
+            t, _RT, 'resource "x" "y" {\n  compatible_runtimes = [\n    "python3.12",\n    "python3.11",\n  ]\n}\n'
+        ),
         "runtime_copies.tf",
     ),
-    ("local", _rt('resource "x" "y" {\n  runtime = local.x\n}\n'), "runtime_copies.tf"),
+    ("local", lambda t: _put(t, _RT, 'resource "x" "y" {\n  runtime = local.x\n}\n'), "runtime_copies.tf"),
     ("missing-key", lambda t: _sub(t, _BL, "lambda_runtime: python3.12\n", ""), "lambda_runtime"),
     ("malformed", lambda t: _sub(t, _BL, "lambda_runtime: python3.12", "lambda_runtime: python3"), "lambda_runtime"),
     ("none", lambda t: (t / _RT).unlink(), "no Lambda runtime found"),
     ("tf-json", lambda t: _put(t, "terraform/personal/x.tf.json", "{}"), "x.tf.json"),
+    ("contract-unparseable", lambda t: _put(t, _BL, "lambda_runtime: [unterminated"), "cannot read/parse"),
 ]
 
 
@@ -576,6 +576,9 @@ _NAME_CASES = [
     ),
     ("local-resolves", lambda t: _put(t, _PROD_TF_PATH, _LOCAL_TF), None),
     ("local-twice", lambda t: _put(t, _PROD_TF_PATH, _LOCAL_TWICE_TF), "unresolved or ambiguous"),
+    ("manifest-unparseable", lambda t: _put(t, _MANIFEST_PATH, "functions: [unterminated"), "cannot read/parse"),
+    ("workflow-missing", lambda t: (t / _WF).unlink(), "missing or unreadable"),
+    ("no-freshness-line", lambda t: _put(t, _WF, "jobs: {}\n"), "no 'deploy_gate freshness"),
     ("empty", lambda t: _sub(t, _BL, "  prod_functions:\n    - " + _DISP + "\n", "  prod_functions: []\n"), "prod_functions"),
 ]
 
@@ -589,3 +592,17 @@ def test_prod_function_name_copies_equal_contract(tmp_path: Path, mutate, expect
         assert failed == []
     else:
         assert any(expected in f for f in failed), failed
+
+
+@pytest.mark.parametrize("name", ["runtime_copies.tf", "prod_lambdas.tf"])
+def test_copy_legs_fail_closed_on_unreadable_terraform(tmp_path: Path, monkeypatch, name: str) -> None:
+    _agreeing(tmp_path)
+    real = Path.read_text
+
+    def read_text(self: Path, *args, **kwargs):
+        if self.name == name:
+            raise OSError("boom")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert any("cannot read" in f and name in f for f in _run_check(tmp_path))
