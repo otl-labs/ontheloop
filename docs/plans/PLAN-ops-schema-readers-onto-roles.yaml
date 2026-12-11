@@ -42,7 +42,11 @@ scope:
     root is kept, so the tmp-repo tests keep working). Base read in _diff_added_columns: the sidecar's origin/main path
     is taken from origin/main's own path-roles table - git show origin/main:<scripts.paths.roles.ROLES_REL>, parsed by
     scripts.paths.roles.parse_roles, that table's field_semantics_static row path - and falls back to the head
-    role_rel path when origin/main has no table, it does not parse, or it has no such row. Today both paths are equal
+    role_rel path when origin/main has no table, it does not parse (PathRoleError), it has no such row, or the row is
+    not a project-root file (a root other than the project root, or a path ending in /). A base sidecar that does not
+    load as a mapping is treated as absent (None), never indexed. The --telemetry-hold CLI's except tuple also catches
+    scripts.paths' ProjectRootNotFound and PathRoleError (printed as TELEMETRY_HOLD_ERROR, exit 1); --deploy-gate keeps
+    failing closed by traceback as today. Today both paths are equal
     (no behaviour change); after rec-6217 repoints the row, the move PR's base read still finds the old sidecar, so no
     column is falsely counted as added. The two remedy messages (lines 308, 390 today) name the sidecar by role_rel.
   new_imports: [scripts.paths]
@@ -52,15 +56,16 @@ scope:
     Two single-binding all-string tuples beside COMMON_GLOBS: FIELD_SEMANTICS_GLOBS = ("config/lambda/ducklake/field_semantics.yaml",)
     and FIELD_SEMANTICS_STATIC_GLOBS = ("config/lambda/ducklake/field_semantics.static.yaml",). pre_globs are literal by
     grammar (docs/contracts/check-manifest.yaml) and cannot read the role table, so these are the one allowed copy
-    (Decision 301 cl.4), held equal to the role rows by the new test in tests/checks/test__schema.py, which runs in
-    both tiers whenever _schema.py, a manifest or path-roles.yaml changes; that node is the cl.4 holding check
-    (scout r1 NOTE, recorded).
+    (Decision 301 cl.4), held equal to the role rows by the new test in tests/checks/test__schema.py; that node is the cl.4 holding check
+    (scout r1 NOTE). The fast tier selects it on a _schema.py change (import edge) and on a
+    docs/contracts/path-roles.yaml change (data edge: the node's text names that path literally, critique r1); VP 1
+    proves the path-roles selection. A manifest-only change need not select it (the tuples live in _schema.py).
   new_imports: []
 - file: scripts/checks/contracts/_manifest.py
   action: Modify
   purpose: >-
     NEAR_CAP (476 of 500): each literal line becomes one splat line and the existing _schema import line gains the
-    two names, so SLOC is unchanged. The six schema-file literals in pre_globs (lines 186, 202, 203, 231, 252, 463 today) become splats of
+    two names, so SLOC is unchanged. The six schema-file literals in pre_globs (lines 186, 202, 203, 232, 254, 465 today; the build re-greps) become splats of
     FIELD_SEMANTICS_GLOBS or FIELD_SEMANTICS_STATIC_GLOBS, imported from scripts.checks._schema. Each Entry's resolved
     pre_globs set is unchanged (the existing literal-membership tests in tests/checks/contracts/test__manifest.py keep
     passing unedited).
@@ -75,8 +80,10 @@ scope:
   action: Modify
   purpose: >-
     New module-level test test_field_semantics_globs_equal_their_roles: FIELD_SEMANTICS_GLOBS == (role_rel("field_semantics"),)
-    and FIELD_SEMANTICS_STATIC_GLOBS == (role_rel("field_semantics_static"),). This is the guard that turns the move PR
-    red if it repoints a role row without the tuple.
+    and FIELD_SEMANTICS_STATIC_GLOBS == (role_rel("field_semantics_static"),), and the role table file it compares
+    against, named by the literal "docs/contracts/path-roles.yaml" in the test text, exists. The literal is what makes the
+    fast tier's data-edge selector (scripts/checks/deps/affected_tests.py) pick the node on a path-roles.yaml diff. This
+    is the guard that turns the move PR red in the fast tier if it repoints a role row without the tuple.
 - file: tests/test_schema_to_field_semantics_roles.py
   action: Create
   purpose: >-
@@ -97,13 +104,17 @@ scope:
     field_semantics_static row points at an old path holding the sidecar; the working tree moves the sidecar unchanged
     to the head role path and restores the real row; _diff_added_columns returns {}. test_base_without_role_table_reads_head_path:
     a base with no path-roles.yaml reads the head path (a column added there is still detected).
+    test_base_role_fallbacks (parametrized): an unparseable base table, a base table without the row, and a row whose
+    root is not the project root each read the head path; a base sidecar that loads as a non-mapping counts as absent.
+    test_telemetry_hold_unresolvable_project: with role_rel raising ProjectRootNotFound, --telemetry-hold prints
+    TELEMETRY_HOLD_ERROR and returns 1.
 bundled_recommendations: [rec-6215]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
 - rec-6215's acceptance holds - the generator and both ops_governance checks carry no config/lambda/ducklake/field_semantics literal and no "lambda" / "ducklake" path join (VP 3).
 - Neither manifest names the schema files literally; each depending Entry's resolved pre_globs set is unchanged (VP 3, VP 4).
-- A repointed role row without the matching _schema tuple fails test_field_semantics_globs_equal_their_roles.
+- A repointed role row without the matching _schema tuple fails test_field_semantics_globs_equal_their_roles, which the fast tier selects on a path-roles.yaml diff (VP 1 selection probe).
 - The reconcile gate's base read follows origin/main's role row, so a pure move adds no column.
 - The generated field_semantics.yaml is byte-identical and nothing under config/ or src/ changes (VP 4), so no Lambda artifact changes and nothing deploys.
 verification_plan:
@@ -111,8 +122,10 @@ verification_plan:
   phase: pre-deploy
   action: The new nodes pass.
   command: bin/venv-python -m pytest tests/checks/test__schema.py::test_field_semantics_globs_equal_their_roles tests/test_schema_to_field_semantics_roles.py
-    tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py -q
-  expected: exit 0, every selected case passed, no failure, error or skip
+    tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py -q && bin/venv-python -I -c "import sys; sys.path.insert(0, '.'); from scripts.checks.deps.affected_tests import derive_affected_tests;
+    from scripts.checks import _common; r = derive_affected_tests([('M', 'docs/contracts/path-roles.yaml')], repo_root=_common.ROOT);
+    assert 'tests/checks/test__schema.py' in r['selected'], r['selected']; print('selected')"
+  expected: exit 0, every selected case passed with no failure, error or skip, then prints selected (a path-roles.yaml diff selects the holding node)
   fix_if: a node fails; fix the source, never the assertion
   hermetic: false
   graduation: waive
@@ -150,9 +163,11 @@ verification_plan:
     tests/checks/ops_governance/test_validate_reconcile_pending_gate.py tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py
     tests/test_schema_to_field_semantics_roles.py tests/checks/ops_governance/test__manifest.py tests/checks/contracts/test__manifest.py
     tests/checks/test__manifest_globs.py tests/checks/contracts/test_validate_maintenance_policy_matrix.py -q && bin/venv-python -m scripts.schema_to_field_semantics
-    --check && git fetch origin main --quiet && git diff --quiet "$(git merge-base HEAD origin/main)" -- config src && echo unchanged
-  expected: exit 0, no failures, the generator check passes, then prints unchanged
-  fix_if: a node fails (fix the source, never the assertion); the generated file or a config/ or src/ file differs - revert it, this plan deploys nothing
+    --check && bin/venv-python -m scripts.checks.ops_governance.validate_reconcile_pending_gate --deploy-gate && bin/venv-python -m
+    scripts.checks.ops_governance.validate_reconcile_pending_gate --telemetry-hold && git fetch origin main --quiet && git diff --quiet
+    "$(git merge-base HEAD origin/main)" -- config src && echo unchanged
+  expected: exit 0, no failures, the generator check passes, the deploy gate prints its OK line, the telemetry hold prints held=false, then prints unchanged
+  fix_if: a node fails (fix the source, never the assertion); a deploy CLI errors on role resolution (fix the read, the workflows run it); the generated file or a config/ or src/ file differs - revert it, this plan deploys nothing
   hermetic: false
   graduation: waive
   graduation_waiver_reason: whole-file suites already in the fast and full tiers; the diff half is PR-relative
@@ -218,6 +233,17 @@ gate_rounds:
   round: 1
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:775d47647b42524ce24b895f8cd9c8afa5e4b8319ece7c52b9c9cbbadb006254
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 4
+  findings:
+  - {id: "5d:test__schema-selection", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/_schema.py]", subject: "holding node names docs/contracts/path-roles.yaml literally (data-edge selection); VP 1 selection probe; scope and AC3 reworded", disposition: fixed}
+  - {id: "5d:manifest-line-numbers", severity: nit, origin: mechanical, anchor: "scope[scripts/checks/contracts/_manifest.py]", subject: "lines 232, 254, 465", disposition: fixed}
+  - {id: "5c:base-read-edges", severity: nit, origin: judgement, anchor: "scope[scripts/checks/ops_governance/validate_reconcile_pending_gate.py]", subject: "non-project-root or directory row and non-mapping base sidecar specified; fallbacks tested", disposition: fixed}
+  - {id: "risk:deploy-cli-roles", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "both deploy CLIs run in VP 4; telemetry hold maps role errors to TELEMETRY_HOLD_ERROR", disposition: fixed}
+  - {id: "12l:closes_criteria", severity: nit, origin: judgement, anchor: "phase", subject: "non-closing D247 child; rec-6218 flips c48; kept", disposition: disputed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
