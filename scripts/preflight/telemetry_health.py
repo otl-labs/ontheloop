@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from scripts.checks.contracts.validate_telemetry_lexicon_tables import LexiconTablesError, canonical_tables
+from scripts.checks.contracts.validate_telemetry_field_realization import LexiconTablesError, canonical_tables
 from scripts.paths import ProjectRootNotFound
 from scripts.preflight import _common
 

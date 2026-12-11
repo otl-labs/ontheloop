@@ -13,7 +13,7 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts import validate_telemetry_field_realization as check
 from scripts.checks.contracts._manifest import ENTRIES
-from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
+from scripts.checks.contracts.validate_telemetry_field_realization import LexiconTablesError, canonical_tables
 
 ROOT = Path(__file__).resolve().parents[3]
 TABLES = canonical_tables()
@@ -488,3 +488,22 @@ def test_wrapper_reports_a_malformed_block_instead_of_crashing(tmp_path: Path) -
     failed: list[str] = []
     check.validate_telemetry_field_realization(failed, root=tmp_path)
     assert len(failed) == 1 and "inputs unreadable" in failed[0]
+
+
+def test_canonical_tables_reader(tmp_path: Path) -> None:
+    def write(body: Any) -> None:
+        doc = {"lexicon": {"model": {"canonical_tables": body}}}
+        (tmp_path / "telemetry-lexicon.yaml").write_text(yaml.dump(doc), encoding="utf-8")
+
+    write(["b_table", "a_table"])
+    assert canonical_tables(tmp_path) == ("b_table", "a_table")
+    for body in ([], ["x", 3], ["x", "x"], "scalar"):
+        write(body)
+        with pytest.raises(LexiconTablesError):
+            canonical_tables(tmp_path)
+    (tmp_path / "telemetry-lexicon.yaml").write_text("lexicon: [unclosed", encoding="utf-8")
+    with pytest.raises(LexiconTablesError):
+        canonical_tables(tmp_path)
+    (tmp_path / "telemetry-lexicon.yaml").unlink()
+    with pytest.raises(LexiconTablesError):
+        canonical_tables(tmp_path)

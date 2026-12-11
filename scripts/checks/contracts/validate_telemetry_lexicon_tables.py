@@ -13,78 +13,65 @@ from typing import Any
 import yaml
 
 from scripts.checks import registry
+from scripts.checks.contracts.validate_telemetry_field_realization import LexiconTablesError, canonical_tables
 from scripts.contracts import ContractValidationError, load_contract, resolve_refs
 from scripts.paths import contracts_dir as _contracts_dir
 from scripts.telemetry_fact_index.contracts import parse_address
 
 _CONTRACT_NAME = "telemetry-lexicon.yaml"
-_COLUMN_TUPLES = {
-    "telemetry_sessions": ("src.turn_capture.sessions", "SESSION_COLUMNS"),
-    "telemetry_agents": ("src.turn_capture.sessions", "AGENT_COLUMNS"),
-    "telemetry_observations": ("src.turn_capture.observations", "OBSERVATION_COLUMNS"),
-    "telemetry_transcripts": ("src.turn_capture.transcripts", "TRANSCRIPT_COLUMNS"),
-}
 _TABLE_LIST_LEGS = 7
 _GATHER_ERRORS = (ImportError, KeyError, ValueError, TypeError, AttributeError, OSError, yaml.YAMLError)
 
 
-class LexiconTablesError(ValueError):
-    """The telemetry lexicon's canonical_tables cannot be read as a non-empty list of unique names."""
+def column_oracle(table: str, semantics: dict[str, Any]) -> frozenset[str]:
+    """The projection's caller-known columns: role "input" columns plus each key plan's ref field."""
+    from src.telemetry.identity import KEY_PLANS  # noqa: PLC0415
 
-
-def canonical_tables(contracts_dir: Path | None = None) -> tuple[str, ...]:
-    """The one reader of the telemetry table registry: lexicon.model.canonical_tables, in file order."""
-    path = (contracts_dir if contracts_dir is not None else _contracts_dir()) / _CONTRACT_NAME
-    if not path.is_file():
-        raise LexiconTablesError(f"{path} not found")
-    try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        raise LexiconTablesError(f"could not read/parse {path}: {exc}") from exc
-    canonical = _dig(data, "lexicon", "model", "canonical_tables")
-    if not isinstance(canonical, list) or not canonical:
-        raise LexiconTablesError(f"{path} missing or empty 'lexicon.model.canonical_tables'")
-    bad = [t for t in canonical if not isinstance(t, str)]
-    if bad:
-        raise LexiconTablesError(f"{path} canonical_tables has non-string entries: {bad}")
-    dupes = sorted({t for t in canonical if canonical.count(t) > 1})
-    if dupes:
-        raise LexiconTablesError(f"{path} canonical_tables has duplicated entries: {dupes}")
-    return tuple(canonical)
+    columns = semantics["ops_tables"][table]["columns"]
+    inputs = {name for name, spec in columns.items() if (spec or {}).get("role") == "input"}
+    return frozenset(inputs | {plan.ref_field for plan in KEY_PLANS[table].values()})
 
 
 def _gather_copies() -> dict[str, Any]:
-    """The live copies the equality legs compare; function-local imports keep the check's import cost and cycles away."""
-    import importlib
-    import re
+    """The live copies the equality legs compare; function-local from-imports keep the check's import cost and cycles away."""
+    import re  # noqa: PLC0415
 
-    from scripts.telemetry_capture import verify_due
-    from scripts.telemetry_verify import orphans
-    from src.common import ducklake_event_read_sql, ducklake_event_reads
-    from src.common.ducklake_scd2_schema import load_field_semantics, ops_table_names, table_write_boundary
-    from src.telemetry import identity
-    from src.telemetry.append import EventTableSpec
-    from src.turn_capture import record_turn
+    from scripts.telemetry_capture.verify_due import FINGERPRINTED_TABLES  # noqa: PLC0415
+    from scripts.telemetry_verify.orphans import _TABLES as ORPHAN_TABLES  # noqa: PLC0415
+    from src.common.ducklake_event_read_sql import TELEMETRY_HEALTH_SQL  # noqa: PLC0415
+    from src.common.ducklake_event_reads import _EVENT_TABLES  # noqa: PLC0415
+    from src.common.ducklake_scd2_schema import (  # noqa: PLC0415
+        load_field_semantics,
+        ops_table_names,
+        table_write_boundary,
+    )
+    from src.telemetry.identity import KEY_PLANS  # noqa: PLC0415
+    from src.turn_capture.observations import OBSERVATION_COLUMNS  # noqa: PLC0415
+    from src.turn_capture.record_turn import TABLES as RECORD_TURN_TABLES  # noqa: PLC0415
+    from src.turn_capture.sessions import AGENT_COLUMNS, SESSION_COLUMNS  # noqa: PLC0415
+    from src.turn_capture.transcripts import TRANSCRIPT_COLUMNS  # noqa: PLC0415
 
     semantics = load_field_semantics()
+    column_tuples = {
+        "telemetry_sessions": SESSION_COLUMNS,
+        "telemetry_agents": AGENT_COLUMNS,
+        "telemetry_observations": OBSERVATION_COLUMNS,
+        "telemetry_transcripts": TRANSCRIPT_COLUMNS,
+    }
     copies: dict[str, Any] = {
-        "src/turn_capture/record_turn.py TABLES": set(record_turn.TABLES),
-        "src/telemetry/identity.py KEY_PLANS": set(identity.KEY_PLANS),
+        "src/turn_capture/record_turn.py TABLES": set(RECORD_TURN_TABLES),
+        "src/telemetry/identity.py KEY_PLANS": set(KEY_PLANS),
         "src/common/ducklake_event_read_sql.py TELEMETRY_HEALTH_SQL": set(
-            re.findall(r"'(telemetry_\w+)'", ducklake_event_read_sql.TELEMETRY_HEALTH_SQL)
+            re.findall(r"'(telemetry_\w+)'", TELEMETRY_HEALTH_SQL)
         ),
-        "scripts/telemetry_capture/verify_due.py FINGERPRINTED_TABLES": set(verify_due.FINGERPRINTED_TABLES),
+        "scripts/telemetry_capture/verify_due.py FINGERPRINTED_TABLES": set(FINGERPRINTED_TABLES),
         "bundled projection telemetry_append tables": {
             t for t in ops_table_names(semantics) if table_write_boundary(t, semantics) == "telemetry_append"
         },
-        "src/common/ducklake_event_reads.py _EVENT_TABLES": set(ducklake_event_reads._EVENT_TABLES),
-        "scripts/telemetry_verify/orphans.py _TABLES": set(orphans._TABLES),
+        "src/common/ducklake_event_reads.py _EVENT_TABLES": set(_EVENT_TABLES),
+        "scripts/telemetry_verify/orphans.py _TABLES": set(ORPHAN_TABLES),
     }
-    columns: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {}
-    for table, (module, name) in _COLUMN_TUPLES.items():
-        known = EventTableSpec.from_projection(table, semantics["ops_tables"][table]).caller_known_columns
-        columns[table] = (tuple(getattr(importlib.import_module(module), name)), known)
-    copies["columns"] = columns
+    copies["columns"] = {table: (tuple(cols), column_oracle(table, semantics)) for table, cols in column_tuples.items()}
     return copies
 
 

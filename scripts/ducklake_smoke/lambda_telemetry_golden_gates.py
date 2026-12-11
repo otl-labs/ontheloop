@@ -30,7 +30,7 @@ from typing import Any
 
 import yaml
 
-from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
+from scripts.checks.contracts.validate_telemetry_field_realization import canonical_tables
 from scripts.ducklake_smoke import core
 from scripts.history_scrub.commit_map import CommitMap
 from scripts.telemetry_capture import transport

@@ -336,7 +336,7 @@ class OwnersReader(FakeReader):
     @staticmethod
     def _fields(ids: list[str]) -> list[str]:
         from scripts.checks.contracts import validate_telemetry_field_realization as realization
-        from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
+        from scripts.checks.contracts.validate_telemetry_field_realization import canonical_tables
 
         names: list[str] = []
         for table in canonical_tables():

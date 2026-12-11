@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
+from scripts.checks.contracts.validate_telemetry_field_realization import canonical_tables
 from scripts.ducklake_smoke import telemetry_blob_vectors as vec
 from scripts.ducklake_smoke.lambda_telemetry_append_gates import _Gate
 from scripts.ducklake_smoke.lambda_telemetry_gates import _ULID, _body, _diagnostics, _error_type, _expect_ok, _fail

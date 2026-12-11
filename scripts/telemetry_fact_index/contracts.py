@@ -15,7 +15,7 @@ from scripts.paths.roots import CONTRACTS_REL
 
 def tables(root: Path | None = None) -> tuple[str, ...]:
     """The telemetry contract tables: the lexicon registry plus the persona-findings contract outside the event journals."""
-    from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables  # noqa: PLC0415 -- circular
+    from scripts.checks.contracts.validate_telemetry_field_realization import canonical_tables  # noqa: PLC0415 -- loads scripts.checks lazily
 
     registered = canonical_tables() if root is None else canonical_tables(root / CONTRACTS_REL)
     return (*registered, "telemetry_persona_findings")

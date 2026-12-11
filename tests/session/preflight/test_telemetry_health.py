@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.checks.contracts.validate_telemetry_lexicon_tables import LexiconTablesError, canonical_tables
+from scripts.checks.contracts.validate_telemetry_field_realization import LexiconTablesError, canonical_tables
 from scripts.preflight import telemetry_health as th
 from tests.fixtures.platform_roadmap_state import live_state_dict
 from tests.fixtures.session_preflight_module import MODULE_PATH

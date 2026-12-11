@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
+from scripts.checks.contracts.validate_telemetry_field_realization import canonical_tables
 from scripts.contracts import load_contract, resolve_refs
 from scripts.telemetry_fact_index import project
 from scripts.telemetry_fact_index.contracts import project_contracts, tables

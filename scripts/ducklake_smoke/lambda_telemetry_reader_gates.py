@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
-from scripts.checks.contracts.validate_telemetry_lexicon_tables import canonical_tables
+from scripts.checks.contracts.validate_telemetry_field_realization import canonical_tables
 from scripts.ducklake_smoke import core, lambda_ec_gates, lambda_telemetry_gates
 from src.common.ducklake_event_read_verbs import EVENT_READS
 from src.common.ducklake_reader_client import VERB_FIELDS

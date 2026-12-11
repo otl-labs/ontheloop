@@ -14,9 +14,9 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts import validate_telemetry_lexicon_tables as lexicon_check
+from scripts.checks.contracts.validate_telemetry_field_realization import canonical_tables
 from scripts.checks.contracts.validate_telemetry_lexicon_tables import (
-    LexiconTablesError,
-    canonical_tables,
+    column_oracle,
     copy_errors,
     validate_telemetry_lexicon_tables,
 )
@@ -259,21 +259,6 @@ def test_empty_health_sql_copy_is_an_error() -> None:
     assert any(e.startswith(leg) and "no table names" in e for e in copy_errors(canonical_tables(), copies))
 
 
-def test_canonical_tables_reader(tmp_path: Path) -> None:
-    _write_lexicon(tmp_path, ["b_table", "a_table"])
-    assert canonical_tables(tmp_path) == ("b_table", "a_table")
-    for body in ([], ["x", 3], ["x", "x"]):
-        _write_lexicon(tmp_path, body)
-        with pytest.raises(LexiconTablesError):
-            canonical_tables(tmp_path)
-    (tmp_path / _CONTRACT_NAME).write_text("lexicon: [unclosed", encoding="utf-8")
-    with pytest.raises(LexiconTablesError):
-        canonical_tables(tmp_path)
-    (tmp_path / _CONTRACT_NAME).unlink()
-    with pytest.raises(LexiconTablesError):
-        canonical_tables(tmp_path)
-
-
 def test_gather_failure_is_one_error_line(monkeypatch: pytest.MonkeyPatch) -> None:
     for exc in (ImportError, KeyError, ValueError, TypeError, AttributeError, OSError, yaml.YAMLError):
 
@@ -283,3 +268,13 @@ def test_gather_failure_is_one_error_line(monkeypatch: pytest.MonkeyPatch) -> No
         monkeypatch.setattr(lexicon_check, "_gather_copies", boom)
         errors = copy_errors(("t",))
         assert len(errors) == 1 and "could not gather" in errors[0]
+
+
+def test_column_oracle_equals_the_write_boundary_projection() -> None:
+    from src.common.ducklake_scd2_schema import load_field_semantics
+    from src.telemetry.append import EventTableSpec
+
+    semantics = load_field_semantics()
+    for table in canonical_tables():
+        spec = EventTableSpec.from_projection(table, semantics["ops_tables"][table])
+        assert column_oracle(table, semantics) == spec.caller_known_columns
