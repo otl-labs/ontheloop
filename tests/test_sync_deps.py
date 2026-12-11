@@ -352,7 +352,7 @@ class TestHermeticInstall:
         interpreter = _declared_interpreter()
         found = shutil.which(interpreter)
         if found is None:
-            pytest.skip(f"{interpreter} not found on PATH -- cannot exercise the venv-creation branch")
+            pytest.skip(f"env: {interpreter} not found on PATH -- cannot exercise the venv-creation branch")
         interpreter_dir = str(Path(found).parent)
 
         repo = _make_fake_repo(tmp_path)
