@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional
 
 from scripts import rec_episode
 from scripts.checks import _common
+from scripts.paths import role_rel
 
 SOURCE = "decision_census"
 KINDS = ("embedding", "stanza", "vanished", "stub")
@@ -31,7 +32,11 @@ _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _MAX_TEXT = 300
 _LEDGER_TOKEN = "census_class=ledger_defect"
 _LEDGER_ACCEPTANCE = "bin/venv-python -m scripts.checks.decisions.append_only_census_recs --assert-ledger-clean"
-_LEDGER_REL = "config/agent/decision_census.yaml"
+
+
+def _ledger_rel() -> str:
+    return role_rel("decision_census")
+
 
 _MERGE_DISPOSITION = (
     "Disposition: land a dated Update on each listed Decision naming the merge, plus one ledger row per decision in "
@@ -118,7 +123,7 @@ def load_result(path: str) -> dict[str, Any]:
 def acceptance_for(merge: str, decisions: list[int]) -> str:
     alternation = "|".join(str(n) for n in decisions)
     return (
-        f"test \"$(grep -cE '^  - \\{{merge: {merge}, decision: ({alternation}), ' {_LEDGER_REL})\" -eq {len(decisions)} && "
+        f"test \"$(grep -cE '^  - \\{{merge: {merge}, decision: ({alternation}), ' {_ledger_rel()})\" -eq {len(decisions)} && "
         f"grep -qE '^> \\*\\*Update \\(.*{merge[:8]}' docs/DECISIONS.md docs/DECISIONS_ARCHIVE.md"
     )
 
@@ -162,7 +167,7 @@ def _ledger_fields(defects: list[str]) -> dict[str, Any]:
     body = "\n".join(f"LEDGER_DEFECT {d}" for d in defects)
     return {
         "title": f"Append-only census: {len(defects)} acknowledgement ledger defect(s)",
-        "file": _LEDGER_REL,
+        "file": _ledger_rel(),
         "status": "open",
         "source": "decision_census",
         "priority": "Medium",
@@ -191,7 +196,7 @@ def _resolution(what: str) -> str:
     run = ""
     if os.environ.get("GITHUB_RUN_ID") and os.environ.get("GITHUB_REPOSITORY"):
         run = f" Run: https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}."
-    return f"Append-only census: {what} is acknowledged in {_LEDGER_REL} on main.{run}"
+    return f"Append-only census: {what} is acknowledged in {_ledger_rel()} on main.{run}"
 
 
 class _Writer:

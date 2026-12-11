@@ -25,6 +25,8 @@ from pathlib import Path
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.version import InvalidVersion, Version
 
+from scripts.paths import role_rel
+
 ROOT = Path(__file__).parent.parent
 _REQUIREMENTS_IN = ROOT / "requirements.in"
 _REQUIREMENTS_DEV_IN = ROOT / "requirements-dev.in"
@@ -264,7 +266,7 @@ def evaluate_bazel_revisit_trigger() -> tuple[bool, str]:
 
 
 def _read_executor_concurrency() -> int:
-    capabilities = ROOT / "config" / "agent" / "executor" / "capabilities.yaml"
+    capabilities = ROOT / role_rel("executor_capabilities")
     if not capabilities.exists():
         return 1
     try:

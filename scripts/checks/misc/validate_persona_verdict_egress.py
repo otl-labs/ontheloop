@@ -38,8 +38,13 @@ from scripts.checks.misc._persona_verdict_container import (
     sequence_problems,
 )
 from scripts.checks.misc._persona_verdict_floor import PROBE_PREFIX, floor_problems, is_floor_line
+from scripts.paths import role_rel
 
-LIST_FILE = "config/persona_verdict_egress.yaml"
+
+def list_rel() -> str:
+    return role_rel("persona_verdict_egress")
+
+
 WORKFLOW_GLOB = ".github/workflows/persona-verdict*.yml"
 PROBE = ".github/workflows/persona-verdict-egress-probe.yml"
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
@@ -61,19 +66,22 @@ CHECKOUT = re.compile(r"^actions/checkout@[0-9a-f]{40}$")
 MKDIR = 'mkdir -p "$RUNNER_TEMP/work"'
 RUN_PREFIX = 'python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" '
 FILTER_WITH = {"egress-policy", "allowed-endpoints", "disable-telemetry", "disable-sudo-and-containers"}
-PROBE_TRIGGER = {
-    "pull_request": {
-        "paths": [
-            "tests/fixtures/persona_verdict/fixture_pr/**",
-            "config/persona_verdict_egress.yaml",
-            "config/persona_image.yaml",
-            "scripts/personas/egress_*.py",
-            "scripts/personas/run.py",
-            ".github/workflows/persona-verdict-egress-probe.yml",
-        ]
-    }
-}
 SELF = PROBE_PREFIX + "egress-self-check"
+
+
+def probe_trigger() -> dict[str, Any]:
+    return {
+        "pull_request": {
+            "paths": [
+                "tests/fixtures/persona_verdict/fixture_pr/**",
+                role_rel("persona_verdict_egress"),
+                role_rel("persona_image"),
+                "scripts/personas/egress_*.py",
+                "scripts/personas/run.py",
+                ".github/workflows/persona-verdict-egress-probe.yml",
+            ]
+        }
+    }
 
 
 def _drill(verb: str) -> list[tuple[str, str]]:
@@ -159,31 +167,31 @@ def _covered(workflow: dict[str, Any], job: dict[str, Any], has_row: bool) -> bo
 
 def _load_list(root: Path, out: list[str]) -> dict[str, Any] | None:
     try:
-        data = yaml.safe_load((root / LIST_FILE).read_text(encoding="utf-8"))
+        data = yaml.safe_load((root / list_rel()).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        out.append(f"{LIST_FILE} does not parse: {type(exc).__name__}")
+        out.append(f"{list_rel()} does not parse: {type(exc).__name__}")
         return None
     filt = data.get("filter") if isinstance(data, dict) else None
     if not isinstance(filt, dict) or not all(
         isinstance(filt.get(k), str) for k in ("action", "sha", "version", "agent_sha256")
     ):
-        out.append(f"{LIST_FILE}: filter needs action, sha, version and agent_sha256")
+        out.append(f"{list_rel()}: filter needs action, sha, version and agent_sha256")
         return None
     if not HEX40.match(filt["sha"]):
-        out.append(f"{LIST_FILE}: filter.sha is not a 40-hex commit")
+        out.append(f"{list_rel()}: filter.sha is not a 40-hex commit")
     if not HEX64.match(filt["agent_sha256"]):
-        out.append(f"{LIST_FILE}: filter.agent_sha256 is missing or not a 64-hex digest")
+        out.append(f"{list_rel()}: filter.agent_sha256 is missing or not a 64-hex digest")
     if not data.get("filter_supplied"):
-        out.append(f"{LIST_FILE}: filter_supplied is empty")
+        out.append(f"{list_rel()}: filter_supplied is empty")
     if not isinstance(data.get("wildcard_residuals"), list):
-        out.append(f"{LIST_FILE}: wildcard_residuals must be a list")
+        out.append(f"{list_rel()}: wildcard_residuals must be a list")
         return None
     if not isinstance(data.get("jobs"), dict):
-        out.append(f"{LIST_FILE}: jobs must be a mapping")
+        out.append(f"{list_rel()}: jobs must be a mapping")
         return None
     hosts = data.get("provider_hosts", {})
     if not isinstance(hosts, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in hosts.items()):
-        out.append(f"{LIST_FILE}: provider_hosts must map a LiteLLM prefix to a host:port")
+        out.append(f"{list_rel()}: provider_hosts must map a LiteLLM prefix to a host:port")
         return None
     return data
 
@@ -324,7 +332,7 @@ def _step0_problems(
     listed, problems = _tokenised_endpoints(where, str(with_["allowed-endpoints"]), workflow, job, bucket)
     out.extend(problems)
     if listed != set(map(str, row)):
-        out.append(f"{where}: allowed-endpoints differ from the job's row in {LIST_FILE}")
+        out.append(f"{where}: allowed-endpoints differ from the job's row in {list_rel()}")
     return out
 
 
@@ -449,7 +457,7 @@ def _probe_problems(workflow: dict[str, Any]) -> list[str]:
     triggers = flags.get("on", flags.get(True))
     if workflow.get("name") != "persona-verdict-egress-probe":
         out.append(f"{PROBE}: name must be persona-verdict-egress-probe")
-    if triggers != PROBE_TRIGGER:
+    if triggers != probe_trigger():
         out.append(f"{PROBE}: the trigger or its paths drift from the scope row")
     if workflow.get("permissions") != {}:
         out.append(f"{PROBE}: top-level permissions must be {{}}")
@@ -483,7 +491,7 @@ def check_tree(root: Path) -> tuple[list[str], int]:
         for name in jobs:
             declared = (docs.get(rel, ({}, ""))[0].get("jobs") or {}).get(name)
             if declared is None or not _covered(docs[rel][0], declared, True):
-                out.append(f"{LIST_FILE}: row {rel}::{name} names no existing covered job")
+                out.append(f"{list_rel()}: row {rel}::{name} names no existing covered job")
     bucket = None
     if any(BUCKET_TOKEN in str(e) for jobs in rows.values() for row in (jobs or {}).values() for e in row):
         bucket, found = bucket_value(root)
@@ -495,7 +503,7 @@ def check_tree(root: Path) -> tuple[list[str], int]:
             if not _covered(workflow, job, has_row):
                 continue
             if not has_row:
-                out.append(f"{rel}::{name}: a covered job has no row in {LIST_FILE}")
+                out.append(f"{rel}::{name}: a covered job has no row in {list_rel()}")
                 continue
             out.extend(_job_problems(rel, name, workflow, data, text, root, bucket))
     return out, len(files)

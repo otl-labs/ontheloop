@@ -12,10 +12,17 @@ import logging
 import re
 from pathlib import Path
 
+from scripts.paths import role_rel
+
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).parent.parent.parent
-_TAXONOMY_PATH = ROOT / "config" / "ci_rca_taxonomy.yaml"
+
+
+def taxonomy_path() -> Path:
+    return ROOT / role_rel("ci_rca_taxonomy")
+
+
 _TAXONOMY_CACHE: dict | None = None
 
 
@@ -26,7 +33,7 @@ def load_taxonomy(path: Path | None = None) -> dict:
     """
     import yaml
 
-    p = Path(path) if path is not None else _TAXONOMY_PATH
+    p = Path(path) if path is not None else taxonomy_path()
     if not p.exists():
         raise FileNotFoundError(f"Taxonomy file not found: {p}")
     try:
