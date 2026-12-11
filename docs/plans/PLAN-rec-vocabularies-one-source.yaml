@@ -5,7 +5,7 @@ handoff_policy:
 slug: rec-vocabularies-one-source
 intent: >-
   The rec effort, priority, risk and status vocabularies and the open and resolved status sets each have one declared
-  home, the ops_recommendations contract: the script readers that kept their own open or resolved list read the
+  home, the ops_recommendations contract: six script readers that kept their own open or resolved list read the
   writer's status table instead, the portal CLI reads its choices from the contract projection, and every copy that
   must stay (the writer's status table, the rec model types, the persona output schemas, the reader SQL status
   literals) is held equal to the contract by validate_ops_rule_source (rec-6158, T4.40 c51 child C4).
@@ -20,115 +20,151 @@ scope:
 - file: docs/contracts/ops_recommendations.yaml
   action: Modify
   purpose: >-
-    fields.status gains `status_sets: {open: [open], resolved: [closed, declined, superseded]}` (failed is in neither
-    set) after dq_intent, and a new first row in fields.status.amendment_log: {date: <build date>, semantic_break:
-    false, change_class: field_add, summary: "PLAN-rec-vocabularies-one-source (rec-6158): status declares its open and
-    resolved sets; the writer's STATUS_TRANSITIONS active and resolved sets are held equal to them.", migration_story:
-    "Declaration only; every reader keeps the same values."}. No other key changes; the field_semantics projection is
-    unchanged (the generator does not project status_sets; VP 4 proves it).
+    fields.status gains one flow-style line after dq_intent, `status_sets: {open: [open], resolved: [closed, declined,
+    superseded]}` (failed is in neither set), and a new first row in fields.status.amendment_log, one flow-style line:
+    {date: <build date>, semantic_break: false, change_class: field_add, summary: "PLAN-rec-vocabularies-one-source
+    (rec-6158): status declares its open and resolved sets; the writer's STATUS_TRANSITIONS sets are held equal to
+    them.", migration_story: "Declaration only; every reader keeps the same values."}. The file is NEAR_CAP (headroom
+    4 lines); these two lines are the whole delta. No other key changes; the field_semantics projection is unchanged
+    (the generator projects no status_sets; VP 4 proves it).
+- file: scripts/contracts_schema.py
+  action: Modify
+  purpose: >-
+    FieldSpec (extra="forbid") gains `status_sets: dict[str, list[str]] | None = None` beside `derivation`, so
+    load_contract accepts the new key; without it load_contract raises "Extra inputs are not permitted" (critique r1).
+    No other model changes.
+  new_imports: []
 - file: scripts/checks/contracts/_ops_rule_bindings.py
   action: Modify
   purpose: >-
-    New legs, all read by ast or yaml, never by import, each failing closed with a message when its source cannot be
-    read: (a) STATUS_TRANSITIONS["ops_recommendations"] active and resolved sets equal the contract's status_sets open
-    and resolved (_scd2_status takes the inner key), and status_sets is present, its two lists are disjoint subsets of
-    the status vocabulary; (b) src/schemas/rec.py module aliases RecEffort, RecPriority, RecStatus and RecRisk are
-    Literal subscripts equal to the contract's effort, priority, status and risk accepted_values, and RecRecord.status
-    is annotated with RecStatus (_model_status resolves the alias); (c) in docs/contracts/personas/plan_agent.yaml and
-    implement_agent.yaml the output-schema effort, priority and risk enums, and in code_reviewer.yaml the effort and
-    risk enums, equal the contract's values (a missing expected enum is an error; code_reviewer severity is a separate
-    vocabulary and is not bound); (d) every `status = '<value>'` literal in src/common/ducklake_named_reads.py names a
-    contract status value; (e) the resolved-set copies RESOLVED_REC_STATUSES in
-    scripts/convergence_health/budget_ingest.py and sensor_liveness_episodes.py and _BOUND_STATUSES in
-    scripts/ops_portal/closure_gate.py equal the contract's status_sets resolved (their files are not edited: see
-    context, Selection breadth). binding_errors returns the new legs after the existing two. The module docstring names the
-    legs. Stays under its SLOC budget (161 lines today).
-  new_imports: []
-- file: scripts/checks/contracts/_manifest.py
-  action: Modify
-  purpose: >-
-    validate_ops_rule_source's pre_globs gain docs/contracts/personas/plan_agent.yaml,
-    docs/contracts/personas/implement_agent.yaml and docs/contracts/personas/code_reviewer.yaml (leg (c) reads them;
-    docs/contracts/*.yaml does not reach the subfolder), and scripts/convergence_health/budget_ingest.py,
-    scripts/convergence_health/sensor_liveness_episodes.py and scripts/ops_portal/closure_gate.py (leg (e)).
-    src/common/ducklake_named_reads.py is already listed.
-- file: src/schemas/rec.py
-  action: Modify
-  purpose: >-
-    Module-level aliases RecEffort = Literal["XS", "S", "M", "L", "XL"], RecPriority = Literal["Critical", "High",
-    "Medium", "Low"], RecStatus = Literal["open", "closed", "failed", "declined", "superseded"], RecRisk =
-    Literal["low", "medium", "high"]. RecPayload's four fields read Annotated[RecX, ..., DqAcceptedValues(values=get_args(RecX))]
-    (each list written once); RecRecord.status is annotated RecStatus. No value, marker or default changes. Not
-    Lambda-bundled (no build-lambda manifest names src/schemas).
+    New legs, all read by ast, yaml or text, never by import; each failing closed with a message naming its source
+    when the source cannot be read. Outcome per input form:
+    (a) writer sets. status_sets is read from raw_fields["status"]. Absent, not a mapping, missing the open or the
+    resolved key, a value that is not a list of strings, the two lists overlapping, or a value outside the status
+    vocabulary: each an error. STATUS_TRANSITIONS["ops_recommendations"] "active" must equal status_sets open and
+    "resolved" must equal status_sets resolved (_scd2_status takes the inner key; an unreadable or computed set is
+    the existing "could not read" error).
+    (b) rec model. src/schemas/rec.py is not edited. In RecPayload, each of effort, priority, status and risk must be
+    Annotated with an inline Literal[...] and a DqAcceptedValues(values=(...)) literal, and both must equal the
+    contract's accepted_values for that field; RecRecord.status's Literal must equal the status vocabulary. A field
+    missing, an annotation that is not this shape (an alias name, a computed value), or a drifted list: each an
+    error naming the field and which half.
+    (c) personas. In docs/contracts/personas/plan_agent.yaml and implement_agent.yaml the output-schema effort,
+    priority and risk enums, and in code_reviewer.yaml the effort and risk enums (found by walking the yaml for those
+    keys with an `enum` list), must equal the contract's values; an expected enum not found, or an unreadable file, is
+    an error. code_reviewer severity is a separate vocabulary and is not bound.
+    (d) reader SQL. Over the text of src/common/ducklake_named_reads.py, every match of
+    `\bstatus\s*(?:=|<>|!=)\s*'([^']*)'` (any spacing) and every quoted value inside `\bstatus\s+(?:NOT\s+)?IN\s*\(`
+    ... `)` must be a contract status value; otherwise an error naming the value. Declared out of scope by name: values
+    built at run time (f-string or parameter) are not seen, and the leg scans the whole module, so a future status
+    literal for ops_decisions or ops_priority_queue in this module would be refused (none exists today: their verbs
+    at lines 296-309 carry none); that author narrows the leg then.
+    binding_errors returns the new legs after the existing two; the module docstring names them.
   new_imports: []
 - file: scripts/ops_portal/cli.py
   action: Modify
   purpose: >-
-    _build_parser reads the choices for --effort, --priority, --risk and --status from load_field_semantics()
-    ["ops_tables"]["ops_recommendations"]["columns"][<field>]["accepted_values"] (a function-local import of
-    src.common.ducklake_scd2_schema.load_field_semantics inside _build_parser, so nothing is read at module import);
-    an unreadable projection raises at parser build, never falls back to a literal. --verification-tier and
-    --execution_result choices are out of scope and stay.
-  new_imports: [src.common.ducklake_scd2_schema.load_field_semantics]
+    _build_parser reads the choices for --effort, --priority, --risk and --status from the contract itself:
+    contract_rules.load_yaml(current() / CONTRACTS_REL / "ops_recommendations.yaml")["fields"][<field>]["dq_intent"]
+    ["accepted_values"]["values"], read inside _build_parser (nothing is read at module import). An unreadable file or
+    a missing key raises at parser build, never falls back to a literal. Not through load_field_semantics: importing
+    src.common into scripts/ops_portal/** leaves src/common outside validate_merge_step's and
+    validate_post_merge_proof's pre_globs (plan_obligations), and the manifest edit that cures it breaches the fast
+    tier. --verification-tier and --execution_result choices are out of scope and stay.
+  new_imports: [scripts.contract_rules, scripts.paths]
 - file: scripts/ci_rca/red_overlap.py
   action: Modify
   purpose: _OPEN_STATES = STATUS_TRANSITIONS["ops_recommendations"]["active"] (import from src.common.ducklake_scd2_schema); behaviour unchanged.
-  new_imports: [src.common.ducklake_scd2_schema.STATUS_TRANSITIONS]
+  new_imports: [src.common.ducklake_scd2_schema]
 - file: scripts/preflight/recs_signals_source.py
   action: Modify
   purpose: _OPEN_STATES = STATUS_TRANSITIONS["ops_recommendations"]["active"]; behaviour unchanged.
-  new_imports: [src.common.ducklake_scd2_schema.STATUS_TRANSITIONS]
+  new_imports: [src.common.ducklake_scd2_schema]
 - file: scripts/preflight/reversal_reviews.py
   action: Modify
   purpose: _OPEN = STATUS_TRANSITIONS["ops_recommendations"]["active"]; behaviour unchanged.
-  new_imports: [src.common.ducklake_scd2_schema.STATUS_TRANSITIONS]
+  new_imports: [src.common.ducklake_scd2_schema]
+- file: scripts/convergence_health/budget_ingest.py
+  action: Modify
+  purpose: >-
+    RESOLVED_REC_STATUSES = STATUS_TRANSITIONS["ops_recommendations"]["resolved"] (public name kept: tests and
+    sensor_liveness re-export it); the "mirrored rather than imported" comment goes. SLOC-neutral (465 of 500).
+  new_imports: [src.common.ducklake_scd2_schema]
+- file: scripts/convergence_health/sensor_liveness_episodes.py
+  action: Modify
+  purpose: RESOLVED_REC_STATUSES = STATUS_TRANSITIONS["ops_recommendations"]["resolved"]; the mirror comment goes.
+  new_imports: [src.common.ducklake_scd2_schema]
+- file: scripts/ops_portal/closure_gate.py
+  action: Modify
+  purpose: >-
+    The module constant _BOUND_STATUSES is replaced by an lru_cached _bound_statuses() returning
+    frozenset(yaml.safe_load((current() / CONTRACTS_REL / "ops_recommendations.yaml").read_text(encoding="utf-8"))
+    ["fields"]["status"]["status_sets"]["resolved"]), read at first call (never at import), with yaml (third-party) and
+    CONTRACTS_REL from the already-imported scripts.paths; its two call sites (the two bound-transition guards) call
+    it. A missing file or key raises at call, never falls back. Neither a STATUS_TRANSITIONS nor a scripts.contract_rules
+    import: closure_gate is in validate_merge_step's and validate_post_merge_proof's closures, whose pre_globs cover
+    neither src/common nor scripts/contract_rules.py (context, Gated closures).
+  new_imports: []
+- file: tests/ops_data_portal/test_closure_gate.py
+  action: Modify
+  purpose: >-
+    New module-level test_bound_statuses_read_the_contract: with the contract read patched to a status_sets resolved
+    of [closed], _bound_statuses() is {closed} (cache cleared before and after); unpatched it equals
+    STATUS_TRANSITIONS["ops_recommendations"]["resolved"].
+  new_imports: []
+- file: tests/test_contracts_schema.py
+  action: Modify
+  purpose: >-
+    New module-level test_field_spec_accepts_status_sets: FieldSpec accepts {"type": "str", "status_sets": {"open":
+    ["open"]}} and keeps the value; an unknown sibling key is still refused (extra="forbid" unchanged).
+  new_imports: []
 - file: tests/checks/contracts/test_validate_ops_rule_source.py
   action: Modify
   purpose: >-
-    _FILES gains the three persona files, src/common/ducklake_named_reads.py and the three leg (e) script files. New
+    _FILES gains the three persona files and src/common/ducklake_named_reads.py. New module-level
     test_effort_priority_risk_vocabularies_equal_contract, parametrized over effort, priority and risk: in a _make_root
     copy, the contract's accepted_values for the field lose their last value; _run fails, and the failure names
-    src/schemas/rec.py's alias and every persona file that carries that field (two for priority, three for effort and
-    risk). Kept compact: the file is 461 lines and stays under its 500 SLOC cap.
+    src/schemas/rec.py and every persona file that carries that field (two for priority, three for effort and risk).
+    Kept compact (369 of 500 SLOC today).
   new_imports: []
 - file: tests/checks/contracts/test__ops_rule_bindings.py
   action: Modify
   purpose: >-
-    _SOURCES gains the persona files, ducklake_named_reads.py and the three leg (e) script files. New: test_status_sets_equal_the_writer (moving
-    resolved or open in the writer copy fails; a missing status_sets, overlapping sets, or a set value outside the
-    vocabulary fail); test_rec_model_aliases_fail_closed (alias missing, alias not a Literal, RecRecord.status not
-    annotated RecStatus each give a message); test_persona_enum_missing_fails (an expected enum removed from a persona
-    copy fails); test_named_read_status_literal_outside_vocabulary_fails (appending `status = 'in_progress'` to the
-    named-reads copy fails); test_resolved_mirror_drift_fails (adding "failed" to each leg (e) copy in turn fails,
-    naming the file). test_status_sources_fail_closed keeps every assertion; its rec.py breakage still reports
-    "could not read the RecRecord status Literal".
+    _SOURCES gains the persona files and ducklake_named_reads.py. New module-level tests:
+    test_status_sets_equal_the_writer (parametrized over: writer resolved set moved, writer active set moved,
+    status_sets absent, resolved key missing, open given as a string, the two sets overlapping, a value outside the
+    vocabulary; each gives an error); test_rec_model_fields_bound (parametrized over: a RecPayload Literal drifted, its
+    DqAcceptedValues drifted, the risk field annotated with an alias name, the field removed; each gives an error
+    naming the field); test_persona_enum_missing_fails (an expected enum removed from a persona copy);
+    test_named_read_status_literals (parametrized over appended `status='in_progress'`, `status <> 'paused'` and
+    `status IN ('open', 'paused')`; each refused). test_status_sources_fail_closed keeps every assertion.
   new_imports: []
 - file: tests/ops_data_portal/test_cli.py
   action: Modify
   purpose: >-
-    New test_rec_enum_choices_read_the_contract_projection: monkeypatch
-    src.common.ducklake_scd2_schema.load_field_semantics to a projection whose effort, priority, risk and status
-    accepted_values differ from today's; the parser's choices for the four flags equal the patched lists.
+    New module-level test_rec_enum_choices_read_the_contract: monkeypatch scripts.ops_portal.cli's contract read (the
+    contract_rules.load_yaml it calls) to a contract whose effort, priority, risk and status values differ from
+    today's; the parser's choices for the four flags equal the patched lists.
   new_imports: []
 bundled_recommendations: [rec-6158]
-followon_recs: [rec-6227]
+followon_recs: [rec-6228]
 infrastructure_dependencies: []
 acceptance_criteria:
 - rec-6158's acceptance holds - cli.py no longer spells the priority choices, and test_effort_priority_risk_vocabularies_equal_contract passes.
-- red_overlap, recs_signals_source and reversal_reviews read the open set from the writer (VP 3 grep); the three resolved-set copies are held equal to the contract (leg (e)).
-- validate_ops_rule_source fails when the writer's sets, the rec model aliases, a persona enum or a named-read status literal drifts from the contract (tests per leg).
-- No Lambda-bundled file changes and the field_semantics projection is unchanged (VP 4), so nothing deploys.
+- Six script readers hold no open or resolved status literal - five read the writer's STATUS_TRANSITIONS and closure_gate reads the contract's status_sets (VP 3 grep).
+- validate_ops_rule_source fails when the writer's sets, a rec model list, a persona enum or a named-read status literal drifts from the contract (tests per leg and input form).
+- No file under src/ or config/lambda changes and the field_semantics projection is unchanged (VP 4), so no Lambda artifact changes and nothing deploys.
 - No new test file, check or CI job.
 verification_plan:
 - step: 1
   phase: pre-deploy
   action: The new nodes pass.
   command: bin/venv-python -m pytest tests/checks/contracts/test_validate_ops_rule_source.py::test_effort_priority_risk_vocabularies_equal_contract
-    tests/checks/contracts/test__ops_rule_bindings.py::test_status_sets_equal_the_writer tests/checks/contracts/test__ops_rule_bindings.py::test_rec_model_aliases_fail_closed
-    tests/checks/contracts/test__ops_rule_bindings.py::test_persona_enum_missing_fails tests/checks/contracts/test__ops_rule_bindings.py::test_named_read_status_literal_outside_vocabulary_fails
-    tests/checks/contracts/test__ops_rule_bindings.py::test_resolved_mirror_drift_fails
-    tests/ops_data_portal/test_cli.py::test_rec_enum_choices_read_the_contract_projection -q
-  expected: exit 0, nine passed (the acceptance node is three cases), no failure, error or skip
+    tests/checks/contracts/test__ops_rule_bindings.py::test_status_sets_equal_the_writer tests/checks/contracts/test__ops_rule_bindings.py::test_rec_model_fields_bound
+    tests/checks/contracts/test__ops_rule_bindings.py::test_persona_enum_missing_fails tests/checks/contracts/test__ops_rule_bindings.py::test_named_read_status_literals
+    tests/test_contracts_schema.py::test_field_spec_accepts_status_sets tests/ops_data_portal/test_cli.py::test_rec_enum_choices_read_the_contract
+    tests/ops_data_portal/test_closure_gate.py::test_bound_statuses_read_the_contract -q
+  expected: exit 0, every selected case passed, no failure, error or skip
   fix_if: a node fails; fix the source, never the assertion
   hermetic: false
   graduation: waive
@@ -137,24 +173,24 @@ verification_plan:
   phase: pre-deploy
   action: Red-before - the discriminating nodes fail against the merge-base sources.
   command: git fetch origin main --quiet && R=$(pwd) && W=$(mktemp -d) && git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
-    && for f in tests/checks/contracts/test_validate_ops_rule_source.py tests/checks/contracts/test__ops_rule_bindings.py tests/ops_data_portal/test_cli.py;
-    do cp "$f" "$W/$f"; done && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest
+    && for f in tests/checks/contracts/test_validate_ops_rule_source.py tests/checks/contracts/test__ops_rule_bindings.py tests/test_contracts_schema.py
+    tests/ops_data_portal/test_cli.py; do cp "$f" "$W/$f"; done && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest
     tests/checks/contracts/test_validate_ops_rule_source.py::test_effort_priority_risk_vocabularies_equal_contract
-    tests/checks/contracts/test__ops_rule_bindings.py::test_status_sets_equal_the_writer
-    tests/checks/contracts/test__ops_rule_bindings.py::test_persona_enum_missing_fails
-    tests/checks/contracts/test__ops_rule_bindings.py::test_named_read_status_literal_outside_vocabulary_fails
-    tests/checks/contracts/test__ops_rule_bindings.py::test_resolved_mirror_drift_fails
-    tests/ops_data_portal/test_cli.py::test_rec_enum_choices_read_the_contract_projection -q; echo "rc=$?"); git worktree remove --force "$W"
-  expected: every selected case fails or errors on an assertion or a missing binding attribute (eight cases), none passes, and a nonzero rc prints; the worktree is removed and the checkout is untouched
+    tests/checks/contracts/test__ops_rule_bindings.py::test_status_sets_equal_the_writer tests/checks/contracts/test__ops_rule_bindings.py::test_rec_model_fields_bound
+    tests/checks/contracts/test__ops_rule_bindings.py::test_persona_enum_missing_fails tests/checks/contracts/test__ops_rule_bindings.py::test_named_read_status_literals
+    tests/test_contracts_schema.py::test_field_spec_accepts_status_sets tests/ops_data_portal/test_cli.py::test_rec_enum_choices_read_the_contract
+    -q; echo "rc=$?"); git worktree remove --force "$W"
+  expected: no selected case passes (each fails on an assertion, a refused key or a missing binding attribute), a nonzero rc prints, the worktree is removed and the checkout is untouched
   fix_if: a case passes on the merge base; it does not discriminate, so tighten it
   hermetic: false
   graduation: waive
   graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
 - step: 3
   phase: pre-deploy
-  action: rec-6158's acceptance holds and the three open-set readers hold no literal.
-  command: '! grep -q ''choices=\["Critical", "High"'' scripts/ops_portal/cli.py && ! grep -nE "\(\"open\",\)"
-    scripts/ci_rca/red_overlap.py scripts/preflight/recs_signals_source.py scripts/preflight/reversal_reviews.py && bin/venv-python -m pytest -q
+  action: rec-6158's acceptance holds and the six readers hold no status-set literal.
+  command: '! grep -q ''choices=\["Critical", "High"'' scripts/ops_portal/cli.py && ! grep -nE "\(\"open\",\)|\{\"closed\", \"declined\", \"superseded\"\}"
+    scripts/ci_rca/red_overlap.py scripts/preflight/recs_signals_source.py scripts/preflight/reversal_reviews.py scripts/convergence_health/budget_ingest.py
+    scripts/convergence_health/sensor_liveness_episodes.py scripts/ops_portal/closure_gate.py && bin/venv-python -m pytest -q
     tests/checks/contracts/test_validate_ops_rule_source.py::test_effort_priority_risk_vocabularies_equal_contract && echo swept'
   expected: exit 0 and prints swept
   fix_if: a literal remains; replace it with the read, never re-spell it to dodge the grep
@@ -163,15 +199,14 @@ verification_plan:
   graduation_waiver_reason: the rec's closure probe; the tests of step 1 hold the behaviour for good
 - step: 4
   phase: pre-deploy
-  action: Every touched suite passes whole, the projection is unchanged, and no Lambda-bundled file changed.
+  action: Every touched suite passes whole, the projection is unchanged, and nothing under src/ or config/lambda changed.
   command: bin/venv-python -m pytest tests/checks/contracts/test_validate_ops_rule_source.py tests/checks/contracts/test__ops_rule_bindings.py
-    tests/ops_data_portal/test_cli.py tests/test_rec.py tests/checks/ops_governance/test_validate_pydantic_yaml_drift.py tests/test_ci_rca_red_overlap.py
-    tests/session/preflight/test_recs_signals_source.py tests/test_reversal_reviews.py tests/convergence_health/budget_ingest/test_dedupe.py
-    tests/convergence_health/test_sensor_liveness.py tests/convergence_health/test_sensor_liveness_episodes.py tests/test_ducklake_named_reads.py -q
-    && bin/venv-python -m scripts.schema_to_field_semantics --check && git fetch origin main --quiet
-    && git diff --quiet origin/main -- src/common config/lambda && echo unchanged
+    tests/ops_data_portal/test_cli.py tests/test_contracts_schema.py tests/test_rec.py tests/test_ci_rca_red_overlap.py tests/session/preflight/test_recs_signals_source.py
+    tests/test_reversal_reviews.py tests/convergence_health/budget_ingest/test_dedupe.py tests/convergence_health/test_sensor_liveness.py
+    tests/convergence_health/test_sensor_liveness_episodes.py tests/test_ducklake_named_reads.py tests/ops_data_portal/test_closure_gate.py -q && bin/venv-python -m scripts.schema_to_field_semantics
+    --check && git fetch origin main --quiet && git diff --quiet origin/main -- src config/lambda && echo unchanged
   expected: exit 0, no failures, the generator check passes, then prints unchanged
-  fix_if: a node fails (fix the source, never the assertion); the projection or a src/common or config/lambda file differs - revert it, this plan deploys nothing
+  fix_if: a node fails (fix the source, never the assertion); the projection or a src/ or config/lambda file differs - revert it, this plan deploys nothing
   hermetic: false
   graduation: waive
   graduation_waiver_reason: whole-file suites already in the fast and full tiers; the diff half is PR-relative
@@ -191,40 +226,45 @@ test_obligations:
   test_selector: tests/checks/contracts/test_validate_ops_rule_source.py::test_effort_priority_risk_vocabularies_equal_contract
   red_green_expectation: red before (no leg; the drifted contract passes), green after
 - source: scripts/checks/contracts/_ops_rule_bindings.py
-  behavior: the writer's active and resolved sets equal the contract's status_sets, which are disjoint subsets of the vocabulary
+  behavior: the writer's active and resolved sets equal the contract's status_sets; every malformed status_sets form is refused
   verification_step: 1
   test_selector: tests/checks/contracts/test__ops_rule_bindings.py::test_status_sets_equal_the_writer
   red_green_expectation: red before (no status_sets leg), green after
 - source: scripts/checks/contracts/_ops_rule_bindings.py
-  behavior: the rec model alias reader fails closed
+  behavior: each RecPayload rec-enum field and RecRecord.status is bound in shape and value
   verification_step: 1
-  test_selector: tests/checks/contracts/test__ops_rule_bindings.py::test_rec_model_aliases_fail_closed
-  red_green_expectation: green only after (the aliases are new); its discrimination is the acceptance node's
+  test_selector: tests/checks/contracts/test__ops_rule_bindings.py::test_rec_model_fields_bound
+  red_green_expectation: red before (no leg), green after
 - source: scripts/checks/contracts/_ops_rule_bindings.py
   behavior: a missing persona enum fails
   verification_step: 1
   test_selector: tests/checks/contracts/test__ops_rule_bindings.py::test_persona_enum_missing_fails
   red_green_expectation: red before, green after
 - source: scripts/checks/contracts/_ops_rule_bindings.py
-  behavior: a named-read status literal outside the contract vocabulary fails
+  behavior: a named-read status literal outside the contract vocabulary fails in the =, <> and IN forms at any spacing
   verification_step: 1
-  test_selector: tests/checks/contracts/test__ops_rule_bindings.py::test_named_read_status_literal_outside_vocabulary_fails
+  test_selector: tests/checks/contracts/test__ops_rule_bindings.py::test_named_read_status_literals
   red_green_expectation: red before, green after
+- source: scripts/contracts_schema.py
+  behavior: FieldSpec accepts status_sets and still refuses unknown keys
+  verification_step: 1
+  test_selector: tests/test_contracts_schema.py::test_field_spec_accepts_status_sets
+  red_green_expectation: red before (extra inputs are not permitted), green after
+- source: docs/contracts/ops_recommendations.yaml
+  behavior: status declares its open and resolved sets
+  verification_step: 1
+  test_selector: tests/checks/contracts/test__ops_rule_bindings.py::test_status_sets_equal_the_writer
+  red_green_expectation: red before (no status_sets), green after
+- source: scripts/ops_portal/closure_gate.py
+  behavior: the bound (resolved) set is read from the contract's status_sets
+  verification_step: 1
+  test_selector: tests/ops_data_portal/test_closure_gate.py::test_bound_statuses_read_the_contract
+  red_green_expectation: red before (no _bound_statuses), green after
 - source: scripts/ops_portal/cli.py
-  behavior: effort, priority, risk and status choices come from the contract projection
+  behavior: effort, priority, risk and status choices come from the contract
   verification_step: 1
-  test_selector: tests/ops_data_portal/test_cli.py::test_rec_enum_choices_read_the_contract_projection
+  test_selector: tests/ops_data_portal/test_cli.py::test_rec_enum_choices_read_the_contract
   red_green_expectation: red before (the literal choices ignore the patch), green after
-- source: scripts/checks/contracts/_ops_rule_bindings.py
-  behavior: a resolved-set copy in budget_ingest, sensor_liveness_episodes or closure_gate that drifts from the contract fails
-  verification_step: 1
-  test_selector: tests/checks/contracts/test__ops_rule_bindings.py::test_resolved_mirror_drift_fails
-  red_green_expectation: red before (no leg), green after
-- source: src/schemas/rec.py
-  behavior: the model accepts and refuses the same values; each list is written once
-  verification_step: 5
-  command: bin/venv-python -m scripts.validate
-  waiver_reason: A same-value refactor; the existing model and drift suites hold its behaviour and the acceptance node holds its values.
 - source: scripts/ci_rca/red_overlap.py
   behavior: open set read from the writer, values unchanged
   verification_step: 5
@@ -240,38 +280,64 @@ test_obligations:
   verification_step: 5
   command: bin/venv-python -m scripts.validate
   waiver_reason: Same-value refactor; test_in_progress_owner_does_not_own_a_review holds the open set.
-- source: scripts/checks/contracts/_manifest.py
-  behavior: the check reruns when a persona file it reads changes
+- source: scripts/convergence_health/budget_ingest.py
+  behavior: resolved set read from the writer, values unchanged
   verification_step: 5
   command: bin/venv-python -m scripts.validate
-  waiver_reason: Glob registration only; the manifest closure checks in the presubmit tiers hold it.
-- source: docs/contracts/ops_recommendations.yaml
-  behavior: status declares its open and resolved sets
-  verification_step: 1
-  test_selector: tests/checks/contracts/test__ops_rule_bindings.py::test_status_sets_equal_the_writer
-  red_green_expectation: red before (no status_sets), green after
+  waiver_reason: Same-value refactor; the existing pin (test_dedupe.py) and the parametrized resolved-status dedupe cases hold it.
+- source: scripts/convergence_health/sensor_liveness_episodes.py
+  behavior: resolved set read from the writer, values unchanged
+  verification_step: 5
+  command: bin/venv-python -m scripts.validate
+  waiver_reason: Same-value refactor; the existing pins in test_sensor_liveness.py and test_sensor_liveness_episodes.py hold it.
 weakening_dispositions: []
 constraints:
-- No new test file, check or CI job (operator ruling 2026-12-08); tests go in the existing files named in scope.
-- No edit under src/common or config/lambda; nothing deploys. STATUS_TRANSITIONS stays the writer's runtime copy, held equal (rec-5593 note, Decision 210 cl.3).
+- No new test file, check or CI job (operator ruling 2026-12-08); tests go in the existing files named in scope, at module level.
+- No edit under src/ or config/lambda, and scripts/checks/contracts/_manifest.py is not edited (its pre_globs already reach the persona files through docs/contracts/*.yaml, src/schemas/rec.py and ducklake_named_reads.py); nothing deploys. STATUS_TRANSITIONS stays the writer's runtime copy, held equal (Decision 210 cl.3).
 - No persona contract is edited (a persona edit triggers an image rebuild); the leg only reads them.
-- tests/checks/contracts/test_validate_ops_rule_source.py is at 461 lines; only the acceptance node goes there and the file stays under 500 SLOC.
+- docs/contracts/ops_recommendations.yaml grows by exactly two lines (NEAR_CAP, headroom 4).
 - Never weaken an assertion to pass (Decision 235).
 context:
-- Approach and approval - /mnt/project-files/code-list-copies/rec-6158/APPROACH.md (blind Fable consult advisor-brief/ADVICE.md, all points adopted); operator "write the plan" 2026-12-11 15:38Z. No fork for the operator; no gated wording (ops_recommendations.yaml is notice class).
+- Approach and approval - /mnt/project-files/code-list-copies/rec-6158/APPROACH.md (blind Fable consult advisor-brief/ADVICE.md); operator "write the plan" 2026-12-11 15:38Z. No fork for the operator; no gated wording (ops_recommendations.yaml is notice class).
+- 'Gated closures - plan_obligations refuses a src.common import from scripts/ops_portal/** (validate_merge_step and validate_post_merge_proof pre_globs); adding the globs to scripts/checks/verification/_manifest.py measured a fast-tier breach (n_selected 362). So cli.py reads the contract through scripts.contract_rules (outside those closures) and closure_gate.py reads it with yaml and scripts.paths, which it already imports (scout r2 resolution).'
+- 'Revised at critique r1 - rec.py is no longer edited (it sits in the active data-pipeline bundle through includes src/; leg (b) binds its existing literals instead); scripts/contracts_schema.py joins scope (FieldSpec is extra="forbid"); the _manifest.py edit is dropped (redundant globs, and it drove the measured breadth). With that, the five readers outside scripts/ops_portal import and the round-0 follow-on rec-6227 is declined as no longer needed.'
+- 'Selection breadth - selection_budget on this scope (2026-12-11) - n_selected 161, test half 198-762s of 1110s, breadth_waived: breadth_waived declared.'
 - Left with notice - the reader Lambda's `status = 'open'` predicates stay literal (templating needs a deploy for no gain); leg (d) holds each to the vocabulary. scripts/preflight/ci_rca_signals.py (490/500 SLOC) keeps its inline `== "open"` single-value matches. code_reviewer severity reuses the priority words but is a separate vocabulary. _RECS_BY_TAG_STATUSES is already held equal by tests/test_ducklake_named_reads.py::test_recs_by_tag_status_vocabulary_matches_ops_contract (rec-6155) and gets no second leg.
-- 'Selection breadth (settled with notice, delivery mechanics) - selection_budget on the approach''s full scope predicted a fast-tier breach (n_selected 338, test half up to 1185s of 1110s); editing budget_ingest.py and closure_gate.py drove it over. So the three resolved-set copies stay where they are and leg (e) holds them equal (the rec''s own "held equal" route), and only the three open-set readers import. This scope measures breadth_waived (n_selected 305, test half 276-1054s of 1110s): breadth_waived declared.'
-- Import note - red_overlap, recs_signals_source and reversal_reviews now import src.common.ducklake_scd2_schema (write_validators already does); the "mirrored to keep the import graph free" comments were convention, no .importlinter contract forbids it (checked).
+- 'Deferred with notice (scout WARN dec:301 cl.4) - copies kept where the reader could read the registry: src/schemas/rec.py''s Literal and DqAcceptedValues lists (static typing needs a literal, src.schemas may import no first-party package, and the file is Lambda-bundled) (each held equal by validate_ops_rule_source, which T4.40 c51''s wording asks for); and ci_rca_signals.py''s three inline "open" matches, which no leg binds: adding the file breaches the fast tier (measured) and it is NEAR_CAP, so its owning rec is rec-6228 (filed, depends on rec-6158). STATUS_TRANSITIONS stays the writer''s runtime copy (dec:210 cl.3), held equal.'
+- Import note - the five readers now import src.common.ducklake_scd2_schema (write_validators already does); the "mirrored to keep the import graph free" comments were convention, no .importlinter contract forbids it (checked).
 - 'Depends on rec-6155''s build (#2946, merged 68775822) - the open set is ("open",) everywhere.'
-- Overlap - unbuilt PLAN-preflight-reads-through-resolver edits scripts/preflight files (not the lines here); whichever builds second rebases.
-- 'Deferred with notice (scout WARN dec:301 cl.4) - copies kept where the reader could read the registry: the three resolved-set copies (fast-tier breadth, above; follow-on rec-6227 makes them import once breadth allows), src/schemas/rec.py''s Literal aliases (static typing needs a literal; src.schemas may import no first-party package), ci_rca_signals.py''s inline "open" (single value, NEAR_CAP). Each is held equal by validate_ops_rule_source, which T4.40 c51''s wording asks for. STATUS_TRANSITIONS stays the writer''s runtime copy (dec:210 cl.3), held equal.'
+- Overlap - unbuilt PLAN-merge-annotate-producer scopes scripts/checks/contracts/_manifest.py, which this plan no longer edits. Unbuilt PLAN-preflight-reads-through-resolver edits scripts/preflight files (other lines); whichever builds second rebases.
+- Graduated shards kept - cli-repair-dependency-tokens-verb, ops-row-rules-ratchet, ops-rule-source-parity, ops-yaml-no-write-time-role, portal-cli-dry-run-rejected-outside-purge, portal-cli-file-rec-risk-optional, portal-cli-update-rec-field-fidelity, ci-rca-confirmed-repair-track, closure-stamp-containment, closure-stamp-contract-parity, trailer-acceptance-verdict-refuses-non-holds, trailer-gate-merge-leg-predicate, contract-per-write-attribute, none-grandfathered-kind-unrepresentable (their nodes are unchanged and keep passing).
 - Red-overlap deferral - red_overlap exit 1 (2026-12-11), blocked by rec-6174 and rec-6207, each slo_breached with shared paths none. This plan repairs neither (both untagged here). The build's hand-off waits for a green main full tier (Decision 163).
-- 'Decision-scout verdict + CITE list (verbatim decision ids) - round 1 FLAGS_FOUND (WARN dec:301 cl.4, deferred above); CITE dec:210, dec:301. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves NS.5 4/5.'
+- 'Decision-scout verdict + CITE list (verbatim decision ids) - round 3 FLAGS_FOUND (WARN dec:301 cl.4: ci_rca_signals only, deferred to rec-6228, above); round 2 the same WARN on closure_gate, which now reads the contract; round 1 FLAGS_FOUND (same WARN). CITE dec:210, dec:301. Decisions triaged: 255 of 255. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves NS.5 4/5.'
 gate_rounds:
 - gate: decision-scout
   round: 1
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:b7bbc1cdf87bc11a08266965237bf4c01ab70b9b04179ccb834a91cecb48b7be
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 4
+  nits: 5
+  findings:
+  - {id: "5d:scope.ops_recommendations", severity: blocking, origin: mechanical, anchor: "scope[docs/contracts/ops_recommendations.yaml]", subject: "FieldSpec is extra=forbid; scripts/contracts_schema.py added to scope with a test", disposition: fixed}
+  - {id: "5b:registry_shard_disposition", severity: blocking, origin: mechanical, anchor: "context[Graduated shards kept]", subject: "seven graduated shards named as kept", disposition: fixed}
+  - {id: "12b-12m:scope.rec_py", severity: blocking, origin: mechanical, anchor: "scope[src/schemas/rec.py]", subject: "rec.py is in the data-pipeline bundle; edit dropped, leg (b) binds its literals, AC4 and VP 4 cover src/", disposition: fixed}
+  - {id: "5c:scope.ops_rule_bindings.legs", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/contracts/_ops_rule_bindings.py]", subject: "outcome stated per input form for legs (a), (b), (d); out-of-scope forms named; tests per refused form", disposition: fixed}
+  - {id: "12n:scope.headroom", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/ops_recommendations.yaml]", subject: "two flow-style lines stated; _manifest.py no longer edited", disposition: applied-wording}
+  - {id: "5d:scope.manifest_globs", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/_manifest.py]", subject: "redundant globs; manifest edit dropped", disposition: applied-wording}
+  - {id: "nit:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "steps rewritten to the revised scope", disposition: applied-wording}
+  - {id: "nit:context.overlap", severity: nit, origin: mechanical, anchor: "context[Overlap]", subject: "merge-annotate-producer named", disposition: applied-wording}
+  - {id: "nit:vp1.counts", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "counts dropped from expected; new tests module-level", disposition: applied-wording}
+- gate: decision-scout
+  round: 2
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:7296788c7caf5b1633cff33ad62d86d315c50d0d3dea0cc8d35f41bccbe8d23f
+- gate: decision-scout
+  round: 3
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:410702a4c320dee4a81a7e9c82375101b6b62c878eb3a65900d559b26c01a4f1
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -279,10 +345,10 @@ pre_implementation_checklist:
 - All files in scope located and readable
 - Acceptance criteria understood and verifiable
 execution_steps:
-- Contract key and amendment row.
-- rec.py aliases; then _ops_rule_bindings legs (a)-(d) and the manifest pre_globs.
-- The six script reads; cli.py choices.
-- The three test files as scope says.
+- Contract key and amendment row (two lines); FieldSpec status_sets.
+- _ops_rule_bindings legs (a)-(d).
+- The five reader imports; closure_gate and cli.py contract reads.
+- The four test files as scope says.
 - Execute Verification Plan steps 1-5 - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55).
 - 'Report: what was implemented, verification results; the build PR carries Resolves: rec-6158.'
 rollback: Revert the build commit; nothing was deployed.
