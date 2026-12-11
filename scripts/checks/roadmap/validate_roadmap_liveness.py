@@ -23,12 +23,17 @@ import re
 import yaml
 
 from scripts.checks import _common, _marker_guard, registry
+from scripts.paths import role_rel
 from scripts.platform_roadmap_liveness import toxic_node_ids
 from scripts.platform_roadmap_models import RoadmapDocument, TierItem
 from scripts.platform_roadmap_state import load as load_roadmap_document
 from scripts.roadmap import roadmap_archive
 
-_BASELINE_REL_PATH = "config/roadmap_liveness_baseline.yaml"
+
+def _baseline_rel() -> str:
+    return role_rel("roadmap_liveness_baseline")
+
+
 _CONTRACT_REL_PATH = "docs/contracts/roadmap-liveness.yaml"
 _ROADMAP_REL_PATH = "docs/ROADMAP-PLATFORM.yaml"
 
@@ -189,7 +194,7 @@ def validate_roadmap_liveness(failed: list[str]) -> None:
 
     measured_toxic = set(toxic_node_ids(doc))
 
-    baseline_path = _common.ROOT / _BASELINE_REL_PATH
+    baseline_path = _common.ROOT / _baseline_rel()
     current_baseline_text = baseline_path.read_text(encoding="utf-8") if baseline_path.exists() else ""
     current_baseline = set(_load_baseline_entries(current_baseline_text))
 
@@ -198,9 +203,9 @@ def validate_roadmap_liveness(failed: list[str]) -> None:
     uncovered = measured_toxic - current_baseline
     if uncovered:
         violations.append(
-            f"Measured toxic node id(s) {sorted(uncovered)} are absent from {_BASELINE_REL_PATH} -- a "
+            f"Measured toxic node id(s) {sorted(uncovered)} are absent from {_baseline_rel()} -- a "
             "roadmap edit that closes a fresh completion-demanding ring must ADD the newly toxic id(s) to "
-            f"{_BASELINE_REL_PATH} in this PR (the id must also be present in this check's frozen "
+            f"{_baseline_rel()} in this PR (the id must also be present in this check's frozen "
             "_BASELINE_SEED constant -- a config edit alone can never satisfy this leg)."
         )
 
@@ -208,16 +213,16 @@ def validate_roadmap_liveness(failed: list[str]) -> None:
     unrecognized = current_baseline - _BASELINE_SEED
     if unrecognized:
         violations.append(
-            f"{_BASELINE_REL_PATH} carries {sorted(unrecognized)}, which is NOT in this check's frozen "
+            f"{_baseline_rel()} carries {sorted(unrecognized)}, which is NOT in this check's frozen "
             "_BASELINE_SEED constant -- growing the baseline requires editing _BASELINE_SEED in a "
             "reviewed code change; a config-file edit alone can never admit a new member."
         )
 
     # Leg A(c) -- shrink-only diff, SKIP scoped to this sub-leg only.
-    base_text = _marker_guard.default_base_reader(_BASELINE_REL_PATH)
+    base_text = _marker_guard.default_base_reader(_baseline_rel())
     if base_text is None:
         print(
-            f"  SKIP (leg A sub-leg c only): {_BASELINE_REL_PATH} unreachable at origin/main (advisory "
+            f"  SKIP (leg A sub-leg c only): {_baseline_rel()} unreachable at origin/main (advisory "
             "locally, seeding-safe in CI) -- legs A(a)/A(b)/A(d), B and C keep enforcing."
         )
     else:
@@ -225,7 +230,7 @@ def validate_roadmap_liveness(failed: list[str]) -> None:
         grown = current_baseline - base_baseline
         if grown:
             violations.append(
-                f"{_BASELINE_REL_PATH} grew by {sorted(grown)} relative to origin/main -- the baseline is "
+                f"{_baseline_rel()} grew by {sorted(grown)} relative to origin/main -- the baseline is "
                 "shrink-only (no marker escape, Decision 165); an entry may be removed, never (re-)added."
             )
 
@@ -233,8 +238,8 @@ def validate_roadmap_liveness(failed: list[str]) -> None:
     drained = current_baseline - measured_toxic
     if drained:
         violations.append(
-            f"{_BASELINE_REL_PATH} carries {sorted(drained)}, which the live roadmap no longer reports "
-            f"toxic -- remove the drained id(s) from {_BASELINE_REL_PATH} in this PR (the ratchet "
+            f"{_baseline_rel()} carries {sorted(drained)}, which the live roadmap no longer reports "
+            f"toxic -- remove the drained id(s) from {_baseline_rel()} in this PR (the ratchet "
             "tightens, it does not merely refuse to grow)."
         )
 

@@ -26,10 +26,16 @@ from scripts.checks.ci_guards.validate_workflow_dependency_install import (
     _blank_shell_comments,
     _module_to_path,
 )
+from scripts.paths import role_rel
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_REL = ".github/workflows/ci-rca.yml"
-TABLE_REL = "config/agent/ci_rca/coverage.yaml"
+
+
+def table_rel() -> str:
+    return role_rel("ci_rca_coverage")
+
+
 _SMOKE_JOB_IF = "needs.select.outputs.run == 'true'"
 _UNMASKED_STEP_IF = {"", "success()", "!cancelled()"}
 _VERIFY_PREFIX = "bin/venv-python -m scripts.ci_rca.smoke verify "
@@ -156,7 +162,7 @@ class Coverage:
         for key, scan in self.steps.items():
             problems.extend(scan.errors)
             if key not in rows:
-                problems.append(f"step {key}: no row in {TABLE_REL}")
+                problems.append(f"step {key}: no row in {table_rel()}")
         for key, row in rows.items():
             if key not in self.steps:
                 problems.append(f"row {key}: no such step in {WORKFLOW_REL}")
@@ -364,8 +370,9 @@ def _scan_action(directory: str, root: Path, known: list[str], scan: _Scan, wher
         _scan_step(step, directory, root, known, scan, f"{where} -> {manifest}#{index}")
 
 
-def load(workflow: str | Path = WORKFLOW_REL, table: str | Path = TABLE_REL, root: Path | None = None) -> Coverage:
+def load(workflow: str | Path = WORKFLOW_REL, table: str | Path | None = None, root: Path | None = None) -> Coverage:
     base = Path(root) if root is not None else _REPO_ROOT
+    table = table if table is not None else table_rel()
     wf_path = Path(workflow) if Path(workflow).is_absolute() else base / workflow
     tbl_path = Path(table) if Path(table).is_absolute() else base / table
     data = yaml.safe_load(tbl_path.read_text(encoding="utf-8")) if tbl_path.is_file() else None

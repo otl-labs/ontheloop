@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 
 # The COMPLETE scan set (constraints: exactly this list, never scripts/** wholesale -- src/ and
 # tests/ carry unrelated "source": "..." keys (layer, mock, custom-source) that would
@@ -62,7 +63,7 @@ def check_source_registry(failed: list[str]) -> None:
 
     print("\n=== Source registry CI guard ===")
 
-    registry_path = _common.ROOT / "config" / "agent" / "data_quality" / "source_registry.yaml"
+    registry_path = _common.ROOT / role_rel("source_registry")
     if not registry_path.exists():
         print(f"  FAIL: {registry_path} not found -- create source_registry.yaml first")
         failed.append("Source registry CI guard")

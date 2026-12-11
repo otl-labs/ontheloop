@@ -382,7 +382,7 @@ def test_green_and_skipped_junit_have_no_failures(tmp_path: Path) -> None:
 
 
 def test_the_open_start_lost_window_ends_on_the_production_first_judged_day() -> None:
-    config = yaml.safe_load((ROOT / sp.CONFIG).read_text(encoding="utf-8"))
+    config = yaml.safe_load((ROOT / sp.config_rel()).read_text(encoding="utf-8"))
     open_start = [w for w in config["lost_windows"] if "from" not in w]
     assert len(open_start) == 1
     assert open_start[0]["to"].startswith("2026-10-28")
@@ -442,11 +442,11 @@ def test_load_helpers_refuse_unreadable_inputs(tmp_path: Path) -> None:
     with pytest.raises(sp.Unreadable):
         sp.load_config(tmp_path)
     (tmp_path / "config/telemetry").mkdir(parents=True)
-    (tmp_path / sp.CONFIG).write_text("lost_windows: []\n", encoding="utf-8")
+    (tmp_path / sp.config_rel()).write_text("lost_windows: []\n", encoding="utf-8")
     assert sp.load_config(tmp_path, no_lost_windows=True)["lost_windows"] == []
-    (tmp_path / sp.CONFIG).write_text("- a\n", encoding="utf-8")
+    (tmp_path / sp.config_rel()).write_text("- a\n", encoding="utf-8")
     assert sp.load_config(tmp_path, no_lost_windows=True) == ["a"]
-    (tmp_path / sp.CONFIG).write_text("a: [unclosed\n", encoding="utf-8")
+    (tmp_path / sp.config_rel()).write_text("a: [unclosed\n", encoding="utf-8")
     with pytest.raises(sp.Unreadable):
         sp.load_config(tmp_path)
 
