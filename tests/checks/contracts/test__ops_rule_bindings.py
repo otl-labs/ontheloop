@@ -205,6 +205,7 @@ def test_status_sets_equal_the_writer(tmp_path: Path, recs, mutate, message: str
             "RecPayload.risk Literal",
         ),
         ("    risk: Annotated[", "    risk_gone: Annotated[", "RecPayload.risk is missing"),
+        ("    risk: Annotated[", "    risk: list[", "RecPayload.risk Literal"),
     ],
 )
 def test_rec_model_fields_bound(tmp_path: Path, recs, old: str, new: str, message: str) -> None:
@@ -224,6 +225,9 @@ def test_persona_enum_missing_fails(tmp_path: Path, recs) -> None:
     root = _root(tmp_path / "second")
     _edit_text(root, plan, "risk: {type: string, enum: [low, medium, high]}", "risk: {type: string, enum: low}")
     assert any("not a list" in e and plan in e for e in bindings._persona_errors(root, recs[1]))
+    root = _root(tmp_path / "unreadable")
+    (root / plan).write_text("a: [unclosed\n", encoding="utf-8")
+    assert any(f"could not read {plan}" in e for e in bindings._persona_errors(root, recs[1]))
     root = _root(tmp_path / "later")
     (root / plan).write_text(
         (root / plan).read_text(encoding="utf-8") + "extra:\n  input:\n    risk: {type: string, enum: [low]}\n",
