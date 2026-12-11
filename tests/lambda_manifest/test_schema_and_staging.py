@@ -335,9 +335,15 @@ class TestDeadConfigEntries:
         (tmp_path / "live").mkdir()
         (tmp_path / "live" / "a.yaml").write_text("x: 1")
         (tmp_path / "f.yaml").write_text("x: 1")
-        entries = ["missing/", "keep/", "live/", "f.yaml", "../escape/", str(tmp_path.parent) + "/"]
+        entries = ["missing/", "keep/", "keep/.gitkeep", "live/", "f.yaml", "../escape/", str(tmp_path.parent) + "/"]
         m = LambdaManifest(artifact="a.zip", config=entries)
-        assert dead_config_entries(m, root=tmp_path) == ["missing/", "keep/", "../escape/", str(tmp_path.parent) + "/"]
+        assert dead_config_entries(m, root=tmp_path) == [
+            "missing/",
+            "keep/",
+            "keep/.gitkeep",
+            "../escape/",
+            str(tmp_path.parent) + "/",
+        ]
 
     def test_live_manifests_name_no_dead_config_entry(self):
         assert {n: dead_config_entries(m) for n, m in load_all().items() if dead_config_entries(m)} == {}
