@@ -9,10 +9,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.checks import registry
-from scripts.checks.contracts.validate_telemetry_lexicon_tables import validate_telemetry_lexicon_tables
+from scripts.checks.contracts import validate_telemetry_lexicon_tables as lexicon_check
+from scripts.checks.contracts.validate_telemetry_field_realization import canonical_tables
+from scripts.checks.contracts.validate_telemetry_lexicon_tables import (
+    column_oracle,
+    copy_errors,
+    validate_telemetry_lexicon_tables,
+)
 
 _CONTRACT_NAME = "telemetry-lexicon.yaml"
 
@@ -205,3 +212,69 @@ def test_facts_entry_on_an_unloadable_contract_fails(tmp_path: Path) -> None:
         tmp_path, [{"term": "t", "facts": ["telemetry_transcripts.content"]}], contract_text="contract: [not a mapping]\n"
     )
     assert any("names no resolved field" in f for f in failed)
+
+
+def test_table_and_column_copies_equal_contracts() -> None:
+    assert copy_errors(canonical_tables()) == []
+
+
+def _live_copies() -> dict:
+    return lexicon_check._gather_copies()
+
+
+_SET_LEGS = [k for k in _live_copies() if k != "columns"]
+
+
+@pytest.mark.parametrize("leg", _SET_LEGS)
+@pytest.mark.parametrize("drift", ["loses", "gains"])
+def test_copy_leg_reports_drift(leg: str, drift: str) -> None:
+    copies = _live_copies()
+    held = set(copies[leg])
+    if drift == "loses":
+        held.discard(sorted(held)[0])
+    else:
+        held.add("telemetry_extra")
+    copies[leg] = held
+    errors = copy_errors(canonical_tables(), copies)
+    assert len(errors) == 1 and errors[0].startswith(leg)
+
+
+def test_column_tuple_drift_is_reported() -> None:
+    table = canonical_tables()[0]
+    copies = _live_copies()
+    cols, known = copies["columns"][table]
+    copies["columns"][table] = ((*cols, cols[0]), known)
+    errors = copy_errors(canonical_tables(), copies)
+    assert any("duplicated columns" in e and table in e for e in errors)
+    copies["columns"][table] = (cols[1:], known)
+    assert any("missing" in e and table in e for e in copy_errors(canonical_tables(), copies))
+    del copies["columns"][table]
+    assert any("no tuple mapped" in e and table in e for e in copy_errors(canonical_tables(), copies))
+
+
+def test_empty_health_sql_copy_is_an_error() -> None:
+    copies = _live_copies()
+    leg = "src/common/ducklake_event_read_sql.py TELEMETRY_HEALTH_SQL"
+    copies[leg] = set()
+    assert any(e.startswith(leg) and "no table names" in e for e in copy_errors(canonical_tables(), copies))
+
+
+def test_gather_failure_is_one_error_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    for exc in (ImportError, KeyError, ValueError, TypeError, AttributeError, OSError, yaml.YAMLError):
+
+        def boom(exc: type = exc) -> dict:
+            raise exc("nope")
+
+        monkeypatch.setattr(lexicon_check, "_gather_copies", boom)
+        errors = copy_errors(("t",))
+        assert len(errors) == 1 and "could not gather" in errors[0]
+
+
+def test_column_oracle_equals_the_write_boundary_projection() -> None:
+    from src.common.ducklake_scd2_schema import load_field_semantics
+    from src.telemetry.append import EventTableSpec
+
+    semantics = load_field_semantics()
+    for table in canonical_tables():
+        spec = EventTableSpec.from_projection(table, semantics["ops_tables"][table])
+        assert column_oracle(table, semantics) == spec.caller_known_columns

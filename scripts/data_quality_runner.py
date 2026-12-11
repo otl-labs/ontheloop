@@ -49,7 +49,6 @@ from scripts.data_quality_compile import (
     load_tombstones,
 )
 from scripts.data_quality_execute import (
-    _OPS_TABLES,  # noqa: F401
     _execute_check_ducklake,  # noqa: F401
     _is_reader_unavailable,  # noqa: F401
     _ops_backend,  # noqa: F401

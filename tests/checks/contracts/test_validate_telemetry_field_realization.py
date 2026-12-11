@@ -13,8 +13,10 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts import validate_telemetry_field_realization as check
 from scripts.checks.contracts._manifest import ENTRIES
+from scripts.checks.contracts.validate_telemetry_field_realization import LexiconTablesError, canonical_tables
 
 ROOT = Path(__file__).resolve().parents[3]
+TABLES = canonical_tables()
 T = "telemetry_sessions"
 _ROADMAP = (
     "  - id: T1.1\n    exit_criteria:\n      - id: c1\n        text: g is not written yet\n        status: open\n"
@@ -44,14 +46,14 @@ def _table() -> dict[str, Any]:
 def _world() -> dict[str, Any]:
     row = {"event_id": "E", "a": 1, "d": 2, "table": T}
     return {
-        "contracts": {t: _table() for t in check.TABLES},
+        "contracts": {t: _table() for t in TABLES},
         "producers": ["claude_code", "second"],
         "golden": {
-            "claude_code": {"normalised_out": ["h"], "rows": {t: [dict(row, table=t)] for t in check.TABLES}},
-            "second": {"normalised_out": [], "rows": {t: [{"event_id": "E", "d": 2}] for t in check.TABLES}},
+            "claude_code": {"normalised_out": ["h"], "rows": {t: [dict(row, table=t)] for t in TABLES}},
+            "second": {"normalised_out": [], "rows": {t: [{"event_id": "E", "d": 2}] for t in TABLES}},
         },
         "field_semantics": {
-            "ops_tables": {t: {"columns": {"event_id": {"role": "derived"}, "a": {"role": "input"}}} for t in check.TABLES}
+            "ops_tables": {t: {"columns": {"event_id": {"role": "derived"}, "a": {"role": "input"}}} for t in TABLES}
         },
         "roadmap_text": _ROADMAP,
     }
@@ -259,7 +261,7 @@ DEFECTS: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
 def test_clean_synthetic_world_passes() -> None:
     errors, examined = check.realization_errors(_world())
     assert errors == []
-    assert examined == 6 * len(check.TABLES)
+    assert examined == 6 * len(TABLES)
 
 
 @pytest.mark.parametrize(("name", "mutate", "expected"), DEFECTS, ids=[d[0] for d in DEFECTS])
@@ -275,7 +277,7 @@ def test_clean_world_with_retired_passes() -> None:
     _with_retired(world)
     errors, examined = check.realization_errors(world)
     assert errors == []
-    assert examined == 7 * len(check.TABLES)
+    assert examined == 7 * len(TABLES)
 
 
 def test_retired_owner_boundary_in_populated_by() -> None:
@@ -400,7 +402,7 @@ def test_live_repository_passes() -> None:
     errors, examined = check.realization_errors(_live())
     assert errors == []
     counted = 0
-    for table in check.TABLES:
+    for table in TABLES:
         spec = yaml.safe_load((ROOT / "docs" / "contracts" / f"{table}.yaml").read_text(encoding="utf-8"))
         counted += sum(1 for f in spec["fields"].values() if ((f or {}).get("derivation") or {}).get("timing") != "read")
     assert examined == counted
@@ -437,7 +439,8 @@ def _copy_inputs(dest: Path) -> None:
         "config/telemetry/parser_versions.yaml",
         "config/lambda/ducklake/field_semantics.yaml",
         "docs/ROADMAP-PLATFORM.yaml",
-        *(f"docs/contracts/{t}.yaml" for t in check.TABLES),
+        "docs/contracts/telemetry-lexicon.yaml",
+        *(f"docs/contracts/{t}.yaml" for t in TABLES),
     ):
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, dest / rel)
@@ -485,3 +488,22 @@ def test_wrapper_reports_a_malformed_block_instead_of_crashing(tmp_path: Path) -
     failed: list[str] = []
     check.validate_telemetry_field_realization(failed, root=tmp_path)
     assert len(failed) == 1 and "inputs unreadable" in failed[0]
+
+
+def test_canonical_tables_reader(tmp_path: Path) -> None:
+    def write(body: Any) -> None:
+        doc = {"lexicon": {"model": {"canonical_tables": body}}}
+        (tmp_path / "telemetry-lexicon.yaml").write_text(yaml.dump(doc), encoding="utf-8")
+
+    write(["b_table", "a_table"])
+    assert canonical_tables(tmp_path) == ("b_table", "a_table")
+    for body in ([], ["x", 3], ["x", "x"], "scalar"):
+        write(body)
+        with pytest.raises(LexiconTablesError):
+            canonical_tables(tmp_path)
+    (tmp_path / "telemetry-lexicon.yaml").write_text("lexicon: [unclosed", encoding="utf-8")
+    with pytest.raises(LexiconTablesError):
+        canonical_tables(tmp_path)
+    (tmp_path / "telemetry-lexicon.yaml").unlink()
+    with pytest.raises(LexiconTablesError):
+        canonical_tables(tmp_path)
