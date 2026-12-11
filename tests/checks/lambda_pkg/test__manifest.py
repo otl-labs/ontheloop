@@ -62,6 +62,9 @@ class TestPromotedGateClosures:
     def test_a_diff_touching_only_this_closure_member_still_matches_the_gate(self, name: str, path: str) -> None:
         assert self._covered(name, path)
 
+    def test_a_payload_folder_edit_matches_validate_lambda_manifests(self) -> None:
+        assert self._covered("validate_lambda_manifests", "config/lambda/ducklake/version.yaml")
+
     @pytest.mark.parametrize("name", _PROMOTED)
     def test_own_defining_module_is_covered(self, name: str) -> None:
         assert self._covered(name, f"scripts/checks/lambda_pkg/{name}.py")
