@@ -8,8 +8,13 @@ from typing import Any, NamedTuple
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 
-ROSTER_PATH = "config/telemetry/status_sources.yaml"
+
+def roster_rel() -> str:
+    return role_rel("status_sources")
+
+
 SCAN_ROOTS = ("scripts", "src", ".claude/hooks")
 FORMATTER_HOMES = frozenset({"src/turn_capture/markers.py", "scripts/telemetry_capture/status_line.py"})
 _EMITTER = "emit_status"
@@ -59,17 +64,17 @@ def _row_errors(source: str, row: Any, modules: Mapping[str, ParsedModule]) -> l
     module = row.get("module")
     errors: list[str] = []
     if not signature.fullmatch(source) or len(source) > markers.STATUS_SOURCE_MAX:
-        errors.append(f"{ROSTER_PATH}: E1 source {source!r} does not fit the signature class and bound")
+        errors.append(f"{roster_rel()}: E1 source {source!r} does not fit the signature class and bound")
     results = row.get("results")
     if not isinstance(results, list) or not results or not set(results) <= set(markers.STATUS_RESULTS):
-        errors.append(f"{ROSTER_PATH}: E2 source {source!r} results {results!r} are not a subset of {markers.STATUS_RESULTS}")
+        errors.append(f"{roster_rel()}: E2 source {source!r} results {results!r} are not a subset of {markers.STATUS_RESULTS}")
         results = []
     command = str(row.get("command", ""))
     if not any(token in command for token in gate_events.STATUS_COMMAND_TOKENS):
-        errors.append(f"{ROSTER_PATH}: E5 source {source!r} command {command!r} is never scanned by the status parser")
+        errors.append(f"{roster_rel()}: E5 source {source!r} command {command!r} is never scanned by the status parser")
     parsed = modules.get(str(module))
     if parsed is None:
-        return [*errors, f"{ROSTER_PATH}: E3 source {source!r} module {module!r} does not exist"]
+        return [*errors, f"{roster_rel()}: E3 source {source!r} module {module!r} does not exist"]
     seen: set[str] = set()
     for call in _emit_calls(parsed.tree):
         call_source, call_result, call_reason = (_literal(n) for n in _call_args(call))
@@ -150,16 +155,16 @@ def _load_modules(failed: list[str]) -> dict[str, ParsedModule]:
 def validate_status_line_emitters(failed: list[str]) -> None:
     """Check the status-line emitter roster against the code that emits (rules E1-E6)."""
     print("\n=== Status line emitters ===")
-    roster_file = _common.ROOT / ROSTER_PATH
+    roster_file = _common.ROOT / roster_rel()
     try:
         loaded = yaml.safe_load(roster_file.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        print(f"  - {ROSTER_PATH}: unreadable: {exc}")
+        print(f"  - {roster_rel()}: unreadable: {exc}")
         failed.append("Status line emitters: roster unreadable")
         return
     sources = loaded.get("sources") if isinstance(loaded, dict) else None
     if not isinstance(sources, dict) or not sources:
-        print(f"  - {ROSTER_PATH}: not a source-keyed mapping")
+        print(f"  - {roster_rel()}: not a source-keyed mapping")
         failed.append("Status line emitters: roster is not a source-keyed mapping")
         return
     modules = _load_modules(failed)

@@ -82,14 +82,15 @@ def _collect(path: str, key: str, token: str) -> list[dict[str, Any]]:
 
 def listed_runs(repo: str, token: str, t0: datetime, t1: datetime) -> set[str]:
     repo_id = _get(f"/repos/{repo}", token).get("id")
-    query = f"created={_stamp(t0)}..{_stamp(t1)}&status=completed"
+    query = f"created={_stamp(t0)}..{_stamp(t1)}"
     runs = _collect(f"/repos/{repo}/actions/workflows/{ts.WORKFLOW}/runs?{query}", "workflow_runs", token)
     out: set[str] = set()
     for run in runs:
         created = _parse(run.get("created_at"))
         try:
             ok = (
-                created is not None
+                run.get("status") == "completed"
+                and created is not None
                 and t0 <= created < t1
                 and run["repository"]["id"] == repo_id == run["head_repository"]["id"]
                 and (run["head_branch"], run["path"], run["event"]) == ("main", ts.WORKFLOW_PATH, "workflow_run")

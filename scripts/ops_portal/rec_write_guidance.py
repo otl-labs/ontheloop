@@ -21,11 +21,11 @@ from scripts.paths import contract, role
 
 
 def _default_registry() -> Path:
-    return role("data_quality") / "source_registry.yaml"
+    return role("source_registry")
 
 
 def _default_ops_yaml() -> Path:
-    return role("data_quality") / "ops.yaml"
+    return role("data_quality_ops")
 
 
 def _default_glossary() -> Path:

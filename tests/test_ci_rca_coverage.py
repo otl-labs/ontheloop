@@ -27,7 +27,7 @@ def _tree(tmp_path: Path, steps: list[dict], rows: dict | None = None, known: li
         "known_top_level": known or [],
         "steps": rows or {},
     }
-    _w(tmp_path, coverage.TABLE_REL, yaml.safe_dump(table))
+    _w(tmp_path, coverage.table_rel(), yaml.safe_dump(table))
     _w(tmp_path, "scripts/__init__.py")
     return tmp_path
 
@@ -196,7 +196,7 @@ def test_overlaps_flags_derivable_declared_input(tmp_path: Path) -> None:
 
 def test_missing_table_loads_empty(tmp_path: Path) -> None:
     root = _tree(tmp_path, [{"id": "a", "run": "true"}])
-    (root / coverage.TABLE_REL).unlink()
+    (root / coverage.table_rel()).unlink()
     assert any("no row" in p for p in _load(root).check())
 
 
@@ -282,7 +282,7 @@ def _smoke_tree(tmp_path: Path, mutate=None, rows: dict | None = None) -> Path:
     _w(tmp_path, coverage.WORKFLOW_REL, yaml.safe_dump(ci_wf))
     if table.get("smoke_workflow") == SMOKE_REL:
         _w(tmp_path, SMOKE_REL, yaml.safe_dump(smoke_wf))
-    _w(tmp_path, coverage.TABLE_REL, yaml.safe_dump(table))
+    _w(tmp_path, coverage.table_rel(), yaml.safe_dump(table))
     return tmp_path
 
 

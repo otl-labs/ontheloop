@@ -39,8 +39,11 @@ FAILING = ("held_at_close", "deferred_at_close", "foreign_listed", "unaccounted"
 
 def sweep_logs(repo: str, token: str, t0: datetime) -> tuple[list[str], datetime | None]:
     since = _stamp(t0 - timedelta(hours=1))
-    path = f"/repos/{repo}/actions/workflows/{base.SEND_WORKFLOW}/runs?branch=main&created=>={since}&status=completed"
-    sweeps = sorted(base._collect(path, "workflow_runs", token), key=lambda r: str(r.get("created_at")))
+    path = f"/repos/{repo}/actions/workflows/{base.SEND_WORKFLOW}/runs?branch=main&created=>={since}"
+    sweeps = sorted(
+        (r for r in base._collect(path, "workflow_runs", token) if r.get("status") == "completed"),
+        key=lambda r: str(r.get("created_at")),
+    )
     logs: list[str] = []
     for sweep in sweeps:
         jobs = base._collect(f"/repos/{repo}/actions/runs/{int(sweep['id'])}/jobs?filter=all", "jobs", token)
@@ -51,10 +54,12 @@ def sweep_logs(repo: str, token: str, t0: datetime) -> tuple[list[str], datetime
 
 def newest_updated(repo: str, token: str, t0: datetime, t1: datetime) -> datetime | None:
     repo_id = base._get(f"/repos/{repo}", token).get("id")
-    query = f"created={_stamp(t0)}..{_stamp(t1)}&status=completed"
+    query = f"created={_stamp(t0)}..{_stamp(t1)}"
     runs = base._collect(f"/repos/{repo}/actions/workflows/{ts.WORKFLOW}/runs?{query}", "workflow_runs", token)
     stamps = []
     for run in runs:
+        if run.get("status") != "completed":
+            continue
         try:
             ok = run["repository"]["id"] == repo_id == run["head_repository"]["id"] and (
                 run["head_branch"],

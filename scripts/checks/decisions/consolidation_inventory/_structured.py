@@ -21,10 +21,20 @@ from scripts.checks.decisions.consolidation_inventory._model import (
     read_text,
 )
 from scripts.checks.decisions.consolidation_inventory._pytest_scan import SOURCE_BASENAMES
+from scripts.paths import role_rel
 
-RECORDS_REL = "config/agent/verification_registry/entries"
+
+def _records_rel() -> str:
+    return role_rel("verification_registry") + "entries"
+
+
 NORTH_STAR_REL = "docs/contracts/north-star.yaml"
-WAIVERS_REL = "config/decision_supersession_waivers.yaml"
+
+
+def _waivers_rel() -> str:
+    return role_rel("decision_supersession_waivers")
+
+
 CENSUS_REL = "audits/standards-cleanup-census.yaml"
 MANIFESTS_REL = "docs/decision-migration/consolidations"
 INDEX_REL = "docs/decisions-index.json"
@@ -32,7 +42,12 @@ DECISIONS_REL = "docs/DECISIONS.md"
 ARCHIVE_REL = "docs/DECISIONS_ARCHIVE.md"
 ROADMAP_REL = "docs/ROADMAP-PLATFORM.yaml"
 GLOSSARY_REL = "docs/contracts/glossary.yaml"
-BUDGET_RELS = ("config/prose_budgets.yaml", "config/structural_size_budgets.yaml")
+
+
+def _budget_rels() -> tuple[str, ...]:
+    return (role_rel("prose_budgets"), role_rel("structural_size_budgets"))
+
+
 MARKER_DIRS = ("config", "scripts", ".github", "src", "terraform", "docs/contracts")
 MARKER_SUFFIXES = frozenset({".yaml", ".yml", ".py", ".sh", ".tf", ".toml", ".json"})
 _ROADMAP_DONE = frozenset({"complete", "retired"})
@@ -86,7 +101,7 @@ def _hit(kind: str, victim: int, rel: str, key: str, gate: Gate, evidence: str =
 
 def graduated_records(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[str, str]]) -> list[Hit]:
     hits: list[Hit] = []
-    base = root / RECORDS_REL
+    base = root / _records_rel()
     if not base.is_dir():
         return hits
     for path in sorted(base.glob("*.yaml")):
@@ -141,7 +156,7 @@ def north_star(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dic
 
 
 def waivers(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[str, str]]) -> list[Hit]:
-    data = _yaml(root, WAIVERS_REL, notes, must_exist=False)
+    data = _yaml(root, _waivers_rel(), notes, must_exist=False)
     hits: list[Hit] = []
     rows = data.get("waivers") if isinstance(data, dict) else None
     for row in rows if isinstance(rows, list) else []:
@@ -150,7 +165,7 @@ def waivers(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[s
         for victim in victims:
             if victim in (row.get("superseder"), row.get("victim")):
                 hits.append(
-                    _hit("supersession_waiver", victim, WAIVERS_REL, f"{row.get('superseder')}->{row.get('victim')}", gate)
+                    _hit("supersession_waiver", victim, _waivers_rel(), f"{row.get('superseder')}->{row.get('victim')}", gate)
                 )
     return hits
 
@@ -370,7 +385,7 @@ def size_budgets(root: Path, hits: list[Hit], gate: Gate) -> list[Hit]:
         rel = hit.locator.split(":")[0]
         edited.setdefault(hit.victim, set()).add(rel)
     found: list[Hit] = []
-    for budget in BUDGET_RELS:
+    for budget in _budget_rels():
         text = read_text(root, budget)
         if text is None:
             continue

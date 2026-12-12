@@ -388,7 +388,7 @@ class TestLoaders:
         assert config.report.private_s3_prefix.startswith("s3://")
 
     def test_load_config_explicit_path(self) -> None:
-        config = load_config(str(cr.DEFAULT_CONFIG_PATH))
+        config = load_config(str(cr.default_config_path()))
         assert config.baseline.deepseek_input_per_mtok == 0.252
 
 

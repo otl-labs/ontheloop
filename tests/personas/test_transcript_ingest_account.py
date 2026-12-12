@@ -133,3 +133,31 @@ def test_a_failed_repo_read_reds_and_admits_nothing(monkeypatch, tmp_path, capsy
     code, out = ingest(tmp_path, capsys)
     assert "account repo=unreadable" in out and "account run=871" not in out and code == 1
     write_cursor(tmp_path / "cursor.json")
+
+
+def test_every_ingested_route_ends_with_an_account_line(monkeypatch, tmp_path, capsys) -> None:
+    github, s3, _ = install(monkeypatch)
+    _run(github, 920, {"plan_critic": "staged"}, filter_hidden=True)
+    s3.add(920, "plan_critic")
+    code, out = ingest(tmp_path, capsys)
+    assert "end run=920 attempt=1 job=run route=plan_critic outcome=ingested" in out
+    assert "account run=920 attempt=1 outcome=accounted staged=1" in out and code == 0
+    listings = [p for p in github.paths if "/workflows/" in p]
+    assert listings and all("status=" not in p for p in listings)
+
+
+def test_an_unfinished_run_is_skipped_then_reds_late(monkeypatch, tmp_path, capsys) -> None:
+    github, _, _ = install(monkeypatch)
+    github.add_run(930, hours_ago=2, status="in_progress")
+    code, out = ingest(tmp_path, capsys)
+    assert "account run=930" not in out and "930" not in load(tmp_path)["runs"] and code == 0
+    github.runs.clear()
+    github.add_run(930, hours_ago=25, status="in_progress")
+    code, late = ingest(tmp_path, capsys)
+    assert "account run=930 attempt=1 outcome=account_late" in late and code == 1
+    assert "930" in load(tmp_path)["runs"]
+    code, again = ingest(tmp_path, capsys)
+    assert "account run=930" not in again
+    github.runs[0]["status"] = "completed"
+    _, done = ingest(tmp_path, capsys)
+    assert "account run=930" not in done

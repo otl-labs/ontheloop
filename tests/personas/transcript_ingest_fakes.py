@@ -91,11 +91,18 @@ class ContentsGitHub(FakeGitHub):
         super().__init__()
         self.markers: dict[str, int] = {}
         self.remaining = 4000
+        self.hidden: set[int] = set()
 
-    def add_run(self, rid: int, hours_ago: float = 2, attempt: int = 1, **record: Any) -> None:
+    def add_run(self, rid: int, hours_ago: float = 2, attempt: int = 1, filter_hidden: bool = False, **record: Any) -> None:
         created = NOW - timedelta(hours=hours_ago)
-        defaults = {"head_sha": SHA, "updated_at": (created + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        defaults = {
+            "head_sha": SHA,
+            "status": "completed",
+            "updated_at": (created + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
         super().add_run(rid, hours_ago, attempt, **(defaults | record))
+        if filter_hidden:
+            self.hidden.add(rid)
 
     def request(self, method: str, url: str, token: str | None, body: Any = None, accept: str = "") -> tuple[int, bytes]:
         path = url.split("api.github.com")[-1]
@@ -105,6 +112,13 @@ class ContentsGitHub(FakeGitHub):
         if "/contents/" in path:
             self.paths.append(path)
             return self.markers.get(path.rsplit("ref=", 1)[1], 404), b"{}"
+        if "/workflows/" in path and "status=completed" in path:
+            kept = self.runs
+            self.runs = [r for r in kept if r.get("status") == "completed" and r["id"] not in self.hidden]
+            try:
+                return super().request(method, url, token, body, accept)
+            finally:
+                self.runs = kept
         return super().request(method, url, token, body, accept)
 
 

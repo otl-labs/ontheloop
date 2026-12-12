@@ -25,6 +25,7 @@ from scripts.checks import _common
 from scripts.checks.decisions import _baseline
 from scripts.checks.decisions.append_only_rule import compare, prepare_lines
 from scripts.history_scrub.commit_map import CommitMap, CommitMapError
+from scripts.paths import role_rel
 
 ANCHOR = "7b67e21d70f733f7137875195a16e71f59822a9c"  # pragma: allowlist secret
 _FIXTURE_MERGE = "660d5b54cb841110a1ae375a66f26cd3bf67a50d"  # pragma: allowlist secret
@@ -33,7 +34,12 @@ SELF_TEST_FIXTURE: tuple[str, tuple[int, ...]] = (_FIXTURE_MERGE, (65, 210))
 _LIVE = "docs/DECISIONS.md"
 _ARCHIVE = "docs/DECISIONS_ARCHIVE.md"
 _CORPUS = (_LIVE, _ARCHIVE)
-_LEDGER_REL = "config/agent/decision_census.yaml"
+
+
+def _ledger_rel() -> str:
+    return role_rel("decision_census")
+
+
 _PR_RE = re.compile(r"\(#(\d+)\)\s*$")
 _UPDATE_PREFIX = "> **Update ("
 
@@ -72,7 +78,7 @@ def _git(root: Path, args: list[str]) -> str:
 
 
 def _ledger(root: Path) -> list[dict]:
-    path = root / _LEDGER_REL
+    path = root / _ledger_rel()
     if not path.exists():
         return []
     try:

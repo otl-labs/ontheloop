@@ -48,6 +48,8 @@ _FILES = (
     "config/agent/data_quality/source_registry.yaml",
     "src/common/ducklake_scd2_schema.py",
     "src/schemas/rec.py",
+    "src/common/ducklake_named_reads.py",
+    *(f"docs/contracts/personas/{name}.yaml" for name in ("plan_agent", "implement_agent", "code_reviewer")),
     "scripts/ops_portal/write_validators.py",
     check_mod.CHECK_REL,
 )
@@ -459,3 +461,26 @@ def test_registry_removal_fails_the_ratchet(tmp_path: Path) -> None:
         _edit(root, registry, lambda d: d["entries"].pop())
 
     assert _run(_git_root(tmp_path / "added", base_mutation=drop_one)) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "carriers"),
+    [("effort", 3), ("priority", 2), ("risk", 3)],
+)
+def test_effort_priority_risk_vocabularies_equal_contract(tmp_path: Path, field: str, carriers: int) -> None:
+    root = _make_root(tmp_path)
+    assert _run(root) == []
+
+    def drop_last(doc: dict) -> None:
+        values = _fields(doc)[field]["dq_intent"]["accepted_values"]["values"]
+        values.pop()
+
+    _edit_recs(root, drop_last)
+    failed = _run(root)
+    assert any("src/schemas/rec.py" in item for item in failed), failed
+    persona_files = {
+        name
+        for name in ("plan_agent", "implement_agent", "code_reviewer")
+        if any(f"personas/{name}.yaml" in i for i in failed)
+    }
+    assert len(persona_files) == carriers, failed

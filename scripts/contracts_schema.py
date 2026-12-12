@@ -98,6 +98,7 @@ class FieldSpec(BaseModel):
     joins: list[str] | None = None
     amendment_log: list[AmendmentLogEntry] = Field(default_factory=list)
     derivation: dict[str, Any] | None = None
+    status_sets: dict[str, list[str]] | None = None
     per_write: bool | None = Field(
         default=None,
         description=(

@@ -57,7 +57,7 @@ def _keyed_job(**extra: Any) -> dict[str, Any]:
 
 
 def _good() -> Docs:
-    cfg = yaml.safe_load((LIVE / v.LIST_FILE).read_text(encoding="utf-8"))
+    cfg = yaml.safe_load((LIVE / v.list_rel()).read_text(encoding="utf-8"))
     cfg["jobs"][KEYED] = {"smoke": ["sts.amazonaws.com:443"]}
     probe = yaml.safe_load((LIVE / v.PROBE).read_text(encoding="utf-8"))
     keyed = {
@@ -80,7 +80,7 @@ def _tree(tmp_path: Path, edit: Callable[[Docs], None] | None = None) -> Path:
     reg = tmp_path / "terraform/personal/account_names.tf"
     reg.parent.mkdir(parents=True, exist_ok=True)
     reg.write_text((LIVE / "terraform/personal/account_names.tf").read_text(encoding="utf-8"), encoding="utf-8")
-    (tmp_path / v.LIST_FILE).write_text(yaml.safe_dump(docs["cfg"]), encoding="utf-8")
+    (tmp_path / v.list_rel()).write_text(yaml.safe_dump(docs["cfg"]), encoding="utf-8")
     wf = tmp_path / ".github/workflows"
     wf.mkdir(parents=True, exist_ok=True)
     (wf / "persona-verdict-egress-probe.yml").write_text(_render(docs["probe"], docs["version"]), encoding="utf-8")
@@ -489,9 +489,9 @@ def test_a_missing_probe_workflow_is_reported(tmp_path: Path) -> None:
 
 def test_a_missing_or_unparseable_list_file_is_reported(tmp_path: Path) -> None:
     root = _tree(tmp_path)
-    (root / v.LIST_FILE).write_text("a: [", encoding="utf-8")
+    (root / v.list_rel()).write_text("a: [", encoding="utf-8")
     assert any("does not parse" in p for p in v.check_tree(root)[0])
-    (root / v.LIST_FILE).unlink()
+    (root / v.list_rel()).unlink()
     assert any("does not parse" in p for p in v.check_tree(root)[0])
 
 
@@ -533,7 +533,7 @@ def test_the_endpoint_split_never_raises(raw: str) -> None:
 
 def test_role_host_map_passed_to_container(monkeypatch: pytest.MonkeyPatch) -> None:
     root = Path(__file__).resolve().parents[3]
-    data = yaml.safe_load((root / v.LIST_FILE).read_text(encoding="utf-8"))
+    data = yaml.safe_load((root / v.list_rel()).read_text(encoding="utf-8"))
     hosts, problems = v._provider_hosts_expected(root, data)
     assert problems == [] and hosts == {
         "primary": "api.deepseek.com:443",
