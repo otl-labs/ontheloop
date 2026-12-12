@@ -14,6 +14,7 @@ from scripts.checks.hygiene.validate_file_location_roots import root_sites
 from scripts.checks.ops_governance.validate_dq_manifest_gate import validate_dq_manifest_gate
 from scripts.checks.ops_governance.validate_pydantic_yaml_drift import validate_pydantic_yaml_drift
 from scripts.checks.ops_governance.validate_rec_relevance_contract import validate_rec_relevance_contract
+from scripts.checks.roadmap import validate_approval_routing
 from scripts.checks.roadmap.validate_plan_documents import validate_plan_documents
 from scripts.checks.roadmap.validate_tier_floor import validate_tier_floor
 from tests.fixtures.project_root import fixture_project  # noqa: F401
@@ -115,3 +116,15 @@ def test_plan_directory_reads_resolve_under_fixture_project(
         assert failed == []
         assert "PASS: no PLAN-*.yaml files to validate." in capsys.readouterr().out
         registry.pop_declaration()
+
+
+def test_approval_routing_sidecar_prefix_follows_plans_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(validate_approval_routing, "role_rel", lambda name: "elsewhere/plans/")
+    monkeypatch.setattr(validate_approval_routing.approved_text, "sidecar_state", lambda slug, root, base: "added")
+    seen: list[str] = []
+    monkeypatch.setattr(validate_approval_routing, "_leg_b_slug", lambda slug, root, base: seen.append(slug) or [])
+    findings = validate_approval_routing._leg_b(
+        REPO, "origin/main", ["elsewhere/plans/approved/demo.yaml", "docs/plans/approved/stale.yaml"]
+    )
+    assert findings == []
+    assert seen == ["demo"]

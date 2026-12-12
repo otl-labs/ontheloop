@@ -19,7 +19,6 @@ from scripts.paths import role_rel
 from scripts.roadmap import approval_routing as ar
 from scripts.roadmap import approved_text, plan_decision_drafts
 
-_SIDECAR = re.compile(r"^docs/plans/approved/(.+)\.yaml$")
 _PR_ONLY = "pull_request"
 
 
@@ -95,8 +94,9 @@ def _leg_b_slug(slug: str, root: Path, base: str) -> list[str]:
 
 def _leg_b(root: Path, base: str, changed: list[str]) -> list[str]:
     findings: list[str] = []
+    sidecar = re.compile(rf"^{re.escape(role_rel('plans'))}approved/(.+)\.yaml$")
     for rel in changed:
-        found = _SIDECAR.match(rel)
+        found = sidecar.match(rel)
         if found and approved_text.sidecar_state(found.group(1), root, base) in ("added", "changed"):
             findings += _leg_b_slug(found.group(1), root, base)
     return findings
