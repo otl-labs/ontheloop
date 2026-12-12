@@ -44,17 +44,39 @@ scope:
   action: Modify
   purpose: >-
     _SIDECAR_REL is removed. Head read: _load_sidecar(root) reads root / role_rel("field_semantics_static") (the injected
-    root is kept, so the tmp-repo tests keep working). Base read in _diff_added_columns: the sidecar's origin/main path
-    is taken from origin/main's own path-roles table - git show origin/main:<scripts.paths.roles.ROLES_REL>, parsed by
-    scripts.paths.roles.parse_roles, that table's field_semantics_static row path - and falls back to the head
-    role_rel path when origin/main has no table, it does not parse (PathRoleError), it has no such row, or the row is
-    not a project-root file (a root other than the project root, or a path ending in /). A base sidecar that does not
-    load as a mapping is treated as absent (None), never indexed. The --telemetry-hold CLI's except tuple also catches
+    root is kept, so the tmp-repo tests keep working). Base read in _diff_added_columns: old_sidecar = base_sidecar(root) from the new
+    sibling module scripts/checks/ops_governance/_reconcile_base_sidecar.py (Amendment 1), replacing the
+    _old_yaml(root, _SIDECAR_REL) call; the gate itself holds no base-path resolution or non-mapping branch, so its
+    mirror test keeps it at 100% coverage without edits. The --telemetry-hold CLI's except tuple also catches
     scripts.paths' ProjectRootNotFound and PathRoleError (printed as TELEMETRY_HOLD_ERROR, exit 1); --deploy-gate keeps
     failing closed by traceback as today. Today both paths are equal
     (no behaviour change); after rec-6217 repoints the row, the move PR's base read still finds the old sidecar, so no
     column is falsely counted as added. The two remedy messages (lines 308, 390 today) name the sidecar by role_rel.
-  new_imports: [scripts.paths]
+  new_imports: [scripts.paths, scripts.checks.ops_governance._reconcile_base_sidecar]
+- file: scripts/checks/ops_governance/_reconcile_base_sidecar.py
+  action: Create
+  purpose: >-
+    Amendment 1 (build plan defect, /mnt/project-files/ops-store-schema/rec-6215/PLAN-DEFECT-report.md): the base-read
+    logic lives in its own small module so scripts/test_coverage_checker.py, which measures a source only against its
+    mirror test, sees it fully covered (the gate's mirror test is at 500 of 500 SLOC and cannot take the cases).
+    base_sidecar_rel(root) -> str: the sidecar's origin/main path from origin/main's own path-roles table - git show
+    origin/main:<scripts.paths.roles.ROLES_REL> via scripts.checks._common.run, parsed by scripts.paths.roles.parse_roles,
+    that table's field_semantics_static row path - falling back to role_rel("field_semantics_static") when origin/main
+    has no table (nonzero git rc), it does not parse (PathRoleError), it has no such row, or the row is not a
+    project-root file (a root other than the project root, or a path ending in /). base_sidecar(root) -> dict | None:
+    git show origin/main:<base_sidecar_rel(root)>, yaml.safe_load; None when git fails, the YAML does not parse, or the
+    document is not a mapping. No path literal (role reads only), nothing resolves at import, about 40 lines.
+  new_imports: [scripts.paths, scripts.paths.roles, scripts.checks._common]
+- file: tests/checks/ops_governance/test__reconcile_base_sidecar.py
+  action: Create
+  purpose: >-
+    Amendment 1: the mirror test of the new module (the coverage checker's mirror rule), covering every line of it.
+    Real tmp git repos with an origin/main ref, built by a helper local to this module (Decision 131 cl.2), role_rel
+    patched on the module to a tmp rel. test_base_sidecar_rel_reads_base_row: a base table whose row points elsewhere
+    returns that path. test_base_sidecar_rel_fallbacks (parametrized): no table at origin/main, an unparseable table,
+    a table without the row, a row whose root is not the project root, and a row ending in / each return the head
+    role_rel. test_base_sidecar_reads_mapping: a base mapping sidecar is returned. test_base_sidecar_absent_cases
+    (parametrized): a missing base file, unparseable YAML and a non-mapping document each return None.
 - file: tests/test_schema_to_field_semantics_roles.py
   action: Create
   purpose: >-
@@ -89,9 +111,8 @@ scope:
     field_semantics_static row points at an old path holding the sidecar; the working tree moves the sidecar unchanged
     to the head role path and restores the real row; _diff_added_columns returns {}. test_base_without_role_table_reads_head_path:
     a base with no path-roles.yaml reads the head path (a column added there is still detected).
-    test_base_role_fallbacks (parametrized): an unparseable base table, a base table without the row, and a row whose
-    root is not the project root each read the head path; a base sidecar that loads as a non-mapping counts as absent.
-    test_telemetry_hold_unresolvable_project: with role_rel raising ProjectRootNotFound, --telemetry-hold prints
+    (Amendment 1: the per-fallback and non-mapping cases moved to tests/checks/ops_governance/test__reconcile_base_sidecar.py;
+    this module keeps the gate-level behaviour.) test_telemetry_hold_unresolvable_project: with role_rel raising ProjectRootNotFound, --telemetry-hold prints
     TELEMETRY_HOLD_ERROR and returns 1.
 closes_criteria: []
 bundled_recommendations: [rec-6215]
@@ -108,7 +129,8 @@ verification_plan:
   phase: pre-deploy
   action: The new nodes pass.
   command: bin/venv-python -m pytest tests/test_schema_to_field_semantics_roles.py tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py
-    -q && bin/venv-python -I -c "import sys; sys.path.insert(0, '.'); from scripts.checks.deps.affected_tests import derive_affected_tests;
+    tests/checks/ops_governance/test__reconcile_base_sidecar.py -q && bin/venv-python -m scripts.test_coverage_checker
+    --check-tests --check-coverage --files scripts/checks/ops_governance/validate_reconcile_pending_gate.py scripts/checks/ops_governance/_reconcile_base_sidecar.py && bin/venv-python -I -c "import sys; sys.path.insert(0, '.'); from scripts.checks.deps.affected_tests import derive_affected_tests;
     from scripts.checks import _common; t = 'tests/test_schema_to_field_semantics_roles.py'; a = derive_affected_tests([('M', 'docs/contracts/path-roles.yaml')], repo_root=_common.ROOT);
     b = derive_affected_tests([('M', 'scripts/checks/contracts/_manifest.py')], repo_root=_common.ROOT); c = derive_affected_tests([('M', 'scripts/checks/ops_governance/_manifest.py')], repo_root=_common.ROOT);
     assert t in a['selected'], a['selected']; assert t in b['selected'], b['selected']; assert t in c['selected'], c['selected']; print('selected')"
@@ -148,7 +170,7 @@ verification_plan:
     tests/common/test_ducklake_partition_spec.py
     tests/test_field_semantics_event_projection.py tests/test_field_semantics_rule_projection.py tests/checks/ops_governance/test_validate_field_semantics_drift.py
     tests/checks/ops_governance/test_validate_reconcile_pending_gate.py tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py
-    tests/test_schema_to_field_semantics_roles.py tests/checks/ops_governance/test__manifest.py tests/checks/contracts/test__manifest.py
+    tests/checks/ops_governance/test__reconcile_base_sidecar.py tests/test_schema_to_field_semantics_roles.py tests/checks/ops_governance/test__manifest.py tests/checks/contracts/test__manifest.py
     tests/checks/test__manifest_globs.py tests/checks/contracts/test_validate_maintenance_policy_matrix.py -q && bin/venv-python -m scripts.schema_to_field_semantics
     --check && bin/venv-python -m scripts.checks.ops_governance.validate_reconcile_pending_gate --deploy-gate && bin/venv-python -m
     scripts.checks.ops_governance.validate_reconcile_pending_gate --telemetry-hold && git fetch origin main --quiet && git diff --quiet
@@ -183,6 +205,11 @@ test_obligations:
   verification_step: 1
   test_selector: tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py::test_base_sidecar_read_follows_base_role_row
   red_green_expectation: red before (the head path is absent on the base, every column counts as added), green after
+- source: scripts/checks/ops_governance/_reconcile_base_sidecar.py
+  behavior: the base path falls back to the head role path on every unusable base table, and a non-mapping or unreadable base sidecar is None
+  verification_step: 1
+  test_selector: tests/checks/ops_governance/test__reconcile_base_sidecar.py::test_base_sidecar_rel_fallbacks
+  red_green_expectation: red before (module absent on the base), green after
 - source: scripts/checks/ops_governance/validate_field_semantics_drift.py
   behavior: a role resolution error becomes one failed entry, never an exception; the message names the role path
   verification_step: 1
@@ -201,10 +228,12 @@ context:
 - 'Selection breadth - selection_budget on this scope (2026-12-12, main 1c2466ec) - n_selected 232, test half 195-740s of 739s, breadth_waived: breadth_waived declared.'
 - 'Graduated shards kept - control-class-registry-projection, ducklake-adapter-block-readers, field-semantics-event-dispatch, field-semantics-reconcile-scope-subset-rejection, maintenance-policy-matrix-reaches-lambda-asset, reconcile-gate-knows-control-class, reconcile-pending-gate-unit-tests, telemetry-production-column-hold, telemetry-writer-smoke-gate (their test files are not edited; the new tests go in new modules).'
 - Red-overlap deferral - red_overlap exit 1 (2026-12-11), blocked by rec-6174 and rec-6207, each slo_breached with shared paths none. This plan repairs neither. The build's hand-off waits for a green main full tier (Decision 163).
+- 'Amendment 1 (build plan defect, 2026-12-12, /mnt/project-files/ops-store-schema/rec-6215/PLAN-DEFECT-report.md): the build''s full tier failed validate_test_coverage (the gate at 98.2%, the base-read fallback and non-mapping lines uncovered) because scripts/test_coverage_checker.py measures a source only against its mirror test, and the base-read cases sat in a separate module. Fix: the base read moves to scripts/checks/ops_governance/_reconcile_base_sidecar.py with its own mirror test (2 files added to scope); chosen over a test-package conversion of the gate''s mirror test (moves a graduated shard''s file) and shrinking the 500-SLOC mirror test. Behaviour unchanged; routine coordinator call.'
+- 'c42 contribution (critique r5 nit) - this build also removes the last three config-role reads in these readers (generator lines 60-61, gate line 39), advancing T4.40 c42 without closing it (rec-6160 closes c42); rec-6160''s planner should not expect these modules to remain open.'
 - rec-6215 acceptance re-pointed 2026-12-11 by this planner to pytest nodes (the negated grep was UNDECIDABLE); read back.
 - 'Note for rec-6217 (critique r3 nit) - scripts/checks/lambda_pkg/_manifest.py:26 config/lambda/** also covers both schema files; the holding test checks only exact basename copies, so the move PR must decide whether validate_lambda_manifests should still fire on config/ops_verbs/ files.'
 - Not Lambda-packaged - compute_affected_artifacts on the script scope returns {} (scripts/ is outside every manifest).
-- 'Decision-scout verdict + CITE list (verbatim decision ids) - round 2 FLAGS_FOUND (NOTE dec:301 cl.4: manifest copies kept because pre_globs are literal by grammar, held by the new holding test, removal deferred to rec-6234; dec:131 now RELATED). Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5. Round 1 FLAGS_FOUND (NOTE dec:301 cl.4 holding check = the new test node, stated in scope; NOTE dec:131 no cross-test import, helper local to the new module). CITE dec:301. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5.'
+- 'Decision-scout verdict + CITE list (verbatim decision ids) - round 3 (Amendment 1) FLAGS_FOUND (NOTE dec:301 cl.4 unchanged; dec:131 RELATED: the new module has its mirror test, helper local; dec:128 RELATED: decomposed, no raise). CITE dec:301. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5. Round 2 FLAGS_FOUND (NOTE dec:301 cl.4: manifest copies kept because pre_globs are literal by grammar, held by the new holding test, removal deferred to rec-6234; dec:131 now RELATED). Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5. Round 1 FLAGS_FOUND (NOTE dec:301 cl.4 holding check = the new test node, stated in scope; NOTE dec:131 no cross-test import, helper local to the new module). CITE dec:301. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5.'
 gate_rounds:
 - gate: decision-scout
   round: 1
@@ -261,6 +290,18 @@ gate_rounds:
   - {id: "5d:vp4-direct-importers", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "also run tests/test_field_semantics_telemetry_joins.py, tests/test_field_semantics_telemetry_registration.py and tests/checks/contracts/test_telemetry_top_level_agent_run.py with VP 4", disposition: build-note}
   - {id: "5d:holding-test-import-edge", severity: nit, origin: judgement, anchor: "scope[tests/test_schema_to_field_semantics_roles.py]", subject: "import every manifest the holding test walks, so any manifest diff selects it", disposition: build-note}
   - {id: "5c:merge-time-head-read", severity: nit, origin: judgement, anchor: "scope[scripts/checks/ops_governance/validate_reconcile_pending_gate.py]", subject: "optional: catch a role error at the merge-time _load_sidecar into one reconcile-pending-gate failed entry", disposition: build-note}
+- gate: plan-critique
+  round: 5
+  verdict: PROCEED
+  blocking: 0
+  nits: 2
+  findings:
+  - {id: "6:c42-contribution", severity: nit, origin: judgement, anchor: "context", subject: "applied (Amendment 1): context line names the c42 contribution without closing it", disposition: applied-wording}
+  - {id: "5d:config-role-reads-leg", severity: nit, origin: mechanical, anchor: "scope[scripts/schema_to_field_semantics.py]", subject: "the _config_role_reads counter gates these modules: no folder-role plus file-name join, no config/lambda/ducklake literal outside docstrings and messages", disposition: build-note}
+- gate: decision-scout
+  round: 3
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:691246bc8440f5d936afdb6465f6bad485e2e25bf0825628c9881273ce65290c
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -270,6 +311,6 @@ pre_implementation_checklist:
 execution_steps:
 - Generator __getattr__, _sidecar_path/_output_path helpers over globals(), header, docstring and argparse text.
 - Drift message; reconcile gate head read, base read through origin/main's role table, remedy messages.
-- The two new test modules as scope says.
+- The new base-sidecar module and the three new test modules as scope says (Amendment 1).
 - Execute Verification Plan - run each step; loop until pass (Decision 55).
 - 'Report: what was implemented, verification results'
