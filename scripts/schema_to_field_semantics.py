@@ -1,15 +1,15 @@
-"""Generator: project Class A contracts -> config/lambda/ducklake/field_semantics.yaml.
+"""Generator: project Class A contracts -> the field_semantics role file (docs/contracts/path-roles.yaml).
 
 Makes field_semantics.yaml a GENERATED projection of the ratified Class A contracts
 (docs/contracts/ops_recommendations.yaml, docs/contracts/ops_decisions.yaml) so the
 contract is the single source of truth for the DuckLake runtime field map (T2.33).
 
 Non-contract content (the adapters.ducklake block, dormant tables, operational keys) lives in
-config/lambda/ducklake/field_semantics.static.yaml (the sidecar). The generator
+the field_semantics_static role file (the sidecar). The generator
 merges contract projection + sidecar to emit the whole field_semantics.yaml.
 
 CLI:
-  Default (no flags): regenerate and WRITE config/lambda/ducklake/field_semantics.yaml.
+  Default (no flags): regenerate and WRITE the field_semantics role file.
   --check:            regenerate in-memory, byte-compare against committed file;
                       exit non-zero on drift. NEVER auto-writes (Decision 55).
   --slice mechanical: emit only the mechanical projection (role/sql_type/nullable, no prose).
@@ -47,6 +47,7 @@ from typing import Any
 import yaml
 
 from scripts.field_semantics_rule_projection import refuse_contract_overlap, validate_sidecar_rules
+from scripts.paths import role, role_rel
 from src.common.ducklake_partition_spec import (
     DUCKLAKE_ADAPTER_ID,
     ducklake_adapter,
@@ -57,8 +58,23 @@ from src.common.ducklake_partition_spec import (
 
 ROOT = Path(__file__).parent.parent
 _CONTRACTS_DIR = ROOT / "docs" / "contracts"
-_SIDECAR_PATH = ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
-_OUTPUT_PATH = ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml"
+
+
+def __getattr__(name: str) -> Path:
+    if name == "_SIDECAR_PATH":
+        return role("field_semantics_static")
+    if name == "_OUTPUT_PATH":
+        return role("field_semantics")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _sidecar_path() -> Path:
+    return globals().get("_SIDECAR_PATH") or role("field_semantics_static")
+
+
+def _output_path() -> Path:
+    return globals().get("_OUTPUT_PATH") or role("field_semantics")
+
 
 _CONTRACT_TABLE_IDS = (
     "ops_recommendations",
@@ -334,7 +350,7 @@ def generate(*, include_prose: bool = False) -> dict[str, Any]:
     """
     from scripts.contracts import load_contract, resolve_refs
 
-    sidecar = yaml.safe_load(_SIDECAR_PATH.read_text(encoding="utf-8"))
+    sidecar = yaml.safe_load(_sidecar_path().read_text(encoding="utf-8"))
 
     adapter = ducklake_adapter(sidecar)
     smoke_harness = {key: adapter["smoke_harness"][key] for key in _SMOKE_HARNESS_KEYS}
@@ -411,7 +427,7 @@ def _generated_header() -> str:
         f"# Source of truth: docs/contracts/<id>.yaml for the {len(_CONTRACT_TABLE_IDS)} Class A tables: "
         f"{', '.join(_CONTRACT_TABLE_IDS)}\n"
         "# Non-contract content (dormant and smoke ops tables, per-table ops keys, adapters block): "
-        f"{_SIDECAR_PATH.relative_to(ROOT).as_posix()}\n"
+        f"{role_rel('field_semantics_static')}\n"
         "# To update: edit the contract or sidecar, then run: bin/venv-python -m scripts.schema_to_field_semantics\n"
         "# Drift gate: bin/venv-python -m scripts.schema_to_field_semantics --check (non-zero on drift)\n"
     )
@@ -447,9 +463,7 @@ def generate_semantic_slice() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Generate config/lambda/ducklake/field_semantics.yaml from Class A contracts."
-    )
+    parser = argparse.ArgumentParser(description="Generate the field_semantics role file from Class A contracts.")
     parser.add_argument(
         "--check",
         action="store_true",
@@ -474,16 +488,17 @@ def main(argv: list[str] | None = None) -> int:
         print(generated, end="")
         return 0
 
+    output_path = _output_path()
     if args.check:
         try:
-            committed = _OUTPUT_PATH.read_text(encoding="utf-8")
+            committed = output_path.read_text(encoding="utf-8")
         except OSError as exc:
-            print(f"ERROR: cannot read committed file {_OUTPUT_PATH}: {exc}", file=sys.stderr)
+            print(f"ERROR: cannot read committed file {output_path}: {exc}", file=sys.stderr)
             return 1
         try:
-            rel = _OUTPUT_PATH.relative_to(ROOT)
+            rel = output_path.relative_to(ROOT)
         except ValueError:
-            rel = _OUTPUT_PATH
+            rel = output_path
         if generated == committed:
             print(f"OK: {rel} is up-to-date (no drift).")
             return 0
@@ -495,11 +510,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    _OUTPUT_PATH.write_text(generated, encoding="utf-8")
+    output_path.write_text(generated, encoding="utf-8")
     try:
-        rel = _OUTPUT_PATH.relative_to(ROOT)
+        rel = output_path.relative_to(ROOT)
     except ValueError:
-        rel = _OUTPUT_PATH
+        rel = output_path
     print(f"Written: {rel}")
     return 0
 
