@@ -80,7 +80,10 @@ scope:
     action: Modify
     purpose: >-
       _kind_at_base reads the base text of role_rel("decisions") and role_rel("decisions_archive") (git paths at the
-      root argument) instead of the two literals.
+      root argument) instead of the two literals. Amendment 1 (declaring PR): the module-level _SIDECAR regex is
+      deleted; _leg_b compiles ^<re.escape(role_rel("plans"))>approved/(.+)\.yaml$ at call time, so leg B selects the
+      changed sidecars under the plans role that _leg_b_slug already reads the plan from (today a moved plans role
+      makes leg B match nothing and fail open).
     new_imports: [scripts.paths]
   - file: scripts/checks/roadmap/validate_plan_documents.py
     action: Modify
@@ -106,7 +109,11 @@ scope:
       "Pydantic-YAML drift"; a written enforced test whose manifest is NEEDS_WRITE_FIX: the DQ gate fails),
       test_rec_relevance_contract_resolves_under_fixture_project (one "not found" failure), and
       test_plan_directory_reads_resolve_under_fixture_project (an empty docs/plans/: both validate_plan_documents and
-      validate_tier_floor print their no-plans PASS line).
+      validate_tier_floor print their no-plans PASS line). Amendment 1 (declaring PR) adds
+      test_approval_routing_sidecar_prefix_follows_plans_role: with the module's role_rel patched so plans is
+      "elsewhere/plans/", sidecar_state patched to "added" and _leg_b_slug recording its slug, _leg_b over
+      ["elsewhere/plans/approved/demo.yaml", "docs/plans/approved/stale.yaml"] reaches _leg_b_slug for "demo" only
+      (red on eb4795ce, green after; measured by a probe on 2026-12-12).
   - file: tests/checks/ops_governance/test_validate_dq_manifest_gate.py
     action: Modify
     purpose: >-
@@ -158,12 +165,17 @@ verification_plan:
       tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py::test_dq_reads_resolve_under_fixture_project
       tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py::test_rec_relevance_contract_resolves_under_fixture_project
       tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py::test_plan_directory_reads_resolve_under_fixture_project
+      tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py::test_approval_routing_sidecar_prefix_follows_plans_role
       -q
-    expected: All five pass; on origin/main the first two fail (25 gated sites; the detector ratchet shipping).
+    expected: >-
+      All six pass. Before build 3ca49b3e the first two failed (25 gated sites; the detector ratchet shipping); on
+      eb4795ce only the sidecar-prefix node fails (the literal _SIDECAR regex).
     fix_if: A failure - fix the migration or the row, never the assertion.
     hermetic: true
-    graduation: graduate
-    graduation_check_id: misc-roadmap-ops-checks-onto-resolver
+    graduation: waive
+    graduation_waiver_reason: >-
+      Build 3ca49b3e merged undeclared, so no red base remains for a shard; the six nodes stay in the suite, and the
+      zero lock and test_check_domain_triage refuse both regressions.
   - step: 2
     phase: pre-deploy
     action: Run every touched suite and the role, roots and release-table suites.
@@ -230,6 +242,11 @@ verification_plan:
     after_merge_reason: The acceptance must hold on the merged main that the proof PR's trailer closes against.
     after_merge_due_days: 2
 test_obligations:
+  - source: scripts/checks/roadmap/validate_approval_routing.py
+    behavior: Leg B selects changed sidecars under the plans role, not a literal docs/plans/approved/ prefix (amendment 1).
+    verification_step: 1
+    test_selector: tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py::test_approval_routing_sidecar_prefix_follows_plans_role
+    red_green_expectation: red before (the module-level _SIDECAR literal matches only docs/plans/approved/), green after
   - source: docs/contracts/release-classification.yaml
     behavior: The detector ratchet resolves repository_only with an upstream_release_qa reason.
     verification_step: 1
@@ -299,6 +316,7 @@ context:
   - "Blind consult (Fable 429, fresh Opus; rec-6023/advisor-brief/ADVICE.md): reclassify the detector ratchet (a), never mediate PROTECTED into data (b: fails open on the base-ref leg, which returns [] when the base source has no PROTECTED) nor extract helpers (c) unless rec-6021 kept the guard shipping. Basis upstream_release_qa (release-classification.yaml reason_bases)."
   - "Shared design: decision-growth/release-boundary/resolver-migrations/DESIGN.md rows 1, 5, 9, 14, 15, 16, 25, 31 (role()/contract() for disk reads in scripts/checks, role_rel for git strings, _common.ROOT patches that reach a migrated read move to fixture_project). Rows 10-13 checked: no bin/venv-python argv, no stored command vocabulary, no .secrets.baseline, no .github/ read outside the reclassified module."
   - "Parallel siblings (rec-6021, rec-6022, rec-6025, rec-6026) and rec-5948/rec-5949 builds also add path-roles.yaml rows and release-classification.yaml rows: keep every row; rec-5949 adds data_quality too (keep one). tests/test_paths_roles.py's known-roles substring stays satisfied by data_quality (it sorts before decisions); no edit."
+  - "Amendment 1 (2026-12-12, requested by the rec-6023 build through the coordinator): #2943 merged the code as 3ca49b3e without the declaration or the step-1 shard. A shard added now is measured against main, where all nodes pass (tautological); late closure is closed to proof-gated plans (git-ops.yaml LATE CLOSURE; _implementation_merge.find_implementation_merge needs a trailer the build lacks by design), and validate_merge_step._closure_only_gated refuses a flip that changes no other scope file. Blind consult (Fable; resolver-migrations/rec-6023/advisor-brief/ADVICE.md): waive step 1 and declare in one PR carrying the real leg-B fail-open fix MRO2-02 named (validate_approval_routing.py:71 was already migrated by the build). Residual class owned by rec-4755 (post-merge-proof.yaml)."
   - "Re-verified on d71f85cc (2026-12-07, plan rebased onto main): _repo_paths._all_sites still finds the same 25 gated unexcused sites in the nine modules (14 in sensitive_value_detectors, 11 across the eight migrated modules) and root_sites finds no root in the three directories; no scope file changed since 0de66765; the re-scout barrier compares the scout fingerprint unchanged (Decision 300, added since, is not cited). red_overlap was unavailable (warehouse credentials); main's check runs on d71f85cc show only the scheduled persona-telemetry-send red (rec-6033 family), which this plan does not touch."
   - "Red overlap (scripts.ci_rca.red_overlap on 0de66765, 2026-12-04 22:5xZ): blocked (slo_breached), shared none, on rec-5906 (due-days check; operator ruling 2026-12-02 lets every thread defer it), rec-5936 (Main Canary validate_graduated_rerun; deferred for plan PRs under Decision 226 cl.3, fix owned by rec-5108) and rec-6033 (persona telemetry_send on a GitHub 5xx, the rec-5785 family another workspace owns). Deferred: this plan touches none of their files."
   - "NEAR_CAP watch: docs/contracts/release-classification.yaml is at 435 of 500 effective lines on 0de66765 and the sibling children also add rows. This plan adds 3 lines; if a crossing appears at build, relief is terse amendment_log rows (the contracts class relief valve), measured on main at build time; never a cap raise."
@@ -332,6 +350,10 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
+  - >-
+    Amendment 1 (build 3ca49b3e merged without flipping implementation_declared or adding a shard): one declaring PR
+    makes the _SIDECAR change and adds its node, sets implementation_declared true, adds no registry shard (step 1 is
+    waive) and carries no Resolves trailer; its squash sha is the proof file's implementation_merge. Run steps 1-5 on it.
   - Add the data_quality role (unless present) and the detector ratchet's release-classification row and reason, each with its amendment_log row.
   - Migrate the three ops_governance and five roadmap modules as their scope rows say.
   - Move the _common.ROOT patches in the three ops_governance test files and the scout-fingerprint test; prune the two stale edges; write the acceptance file.
