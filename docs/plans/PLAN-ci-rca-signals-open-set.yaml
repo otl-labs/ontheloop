@@ -1,0 +1,126 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ci-rca-signals-open-set
+intent: >-
+  The last script reader that spells the open rec status inline, scripts/preflight/ci_rca_signals.py, reads the
+  writer's open set (STATUS_TRANSITIONS["ops_recommendations"]["active"]) the way its three sibling readers already
+  do, so the open set has one home on the script side (rec-6228, follow-on of rec-6158, T4.40 c51).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-ci-rca-signals-open-set.yaml
+phase: T4.40 (follow-on of rec-6158, child C4 of rec-6119 under c51; closes no criterion, rec-6119 closes c51)
+cites: [dec:210, dec:301]
+amends: []
+introduces: []
+scope:
+- file: scripts/preflight/ci_rca_signals.py
+  action: Modify
+  purpose: >-
+    Add `from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS` to the import block and one module constant
+    `_OPEN_STATES = STATUS_TRANSITIONS["ops_recommendations"]["active"]` (the form red_overlap.py and
+    recs_signals_source.py use). _derive_ci_rca_open and _derive_ci_rca_dispute_open test `r.get("status") in
+    _OPEN_STATES`; _derive_ci_rca_undetermined_open tests `row.get("status") not in _OPEN_STATES`. Nothing else
+    changes: _derive_ci_rca_closed keeps `== "closed"` (one status value, not a copy of a set; the resolved set would
+    widen the closed-sibling cluster scripts/session/preflight.py reads), and no function body is reflowed. The file
+    is NEAR_CAP (490 of 500 SLOC on main 1c2466ec); the delta is +2 SLOC.
+  new_imports: [src.common.ducklake_scd2_schema]
+- file: tests/session/preflight/test_ci_rca_signals.py
+  action: Modify
+  purpose: >-
+    One module-level test, test_open_derives_follow_the_writer_open_set, parametrized over the three open derives
+    (open, dispute_open, undetermined_open). It imports scripts.preflight.ci_rca_signals as a module and
+    monkeypatches its _OPEN_STATES (raising=True) to frozenset({"open", "zz"}) - on that module, never on the
+    facade - then feeds one row with status "zz" shaped for the derive (source ci_rca or ci_rca_evidence_dispute;
+    for undetermined_open a context_v2_json carrying rca_confidence "low") and asserts the row is selected; a second
+    row with status "closed" is asserted not selected. 460 of 500 SLOC; the test adds about 15.
+bundled_recommendations: [rec-6228]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- rec-6228's acceptance holds - no `get("status") == "open"` or `!= "open"` match remains in scripts/preflight/ci_rca_signals.py.
+- The three open derives select exactly the rows whose status is in the writer's active set, proven by a test that fails when a literal returns.
+- _derive_ci_rca_closed and every existing ci_rca_signals test are unchanged in behaviour; the file stays at or under 500 SLOC.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The new node and every existing ci_rca_signals suite pass.
+  command: bin/venv-python -m pytest tests/session/preflight/test_ci_rca_signals.py tests/session/preflight/test_ci_rca_signals_abstention_matrix.py
+    tests/session/preflight/test_ci_rca_signals_unavailable.py tests/session/preflight/test_correlation.py tests/test_session_preflight_decomposition.py -q
+  expected: exit 0, every selected case passed, no failure or error
+  fix_if: a node fails; fix the source, never the assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: whole-file suites pr-validate already selects for this source; a registry row would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: Red-before - the new node fails against the merge-base source.
+  command: git fetch origin main --quiet && R=$(pwd) && W=$(mktemp -d) && git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+    && cp tests/session/preflight/test_ci_rca_signals.py "$W/tests/session/preflight/test_ci_rca_signals.py" && (cd "$W" && PYTHONDONTWRITEBYTECODE=1
+    "$R/bin/venv-python" -m pytest tests/session/preflight/test_ci_rca_signals.py -k test_open_derives_follow_the_writer_open_set -q; echo "rc=$?");
+    git worktree remove --force "$W"
+  expected: all three parametrized cases fail (the merge-base module has no _OPEN_STATES attribute), a nonzero rc prints, the worktree is removed and the checkout is untouched
+  fix_if: a case passes on the merge base; it does not discriminate, so tighten it
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 3
+  phase: pre-deploy
+  action: rec-6228's acceptance holds, the closed match is untouched and the file is within its SLOC limit.
+  command: '! grep -nE ''get\("status"\) (==|!=) "open"'' scripts/preflight/ci_rca_signals.py && grep -q ''r.get("status") == "closed"''
+    scripts/preflight/ci_rca_signals.py && test "$(grep -v ''^\s*$'' scripts/preflight/ci_rca_signals.py | grep -cv ''^\s*#'')" -le 500 && echo swept'
+  expected: exit 0 and prints swept
+  fix_if: a literal remains (replace it with the read, never re-spell it to dodge the grep), the closed match was changed (restore it), or the file passed 500 SLOC (a plan amendment, never a raise)
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the rec's closure probe; step 1's node holds the behaviour for good
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/preflight/ci_rca_signals.py
+  behavior: the three open derives select by the writer's active set, not an inline literal
+  verification_step: 1
+  test_selector: tests/session/preflight/test_ci_rca_signals.py::test_open_derives_follow_the_writer_open_set
+  red_green_expectation: red before (no _OPEN_STATES to patch), green after
+weakening_dispositions: []
+constraints:
+- No new test file, check, config file or CI job (operator ruling 2026-12-08); the test goes in the existing file at module level.
+- No edit under src/ or config/; nothing deploys. STATUS_TRANSITIONS stays the writer's runtime copy, held equal to the contract by validate_ops_rule_source (Decision 210 cl.3).
+- scripts/preflight/ci_rca_signals.py is NEAR_CAP - measure it on the build head; a crossing of 500 SLOC is a plan amendment (decompose, Decision 128), never a raise.
+- Never weaken an assertion to pass (Decision 235).
+context:
+- Approach and approval - /mnt/project-files/code-list-copies/rec-6228/APPROACH.md (blind Fable consult advisor-brief/ADVICE.md, all points adopted); operator "write the plan" 2026-12-12 11:37Z. No fork for the operator; no gated wording.
+- Precedent - main f8e27672 (rec-6158 build) moved red_overlap.py, recs_signals_source.py and reversal_reviews.py to the same import; PLAN-rec-vocabularies-one-source deferred this file to rec-6228 (its scope breached the fast tier with it).
+- 'Selection breadth - selection_budget on this scope (2026-12-11, main f8e27672) - n_selected 22, test half 190-745s of 745s, breadth_waived: breadth_waived declared.'
+- Left with notice - _derive_ci_rca_closed's `== "closed"` (one value, see scope); the server verb ci_rca_open keeps its SQL `status = 'open'` (src/common/ducklake_named_reads.py:247), as rec-6158 accepted, held to the status vocabulary by validate_ops_rule_source's named-read leg. If the active set ever grows, the client derive widens and the server verb does not (known residual, inferred, not exercised today).
+- Import note - the preflight already loads src.common.ducklake_scd2_schema through recs_signals_source.py, and this file already imports src.common; scripts/preflight is not Lambda-bundled.
+- Overlap - unbuilt PLAN-preflight-reads-through-resolver (rec-5953, ws-release-prep) adds a scripts.paths import to the same import block and at most one line to this file; whichever builds second rebases (combined 493 of 500 SLOC). No open PR touches either scope file (checked 2026-12-11).
+- Graduated shards kept - preflight-prior-deferrals-census-fidelity, ci-rca-signals-unavailable-not-empty, ci-rca-abstention-surface-admits-low, convergence-sensor-liveness-signal, convergence-gap-fires-without-perturbing-liveness, preflight-never-runs-acceptance-probes, orient-ci-rca-triage-rendering-single-home (their nodes are unchanged and keep passing).
+- Red-overlap deferral - red_overlap blocked (2026-12-11) by rec-5906, rec-6033, rec-6174, rec-6197 and rec-6207, each slo_breached with shared paths none. This plan repairs none of them. The build's hand-off waits for a green main full tier (Decision 163).
+- 'Decision-scout verdict + CITE list (verbatim decision ids) - round 1 NO_FLAGS. CITE dec:301, dec:210. Decisions triaged: 255 of 255. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.4 2/5.'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: NO_FLAGS
+  scout_input_fingerprint: v1:762413829898b4b0914c78e195f1c380a6e05dfff3f81011cff45680933f3f8f
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- scripts/preflight/ci_rca_signals.py - add the import and _OPEN_STATES; switch the three open matches to membership; leave the closed match and everything else as is.
+- tests/session/preflight/test_ci_rca_signals.py - add test_open_derives_follow_the_writer_open_set as scoped.
+- Set implementation_declared true in this plan in the build PR.
+- Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'
+rollback: Revert the squash commit; nothing deploys and no data changes.
