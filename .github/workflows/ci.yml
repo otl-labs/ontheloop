@@ -121,19 +121,37 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # Batching (Decision 254 cl.1, rec-5501): one running, one pending run; a newer push replaces the pending one. A
+    # re-run attempt gets its own group so it never cancels HEAD's pending run.
+    concurrency:
+      group: ${{ github.run_attempt == '1' && 'main-pipeline' || format('main-pipeline-rerun-{0}-{1}', github.run_id, github.run_attempt) }}
+      cancel-in-progress: false
+      queue: single
     permissions:
       id-token: write      # REQUIRED for OIDC token minting
       contents: read
+      actions: read
+    outputs:
+      prev: ${{ steps.range.outputs.prev }}
+      head: ${{ steps.range.outputs.head }}
+      range_status: ${{ steps.range.outputs.range_status }}
+      plans_only: ${{ steps.scope.outputs.plans_only }}
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         fetch-depth: 0
 
+    - name: Resolve batch range
+      id: range
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 -m scripts.ci.batch_range resolve --out /tmp/full-tier-range/full-tier-range.json
+
     - name: Classify push scope
       id: scope
       env:
-        BEFORE: ${{ github.event.before }}
+        BEFORE: ${{ steps.range.outputs.prev }}
         AFTER: ${{ github.sha }}
         FORCED: ${{ github.event.forced }}
       run: python3 -I scripts/ci/push_scope.py classify
@@ -235,6 +253,15 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
+    - name: Upload full-tier range record
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: full-tier-range
+        path: /tmp/full-tier-range/full-tier-range.json
+        if-no-files-found: ignore
+        retention-days: 14
+
   trailer-census:
     # Decision 201 slice A: parses the Resolves: rec-NNNN trailer from the merge commit, reads
     # each named rec via the DuckLake reader, and classifies its acceptance command -- executes
@@ -277,9 +304,17 @@ jobs:
           role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/agent-platform-github-ci-branch
           aws-region: ${{ env.AWS_REGION }}
 
+      - name: Download full-tier range record
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: full-tier-range
+          path: /tmp/full-tier-range
+
       - name: Run trailer census (parse trailer, read named recs, classify -- executes nothing)
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          FULL_TIER_RANGE_RECORD: /tmp/full-tier-range/full-tier-range.json
         run: .venv/bin/python -m scripts.rec_trailer_acceptance census --artifact-dir /tmp/trailer_acceptance
 
       - name: Upload census artifact
@@ -412,7 +447,7 @@ jobs:
     # so trailer closure completes roughly 16 to 20 minutes after the merge rather than within a
     # couple of minutes -- unavoidable, since consuming the authoritative verdict means waiting
     # for the run that produces it.
-    needs: [trailer-census, trailer-acceptance-evaluate, trailer-junit-verdict]
+    needs: [main-validate, trailer-census, trailer-acceptance-evaluate, trailer-junit-verdict]
     if: always() && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -464,6 +499,13 @@ jobs:
           name: trailer-junit-verdict-${{ github.run_id }}
           path: /tmp/trailer_acceptance
 
+      - name: Download full-tier range record
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: full-tier-range
+          path: /tmp/full-tier-range
+
       - name: Close resolved recs from Resolves trailer (Decision 201 acceptance-gated)
         env:
           DUCKLAKE_WRITER_URL: ${{ secrets.DUCKLAKE_WRITER_URL }}
@@ -471,6 +513,18 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: .venv/bin/python -m scripts.rec_trailer_acceptance close --artifact-dir /tmp/trailer_acceptance --junit-verdict /tmp/trailer_acceptance/junit_verdict.json
+
+      - name: File batch alarms
+        if: always()
+        continue-on-error: true
+        env:
+          DUCKLAKE_WRITER_URL: ${{ secrets.DUCKLAKE_WRITER_URL }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MAIN_VALIDATE_RESULT: ${{ needs.main-validate.result }}
+          PLANS_ONLY: ${{ needs.main-validate.outputs.plans_only }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: .venv/bin/python -m scripts.ci.batch_alarm --record /tmp/full-tier-range/full-tier-range.json
 
   terraform-validate:
     # GitHub-hosted runner (CD.21 -- self-hosted runner retired). Delegates to

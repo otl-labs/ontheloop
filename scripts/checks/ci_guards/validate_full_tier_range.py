@@ -10,7 +10,7 @@ from __future__ import annotations
 import yaml
 
 from scripts.checks import _common, registry
-from scripts.ci import last_green, trailer_range
+from scripts.ci import batch_range, last_green, trailer_range
 from scripts.ci_rca import fingerprint, vacuous_pass
 from scripts.ci_rca.evidence._bundle_core import _slugify_workflow
 
@@ -18,6 +18,7 @@ _CONTRACT_BASENAME = "full-tier-range.yaml"
 _TAXONOMY_RELPATH = ("config", "ci_rca_taxonomy.yaml")
 _CHECK_LABEL = "Full-tier range contract"
 _CI_TIER = "CI"
+_REGISTRY_RELPATH = ("config", "agent", "data_quality", "source_registry.yaml")
 
 
 def _load(path_parts: tuple[str, ...]) -> dict:
@@ -25,6 +26,52 @@ def _load(path_parts: tuple[str, ...]) -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"{path_parts[-1]}: top-level is not a mapping")
     return data
+
+
+def _str_list(value: object) -> list[str] | None:
+    return list(value) if isinstance(value, list) and all(isinstance(v, str) for v in value) else None
+
+
+def _vehicle_errors(contract: dict) -> tuple[list[str], int]:
+    vehicle = contract.get("vehicle")
+    if not isinstance(vehicle, dict):
+        return ["vehicle key missing or not a mapping"], 0
+    record, alarms = vehicle.get("record"), vehicle.get("alarms")
+    if not isinstance(record, dict) or not isinstance(alarms, dict):
+        return ["vehicle.record or vehicle.alarms missing or not a mapping"], 0
+    errors: list[str] = []
+    for label, declared, live in (
+        ("vehicle.group", vehicle.get("group"), batch_range.GROUP),
+        ("vehicle.record.artifact", record.get("artifact"), batch_range.RECORD_ARTIFACT),
+        ("vehicle.record.env", record.get("env"), batch_range.RECORD_ENV),
+        ("vehicle.alarms.source", alarms.get("source"), batch_range.ALARM_SOURCE),
+    ):
+        if declared != live:
+            errors.append(f"{label} drift: contract declares {declared!r}, live is {live!r}")
+    fields, classes = _str_list(record.get("fields")), _str_list(alarms.get("classes"))
+    if fields != list(batch_range.RECORD_FIELDS):
+        errors.append(
+            f"vehicle.record.fields drift: contract declares {fields!r}, live is {list(batch_range.RECORD_FIELDS)!r}"
+        )
+    if classes is None or sorted(classes) != sorted(batch_range.ALARM_CLASSES):
+        errors.append(
+            f"vehicle.alarms.classes drift: contract declares {classes!r}, live is {list(batch_range.ALARM_CLASSES)!r}"
+        )
+    hours = alarms.get("stale_after_hours")
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)):
+        errors.append(f"vehicle.alarms.stale_after_hours must be a number, got {hours!r}")
+    elif hours * 3600 != batch_range.STALE_AFTER_S:
+        errors.append(f"vehicle.alarms.stale_after_hours drift: {hours!r} hours is not {batch_range.STALE_AFTER_S} s")
+    try:
+        rows = _load(_REGISTRY_RELPATH).get("entries")
+        ids = {r.get("canonical_id") for r in rows or [] if isinstance(r, dict)}
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        errors.append(f"could not read source_registry.yaml: {type(exc).__name__}: {exc}")
+        return errors, 7
+    source = alarms.get("source")
+    if batch_range.ALARM_SOURCE not in ids or not isinstance(source, str) or source not in ids:
+        errors.append(f"vehicle.alarms.source {alarms.get('source')!r} is not a canonical_id in source_registry.yaml")
+    return errors, 7
 
 
 @registry.register("validate_full_tier_range", owner="platform")
@@ -78,6 +125,9 @@ def validate_full_tier_range(failed: list[str]) -> None:
         if markers.get(key) != live:
             errors.append(f"trailer_census marker drift: contract declares {key}={markers.get(key)!r}, live is {live!r}")
 
+    vehicle_errors, vehicle_examined = _vehicle_errors(contract)
+    errors += vehicle_errors
+
     if errors:
         print("Contract/code drift:")
         for e in errors:
@@ -86,4 +136,4 @@ def validate_full_tier_range(failed: list[str]) -> None:
         return
 
     print("Contract matches live code (variables, sibling slugs, job and step names).")
-    registry.examined(len(live_vars) + len(live_slugs) + 4, unit="contract_fields")
+    registry.examined(len(live_vars) + len(live_slugs) + 4 + vehicle_examined, unit="contract_fields")

@@ -219,9 +219,12 @@ def test_artifact_redirect_is_fetched_without_authorization(monkeypatch: pytest.
     assert seen[0][1] == "Bearer tok" and seen[1] == ("https://blob.example/zip?sig=1", None)
 
 
-def _hrun(i: int, hour: int, status: str = "completed", updated: str = "", attempt: int = 1) -> dict[str, Any]:
+def _hrun(
+    i: int, hour: int, status: str = "completed", updated: str = "", attempt: int = 1, event: str = "push"
+) -> dict[str, Any]:
     return {
         **run(i, hour),
+        "event": event,
         "status": status,
         "updated_at": updated or f"2026-11-11T{hour:02d}:20:00Z",
         "run_attempt": attempt,
@@ -230,8 +233,9 @@ def _hrun(i: int, hour: int, status: str = "completed", updated: str = "", attem
 
 
 class HourCaller:
-    def __init__(self, runs: dict[int, list[dict[str, Any]]]) -> None:
+    def __init__(self, runs: dict[int, list[dict[str, Any]]], name: str = "main-validate") -> None:
         self.runs = runs
+        self.name = name
         self.job_ids: list[int] = []
 
     def __call__(self, url: str) -> Any:
@@ -243,7 +247,7 @@ class HourCaller:
             return {
                 "jobs": [
                     {
-                        "name": "main-validate",
+                        "name": self.name,
                         "run_id": rid,
                         "created_at": "2026-11-11T10:05:00Z",
                         "started_at": f"2026-11-11T10:{minute:02d}:30Z",
@@ -280,15 +284,17 @@ def _chain(fetched: gh.Fetched) -> list[g.HourRow]:
 
 def test_jobs_cache_resumes_mid_hour_without_rereading() -> None:
     first = SINCE + timedelta(hours=2)
-    runs = {10: [_hrun(101, 10), _hrun(102, 10), _hrun(103, 10)]}
-    tick1 = gh.fetch_runs_and_jobs(HourCaller(runs), SINCE, budget(limit=5), NOW, "o", "r", evaluate_from=first)
+    runs = {
+        10: [_hrun(101, 10, event="pull_request"), _hrun(102, 10, event="pull_request"), _hrun(103, 10, event="pull_request")]
+    }
+    tick1 = gh.fetch_runs_and_jobs(HourCaller(runs, "pr-validate"), SINCE, budget(limit=5), NOW, "o", "r", evaluate_from=first)
     assert tick1.error == "request_budget" and set(tick1.cache) == {"101", "102"}
     stored = json.loads(json.dumps(tick1.cache))
     assert "steps" not in stored["101"]["jobs"][0] and stored["101"]["jobs"][0]["runner_id"] == 201
-    caller = HourCaller(runs)
+    caller = HourCaller(runs, "pr-validate")
     tick2 = gh.fetch_runs_and_jobs(caller, SINCE, budget(), NOW, "o", "r", evaluate_from=first, cache=stored)
     assert caller.job_ids == [103] and tick2.error is None and set(tick2.cache) == {"101", "102", "103"}
-    fresh = gh.fetch_runs_and_jobs(HourCaller(runs), SINCE, budget(), NOW, "o", "r", evaluate_from=first)
+    fresh = gh.fetch_runs_and_jobs(HourCaller(runs, "pr-validate"), SINCE, budget(), NOW, "o", "r", evaluate_from=first)
     for a, b in zip(_chain(tick2), _chain(fresh)):
         assert (a.slot_demand, a.job_minutes, a.peak_concurrency, a.queue_waits_s) == (
             b.slot_demand,
@@ -300,7 +306,7 @@ def test_jobs_cache_resumes_mid_hour_without_rereading() -> None:
     for field_name, value in (("run_attempt", 2), ("updated_at", "2026-11-11T10:59:00Z")):
         changed = json.loads(json.dumps(stored))
         changed["101"][field_name] = value
-        again = HourCaller(runs)
+        again = HourCaller(runs, "pr-validate")
         gh.fetch_runs_and_jobs(again, SINCE, budget(), NOW, "o", "r", evaluate_from=first, cache=changed)
         assert again.job_ids == [101, 103]
 

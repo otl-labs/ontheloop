@@ -4,7 +4,7 @@
 contract:
   id: full-tier-range
   class: D
-  contract_version: 1
+  contract_version: 2
   status: draft
   description: >-
     The vocabulary and read rules every consumer of a main-validate full-tier run shares: prev, the range, the
@@ -20,6 +20,7 @@ amendment_log:
   - {date: "2026-12-02", semantic_break: false, change_class: prose_improvement, summary: "PLAN-post-merge-proof (rec-5854): trailer_census.binding names a proof merge's fix commit."}
   - {date: "2026-12-03", semantic_break: false, change_class: field_add, summary: "PLAN-range-correct-full-tier-checks (rec-5987): range_legs added."}
   - {date: "2026-12-07", semantic_break: false, change_class: field_add, summary: "PLAN-contracts-checks-onto-resolver (rec-6021): range_legs.dynamic_loads gains the prompt_compliance role load."}
+  - {date: "2026-12-08", semantic_break: false, change_class: field_add, summary: "PLAN-batched-main-validate-vehicle (rec-5501): vehicle key added; dormant_until_rec_5107 renamed dormant_until_rec_5502 and narrowed; rec-5107 mentions brought current."}
 
 terms:
   full_tier: {workflow: ci.yml, job: main-validate, step: "Validate full tier (ruff, mypy, pytest, DQ runner, verifier harness)"}
@@ -36,7 +37,7 @@ terms:
 
 variables:
   FULL_TIER_PREV: >-
-    Passed to the full-tier step by main-validate's prev step (rec-5107). push_context_base returns it when it resolves
+    Passed to the full-tier step by main-validate's range step (scripts/ci/batch_range.py, rec-5501). push_context_base returns it when it resolves
     and is an ancestor of HEAD, else FULL_TIER_LAST_GREEN under the same test, else fails the run; never HEAD~1, and
     validate makes no API call. While it is unset, push_context_base keeps GITHUB_EVENT_BEFORE, then HEAD~1 (Decision
     159 cl.1).
@@ -46,7 +47,7 @@ variables:
     unresolved range) it returns undetermined, never a HEAD^ diff; unset it diffs HEAD^..HEAD.
 
 read_order: >-
-  A consumer of a CI run's range reads, in order: the range the run recorded (rec-5107 adds the record); else
+  A consumer of a CI run's range reads, in order: the range the run recorded (main-validate's range step writes it, vehicle.record); else
   resolve_prev(head); a prev that does not resolve or is not an ancestor of the head widens to the last-green ref; if
   neither resolves, the range is the head alone with range_status unresolved, and ci-rca still files. Other watched
   workflows anchor on their run's head as before. scripts/ci_rca/range_context.py.
@@ -54,7 +55,7 @@ read_order: >-
 ci_rca:
   prs: One pull request per range commit; the agent's prompt names the range and its pull requests.
   escape_attribution: >-
-    The selection manifest stays the head commit's pull request until rec-5107's culprit job names a culprit (Decision
+    The selection manifest stays the head commit's pull request until rec-5502's culprit job names a culprit (Decision
     142 cl.5, Decision 186).
   commit_status_dedup: Keyed on the run's head, as before.
   full_tier_siblings:
@@ -64,9 +65,28 @@ ci_rca:
       an open rec is that rec's recurrence: the fingerprint lookup, the closed-head check and the write-time backstop
       all match on the sibling set. The fingerprint itself is unchanged (Decision 142 cl.1).
 
-dormant_until_rec_5107: >-
-  No job passes FULL_TIER_PREV or records a range until rec-5107, so until then Decision 254 cl.4's main-validate leg
-  is not live and a CI run's range comes from resolve_prev.
+vehicle:
+  group: main-pipeline
+  group_rules: >-
+    main-validate joins one non-cancelling group (cancel-in-progress false, queue single): one run, one pending run
+    that a newer push replaces. A re-run attempt (run_attempt above 1) is keyed apart by run id and attempt, so it never
+    cancels the pending run of HEAD.
+  record:
+    artifact: full-tier-range
+    env: FULL_TIER_RANGE_RECORD
+    fields: [head, prev, range_status, commits, prs, last_green, aborted, oldest_uncovered, oldest_uncovered_age_s, alarm_fields]
+  job_outputs: [prev, head, range_status, plans_only]
+  alarms:
+    source: full_tier_batch_alarm
+    classes: [batch_aborted, last_green_stale]
+    stale_after_hours: 6
+    rule: >-
+      Filed from trailer-closure on attempt 1 only. A run's own cancel after its range step files its head as aborted.
+      covered_now needs a passed full tier (a plans-only success never covers).
+
+dormant_until_rec_5502: >-
+  ci-rca's read of the record, its culprit-based anchor and selection manifest, and the workflow_dispatch trigger stay
+  dormant until rec-5502; until then ci-rca resolves the range itself.
 
 trailer_census:
   covering_run: >-
@@ -76,8 +96,8 @@ trailer_census:
     being it, and the command names the next.
   census: >-
     trailer-census runs after main-validate (needs, always()), so its own run's full tier has its final state (an
-    earlier run's is final too once rec-5107 serialises main-validate). It censuses HEAD's Resolves trailer as before and records whether its run's full
-    tier started (covers). When it did, it walks its run's range (prev from resolve_prev; a prev that does not
+    earlier run's is final too, the group serialises main-validate). It censuses HEAD's Resolves trailer as before and records whether its run's full
+    tier started (covers). When it did, it walks its run's range (prev is the recorded prev, read first, else resolve_prev; a prev that does not
     resolve widens to the last-green ref read at HEAD) and, for each earlier merge whose own full tier did not start,
     newest first, adds the recs its trailer names that are open and route junit, each rec once. Every entry carries
     closing_sha, its merge commit; HEAD's entries carry HEAD. When neither resolves it censuses HEAD alone and logs an
@@ -94,8 +114,8 @@ trailer_census:
     open with an UNREADABLE line; re-run the census. Static-route recs are decided in the merge's own run as before.
   missed: >-
     A deferred rec whose covering run's trailer-closure job concluded with no line naming it is missed: its range did
-    not resolve, or, until rec-5107 serialises main-validate, its own run was aborted after the covering run's census
-    read it as started. It stays open and goes to the operator, never to the fallback or recover.
+    not resolve, or, its one remaining case, a re-run attempt (in its own group) that a covering run's census read as
+    started and that then aborted. It stays open and goes to the operator, never to the fallback or recover.
   markers: {deferred: "TRAILER-RANGE DEFERRED", unreadable: "TRAILER-RANGE UNREADABLE"}
 
 range_legs:
