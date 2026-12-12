@@ -35,8 +35,10 @@ scope:
   action: Modify
   purpose: >-
     The drift failure message names the file as role_rel("field_semantics") instead of the literal. It still reads the
-    committed file through _gen_mod._OUTPUT_PATH (now role-served); the read's except tuple also catches scripts.paths'
-    PathRoleError and ProjectRootNotFound, so a role failure becomes a failed entry, not a check crash (critique r2 nit).
+    committed file through _gen_mod._OUTPUT_PATH (now role-served). That attribute read (line 32 today) moves inside the
+    try that reads the file (line 33 today), and that try's except tuple also catches scripts.paths' PathRoleError and
+    ProjectRootNotFound, so a role failure appends one "Field semantics drift gate:" failed entry and returns, never
+    raises (critique r2 nit, r3 blocking).
   new_imports: [scripts.paths]
 - file: scripts/checks/ops_governance/validate_reconcile_pending_gate.py
   action: Modify
@@ -60,7 +62,9 @@ scope:
     scripts.schema_to_field_semantics.role and .role_rel patched to return tmp paths, _SIDECAR_PATH and _OUTPUT_PATH
     return those paths, generate() reads the patched sidecar, and _generated_header() names the patched sidecar rel;
     an unknown attribute raises AttributeError; a module loaded by spec_from_file_location without sys.modules
-    registration still generates. test_readers_hold_no_old_literal (rec-6215's acceptance node): the generator,
+    registration still generates. test_drift_check_reports_role_error (parametrized over PathRoleError and
+    ProjectRootNotFound): with the generator's role patched to raise, validate_field_semantics_drift(failed) appends
+    exactly one entry starting "Field semantics drift gate:" and does not raise. test_readers_hold_no_old_literal (rec-6215's acceptance node): the generator,
     validate_field_semantics_drift.py and validate_reconcile_pending_gate.py hold neither
     "lambda/ducklake/field_semantics" nor a "lambda" / "ducklake" path join (file text read through the repo root).
     test_manifest_globs_equal_their_roles (rec-6215's acceptance node; the Decision 301 cl.4 holding check for the
@@ -69,8 +73,9 @@ scope:
     matching role, and each role is named by at least one Entry. The pre_globs literals stay where they are (literal by
     grammar, and exempt from the shipping-module path-literal ratchet there); the move PR edits them and this node
     turns red if one is missed. The test text names "docs/contracts/path-roles.yaml" literally so the fast tier's
-    data-edge selector picks it on a role-row change, and it imports the domain manifests, so a manifest change
-    selects it by import edge (VP 1 probes both). The comparison is one helper, _role_mismatches(entries, roles);
+    data-edge selector picks it on a role-row change, and it statically imports scripts.checks.contracts._manifest and
+    scripts.checks.ops_governance._manifest (plus any other domain manifest it reads), so a manifest change selects it
+    by import edge (VP 1 probes both manifests). The comparison is one helper, _role_mismatches(entries, roles);
     test_role_mismatch_detected feeds it a doctored Entry whose pre_glob names the old path while the role names
     another, and a doctored role that no Entry names, and asserts both are reported (the holding check discriminates
     although the real manifests pass before and after this PR).
@@ -104,8 +109,8 @@ verification_plan:
   command: bin/venv-python -m pytest tests/test_schema_to_field_semantics_roles.py tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py
     -q && bin/venv-python -I -c "import sys; sys.path.insert(0, '.'); from scripts.checks.deps.affected_tests import derive_affected_tests;
     from scripts.checks import _common; t = 'tests/test_schema_to_field_semantics_roles.py'; a = derive_affected_tests([('M', 'docs/contracts/path-roles.yaml')], repo_root=_common.ROOT);
-    b = derive_affected_tests([('M', 'scripts/checks/contracts/_manifest.py')], repo_root=_common.ROOT); assert t in a['selected'], a['selected'];
-    assert t in b['selected'], b['selected']; print('selected')"
+    b = derive_affected_tests([('M', 'scripts/checks/contracts/_manifest.py')], repo_root=_common.ROOT); c = derive_affected_tests([('M', 'scripts/checks/ops_governance/_manifest.py')], repo_root=_common.ROOT);
+    assert t in a['selected'], a['selected']; assert t in b['selected'], b['selected']; assert t in c['selected'], c['selected']; print('selected')"
   expected: exit 0, every selected case passed with no failure, error or skip, then prints selected (a path-roles.yaml diff and a manifest diff each select the holding node)
   fix_if: a node fails; fix the source, never the assertion
   hermetic: false
@@ -178,10 +183,10 @@ test_obligations:
   test_selector: tests/checks/ops_governance/test_validate_reconcile_pending_gate_base_read.py::test_base_sidecar_read_follows_base_role_row
   red_green_expectation: red before (the head path is absent on the base, every column counts as added), green after
 - source: scripts/checks/ops_governance/validate_field_semantics_drift.py
-  behavior: the drift message names the role path; the gate's verdicts are unchanged
-  verification_step: 4
-  test_selector: tests/checks/ops_governance/test_validate_field_semantics_drift.py
-  waiver_reason: Message-text-only change; the existing drift-fail cases cover the changed line.
+  behavior: a role resolution error becomes one failed entry, never an exception; the message names the role path
+  verification_step: 1
+  test_selector: tests/test_schema_to_field_semantics_roles.py::test_drift_check_reports_role_error
+  red_green_expectation: red before (the role error escapes the check; no role attribute to patch on the base), green after
 weakening_dispositions: []
 constraints:
 - No file moves and no edit under config/ or src/; the generated field_semantics.yaml stays byte-identical, so nothing deploys (rec-6217 moves the files).
@@ -196,6 +201,7 @@ context:
 - 'Graduated shards kept - control-class-registry-projection, ducklake-adapter-block-readers, field-semantics-event-dispatch, field-semantics-reconcile-scope-subset-rejection, maintenance-policy-matrix-reaches-lambda-asset, reconcile-gate-knows-control-class, reconcile-pending-gate-unit-tests, telemetry-production-column-hold, telemetry-writer-smoke-gate (their test files are not edited; the new tests go in new modules).'
 - Red-overlap deferral - red_overlap exit 1 (2026-12-11), blocked by rec-6174 and rec-6207, each slo_breached with shared paths none. This plan repairs neither. The build's hand-off waits for a green main full tier (Decision 163).
 - rec-6215 acceptance re-pointed 2026-12-11 by this planner to pytest nodes (the negated grep was UNDECIDABLE); read back.
+- 'Note for rec-6217 (critique r3 nit) - scripts/checks/lambda_pkg/_manifest.py:26 config/lambda/** also covers both schema files; the holding test checks only exact basename copies, so the move PR must decide whether validate_lambda_manifests should still fire on config/ops_verbs/ files.'
 - Not Lambda-packaged - compute_affected_artifacts on the script scope returns {} (scripts/ is outside every manifest).
 - 'Decision-scout verdict + CITE list (verbatim decision ids) - round 2 FLAGS_FOUND (NOTE dec:301 cl.4: manifest copies kept because pre_globs are literal by grammar, held by the new holding test, removal deferred to rec-6234; dec:131 now RELATED). Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5. Round 1 FLAGS_FOUND (NOTE dec:301 cl.4 holding check = the new test node, stated in scope; NOTE dec:131 no cross-test import, helper local to the new module). CITE dec:301. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5.'
 gate_rounds:
@@ -231,6 +237,16 @@ gate_rounds:
   round: 2
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:87be6a1665e3d40bb6bdbd2521fd0f4e4624560a1f928ba2e5885fba859af62e
+- gate: plan-critique
+  round: 3
+  verdict: REVISE
+  blocking: 1
+  nits: 3
+  findings:
+  - {id: "12c-1:drift-role-error-untested", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/ops_governance/validate_field_semantics_drift.py]", subject: "attribute read moves inside the try; new node test_drift_check_reports_role_error replaces the stale waiver; added to VP 1 via the roles module", disposition: fixed}
+  - {id: "5d:lambda-pkg-dir-glob", severity: nit, origin: judgement, anchor: "intent", subject: "config/lambda/** in lambda_pkg manifest noted for rec-6217", disposition: fixed}
+  - {id: "5d:manifest-import-edge", severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "static imports of both manifests; VP 1 probes both", disposition: fixed}
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "phase", subject: "non-closing D247 child; kept", disposition: disputed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
