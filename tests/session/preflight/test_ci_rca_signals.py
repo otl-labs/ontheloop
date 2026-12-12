@@ -568,3 +568,25 @@ class TestFetchCiRcaUndeterminedRecs:
 # this file's module-level `boto3 = pytest.importorskip("boto3")` guard (line 15) would skip
 # it on the fast pr-validate tier (no boto3 there), which the interactive VP-replay gate reads
 # as a hard failure rather than a benign skip.
+
+
+@pytest.mark.parametrize("derive", ["_derive_ci_rca_open", "_derive_ci_rca_dispute_open", "_derive_ci_rca_undetermined_open"])
+def test_open_derives_follow_the_writer_open_set(derive: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    import scripts.preflight.ci_rca_signals as mod
+
+    source = "ci_rca_evidence_dispute" if derive == "_derive_ci_rca_dispute_open" else "ci_rca"
+
+    def row(rec_id: str, status: str) -> dict:
+        return {
+            "id": rec_id,
+            "source": source,
+            "status": status,
+            "created_timestamp": "2026-06-27T08:00:00Z",
+            "context_v2_json": json.dumps({"rca_confidence": "low"}),
+        }
+
+    fn = getattr(mod, derive)
+    monkeypatch.setattr(mod, "_OPEN_STATES", frozenset({"open", "zz"}), raising=True)
+    assert [r["id"] for r in fn([row("a", "zz"), row("b", "closed")])] == ["a"]
+    monkeypatch.setattr(mod, "_OPEN_STATES", frozenset({"zz"}), raising=True)
+    assert [r["id"] for r in fn([row("a", "zz"), row("c", "open")])] == ["a"]
