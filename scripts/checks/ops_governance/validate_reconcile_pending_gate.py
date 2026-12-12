@@ -34,14 +34,15 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.ops_governance._reconcile_base_sidecar import base_sidecar
+from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
 
 _CONTRACTS_SUBDIR = Path("docs") / "contracts"
-_SIDECAR_REL = Path("config") / "lambda" / "ducklake" / "field_semantics.static.yaml"
 _VALID_SCOPES = ("ducklake", "exempt", "telemetry_catalog")
 
 
 def _load_sidecar(root: Path) -> dict[str, Any]:
-    return yaml.safe_load((root / _SIDECAR_REL).read_text(encoding="utf-8"))
+    return yaml.safe_load((root / role_rel("field_semantics_static")).read_text(encoding="utf-8"))
 
 
 def _generated_ops_tables(root: Path) -> dict[str, Any]:
@@ -186,7 +187,7 @@ def _diff_added_columns(root: Path) -> dict[str, set[str]] | None:
             added.setdefault(table_id, set()).update(newly_added)
 
     new_sidecar = _load_sidecar(root)
-    old_sidecar = _old_yaml(root, _SIDECAR_REL.as_posix())
+    old_sidecar = base_sidecar(root)
     for block_name in ("dormant_ops_tables", "smoke_ops_tables"):
         new_block = new_sidecar.get(block_name, {}) or {}
         old_block = ((old_sidecar or {}).get(block_name, {}) or {}) if old_sidecar is not None else {}
@@ -305,7 +306,7 @@ def _check_diff_added_column_gap(
                     failed.append(
                         f"{key} {table_id!r} column {col!r} was added in this diff but is absent from "
                         f"pending_reconcile[{side!r}] -- declare it in "
-                        f"config/lambda/ducklake/field_semantics.static.yaml's contract_table_ops before merging, {remedy}."
+                        f"{role_rel('field_semantics_static')}'s contract_table_ops before merging, {remedy}."
                     )
     if skipped:
         print(f"  SKIPPED (reconcile_scope exempt, pre-production -- owe no ALTERs): {sorted(skipped)}")
@@ -344,7 +345,7 @@ def _telemetry_hold_cli() -> int:
         if not isinstance(sidecar, dict) or not isinstance(sidecar.get("contract_table_ops"), dict):
             raise ValueError("contract_table_ops is not a mapping")
         held = _telemetry_hold_tables(sidecar)
-    except (OSError, ValueError, AttributeError, TypeError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, AttributeError, TypeError, yaml.YAMLError, ProjectRootNotFound, PathRoleError) as exc:
         print(f"TELEMETRY_HOLD_ERROR: cannot read the sidecar: {type(exc).__name__}", file=sys.stderr)
         return 1
     if not held:
@@ -387,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"{blocking}. The serving deploy (writer/reader/catalog-dr/telemetry-writer) is blocked until an operator "
                 "runs the admin-tier reconcile_columns action against the deployed ducklake_maintenance "
                 "function for each pending column, then clears pending_reconcile in "
-                "config/lambda/ducklake/field_semantics.static.yaml (moving the column into `reconciled` "
+                f"{role_rel('field_semantics_static')} (moving the column into `reconciled` "
                 "with the response body as evidence).",
                 file=sys.stderr,
             )

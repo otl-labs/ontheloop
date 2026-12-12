@@ -1,0 +1,118 @@
+"""Role-served paths of scripts/schema_to_field_semantics.py and the manifest copies held equal to the roles (rec-6215).
+
+Separate module because tests/test_schema_to_field_semantics.py sits at its SLOC cap (Decision 128). The holding test
+reads docs/contracts/path-roles.yaml (Decision 301 cl.4): a repointed role row selects it, and it fails closed when a
+manifest pre_globs copy of a schema file is left behind.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+import scripts.checks.contracts._manifest as contracts_manifest
+import scripts.checks.ops_governance._manifest as ops_governance_manifest
+from scripts.checks._schema import Entry
+from scripts.checks.ops_governance import validate_field_semantics_drift as drift
+from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
+
+_ROOT = Path(__file__).parent.parent
+_MODULE_PATH = _ROOT / "scripts" / "schema_to_field_semantics.py"
+_ROLE_BY_BASENAME = {"field_semantics.yaml": "field_semantics", "field_semantics.static.yaml": "field_semantics_static"}
+_MANIFESTS = (contracts_manifest, ops_governance_manifest)
+
+
+def _load(name: str = "schema_to_field_semantics_roles_probe"):
+    spec = importlib.util.spec_from_file_location(name, _MODULE_PATH)
+    mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod
+
+
+def test_paths_follow_the_roles(tmp_path: Path) -> None:
+    mod = _load()
+    sidecar = tmp_path / "sidecar.yaml"
+    output = tmp_path / "out.yaml"
+    names = {"field_semantics_static": sidecar, "field_semantics": output}
+    rels = {"field_semantics_static": "elsewhere/sidecar.yaml", "field_semantics": "elsewhere/out.yaml"}
+    real_sidecar = mod._sidecar_path()
+    sidecar.write_text(real_sidecar.read_text(encoding="utf-8"), encoding="utf-8")
+    with (
+        mock.patch.object(mod, "role", side_effect=lambda n: names[n]),
+        mock.patch.object(mod, "role_rel", side_effect=lambda n: rels[n]),
+    ):
+        assert mod._SIDECAR_PATH == sidecar
+        assert mod._OUTPUT_PATH == output
+        assert "elsewhere/sidecar.yaml" in mod._generated_header()
+        assert mod.generate()["ops_tables"]
+    with pytest.raises(AttributeError):
+        mod.no_such_name  # noqa: B018
+
+
+def test_unregistered_module_load_still_generates() -> None:
+    mod = _load("never_registered_in_sys_modules")
+    assert mod._output_path() == mod._OUTPUT_PATH
+    assert mod.generate()["ops_tables"]
+
+
+@pytest.mark.parametrize("error", [PathRoleError("bad table"), ProjectRootNotFound("no root")])
+def test_drift_check_reports_role_error(error: Exception) -> None:
+    import scripts.schema_to_field_semantics as gen
+
+    failed: list[str] = []
+    with mock.patch.object(gen, "role", side_effect=error):
+        drift.validate_field_semantics_drift(failed)
+    assert len(failed) == 1
+    assert failed[0].startswith("Field semantics drift gate:")
+
+
+def test_readers_hold_no_old_literal() -> None:
+    for rel in (
+        "scripts/schema_to_field_semantics.py",
+        "scripts/checks/ops_governance/validate_field_semantics_drift.py",
+        "scripts/checks/ops_governance/validate_reconcile_pending_gate.py",
+    ):
+        text = (_ROOT / rel).read_text(encoding="utf-8")
+        assert "lambda/ducklake/field_semantics" not in text, rel
+        assert '"lambda" / "ducklake"' not in text, rel
+
+
+def _role_mismatches(entries: tuple[Entry, ...], roles: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    named: set[str] = set()
+    for entry in entries:
+        for glob in entry.pre_globs or ():
+            role_name = _ROLE_BY_BASENAME.get(glob.rsplit("/", 1)[-1])
+            if role_name is None:
+                continue
+            named.add(role_name)
+            if glob != roles[role_name]:
+                problems.append(f"{entry.name}: {glob} != {roles[role_name]} ({role_name})")
+    problems.extend(f"no manifest entry names role {r}" for r in roles if r not in named)
+    return problems
+
+
+def _entries() -> tuple[Entry, ...]:
+    return tuple(e for m in _MANIFESTS for e in m.ENTRIES)
+
+
+def test_manifest_globs_equal_their_roles() -> None:
+    roles = {name: role_rel(name) for name in _ROLE_BY_BASENAME.values()}
+    assert _role_mismatches(_entries(), roles) == []
+
+
+def test_role_mismatch_detected() -> None:
+    old = "config/lambda/ducklake/field_semantics.yaml"
+    entry = Entry(name="probe", module="m", attr="a", pre_globs=(old,))
+    problems = _role_mismatches(
+        (entry,),
+        {
+            "field_semantics": "config/ops_verbs/field_semantics.yaml",
+            "field_semantics_static": "x/field_semantics.static.yaml",
+        },
+    )
+    assert any("probe" in p for p in problems)
+    assert any("field_semantics_static" in p for p in problems)
