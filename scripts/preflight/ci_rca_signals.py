@@ -15,11 +15,14 @@ import yaml
 
 from scripts.preflight import _common
 from src.common.ducklake_reader_client import DuckLakeReader
+from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
+
+_OPEN_STATES = STATUS_TRANSITIONS["ops_recommendations"]["active"]
 
 
 def _derive_ci_rca_open(rows: list[dict]) -> list[dict]:
     """Client-side `ci_rca_open` verb: open ci_rca recs, newest first, capped at 5."""
-    matched = [r for r in rows if r.get("source") == "ci_rca" and r.get("status") == "open"]
+    matched = [r for r in rows if r.get("source") == "ci_rca" and r.get("status") in _OPEN_STATES]
     matched.sort(key=lambda r: _common._row_ts(r) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     return [
         {
@@ -36,7 +39,7 @@ def _derive_ci_rca_open(rows: list[dict]) -> list[dict]:
 
 def _derive_ci_rca_dispute_open(rows: list[dict]) -> list[dict]:
     """Client-side derive: open ci_rca_evidence_dispute recs, newest first, capped at 5."""
-    matched = [r for r in rows if r.get("source") == "ci_rca_evidence_dispute" and r.get("status") == "open"]
+    matched = [r for r in rows if r.get("source") == "ci_rca_evidence_dispute" and r.get("status") in _OPEN_STATES]
     matched.sort(key=lambda r: _common._row_ts(r) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     return [
         {
@@ -59,7 +62,7 @@ def _derive_ci_rca_undetermined_open(cache_rows: list[dict]) -> list[dict]:
     for row in cache_rows:
         if row.get("source") != "ci_rca":
             continue
-        if row.get("status") != "open":
+        if row.get("status") not in _OPEN_STATES:
             continue
         ctx_raw = row.get("context_v2_json") or ""
         if not ctx_raw:
