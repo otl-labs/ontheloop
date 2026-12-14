@@ -154,7 +154,7 @@ scope:
     missing at the merge base). Nothing else changes.
 - file: tests/test_schema_to_field_semantics_roles.py
   action: Modify
-  purpose: 'Two new nodes holding the Lambda-side copies equal to the roles (Decision 301 cl.4). test_lambda_copies_equal_their_roles:
+  purpose: 'Three new nodes, two holding the Lambda-side copies equal to the roles (Decision 301 cl.4). test_lambda_copies_equal_their_roles:
     _DEFAULT_FIELD_SEMANTICS_PATH relative to the repo root equals role_rel("field_semantics"), and load_policy({}) raises DuckLakeMaintenanceScopeError
     whose message contains role_rel("field_semantics_static"). test_lambda_copy_mismatch_detected: a helper _lambda_copy_mismatches(default_rel,
     message, roles) reports both copies when given the old paths against the new roles (the red case, as test_role_mismatch_detected
@@ -166,11 +166,12 @@ scope:
 - file: tests/convergence_health/code_drift/test_ducklake_watched_assets.py
   action: Modify
   purpose: 'New node test_watched_config_folders_hold_only_role_files_or_assets: for each config/ entry of DUCKLAKE_SOURCE_PATHSPECS,
-    every git-tracked file under it (git ls-files) is a path-role path (scripts.paths.roles(), the wording config/CLAUDE.md uses)
-    or an `assets:` entry of a src/lambdas/ducklake_*/manifest.yaml, a directory-valued role or asset admitting its subtree (prefix
-    match, as code_drift folds directory roles), so an unrelated file dropped into config/ops_verbs/ fails at PR time instead of
-    waking DuckLake deploys (consult Q2). A pure helper _strays(tracked, allowed) carries the logic; test_stray_file_is_reported
-    feeds it a synthetic stray (the red case). Module-level imports stay names present on the merge base.'
+    every git-tracked file under it (git ls-files) is a path-role path (the project-root rows of scripts.paths.role_table(), skipping
+    release-root rows, which role_rel refuses; the wording config/CLAUDE.md uses) or an `assets:` entry of a src/lambdas/ducklake_*/manifest.yaml,
+    a directory-valued role or asset admitting its subtree (prefix match, as code_drift folds directory roles), so an unrelated
+    file dropped into config/ops_verbs/ fails at PR time instead of waking DuckLake deploys (consult Q2). A pure helper _strays(tracked,
+    allowed) carries the logic; test_stray_file_is_reported feeds it a synthetic stray (the red case). Module-level imports stay
+    names present on the merge base.'
 - file: config/CLAUDE.md
   action: Modify
   purpose: 'Gated wording (approval-routing.yaml **/CLAUDE.md): the build copies the approved-text sidecar''s one block verbatim.
@@ -233,13 +234,17 @@ verification_plan:
   phase: pre-deploy
   action: Red-before by reversion - in a worktree of HEAD, each changed source reverted to the merge base reddens the node that
     guards it (assertion, exit 1), and a stray file in config/ops_verbs/ reddens the membership guard; no merge-base node id of
-    a modified test file is lost (base and head collected each in its own worktree).
+    a modified test file is lost except the two parametrized closure ids whose path literal this plan moves on purpose, each present
+    at head under the new path (base and head collected each in its own worktree, with the -v addopts cleared so --collect-only
+    -q prints node ids).
   command: 'git fetch origin main --quiet && R=$(pwd) && B=$(git merge-base HEAD origin/main) && W0=$(mktemp -d) && W1=$(mktemp
     -d) && git worktree add --detach "$W0" "$B" --quiet && git worktree add --detach "$W1" HEAD --quiet && T=$(git diff --name-only
     --diff-filter=M "$B" HEAD -- tests | tr ''\n'' '' '') && test -n "$T" && (cd "$W0" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python"
-    -m pytest --collect-only -q $T | grep ''::'' | sort > "$W0.ids") && (cd "$W1" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python"
-    -m pytest --collect-only -q $T | grep ''::'' | sort > "$W1.ids") && echo "lost=$(comm -23 "$W0.ids" "$W1.ids" | wc -l)" &&
-    for pair in src/common/ducklake_scd2_schema.py@tests/test_schema_to_field_semantics_roles.py::test_lambda_copies_equal_their_roles
+    -m pytest --collect-only -q -o addopts= $T | grep ''::'' | sort > "$W0.ids") && (cd "$W1" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python"
+    -m pytest --collect-only -q -o addopts= $T | grep ''::'' | sort > "$W1.ids") && test -s "$W0.ids" && test -s "$W1.ids" && comm
+    -23 "$W0.ids" "$W1.ids" > "$W0.lost" && echo "lost=$(grep -vcF ''config/lambda/ducklake/field_semantics.static.yaml]'' "$W0.lost")"
+    && echo "renamed=$(grep -cF ''config/lambda/ducklake/field_semantics.static.yaml]'' "$W0.lost") moved=$(grep -cF ''config/ops_verbs/field_semantics.static.yaml]''
+    "$W1.ids")" && for pair in src/common/ducklake_scd2_schema.py@tests/test_schema_to_field_semantics_roles.py::test_lambda_copies_equal_their_roles
     src/common/ducklake_maintenance_scope.py@tests/test_schema_to_field_semantics_roles.py::test_lambda_copies_equal_their_roles
     src/lambdas/ducklake_telemetry_content_reader/deploy_config.json@tests/lambdas/ducklake_telemetry_content_reader/test_deploy_config.py::test_environment_does_not_pin_the_schema_path
     scripts/checks/lambda_pkg/_manifest.py@tests/checks/lambda_pkg/test__manifest.py::TestPromotedGateClosures::test_a_port_folder_asset_edit_matches_validate_lambda_manifests
@@ -249,13 +254,16 @@ verification_plan:
     "$W1/config/ops_verbs/stray.yaml" && git -C "$W1" add config/ops_verbs/stray.yaml && (cd "$W1" && PYTHONDONTWRITEBYTECODE=1
     "$R/bin/venv-python" -m pytest -q "tests/convergence_health/code_drift/test_ducklake_watched_assets.py::test_watched_config_folders_hold_only_role_files_or_assets"
     > /dev/null 2>&1; echo "red stray rc=$?") ; git worktree remove --force "$W0"; git worktree remove --force "$W1"; rm -f "$W0.ids"
-    "$W1.ids"'
-  expected: 'lost=0 prints; six red lines print, each with rc=1 (a failed assertion, never 2 for a collection error): scd2_schema
-    reverted (old default against the new role), maintenance_scope reverted (old message), deploy_config.json reverted (pin present),
-    lambda_pkg _manifest.py reverted (role path outside config/lambda/**), capabilities.yaml reverted (moved schema outside every
-    boundary pattern), stray (an unlisted file in a watched folder); both worktrees are removed and the checkout is untouched.'
-  fix_if: 'lost above 0 (restore the node id); an rc of 0 (the node does not discriminate: tighten it); an rc of 2 (a collection
-    error: move the import into the test)'
+    "$W1.ids" "$W0.lost"'
+  expected: 'lost=0 prints; renamed=2 moved=2 prints (the closure ids [validate_maintenance_policy_matrix-...] in tests/checks/contracts/test__manifest.py
+    and [validate_reconcile_pending_gate-...] in tests/checks/ops_governance/test__manifest.py, now under config/ops_verbs/); six
+    red lines print, each with rc=1 (a failed assertion, never 2 for a collection error): scd2_schema reverted (old default against
+    the new role), maintenance_scope reverted (old message), deploy_config.json reverted (pin present), lambda_pkg _manifest.py
+    reverted (role path outside config/lambda/**), capabilities.yaml reverted (moved schema outside every boundary pattern), stray
+    (an unlisted file in a watched folder); both worktrees are removed and the checkout is untouched.'
+  fix_if: 'test -s fails (collection printed no ids: fix the collect flags, never pass it); lost above 0 (restore every id outside
+    the two declared renames); renamed or moved not 2 (a closure literal was left behind or dropped); an rc of 0 (the node does
+    not discriminate: tighten it); an rc of 2 (a collection error: move the import into the test)'
   hermetic: false
   graduation: waive
   graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
@@ -272,7 +280,7 @@ verification_plan:
     && ! git grep -n -e 'lambda/ducklake/field_semantics' -e '"ducklake" / "field_semantics' -- . ':!docs/plans/**' ':!audits/**'
     ':!docs/audit-prompts/**' ':!docs/ROADMAP-PLATFORM-ARCHIVE.yaml' ':!docs/DECISIONS.md' ':!docs/contracts/ops_*.yaml' ':!docs/contracts/telemetry_*.yaml'
     ':!docs/contracts/storage-substrate.yaml' ':!docs/contracts/deploy-paths.yaml' ':!docs/contracts/ducklake_maintenance.yaml'
-    ':!docs/contracts/ports.yaml' ':!docs/ROADMAP-PLATFORM.yaml' ':!.github/workflows/**' ':!config/agent/verification_registry/entries/ducklake-projection-history-calendar-day.yaml'
+    ':!docs/contracts/ports.yaml' ':!docs/ROADMAP-PLATFORM.yaml' ':!.github/workflows/deploy-ducklake-lambdas.yml' ':!config/agent/verification_registry/entries/ducklake-projection-history-calendar-day.yaml'
     ':!config/agent/verification_registry/entries/matrix-carries-no-catalog-wide-verb.yaml' ':!config/agent/verification_registry/entries/ops-session-log-registry-refused.yaml'
     ':!config/agent/verification_registry/entries/telemetry-tables-registered.yaml' ':!config/agent/verification_registry/entries/telemetry-writer-admits-billing-shape-local.yaml'
     ':!scripts/checks/contracts/validate_ops_rule_source.py' ':!tests/checks/iam_tf/test_telemetry_infra_pins.py' ':!tests/ci/test_telemetry_content_deploy_script.py'
@@ -737,6 +745,55 @@ gate_rounds:
     anchor: verification_plan[9]
     subject: VP 9 should admit a later main sha carrying the merge, as VP 7 does (last-green deploy)
     disposition: build-note
+- gate: plan-critique
+  round: 3
+  verdict: REVISE
+  blocking: 1
+  nits: 6
+  findings:
+  - id: 5d-01
+    severity: blocking
+    origin: judgement
+    anchor: verification_plan[2]
+    subject: lost-id guard collected nothing under the -v addopts; collects now clear addopts, assert non-empty, and expect lost=0
+      plus the two declared closure-id renames
+    disposition: fixed
+  - id: 12l-01
+    severity: nit
+    origin: mechanical
+    anchor: closes_criteria
+    subject: '[] is right; rec-6218 flips c48'
+    disposition: build-note
+  - id: 5d-02
+    severity: nit
+    origin: judgement
+    anchor: scope[tests/convergence_health/code_drift/test_ducklake_watched_assets.py]
+    subject: guard reads role_table() project-root rows, skipping release-root rows
+    disposition: fixed
+  - id: 5d-03
+    severity: nit
+    origin: mechanical
+    anchor: scope[tests/test_schema_to_field_semantics_roles.py]
+    subject: three new nodes, not two
+    disposition: fixed
+  - id: 12c-01
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[7..9]
+    subject: placeholders carried from r1 N-06 (disputed)
+    disposition: build-note
+  - id: 12b-01
+    severity: nit
+    origin: judgement
+    anchor: context
+    subject: catalog_dr evidence is VP 7's deploy-serving job only (r1 N-07)
+    disposition: build-note
+  - id: 12k-02
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[3]
+    subject: sweep excludes only deploy-ducklake-lambdas.yml, not every workflow
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
