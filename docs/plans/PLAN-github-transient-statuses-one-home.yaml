@@ -4,14 +4,14 @@ handoff_policy:
   timeout_disposition: blocked
 slug: github-transient-statuses-one-home
 intent: >-
-  The GitHub API statuses that On The Loop's callers treat as transient live once, in one release default under
-  config/, and both callers read them: the notice digest stops giving up on gh's other spelling of a 504 (rec-6207,
+  The GitHub API statuses that the notice digest and the persona telemetry sender treat as transient live once, in
+  one release default under config/, and both read them: the notice digest stops giving up on gh's other spelling of a 504 (rec-6207,
   a lost notice row) and the telemetry sender and the digest stop disagreeing on 499 and 500 (rec-6239, Decision 301
   cl.4, T4.40 c51).
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-github-transient-statuses-one-home.yaml
-phase: T4.40 (c51 copied lists; follow-on work, closes no criterion) and ci_rca repair of rec-6207
+phase: ci_rca repair of rec-6207, with rec-6239 (related to T4.40 c51 and Decision 301 cl.4; closes no criterion)
 closes_criteria: []
 cites: [dec:301]
 amends: []
@@ -26,10 +26,17 @@ scope:
 - file: scripts/change_surface/__init__.py
   action: Create
   purpose: >-
+    Facade only: re-exports transient_statuses from scripts.change_surface.transient (no logic, so the changed-file
+    coverage gate, which excludes __init__.py, misses nothing).
+  new_imports: [scripts.change_surface.transient]
+- file: scripts/change_surface/transient.py
+  action: Create
+  purpose: >-
     One accessor, `transient_statuses(adapter: str) -> frozenset[int]` (callers pass "github", the change_surface
-    adapter id; Decision 234 forge-neutral core), cached (functools.cache), reading the file through
-    `scripts.paths.role("change_surface_transient_statuses")` with yaml.safe_load. Loud on a missing file, an unknown adapter id, a missing
-    key, an empty list or a value that is not an int in 400-599 (ValueError naming the file). Nothing read at import.
+    adapter id; Decision 234 forge-neutral core), cached (functools.cache), which resolves
+    `scripts.paths.role("change_surface_transient_statuses")` and calls `_load(path, adapter)`. `_load` (uncached, the
+    test seam) reads the file with yaml.safe_load and is loud on a missing file, an unknown adapter id, a missing key,
+    an empty list or a value that is not an int in 400-599 (ValueError naming the file). Nothing read at import.
     Imports only stdlib, yaml and scripts.paths, so the pyyaml-only notice-digest job can import it.
   new_imports: [scripts.paths]
 - file: scripts/ci/notice_digest.py
@@ -43,10 +50,12 @@ scope:
 - file: scripts/personas/telemetry_send.py
   action: Modify
   purpose: >-
-    Delete the `TRANSIENT` constant; Sweep.get classes a status `http_5xx` when it is in transient_statuses("github"). The
-    class token stays `http_5xx` (it is printed, kept in the cursor streak and read by
-    transcript_ingest_account.py); no other line changes, so the diff against the unbuilt
-    PLAN-persona-telemetry-aged-out stays two lines.
+    Delete the `TRANSIENT` constant; Sweep.get reads `transient = transient_statuses("github")` once before its retry
+    loop (outside the try whose `except ValueError` maps to class body, so a missing or malformed registry raises its
+    own message instead of turning every GET into class body) and classes a status `http_5xx` when it is in
+    `transient`. The class token stays `http_5xx` (it is printed, kept in the cursor streak and read by
+    transcript_ingest_account.py, whose fault() therefore also holds a 499; see the dec:299 line). Three hunks: the
+    import, the deleted constant, Sweep.get; net +1 SLOC (495 -> 496 of 500).
   new_imports: [scripts.change_surface]
 - file: tests/ci/test_notice_digest.py
   action: Modify
@@ -65,10 +74,13 @@ scope:
     once) and a 504 `http_4xx`; an AST walk of both modules finds no int literal in 400-599 inside a set, frozenset,
     tuple or regex string. Also: the shipped file parses to a non-empty set of ints in 400-599 (shape only, no value
     pin); a malformed file (via a tmp ProjectPaths) raises ValueError; importing scripts.ci.notice_digest in a
-    subprocess loads no third-party top-level module but yaml. Node names - test_every_github_retry_reads_the_one_status_list,
+    subprocess loads no third-party top-level module but yaml and yaml's own C-extension runtime modules (names
+    starting _cython or equal to cython_runtime); a 499 on a run's read in transcript_ingest_account is held on the
+    first pass and reds on the second. Node names - test_every_github_retry_reads_the_one_status_list,
     test_shipped_file_shape (reads the real file through the role, uncached), test_malformed_file_raises,
     test_notice_digest_imports_only_yaml, test_telemetry_send_status_classes (a 499 is retried once and ends http_5xx
-    class; a 501 stays http_4xx).
+    class; a 501 stays http_4xx), test_transcript_ingest_holds_a_499_first_pass. test_malformed_file_raises calls
+    scripts.change_surface.transient._load on tmp files.
 - file: docs/contracts/path-roles.yaml
   action: Modify
   purpose: >-
@@ -101,7 +113,8 @@ verification_plan:
     tests/ci/test_github_transient_statuses.py::test_shipped_file_shape
     tests/ci/test_github_transient_statuses.py::test_malformed_file_raises
     tests/ci/test_github_transient_statuses.py::test_notice_digest_imports_only_yaml
-    tests/ci/test_github_transient_statuses.py::test_telemetry_send_status_classes -q
+    tests/ci/test_github_transient_statuses.py::test_telemetry_send_status_classes
+    tests/ci/test_github_transient_statuses.py::test_transcript_ingest_holds_a_499_first_pass -q
   expected: exit 0, every selected case passed
   fix_if: a node fails; fix the source, never the assertion
   hermetic: true
@@ -125,7 +138,8 @@ verification_plan:
   phase: pre-deploy
   action: The existing suites of both callers still pass, the rec-6033 streak suite included.
   command: bin/venv-python -m pytest tests/ci/test_notice_digest.py tests/personas/test_telemetry_send.py
-    tests/personas/test_telemetry_send_streak.py tests/personas/test_telemetry_send_reconcile.py tests/test_paths_roles.py
+    tests/personas/test_telemetry_send_streak.py tests/personas/test_telemetry_send_reconcile.py
+    tests/personas/test_transcript_ingest_account.py tests/test_paths_roles.py
     tests/checks/hygiene/test_config_role_reads.py -q
   expected: exit 0, no failure or error
   fix_if: an existing test fails; fix the source, never loosen the assertion
@@ -158,7 +172,7 @@ test_obligations:
   verification_step: 1
   test_selector: tests/ci/test_notice_digest.py::test_comment_retries_gh_non_200_status_504
   red_green_expectation: red before (raises on the first call), green after
-- source: scripts/change_surface/__init__.py
+- source: scripts/change_surface/transient.py
   behavior: one accessor serves both callers; malformed file fails loudly
   verification_step: 1
   test_selector: tests/ci/test_github_transient_statuses.py::test_every_github_retry_reads_the_one_status_list
@@ -185,7 +199,7 @@ test_obligations:
   red_green_expectation: red before (no row), green after
 weakening_dispositions: []
 constraints:
-- telemetry_send.py and tests/personas/test_telemetry_send.py are also edited by the unbuilt PLAN-persona-telemetry-aged-out (rec-5984, ws-agents-in-github); this plan edits only the import and line 158 of the source and adds no test there. Whichever builds second rebases.
+- telemetry_send.py and tests/personas/test_telemetry_send.py are also edited by the unbuilt PLAN-persona-telemetry-aged-out (rec-5984, ws-agents-in-github); this plan edits three hunks of the source (the import, the deleted TRANSIENT constant, Sweep.get) and adds no test there. Whichever builds second rebases.
 - Nothing deploys; no workflow, Terraform or Lambda-packaged file changes.
 - scripts/personas/telemetry_send.py is NEAR_CAP (495 of 500 SLOC on main 42f9e3fe); this plan's net delta there is 0 (one constant out, one import in). Measure on the build head; a crossing is a plan amendment (decompose, Decision 128), never a raise.
 - docs/contracts/release-classification.yaml is NEAR_CAP (480 of 500 effective lines, 48197 of 49152 B); this plan adds three entries and one terse amendment_log row (about 350 B). Measure on the build head; if it crosses, apply the contract's first relief valve (compact amendment_log rows), never a raise.
@@ -195,9 +209,11 @@ context:
 - Forks - home config/ YAML (operator standing ruling "every shared list lives once in config/"; consult F1 a); union {499,500,502,503,504} (consult F2; operator chose it 2026-12-14 00:20Z); class token http_5xx kept (decided with notice, consult F2).
 - Lost row - PR #2933's notice row never reached issue #2307 (run 48584804384, not re-run); the re-run is the operator's call, outside this plan.
 - 'Decision-scout verdict + CITE list (verbatim decision ids) - round 1 FLAGS_FOUND. CITE dec:301. WARN dec:299 (a 499 in telemetry_send moves from first-sight red to the bounded transient named_loss: a weakening needing the operator''s confirmation naming it; carried by the union card) - see the dec:299 line. WARN dec:298 (no item_outcomes ledger) - deferred with note on the operator''s choice, see the dec:298 line. NOTE dec:234 (forge-neutral accessor) - adopted: transient_statuses takes the adapter id. Decisions triaged: 255 of 255. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.1 3/5.'
+- 'dec:299 (transcript ingest) - transcript_ingest_account.py fault() holds any class in TRANSIENT_CLASSES, so a 499 on a run''s artifacts, jobs, download or marker read moves from PLAN-transcript-ingest-sweep''s "unreadable run (http_4xx ... at once)" red row to its bounded "held run" named_loss (red on the second pass). Operator confirmation PENDING (card 2026-12-14 00:3xZ); the plan does not merge before it is recorded here.'
 - 'dec:299 - telemetry_send: a 499 joins the http_5xx class, so it ends transient (bounded named_loss, red at the next sweep) instead of first-sight red: a weakening in Decision 235 cl.1 class. Operator confirmed 2026-12-14 00:20Z on the union card (option "Yes, one shared list", whose consequence named that a 499 that keeps happening goes red one sweep later), card cmsg_019GBYnhojQGNk2utARyFZJhCs1Ju3gbYD5iPkoPPVQ9V3. notice_digest: a newly retried status ends delivered or, after the retry cap, red as before (no silencing).'
-- 'dec:298 - no item_outcomes ledger (operator chose "No, add a note instead" 2026-12-14 00:20Z, card cmsg_019GBYnhojQGNk2utARyFZJhG89CQKDfLYhK2UF7VhjnNs). The plan adds no item source and no outcome; it changes which statuses enter an existing retry. notice-digest.yml is a named residual of docs/contracts/item-outcomes.yaml (trigger.residuals), owned by rec-5991''s critique loss walk (Decision 298 cl.6). telemetry_send''s ledger (PLAN-persona-telemetry-transient-streak item_outcomes) is unchanged: 499 joins the http_5xx class whose transient row is already bounded at 1 sweep per run.'
+- 'dec:298 - no item_outcomes ledger (operator chose "No, add a note instead" 2026-12-14 00:20Z, card cmsg_019GBYnhojQGNk2utARyFZJhG89CQKDfLYhK2UF7VhjnNs). The plan adds no item source and no outcome; it changes which statuses enter an existing retry. notice-digest.yml is a named residual of docs/contracts/item-outcomes.yaml (trigger.residuals), owned by rec-5991''s critique loss walk (Decision 298 cl.6). The ledgers of the two pipelines that read Sweep.get keep their rows: PLAN-persona-telemetry-transient-streak (transient row bounded at 1 sweep per run) and PLAN-transcript-ingest-sweep (held run row bounded at one pass); 499 moves from each one''s first-sight red row into that bounded row (dec:299 lines).'
 - Related, not bundled - rec-5221 (same file, other findings).
+- 'Residual (Decision 301 cl.4) - scripts/ci/deploy_gate.py GitHubClient.get keeps its own GitHub retry rule (every 5xx, never 499; parts run stdlib-only); follow-on rec-6240 (filed 2026-12-14, ws-release-prep).'
 - 'Red-overlap deferral - red_overlap blocked (2026-12-14, main 42f9e3fe): rec-6207 repairs_this_red (bundled here); rec-6235 overlap through shared test selection only (tests/personas/test_telemetry_send*.py and config role-read tests), its own fix (config/telemetry/arrival.yaml excused_sessions) is planned separately in Release Prep; rec-5906 disjoint, slo_breached (fixed by 322048e7, awaits a close); rec-6174 track_a_in_slo. This plan repairs none but rec-6207. The build hand-off waits for a green main full tier (Decision 163).'
 - 'Selection breadth - selection_budget on this scope (2026-12-14, main 42f9e3fe) - n_selected 21, test half 26-97s of 180s, within_budget.'
 - Graduated shards kept - notice-digest-composer, notice-digest-gh-retry (their nodes are unchanged and keep passing).
@@ -207,6 +223,20 @@ gate_rounds:
   round: 1
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:cb27cd594693dfeca7b4b7f60d70d19cd23b8b8cef4ec922946c6b6bea772ab2
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 7
+  findings:
+  - {id: "6:context.dec299", severity: blocking, origin: judgement, anchor: "context[dec:299 line]", subject: "transcript_ingest_account fault() also moves a 499 from first-sight red to held; dec:299 transcript line added, dec:298 line fixed, operator card, VP 1 and 3 cover it", disposition: fixed}
+  - {id: "5d:scope[5].test_malformed_file_raises", severity: nit, origin: judgement, anchor: "scope[5].purpose", subject: "no seam for a malformed file; uncached _load(path, adapter) seam added", disposition: fixed}
+  - {id: "5d:scope[5].test_notice_digest_imports_only_yaml", severity: nit, origin: judgement, anchor: "scope[5].purpose", subject: "allow yaml's C-extension runtime modules", disposition: fixed}
+  - {id: "5d:scope[3].telemetry_send.except_ValueError", severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "accessor read hoisted above the try", disposition: fixed}
+  - {id: "12l:closes_criteria", severity: nit, origin: judgement, anchor: "phase", subject: "phase reworded: T4.40 c51 related, closes none", disposition: fixed}
+  - {id: "6:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "three hunks, not two lines", disposition: fixed}
+  - {id: "8:scope[1].init_placement", severity: nit, origin: mechanical, anchor: "scope[1].file", subject: "accessor moved to scripts/change_surface/transient.py, __init__.py a facade", disposition: fixed}
+  - {id: "12e:intent.every_github_retry", severity: nit, origin: judgement, anchor: "intent", subject: "intent narrowed to the two callers; deploy_gate.py named as residual, rec-6240", disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -215,7 +245,7 @@ pre_implementation_checklist:
 - Acceptance criteria understood and verifiable
 execution_steps:
 - config/change_surface/transient_statuses.yaml and the two contract rows (path-roles, release-classification files, directories, destinations, amendment_log rows).
-- scripts/change_surface/__init__.py - the cached, validated accessor.
+- scripts/change_surface/transient.py - the cached, validated accessor with its _load seam; scripts/change_surface/__init__.py re-exports it.
 - scripts/ci/notice_digest.py and scripts/personas/telemetry_send.py - drop the private copies, read the accessor as scoped.
 - tests/ci/test_notice_digest.py and tests/ci/test_github_transient_statuses.py - the tests as scoped.
 - Set implementation_declared true in this plan in the build PR; the build PR body carries "Resolves - rec-6207, rec-6239" as a Resolves trailer.
