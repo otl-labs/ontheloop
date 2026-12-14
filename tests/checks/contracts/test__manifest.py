@@ -105,7 +105,8 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
     # rec-4068 (R2): the module joins this check's closure via ducklake_scd2_schema.py's
     # module-scope import of ducklake_partition_spec.
     "validate_maintenance_policy_matrix": (
-        "config/lambda/ducklake/field_semantics.static.yaml",
+        "config/ops_verbs/field_semantics.static.yaml",
+        "docs/contracts/path-roles.yaml",
         "src/common/ducklake_maintenance_scope.py",
         "src/common/ducklake_scd2_schema.py",
         "src/common/ducklake_named_reads.py",
@@ -236,7 +237,7 @@ class TestTelemetryFieldRealizationRegistered:
             "docs/contracts/telemetry_*.yaml",
             "config/telemetry/parser_versions.yaml",
             "tests/fixtures/turn_capture/golden/**",
-            "config/lambda/ducklake/field_semantics.yaml",
+            "config/ops_verbs/field_semantics.yaml",
             "docs/ROADMAP-PLATFORM.yaml",
             "scripts/contracts_schema.py",
         ):

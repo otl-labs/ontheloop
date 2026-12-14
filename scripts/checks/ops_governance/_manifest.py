@@ -150,7 +150,7 @@ ENTRIES: tuple[Entry, ...] = (
             "src/row_rules/**",
             "scripts/field_semantics_rule_projection.py",
             "docs/contracts/**",
-            "config/lambda/ducklake/field_semantics.static.yaml",
+            "config/ops_verbs/field_semantics.static.yaml",
             "src/schemas/**",
             "scripts/schema_to_field_semantics.py",
             "scripts/field_semantics_event_projection.py",

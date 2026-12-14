@@ -16,7 +16,7 @@ CONTRACT = "docs/contracts/mechanical-conflicts.yaml"
 GIT_OPS = "docs/contracts/git-ops.yaml"
 FILES = {
     "docs/decisions-index.json": "[]\n",
-    "config/lambda/ducklake/field_semantics.yaml": "a: 1\n",
+    "config/ops_verbs/field_semantics.yaml": "a: 1\n",
     ".claude/hooks/hooks.json": "{}\n",
     "scripts/decisions_index.py": "",
     "scripts/schema_to_field_semantics.py": "",

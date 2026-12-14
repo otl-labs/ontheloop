@@ -124,3 +124,49 @@ def test_role_mismatch_detected() -> None:
     )
     assert any("probe" in p for p in problems)
     assert any("field_semantics_static" in p for p in problems)
+
+
+def _lambda_copy_mismatches(default_rel: str, message: str, roles: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    if default_rel != roles["field_semantics"]:
+        problems.append(f"loader default {default_rel} != {roles['field_semantics']} (field_semantics)")
+    if roles["field_semantics_static"] not in message:
+        problems.append(f"maintenance-scope message does not name {roles['field_semantics_static']} (field_semantics_static)")
+    return problems
+
+
+def _maintenance_scope_message() -> str:
+    from src.common.ducklake_maintenance_scope import DuckLakeMaintenanceScopeError, load_policy
+
+    with pytest.raises(DuckLakeMaintenanceScopeError) as caught:
+        load_policy({})
+    return str(caught.value)
+
+
+def test_lambda_copies_equal_their_roles() -> None:
+    from src.common.ducklake_scd2_schema import _DEFAULT_FIELD_SEMANTICS_PATH
+
+    roles = {name: role_rel(name) for name in _ROLE_BY_BASENAME.values()}
+    default_rel = _DEFAULT_FIELD_SEMANTICS_PATH.relative_to(_ROOT).as_posix()
+    assert _lambda_copy_mismatches(default_rel, _maintenance_scope_message(), roles) == []
+
+
+def test_lambda_copy_mismatch_detected() -> None:
+    problems = _lambda_copy_mismatches(
+        "config/lambda/ducklake/field_semantics.yaml",
+        "edit config/lambda/ducklake/field_semantics.static.yaml",
+        {
+            "field_semantics": "config/ops_verbs/field_semantics.yaml",
+            "field_semantics_static": "config/ops_verbs/field_semantics.static.yaml",
+        },
+    )
+    assert len(problems) == 2
+
+
+@pytest.mark.parametrize("role_name", ["field_semantics", "field_semantics_static"])
+def test_moved_schema_stays_inside_the_executor_boundary(role_name: str) -> None:
+    from scripts.ops_portal.risk_scoring import load_capabilities
+
+    patterns = load_capabilities()["boundary_patterns"]
+    rel = role_rel(role_name)
+    assert any(pattern in rel for pattern in patterns), (rel, patterns)
