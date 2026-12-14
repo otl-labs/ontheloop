@@ -34,7 +34,7 @@ scope:
   purpose: >-
     One accessor, `transient_statuses(adapter: str) -> frozenset[int]` (callers pass "github", the change_surface
     adapter id; Decision 234 forge-neutral core), cached (functools.cache), which resolves
-    `scripts.paths.role("change_surface_transient_statuses")` and calls `_load(path, adapter)`. `_load` (uncached, the
+    `scripts.paths.role("transient_statuses")` and calls `_load(path, adapter)`. `_load` (uncached, the
     test seam) reads the file with yaml.safe_load and is loud on a missing file, an unknown adapter id, a missing key,
     an empty list or a value that is not an int in 400-599 (ValueError naming the file). Nothing read at import.
     Imports only stdlib, yaml and scripts.paths, so the pyyaml-only notice-digest job can import it.
@@ -45,12 +45,15 @@ scope:
     Delete `_TRANSIENT`. Add `_STATUS = re.compile(r"(?:HTTP |non-200 OK status code: )(\d{3})\b")` and
     `_transient(stderr) -> bool`: the first match's code is in transient_statuses("github"); no match is not transient.
     `_gh` and `_comment` call `_transient(done.stderr)` where they searched `_TRANSIENT`; the accessor is reached only
-    on a failed call. Docstring import list names scripts.change_surface.
+    on a failed call. Import form pinned: `from scripts import change_surface` and calls
+    `change_surface.transient_statuses("github")` through the module, so the test's monkeypatch reaches it. Docstring
+    import list names scripts.change_surface.
   new_imports: [scripts.change_surface]
 - file: scripts/personas/telemetry_send.py
   action: Modify
   purpose: >-
-    Delete the `TRANSIENT` constant; Sweep.get reads `transient = transient_statuses("github")` once before its retry
+    Delete the `TRANSIENT` constant; with `from scripts import change_surface` (import form pinned, as in notice_digest),
+    Sweep.get reads `transient = change_surface.transient_statuses("github")` once before its retry
     loop (outside the try whose `except ValueError` maps to class body, so a missing or malformed registry raises its
     own message instead of turning every GET into class body) and classes a status `http_5xx` when it is in
     `transient`. The class token stays `http_5xx` (it is printed, kept in the cursor streak and read by
@@ -84,7 +87,7 @@ scope:
 - file: docs/contracts/path-roles.yaml
   action: Modify
   purpose: >-
-    Role row `change_surface_transient_statuses: {root: release, path: config/change_surface/transient_statuses.yaml,
+    Role row `transient_statuses: {root: release, path: config/change_surface/transient_statuses.yaml,
     required: true}` plus an amendment_log row (Decision 301 cl.5: a shipping module reads it).
 - file: docs/contracts/release-classification.yaml
   action: Modify
@@ -150,7 +153,7 @@ verification_plan:
   phase: pre-deploy
   action: No private copy remains in either caller and the file is registered.
   command: '! grep -nE "_TRANSIENT =|^TRANSIENT =" scripts/ci/notice_digest.py scripts/personas/telemetry_send.py && grep -q
-    "change_surface_transient_statuses" docs/contracts/path-roles.yaml && grep -q "config/change_surface/transient_statuses.yaml:
+    "transient_statuses: {root: release, path: config/change_surface/transient_statuses.yaml" docs/contracts/path-roles.yaml && grep -q "config/change_surface/transient_statuses.yaml:
     release_schema_defaults" docs/contracts/release-classification.yaml && echo swept'
   expected: exit 0 and prints swept
   fix_if: a copy remains (replace it with the accessor) or a registration is missing (add it)
@@ -188,7 +191,7 @@ test_obligations:
   test_selector: tests/ci/test_github_transient_statuses.py::test_shipped_file_shape
   red_green_expectation: red before (file and accessor absent), green after
 - source: docs/contracts/path-roles.yaml
-  behavior: the change_surface_transient_statuses role resolves to the shipped file
+  behavior: the transient_statuses role (named for its file stem, the path-roles naming rule) resolves to the shipped file
   verification_step: 1
   test_selector: tests/ci/test_github_transient_statuses.py::test_shipped_file_shape
   red_green_expectation: red before (unknown role), green after
@@ -201,7 +204,7 @@ weakening_dispositions: []
 constraints:
 - telemetry_send.py and tests/personas/test_telemetry_send.py are also edited by the unbuilt PLAN-persona-telemetry-aged-out (rec-5984, ws-agents-in-github); this plan edits three hunks of the source (the import, the deleted TRANSIENT constant, Sweep.get) and adds no test there. Whichever builds second rebases.
 - Nothing deploys; no workflow, Terraform or Lambda-packaged file changes.
-- scripts/personas/telemetry_send.py is NEAR_CAP (495 of 500 SLOC on main 42f9e3fe); this plan's net delta there is 0 (one constant out, one import in). Measure on the build head; a crossing is a plan amendment (decompose, Decision 128), never a raise.
+- scripts/personas/telemetry_send.py is NEAR_CAP (495 of 500 SLOC on main 42f9e3fe); this plan's net delta there is +1 SLOC (one constant out, one import in, one read in Sweep.get, 496 of 500). Measure on the build head; a crossing is a plan amendment (decompose, Decision 128), never a raise.
 - docs/contracts/release-classification.yaml is NEAR_CAP (480 of 500 effective lines, 48197 of 49152 B); this plan adds three entries and one terse amendment_log row (about 350 B). Measure on the build head; if it crosses, the fallback is Decision 275's split of a second subject into a sibling contract as a plan amendment (amendment_compact dry run on main 2026-12-14 finds no compactable row), never a raise.
 - Never weaken an assertion to pass (Decision 235).
 context:
@@ -213,6 +216,7 @@ context:
 - 'dec:299 - telemetry_send: a 499 joins the http_5xx class, so it ends transient (bounded named_loss, red at the next sweep) instead of first-sight red: a weakening in Decision 235 cl.1 class. Operator confirmed 2026-12-14 00:20Z on the union card (option "Yes, one shared list", whose consequence named that a 499 that keeps happening goes red one sweep later), card cmsg_019GBYnhojQGNk2utARyFZJhCs1Ju3gbYD5iPkoPPVQ9V3. notice_digest: a newly retried status ends delivered or, after the retry cap, red as before (no silencing).'
 - 'dec:298 - no item_outcomes ledger (operator chose "No, add a note instead" 2026-12-14 00:20Z, card cmsg_019GBYnhojQGNk2utARyFZJhG89CQKDfLYhK2UF7VhjnNs). The plan adds no item source and no outcome; it changes which statuses enter an existing retry. notice-digest.yml is a named residual of docs/contracts/item-outcomes.yaml (trigger.residuals), owned by rec-5991''s critique loss walk (Decision 298 cl.6). The ledgers of the two pipelines that read Sweep.get keep their rows: PLAN-persona-telemetry-transient-streak (transient row bounded at 1 sweep per run) and PLAN-transcript-ingest-sweep (held run row bounded at one pass); 499 moves from each one''s first-sight red row into that bounded row (dec:299 lines).'
 - Related, not bundled - rec-5221 (same file, other findings).
+- 'Config zone - config/change_surface/ is not one of config/CLAUDE.md''s three named zones; config/telemetry/ is precedent and T4.40 c50 owns rewriting that rule (critique r2 nit, noted only).'
 - 'Residual (Decision 301 cl.4) - scripts/ci/deploy_gate.py GitHubClient.get keeps its own GitHub retry rule (every 5xx, never 499; parts run stdlib-only); follow-on rec-6240 (filed 2026-12-14, ws-release-prep).'
 - 'Red-overlap deferral - red_overlap blocked (2026-12-14, main 42f9e3fe): rec-6207 repairs_this_red (bundled here); rec-6235 overlap through shared test selection only (tests/personas/test_telemetry_send*.py and config role-read tests), its own fix (config/telemetry/arrival.yaml excused_sessions) is planned separately in Release Prep; rec-5906 disjoint, slo_breached (fixed by 322048e7, awaits a close); rec-6174 track_a_in_slo. This plan repairs none but rec-6207. The build hand-off waits for a green main full tier (Decision 163).'
 - 'Selection breadth - selection_budget on this scope (2026-12-14, main 42f9e3fe) - n_selected 21, test half 26-97s of 180s, within_budget.'
@@ -241,6 +245,17 @@ gate_rounds:
   - {id: "6:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "three hunks, not two lines", disposition: fixed}
   - {id: "8:scope[1].init_placement", severity: nit, origin: mechanical, anchor: "scope[1].file", subject: "accessor moved to scripts/change_surface/transient.py, __init__.py a facade", disposition: fixed}
   - {id: "12e:intent.every_github_retry", severity: nit, origin: judgement, anchor: "intent", subject: "intent narrowed to the two callers; deploy_gate.py named as residual, rec-6240", disposition: fixed}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 4
+  findings:
+  - {id: "6:context.dec299_transcript_pending", severity: blocking, origin: judgement, anchor: "context[dec:299 (transcript ingest) line]", subject: "operator confirmation for the transcript-ingest 499 move not yet recorded", disposition: fixed}
+  - {id: "5d:scope[6].monkeypatch_seam", severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "import and call form pinned through the module in both callers", disposition: fixed}
+  - {id: "6:constraints[2].net_delta", severity: nit, origin: mechanical, anchor: "constraints[2]", subject: "net +1 SLOC, 496 of 500", disposition: fixed}
+  - {id: "8:scope[7].role_name", severity: nit, origin: judgement, anchor: "scope[7].purpose", subject: "role renamed to its file stem transient_statuses", disposition: fixed}
+  - {id: "8:scope[0].config_zone", severity: nit, origin: judgement, anchor: "scope[0].file", subject: "outside config/CLAUDE.md's named zones; noted in context, T4.40 c50 owns the rule", disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
