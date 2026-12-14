@@ -58,7 +58,9 @@ scope:
     own message instead of turning every GET into class body) and classes a status `http_5xx` when it is in
     `transient`. The class token stays `http_5xx` (it is printed, kept in the cursor streak and read by
     transcript_ingest_account.py, whose fault() therefore also holds a 499; see the dec:299 line). Three hunks: the
-    import, the deleted constant, Sweep.get; net +1 SLOC (495 -> 496 of 500).
+    import, the deleted constant, Sweep.get; net +1 SLOC (495 -> 496 of 500). Known residual - transcript_ingest_account
+    reaches its first Sweep.get inside an except that includes ValueError (lines 264-268), so a broken registry there
+    ends repo_unreadable (still red) without the registry's own message; telemetry_send's own run raises it.
   new_imports: [scripts.change_surface]
 - file: tests/ci/test_notice_digest.py
   action: Modify
@@ -80,10 +82,21 @@ scope:
     subprocess loads no third-party top-level module but yaml and yaml's own C-extension runtime modules (names
     starting _cython or equal to cython_runtime); a 499 on a run's read in transcript_ingest_account is held on the
     first pass and reds on the second. Node names - test_every_github_retry_reads_the_one_status_list,
-    test_shipped_file_shape (reads the real file through the role, uncached), test_malformed_file_raises,
     test_notice_digest_imports_only_yaml, test_telemetry_send_status_classes (a 499 is retried once and ends http_5xx
-    class; a 501 stays http_4xx), test_transcript_ingest_holds_a_499_first_pass. test_malformed_file_raises calls
-    scripts.change_surface.transient._load on tmp files.
+    class; a 501 stays http_4xx), test_transcript_ingest_holds_a_499_first_pass. The file-shape and malformed-file tests live in the mirror test
+    tests/change_surface/test_transient.py. test_notice_digest_imports_only_yaml diffs sys.modules before and after
+    the import (the venv preloads _distutils_hack and sitecustomize, so an absolute scan would fail).
+- file: tests/change_surface/test_transient.py
+  action: Create
+  purpose: >-
+    Mirror test of scripts/change_surface/transient.py (tests/CLAUDE.md mirror convention), beside an empty
+    tests/change_surface/__init__.py like the other test packages. test_shipped_file_shape reads the real file through
+    the role, uncached (_load on role("transient_statuses")), and asserts a non-empty set of ints in 400-599 (shape only,
+    no value pin); test_malformed_file_raises calls _load on tmp files (missing file, unknown adapter, missing key,
+    empty list, a string, 399, 600) and asserts ValueError naming the file.
+- file: tests/change_surface/__init__.py
+  action: Create
+  purpose: Empty package marker, as tests/ci/__init__.py.
 - file: docs/contracts/path-roles.yaml
   action: Modify
   purpose: >-
@@ -113,8 +126,8 @@ verification_plan:
   command: bin/venv-python -m pytest tests/ci/test_notice_digest.py::test_comment_retries_gh_non_200_status_504
     tests/ci/test_notice_digest.py::test_gh_status_spellings
     tests/ci/test_github_transient_statuses.py::test_every_github_retry_reads_the_one_status_list
-    tests/ci/test_github_transient_statuses.py::test_shipped_file_shape
-    tests/ci/test_github_transient_statuses.py::test_malformed_file_raises
+    tests/change_surface/test_transient.py::test_shipped_file_shape
+    tests/change_surface/test_transient.py::test_malformed_file_raises
     tests/ci/test_github_transient_statuses.py::test_notice_digest_imports_only_yaml
     tests/ci/test_github_transient_statuses.py::test_telemetry_send_status_classes
     tests/ci/test_github_transient_statuses.py::test_transcript_ingest_holds_a_499_first_pass -q
@@ -129,10 +142,11 @@ verification_plan:
   command: git fetch origin main --quiet && R=$(pwd) && W=$(mktemp -d) && git worktree add --detach "$W" "$(git merge-base
     HEAD origin/main)" --quiet && cp tests/ci/test_notice_digest.py tests/ci/test_github_transient_statuses.py "$W/tests/ci/"
     && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest
-    tests/ci/test_notice_digest.py::test_comment_retries_gh_non_200_status_504
-    tests/ci/test_github_transient_statuses.py::test_every_github_retry_reads_the_one_status_list -q; echo "rc=$?");
+    tests/ci/test_notice_digest.py::test_comment_retries_gh_non_200_status_504 -q; echo "rc_6207=$?";
+    PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest
+    tests/ci/test_github_transient_statuses.py::test_every_github_retry_reads_the_one_status_list -q; echo "rc_6239=$?");
     git worktree remove --force "$W"
-  expected: both nodes fail (the 504 raises on the first call; scripts.change_surface does not exist), rc is nonzero, the worktree is removed
+  expected: two separate pytest runs, so a collection error in one cannot hide the other - the rec-6207 node runs and FAILS on an assertion or the RuntimeError of the first gh call (rc_6207 nonzero, 1 failed); the rec-6239 file errors at collection because scripts.change_surface does not exist (rc_6239 nonzero); the worktree is removed
   fix_if: a node passes on the merge base; it does not discriminate, so tighten it
   hermetic: false
   graduation: waive
@@ -188,12 +202,12 @@ test_obligations:
 - source: config/change_surface/transient_statuses.yaml
   behavior: the shipped file holds a non-empty set of int statuses in 400-599 under github.transient_statuses
   verification_step: 1
-  test_selector: tests/ci/test_github_transient_statuses.py::test_shipped_file_shape
+  test_selector: tests/change_surface/test_transient.py::test_shipped_file_shape
   red_green_expectation: red before (file and accessor absent), green after
 - source: docs/contracts/path-roles.yaml
   behavior: the transient_statuses role (named for its file stem, the path-roles naming rule) resolves to the shipped file
   verification_step: 1
-  test_selector: tests/ci/test_github_transient_statuses.py::test_shipped_file_shape
+  test_selector: tests/change_surface/test_transient.py::test_shipped_file_shape
   red_green_expectation: red before (unknown role), green after
 - source: docs/contracts/release-classification.yaml
   behavior: the new file and package are classified
@@ -217,7 +231,7 @@ context:
 - 'dec:298 - no item_outcomes ledger (operator chose "No, add a note instead" 2026-12-14 00:20Z, card cmsg_019GBYnhojQGNk2utARyFZJhG89CQKDfLYhK2UF7VhjnNs). The plan adds no item source and no outcome; it changes which statuses enter an existing retry. notice-digest.yml is a named residual of docs/contracts/item-outcomes.yaml (trigger.residuals), owned by rec-5991''s critique loss walk (Decision 298 cl.6). The ledgers of the two pipelines that read Sweep.get keep their rows: PLAN-persona-telemetry-transient-streak (transient row bounded at 1 sweep per run) and PLAN-transcript-ingest-sweep (held run row bounded at one pass); 499 moves from each one''s first-sight red row into that bounded row (dec:299 lines).'
 - Related, not bundled - rec-5221 (same file, other findings).
 - 'Config zone - config/change_surface/ is not one of config/CLAUDE.md''s three named zones; config/telemetry/ is precedent and T4.40 c50 owns rewriting that rule (critique r2 nit, noted only).'
-- 'Residual (Decision 301 cl.4) - scripts/ci/deploy_gate.py GitHubClient.get keeps its own GitHub retry rule (every 5xx, never 499; parts run stdlib-only); follow-on rec-6240 (filed 2026-12-14, ws-release-prep).'
+- 'Residual (Decision 301 cl.4) - scripts/ci/deploy_gate.py GitHubClient.get keeps its own GitHub retry rule (every 5xx, never 499; parts run stdlib-only); follow-on rec-6240 (filed 2026-12-14, ws-release-prep). scripts/ci_rca/fetch_logs.py:27 _TRANSIENT_ERROR_RE (HTTP 5xx, diagnostic only, not a retry) is a further gh-stderr classifier for rec-6240 to fold in or hold equal.'
 - 'Red-overlap deferral - red_overlap blocked (2026-12-14, main 42f9e3fe): rec-6207 repairs_this_red (bundled here); rec-6235 overlap through shared test selection only (tests/personas/test_telemetry_send*.py and config role-read tests), its own fix (config/telemetry/arrival.yaml excused_sessions) is planned separately in Release Prep; rec-5906 disjoint, slo_breached (fixed by 322048e7, awaits a close); rec-6174 track_a_in_slo. This plan repairs none but rec-6207. The build hand-off waits for a green main full tier (Decision 163).'
 - 'Selection breadth - selection_budget on this scope (2026-12-14, main 42f9e3fe) - n_selected 21, test half 26-97s of 180s, within_budget.'
 - Graduated shards kept - notice-digest-composer, notice-digest-gh-retry (their nodes are unchanged and keep passing).
@@ -256,6 +270,17 @@ gate_rounds:
   - {id: "6:constraints[2].net_delta", severity: nit, origin: mechanical, anchor: "constraints[2]", subject: "net +1 SLOC, 496 of 500", disposition: fixed}
   - {id: "8:scope[7].role_name", severity: nit, origin: judgement, anchor: "scope[7].purpose", subject: "role renamed to its file stem transient_statuses", disposition: fixed}
   - {id: "8:scope[0].config_zone", severity: nit, origin: judgement, anchor: "scope[0].file", subject: "outside config/CLAUDE.md's named zones; noted in context, T4.40 c50 owns the rule", disposition: fixed}
+- gate: plan-critique
+  round: 3
+  verdict: REVISE
+  blocking: 1
+  nits: 4
+  findings:
+  - {id: "5d:verification_plan[2].collection_abort", severity: blocking, origin: judgement, anchor: "verification_plan[2].expected", subject: "one pytest session aborts at the new file's collection error, hiding the rec-6207 red-before; split into two invocations with separate rc lines", disposition: fixed}
+  - {id: "5d:scope[6].imports_only_yaml_delta", severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "import test diffs sys.modules before and after", disposition: fixed}
+  - {id: "5d:scope[4].transcript_valueerror_swallowed", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "transcript ingest maps a broken registry to repo_unreadable (still red); noted as a known residual", disposition: fixed}
+  - {id: "6:context.residual_fetch_logs", severity: nit, origin: judgement, anchor: "context[Residual line]", subject: "fetch_logs.py _TRANSIENT_ERROR_RE named for rec-6240", disposition: fixed}
+  - {id: "8:scope[6].mirror_placement", severity: nit, origin: mechanical, anchor: "scope[6].file", subject: "shape and malformed tests moved to tests/change_surface/test_transient.py", disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -266,7 +291,7 @@ execution_steps:
 - config/change_surface/transient_statuses.yaml and the two contract rows (path-roles, release-classification files, directories, destinations, amendment_log rows).
 - scripts/change_surface/transient.py - the cached, validated accessor with its _load seam; scripts/change_surface/__init__.py re-exports it.
 - scripts/ci/notice_digest.py and scripts/personas/telemetry_send.py - drop the private copies, read the accessor as scoped.
-- tests/ci/test_notice_digest.py and tests/ci/test_github_transient_statuses.py - the tests as scoped.
+- tests/ci/test_notice_digest.py, tests/ci/test_github_transient_statuses.py and tests/change_surface/ (test_transient.py, __init__.py) - the tests as scoped.
 - Set implementation_declared true in this plan in the build PR; the build PR body carries "Resolves - rec-6207, rec-6239" as a Resolves trailer.
 - Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
 - 'Report: what was implemented, verification results'
