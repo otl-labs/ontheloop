@@ -1,0 +1,178 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: scout-input-hide-recorded-verdict
+intent: >-
+  The Actions decision_scout judges a plan without seeing the in-session scout's recorded answer: the decision_scout
+  input provider hands the persona only the plan keys plan_fingerprint classes hashed or derived (scope rows keep
+  file, action and purpose), re-serialised without comments, so gate_rounds, context and every other bookkeeping or
+  prose key never reach it. The dual-run's candidate lane stays blind to the reference lane's verdict and CITE list,
+  after the flip the scout never reads its own earlier verdicts, and the scout-input fingerprint and verdict carry
+  stay unchanged.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-scout-input-hide-recorded-verdict.yaml
+phase: >-
+  T4.30 c4 (decision_scout DUAL-RUN): rec-5807, a prerequisite of the scout calibration and N lock (rec-5809).
+closes_criteria: []
+cites: [dec:229]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/scout_input.py
+    action: Modify
+    purpose: >-
+      build() returns as its plan field a projection of the mapping route.parse_plan already returned: the top-level
+      keys plan_fingerprint.FIELD_CLASSES classes hashed or derived (PlanDocument.*), with each scope row reduced to
+      file, action and purpose (a module constant SCOPE_KEYS); every other key is dropped. The projection is dumped
+      with yaml.safe_dump (sort_keys=False, allow_unicode=True, a fixed width, no aliases), keys emitted in
+      FIELD_CLASSES order and scope row keys in SCOPE_KEYS order (never the plan's own order), so YAML comments are
+      dropped too and equal projections give equal text. A scope row missing a SCOPE_KEYS key omits it; a scope that
+      is not a list, or a row that is not a mapping, raises Unusable("input_unusable", ...) by name (materialise
+      catches only Unusable and SnapshotRefused). The empty-plan and slug checks stay on the head text; every other
+      input field, and the plan file the rescout and carry legs fetch on their own, is unchanged.
+  - file: tests/personas/test_scout_input.py
+    action: Modify
+    purpose: >-
+      New node test_decision_scout_input_omits_recorded_scout_results (rec-5807's acceptance): a plan carrying a
+      sentinel in a decision-scout gate row, a context item, a YAML comment, constraints, a verification_plan step and
+      a scope row's new_imports yields a plan field holding no sentinel and no such key, holding every hashed value
+      and each scope row's purpose, and whose plan_fingerprint projection equals the head plan's; a non-list scope
+      fails input_unusable by name. test_main_side_fields_read_from_base_root
+      line 120 compares the plan field with the projection of the head plan instead of its raw text (the assertion's
+      subject changes with the rule; it stays an equality). Existing node names are kept (graduated shard
+      decision-scout-add-units).
+bundled_recommendations: [rec-5807]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The decision_scout input's plan field holds only hashed and derived keys, scope rows hold only file, action and purpose, and no YAML comment survives.
+  - The plan_fingerprint projection of the provided plan equals that of the head plan (fingerprint and carry unchanged).
+  - Every existing test_scout_input node passes, under the same names.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-5807's acceptance node (red before, green after).
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_scout_input.py::test_decision_scout_input_omits_recorded_scout_results -q
+    expected: exit 0, 1 passed
+    fix_if: the plan field still carries a dropped key or the sentinel, or the projections differ; fix build(), never the test
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: scout-input-hide-recorded-verdict
+  - step: 2
+    phase: pre-deploy
+    action: The whole provider test file passes, including the graduated decision-scout-add-units nodes.
+    command: bin/venv-python -m pytest tests/personas/test_scout_input.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the provider, never an assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      duplicates the already-graduated decision-scout-add-units record (the eight existing nodes) plus step 1's newly
+      graduated node; the file adds no other node
+  - step: 3
+    phase: post-deploy
+    action: >-
+      A real Actions run proves it: the unexpired persona-verdict-prepared artifact of a persona-verdict run (a
+      workflow_run after a plan PR's CI) that routed decision_scout on a head created after the merge carries a plan
+      field with no gate_rounds, context or constraints key while that head's plan file has all three. The artifact is
+      kept one day (retention-days 1), so RUN_ID is read and the step run within a day of that run.
+    command: >-
+      d=$(mktemp -d) && a=$(gh api "repos/{owner}/{repo}/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] |
+      select(.name == "persona-verdict-prepared" and .expired == false) | .id') && test -n "$a" && gh api
+      "repos/{owner}/{repo}/actions/artifacts/$a/zip" > "$d/p.zip" && unzip -q -o "$d/p.zip" -d "$d" &&
+      bin/venv-python -c "import json, sys, yaml; p = yaml.safe_load(json.load(open(sys.argv[1]))['plan']);
+      sys.exit(1 if {'gate_rounds', 'context', 'constraints'} & set(p) else 0)" "$d/input-decision_scout.json"
+    expected: >-
+      exit 0. RUN_ID is the read-back: the newest such run created after the merge and less than a day old, whose
+      prepared artifact holds input-decision_scout.json and whose head plan file has all three keys.
+    fix_if: >-
+      a key survives: read the run's main sha and the provider at it, fix forward. No unexpired artifact: pick a newer
+      qualifying run, never widen the check.
+    hermetic: false
+    after_merge: true
+    after_merge_reason: needs a persona-verdict run on a plan PR head created after the merge
+    after_merge_due_days: 7
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/personas/scout_input.py
+    behavior: the scout's plan field is the hashed and derived projection, so it omits the recorded scout results and keeps every fingerprint-hashed field
+    verification_step: 1
+    test_selector: tests/personas/test_scout_input.py::test_decision_scout_input_omits_recorded_scout_results
+    red_green_expectation: red before (plan field equals the head text), green after
+constraints:
+  - "Shell package only: no change to the decision_scout contract, the persona image or config/persona_image.yaml (no re-pin)."
+  - "No change to plan_critic or code_reviewer files (calibration windows open)."
+  - "Field rule, never prose matching: keys are kept by their FIELD_CLASSES class, never by their text; no second key list beside FIELD_CLASSES except SCOPE_KEYS."
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "rec-5807 (High, ws-agents-in-github, dependency rec-5749 closed): filed 2026-11-30 from PLAN-decision-scout-dual-run; the operator chose then to hide the answer through this rec, before the scout calibration (rec-5809, which depends on it)."
+  - "Operator 2026-12-14 13:20Z: card option 'Fingerprint fields + scope purposes' (over hashed-and-derived only with bare scope paths, and over dropping only gate_rounds and context), then 'write the plan'. Approach and blind Fable consult: /mnt/project-files/scout-input-hide-recorded-verdict/ (PRESENTATION.md, advisor-brief/ADVICE.md)."
+  - "Leak: the plan field today is the whole head text (materialise.shared_fields, then scout_input.build), so the candidate lane reads the in-session gate_rounds row, the context verdict and CITE lines, and comments repeating them (e.g. PLAN-weakening-dispositions-per-diff.yaml gate_rounds comments)."
+  - "Unchanged by design: rescout.head_inputs and critique_coupling fetch the plan file themselves, so the fingerprint, carry and re-scout barrier are untouched; build() raises on an empty plan or bad slug from the head text as today."
+  - "Rule source: plan_fingerprint.FIELD_CLASSES (Decision 288 cl.2 single extractor). tests/test_plan_fingerprint.py forces every new PlanDocument field to be classed, so a new field is hidden unless it is hashed or derived. SCOPE_KEYS (file, action, purpose) is the one extra list: purpose and action are excluded from the hash but kept by the operator's choice."
+  - "Contract fit: decision_scout.yaml prompt step 2 takes the approach from intent, scope purposes, constraints and context, and fails only on a missing intent, scope or verification_tier; constraints and context now read as absent. No contract edit (actions_definition_sha256 unchanged; no re-pin). The contract's plan description and step 2 wording go stale: rec-6244 (Low, deps rec-5807) rewords them at the next deliberate re-pin."
+  - "Dual-run: scout_input.py is a decision_scout watched path (persona-dual-run.yaml, status calibrating, n null), so this resets nothing that counts. Expect Actions re-flags of WARNs a plan deferred in its context; rec-5809's calibration reads them."
+  - "plan_critic: plan_input.build adds no plan key, so materialise.shared_fields' whole head text reaches it too; but its dual-run row pairs the Actions run with the in-session critique of the same clean pushed head (persona-dual-run.yaml plan_critic pairing), and a round's row lands only on a later head, so both lanes read the same earlier rounds (round_one reported apart). Symmetric, so no sibling rec (rec-5807 asks to check)."
+  - "Accepted residuals: cites (carries the in-session CITE ids) and approved_text (the sidecar) are fingerprint inputs and stay visible (rec-5993's retention note in rec-5808); read_tree:main can read main's copy of a plan an amendment PR changes, with its earlier gate_rounds and context (earlier rounds, not this head's answer)."
+  - "Build note: test_main_side_fields_read_from_base_root line 120 compares the plan field with the projection; validate_weakening_candidates will name it, so the build adds a weakening_dispositions planned-change entry citing acceptance_criteria[0] with the candidate string the check prints."
+  - "Overlap: the unbuilt PLAN-persona-chain-onto-resolver (rec-5960, ws-release-prep) edits other lines of scout_input.py and test_scout_input.py (constants and base root); whichever builds second updates from main."
+  - "red_overlap at plan write (2026-12-14, main 2c638c78): blocked, slo_breached rec-5906, rec-6207, rec-6235, shared paths none. Deferral: this plan edits none of their files and repairs none; rec-6207 and rec-6235 are ws-release-prep's, rec-5906 is a plan metadata gap; operator 2026-12-07: no plans or fixes here for reds we do not own."
+  - "Decision-scout verdict + CITE list (verbatim decision ids): round 2 NO_FLAGS, CITE dec:229 (RELATED 288, 262, 235, 244, 231, 205, 280, 221). Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.8 4/5. Round 1 (denylist draft) was NO_FLAGS, CITE 229."
+  - "Plan-PR gate fixes after critique r2 PROCEED (pr-validate run 49300315876 on b76d859f, mechanical, fingerprint unchanged): VP 2 hermetic false (vp-hermetic-rule-v: whole in-scope test file); SIH2-03 disposition build-note (a PROCEED series ends only on applied-wording or build-note nits)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:d693a9732cce09616a8d602b9649d5df2b3b49a9dbc3eb2a31440251d30c84aa"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:19d1bfb46417963becbce3cbb1cf04695975910dda35cc1cd2d826c24f0f01fb"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: "SIH1-01:context[13]", severity: blocking, origin: judgement, anchor: "context[13]", subject: "online-first push before the full tier contradicts Decision 203 and handoff_policy; line removed", disposition: fixed}
+      - {id: "SIH1-02:verification_plan[2]", severity: blocking, origin: judgement, anchor: "verification_plan[2]", subject: "prepared artifact kept 1 day; step reads an unexpired artifact within a day, workflow_run wording", disposition: fixed}
+      - {id: "SIH1-03:verification_plan[1].graduation", severity: nit, origin: judgement, anchor: "verification_plan[1].graduation", subject: "step 2 waive with reason", disposition: fixed}
+      - {id: "SIH1-04:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "fixture scope row carries new_imports, asserted absent", disposition: fixed}
+      - {id: "SIH1-05:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "malformed scope raises Unusable by name; missing purpose omitted", disposition: fixed}
+      - {id: "SIH1-06:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "emitted key order is FIELD_CLASSES then SCOPE_KEYS", disposition: fixed}
+      - {id: "SIH1-07:context[8]", severity: nit, origin: judgement, anchor: "context[8]", subject: "read_tree:main residual added", disposition: fixed}
+      - {id: "SIH1-08:context[5]", severity: nit, origin: judgement, anchor: "context[5]", subject: "stale contract wording filed as rec-6244", disposition: fixed}
+      - {id: "SIH1-09:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "operator named by role; shared-folder paths kept as provenance", disposition: fixed}
+      - {id: "SIH1-10:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "plan_critic symmetry traced to plan_input.build and the pairing text", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: "SIH2-01:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "a missing or null scope key also raises Unusable input_unusable by name, asserted in the acceptance node beside the non-list case", disposition: build-note}
+      - {id: "SIH2-02:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "line 120's expected value is computed without the provider, e.g. yaml.safe_load(body['plan']) == PLAN when PLAN holds only kept keys", disposition: build-note}
+      - {id: "SIH2-03:context[5]", severity: nit, origin: judgement, anchor: "context[5]", subject: "rec-6244 must land before rec-5809 sets counting; the edge is already on the recs (rec-5809 dependencies include rec-6244, read back 2026-12-14), so the build has nothing to do", disposition: build-note}
+      - {id: "SIH2-04:test_obligations[0].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", subject: "the acceptance fixture plan carries plan_type and verification_tier (projection raises FingerprintError without them)", disposition: build-note}
+      - {id: "SIH2-05:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "optionally also assert set(p) is within the hashed and derived keys and scope row keys within file, action, purpose", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/personas/scout_input.py -- SCOPE_KEYS and the projected plan field in build()
+  - tests/personas/test_scout_input.py -- the acceptance node and the line 120 comparison
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the plan field returns to the whole head text. Nothing else holds state.
