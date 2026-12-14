@@ -65,7 +65,8 @@ scope:
     verify_due.producer_fingerprint(role("field_semantics")) on the real tree, and with scripts.paths.role patched to
     return a tmp file carrying a telemetry_sessions block the fingerprint changes when that block changes.
     test_resolver_error_propagates (parametrized over ProjectRootNotFound and PathRoleError, role patched to raise):
-    fingerprint() raises it. producer_fingerprint.cache_clear() around each case. The patched role fake takes the
+    fingerprint() raises it. producer_fingerprint.cache_clear() around each case and between the two writes of the
+    changed-block case, since the cache keys on the unchanged tmp path (R4-03). The patched role fake takes the
     (name, paths) pair producer passes (CP-10).
 - file: scripts/telemetry_capture/runner.py
   action: Modify
@@ -251,20 +252,43 @@ verification_plan:
     -q && bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage --files scripts/convergence_health/code_drift.py
     scripts/telemetry_capture/producer.py scripts/checks/contracts/validate_maintenance_policy_matrix.py scripts/telemetry_capture/verify_due.py
     scripts/telemetry_capture/runner.py scripts/telemetry_capture/verify.py scripts/telemetry_verify/compare.py
-  expected: exit 0, every selected case passed with no failure, error or skip, and the coverage checker reports no gap
+  expected: >-
+    exit 0, every selected case passed with no failure, error or skip, and the coverage checker reports no gap. The checker
+    maps no mirror test for runner.py, verify.py, verify_due.py, compare.py or producer.py, so for those its clean
+    report is not coverage evidence; the named nodes carry it (R4-05)
   fix_if: a node fails or a changed line is uncovered; fix the source or add the case, never the assertion
   hermetic: false
   graduation: waive
   graduation_waiver_reason: the nodes sit in suites pr-validate already selects for these sources; a registry row would duplicate them
 - step: 2
   phase: pre-deploy
-  action: Red-before - the new watcher and seam nodes fail against the merge-base sources.
-  command: git fetch origin main --quiet && R=$(pwd) && W=$(mktemp -d) && git worktree add --detach "$W" "$(git merge-base HEAD origin/main)" --quiet
+  action: >-
+    Red-before - the new watcher node fails by assertion and the seam node fails against the merge-base sources, each in
+    its own pytest run so one file's collection error cannot hide the other's verdict; and no merge-base node id of a
+    converted test file is lost (AC 6).
+  command: >-
+    git fetch origin main --quiet && R=$(pwd) && B=$(git merge-base HEAD origin/main) && W=$(mktemp -d)
+    && git worktree add --detach "$W" "$B" --quiet
+    && T=$(git diff --name-only --diff-filter=M "$B" HEAD -- tests | tr '\n' ' ') && test -n "$T"
+    && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest --collect-only -q -p no:cacheprovider $T | grep '::' | sort > "$W.base")
+    && PYTHONDONTWRITEBYTECODE=1 bin/venv-python -m pytest --collect-only -q -p no:cacheprovider $T | grep '::' | sort > "$W.head"
+    && echo "lost=$(comm -23 "$W.base" "$W.head" | wc -l)"
     && for f in tests/convergence_health/code_drift/test_ducklake_watched_assets.py tests/telemetry_capture/test_producer.py; do cp "$f" "$W/$f"; done
-    && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest tests/convergence_health/code_drift/test_ducklake_watched_assets.py::test_watcher_follows_the_roles
-    tests/telemetry_capture/test_producer.py::test_fingerprint_reads_the_role -q; echo "rc=$?"); git worktree remove --force "$W"
-  expected: no selected case passes (the folder literal ignores the patched roles; the seam module is absent), a nonzero rc prints, the worktree is removed and the checkout is untouched
-  fix_if: a case passes on the merge base; it does not discriminate, so tighten it
+    && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -p no:cacheprovider
+    tests/convergence_health/code_drift/test_ducklake_watched_assets.py::test_watcher_follows_the_roles -q; echo "watcher_rc=$?")
+    ; (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -p no:cacheprovider
+    tests/telemetry_capture/test_producer.py::test_fingerprint_reads_the_role -q; echo "seam_rc=$?")
+    ; git worktree remove --force "$W"; rm -f "$W.base" "$W.head"
+  expected: >-
+    lost=0 prints (every merge-base node id of the modified test files is still collected on the branch); the watcher
+    run's summary is 1 failed with 0 errors (an assertion: the folder literal ignores the patched roles) and a nonzero
+    watcher_rc prints; the seam run fails at collection (the producer module is absent on the base) and a nonzero
+    seam_rc prints; the worktree is removed and the checkout is untouched. Precondition (round-3 N2): the watcher module
+    imports at module level only names present on the merge base, so its red is the assertion, never a collection error.
+  fix_if: >-
+    lost is above 0 (a node id was renamed or dropped: restore it), the watcher run reports an error instead of 1 failed
+    (move the branch-only import inside the test), or either case passes on the merge base (it does not discriminate:
+    tighten it)
   hermetic: false
   graduation: waive
   graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
@@ -428,6 +452,17 @@ gate_rounds:
   - {id: "5d:N5", severity: nit, origin: mechanical, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "typed __getitem__ override of Sequence[str] needs @overload (int to str, slice to Sequence[str]) for the mypy ratchet", disposition: build-note}
   - {id: "12h:N6", severity: nit, origin: judgement, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "after rec-6217 every file under config/ops_verbs wakes DuckLake deploys; note carried to rec-6217", disposition: build-note}
   - {id: "5d:N7", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/validate_maintenance_policy_matrix.py]", subject: "optionally anchor the matrix role read with resolve(_common.ROOT) for parity with compare and producer", disposition: build-note}
+- gate: plan-critique
+  round: 4
+  verdict: REVISE
+  blocking: 1
+  nits: 4
+  findings:
+  - {id: "5d:R4-01", severity: blocking, origin: judgement, anchor: "verification_plan[2]", subject: "the watcher and seam nodes run in separate pytest runs so the seam file's collection error cannot hide the watcher's assertion red; expected names which node fails how; round-3 N2 is its precondition", disposition: fixed}
+  - {id: "12l:R4-02", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "non-closing D247 child; rec-6218 flips c48; kept", disposition: disputed}
+  - {id: "5d:R4-03", severity: nit, origin: judgement, anchor: "scope[tests/telemetry_capture/test_producer.py]", subject: "cache_clear between the two writes of the changed-block case", disposition: fixed}
+  - {id: "11:R4-04", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "VP 2 diffs merge-base against branch collect-only node ids of the modified test files (lost=0)", disposition: fixed}
+  - {id: "5d:R4-05", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "VP 1 expected says the coverage checker maps no mirror test for the telemetry sources; the named nodes carry the evidence", disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
