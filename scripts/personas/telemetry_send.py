@@ -2,9 +2,9 @@
 
 Lists main's persona-verdict.yml runs, admits each from GitHub's own run record, downloads its results artifact without
 forwarding the token, validates the rows document and sends it through the capture transport and runner. A cursor of handled
-runs makes a sweep idempotent; it also keeps a streak per run unreadable for a transient class, so a passing GitHub 5xx or
-network error reds only when the same run is still unreadable on the next sweep (rec-6033). Every acted-on run
-ends with one line "end run=<id> attempt=<n> outcome=<token>". Prints counts and fixed tokens
+runs makes a sweep idempotent; it also keeps a streak per run unreadable for a transient class, so a passing listed
+transient status or network error reds only when the same run is still unreadable on the next sweep (rec-6033). Every
+acted-on run ends with one line "end run=<id> attempt=<n> outcome=<token>". Prints counts and fixed tokens
 only: never a URL, host, response body or exception message (Decision 290 cl.2). Exit 1 when a run was unreadable, invalid,
 unsent or lost, or the listing was incomplete.
 """
@@ -30,6 +30,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from scripts import change_surface
 from scripts.personas.execute import registry_key
 from scripts.personas.resolve_pr import request
 from scripts.personas.telemetry_send_cursor import (  # noqa: F401 -- PRUNE_AGE is read by tests
@@ -65,7 +66,6 @@ BUDGET_S = 600.0
 STOP_TAKING_S = 120.0
 RETRY_DELAY_S = 2.0
 RETRY_CAP = 5
-TRANSIENT = frozenset({500, 502, 503, 504})
 TRANSIENT_CLASSES = frozenset({"http_5xx", "network"})
 BASELINE_AGE = timedelta(hours=24)
 RETENTION = timedelta(days=1)
@@ -148,14 +148,15 @@ class Sweep:
     last_tries: int = 0
 
     def get(self, path: str, *, stage: str, counted: bool = True) -> dict[str, Any]:
-        """One GET, retried once for a transient failure (5xx, network, non-object body); never for a 4xx."""
+        """One GET, retried once for a transient failure (a listed status, network, non-object body); never for a 4xx."""
+        transient = change_surface.transient_statuses("github")
         tries = 0
         while True:
             tries += 1
             self.gets += counted
             try:
                 status, raw = request("GET", path, self.token)
-                cls = "http_5xx" if status in TRANSIENT else "http_4xx"
+                cls = "http_5xx" if status in transient else "http_4xx"
                 if status == 200:
                     data = json.loads(raw)
                     cls = "" if isinstance(data, dict) else "body"
