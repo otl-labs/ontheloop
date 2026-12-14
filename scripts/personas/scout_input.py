@@ -12,18 +12,24 @@ import json
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from scripts.north_star_models import load_north_star
 from scripts.north_star_shortlist import MISSION, shortlist
 from scripts.personas import materialise, route, snapshot
 from scripts.personas.materialise import Unusable
 from scripts.personas.rescout import SLUG_RE
-from scripts.roadmap import approved_words, scope_projection
+from scripts.roadmap import approved_words, plan_fingerprint, scope_projection
 
 CONTRACT = "docs/contracts/personas/decision_scout.yaml"
 NORTH_STAR = "docs/contracts/north-star.yaml"
 INDEX = "docs/decisions-index.json"
 DECISIONS = "docs/DECISIONS.md"
 ROADMAP = "docs/ROADMAP-PLATFORM.yaml"
+SCOPE_KEYS = ("file", "action", "purpose")
+_PLAN_PREFIX = "PlanDocument."
+_VISIBLE_CLASSES = ("hashed", "derived")
+_DUMP_WIDTH = 120
 
 
 def _base_read(base: Path, rel: str) -> str:
@@ -80,6 +86,19 @@ def _projection(base: Path, plan: dict[str, Any]) -> str:
         return json.dumps({"status": "unavailable", "reason": type(exc).__name__}, sort_keys=True)
 
 
+def _visible_plan(plan: dict[str, Any]) -> str:
+    scope = plan.get("scope")
+    if not isinstance(scope, list) or not all(isinstance(r, dict) for r in scope):
+        raise Unusable("input_unusable", "the plan scope is missing or is not a list of mappings")
+    out: dict[str, Any] = {}
+    for field, cls in plan_fingerprint.FIELD_CLASSES.items():
+        key = field.removeprefix(_PLAN_PREFIX)
+        if field.startswith(_PLAN_PREFIX) and cls in _VISIBLE_CLASSES and key in plan:
+            out[key] = plan[key]
+    out["scope"] = [{k: row[k] for k in SCOPE_KEYS if k in row} for row in scope]
+    return yaml.safe_dump(out, sort_keys=False, allow_unicode=True, width=_DUMP_WIDTH)
+
+
 def _sidecar(root: Path, slug: str) -> str:
     try:
         data = snapshot.read_bytes(root, approved_words.sidecar_rel(slug))
@@ -99,7 +118,7 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
         raise Unusable("input_unusable", "the plan does not parse as data or has no usable slug")
     rows = _index_rows(base)
     return {
-        "plan": plan_text,
+        "plan": _visible_plan(plan),
         "approved_text": _sidecar(root, slug),
         "north_star": _base_read(base, NORTH_STAR),
         "decisions_index": _base_read(base, INDEX),
