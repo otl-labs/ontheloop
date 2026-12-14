@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.paths import role
+
 pytestmark = pytest.mark.unit
 
 _ROOT = Path(__file__).resolve().parents[3]
-_SIDECAR = _ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
 _ENTRIES = (
     "telemetry_sessions",
     "telemetry_observations",
@@ -26,7 +27,7 @@ _ENTRIES = (
 
 
 def test_telemetry_registry_stays_pre_production_with_the_production_column_path() -> None:
-    doc = yaml.safe_load(_SIDECAR.read_text(encoding="utf-8"))
+    doc = yaml.safe_load(role("field_semantics_static").read_text(encoding="utf-8"))
     for name in _ENTRIES:
         entry = doc["contract_table_ops"][name]
         assert entry["status"] == "pre_production" and entry["reconcile_scope"] == "telemetry_catalog", name
@@ -36,7 +37,9 @@ def test_telemetry_registry_stays_pre_production_with_the_production_column_path
             assert needle in reason, (name, needle)
         assert "slice 2c" not in reason, name
 
-    comment_block = _SIDECAR.read_text(encoding="utf-8").split("  telemetry_sessions:\n", 1)[0].rsplit("\n\n", 1)[-1]
+    comment_block = (
+        role("field_semantics_static").read_text(encoding="utf-8").split("  telemetry_sessions:\n", 1)[0].rsplit("\n\n", 1)[-1]
+    )
     assert "slice 2c" not in comment_block and "rec-4483" in comment_block
 
     tenants = yaml.safe_load((_ROOT / "docs/contracts/ops_tenants.yaml").read_text(encoding="utf-8"))

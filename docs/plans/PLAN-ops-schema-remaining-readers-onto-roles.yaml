@@ -1,0 +1,511 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ops-schema-remaining-readers-onto-roles
+intent: >-
+  The remaining repository-side readers and tests of the ops-store schema name its two files through their path roles
+  (field_semantics, field_semantics_static), and the DuckLake deploy watcher derives its schema and version entries
+  from the roles instead of a hardcoded folder, so the later move to config/ops_verbs/ (rec-6217) needs no edit to
+  any of them and the watcher follows it. Behaviour-neutral, no file moves, nothing under config/ or src/ changes
+  (rec-6216, second of four ordered children of rec-6116, T4.40 c48).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-ops-schema-remaining-readers-onto-roles.yaml
+phase: T4.40 (child 2 of rec-6116 under c48; closes no criterion, rec-6218 flips c48)
+cites: [dec:301]
+amends: []
+introduces: []
+scope:
+- file: scripts/convergence_health/code_drift.py
+  action: Modify
+  purpose: >-
+    DUCKLAKE_SOURCE_PATHSPECS stops hardcoding "config/lambda/ducklake" (operator choice 2026-12-13, card: derive from
+    path roles). The four code pathspecs stay a private tuple _DUCKLAKE_CODE_PATHSPECS; a private tuple
+    _DUCKLAKE_ASSET_ROLES = ("field_semantics", "field_semantics_static", "ducklake_version") names the watched config
+    files by role. The watched config entries are the folders holding those role files: PurePosixPath(role_rel(name)).parent
+    for each role, deduplicated in role order. That keeps today's folder-wide trigger (critique r1 CP-02: test_deploy_gate_wiring's
+    config/lambda/ducklake/** probe and test_ducklake_deploy_map_wiring's config/lambda/ducklake/columns.yaml stay
+    watched, unedited) and gives exactly "config/lambda/ducklake" today; after rec-6217 repoints the two schema rows
+    it gives "config/ops_verbs" and "config/lambda/ducklake" (version.yaml stays) with no watcher edit.
+    DUCKLAKE_SOURCE_PATHSPECS becomes an instance of a small private collections.abc.Sequence[str] class whose items
+    are _DUCKLAKE_CODE_PATHSPECS plus those folders, resolved on every read (no cache, so a patched role is followed)
+    through a function-local `from scripts.paths import role_rel`; nothing resolves at import, so
+    scripts/convergence_health/__init__.py's re-export (line 67) keeps working unedited (editing __init__.py alone
+    selects 78 fast-tier tests at up to 973s, measured 2026-12-13). It overrides __iter__, __len__, __getitem__ and
+    __repr__; iteration, `in`, `*` splats, list() and tuple() all serve the resolved items, so deploy_gate.py:295,
+    lambda_telemetry_golden_gates.py:121 and _stale_functions (line 249) keep working unedited. The two internal
+    `pathspecs: tuple[str, ...]` annotations (lines 67, 120) widen to Sequence[str]. A role error propagates: the drift
+    alarm and the deploy gate fail closed by traceback, as validate_reconcile_pending_gate --deploy-gate does
+    (deploy_gate.py is not edited, for breadth, so the error is not reprinted as a GateError line; CP-06).
+  new_imports: [scripts.paths]
+- file: scripts/telemetry_capture/verify_due.py
+  action: Modify
+  purpose: >-
+    Stays standard-library only (its docstring and test_imports_only_the_stdlib_and_transcript). _FIELD_SEMANTICS is
+    removed; producer_fingerprint(semantics: Path) takes the schema file's path from its caller (the repo's own
+    remedy, scripts/checks/hygiene/_config_role_reads.py REMEDY: "a stdlib-only runner takes the path as an argument
+    from its caller"), keeps lru_cache (keyed by the argument) and keeps hashing the code files from the
+    module-anchored _repo_root(); an OSError on the schema read still hashes <absent>. The docstring names the role.
+- file: scripts/telemetry_capture/producer.py
+  action: Create
+  purpose: >-
+    The one seam both callers use (about 15 lines). fingerprint() -> str returns
+    verify_due.producer_fingerprint(role("field_semantics", resolve(verify_due._repo_root()))) with a function-local
+    `from scripts.paths import resolve, role`, so the role resolves against the same module-anchored root the code
+    files are hashed from, and a broken resolver costs the check, never a capture pass's imports. A resolver error
+    (ProjectRootNotFound, PathRoleError) propagates, never <absent>: producer_changed is sticky (runner.py:243-244),
+    so one transient failure hashed as absent would skip compare for that tree for good; the runner already records a
+    raise as verify_due_error (runner.py:258-260) and the check as verify_error (verify.py:474).
+  new_imports: [scripts.telemetry_capture.verify_due, scripts.paths]
+- file: tests/telemetry_capture/test_producer.py
+  action: Create
+  purpose: >-
+    Mirror test of the seam. test_fingerprint_reads_the_role: fingerprint() equals
+    verify_due.producer_fingerprint(role("field_semantics")) on the real tree, and with scripts.paths.role patched to
+    return a tmp file carrying a telemetry_sessions block the fingerprint changes when that block changes.
+    test_resolver_error_propagates (parametrized over ProjectRootNotFound and PathRoleError, role patched to raise):
+    fingerprint() raises it. producer_fingerprint.cache_clear() around each case and between the two writes of the
+    changed-block case, since the cache keys on the unchanged tmp path (R4-03). The patched role fake takes the
+    (name, paths) pair producer passes (CP-10).
+- file: scripts/telemetry_capture/runner.py
+  action: Modify
+  purpose: >-
+    Line 240 calls producer.fingerprint() instead of verify_due.producer_fingerprint(); producer joins the existing
+    `from scripts.telemetry_capture import ...` line (no line added). Behaviour unchanged.
+  new_imports: [scripts.telemetry_capture.producer]
+- file: scripts/telemetry_capture/verify.py
+  action: Modify
+  purpose: >-
+    Line 330 calls producer.fingerprint() instead of verify_due.producer_fingerprint(); producer joins the existing
+    `from scripts.telemetry_capture import ...` line. No line added (the file is at about 498 SLOC). Behaviour unchanged.
+  new_imports: [scripts.telemetry_capture.producer]
+- file: tests/telemetry_capture/test_runner.py
+  action: Modify
+  purpose: >-
+    The four monkeypatch sites at lines 425-447 patch runner.producer.fingerprint (zero-arg lambdas, assertions
+    unchanged) instead of runner.verify_due.producer_fingerprint: a patch-target repoint, not a loosening.
+- file: tests/telemetry_capture/test_verify_due.py
+  action: Modify
+  purpose: >-
+    The fingerprint tests (lines 95-153) pass the schema path to producer_fingerprint (a tmp file) instead of writing it
+    at root / vd._FIELD_SEMANTICS; the old literal at line 98 goes. The cases are unchanged (same edits move or keep the
+    fingerprint; an unreadable schema file still hashes, never raises). test_imports_only_the_stdlib_and_transcript is
+    not edited.
+- file: scripts/telemetry_verify/compare.py
+  action: Modify
+  purpose: >-
+    _SEMANTICS is removed; field_semantics() (lru_cache) reads role("field_semantics") (scripts.paths, already allowed
+    by tests/telemetry_verify/test_package_boundary.py:24). Nothing resolves at import. It resolves against the
+    module-anchored root, role("field_semantics", resolve(Path(__file__).resolve().parents[2])), the same tree
+    producer.py anchors on, so neither cwd nor OTL_PROJECT_ROOT can split one check across two trees and today's
+    cwd-independence is kept (critique r1 CP-09, r2 CP2-04).
+  new_imports: [scripts.paths]
+- file: tests/telemetry_verify/test_compare.py
+  action: Modify
+  purpose: >-
+    New node test_field_semantics_reads_the_role: with compare.role patched to a tmp schema file and
+    compare.field_semantics.cache_clear(), field_semantics() returns that file's mapping (cache cleared after).
+- file: scripts/checks/contracts/validate_maintenance_policy_matrix.py
+  action: Modify
+  purpose: >-
+    The module __getattr__ serves _SIDECAR_PATH as role("field_semantics_static"); the docstring names the role, not the
+    path. The _SIDECAR_PATH read (line 65) moves inside the try that reads the sidecar, and that try also catches
+    scripts.paths' PathRoleError and ProjectRootNotFound, so a role failure appends one attributed failed entry, never
+    raises (the drift gate's precedent; CP-05).
+  new_imports: [scripts.paths]
+- file: tests/checks/contracts/test_validate_maintenance_policy_matrix.py
+  action: Modify
+  purpose: >-
+    New node test_sidecar_path_follows_the_role: with the module's role patched to return a tmp path, _SIDECAR_PATH is
+    that path. New node test_role_error_is_one_failed_entry (parametrized over PathRoleError and ProjectRootNotFound):
+    with role patched to raise, the check appends exactly one failed entry and does not raise.
+- file: scripts/ops_portal/execution_plans.py
+  action: Modify
+  purpose: The comment at line 40 names the field_semantics_static role instead of the path. Comment only.
+- file: tests/convergence_health/code_drift/test_ducklake_watched_assets.py
+  action: Create
+  purpose: >-
+    New module (test_ducklake.py is a graduated shard's file). A git-faithful matcher `_watched(path, specs)`: a spec
+    with a glob character matches by fnmatch, otherwise path == spec or path starts with spec + "/".
+    test_every_ducklake_asset_is_watched: every config/ entry of `assets:` in each src/lambdas/ducklake_*/manifest.yaml,
+    and role_rel of field_semantics_static (the sidecar ships no zip but releases held functions), is watched by
+    DUCKLAKE_SOURCE_PATHSPECS, and no derived entry is "." or empty (a top-level role row would watch the whole repo;
+    CP2-05). It also reads the last item by index and a slice, so __getitem__ is covered (CP2-02). test_watcher_follows_the_roles: with scripts.paths.role_rel patched to map the two schema
+    roles to config/ops_verbs/field_semantics(.static).yaml and ducklake_version to its real path, the pathspecs contain
+    "config/ops_verbs" and "config/lambda/ducklake" exactly once each (red on the merge base, whose folder literal
+    ignores the roles). test_matcher_is_git_faithful: config/ops_verbs_x/a.yaml is not watched by config/ops_verbs.
+    test_pathspecs_resolve_lazily: a fresh spec_from_file_location load of code_drift.py (as tests/test_schema_to_field_semantics_roles.py
+    _load does; the cached module would not re-import, CP-11) succeeds with scripts.paths.role_rel patched to raise,
+    reading its DUCKLAKE_SOURCE_PATHSPECS then raises, and repr names the asset roles.
+- file: tests/convergence_health/code_drift/test_ducklake.py
+  action: Modify
+  purpose: >-
+    Line 198's `"config/lambda/ducklake" in argv` asserts the folder of role_rel("field_semantics"), of
+    role_rel("field_semantics_static") and of role_rel("ducklake_version") is in argv, an expectation taken from the
+    roles, not from the object under test (CP-07). The module-level import at line 38 stays (the object resolves
+    nothing at import).
+- file: tests/test_schema_to_field_semantics_roles.py
+  action: Modify
+  purpose: >-
+    test_readers_hold_no_old_literal (rec-6216's acceptance node) also sweeps scripts/telemetry_capture/verify_due.py,
+    scripts/telemetry_capture/producer.py, scripts/telemetry_verify/compare.py, scripts/ops_portal/execution_plans.py,
+    scripts/checks/contracts/validate_maintenance_policy_matrix.py and scripts/convergence_health/code_drift.py; for
+    code_drift it also asserts no "config/lambda/ducklake" string.
+- file: tests/checks/contracts/test_persona_run_identity_contract.py
+  action: Modify
+  purpose: PROJECTION and STATIC (lines 26-27) become role reads (role("field_semantics"), role("field_semantics_static")).
+- file: tests/checks/contracts/test_telemetry_registry_status.py
+  action: Modify
+  purpose: _SIDECAR (line 17) becomes role("field_semantics_static").
+- file: tests/checks/contracts/test_telemetry_top_level_agent_run.py
+  action: Modify
+  purpose: PROJECTION (line 22) and the sidecar read (line 138) become role reads.
+- file: tests/checks/contracts/test_telemetry_writer_ingestion_shape.py
+  action: Modify
+  purpose: The registry read (line 46) reads role("field_semantics").
+- file: tests/checks/contracts/test_write_time_enforcement_conformance.py
+  action: Modify
+  purpose: >-
+    _FS (line 387) becomes a functools.cache helper reading role("field_semantics"). _cases() (lines 499-502) still calls
+    it inside the parametrize decorator at line 505, so this one read resolves at collection, as the file read does
+    today: a role error fails collection loudly, and every parametrized node id stays as it is (critique r2 CP2-01).
+    The other _FS readers call the helper in the test body.
+- file: tests/checks/contracts/test_validate_ops_rule_source.py
+  action: Modify
+  purpose: >-
+    The _FILES copy list (line 46) and the real-file read (line 117) name the role (role_rel / role), and the `in globs`
+    requirement (line 392) is role_rel("field_semantics") (PR1's holding test keeps the manifest literal equal to it).
+- file: tests/checks/contracts/test_validate_telemetry_field_realization.py
+  action: Modify
+  purpose: _copy_inputs (line 440) copies role_rel("field_semantics").
+- file: tests/checks/contracts/test_validate_telemetry_metadata_keys.py
+  action: Modify
+  purpose: The `in globs` requirement (line 129) is role_rel("field_semantics").
+- file: tests/checks/contracts/test_validate_write_time_enforcement_conformance.py
+  action: Modify
+  purpose: The `in globs` requirements (lines 306-307) are role_rel of both roles.
+- file: tests/checks/ops_governance/test_validate_reconcile_pending_gate.py
+  action: Modify
+  purpose: >-
+    The tmp-repo fixtures (lines 321-393) place the sidecar at role_rel("field_semantics_static") (the gate's own
+    import, gate.role_rel, so no import line is added: the file is at 500 of 500 SLOC).
+- file: tests/checks/ops_governance/test__reconcile_base_sidecar.py
+  action: Modify
+  purpose: >-
+    The two .replace() calls on the real role table (lines 44, 55) target the field_semantics_static row's current path
+    (read from the parsed table, not a literal), so they keep working after the move instead of silently replacing
+    nothing. Line 55 is a parametrize argument: it becomes a sentinel parameter that the test body swaps for the
+    replaced table at run time, keeping the explicit id directory-row (CP2-03).
+- file: tests/common/test_ducklake_gc_ops.py
+  action: Modify
+  purpose: The sidecar text read (line 491) reads role("field_semantics_static").
+- file: tests/telemetry/test_append_host_run_ref.py
+  action: Modify
+  purpose: GENERATED (line 23) becomes role("field_semantics").
+- file: tests/telemetry/test_definition_sha256_required.py
+  action: Modify
+  purpose: GENERATED (line 24) becomes role("field_semantics").
+- file: tests/telemetry/test_process_event_name_rule.py
+  action: Modify
+  purpose: _SHIPPED (line 25) becomes role("field_semantics").
+- file: tests/telemetry/test_tool_input_link.py
+  action: Modify
+  purpose: The read at line 88 reads role("field_semantics").
+- file: tests/telemetry_verify/test_alarms.py
+  action: Modify
+  purpose: The projection reads (lines 117, 166) read role("field_semantics").
+- file: tests/test_field_semantics_event_projection.py
+  action: Modify
+  purpose: sidecar_path (line 259) is role("field_semantics_static").
+- file: tests/test_field_semantics_telemetry_joins.py
+  action: Modify
+  purpose: The module docstring (line 1) names the role; the read (line 23) reads role("field_semantics").
+- file: tests/test_field_semantics_telemetry_registration.py
+  action: Modify
+  purpose: The read (line 30) reads role("field_semantics").
+- file: tests/test_schema_to_field_semantics.py
+  action: Modify
+  purpose: >-
+    The real-sidecar reads (lines 262, 273, 414) use the generator's role-served attribute (gen._SIDECAR_PATH or the
+    module's _sidecar_path()), so no import line is added (the file is at 498 of 500 SLOC).
+closes_criteria: []
+implementation_declared: true
+bundled_recommendations: [rec-6216]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- rec-6216's acceptance holds (re-pointed to pytest nodes) - the converted readers and code_drift.py carry no old-path literal, and the deploy watcher's schema and version entries come from the roles (VP 3).
+- A repointed role row moves the watched folders with no code edit, today's folder-wide trigger is kept (the verify_ci_workflow wiring tests pass unedited), and every DuckLake Lambda config asset plus the sidecar stays watched (test_ducklake_watched_assets).
+- verify_due.py still imports only the standard library and transcript; resolver errors in the fingerprint seam raise, never hash as absent.
+- The deploy-gate pathspecs CLI for the ducklake channel prints the four code pathspecs and the role files' folder, today config/lambda/ducklake (VP 4).
+- Nothing under config/ or src/ changes, so no Lambda artifact changes and nothing deploys (VP 4).
+- No converted test resolves a role at module import, except where a parametrize argument is built from the file (test_write_time_enforcement_conformance.py's _cases, which reads it at collection today); every existing test node id is kept (graduated registry shards unchanged).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The new and changed nodes pass, with full coverage of the changed sources.
+  command: bin/venv-python -m pytest tests/convergence_health/code_drift/test_ducklake_watched_assets.py tests/telemetry_capture/test_producer.py
+    tests/telemetry_capture/test_verify_due.py tests/telemetry_verify/test_compare.py::test_field_semantics_reads_the_role
+    tests/checks/contracts/test_validate_maintenance_policy_matrix.py::test_sidecar_path_follows_the_role
+    tests/checks/contracts/test_validate_maintenance_policy_matrix.py::test_role_error_is_one_failed_entry tests/test_schema_to_field_semantics_roles.py
+    -q && bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage --files scripts/convergence_health/code_drift.py
+    scripts/telemetry_capture/producer.py scripts/checks/contracts/validate_maintenance_policy_matrix.py scripts/telemetry_capture/verify_due.py
+    scripts/telemetry_capture/runner.py scripts/telemetry_capture/verify.py scripts/telemetry_verify/compare.py
+  expected: >-
+    exit 0, every selected case passed with no failure, error or skip, and the coverage checker reports no gap. The checker
+    maps no mirror test for runner.py, verify.py, verify_due.py, compare.py or producer.py, so for those its clean
+    report is not coverage evidence; the named nodes carry it (R4-05)
+  fix_if: a node fails or a changed line is uncovered; fix the source or add the case, never the assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: the nodes sit in suites pr-validate already selects for these sources; a registry row would duplicate them
+- step: 2
+  phase: pre-deploy
+  action: >-
+    Red-before - the new watcher node fails by assertion and the seam node fails against the merge-base sources, each in
+    its own pytest run so one file's collection error cannot hide the other's verdict; and no merge-base node id of a
+    converted test file is lost (AC 6).
+  command: >-
+    git fetch origin main --quiet && R=$(pwd) && B=$(git merge-base HEAD origin/main) && W=$(mktemp -d)
+    && git worktree add --detach "$W" "$B" --quiet
+    && T=$(git diff --name-only --diff-filter=M "$B" HEAD -- tests | tr '\n' ' ') && test -n "$T"
+    && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest --collect-only -q -p no:cacheprovider $T | grep '::' | sort > "$W.base")
+    && PYTHONDONTWRITEBYTECODE=1 bin/venv-python -m pytest --collect-only -q -p no:cacheprovider $T | grep '::' | sort > "$W.head"
+    && echo "lost=$(comm -23 "$W.base" "$W.head" | wc -l)"
+    && for f in tests/convergence_health/code_drift/test_ducklake_watched_assets.py tests/telemetry_capture/test_producer.py; do cp "$f" "$W/$f"; done
+    && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -p no:cacheprovider
+    tests/convergence_health/code_drift/test_ducklake_watched_assets.py::test_watcher_follows_the_roles -q; echo "watcher_rc=$?")
+    ; (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -p no:cacheprovider
+    tests/telemetry_capture/test_producer.py::test_fingerprint_reads_the_role -q; echo "seam_rc=$?")
+    ; git worktree remove --force "$W"; rm -f "$W.base" "$W.head"
+  expected: >-
+    lost=0 prints (every merge-base node id of the modified test files is still collected on the branch); the watcher
+    run's summary is 1 failed with 0 errors (an assertion: the folder literal ignores the patched roles) and a nonzero
+    watcher_rc prints; the seam run fails at collection (the producer module is absent on the base) and a nonzero
+    seam_rc prints; the worktree is removed and the checkout is untouched. Precondition (round-3 N2): the watcher module
+    imports at module level only names present on the merge base, so its red is the assertion, never a collection error.
+  fix_if: >-
+    lost is above 0 (a node id was renamed or dropped: restore it), the watcher run reports an error instead of 1 failed
+    (move the branch-only import inside the test), or either case passes on the merge base (it does not discriminate:
+    tighten it)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 3
+  phase: pre-deploy
+  action: rec-6216's acceptance holds (its whole-file selector named here node by node, every node of the new module).
+  command: '! grep -rqE ''lambda/ducklake/field_semantics|"lambda" / "ducklake"|config/lambda/ducklake'' scripts/telemetry_capture/verify_due.py
+    scripts/telemetry_capture/producer.py scripts/telemetry_verify/compare.py scripts/ops_portal/execution_plans.py
+    scripts/checks/contracts/validate_maintenance_policy_matrix.py scripts/convergence_health/code_drift.py && bin/venv-python
+    -m pytest -q tests/test_schema_to_field_semantics_roles.py::test_readers_hold_no_old_literal
+    tests/convergence_health/code_drift/test_ducklake_watched_assets.py::test_every_ducklake_asset_is_watched
+    tests/convergence_health/code_drift/test_ducklake_watched_assets.py::test_watcher_follows_the_roles
+    tests/convergence_health/code_drift/test_ducklake_watched_assets.py::test_matcher_is_git_faithful
+    tests/convergence_health/code_drift/test_ducklake_watched_assets.py::test_pathspecs_resolve_lazily && echo swept'
+  expected: exit 0 and prints swept
+  fix_if: a literal remains; replace it with the role read, never re-spell it to dodge the grep
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: the rec's closure probe; the tests of step 1 hold the behaviour for good
+- step: 4
+  phase: pre-deploy
+  action: Every touched suite passes whole, the real deploy-gate CLI derives the watched paths, and nothing under config/ or src/ changed.
+  command: bin/venv-python -m pytest tests/convergence_health/code_drift tests/telemetry_capture/test_runner.py tests/telemetry_capture/test_verify.py
+    tests/telemetry_verify/test_compare.py tests/telemetry_verify/test_alarms.py tests/telemetry_verify/test_package_boundary.py
+    tests/checks/contracts/test_validate_maintenance_policy_matrix.py tests/checks/contracts/test_persona_run_identity_contract.py
+    tests/checks/contracts/test_telemetry_registry_status.py tests/checks/contracts/test_telemetry_top_level_agent_run.py
+    tests/checks/contracts/test_telemetry_writer_ingestion_shape.py tests/checks/contracts/test_write_time_enforcement_conformance.py
+    tests/checks/contracts/test_validate_ops_rule_source.py tests/checks/contracts/test_validate_telemetry_field_realization.py
+    tests/checks/contracts/test_validate_telemetry_metadata_keys.py tests/checks/contracts/test_validate_write_time_enforcement_conformance.py
+    tests/checks/ops_governance/test_validate_reconcile_pending_gate.py tests/checks/ops_governance/test__reconcile_base_sidecar.py
+    tests/common/test_ducklake_gc_ops.py tests/telemetry/test_append_host_run_ref.py tests/telemetry/test_definition_sha256_required.py
+    tests/telemetry/test_process_event_name_rule.py tests/telemetry/test_tool_input_link.py tests/test_field_semantics_event_projection.py
+    tests/test_field_semantics_telemetry_joins.py tests/test_field_semantics_telemetry_registration.py tests/test_schema_to_field_semantics.py
+    tests/ci/test_deploy_gate.py tests/verify_ci_workflow/test_deploy_gate_wiring.py tests/verify_ci_workflow/test_ducklake_deploy_map_wiring.py
+    tests/verify_ci_workflow/test_ducklake_row_rules_wiring.py tests/ducklake_neon_smoke_test/test_lambda_telemetry_golden_gates.py
+    -q && bin/venv-python -m scripts.ci.deploy_gate pathspecs --channel ducklake > /tmp/ducklake-pathspecs.txt
+    && grep -qx config/lambda/ducklake /tmp/ducklake-pathspecs.txt && grep -qx src/telemetry /tmp/ducklake-pathspecs.txt
+    && test "$(grep -c . /tmp/ducklake-pathspecs.txt)" = 5 && git fetch origin main --quiet
+    && git diff --quiet "$(git merge-base HEAD origin/main)" -- config src && echo unchanged
+  expected: exit 0, no failures, the gate CLI prints the four code pathspecs and the one derived folder (five lines), then prints unchanged
+  fix_if: a node fails (fix the source, never the assertion); the CLI errors on role resolution (fix the read, the deploy gate runs it); a config/ or src/ file differs - revert it, this plan deploys nothing
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: whole-file suites already in the fast and full tiers; the diff half is PR-relative
+- step: 5
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/convergence_health/code_drift.py
+  behavior: the watched config folders follow the roles and cover every DuckLake config asset and the sidecar
+  verification_step: 1
+  test_selector: tests/convergence_health/code_drift/test_ducklake_watched_assets.py::test_watcher_follows_the_roles
+  red_green_expectation: red before (the folder literal ignores the patched roles), green after
+- source: scripts/convergence_health/code_drift.py
+  behavior: nothing resolves at import; a role error surfaces on read
+  verification_step: 1
+  test_selector: tests/convergence_health/code_drift/test_ducklake_watched_assets.py::test_pathspecs_resolve_lazily
+  red_green_expectation: red before (a plain tuple never raises on read), green after
+- source: scripts/telemetry_capture/producer.py
+  behavior: the fingerprint reads the schema through the role and a resolver error raises
+  verification_step: 1
+  test_selector: tests/telemetry_capture/test_producer.py::test_fingerprint_reads_the_role
+  red_green_expectation: red before (module absent on the base), green after
+- source: scripts/telemetry_capture/verify_due.py
+  behavior: the fingerprint hashes the passed schema file's telemetry blocks; an unreadable file still hashes
+  verification_step: 1
+  test_selector: tests/telemetry_capture/test_verify_due.py::test_producer_fingerprint_covers_the_emitting_code
+  red_green_expectation: red before (producer_fingerprint takes no argument), green after
+- source: scripts/telemetry_capture/runner.py
+  behavior: a sent pass records the seam's fingerprint and flags a change
+  verification_step: 4
+  test_selector: tests/telemetry_capture/test_runner.py::test_sent_passes_record_the_producer_fingerprint
+  red_green_expectation: red before (runner has no producer attribute to patch), green after
+- source: scripts/telemetry_capture/verify.py
+  behavior: the check compares the stored producer fingerprint with the seam's
+  verification_step: 4
+  test_selector: tests/telemetry_capture/test_verify.py::test_compare_skips_keep_the_transcript_legs
+  waiver_reason: a one-call repoint with no new branch; this existing node (line 190 forces a mismatch) holds it
+- source: scripts/telemetry_verify/compare.py
+  behavior: field_semantics() reads the role
+  verification_step: 1
+  test_selector: tests/telemetry_verify/test_compare.py::test_field_semantics_reads_the_role
+  red_green_expectation: red before (compare has no role attribute to patch), green after
+- source: scripts/checks/contracts/validate_maintenance_policy_matrix.py
+  behavior: _SIDECAR_PATH follows the role; a role error is one failed entry
+  verification_step: 1
+  test_selector: tests/checks/contracts/test_validate_maintenance_policy_matrix.py::test_sidecar_path_follows_the_role
+  red_green_expectation: red before (no role attribute to patch), green after
+- source: scripts/ops_portal/execution_plans.py
+  behavior: comment only
+  verification_step: 3
+  test_selector: tests/test_schema_to_field_semantics_roles.py::test_readers_hold_no_old_literal
+  waiver_reason: a comment names a role instead of a path; no behaviour to guard beyond the sweep
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/checks/contracts/test_write_time_enforcement_conformance.py::test_every_write_decidable_rule_has_a_writer_validator"
+    disposition: planned-change
+    cite: "acceptance_criteria[5]"
+  - candidate: "[assertion-changed] tests/convergence_health/code_drift/test_ducklake.py::TestDetectDucklakeCodeDrift::test_git_runner_receives_ducklake_source_pathspecs"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/telemetry_capture/test_verify_due.py::test_producer_fingerprint_covers_the_emitting_code"
+    disposition: planned-change
+    cite: "test_obligations[3]"
+constraints:
+- No file moves and no edit under config/ or src/, so nothing deploys (rec-6217 moves the files and edits the Lambda loader default, manifests and src/common/ducklake_maintenance_scope.py's message).
+- Nothing resolves a role at module import (AGENTS.md Safety) in source. In tests a converted constant becomes a role call at the use site or a cached helper; the one exception is a parametrize argument built from the file, which already reads it at collection and keeps doing so through the cached helper so node ids do not change (test_write_time_enforcement_conformance.py; test__reconcile_base_sidecar.py uses a sentinel instead).
+- verify_due.py stays standard-library only; test_imports_only_the_stdlib_and_transcript is not edited.
+- scripts/convergence_health/__init__.py, scripts/ci/deploy_gate.py and scripts/ducklake_smoke/lambda_telemetry_golden_gates.py are not edited (breadth; the Sequence keeps their reads working).
+- 'Every existing test node id is kept, so graduated registry shards that name these test files stay valid; no registry entry is edited. Kept shards (critique r1 CP-01, from plan_obligations): control-class-registry-projection, ducklake-adapter-block-readers, ducklake-partition-normalizer-and-verbs, ducklake-policy-matrix-smoke-harness-universe, field-semantics-event-dispatch, field-semantics-event-projection, field-semantics-reconcile-scope-subset-rejection, g4-guards-bound-the-post-expiry-set-with-real-sizes, gc-ops-emits-full-metric-set, guard-live-set-is-universal, maintenance-policy-matrix-exhaustive, maintenance-policy-matrix-reaches-lambda-asset, matrix-carries-no-catalog-wide-verb, ops-dependency-reference-conformance, ops-json-object-conformance, ops-row-rules-ratchet, ops-row-rules-wiring, ops-rule-source-parity, persona-run-identity-contract, producer-rec-templates-clear-glossary, reconcile-gate-knows-control-class, reconcile-pending-gate-unit-tests, telemetry-definition-hash-required, telemetry-field-realization, telemetry-host-run-ref-required, telemetry-ingestion-and-identity-records, telemetry-lifecycle-friction-amendment, telemetry-metadata-keys-registry-matches-corpus, telemetry-name-rule-contract, telemetry-production-column-hold, telemetry-purpose-prefix-map-projection, telemetry-rule-projection, telemetry-tables-registered, telemetry-top-level-run-shape, telemetry-verify-compare-classifies, telemetry-verify-due-rule-and-cursor-view, telemetry-verify-never-gates-capture, telemetry-verify-orphans-rows-and-alarms, telemetry-writer-packaging, telemetry-writer-smoke-gate, write-time-conformance-arms-fail-closed, write-time-conformance-every-rule-has-a-validator, writer-adapters-reject-every-declared-kind.'
+- Never weaken an assertion to pass (Decision 235).
+context:
+- Approach and approvals - /mnt/project-files/ops-store-schema/rec-6216/APPROACH.md, consults advisor-brief/ADVICE.md and advisor-brief-2/ADVICE.md; operator card 2026-12-13 23:39Z "Derive from path roles" and "write the plan" (cmsg_019GBYnhojQGNk2utARyFZJhKYB7gGntQqotyRnW2DCfcv). No gated wording.
+- 'Settled with notice - (1) verify_due keeps its stdlib-only boundary: the path comes from a new seam (producer.py) both callers use, per _config_role_reads.py REMEDY; consult 2 rejected a held-equal literal (Decision 301 cl.4 covers only readers that cannot read the registry) and widening the stdlib test (a loosening). (2) The watcher keeps its public name as a lazy Sequence so __init__.py is not edited (breadth); it watches the role files'' folders, not the bare files, so today''s folder-wide trigger and the two verify_ci_workflow wiring tests that encode it stay as they are (critique r1 CP-02; still derived from the roles per the operator''s card, and the move needs no watcher edit). (3) Deferred: validate_ops_rule_source.py docstring (228 selected tests for a docstring) to rec-6218; ducklake_maintenance_scope.py message to rec-6217 (Lambda-packaged; editing it here fires a DuckLake deploy).'
+- 'Stay literal on purpose - test__manifest.py mirrors (both domains) and test_validate_mechanical_conflicts.py:19 move with their manifests/contract in rec-6217; test_contract_lifecycle_friction.py:254 pins contract projects_to.artifact (rec-6217/6218); sentinels test_contracts_domain_reads_through_resolver.py:31-32,80 and test_schema_to_field_semantics_roles.py; test_telemetry_infra_pins.py:47 (absence sentinel); test_telemetry_content_deploy_script.py:203,211 (sample data); version.yaml sites.'
+- 'Notes for rec-6217 - mechanical-conflicts.yaml:35 must change in the move PR (its check fails on a missing file, validate_mechanical_conflicts.py:67) with fixture test_validate_mechanical_conflicts.py:19; deploy_config.json:12 pins the old /var/task path; deploy-ducklake-lambdas.yml:44,74,327 and deploy-paths.yaml:109 prose; scripts/checks/lambda_pkg/_manifest.py:26 config/lambda/**.'
+- 'Order - rec-6215 (merged #2972) -> rec-6216 (this) -> rec-6217 (move) -> rec-6218 (prose, roadmap, c48 flip).'
+- 'Selection breadth - selection_budget on this scope (2026-12-13, main 42f9e3fe) - n_selected 129, test half 156.6-600.6s of 1110s, breadth_waived: breadth_waived declared. Editing convergence_health/__init__.py alone would add about 690s (avoided).'
+- Red-overlap deferral - red_overlap exit 1 (2026-12-13), blocked by rec-5906, rec-6174, rec-6207, rec-6235, each slo_breached with shared paths none. This plan repairs none. The build's hand-off waits for a green main full tier (Decision 163) or the operator's override.
+- Not Lambda-packaged - nothing under src/ or config/ is in scope.
+- 'Size - verify.py (498 of 500), test_validate_reconcile_pending_gate.py (500) and test_schema_to_field_semantics.py (498) gain no line (import joins an existing line or the module''s own role-served name is used); test_field_semantics_event_projection.py has 15 lines headroom for a one-line change. Measure at build time; a crossing decomposes, never raises.'
+- 'Unbuilt plans scoping the same files (plan_obligations, 2026-12-13) - PLAN-lambda-runtime-prod-names-one-home (code_drift.py), PLAN-existence-step-and-tool-input-link (test_tool_input_link.py), PLAN-merge-annotate-producer (test_validate_telemetry_field_realization.py): whichever builds second rebases.'
+- 'Decision-scout verdict + CITE list (verbatim decision ids) - round 1 NO_FLAGS. CITE dec:301 (cl.5 readers read through the role; cl.4 one list, no held-equal copy where the registry is readable). RELATED dec:249, 283, 79, 99, 292, 212, 226, 163, 235, 244, 128, 131, 281, 247. Decisions triaged: 255 of 255. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.1 3/5.'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: NO_FLAGS
+  scout_input_fingerprint: v1:3220629b82b2b793768d5e16d6f8ec147c91a9a7d2f020c8e69fdf448e4d2ebe
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 2
+  nits: 9
+  findings:
+  - {id: "5b:CP-01", severity: blocking, origin: mechanical, anchor: "constraints", subject: "the 43 graduated shards naming edited test files are named as kept", disposition: fixed}
+  - {id: "5d:CP-02", severity: blocking, origin: judgement, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "watch the role files' folders (derived), keeping today's folder-wide trigger; the two verify_ci_workflow wiring tests stay unedited", disposition: fixed}
+  - {id: "5d:CP-03", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "consumer suites added to VP 4", disposition: fixed}
+  - {id: "12l:CP-04", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "non-closing D247 child; rec-6218 flips c48; kept", disposition: disputed}
+  - {id: "5c:CP-05", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/validate_maintenance_policy_matrix.py]", subject: "role error becomes one failed entry, with a test", disposition: fixed}
+  - {id: "5c:CP-06", severity: nit, origin: judgement, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "fails closed by traceback, deploy_gate.py unedited for breadth; stated", disposition: fixed}
+  - {id: "12c-1:CP-07", severity: nit, origin: judgement, anchor: "scope[tests/convergence_health/code_drift/test_ducklake.py]", subject: "expectation taken from the roles, not the object", disposition: fixed}
+  - {id: "12c:CP-08", severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "all changed sources in --files", disposition: fixed}
+  - {id: "5d:CP-09", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_verify/compare.py]", subject: "cwd assumption stated", disposition: fixed}
+  - {id: "5d:CP-10", severity: nit, origin: judgement, anchor: "scope[tests/telemetry_capture/test_producer.py]", subject: "fake takes (name, paths)", disposition: fixed}
+  - {id: "12c-1:CP-11", severity: nit, origin: judgement, anchor: "scope[tests/convergence_health/code_drift/test_ducklake_watched_assets.py]", subject: "fresh spec load for the import half", disposition: fixed}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 5
+  findings:
+  - {id: "5d:CP2-01", severity: blocking, origin: judgement, anchor: "scope[tests/checks/contracts/test_write_time_enforcement_conformance.py]", subject: "the parametrize source reads the role at collection through a cached helper, node ids kept; constraint and AC narrowed to say so", disposition: fixed}
+  - {id: "5d:CP2-02", severity: nit, origin: mechanical, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "index and slice case covers __getitem__", disposition: fixed}
+  - {id: "5d:CP2-03", severity: nit, origin: judgement, anchor: "scope[tests/checks/ops_governance/test__reconcile_base_sidecar.py]", subject: "sentinel parameter for the line 55 replace, id kept", disposition: fixed}
+  - {id: "10:CP2-04", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_verify/compare.py]", subject: "compare anchors on its module root like producer.py", disposition: fixed}
+  - {id: "5d:CP2-05", severity: nit, origin: judgement, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "no derived entry is . or empty, asserted", disposition: fixed}
+  - {id: "12l:CP2-06", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "non-closing D247 child; rec-6218 flips c48; kept", disposition: disputed}
+- gate: plan-critique
+  round: 3
+  verdict: PROCEED
+  blocking: 0
+  nits: 7
+  findings:
+  - {id: "5c:N1", severity: nit, origin: judgement, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "a directory-shaped role (trailing /) must not widen the watch to its parent; watch the role path itself or assert each entry is a strict ancestor of a file role", disposition: build-note}
+  - {id: "5d:N2", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "keep the new watcher test module's module-level imports to names on the merge base so VP 2's red is an assertion, not a collection error", disposition: build-note}
+  - {id: "12l:N3", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "non-closing D247 child; rec-6218 flips c48; kept", disposition: disputed}
+  - {id: "5d:N4", severity: nit, origin: judgement, anchor: "scope[tests/checks/contracts/test_validate_ops_rule_source.py]", subject: "_FILES is a module-level tuple; append the role entry at _make_root's use site, never in the tuple", disposition: build-note}
+  - {id: "5d:N5", severity: nit, origin: mechanical, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "typed __getitem__ override of Sequence[str] needs @overload (int to str, slice to Sequence[str]) for the mypy ratchet", disposition: build-note}
+  - {id: "12h:N6", severity: nit, origin: judgement, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "after rec-6217 every file under config/ops_verbs wakes DuckLake deploys; note carried to rec-6217", disposition: build-note}
+  - {id: "5d:N7", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/validate_maintenance_policy_matrix.py]", subject: "optionally anchor the matrix role read with resolve(_common.ROOT) for parity with compare and producer", disposition: build-note}
+- gate: plan-critique
+  round: 4
+  verdict: REVISE
+  blocking: 1
+  nits: 4
+  findings:
+  - {id: "5d:R4-01", severity: blocking, origin: judgement, anchor: "verification_plan[2]", subject: "the watcher and seam nodes run in separate pytest runs so the seam file's collection error cannot hide the watcher's assertion red; expected names which node fails how; round-3 N2 is its precondition", disposition: fixed}
+  - {id: "12l:R4-02", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "non-closing D247 child; rec-6218 flips c48; kept", disposition: disputed}
+  - {id: "5d:R4-03", severity: nit, origin: judgement, anchor: "scope[tests/telemetry_capture/test_producer.py]", subject: "cache_clear between the two writes of the changed-block case", disposition: fixed}
+  - {id: "11:R4-04", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "VP 2 diffs merge-base against branch collect-only node ids of the modified test files (lost=0)", disposition: fixed}
+  - {id: "5d:R4-05", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "VP 1 expected says the coverage checker maps no mirror test for the telemetry sources; the named nodes carry the evidence", disposition: fixed}
+- gate: plan-critique
+  round: 5
+  verdict: PROCEED
+  blocking: 0
+  nits: 4
+  findings:
+  - {id: "12l:R5-01", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "non-closing D247 child; rec-6218 flips c48; kept", disposition: disputed}
+  - {id: "5c:R5-02", severity: nit, origin: judgement, anchor: "scope[scripts/checks/contracts/validate_maintenance_policy_matrix.py]", subject: "optionally anchor the matrix role read on resolve(_common.ROOT) so a set OTL_PROJECT_ROOT cannot point the check at another tree (repeats round-3 N7)", disposition: build-note}
+  - {id: "5d:R5-03", severity: nit, origin: mechanical, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "each derived folder is a str (as_posix()), never a PurePosixPath, so argv and in-checks compare str with str", disposition: build-note}
+  - {id: "5d:R5-04", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "VP 2 relies on the worktree being sys.path[0] when the checkout's venv-python runs pytest from it; the build confirms it when it runs the step", disposition: build-note}
+- gate: plan-critique
+  round: 6
+  verdict: PROCEED
+  blocking: 0
+  nits: 5
+  findings:
+  - {id: "12l:R6-01", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "non-closing D247 child; rec-6218 flips c48; kept", disposition: disputed}
+  - {id: "5d:R6-02", severity: nit, origin: judgement, anchor: "scope[scripts/convergence_health/code_drift.py]", subject: "write each @overload stub as a one-line def so VP 1's changed-line coverage does not count it", disposition: build-note}
+  - {id: "10:R6-03", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_capture/producer.py]", subject: "module-anchored project root raises at the package move (no ontheloop/project.yaml in site-packages); note for the move, no change here", disposition: build-note}
+  - {id: "11:R6-04", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "AC 6's no-import-time-resolution half is a reviewer check; VP 2 proves node ids kept", disposition: build-note}
+  - {id: "5d:R6-05", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "run VP 2 after the build commit; it diffs committed edits only", disposition: build-note}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- code_drift.py - private code tuple, asset-role tuple, lazy Sequence for DUCKLAKE_SOURCE_PATHSPECS, widened annotations.
+- verify_due.py takes the schema path; new producer.py seam; runner.py and verify.py call it; their tests repointed.
+- compare.py and the policy-matrix reader read the roles; execution_plans.py comment.
+- The new watcher test module, the new nodes, the extended sweep, and the test-site conversions as scope says.
+- Execute Verification Plan - run each step; loop until pass (Decision 55).
+- 'Report: what was implemented, verification results'

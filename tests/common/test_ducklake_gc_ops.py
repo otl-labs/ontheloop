@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.paths import role
 from src.common import ducklake_gc_ops as gc_ops_mod
 from src.common import ducklake_maintenance as maint
 from src.common import ducklake_maintenance_scope as scope
@@ -488,5 +489,5 @@ class TestMatrixCarriesNoCatalogWideVerb:
             assert "gc_ops" not in verbs, f"class {table_class!r} carries a gc_ops cell -- catalog-wide verbs take no cell"
 
     def test_matrix_header_documents_the_catalog_wide_rule(self) -> None:
-        text = (_REPO_ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml").read_text(encoding="utf-8")
+        text = role("field_semantics_static").read_text(encoding="utf-8")
         assert "CATALOG-WIDE VERBS TAKE NO CELL" in text

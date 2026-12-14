@@ -422,7 +422,7 @@ def test_verify_due_is_recorded_only_after_a_persisted_non_final_pass(tmp_path: 
 
 def test_a_verify_due_error_leaves_the_outcome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write(tmp_path, make_files(records()))
-    monkeypatch.setattr(runner.verify_due, "producer_fingerprint", lambda: 1 / 0)
+    monkeypatch.setattr(runner.producer, "fingerprint", lambda: 1 / 0)
     result = run(tmp_path, Writer())
     assert (
         result.outcome == "sent" and result.diag["verify_due_error"] == "ZeroDivisionError" and "verify_due" not in result.diag
@@ -435,16 +435,16 @@ def test_a_verify_due_error_leaves_the_outcome(tmp_path: Path, monkeypatch: pyte
 def test_sent_passes_record_the_producer_fingerprint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write(tmp_path, make_files(records()))
     writer = Writer()
-    monkeypatch.setattr(runner.verify_due, "producer_fingerprint", lambda: "aaa")
+    monkeypatch.setattr(runner.producer, "fingerprint", lambda: "aaa")
     run(tmp_path, writer)
     assert _hook_state(tmp_path)["producer_fingerprint"] == "aaa" and "producer_changed" not in _hook_state(tmp_path)
     write(tmp_path, make_files(records(2)))
-    monkeypatch.setattr(runner.verify_due, "producer_fingerprint", lambda: "bbb")
+    monkeypatch.setattr(runner.producer, "fingerprint", lambda: "bbb")
     run(tmp_path, writer)
     held = _hook_state(tmp_path)
     assert held["producer_fingerprint"] == "aaa" and held["producer_changed"] is True and held["sent_passes"] == 2
     write(tmp_path, make_files(records(3)))
-    monkeypatch.setattr(runner.verify_due, "producer_fingerprint", lambda: "aaa")
+    monkeypatch.setattr(runner.producer, "fingerprint", lambda: "aaa")
     run(tmp_path, writer)
     assert _hook_state(tmp_path)["producer_changed"] is True, "sticky once a sent pass's fingerprint differs"
 

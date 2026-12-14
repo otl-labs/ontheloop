@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.paths import role
+
 pytestmark = pytest.mark.unit
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -43,7 +45,7 @@ def test_production_column_set_is_recorded() -> None:
     for needle in ("pending_reconcile", "telemetry_catalog", "--telemetry-hold"):
         assert needle in rule, needle
 
-    registry = yaml.safe_load((_ROOT / "config/lambda/ducklake/field_semantics.yaml").read_text(encoding="utf-8"))
+    registry = yaml.safe_load(role("field_semantics").read_text(encoding="utf-8"))
     columns = registry["ops_tables"]["telemetry_observations"]["columns"]
     for name in column_set["typed_by_decision_222"]:
         assert columns[name]["sql_type"] == "BIGINT", name

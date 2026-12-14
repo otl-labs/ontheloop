@@ -31,18 +31,18 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
+from scripts.paths import resolve, role
 from src.common.ducklake_event_reads import compared_columns
 from src.telemetry.identity import KEY_PLANS, IdentityError, derive_entity_key, derive_event_id
 
 ALARM_CLASSES = ("missing_in_store", "unexpected_in_store", "column_mismatch", "key_mismatch", "duplicate_ref_rows")
 JSON_COLUMNS = frozenset({"metadata"})
-_SEMANTICS = Path(__file__).resolve().parents[2] / "config" / "lambda" / "ducklake" / "field_semantics.yaml"
 _TIMESTAMPS = "TIMESTAMP WITH TIME ZONE"
 
 
 @functools.lru_cache(maxsize=1)
 def field_semantics() -> dict[str, Any]:
-    return yaml.safe_load(_SEMANTICS.read_text(encoding="utf-8"))
+    return yaml.safe_load(role("field_semantics", resolve(Path(__file__).resolve().parents[2])).read_text(encoding="utf-8"))
 
 
 @dataclass

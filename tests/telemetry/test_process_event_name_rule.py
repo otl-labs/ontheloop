@@ -16,13 +16,13 @@ import pytest
 import yaml
 
 from scripts.checks.registry import all_checks
+from scripts.paths import role
 from src.row_rules.rules import RowRuleError, RowRules, check_row
 from src.turn_capture.observations import hook_name
 from tests.fixtures.process_event_name_vectors import ACCEPT, HOOK_NAME_CASES, REJECT
 
 _ROOT = Path(__file__).resolve().parents[2]
 _CONTRACT = _ROOT / "docs" / "contracts" / "telemetry_observations.yaml"
-_SHIPPED = _ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml"
 _GOLDEN = _ROOT / "tests" / "fixtures" / "turn_capture" / "golden"
 _NOW = datetime(2026, 10, 6, tzinfo=timezone.utc)
 _HOOK_EVENTS = (
@@ -49,7 +49,9 @@ def _regex() -> re.Pattern[str]:
 
 
 def _shipped_columns() -> dict[str, Any]:
-    return yaml.safe_load(_SHIPPED.read_text(encoding="utf-8"))["ops_tables"]["telemetry_observations"]["columns"]
+    return yaml.safe_load(role("field_semantics").read_text(encoding="utf-8"))["ops_tables"]["telemetry_observations"][
+        "columns"
+    ]
 
 
 def _rules() -> RowRules:

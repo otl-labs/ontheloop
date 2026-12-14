@@ -318,12 +318,12 @@ class TestDiffAddedColumnsRealGit:
     def _repo(self, tmp_path: Path) -> Path:
         repo = tmp_path / "repo"
         (repo / "docs" / "contracts").mkdir(parents=True)
-        (repo / "config" / "lambda" / "ducklake").mkdir(parents=True)
+        (repo / gate.role_rel("field_semantics_static")).parent.mkdir(parents=True)
         subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
         subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=repo, check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
         (repo / "docs" / "contracts" / "ops_decisions.yaml").write_text("fields:\n  id: {}\n", encoding="utf-8")
-        (repo / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml").write_text(
+        (repo / gate.role_rel("field_semantics_static")).write_text(
             "dormant_ops_tables:\n  ops_priority_queue:\n    columns:\n      rec_id: {}\nsmoke_ops_tables: {}\n",
             encoding="utf-8",
         )
@@ -342,7 +342,7 @@ class TestDiffAddedColumnsRealGit:
 
     def test_new_sidecar_dormant_column_detected(self, tmp_path: Path) -> None:
         repo = self._repo(tmp_path)
-        (repo / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml").write_text(
+        (repo / gate.role_rel("field_semantics_static")).write_text(
             "dormant_ops_tables:\n  ops_priority_queue:\n    columns:\n      rec_id: {}\n      new_col: {}\n"
             "smoke_ops_tables: {}\n",
             encoding="utf-8",
@@ -385,12 +385,12 @@ class TestDiffAddedColumnsRealGit:
     def test_old_yaml_invalid_on_origin_main_treated_as_absent(self, tmp_path: Path) -> None:
         repo = tmp_path / "badyaml_repo"
         (repo / "docs" / "contracts").mkdir(parents=True)
-        (repo / "config" / "lambda" / "ducklake").mkdir(parents=True)
+        (repo / gate.role_rel("field_semantics_static")).parent.mkdir(parents=True)
         subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
         subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=repo, check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
         (repo / "docs" / "contracts" / "ops_decisions.yaml").write_text("fields: [unterminated", encoding="utf-8")
-        (repo / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml").write_text(
+        (repo / gate.role_rel("field_semantics_static")).write_text(
             "dormant_ops_tables: {}\nsmoke_ops_tables: {}\n", encoding="utf-8"
         )
         subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
