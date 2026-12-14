@@ -16,11 +16,14 @@ from scripts.personas import egress_floor_container as floor
 from scripts.personas import egress_launcher as L
 from scripts.personas import egress_trees as T
 from src.persona_hosts.local_container import adapter
+from tests.personas.egress_launcher_fakes import ORDER, FakeExtract
 
 HANDLERS: dict[Any, Any] = {}
 PROVIDERS = floor.PROVIDERS
 PROVIDER = PROVIDERS["deepseek/"]
 IMAGE = "registry.example/img@sha256:" + "a" * 64
+# uppercase and hyphen sit outside tempfile's random-name alphabet, so a mkdtemp run-directory name can never contain it
+KEY = "K3Y-SENTINEL"
 
 
 def _install(tmp_path: Path, mutate: str | None = None) -> Path:
@@ -41,7 +44,7 @@ def _sub(base: Path, name: str) -> Path:
 
 
 def _req(**over: Any) -> bytes:
-    body = {"persona": "code_reviewer", "provider": "deepseek/", "input": {}, "key": "k3y"}
+    body = {"persona": "code_reviewer", "provider": "deepseek/", "input": {}, "key": KEY}
     body.update(over)
     return json.dumps({k: v for k, v in body.items() if v is not None}).encode() + b"\n"
 
@@ -67,7 +70,7 @@ def test_probe_mode_refuses_a_key_and_run_mode_accepts_a_good_request() -> None:
     with pytest.raises(L.Refused):
         _parse(_req(), "probe")
     assert _parse(_req(key=None), "probe")["persona"] == "code_reviewer"
-    assert _parse(_req())["key"] == "k3y"
+    assert _parse(_req())["key"] == KEY
     with pytest.raises(L.Refused):
         _parse(b" " * (L.MAX_REQUEST + 1))
 
@@ -102,7 +105,7 @@ def test_proxy_runs_with_dash_i_dash_s_and_one_fixed_upstream() -> None:
     argv = L.proxy_argv(PROVIDER, Path("/i"))
     assert argv[:4] == ["/usr/bin/python3", "-I", "-S", "/i/egress_proxy.py"]
     assert argv[argv.index("--upstream") + 1] == "api.deepseek.com" and "--bind" in argv and L.GATEWAY in argv
-    assert not any("k3y" in a for a in argv)
+    assert not any(KEY in a for a in argv)
 
 
 def test_run_argv_parity_with_the_adapter_hardening_flags_mounts_and_entrypoint_tail() -> None:
@@ -119,7 +122,7 @@ def test_run_argv_parity_with_the_adapter_hardening_flags_mounts_and_entrypoint_
 
 def test_no_caller_chosen_value_or_key_reaches_argv() -> None:
     argv = L.container_argv("run", IMAGE, "code_reviewer", PROVIDER, "/in", "/ev")
-    assert "k3y" not in " ".join(argv) and "-p" not in argv and "--add-host" not in argv and "--publish" not in argv
+    assert KEY not in " ".join(argv) and "-p" not in argv and "--add-host" not in argv and "--publish" not in argv
     envs = [argv[i + 1] for i, a in enumerate(argv) if a == "-e"]
     assert envs == [f"DEEPSEEK_API_BASE=http://{L.GATEWAY}:{L.PROXY_PORT}", f"DEEPSEEK_API_KEY={L.PLACEHOLDER}"]
     assert argv[argv.index("--network") + 1] == "persona-egress" and argv[argv.index("--dns") + 1] == "0.0.0.0"
@@ -228,7 +231,7 @@ def test_probe_exit_is_zero_only_on_a_clean_exit_with_a_pass_result(tmp_path: Pa
 
 def test_run_mode_returns_the_container_code_and_cleans_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     code, seen = _drive(monkeypatch, tmp_path, "run", 7, {"a": 1}, _req())
-    assert code == 7 and seen[-1] == "killed" and not any("k3y" in a for a in seen)
+    assert code == 7 and seen[-1] == "killed" and not any(KEY in a for a in seen)
     assert not list((tmp_path / "run").glob("run-*"))
 
 
@@ -313,8 +316,8 @@ def test_the_key_goes_only_to_the_proxys_stdin(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(L.pwd, "getpwnam", lambda n: type("E", (), {"pw_uid": 999, "pw_gid": 998})())
     monkeypatch.setattr(L.subprocess, "Popen", lambda argv, **k: (captured.update(argv=argv, **k), Proc())[1])
     monkeypatch.setattr(L, "port_in_use", lambda p: True)
-    L.start_proxy(L.Session(), PROVIDER, "k3y", Path("/i"))
-    assert written == [b"k3y"] and "k3y" not in " ".join(captured["argv"])
+    L.start_proxy(L.Session(), PROVIDER, KEY, Path("/i"))
+    assert written == [KEY.encode()] and KEY not in " ".join(captured["argv"])
     assert (
         captured["user"] == 999
         and captured["extra_groups"] == []
@@ -462,45 +465,16 @@ def test_run_bound_covers_every_keyed_contract_budget() -> None:
     assert L.MAX_REQUEST >= 64 * 1024 * 1024
 
 
-class _FakeExtract:
-    created: list["_FakeExtract"] = []
-    returncode_for_wait = 0
-    block = False
-
-    def __init__(self, argv: list[str], **kwargs: Any) -> None:
-        import threading
-
-        self.argv, self.kwargs, self.written, self.closed = argv, kwargs, [], False
-        self.killed = threading.Event()
-        self.stdin = self
-        self.write, self.kill = self.written.append, self.killed.set
-        self.close = lambda: setattr(self, "closed", True)
-        _FakeExtract.created.append(self)
-        if not _FakeExtract.block:
-            os.mkdir(Path(kwargs["cwd"]) / "head")
-
-    def poll(self) -> int | None:
-        return None if _FakeExtract.block and not self.killed.is_set() else 0
-
-    def wait(self) -> int:
-        if _FakeExtract.block:
-            self.killed.wait(5)
-            return -9
-        ORDER.append("extract")
-        return _FakeExtract.returncode_for_wait
-
-
-ORDER: list[str] = []
 TAR = b"T" * 700
 
 
 def _tree_setup(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, main_tree: str | None = "ok", rc: int = 0, block: bool = False
 ) -> Any:
-    _FakeExtract.created, _FakeExtract.returncode_for_wait, _FakeExtract.block = [], rc, block
+    FakeExtract.created, FakeExtract.returncode_for_wait, FakeExtract.block = [], rc, block
     ORDER.clear()
     monkeypatch.setattr(L.pwd, "getpwnam", lambda name: type("E", (), {"pw_uid": 4242, "pw_gid": 4243})())
-    monkeypatch.setattr(L.subprocess, "Popen", lambda argv, **kwargs: _FakeExtract(argv, **kwargs))
+    monkeypatch.setattr(L.subprocess, "Popen", lambda argv, **kwargs: FakeExtract(argv, **kwargs))
     monkeypatch.setattr(L, "TREE_SECONDS", 0.05 if block else 300)
     real_lstat = os.lstat
 
@@ -556,7 +530,7 @@ def test_run_mounts_named_trees_read_only(tmp_path: Path, monkeypatch: pytest.Mo
 
     seen_argv: list[str] = []
     assert _drive(monkeypatch, tmp_path, "run", 0, {"a": 1}, _head_request(), setup=spy)[0] == 0
-    proc = _FakeExtract.created[0]
+    proc = FakeExtract.created[0]
     assert proc.kwargs["cwd"].endswith("/trees") and proc.kwargs["user"] == 4242 and proc.kwargs["group"] == 4243
     assert proc.kwargs["extra_groups"] == [] and proc.kwargs["stdout"] == subprocess.DEVNULL
     assert proc.argv[:5] == [L.PRLIMIT, "--nproc=1:1", L.PYTHON, "-I", "-S"]
@@ -566,7 +540,7 @@ def test_run_mounts_named_trees_read_only(tmp_path: Path, monkeypatch: pytest.Mo
     heads, mains = ([a for a in seen_argv if a.endswith(f":/trees/{n}:ro")] for n in ("head", "main"))
     assert heads[0].endswith("/trees/head:/trees/head:ro") and mains[0].endswith("/trees/main:/trees/main:ro")
     assert str(tmp_path / "i") in mains[0] and seen_argv[seen_argv.index(IMAGE) :][:2] == [IMAGE, "--contract"]
-    assert not any("k3y" in a for a in seen_argv)
+    assert not any(KEY in a for a in seen_argv)
 
 
 def test_extract_runs_before_the_proxy_and_leaves_no_survivor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -595,7 +569,7 @@ def test_extract_runs_before_the_proxy_and_leaves_no_survivor(tmp_path: Path, mo
 
     setup = _tree_setup(monkeypatch, tmp_path / "t", block=True)
     code, seen = _drive(monkeypatch, tmp_path / "t", "run", 0, {"a": 1}, _head_request(), setup=setup)
-    assert code == 2 and seen == ["killed"] and _FakeExtract.created[0].killed.is_set()
+    assert code == 2 and seen == ["killed"] and FakeExtract.created[0].killed.is_set()
 
 
 def _h(**fields: Any) -> bytes:
@@ -634,3 +608,12 @@ def test_trees_in_probe_mode_an_extract_refusal_and_a_bad_main_tree_are_refused(
 def test_the_sudoers_lines_name_only_probe_and_run() -> None:
     assert floor.SUDOERS_LINES.count("NOPASSWD") == 2
     assert floor.SUDOERS_LINES.endswith(f"{floor.LAUNCHER} run\n") and f"{floor.LAUNCHER} probe\n" in floor.SUDOERS_LINES
+
+
+def test_key_sentinel_cannot_occur_in_a_mkdtemp_name() -> None:
+    import tempfile
+
+    names = set(tempfile._RandomNameSequence.characters)
+    outside = set(KEY) - names - set("run-")
+    assert outside
+    assert _parse(_req())["key"] == KEY
