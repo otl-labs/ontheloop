@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.paths import role
 from scripts.telemetry_verify import ALARM_MIN_INTERVAL_S, ALARM_SOURCE, raise_alarms
 from scripts.telemetry_verify.alarms import _CONTEXT_NOTE
 
@@ -114,7 +115,7 @@ def test_telemetry_verify_source_is_registered_and_projected() -> None:
     validate_source(ALARM_SOURCE)
     with pytest.raises(Exception):  # noqa: B017, PT011 -- any refusal of an unregistered neighbour
         validate_source(ALARM_SOURCE + "_x")
-    projection = yaml.safe_load((ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml").read_text("utf-8"))
+    projection = yaml.safe_load(role("field_semantics").read_text("utf-8"))
     for table, column in (("ops_recommendations", "source"), ("telemetry_agents", "agent_type")):
         assert ALARM_SOURCE in projection["ops_tables"][table]["columns"][column]["accepted_values"]
 
@@ -163,6 +164,6 @@ def test_an_old_format_rec_is_still_found_and_rewritten_once() -> None:
 
 
 def test_the_fixed_note_alone_clears_the_context_floor() -> None:
-    projection = yaml.safe_load((ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml").read_text("utf-8"))
+    projection = yaml.safe_load(role("field_semantics").read_text("utf-8"))
     floor = projection["ops_tables"]["ops_recommendations"]["columns"]["context"]["min_length"]
     assert len(_CONTEXT_NOTE.strip()) >= floor

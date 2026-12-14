@@ -14,6 +14,7 @@ import yaml
 import scripts.field_semantics_event_projection as proj_mod
 import scripts.schema_to_field_semantics as schema_mod
 from scripts.contracts import load_contract, resolve_refs
+from scripts.paths import role
 from scripts.schema_to_field_semantics import _map_iceberg_type, generate
 from src.telemetry.identity import KeyPlan
 
@@ -256,7 +257,7 @@ def test_maintenance_policy_absent_from_sidecar_raises(tmp_path: Path) -> None:
     """Moved from tests/test_schema_to_field_semantics.py (Decision 128 decompose-by-default, same
     reason as TestGenerateMissingMergeKey above). REQUIRED, not conditional: a sidecar missing
     maintenance_policy must raise (KeyError), never silently emit a projection without it."""
-    sidecar_path = _ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
+    sidecar_path = role("field_semantics_static")
     sidecar = yaml.safe_load(sidecar_path.read_text(encoding="utf-8"))
     del sidecar["adapters"]["ducklake"]["maintenance_policy"]
     tmp_sidecar = tmp_path / "field_semantics.static.yaml"

@@ -74,10 +74,18 @@ def test_readers_hold_no_old_literal() -> None:
         "scripts/schema_to_field_semantics.py",
         "scripts/checks/ops_governance/validate_field_semantics_drift.py",
         "scripts/checks/ops_governance/validate_reconcile_pending_gate.py",
+        "scripts/telemetry_capture/verify_due.py",
+        "scripts/telemetry_capture/producer.py",
+        "scripts/telemetry_verify/compare.py",
+        "scripts/ops_portal/execution_plans.py",
+        "scripts/checks/contracts/validate_maintenance_policy_matrix.py",
+        "scripts/convergence_health/code_drift.py",
     ):
         text = (_ROOT / rel).read_text(encoding="utf-8")
         assert "lambda/ducklake/field_semantics" not in text, rel
         assert '"lambda" / "ducklake"' not in text, rel
+        if rel.endswith("code_drift.py"):
+            assert "config/lambda/ducklake" not in text, rel
 
 
 def _role_mismatches(entries: tuple[Entry, ...], roles: dict[str, str]) -> list[str]:

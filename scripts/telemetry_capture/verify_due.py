@@ -25,7 +25,6 @@ VERIFY_GUARD_S = 1500
 EVENTS = ("Stop", "StopFailure")
 OUTCOMES = ("sent", "no_rows")
 FINGERPRINTED_TABLES = ("telemetry_sessions", "telemetry_observations", "telemetry_transcripts", "telemetry_agents")
-_FIELD_SEMANTICS = Path("config") / "lambda" / "ducklake" / "field_semantics.yaml"
 
 
 def utc_day(now: float) -> str:
@@ -104,8 +103,12 @@ def _semantics_blocks(text: str) -> bytes:
 
 
 @functools.lru_cache(maxsize=1)
-def producer_fingerprint() -> str:
-    """sha256 over the code that emits a tree's rows and derives its keys and the telemetry tables' comparison column roles."""
+def producer_fingerprint(semantics: Path) -> str:
+    """sha256 over the code that emits a tree's rows and derives its keys and the telemetry tables' comparison column roles.
+
+    ``semantics`` is the field_semantics role file, resolved by the caller (producer.fingerprint), so this module
+    stays stdlib-only.
+    """
     root = _repo_root()
     digest = hashlib.sha256()
     paths = sorted((root / "src" / "turn_capture").glob("*.py")) + [
@@ -120,7 +123,7 @@ def producer_fingerprint() -> str:
             digest.update(b"<absent>")
         digest.update(b"\0")
     try:
-        digest.update(_semantics_blocks((root / _FIELD_SEMANTICS).read_text(encoding="utf-8")))
+        digest.update(_semantics_blocks(semantics.read_text(encoding="utf-8")))
     except OSError:
         digest.update(b"<absent>")
     return digest.hexdigest()

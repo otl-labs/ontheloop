@@ -8,6 +8,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+import yaml
 
 from scripts.telemetry_verify import compare
 from src.telemetry.append import prepare_batch
@@ -192,3 +193,14 @@ def test_unparseable_inputs_are_mismatches_never_crashes() -> None:
     bad_time = _stored()
     bad_time[SESSIONS][0]["session_started_at"] = "not a time"
     assert _compare(bad_time).classes()["key_mismatch"] >= 1
+
+
+def test_field_semantics_reads_the_role(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    schema = tmp_path / "fs.yaml"
+    schema.write_text(yaml.safe_dump({"marker": 1}), encoding="utf-8")
+    monkeypatch.setattr(compare, "role", lambda name, paths: schema)
+    compare.field_semantics.cache_clear()
+    try:
+        assert compare.field_semantics() == {"marker": 1}
+    finally:
+        compare.field_semantics.cache_clear()

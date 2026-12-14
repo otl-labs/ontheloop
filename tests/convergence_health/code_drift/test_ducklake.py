@@ -9,6 +9,7 @@ Free of live AWS/git dependencies: the S3 client, git runner, and portal caller 
 from __future__ import annotations
 
 from fnmatch import fnmatch
+from pathlib import PurePosixPath
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -36,6 +37,7 @@ from scripts.convergence_health import (
     detect_prod_code_drift,
 )
 from scripts.convergence_health.code_drift import DUCKLAKE_SOURCE_PATHSPECS
+from scripts.paths import role_rel
 
 from .conftest import GitRunnerStub, _FakeDeployRecordsS3, _RecordingS3
 
@@ -195,7 +197,8 @@ class TestDetectDucklakeCodeDrift:
         assert len(head_calls) == 1
         argv = head_calls[0]
         assert "src/common/ducklake_*.py" in argv
-        assert "config/lambda/ducklake" in argv
+        for name in ("field_semantics", "field_semantics_static", "ducklake_version"):
+            assert str(PurePosixPath(role_rel(name)).parent) in argv
 
     def test_rec_fields_shape_on_file(self) -> None:
         captured: dict[str, Any] = {}

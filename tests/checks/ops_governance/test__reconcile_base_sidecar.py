@@ -9,11 +9,14 @@ from unittest import mock
 import pytest
 
 from scripts.checks.ops_governance import _reconcile_base_sidecar as mod
+from scripts.paths import role_rel as _role_rel
 from scripts.paths.roles import ROLES_REL
 
 _REAL = (Path(__file__).resolve().parents[3] / ROLES_REL).read_text(encoding="utf-8")
 _HEAD = "head/sidecar.yaml"
 _BASE = "base/sidecar.yaml"
+_CURRENT = _role_rel("field_semantics_static")
+_DIRECTORY_ROW = "<directory-row>"
 
 
 def _repo(tmp_path: Path, roles: str | None, files: dict[str, str] | None = None) -> Path:
@@ -41,7 +44,7 @@ def _head_role():
 
 
 def test_base_sidecar_rel_reads_base_row(tmp_path: Path) -> None:
-    repo = _repo(tmp_path, _REAL.replace("config/lambda/ducklake/field_semantics.static.yaml", _BASE))
+    repo = _repo(tmp_path, _REAL.replace(_CURRENT, _BASE))
     assert mod.base_sidecar_rel(repo) == _BASE
 
 
@@ -52,11 +55,13 @@ def test_base_sidecar_rel_reads_base_row(tmp_path: Path) -> None:
         "not: [valid",
         _REAL.replace("  field_semantics_static:", "  renamed_static:"),
         _REAL.replace("field_semantics_static: {root: project,", "field_semantics_static: {root: instance,"),
-        _REAL.replace("config/lambda/ducklake/field_semantics.static.yaml", "base/dir/"),
+        _DIRECTORY_ROW,
     ],
     ids=["no-table", "unparseable", "row-missing", "other-root", "directory-row"],
 )
 def test_base_sidecar_rel_fallbacks(tmp_path: Path, roles: str | None) -> None:
+    if roles == _DIRECTORY_ROW:
+        roles = _REAL.replace(_CURRENT, "base/dir/")
     assert mod.base_sidecar_rel(_repo(tmp_path, roles)) == _HEAD
 
 
