@@ -1,0 +1,182 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: egress-launcher-key-sentinel
+intent: >-
+  The egress launcher's key-leak tests stop failing by chance when a random mkdtemp run-directory name contains the
+  fixture key (rec-6174, about 1 in 8,400 per exposed check), so the full tier on main reds only on a real key leak.
+  The key-leak assertions stay exactly as strong; only the fixture key changes to a value no generated temp name can
+  hold.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-egress-launcher-key-sentinel.yaml
+phase: >-
+  Red-main repair (Decision 226, rec-6174 High, ci_rca test_defect). Latent flake in a test from #2836 (a4e1db41).
+closes_criteria: []
+cites: [dec:128, dec:131, dec:186, dec:201, dec:226, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/personas/test_egress_launcher.py
+    action: Modify
+    purpose: >-
+      Add one module constant KEY = "K3Y-SENTINEL" beside PROVIDERS/IMAGE, with one comment line saying why (uppercase
+      and hyphen sit outside tempfile's random-name alphabet, so a generated run-directory name can never contain the
+      key). Replace every "k3y" literal in the file (lines 44, 70, 105, 122, 231, 316, 317, 569 at 42f9e3fe) with KEY,
+      or KEY.encode() where the test compares bytes (line 317). Add test_key_sentinel_cannot_occur_in_a_mkdtemp_name:
+      KEY holds at least one character outside tempfile._RandomNameSequence.characters (read from the stdlib, never a
+      copied alphabet), and run-mode parse_request accepts a request carrying KEY and returns it unchanged. No other
+      node is renamed or changed; the graduated records persona-verdict-fallback-run-units and
+      persona-verdict-fixture-run-units keep every node they name. Size relief (the file is at 500 of 500 SLOC on
+      42f9e3fe and the additions take it to 505): the extract-subprocess double _FakeExtract and its ORDER list move to
+      tests/personas/egress_launcher_fakes.py unchanged in behaviour, imported back as FakeExtract and ORDER (one
+      import line; references renamed). Plan-time prototype: 483 SLOC, every other node in the file passing.
+  - file: tests/personas/egress_launcher_fakes.py
+    action: Create
+    purpose: >-
+      Holds the extract-subprocess double moved out of tests/personas/test_egress_launcher.py (class FakeExtract,
+      module list ORDER), behaviour unchanged, with a one-line module docstring naming its one consumer and why it
+      lives here. It stays inside tests/personas/ so the executor boundary pattern tests/personas/
+      (config/agent/executor/capabilities.yaml, Decision 117) still covers the launcher's test double; its name does
+      not start with test_, so validate_no_cross_test_imports (Decision 131) allows the import (precedents
+      tests/personas/dual_run_fakes.py, telemetry_send_fakes.py, transcript_ingest_fakes.py). The function-local
+      import threading becomes a module import.
+bundled_recommendations: [rec-6174]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    bin/venv-python -m pytest tests/personas/test_egress_launcher.py::test_key_sentinel_cannot_occur_in_a_mkdtemp_name -q
+    passes (the rec's acceptance command).
+  - >-
+    With tempfile's candidate names forced to contain the old key (abk3yxyz), the two exposed nodes
+    test_run_mode_returns_the_container_code_and_cleans_up and test_run_mounts_named_trees_read_only pass; on main's
+    test file they fail (reproduced at plan time).
+  - No lowercase k3y remains anywhere in tests/personas/test_egress_launcher.py.
+  - tests/personas/test_egress_launcher.py is at or under 500 SLOC (validate_sloc_limits passes with no budget entry).
+  - No key-leak assertion is removed or loosened (Decision 235); each still checks the same argv, stdin or joined string.
+  - >-
+    rec-6174 carries closure_artifact pytest:tests/personas/test_egress_launcher.py::test_key_sentinel_cannot_occur_in_a_mkdtemp_name
+    before the build PR merges, and its acceptance (the VP 1 node) holds at the closing commit, so the Resolves trailer
+    can close it (Decisions 186, 201).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance node passes (red before, since the node does not exist on main).
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_egress_launcher.py::test_key_sentinel_cannot_occur_in_a_mkdtemp_name -q
+    expected: exit 0, 1 passed
+    fix_if: the node fails or is not found; fix the sentinel or the test, never drop the alphabet check
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: waive
+    graduation_waiver_reason: >-
+      the node lives in tests/personas/test_egress_launcher.py, which the full tier runs on every main push, and it is
+      the rec's own acceptance and Decision 186 closure artifact; a registry record would run the same node twice
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The two exposed nodes pass when every mkdtemp name is forced to contain the old key k3y (the observed flake,
+      made deterministic by a throwaway pytest plugin that patches tempfile._get_candidate_names). Red on main's test
+      file (both fail, measured at plan time), green after.
+    command: >-
+      d=$(mktemp -d) && printf 'import tempfile\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef _k(monkeypatch):\n    monkeypatch.setattr(tempfile, "_get_candidate_names", lambda: iter(["abk3yxyz", "zzk3yzz1", "q1k3yqq2"]))\n' > "$d/force_k3y_names.py"
+      && PYTHONPATH="$d" bin/venv-python -m pytest -q -p force_k3y_names
+      tests/personas/test_egress_launcher.py::test_run_mode_returns_the_container_code_and_cleans_up
+      tests/personas/test_egress_launcher.py::test_run_mounts_named_trees_read_only
+    expected: exit 0, 2 passed
+    fix_if: a node fails; the forced name still meets the key, so the sentinel is not outside the alphabet; fix the sentinel, never the assertion
+    hermetic: true
+    expected_literals: ["2 passed"]
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: No lowercase k3y literal is left in the test file (every key use goes through KEY).
+    command: test "$(grep -c 'k3y' tests/personas/test_egress_launcher.py)" -eq 0
+    expected: exit 0
+    fix_if: a k3y literal remains; replace it with KEY
+    hermetic: true
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      The whole test file passes, including every key-leak node and the tree nodes that use the moved extract
+      double, and the file is within the 500-SLOC cap with no budget entry.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_egress_launcher.py -q && test "$(grep -cvE '^[[:space:]]*(#|$)'
+      tests/personas/test_egress_launcher.py)" -le 500 && ! grep -q 'test_egress_launcher' config/sloc_budgets.yaml
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the constant use, never an assertion (Decision 235)
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: rec-6174 carries the closure artifact the trailer closer needs (read back after the build's update_rec).
+    command: >-
+      AWS_PROFILE=agent_platform bin/venv-python -c "import json; from src.common.ducklake_reader_client import
+      fetch_recs_by_ids, make_reader; rows, _ = fetch_recs_by_ids(make_reader(), ['rec-6174']); r = rows[0];
+      print(r['status']); print(r['acceptance']); print(json.loads(r['context_v2_json'] or '{}').get('closure_artifact'))"
+    expected: >-
+      prints open, then the VP 1 pytest command, then
+      pytest:tests/personas/test_egress_launcher.py::test_key_sentinel_cannot_occur_in_a_mkdtemp_name
+    fix_if: the field is absent; re-run update_rec with closure_artifact and read back again
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: tests/personas/test_egress_launcher.py
+    behavior: >-
+      the fixture key holds a character no mkdtemp name can, so the key-leak checks cannot be tripped by a random
+      run-directory name (step 2 proves the exposed nodes under forced k3y names)
+    verification_step: 1
+    test_selector: tests/personas/test_egress_launcher.py::test_key_sentinel_cannot_occur_in_a_mkdtemp_name
+    red_green_expectation: red before (the node does not exist on main), green after
+  - source: tests/personas/egress_launcher_fakes.py
+    behavior: the moved extract double behaves as before for the tree nodes that drive it
+    verification_step: 4
+    test_selector: tests/personas/test_egress_launcher.py::test_extract_runs_before_the_proxy_and_leaves_no_survivor
+    waiver_reason: >-
+      a pure move of an existing test double with no behaviour change; the tree nodes already in the file exercise
+      every branch of it, so no new red-before exists
+constraints:
+  - "Tests only: no change to scripts/personas/egress_launcher.py; its key handling is right (the key reaches only the proxy stdin, egress_launcher.py:390)."
+  - "Never weaken an assertion (Decision 235): each key-leak check keeps its subject and its substring test; only the fixture value changes."
+  - "tests/personas/test_egress_proxy.py keeps its k3y literal: its checks read fixed HTTP bytes, never a generated path, so they cannot flake (out of scope)."
+  - "Do not edit any verification registry entry and do not list a node in known_red.yaml."
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "rec-6174 (High, ci_rca test_defect, claimed ws-release-prep 2026-12-13 23:44Z): Main Canary run 48088282874 failed test_run_mounts_named_trees_read_only at line 569. Corrective action and acceptance node are the rec's own."
+  - "Cause, reproduced at plan time: forcing tempfile._get_candidate_names to yield a name containing k3y fails both exposed nodes (lines 231 and 569). Lines 105, 122 and 317 see only fixed paths (/i, /in, /ev) and cannot flake. Odds per exposed check about 6 in 37^3 (1 in 8,400)."
+  - "Escape-classified (escape_class no-edge, detection_gap.escape_mode tier_misplaced): the trailer closer refuses without a resolvable closure_artifact (scripts/ops_portal/closure_gate.py assert_closure_obligation, Decision 186). closure_stamps_applicable stamps closure_fix_sha from the merge commit, which touches the defining test file, so the pytest artifact resolves fix-bound."
+  - "Not proof-gated: no after_merge step. Resolves: rec-6174 goes on the build PR."
+  - "Breadth: selection_budget over both scope paths within_budget (predicted CI test half 2.9-6.5 s); no --all-files escalation."
+  - "red_overlap --plan at plan time (2026-12-14 00:1xZ on 42f9e3fe): clear (rec-6174 repairs_this_red; rec-5906, rec-6207, rec-6235 disjoint)."
+  - "Decision-scout r2 NO_FLAGS, CITE dec:186 dec:201 dec:226 dec:235 dec:128 dec:131 (RELATED 117 130 181 244 254 299 281 55 288). Decisions triaged: 255 of 255. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.8 2/5. r1 FLAGS_FOUND WARN dec:117 (a tests/fixtures/ home sits outside the executor boundary pattern tests/personas/); decided-with-notice: the fakes module moved into tests/personas/ (precedent dual_run_fakes.py)."
+  - "Operator: Benjamin said 'write the plan' 2026-12-13 23:55Z on the approach posted in the planning thread."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:182e92ca0295bb0511416053ffb824af42afc63055bd7e4dcdb3ea678994731c"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:f62f6af67c4591159f8ae2c19f20a6f8db2156603291fc2db95fedab4f3b10ca"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Run verification step 2 against main's test file first and see both nodes fail.
+  - tests/personas/test_egress_launcher.py -- add KEY with its one-line why comment, replace every k3y literal, add test_key_sentinel_cannot_occur_in_a_mkdtemp_name.
+  - tests/personas/egress_launcher_fakes.py -- move _FakeExtract (as FakeExtract) and ORDER out of the test file; import them back; measure SLOC against the 500 cap.
+  - >-
+    rec-6174 -- update_rec with closure_artifact=pytest:tests/personas/test_egress_launcher.py::test_key_sentinel_cannot_occur_in_a_mkdtemp_name
+    (status unchanged), then read it back with recs_by_ids.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+weakening_dispositions: []
