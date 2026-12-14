@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.aws_profile import resolve_aws_profile
-from scripts.telemetry_capture import capture_warning, cursor_tree, state, verify_due
+from scripts.telemetry_capture import capture_warning, cursor_tree, producer, state, verify_due
 from scripts.telemetry_capture.state import CHECK, OPERATOR, CaptureState, state_dir
 from scripts.telemetry_capture.transport import Budget
 from scripts.telemetry_verify import compare, ledger, rows, shape, stored_ledger
@@ -327,7 +327,7 @@ class _Check:
         """The stored tree, or None with compare_skipped set (the transcript legs stand either way)."""
         result = self.result
         fingerprint = self.vstate.get("producer_fingerprint")
-        if self.vstate.get("producer_changed") or fingerprint not in (None, verify_due.producer_fingerprint()):
+        if self.vstate.get("producer_changed") or fingerprint not in (None, producer.fingerprint()):
             result.compare_skipped = "producer_modified"
             return None
         if sum(len(batch) for _, batch in expected.batches) > MAX_TREE_PAGES * PAGE_ROWS:

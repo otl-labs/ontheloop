@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from scripts.checks.contracts import validate_maintenance_policy_matrix as check
+from scripts.paths import PathRoleError, ProjectRootNotFound
 
 pytestmark = pytest.mark.unit
 
@@ -164,3 +165,21 @@ def test_missing_rewrite_current_deletes_cell_fails(tmp_path: Path) -> None:
     failed: list[str] = []
     check.validate_maintenance_policy_matrix(failed, sidecar_path=path, class_universe=_UNIVERSE, verb_universe=_VERBS)
     assert failed == ["Maintenance policy matrix exhaustiveness"]
+
+
+def test_sidecar_path_follows_the_role(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "sidecar.yaml"
+    monkeypatch.setattr(check, "role", lambda name, paths: target)
+    assert check._SIDECAR_PATH == target
+
+
+@pytest.mark.parametrize("error", [PathRoleError("bad role"), ProjectRootNotFound("no root")])
+def test_role_error_is_one_failed_entry(error: Exception, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(name: str, paths: object) -> Path:
+        raise error
+
+    monkeypatch.setattr(check, "role", boom)
+    failed: list[str] = []
+    check.validate_maintenance_policy_matrix(failed, class_universe=_UNIVERSE, verb_universe=_VERBS)
+    assert len(failed) == 1
+    assert "field_semantics_static role" in failed[0]

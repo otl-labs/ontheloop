@@ -16,6 +16,7 @@ import yaml
 
 from scripts.checks.ops_governance.validate_reconcile_pending_gate import _pending_reconcile_map, _telemetry_hold_tables
 from scripts.contracts import load_contract
+from scripts.paths import role
 from src.row_rules.rules import RowRuleError, RowRules, check_row
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -23,8 +24,6 @@ CONTRACTS = ROOT / "docs" / "contracts"
 AGENTS = CONTRACTS / "telemetry_agents.yaml"
 OBSERVATIONS = CONTRACTS / "telemetry_observations.yaml"
 PERSONAS = CONTRACTS / "executor-personas.yaml"
-PROJECTION = ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml"
-STATIC = ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
 REGISTRY = ROOT / "config" / "agent" / "data_quality" / "source_registry.yaml"
 CREATED = datetime(2026, 11, 12, tzinfo=UTC)
 GOOD_HASH = hashlib.sha256(b"persona definition").hexdigest()
@@ -36,7 +35,7 @@ def _yaml(path: Path) -> Any:
 
 
 def _projection(table: str) -> dict[str, Any]:
-    return _yaml(PROJECTION)["ops_tables"][table]
+    return _yaml(role("field_semantics"))["ops_tables"][table]
 
 
 def _row(**over: Any) -> dict[str, Any]:
@@ -98,7 +97,7 @@ def test_persona_key_contract_text() -> None:
 
 
 def test_definition_sha256_is_pending_or_reconciled() -> None:
-    sidecar = _yaml(STATIC)
+    sidecar = _yaml(role("field_semantics_static"))
     ops = sidecar["contract_table_ops"]["telemetry_agents"]
     pending = "definition_sha256" in ops["pending_reconcile"]["history"]
     reconciled = "definition_sha256" in ops["reconciled"]["history"]

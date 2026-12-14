@@ -22,6 +22,7 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts import validate_write_time_enforcement_conformance as conformance
+from scripts.paths import role
 from src.common import ducklake_control_tables as control
 from src.common import ducklake_runtime as rt
 from src.common import ducklake_telemetry_registration as reg
@@ -384,7 +385,12 @@ def mutation(rules: RowRules, row: dict[str, Any], kind: str, column: str) -> di
 
 _ROOT = Path(__file__).resolve().parents[3]
 _CONTRACTS = _ROOT / "docs" / "contracts"
-_FS = yaml.safe_load((_ROOT / "config/lambda/ducklake/field_semantics.yaml").read_text(encoding="utf-8"))
+
+
+@functools.cache
+def _fs() -> dict:
+    return yaml.safe_load(role("field_semantics").read_text(encoding="utf-8"))
+
 
 # handler module -> {action: (adapter, table filter)} for every row-writing action; the test exercises exactly these
 _ROW_WRITING = {
@@ -429,8 +435,8 @@ def test_every_write_decidable_rule_has_a_writer_validator(capsys: pytest.Captur
     conformance.validate_write_time_enforcement_conformance(failed)
     declaration = registry.pop_declaration()
     assert failed == []
-    inventory = set(_FS["ops_tables"]) | set(control.control_table_names())
-    assert f"{len(_FS['ops_tables'])} writer tables each match one arm" in capsys.readouterr().out
+    inventory = set(_fs()["ops_tables"]) | set(control.control_table_names())
+    assert f"{len(_fs()['ops_tables'])} writer tables each match one arm" in capsys.readouterr().out
     assert declaration is not None and declaration.kind == "examined" and declaration.count > 100
     assert inventory >= {"ops_recommendations", "ops_entity_counters", "ops_priority_queue", "ops_smoke_events"}
 
@@ -453,7 +459,7 @@ def test_every_action_and_handler_is_classified() -> None:
 
 
 def _tables(action: str) -> list[str]:
-    ops = _FS["ops_tables"]
+    ops = _fs()["ops_tables"]
     generic = [
         t
         for t, entry in ops.items()
@@ -474,7 +480,7 @@ def _tables(action: str) -> list[str]:
 
 
 def test_registration_and_append_verbs_cover_their_boundaries() -> None:
-    ops = _FS["ops_tables"]
+    ops = _fs()["ops_tables"]
     assert set(_REGISTRATION_VERBS.values()) == {t for t, e in ops.items() if e.get("write_boundary") == "registration"}
     assert {t for t, e in ops.items() if e.get("write_boundary") == "telemetry_append"} == {
         t for t, e in ops.items() if e.get("table_class") == "event"
@@ -509,7 +515,7 @@ def test_each_writer_adapter_rejects_every_declared_kind(action: str, table: str
     for scenario in scenarios:
         assert outcome(adapter, table, scenario) is None, f"{table}: a rule-clean scenario was refused by {action}"
     rules, columns = rules_of(table), columns_of(table)
-    merge_key = rt.resolve_table_spec(table).merge_key if table in _FS["ops_tables"] and table not in specs() else None
+    merge_key = rt.resolve_table_spec(table).merge_key if table in _fs()["ops_tables"] and table not in specs() else None
     expected = {
         (kind, column)
         for kind, column in kind_columns(rules)

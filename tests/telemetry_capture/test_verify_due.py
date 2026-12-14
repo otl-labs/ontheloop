@@ -95,7 +95,8 @@ def test_an_unsettled_check_is_retried_after_its_backoff() -> None:
 def test_producer_fingerprint_covers_the_emitting_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "src" / "turn_capture").mkdir(parents=True)
     (tmp_path / "src" / "telemetry").mkdir()
-    (tmp_path / "config" / "lambda" / "ducklake").mkdir(parents=True)
+    schema = tmp_path / "schema" / "field_semantics.yaml"
+    schema.parent.mkdir()
     files = {
         "src/turn_capture/parse.py": "A = 1\n",
         "src/telemetry/timestamps.py": "B = 1\n",
@@ -114,10 +115,10 @@ def test_producer_fingerprint_covers_the_emitting_code(tmp_path: Path, monkeypat
         for rel, body in files.items():
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / rel).write_text(body, encoding="utf-8")
-        (tmp_path / vd._FIELD_SEMANTICS).write_text(semantics, encoding="utf-8")
+        schema.write_text(semantics, encoding="utf-8")
         vd.producer_fingerprint.cache_clear()
         monkeypatch.setattr(vd, "_repo_root", lambda: tmp_path)
-        return vd.producer_fingerprint()
+        return vd.producer_fingerprint(schema)
 
     base = fingerprint()
     assert fingerprint() == base
@@ -145,11 +146,11 @@ def test_producer_fingerprint_covers_the_emitting_code(tmp_path: Path, monkeypat
     )
     semantics = semantics.replace("columns: {}", "columns: {x: 1}")
     assert fingerprint() == base, "a non-telemetry block never moves it"
-    (tmp_path / vd._FIELD_SEMANTICS).unlink()
+    schema.unlink()
     files["src/turn_capture/parse.py"] = "A = 1\n"
     (tmp_path / "src" / "telemetry" / "identity.py").unlink()
     vd.producer_fingerprint.cache_clear()
-    assert vd.producer_fingerprint() != base, "an unreadable file is part of the fingerprint, never an exception"
+    assert vd.producer_fingerprint(schema) != base, "an unreadable file is part of the fingerprint, never an exception"
     vd.producer_fingerprint.cache_clear()
 
 

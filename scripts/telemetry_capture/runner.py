@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from scripts.telemetry_capture import capture_warning, responses, switch, verify_due
+from scripts.telemetry_capture import capture_warning, producer, responses, switch, verify_due
 from scripts.telemetry_capture.state import (  # noqa: F401 -- DEFAULT_CATALOG and KNOWN_CATALOGS are re-exported
     DEFAULT_CATALOG,
     KNOWN_CATALOGS,
@@ -237,7 +237,7 @@ def _verify_hook(
         fresh = dict(held)
         if outcome == "sent":
             fresh["sent_passes"] = int(held.get("sent_passes") or 0) + 1
-            fingerprint = verify_due.producer_fingerprint()
+            fingerprint = producer.fingerprint()
             if held.get("producer_fingerprint") is None:
                 fresh["producer_fingerprint"] = fingerprint
             elif held["producer_fingerprint"] != fingerprint:

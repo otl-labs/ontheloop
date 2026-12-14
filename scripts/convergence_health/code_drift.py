@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import subprocess
 import time
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Optional
+from pathlib import PurePosixPath
+from typing import Any, Callable, Optional, overload
 
 from scripts.history_scrub.commit_map import CommitMap
 from scripts.rec_episode import run_episode
@@ -31,13 +33,52 @@ HEAD_CEILING_HOURS = 6
 
 # Single path source for the deploy gate and this sensor (Decision 249). "src/lambdas/ducklake_*" also matches
 # ducklake_telemetry_content_reader (operator-only deploy, Decision 239), exactly as the retired push glob did.
-DUCKLAKE_SOURCE_PATHSPECS: tuple[str, ...] = (
+_DUCKLAKE_CODE_PATHSPECS: tuple[str, ...] = (
     "src/lambdas/ducklake_*",
     "src/common/ducklake_*.py",
     "src/row_rules",
     "src/telemetry",
-    "config/lambda/ducklake",
 )
+_DUCKLAKE_ASSET_ROLES: tuple[str, ...] = ("field_semantics", "field_semantics_static", "ducklake_version")
+
+
+def _asset_folders() -> list[str]:
+    """The folders holding the watched config roles, in role order, deduplicated; a directory role is its own folder."""
+    from scripts.paths import role_rel  # noqa: PLC0415
+
+    folders: list[str] = []
+    for name in _DUCKLAKE_ASSET_ROLES:
+        rel = role_rel(name)
+        folder = rel.rstrip("/") if rel.endswith("/") else PurePosixPath(rel).parent.as_posix()
+        if folder not in folders:
+            folders.append(folder)
+    return folders
+
+
+class _WatchedPathspecs(Sequence[str]):
+    """The code pathspecs plus the role-derived config folders, resolved on every read (nothing at import)."""
+
+    def _items(self) -> tuple[str, ...]:
+        return (*_DUCKLAKE_CODE_PATHSPECS, *_asset_folders())
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._items())
+
+    def __len__(self) -> int:
+        return len(self._items())
+
+    @overload
+    def __getitem__(self, index: int) -> str: ...
+    @overload
+    def __getitem__(self, index: slice) -> Sequence[str]: ...
+    def __getitem__(self, index: int | slice) -> str | Sequence[str]:
+        return self._items()[index]
+
+    def __repr__(self) -> str:
+        return f"_WatchedPathspecs(code={_DUCKLAKE_CODE_PATHSPECS!r}, asset_roles={_DUCKLAKE_ASSET_ROLES!r})"
+
+
+DUCKLAKE_SOURCE_PATHSPECS: Sequence[str] = _WatchedPathspecs()
 
 
 def _assert_full_history(runner: Callable[[list[str]], str]) -> None:
@@ -64,7 +105,7 @@ def _is_fresh(
     record: Optional[dict[str, Any]],
     latest_sha: str,
     runner: Callable[[list[str]], str],
-    pathspecs: tuple[str, ...],
+    pathspecs: Sequence[str],
 ) -> bool:
     """Reachability oracle (Decision 103): a deploy record is fresh iff the latest watched-source
     commit reachable FROM its recorded source_git_sha (L_R) equals the latest watched-source commit
@@ -117,7 +158,7 @@ def _stale_functions(
     functions: list[str],
     read: Callable[[str], Optional[dict[str, Any]]],
     runner: Callable[[list[str]], str],
-    pathspecs: tuple[str, ...],
+    pathspecs: Sequence[str],
     target_resolver: Optional[Callable[[], Optional[str]]],
 ) -> tuple[list[str], str, str]:
     """(stale functions, reference sha, note): fresh against the settled green target AND, once HEAD's latest watched

@@ -7,12 +7,12 @@ A new module, so test_append.py and tests/row_rules/test_rules.py are not grown.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
+from scripts.paths import role
 from src.telemetry.append import EventTableSpec, prepare_batch
 from src.telemetry.gate import RowRuleGateError
 from tests.fixtures.turn_capture_corpus import PROJECT_REF, load_case, mem_tree
@@ -20,12 +20,11 @@ from tests.fixtures.turn_capture_v8_cases import ci_rca_hook_pin_and_host_run_fi
 
 TENANT = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 PROJECT = "01BRZ3NDEKTSV4RRFFQ69G5FBW"
-GENERATED = Path(__file__).resolve().parents[2] / "config" / "lambda" / "ducklake" / "field_semantics.yaml"
 
 
 @pytest.fixture(scope="module")
 def spec() -> EventTableSpec:
-    tables = yaml.safe_load(GENERATED.read_text(encoding="utf-8"))["ops_tables"]
+    tables = yaml.safe_load(role("field_semantics").read_text(encoding="utf-8"))["ops_tables"]
     return EventTableSpec.from_projection("telemetry_agents", tables["telemetry_agents"])
 
 
@@ -40,7 +39,7 @@ def _prepare(spec: EventTableSpec, row: dict[str, Any]) -> None:
 
 
 def test_the_generated_projection_carries_the_seven_top_level_triggers() -> None:
-    projection = yaml.safe_load(GENERATED.read_text(encoding="utf-8"))["ops_tables"]["telemetry_agents"]
+    projection = yaml.safe_load(role("field_semantics").read_text(encoding="utf-8"))["ops_tables"]["telemetry_agents"]
     required = projection["columns"]["host_run_ref"]["required_when"]
     assert required == {
         "trigger": ["workflow_run", "workflow_dispatch", "push", "schedule", "eventbridge", "manual", "smoke_test"]

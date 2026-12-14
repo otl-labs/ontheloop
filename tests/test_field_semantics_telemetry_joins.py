@@ -1,4 +1,4 @@
-"""The telemetry_joins projection of config/lambda/ducklake/field_semantics.yaml (PLAN-telemetry-verification-verbs)."""
+"""The telemetry_joins projection of the field_semantics role file (PLAN-telemetry-verification-verbs)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from scripts import schema_to_field_semantics as generator
+from scripts.paths import role
 from scripts.telemetry_verify.joins import load_telemetry_joins
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +21,7 @@ def test_telemetry_joins_projected_from_the_contract() -> None:
         for join in sorted(load_telemetry_joins())
     ]
     assert generator._telemetry_joins() == oracle and oracle
-    committed = yaml.safe_load((ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml").read_text("utf-8"))
+    committed = yaml.safe_load(role("field_semantics").read_text("utf-8"))
     assert committed["telemetry_joins"] == oracle
 
 
