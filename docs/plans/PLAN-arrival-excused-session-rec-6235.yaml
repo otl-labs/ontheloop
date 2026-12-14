@@ -28,7 +28,8 @@ scope:
       inside the rec-6049 window (2026-12-04T18:28:49Z to 2026-12-09T00:00:00Z) on the retired environment, and its key
       is absent from telemetry_root_sessions for 2026-12-04..13 with no near-match key. PR #2973 was created
       2026-12-12T18:58:27Z and its commits authored 2026-12-12, both after the window's end, so neither the window nor
-      the rec-5084 author-date rule covers it.
+      the rec-5084 author-date rule covers it (its five commits were authored 2026-12-12T18:58:01Z to 19:23:32Z, read
+      from the GitHub API at plan write).
     new_imports: []
   - file: tests/telemetry_verify/test_session_presence.py
     action: Modify
@@ -46,7 +47,7 @@ followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - "config/telemetry/arrival.yaml excuses 01G2j5RggbenyFLPatBqYE9w owned by rec-6235, and the shipped config turns a lone uncaptured commit with that key into excused=1 missing=0."
-  - "After the merge, telemetry-arrival on main no longer lists sha 0a96ae44a3ff in ARRIVAL_MISSING, and rec-6235 is closed by the squash's Resolves trailer."
+  - "While 0a96ae44 is inside judge_days (until about 2026-12-15T19:27Z), the arrival oracle run against the live warehouse with the new row lists no ARRIVAL_MISSING for 0a96ae44a3ff and reads excused at least 1 (VP 3)."
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -64,8 +65,7 @@ verification_plan:
     command: bin/venv-python -m pytest tests/telemetry_verify/test_session_presence.py -q
     expected: exit 0
     fix_if: an existing node fails; the edit touched more than the one row and the one node
-    hermetic: true
-    expected_literals: [" passed"]
+    hermetic: false
     graduation: waive
     graduation_waiver_reason: >-
       Duplicates the file's already-graduated nodes and the full tier's run of the whole file; step 1 graduates the new
@@ -92,29 +92,6 @@ verification_plan:
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion), and step 1 carries the durable regression.
-  - step: 5
-    phase: post-deploy
-    action: The arrival oracle no longer names 0a96ae44 on main.
-    command: AWS_PROFILE=agent_platform bin/venv-python -m scripts.telemetry_verify arrival
-    expected: >-
-      no ARRIVAL_MISSING line names 0a96ae44a3ff, and while 0a96ae44 is inside judge_days (until about
-      2026-12-15T19:27Z) the ARRIVAL line reads excused at least 1; also record the next telemetry-arrival workflow run
-      id on main and its status. After that time the substitute evidence is no ARRIVAL_MISSING line for 0a96ae44a3ff
-      plus VP 1 green on main.
-    fix_if: "missing>0 on another sha is a new red: read the PR's creation time and the key's commit author dates against the windows before suspecting capture; ci-rca files it"
-    hermetic: false
-  - step: 6
-    phase: post-deploy
-    action: rec-6235 is closed by the merge's Resolves trailer.
-    command: >-
-      AWS_PROFILE=agent_platform bin/venv-python -c "from src.common.ducklake_reader_client import fetch_recs_by_ids,
-      make_reader; rows, _ = fetch_recs_by_ids(make_reader(profile='agent_platform'), ['rec-6235']); print(rows[0]['id'], rows[0]['status'])"
-    expected: prints rec-6235 closed after the closure job runs on the covering full-tier run; record that run id.
-    fix_if: >-
-      still open: read the trailer-closure job's log for a ClosureArtifactRequired (Decision 186) or acceptance refusal
-      marker. Leading causes: the squash body lacks Resolves for rec-6235, or closure_artifact was not stamped. Never
-      close it with a direct status write after a Decision 186 refusal; fix the cause and re-run the closure route.
-    hermetic: false
 test_obligations:
   - source: config/telemetry/arrival.yaml
     behavior: the rec-6235 session key is excused, owner-bound
@@ -139,6 +116,7 @@ context:
   - "Graduated shards kept unchanged (tests/telemetry_verify/test_session_presence.py gains one node, the claims hold): telemetry-arrival-oracle, session-presence-normalise-key, arrival-config-excuses-rec-5004-key, arrival-config-excuses-reopened-rec-5055-session, arrival-config-records-rec-5055-lost-window, arrival-config-records-rec-5144-lost-window, arrival-config-records-rec-6049-lost-window, arrival-config-excuses-rec-5194-session, arrival-config-excuses-07cb0d3b-session."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f7eb816e4c478e09f76d2b8702065a2dd5f86ed8d13a764f35b577f91ae9e406"}  # pragma: allowlist secret
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 1, nits: 4, findings: [{id: "12k:vp6", severity: blocking, origin: mechanical, anchor: "verification_plan[5]", subject: "post-deploy VP 6 read its own bundled rec status (illegal shape); dropped, closure reporting moved to the CLOSURE step", disposition: fixed}, {id: "5d:vp5", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "VP 5 asked for on-main evidence its pre-merge runner cannot give; dropped, on-main run id is a CLOSURE-step report line", disposition: fixed}, {id: "11:ac1", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "arrival half aged out regardless; now the in-window VP 3 claim", disposition: fixed}, {id: "10:deadline", severity: nit, origin: judgement, anchor: "context", subject: "red self-clears about 2026-12-15T19:27Z; CLOSURE step says merge before then where possible", disposition: fixed}, {id: "5d:untraced", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "PR 2973 author dates now recorded from the GitHub API; detect-secrets flag was probed at plan write", disposition: fixed}]}  # author fix in the same round: VP 2 (whole-file run) set hermetic false per validate_vp_replay rule (v)
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -149,6 +127,6 @@ execution_steps:
   - "Config: add the excused row; add the session_presence node; both key-literal lines carry the pragma; run VP 1 and 2."
   - "Add the graduated shard config/agent/verification_registry/entries/arrival-config-excuses-0a96ae44-session.yaml (VP 1's graduation), modelled on arrival-config-excuses-07cb0d3b-session.yaml."
   - "Stamp closure_artifact shard:arrival-config-excuses-0a96ae44-session on rec-6235 (context bullet Closure) and read it back."
-  - "CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-6235; git fetch origin main && git rebase origin/main; VP 3; VP 4 (full tier backgrounded from the top-level session, then --verify-head; a timeout is BLOCKED, no push); push; open the PR (body: the excuse row's weakening disposition citing acceptance_criteria[0] and the operator's plan confirmation, a per-key denominator correction, rec-6235 the authorising rec); subscribe; code review in a fresh context on the final head; merge on code review PROCEED and green CI with Resolves: rec-6235 in the squash body; then VP 5 and 6, reporting PR number, run ids and merge SHA."
+  - "CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-6235; git fetch origin main && git rebase origin/main; VP 3; VP 4 (full tier backgrounded from the top-level session, then --verify-head; a timeout is BLOCKED, no push); push; open the PR (body: the excuse row's weakening disposition citing acceptance_criteria[0] and the operator's plan confirmation, a per-key denominator correction, rec-6235 the authorising rec); subscribe; code review in a fresh context on the final head; merge on code review PROCEED and green CI with Resolves: rec-6235 in the squash body. Report the PR number, VP 3's ARRIVAL line, the merge SHA, the next telemetry-arrival run id on main with its status, and the trailer-closure run that closed rec-6235 (the merge closeout proves closure; post-merge-proof.yaml step_shapes forbids a VP step reading the bundled rec's status). Merge before about 2026-12-15T19:27Z where possible: after that the red has aged out and the row is dead on arrival."
   - "Report: what was implemented, verification results"
 rollback: Revert the build PR; arrival turns red again on 0a96ae44 until it leaves the judge window (about 2026-12-15T19:27Z).
