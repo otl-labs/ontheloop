@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 from scripts.checks import registry
 from scripts.checks.verification.validate_verifier_hermeticity import validate_verifier_hermeticity
+from scripts.paths import use_project
+from tests.fixtures.project_root import make_fixture_project
 
 
 class TestVerifierHermeticity:
@@ -133,7 +135,8 @@ class TestVerifierHermeticity:
 
 
 def test_annotated_non_hermetic_declaration_is_exempt(tmp_path: Path) -> None:
-    verifiers_dir = tmp_path / "scripts" / "verifiers"
+    project = make_fixture_project(tmp_path)
+    verifiers_dir = project / "scripts" / "verifiers"
     verifiers_dir.mkdir(parents=True)
     (verifiers_dir / "annotated.py").write_text(
         "import time\n\nclass AnnotatedVerifier:\n"
@@ -142,6 +145,6 @@ def test_annotated_non_hermetic_declaration_is_exempt(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     failed: list[str] = []
-    with patch("scripts.checks._common.ROOT", tmp_path):
+    with use_project(project):
         validate_verifier_hermeticity(failed)
     assert failed == []
