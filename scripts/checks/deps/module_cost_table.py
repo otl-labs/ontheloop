@@ -16,8 +16,8 @@ how many modules were selected. This module owns the table that makes that possi
   for an unknown ``test_*.py`` (the likeliest unknown module is the PR's own new test), zero for any
   path that never appears in junit (conftest.py, fixtures, non-test files).
 
-Stdlib only at module scope: scripts/validate.py imports selection_budget, which imports this, on the
-``--terraform-only`` path where yaml and networkx are unavailable.
+Stdlib and pyyaml only at module scope (scripts.paths reads the role list through pyyaml): scripts/validate.py
+imports selection_budget, which imports this, and the ``--terraform-only`` job installs pyyaml but not networkx.
 """
 
 from __future__ import annotations
@@ -32,11 +32,20 @@ import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
 
-TABLE_RELATIVE_PATH = "config/agent/fast_tier/module_costs.json"
-_REGENERATE_COMMAND = (
-    "bin/venv-python -m pytest tests -m 'not integration' -n auto -q -o junit_family=xunit1 --junitxml=<junit.xml> && "
-    f"bin/venv-python -m scripts.checks.deps.module_cost_table --junit <junit.xml> --write {TABLE_RELATIVE_PATH}"
-)
+from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
+
+
+def table_relative_path() -> str:
+    return role_rel("module_costs")
+
+
+def _regenerate_command() -> str:
+    return (
+        "bin/venv-python -m pytest tests -m 'not integration' -n auto -q -o junit_family=xunit1 --junitxml=<junit.xml> && "
+        f"bin/venv-python -m scripts.checks.deps.module_cost_table --junit <junit.xml> --write {table_relative_path()}"
+    )
+
+
 _GIT_TIMEOUT_SECONDS = 30
 
 
@@ -99,17 +108,27 @@ def read_at_base_ref(root: Path | str) -> CostTableRead:
         if merge_base.returncode != 0 or not merge_base.stdout.strip():
             return _unreadable()
         base = merge_base.stdout.strip()
-        listing = _git(root_path, "ls-tree", base, "--", TABLE_RELATIVE_PATH)
+        table_rel = table_relative_path()
+        listing = _git(root_path, "ls-tree", base, "--", table_rel)
         if listing.returncode != 0:
             return _unreadable()
         if not listing.stdout.strip():
             return CostTableRead("absent", {}, 0.0)
-        shown = _git(root_path, "show", f"{base}:{TABLE_RELATIVE_PATH}")
+        shown = _git(root_path, "show", f"{base}:{table_rel}")
         if shown.returncode != 0:
             return _unreadable()
         modules = json.loads(shown.stdout)["modules"]
         costs = {str(path): float(seconds) for path, seconds in modules.items()}
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        PathRoleError,
+        ProjectRootNotFound,
+    ):
         return _unreadable()
     if not costs:
         return _unreadable()
@@ -147,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     table = {
-        "_banner": f"GENERATED -- DO NOT EDIT. Regenerate with: {_REGENERATE_COMMAND}",
+        "_banner": f"GENERATED -- DO NOT EDIT. Regenerate with: {_regenerate_command()}",
         "generated_on": date.today().isoformat(),
         "source": f"pytest junit xunit1, {len(args.junit)} file(s)",
         "modules": generate(args.junit),

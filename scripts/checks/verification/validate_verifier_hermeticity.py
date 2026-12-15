@@ -111,18 +111,22 @@ def validate_verifier_hermeticity(failed: list[str]) -> None:
     imports (boto3, awswrangler, requests, httpx, urllib.request, urllib3, socket, http.client).
     time.perf_counter is ALLOWLISTED.  Files with SyntaxError are skipped (fail-open per file).
     """
+    from scripts.paths import role_rel  # noqa: PLC0415 -- scripts/verification_graduation.py imports this module in a synthetic tree
+
     print("\n=== Verifier hermeticity (T3.6) ===")
-    scan_dir = _common.ROOT / "scripts" / "verifiers"
+    scan_dir = _common.ROOT / role_rel("verifiers")
     if not scan_dir.is_dir():
         failed.append("verifier-hermeticity: scripts/verifiers/ not found")
         return
 
+    parsed = 0
     for py_file in sorted(scan_dir.glob("*.py")):
         try:
             source = py_file.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=str(py_file))
         except SyntaxError:
             continue
+        parsed += 1
 
         classes = [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
         if classes and all(_verifier_is_non_hermetic(cls) for cls in classes):
@@ -146,3 +150,4 @@ def validate_verifier_hermeticity(failed: list[str]) -> None:
                 module = node.module or ""
                 if any(module == f or module.startswith(f + ".") for f in _FORBIDDEN_NETWORK_IMPORTS):
                     failed.append(f"verifier-hermeticity: {py_file.name}:{node.lineno}: from {module} import ...")
+    registry.examined(parsed, unit="verifier files")

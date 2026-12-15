@@ -18,6 +18,7 @@ import yaml
 
 from scripts.checks import _common, _manifest_globs, registry
 from scripts.checks._schema import SEGMENT_TOKENS
+from scripts.paths import contract_rel
 
 _MANIFEST_GLOB = "scripts/checks/*/_manifest.py"
 _SCHEMA_REL = "scripts/checks/_schema.py"
@@ -66,7 +67,7 @@ def validate_check_manifests(failed: list[str]) -> None:
     # resolve (executable-context basename match, not a docstring mention). Computed HERE (not a
     # module-level constant) so a patched _common.ROOT is honoured on every call, not just the
     # module's own import time.
-    contract_path = _common.ROOT / "docs" / "contracts" / "check-manifest.yaml"
+    contract_path = _common.ROOT / contract_rel("check-manifest.yaml")
 
     manifest_paths = sorted(_common.ROOT.glob(_MANIFEST_GLOB))
     if not manifest_paths:

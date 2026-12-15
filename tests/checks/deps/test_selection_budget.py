@@ -23,6 +23,7 @@ import pytest
 from scripts.checks import registry
 from scripts.checks.deps import module_cost_table as mct
 from scripts.checks.deps import selection_budget as sb
+from tests.fixtures.declared_testpaths import declare_testpaths
 
 # The worst GOVERNED (escalation carve-out already subtracted) static half measured across the
 # recorded CI population Decision 208 was calibrated on. Used only by the domination pin below.
@@ -72,8 +73,8 @@ class TestAllowance:
     def test_census_clamp_saturates_at_the_derived_cap_on_a_real_tree(self, tmp_path) -> None:
         cap = sb.CEILING_SECONDS - sb.NON_TEST_BUDGET_SECONDS - sb.PRECOMMIT_ESCALATION_ALLOWANCE_SECONDS
         binds_at = int(cap / sb.PER_MODULE_SECONDS)
+        declare_testpaths(tmp_path, "tests")
         tests_dir = tmp_path / "tests"
-        tests_dir.mkdir()
 
         written = 0
         for size in (binds_at - 1, binds_at, binds_at + 3):
@@ -597,3 +598,19 @@ class TestCountTestModules:
 
     def test_returns_zero_when_tests_dir_absent(self, tmp_path) -> None:
         assert sb.count_test_modules(root=tmp_path) == 0
+
+
+def test_census_is_zero_without_a_reachable_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.checks import _common
+    from scripts.paths import ProjectRootNotFound
+
+    def unreachable(name: str) -> Path:
+        raise ProjectRootNotFound(name)
+
+    monkeypatch.setattr(_common, "__getattr__", unreachable, raising=False)
+    assert sb.count_test_modules() == 0
+
+
+def test_cli_exits_two_when_testpaths_are_undeclared(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert sb.main(["--root", str(tmp_path), "--paths", "a.py"]) == 2
+    assert "testpaths" in capsys.readouterr().out

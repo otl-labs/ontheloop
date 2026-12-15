@@ -56,10 +56,11 @@ from typing import cast
 import yaml
 
 from scripts.checks import _common, _marker_guard, registry
+from scripts.paths import contract_rel
 from scripts.preflight.prose_context import _resolve_s1_root_load_set
 from scripts.roadmap.plan_document import PlanDocument
 
-CONTRACT_REL_PATH = "docs/contracts/implement-scope-boundary.yaml"
+CONTRACT_REL_PATH = contract_rel("implement-scope-boundary.yaml")
 
 _STOP_DISPOSITION = (
     "STOP: an undeclared touched path is never resolved by editing the plan's own scope -- the "
