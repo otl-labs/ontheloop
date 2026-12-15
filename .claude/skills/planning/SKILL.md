@@ -392,7 +392,7 @@ Scope rows name hand-edited files only: generator-touched files are sanction_row
 triggered, do not invoke `plan-critique` inline (same-context bias); return `GATE_REQUEST`
 (`gate: plan-critique`) and resume via `SendMessage` on verdict.
 
-Launch a zero-context Claude subagent via the `Agent` tool to run the `plan-critique` skill in a fresh context window. Fresh context removes the author's bias: never invoke `plan-critique` here via the `Skill` tool, nor `run_skill` (rec-568).
+Launch a zero-context Claude subagent via the `Agent` tool to run the `plan-critique` skill in a fresh context window (author bias: never `Skill` or `run_skill`, rec-568); when `gates.plan_critic.verdict_source` reads actions, plan.md Step 9's Actions critique lane replaces it, amendments included.
 
 **Invocation shape:**
 - `subagent_type: "general-purpose"` (needs `Skill`, `Read`, and `Grep` access)
@@ -403,7 +403,7 @@ Launch a zero-context Claude subagent via the `Agent` tool to run the `plan-crit
 > "You are running the plan-critique gate in a fresh context window. **First, run `git fetch origin main --quiet`** so the local `origin/main` ref is current. Then invoke the `plan-critique` skill via the Skill tool to critique `/abs/path/to/docs/plans/PLAN-{slug}.yaml`. Read `docs/PROJECT_CONTEXT.md` in full; extract only the roadmap items and decision sections the plan names per the skill's Phase 1 (do not load full ROADMAP-PLATFORM.yaml/DECISIONS.md). For IMPLEMENTATION plans, also read every file in the plan's Scope table. If `git diff origin/main -- docs/DECISIONS.md docs/ROADMAP-PLATFORM.yaml` shows divergence, note that the critique evaluates against the branch's (possibly stale) view of these docs. Give each finding a short unique id. Return the skill's structured critique output verbatim, including the final `Recommendation:` verdict line. Do not edit any files."
 
 Loop per the Convergence rule below.
-If the gate subagent errors or returns output missing the required `Recommendation:` line, the gate has NOT completed -- re-dispatch; never proceed past an incomplete gate.
+A gate subagent that errors or returns no `Recommendation:` line has not completed: re-dispatch, never proceed.
 
 **Convergence rule -- findings, not rounds:**
 
