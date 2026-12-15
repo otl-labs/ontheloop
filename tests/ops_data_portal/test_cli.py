@@ -468,3 +468,27 @@ def test_repair_dependency_tokens_verb_dispatches(capsys: pytest.CaptureFixture)
     assert rc == 0
     mock_repair.assert_called_once_with(dry_run=True, profile=None)
     assert '"repaired": 0' in capsys.readouterr().out
+
+
+def test_rec_enum_choices_read_the_contract() -> None:
+    """The --effort, --priority, --risk and --status choices come from the contract's accepted_values, not a literal."""
+    from scripts import contract_rules
+    from scripts.ops_portal.cli import _build_parser
+
+    real = contract_rules.load_yaml
+
+    def patched(path: Path) -> dict:
+        doc = real(path)
+        for field, values in (
+            ("effort", ["Q"]),
+            ("priority", ["Urgent"]),
+            ("risk", ["extreme"]),
+            ("status", ["open", "parked"]),
+        ):
+            doc["fields"][field]["dq_intent"]["accepted_values"]["values"] = values
+        return doc
+
+    with patch.object(contract_rules, "load_yaml", patched):
+        parser = _build_parser()
+    choices = {a.dest: a.choices for a in parser._actions if a.dest in ("effort", "priority", "risk", "status")}
+    assert choices == {"effort": ["Q"], "priority": ["Urgent"], "risk": ["extreme"], "status": ["open", "parked"]}

@@ -53,7 +53,7 @@ def _tree(tmp_path: Path, tables: dict | None = None, **over: Any) -> Path:
     standard = over.pop("standard", {"arrival_expectations": {"kinds": _KINDS, "tables": copy.deepcopy(tables or _TABLES)}})
     _put(tmp_path, check._STANDARD, standard)
     _put(tmp_path, ".github/workflows/arrive.yml", over.pop("workflow", _WORKFLOW))
-    _put(tmp_path, check._TAXONOMY, over.pop("taxonomy", _TAXONOMY))
+    _put(tmp_path, check.taxonomy_rel(), over.pop("taxonomy", _TAXONOMY))
     _put(tmp_path, check._CI_RCA, over.pop("ci_rca", _CI_RCA))
     _put(tmp_path, "scripts/mod.py", "")
     return tmp_path

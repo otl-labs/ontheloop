@@ -512,3 +512,10 @@ def test_realization_retired_shape() -> None:
     doc["realization"] = {"produced": {}, "retired": {"rec-1": "x"}}
     with pytest.raises(ValidationError):
         ContractDocument.model_validate(doc)
+
+
+def test_field_spec_accepts_status_sets() -> None:
+    spec = FieldSpec.model_validate({"type": "str", "status_sets": {"open": ["open"]}})
+    assert spec.status_sets == {"open": ["open"]}
+    with pytest.raises(ValidationError):
+        FieldSpec.model_validate({"type": "str", "status_set": {"open": ["open"]}})

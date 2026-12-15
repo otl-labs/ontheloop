@@ -19,10 +19,16 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.convergence_health import sensor_liveness
+from scripts.paths import role_rel
 from scripts.telemetry_verify import session_presence
 
 _STANDARD = "docs/contracts/data-modeling-standard.yaml"
-_TAXONOMY = "config/ci_rca_taxonomy.yaml"
+
+
+def taxonomy_rel() -> str:
+    return role_rel("ci_rca_taxonomy")
+
+
 _CI_RCA = ".github/workflows/ci-rca.yml"
 _WORKFLOWS = ".github/workflows"
 _ORACLE = "scripts/telemetry_verify/session_presence.py"
@@ -81,12 +87,12 @@ def _cron_errors(doc: dict[Any, Any], stem: str) -> list[str]:
 def _route_errors(root: Path, doc: dict[str, Any], route: str) -> list[str]:
     name = doc.get("name")
     try:
-        rows = (_load(root / _TAXONOMY) or {}).get("workflows") or {}
+        rows = (_load(root / taxonomy_rel()) or {}).get("workflows") or {}
     except (OSError, yaml.YAMLError):
-        return [f"{_TAXONOMY} is unreadable"]
+        return [f"{taxonomy_rel()} is unreadable"]
     row = rows.get(name) if isinstance(rows, dict) else None
     if not isinstance(row, dict):
-        return [f"workflow name {name!r} is not a {_TAXONOMY} workflows key"]
+        return [f"workflow name {name!r} is not a {taxonomy_rel()} workflows key"]
     if route == "self_filed":
         return [] if row.get("ci_rca") == "excluded" else [f"workflow {name!r} must be ci_rca: excluded for self_filed"]
     errors = [] if row.get("ci_rca") == "watched" else [f"workflow {name!r} must be ci_rca: watched for ci_rca"]

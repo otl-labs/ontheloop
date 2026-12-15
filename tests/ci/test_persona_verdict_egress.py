@@ -14,7 +14,7 @@ ROOT = Path(_common.ROOT)
 
 
 def _config() -> dict:
-    return yaml.safe_load((ROOT / check.LIST_FILE).read_text(encoding="utf-8"))
+    return yaml.safe_load((ROOT / check.list_rel()).read_text(encoding="utf-8"))
 
 
 def test_the_live_tree_passes_check_tree() -> None:

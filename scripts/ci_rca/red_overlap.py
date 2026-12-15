@@ -19,11 +19,12 @@ import yaml
 
 from scripts.ops_portal.ci_rca_schema import is_track_a
 from scripts.ops_portal.closure_gate import parse_context_json
+from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = ROOT / "docs" / "contracts" / "red-main-recovery.yaml"
 REPORT_PATH = ROOT / "logs" / ".preflight-report.json"
-_OPEN_STATES = ("open",)
+_OPEN_STATES = STATUS_TRANSITIONS["ops_recommendations"]["active"]
 _SHARED_CAP = 20
 _ACTIONS = {"Create": "A", "Modify": "M", "Delete": "D"}
 
@@ -132,6 +133,7 @@ def _work_from_plan(plan_path: Path) -> tuple[list[tuple[str, str]], list[str]]:
 
 
 def _fetch_reds(reader: Any) -> list[dict]:
+    """Open source=ci_rca rows; preflight_signal_rows also carries the other signal sources and closed rows."""
     rows = reader.named("preflight_signal_rows", followon_ids="")
     return [dict(r) for r in rows if r.get("source") == "ci_rca" and r.get("status") in _OPEN_STATES]
 

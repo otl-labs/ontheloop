@@ -2,24 +2,36 @@
 
 Two surviving copies of the contract's rules stay honest here: config/agent/data_quality/ops.yaml, a DQ backstop with
 no write-time role that is never stricter than the contract (one-way), and the status vocabularies the writer and the
-RecRecord read model carry. The status sources are read by ast, never imported.
+RecRecord read model carry. The rec-6158 legs hold the writer's open and resolved sets, the rec model's effort, priority,
+status and risk lists, the persona output-schema enums and the status literals in the reader SQL equal to the contract.
+Every source is read by ast, yaml or text, never imported.
 """
 
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from scripts import contract_rules
-from scripts.paths import role_rel
+from scripts.paths import contract_rel, role_rel
 
 _STATUS_SOURCES = (
     "src/common/ducklake_scd2_schema.py",
     "src/schemas/rec.py",
 )
+_NAMED_READS = "src/common/ducklake_named_reads.py"
+_PERSONA_ENUMS = {
+    "plan_agent": ("effort", "priority", "risk"),
+    "implement_agent": ("effort", "priority", "risk"),
+    "code_reviewer": ("effort", "risk"),
+}
+_PAYLOAD_FIELDS = ("effort", "priority", "status", "risk")
+_STATUS_EQ = re.compile(r"""\bstatus"?\s*(?:=|<>|!=)\s*'([^']*)'""")
+_STATUS_IN = re.compile(r"""\bstatus"?\s+(?:NOT\s+)?IN\s*\(([^)]*)\)""", re.IGNORECASE)
 
 
 def _leg(intent: dict[str, Any], kind: str) -> dict[str, Any]:
@@ -116,18 +128,22 @@ def _module_assign(tree: ast.Module, name: str) -> ast.AST | None:
     return None
 
 
-def _scd2_status(root: Path) -> list[str] | None:
+def _scd2_set(root: Path, key: str) -> list[str] | None:
     tree = ast.parse((root / _STATUS_SOURCES[0]).read_text(encoding="utf-8"))
     table = _module_assign(tree, "STATUS_TRANSITIONS")
     if not isinstance(table, ast.Dict):
         return None
-    for key, value in zip(table.keys, table.values):
-        if isinstance(key, ast.Constant) and key.value == "ops_recommendations" and isinstance(value, ast.Dict):
+    for table_key, value in zip(table.keys, table.values):
+        if isinstance(table_key, ast.Constant) and table_key.value == "ops_recommendations" and isinstance(value, ast.Dict):
             for inner_key, inner in zip(value.keys, value.values):
-                if isinstance(inner_key, ast.Constant) and inner_key.value == "enforced" and isinstance(inner, ast.Name):
+                if isinstance(inner_key, ast.Constant) and inner_key.value == key and isinstance(inner, ast.Name):
                     target = _module_assign(tree, inner.id)
                     return _literal_strings(target) if target is not None else None
     return None
+
+
+def _scd2_status(root: Path) -> list[str] | None:
+    return _scd2_set(root, "enforced")
 
 
 def _model_status(root: Path) -> list[str] | None:
@@ -157,5 +173,129 @@ def _status_errors(root: Path, intents: dict[str, dict[str, Any]]) -> list[str]:
     return errors
 
 
+def _accepted(intents: dict[str, dict[str, Any]], field: str) -> list[str]:
+    return sorted(str(v) for v in _leg(intents.get(field, {}), "accepted_values").get("values") or [])
+
+
+def _status_sets_errors(root: Path, raw_fields: dict[str, Any], intents: dict[str, dict[str, Any]]) -> list[str]:
+    src = _STATUS_SOURCES[0]
+    sets = (raw_fields.get("status") or {}).get("status_sets")
+    vocab = set(_accepted(intents, "status"))
+    where = "status_sets in the contract"
+    if not isinstance(sets, dict) or set(sets) != {"open", "resolved"}:
+        return [f"status sets: {where} must be a mapping with exactly the keys open and resolved"]
+    if not all(isinstance(v, list) and all(isinstance(i, str) for i in v) for v in sets.values()):
+        return [f"status sets: {where} must hold lists of strings"]
+    errors = []
+    if set(sets["open"]) & set(sets["resolved"]):
+        errors.append(f"status sets: {where} overlap")
+    if not (set(sets["open"]) | set(sets["resolved"])) <= vocab:
+        errors.append(f"status sets: {where} hold a value outside the status vocabulary {sorted(vocab)}")
+    for key, declared in (("active", sets["open"]), ("resolved", sets["resolved"])):
+        found = _scd2_set(root, key)
+        if found is None:
+            errors.append(f"status sets: could not read the STATUS_TRANSITIONS {key} set in {src} by ast")
+        elif found != sorted(declared):
+            errors.append(f"status sets: the contract's {sorted(declared)} differs from {src} {key} set {found}")
+    return errors
+
+
+def _payload_field_values(node: ast.AST) -> tuple[list[str] | None, list[str] | None]:
+    """The Literal members and the DqAcceptedValues values of one Annotated[...] annotation, None where absent."""
+    literal: list[str] | None = None
+    accepted: list[str] | None = None
+    if not (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "Annotated"):
+        return None, None
+    items = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+    for item in items:
+        if isinstance(item, ast.Subscript) and isinstance(item.value, ast.Name) and item.value.id == "Literal":
+            members = item.slice.elts if isinstance(item.slice, ast.Tuple) else [item.slice]
+            literal = _literal_strings(ast.List(members))
+        elif isinstance(item, ast.Call) and isinstance(item.func, ast.Name) and item.func.id == "DqAcceptedValues":
+            for kw in item.keywords:
+                if kw.arg == "values":
+                    accepted = _literal_strings(kw.value)
+    return literal, accepted
+
+
+def _rec_model_errors(root: Path, intents: dict[str, dict[str, Any]]) -> list[str]:
+    src = _STATUS_SOURCES[1]
+    tree = ast.parse((root / src).read_text(encoding="utf-8"))
+    annotations: dict[str, ast.AST] = {}
+    for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "RecPayload"):
+        for stmt in cls.body:
+            if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                annotations[stmt.target.id] = stmt.annotation
+    errors = []
+    for field in _PAYLOAD_FIELDS:
+        declared = _accepted(intents, field)
+        if field not in annotations:
+            errors.append(f"rec vocabulary: RecPayload.{field} is missing from {src}")
+            continue
+        literal, accepted = _payload_field_values(annotations[field])
+        for half, found in (("Literal", literal), ("DqAcceptedValues", accepted)):
+            if found is None:
+                errors.append(f"rec vocabulary: could not read the RecPayload.{field} {half} in {src} by ast")
+            elif found != declared:
+                errors.append(
+                    f"rec vocabulary: the contract's {declared} differs from RecPayload.{field} {half} {found} in {src}"
+                )
+    return errors
+
+
+def _enum_occurrences(node: Any, key: str) -> list[Any]:
+    found: list[Any] = []
+    if isinstance(node, dict):
+        for name, value in node.items():
+            if name == key and isinstance(value, dict) and "enum" in value:
+                found.append(value["enum"])
+            found.extend(_enum_occurrences(value, key))
+    elif isinstance(node, list):
+        for value in node:
+            found.extend(_enum_occurrences(value, key))
+    return found
+
+
+def _persona_errors(root: Path, intents: dict[str, dict[str, Any]]) -> list[str]:
+    errors = []
+    for persona, keys in _PERSONA_ENUMS.items():
+        rel = contract_rel(f"personas/{persona}.yaml")
+        try:
+            doc = yaml.safe_load((root / rel).read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            errors.append(f"rec vocabulary: could not read {rel}: {exc}")
+            continue
+        for key in keys:
+            declared = _accepted(intents, key)
+            occurrences = _enum_occurrences(doc, key)
+            if not occurrences:
+                errors.append(f"rec vocabulary: no {key} enum found in {rel}")
+            for enum in occurrences:
+                if not isinstance(enum, list):
+                    errors.append(f"rec vocabulary: the {key} enum in {rel} is not a list")
+                elif sorted(str(v) for v in enum) != declared:
+                    errors.append(f"rec vocabulary: the contract's {declared} differs from the {key} enum {enum} in {rel}")
+    return errors
+
+
+def _named_read_errors(root: Path, intents: dict[str, dict[str, Any]]) -> list[str]:
+    vocab = set(_accepted(intents, "status"))
+    text = (root / _NAMED_READS).read_text(encoding="utf-8")
+    values = _STATUS_EQ.findall(text)
+    for group in _STATUS_IN.findall(text):
+        values.extend(re.findall(r"'([^']*)'", group))
+    return [
+        f"rec vocabulary: status literal '{v}' in {_NAMED_READS} is not a contract status {sorted(vocab)}"
+        for v in sorted(set(values) - vocab)
+    ]
+
+
 def binding_errors(root: Path, raw_fields: dict[str, Any], intents: dict[str, dict[str, Any]]) -> list[str]:
-    return [*_ops_yaml_errors(root, intents), *_status_errors(root, intents)]
+    return [
+        *_ops_yaml_errors(root, intents),
+        *_status_errors(root, intents),
+        *_status_sets_errors(root, raw_fields, intents),
+        *_rec_model_errors(root, intents),
+        *_persona_errors(root, intents),
+        *_named_read_errors(root, intents),
+    ]

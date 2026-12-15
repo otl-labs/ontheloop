@@ -14,6 +14,7 @@ from scripts.checks import registry
 from scripts.checks.contracts import validate_telemetry_field_realization as check
 from scripts.checks.contracts._manifest import ENTRIES
 from scripts.checks.contracts.validate_telemetry_field_realization import LexiconTablesError, canonical_tables
+from scripts.paths import role_rel
 
 ROOT = Path(__file__).resolve().parents[3]
 TABLES = canonical_tables()
@@ -437,7 +438,7 @@ def _copy_inputs(dest: Path) -> None:
 
     for rel in (
         "config/telemetry/parser_versions.yaml",
-        "config/lambda/ducklake/field_semantics.yaml",
+        role_rel("field_semantics"),
         "docs/ROADMAP-PLATFORM.yaml",
         "docs/contracts/telemetry-lexicon.yaml",
         *(f"docs/contracts/{t}.yaml" for t in TABLES),

@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from scripts.preflight import _common
+from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
 
 logger = logging.getLogger(__name__)
 
-_OPEN_STATES = ("open",)
+_OPEN_STATES = STATUS_TRANSITIONS["ops_recommendations"]["active"]
 
 
 @dataclass

@@ -17,11 +17,12 @@ from typing import Any, Callable, Optional
 
 from scripts.decisions_md import _DECISIONS_MD_PATHS
 from scripts.preflight.decision_conditions import DecisionConditionState, evaluate
+from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
 
 SOURCE = "reversal_review"
 _SWEEPS = ("Review Decision %", "Supersede Decision %")
 _OWNER_RE = re.compile(r"^(?:Review|Supersede) Decision (\d+)\b")
-_OPEN = ("open",)
+_OPEN = STATUS_TRANSITIONS["ops_recommendations"]["active"]
 _DUE = ("fired", "manual-review-due", "MALFORMED")
 
 

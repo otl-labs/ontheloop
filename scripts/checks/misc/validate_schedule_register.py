@@ -15,8 +15,13 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 
-REGISTER = "config/lambda/scheduled_workflow_dispatcher/schedules.yaml"
+
+def _register() -> str:
+    return role_rel("schedules")
+
+
 PORTS = "docs/contracts/ports.yaml"
 SETTING = "ports.scheduling.adapter"
 _DAYS = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
@@ -137,10 +142,10 @@ def validate_schedule_register(failed: list[str], root: Path | None = None) -> N
     print("\n=== Schedule register ===")
     base = root if root is not None else _common.ROOT
     findings: list[str] = []
-    doc, error = _load_yaml(base / REGISTER)
+    doc, error = _load_yaml(base / _register())
     rows = doc.get("schedules") if isinstance(doc, dict) else None
     if error or not isinstance(rows, dict):
-        findings.append(error or f"{REGISTER}: schedules is not a mapping")
+        findings.append(error or f"{_register()}: schedules is not a mapping")
         rows = {}
     for name, row in rows.items():
         findings.extend(_row_findings(str(name), row, base))

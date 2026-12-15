@@ -22,9 +22,9 @@ Docs = dict[str, Any]
 
 def _docs() -> Docs:
     return {
-        "cfg": yaml.safe_load((LIVE / v.LIST_FILE).read_text(encoding="utf-8")),
+        "cfg": yaml.safe_load((LIVE / v.list_rel()).read_text(encoding="utf-8")),
         "probe": yaml.safe_load((LIVE / v.PROBE).read_text(encoding="utf-8")),
-        "version": yaml.safe_load((LIVE / v.LIST_FILE).read_text(encoding="utf-8"))["filter"]["version"],
+        "version": yaml.safe_load((LIVE / v.list_rel()).read_text(encoding="utf-8"))["filter"]["version"],
     }
 
 
@@ -39,7 +39,7 @@ def _problems(tmp_path: Path, edit: Callable[[Docs], None] | None = None) -> lis
     reg = tmp_path / "terraform/personal/account_names.tf"
     reg.parent.mkdir(parents=True, exist_ok=True)
     reg.write_text((LIVE / "terraform/personal/account_names.tf").read_text(encoding="utf-8"), encoding="utf-8")
-    (tmp_path / v.LIST_FILE).write_text(yaml.safe_dump(docs["cfg"]), encoding="utf-8")
+    (tmp_path / v.list_rel()).write_text(yaml.safe_dump(docs["cfg"]), encoding="utf-8")
     wf = tmp_path / ".github/workflows"
     wf.mkdir(parents=True, exist_ok=True)
     text = "\n".join(
@@ -134,7 +134,7 @@ def test_the_class_row_rule_admits_what_the_ordinary_rule_refuses() -> None:
     job = _docs()["probe"]["jobs"][JOB]
     row = ["api.deepseek.com:443", c.BLOB_HOST]
     assert c.class_problems("w", c.PROBE, {}, job, row, {"primary": "api.deepseek.com:443"}) == []
-    ordinary = v._row_host_problems("w", LIVE, yaml.safe_load((LIVE / v.LIST_FILE).read_text()), row, job["steps"])
+    ordinary = v._row_host_problems("w", LIVE, yaml.safe_load((LIVE / v.list_rel()).read_text()), row, job["steps"])
     assert ordinary
 
 
@@ -145,7 +145,7 @@ def test_the_class_row_rule_refuses_what_the_ordinary_rule_admits() -> None:
 
 
 def test_role_hosts_maps_each_committed_role_to_its_provider() -> None:
-    data = yaml.safe_load((LIVE / v.LIST_FILE).read_text(encoding="utf-8"))
+    data = yaml.safe_load((LIVE / v.list_rel()).read_text(encoding="utf-8"))
     assert c.role_hosts(LIVE, data) == (
         {"primary": "api.deepseek.com:443", "warm_fetched_escape_hatch": "api.anthropic.com:443"},
         [],
@@ -178,7 +178,7 @@ def test_write_all_permissions_count_as_id_token_write() -> None:
 
 def _run_job() -> tuple[Docs, Docs, list[Any], dict[str, str]]:
     wf = yaml.safe_load((LIVE / c.VERDICT).read_text(encoding="utf-8"))
-    cfg = yaml.safe_load((LIVE / v.LIST_FILE).read_text(encoding="utf-8"))
+    cfg = yaml.safe_load((LIVE / v.list_rel()).read_text(encoding="utf-8"))
     row = cfg["jobs"][c.VERDICT]["run"]
     return wf, copy.deepcopy(wf["jobs"]["run"]), row, c.role_hosts(LIVE, cfg)[0]
 
@@ -248,7 +248,7 @@ def test_probe_ordering_around_the_persona_step_is_enforced() -> None:
 
 def _fallback_problems(row_edit: Callable[[list[Any]], list[Any]] | None = None, job_name: str = "run-fallback") -> list[str]:
     wf = yaml.safe_load((LIVE / c.VERDICT).read_text(encoding="utf-8"))
-    cfg = yaml.safe_load((LIVE / v.LIST_FILE).read_text(encoding="utf-8"))
+    cfg = yaml.safe_load((LIVE / v.list_rel()).read_text(encoding="utf-8"))
     hosts = c.role_hosts(LIVE, cfg)[0]
     row = list(cfg["jobs"][c.VERDICT][job_name])
     if row_edit:
@@ -269,7 +269,7 @@ def test_class_row_holds_its_roles_one_provider_host() -> None:
 
 def test_the_persona_role_literal_must_match_the_job() -> None:
     wf = yaml.safe_load((LIVE / c.VERDICT).read_text(encoding="utf-8"))
-    cfg = yaml.safe_load((LIVE / v.LIST_FILE).read_text(encoding="utf-8"))
+    cfg = yaml.safe_load((LIVE / v.list_rel()).read_text(encoding="utf-8"))
     hosts = c.role_hosts(LIVE, cfg)[0]
     job = copy.deepcopy(wf["jobs"]["run-fallback"])
     _named(job, "Run the fixture persona")["env"]["PERSONA_ROLE"] = "primary"
@@ -305,7 +305,7 @@ def _run_row(d: Docs) -> list[str]:
 
 
 def test_run_row_requires_the_staging_host(tmp_path: Path) -> None:
-    assert c.STAGING_HOST in yaml.safe_load((LIVE / v.LIST_FILE).read_text(encoding="utf-8"))["jobs"][c.VERDICT]["run"]
+    assert c.STAGING_HOST in yaml.safe_load((LIVE / v.list_rel()).read_text(encoding="utf-8"))["jobs"][c.VERDICT]["run"]
     assert _problems(tmp_path / "ok") == []
     generic = "s3.{aws_region}.amazonaws.com:443"
     literal = "agent-platform-data-lake.s3.{aws_region}.amazonaws.com:443"

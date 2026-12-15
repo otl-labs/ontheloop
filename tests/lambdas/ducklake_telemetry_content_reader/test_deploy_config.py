@@ -46,3 +46,7 @@ def test_environment_matches_the_telemetry_reader_plus_the_blob_root() -> None:
 
 def test_no_twelve_digit_number_anywhere() -> None:
     assert not re.search(r"\d{12}", _CONFIG.read_text(encoding="utf-8"))
+
+
+def test_environment_does_not_pin_the_schema_path() -> None:
+    assert "DUCKLAKE_FIELD_SEMANTICS_PATH" not in _config()["environment"]

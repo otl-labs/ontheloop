@@ -37,7 +37,7 @@ def execution_plans_jsonl() -> Path:
     return current().project_root / "logs" / ".execution-plans-index.jsonl"
 
 
-# Columns whose DuckLake sql_type is VARCHAR-carrying-JSON (config/lambda/ducklake/field_semantics.static.yaml).
+# Columns whose DuckLake sql_type is VARCHAR-carrying-JSON (the field_semantics_static role file).
 _JSON_BLOB_FIELDS = ("steps", "critique_history")
 
 

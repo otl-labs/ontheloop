@@ -69,11 +69,11 @@ _DECISION_BACKFILL_COLS = (
 
 
 def _fidelity_baseline_path() -> Path:
-    return role("data_quality") / "decisions" / "fidelity_baseline.yaml"
+    return role("fidelity_baseline")
 
 
 def _orphan_baseline_path() -> Path:
-    return role("data_quality") / "decisions" / "orphan_baseline.yaml"
+    return role("orphan_baseline")
 
 
 _ISO_DATE_PREFIX_RE = re.compile(r"^\d{4}-\d{2}(?:-\d{2})?")

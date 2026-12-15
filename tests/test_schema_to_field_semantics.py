@@ -259,7 +259,7 @@ class TestReconcileScopeGeneratorIntegration:
         assert "ops_tables" in doc  # would have raised during generate() if any entry were invalid
 
     def test_generate_raises_on_undeclared_pending_reconcile_column(self, tmp_path: Path) -> None:
-        sidecar_path = _ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
+        sidecar_path = _mod._SIDECAR_PATH
         sidecar = yaml.safe_load(sidecar_path.read_text(encoding="utf-8"))
         sidecar["contract_table_ops"]["ops_decisions"]["pending_reconcile"]["history"].append("__bogus_column__")
         tmp_sidecar = tmp_path / "field_semantics.static.yaml"
@@ -270,7 +270,7 @@ class TestReconcileScopeGeneratorIntegration:
                 generate()
 
     def test_generate_raises_on_current_side_entry_for_append_only_table(self, tmp_path: Path) -> None:
-        sidecar_path = _ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
+        sidecar_path = _mod._SIDECAR_PATH
         sidecar = yaml.safe_load(sidecar_path.read_text(encoding="utf-8"))
         sidecar["contract_table_ops"]["ops_smoke_events"]["pending_reconcile"]["current"] = ["event_type"]
         tmp_sidecar = tmp_path / "field_semantics.static.yaml"
@@ -410,9 +410,7 @@ def test_maintenance_policy_passthrough() -> None:
     matrix never reached the Lambda-bundled asset while --check still reported no drift."""
     doc = generate()
     matrix = doc["adapters"]["ducklake"]["maintenance_policy"]
-    sidecar = yaml.safe_load(
-        (_ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml").read_text(encoding="utf-8")
-    )
+    sidecar = yaml.safe_load(_mod._SIDECAR_PATH.read_text(encoding="utf-8"))
     assert matrix == sidecar["adapters"]["ducklake"]["maintenance_policy"]
     for cls in ("scd2", "append_only", "control"):
         assert cls in matrix, f"class {cls!r} missing from generated maintenance_policy"

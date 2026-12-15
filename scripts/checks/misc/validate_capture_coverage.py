@@ -14,12 +14,28 @@ from typing import Any
 from scripts.checks import _common, registry
 from scripts.checks.ci_guards import _persona_llm_signatures as sig
 from scripts.decisions_md import bold_status, iter_decision_sections
+from scripts.paths import role_rel
 
-AGENTS = Path("config/agents.yaml")
-CAPTURE = Path("config/telemetry/capture.yaml")
-IMAGE = Path("config/persona_image.yaml")
+
+def _agents_path() -> Path:
+    return Path(role_rel("agents"))
+
+
+def _capture_path() -> Path:
+    return Path(role_rel("capture"))
+
+
+def _image_path() -> Path:
+    return Path(role_rel("persona_image"))
+
+
 PORTS = Path("docs/contracts/ports.yaml")
-SOURCES = Path("config/agent/data_quality/source_registry.yaml")
+
+
+def _sources_path() -> Path:
+    return Path(role_rel("source_registry"))
+
+
 DECISIONS = Path("docs/DECISIONS.md")
 WORKFLOWS = Path(".github/workflows")
 SCAN_ROOTS = ("scripts", "src", ".claude")
@@ -35,12 +51,12 @@ def _load(root: Path, rel: Path) -> Any:
 
 
 def _registry(root: Path) -> tuple[dict[str, Any] | None, list[str]]:
-    doc = _load(root, AGENTS)
+    doc = _load(root, _agents_path())
     if not isinstance(doc, dict):
-        return None, [f"{AGENTS.as_posix()}: missing, unparseable or not a mapping"]
+        return None, [f"{_agents_path().as_posix()}: missing, unparseable or not a mapping"]
     missing = [k for k in TOP_KEYS if not isinstance(doc.get(k), list)]
     if missing:
-        return None, [f"{AGENTS.as_posix()}: missing or non-list top-level key(s) {missing}"]
+        return None, [f"{_agents_path().as_posix()}: missing or non-list top-level key(s) {missing}"]
     return doc, []
 
 
@@ -74,7 +90,7 @@ def _adapter_ids(root: Path, port: str) -> set[str]:
 
 
 def _agent_ids(root: Path) -> set[str]:
-    src = _load(root, SOURCES)
+    src = _load(root, _sources_path())
     ids = {e["canonical_id"] for e in (src.get("entries") if isinstance(src, dict) else None) or [] if isinstance(e, dict)}
     pers = _load(root, sig.PERSONA_INDEX)
     ids |= {p["persona"] for p in (pers.get("personas") if isinstance(pers, dict) else None) or [] if isinstance(p, dict)}
@@ -290,7 +306,7 @@ def _withheld_problems(root: Path, doc: dict[str, Any], files: list[str]) -> lis
 
 def _copy_problems(root: Path, doc: dict[str, Any]) -> list[str]:
     out: list[str] = []
-    switch = _load(root, CAPTURE)
+    switch = _load(root, _capture_path())
     entries = [e for e in (switch.get("ci_workflows") if isinstance(switch, dict) else None) or [] if isinstance(e, dict)]
     open_rows = [r for r in _rows(doc) if _capture(r).get("state") in ("exempt", "pending")]
     open_workflows = {str(w.get("workflow")) for r in open_rows for w in r.get("workflows") or [] if isinstance(w, dict)}
@@ -314,12 +330,12 @@ def _copy_problems(root: Path, doc: dict[str, Any]) -> list[str]:
             f"L5 copies: capture.yaml ci_workflows full {sorted(full)} disagrees with "
             f"captured claude_code_transcript rows {sorted(captured)}"
         )
-    image = _load(root, IMAGE)
+    image = _load(root, _image_path())
     consumers = image.get("consumers") if isinstance(image, dict) else None
     for row in _rows(doc):
         host = row.get("persona_host")
         if host is not None and not (isinstance(consumers, dict) and host in consumers):
-            out.append(f"L5 copies: {row.get('id')}: persona_host {host} is not a consumers key of {IMAGE.as_posix()}")
+            out.append(f"L5 copies: {row.get('id')}: persona_host {host} is not a consumers key of {_image_path().as_posix()}")
     return out
 
 

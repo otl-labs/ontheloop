@@ -1,6 +1,6 @@
 """Maintenance policy matrix exhaustiveness gate (compaction-scope-policy-matrix, Decision 191).
 
-The matrix (config/lambda/ducklake/field_semantics.static.yaml -> maintenance_policy) must declare
+The matrix (the field_semantics_static role file -> maintenance_policy) must declare
 a cell for every (class, verb) pair, and any apply=false cell must carry a reason. Both universes
 are DECLARED independently of the matrix itself:
 
@@ -24,6 +24,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import PathRoleError, ProjectRootNotFound, resolve, role
 from src.common.ducklake_maintenance_scope import VERB_UNIVERSE
 from src.common.ducklake_maintenance_scope import class_universe as _scope_class_universe
 from src.common.ducklake_partition_spec import ducklake_adapter
@@ -31,7 +32,7 @@ from src.common.ducklake_partition_spec import ducklake_adapter
 
 def __getattr__(name: str) -> Path:
     if name == "_SIDECAR_PATH":
-        return _common.ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml"
+        return role("field_semantics_static", resolve(_common.ROOT))
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -62,12 +63,15 @@ def validate_maintenance_policy_matrix(
     """Fail unless the sidecar's maintenance_policy matrix is exhaustive over the DECLARED class x
     verb universe, with a reason on every apply=false cell, and no cell for an undeclared class."""
     print("\n=== Maintenance policy matrix exhaustiveness (compaction-scope-policy-matrix) ===")
-    path = sidecar_path if sidecar_path is not None else sys.modules[__name__]._SIDECAR_PATH
     classes = class_universe if class_universe is not None else _declared_class_universe()
     verbs = verb_universe if verb_universe is not None else VERB_UNIVERSE
 
     try:
+        path = sidecar_path if sidecar_path is not None else sys.modules[__name__]._SIDECAR_PATH
         matrix = _load_matrix(path)
+    except (PathRoleError, ProjectRootNotFound) as exc:
+        failed.append(f"Maintenance policy matrix: could not resolve the field_semantics_static role: {exc}")
+        return
     except OSError as exc:
         failed.append(f"Maintenance policy matrix: could not read {path}: {exc}")
         return

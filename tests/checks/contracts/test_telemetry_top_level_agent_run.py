@@ -14,12 +14,12 @@ import pytest
 import yaml
 
 from scripts.contracts import load_contract
+from scripts.paths import role
 from scripts.schema_to_field_semantics import _enforce_reconcile_pending_subset
 from src.row_rules.rules import RowRuleError, RowRules, check_row
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACTS = ROOT / "docs" / "contracts"
-PROJECTION = ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml"
 CREATED = datetime(2026, 10, 29, tzinfo=UTC)
 EMPTY_SHA = hashlib.sha256(b"").hexdigest()
 
@@ -28,7 +28,7 @@ TOP_TRIGGERS = ["workflow_run", "workflow_dispatch", "push", "schedule", "eventb
 
 
 def _projection(table: str) -> dict[str, Any]:
-    return yaml.safe_load(PROJECTION.read_text(encoding="utf-8"))["ops_tables"][table]
+    return yaml.safe_load(role("field_semantics").read_text(encoding="utf-8"))["ops_tables"][table]
 
 
 def _rules(table: str, columns: list[str]) -> RowRules:
@@ -135,7 +135,7 @@ def test_telemetry_catalog_scope_needs_a_scope_reason(reason: str | None) -> Non
 
 
 def test_host_run_ref_production_add_is_reconciled_in_the_sidecar() -> None:
-    sidecar = yaml.safe_load((ROOT / "config" / "lambda" / "ducklake" / "field_semantics.static.yaml").read_text("utf-8"))
+    sidecar = yaml.safe_load(role("field_semantics_static").read_text("utf-8"))
     ops = sidecar["contract_table_ops"]["telemetry_agents"]
     assert "host_run_ref" not in ops["pending_reconcile"]["history"]
     entry = ops["reconciled"]["history"]["host_run_ref"]

@@ -10,10 +10,10 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.misc.validate_capture_coverage import exempt_call_sites
+from scripts.paths import role_rel
 
 WRAPPER = "claude_p_retry.sh"
 CAPTURE_ACTION = ".github/actions/telemetry-ci-capture"
-CAPTURE_FILE = Path("config") / "telemetry" / "capture.yaml"
 ACTION_SUFFIXES = (".yml", ".yaml", ".sh")
 ALWAYS = ("always()", "${{ always() }}")
 
@@ -132,7 +132,7 @@ def _check_pairing(root: Path) -> list[str]:
     """Rule 2: every claude_p_retry.sh call site job holds exactly one proper capture step unless exempt; the allow-list and
     the exemptions agree with the call sites that exist."""
     out: list[str] = []
-    switch = _load(root / CAPTURE_FILE)
+    switch = _load(root / role_rel("capture"))
     switch = switch if isinstance(switch, dict) else {}
     listed = [e for e in switch.get("ci_workflows") or [] if isinstance(e, dict)]
     listed_paths = {e.get("workflow") for e in listed}
@@ -160,7 +160,7 @@ def _check_pairing(root: Path) -> list[str]:
             else:
                 paired_in.add(rel)
     for rel in sorted(paired_in - listed_paths):
-        out.append(f"{Path(rel).name}: a paired workflow is not a ci_workflows entry in {CAPTURE_FILE.as_posix()}")
+        out.append(f"{Path(rel).name}: a paired workflow is not a ci_workflows entry in {role_rel('capture')}")
     out.extend(_listed_problems(root, listed, sites_in))
     out.extend(_exempt_problems(exempt_sites, wrapper_actions))
     return out

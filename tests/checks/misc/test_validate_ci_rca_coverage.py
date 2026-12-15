@@ -20,7 +20,7 @@ def _tree(tmp_path: Path, rows: dict, workflow: dict = WORKFLOW, extra_text: str
     (tmp_path / "config/agent/ci_rca").mkdir(parents=True)
     (tmp_path / "config/x.yaml").write_text("a: 1\n", encoding="utf-8")
     table = {"schema_version": 1, "proven_by_values": {"watchdog_only": "x"}, "known_top_level": [], "steps": rows}
-    (tmp_path / coverage.TABLE_REL).write_text(yaml.safe_dump(table) + extra_text, encoding="utf-8")
+    (tmp_path / coverage.table_rel()).write_text(yaml.safe_dump(table) + extra_text, encoding="utf-8")
 
 
 def _row(**kw: object) -> dict:

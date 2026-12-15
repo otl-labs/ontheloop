@@ -30,9 +30,16 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import role_rel
+
 MODULE = "scripts/telemetry_verify/session_presence.py"
 STANDARD = "docs/contracts/data-modeling-standard.yaml"
-CONFIG = "config/telemetry/arrival.yaml"
+
+
+def config_rel() -> str:
+    return role_rel("arrival")
+
+
 TABLE = "telemetry_sessions"
 DEFAULT_REPO = "otl-labs/ontheloop"
 _PARAMS = {"judge_days", "window_days", "max_lookback_days", "max_pr_lookups", "collapse_min_commits"}
@@ -417,7 +424,7 @@ def load_expectation(root: Path) -> Any:
 
 def load_config(root: Path, no_lost_windows: bool = False) -> Any:
     try:
-        config = yaml.safe_load((root / CONFIG).read_text(encoding="utf-8"))
+        config = yaml.safe_load((root / config_rel()).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise Unreadable(type(exc).__name__) from exc
     if no_lost_windows and isinstance(config, dict):

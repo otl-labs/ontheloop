@@ -286,6 +286,35 @@ def test_issue_create_is_not_retried(monkeypatch: pytest.MonkeyPatch, sleeps: li
     assert _kinds(calls) == [("issue", "list"), ("label", "create"), ("issue", "create")] and sleeps == []
 
 
+_NON_200_504 = "non-200 OK status code: 504 Gateway Timeout body: <html>"
+
+
+def test_comment_retries_gh_non_200_status_504(monkeypatch: pytest.MonkeyPatch, sleeps: list[float]) -> None:
+    calls = _gh_recorder(monkeypatch, [_fail(_NON_200_504), _ok("[[]]"), _ok()])
+    nd._comment(4, "row one")
+    assert _kinds(calls) == [("issue", "comment"), ("api", "--paginate"), ("issue", "comment")]
+    assert sleeps == [2]
+
+
+def test_gh_status_spellings(monkeypatch: pytest.MonkeyPatch, sleeps: list[float]) -> None:
+    calls = _gh_recorder(monkeypatch, [_fail(_NON_200_504), _ok(_LIST), _ok()])
+    nd.post(["r"])
+    assert _kinds(calls) == [("issue", "list"), ("issue", "list"), ("issue", "comment")] and sleeps == [2]
+    sleeps.clear()
+    for stderr in ("HTTP 401: Bad credentials", "non-200 OK status code: 401 Unauthorized body: x"):
+        calls = _gh_recorder(monkeypatch, [_fail(stderr)])
+        with pytest.raises(RuntimeError, match="gh issue list failed"):
+            nd.post(["r"])
+        calls = _gh_recorder(monkeypatch, [_fail(stderr)])
+        with pytest.raises(RuntimeError, match="gh issue comment failed"):
+            nd._comment(4, "r")
+        assert _kinds(calls) == [("issue", "comment")] and sleeps == []
+    calls = _gh_recorder(monkeypatch, [_fail("non-200 OK status code: 401 Unauthorized body: HTTP 504")])
+    with pytest.raises(RuntimeError, match="gh issue list failed"):
+        nd.post(["r"])
+    assert _kinds(calls) == [("issue", "list")] and sleeps == []
+
+
 def test_dry_run_calls_no_gh_and_a_long_body_is_cut(monkeypatch: pytest.MonkeyPatch, repo: Path) -> None:
     calls = _gh_recorder(monkeypatch, [])
     before = _with_map(repo)

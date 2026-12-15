@@ -28,10 +28,13 @@ import hashlib
 import json
 import re
 import subprocess  # noqa: S404 -- one read-only local `git diff-tree` call; see module docstring
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from scripts.paths import ProjectRootNotFound, UnknownRole, current, role_rel
+import yaml
+
+from scripts.paths import ProjectRootNotFound, UnknownRole, contract, current, role_rel
 
 # Declared strength ordering (contract: docs/contracts/ci-rca-lifecycle.yaml::closure_obligation.
 # kind_strength) -- strongest first. Only "shard:" carries the audit's still-red-on-reintroduction
@@ -53,7 +56,16 @@ WAIVER_CATEGORIES: frozenset[str] = frozenset(
 )
 
 _ARTIFACT_TOKEN_RE = re.compile(r"^(shard|pytest|check|fixture):(.+)$")
-_BOUND_STATUSES = frozenset({"closed", "declined", "superseded"})
+
+
+@lru_cache(maxsize=None)
+def _resolved_set(path: Path) -> frozenset[str]:
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return frozenset(doc["fields"]["status"]["status_sets"]["resolved"])
+
+
+def _bound_statuses() -> frozenset[str]:
+    return _resolved_set(contract("ops_recommendations.yaml"))
 
 
 class ClosureArtifactRequired(ValueError):
@@ -318,7 +330,8 @@ def assert_closure_obligation(
     so update_rec(id, {"status": "closed", "context_v2_json": "{}"}) must still be refused --
     reading merged_ctx alone would let the closing write erase its own classification.
     """
-    if new_status not in _BOUND_STATUSES or existing_status in _BOUND_STATUSES:
+    bound = _bound_statuses()
+    if new_status not in bound or existing_status in bound:
         return
     if not (is_escape_classified(existing_ctx) or is_escape_classified(merged_ctx)):
         return
@@ -386,7 +399,8 @@ def assert_acceptance_verdict(
     """
     if record is None:
         return
-    if new_status not in _BOUND_STATUSES or existing_status in _BOUND_STATUSES:
+    bound = _bound_statuses()
+    if new_status not in bound or existing_status in bound:
         return
     acceptance_sha256 = hashlib.sha256((acceptance or "").encode("utf-8")).hexdigest()
     if (

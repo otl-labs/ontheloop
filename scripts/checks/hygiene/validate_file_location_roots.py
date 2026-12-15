@@ -41,6 +41,16 @@ select that directory, since the pairs drop EXEMPT paths; a module moved into a 
 zero at the base fails until its sites are mediated, with no marker route. Intended policy: the scripts/ root row is
 repository_only, so scripts/ is gated-zero by construction and every new shipping package directly under scripts/ is
 gated-locked from creation, not only migrated packages.
+
+Fourth counter (rec-6110, scripts/checks/hygiene/_config_role_reads.py): per changed module, literal reads of roled config
+files (path-roles.yaml project roles under config/, instance and release roles) and folder-role joins landing on a file
+with its own role never rise against the base, both sides counted under head's role table. Blind spots: those of
+_repo_paths (f-strings, + concatenation, variable indirection, raise/assert literals and the print, warning, error, info,
+debug, exception and critical sinks); folder-role joins written as f-strings, with + over role_rel, through a join
+_repo_paths._operands does not flatten (a chained joinpath whose receiver is itself a join), a role result bound to a
+variable and then joined, .parent or .with_name navigation from a per-file role, the role(name=...) keyword form and a
+role name passed as a variable; Lambda-packaged modules; a role removed in the same diff (its readers reverted to
+literals count zero on both sides; test_roles_resolve_to_replaced_literals catches it on the full tier).
 """
 
 from __future__ import annotations
@@ -53,7 +63,7 @@ from collections import Counter
 from pathlib import Path
 
 from scripts.checks import _common, registry
-from scripts.checks.hygiene import _repo_paths, _zero_lock
+from scripts.checks.hygiene import _config_role_reads, _repo_paths, _zero_lock
 
 TREES = _repo_paths.TREES
 GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
@@ -384,6 +394,7 @@ def validate_file_location_roots(failed: list[str], root: Path | None = None) ->
         trees=TREES,
         exempt=EXEMPT,
     )
+    scanned += _config_role_reads.check_config_role_reads(tree, base, failed)
     changes = _test_changes(tree, base, failed)
     if changes is None:
         registry.examined(scanned, unit="source_files")
@@ -424,6 +435,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"TOTAL: roots={sum(v[0] for v in table.values())} sibling_reads={sum(v[1] for v in table.values())}")
         for line in _repo_paths.census_lines(_common.ROOT):
             print(line)
+        print(f"config role reads: {_config_role_reads.census_count(_common.ROOT)}")
         return 0
     failed: list[str] = []
     validate_file_location_roots(failed)

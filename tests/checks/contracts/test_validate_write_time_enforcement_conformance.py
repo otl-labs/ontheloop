@@ -13,6 +13,7 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts import validate_write_time_enforcement_conformance as check
 from scripts.checks.contracts._manifest import ENTRIES
+from scripts.paths import role_rel
 
 _ROADMAP = (
     "  - id: T4.3\n    name: x\n    exit_criteria:\n      - id: c1\n      - id: c6\n"
@@ -303,8 +304,8 @@ def test_registered_in_the_contracts_manifest() -> None:
     globs = set(entry.pre_globs or ())
     for required in (
         "docs/contracts/*.yaml",
-        "config/lambda/ducklake/field_semantics.yaml",
-        "config/lambda/ducklake/field_semantics.static.yaml",
+        role_rel("field_semantics"),
+        role_rel("field_semantics_static"),
         "config/agent/data_quality/ops.yaml",
         "config/agent/data_quality/source_registry.yaml",
         "docs/ROADMAP-PLATFORM.yaml",

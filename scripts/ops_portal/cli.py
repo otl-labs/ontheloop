@@ -31,6 +31,8 @@ from typing import Optional
 import yaml
 from pydantic import ValidationError
 
+from scripts import contract_rules
+from scripts.paths import contract
 from scripts.telemetry_capture.status_line import emit_status
 
 # --update-rec fields that thread straight into the update_rec() payload. Keys are
@@ -85,6 +87,11 @@ _UPDATE_REC_REJECTIONS: dict[str, tuple[str, str]] = {
 def _build_parser() -> argparse.ArgumentParser:
     """Construct the argparse parser. Behaviour-preserving extraction from main()."""
     from scripts.ops_data_portal import _CI_RCA_BACK_VALIDATE_DEFAULT_SINCE  # noqa: PLC0415
+
+    rec_fields = contract_rules.load_yaml(contract("ops_recommendations.yaml"))["fields"]
+
+    def rec_choices(field: str) -> list[str]:
+        return list(rec_fields[field]["dq_intent"]["accepted_values"]["values"])
 
     parser = argparse.ArgumentParser(
         description="Unified gateway for filing and updating recommendations and decisions.",
@@ -187,10 +194,10 @@ def _build_parser() -> argparse.ArgumentParser:
     rec.add_argument("--file", dest="target_file")
     rec.add_argument("--context", dest="rec_context", help="Context text; also applies to --update-rec")
     rec.add_argument("--acceptance")
-    rec.add_argument("--effort", choices=["XS", "S", "M", "L", "XL"])
-    rec.add_argument("--priority", choices=["Critical", "High", "Medium", "Low"])
+    rec.add_argument("--effort", choices=rec_choices("effort"))
+    rec.add_argument("--priority", choices=rec_choices("priority"))
     rec.add_argument("--source")
-    rec.add_argument("--risk", choices=["low", "medium", "high"])
+    rec.add_argument("--risk", choices=rec_choices("risk"))
     rec.add_argument("--tags", nargs="*", default=None)
     rec.add_argument("--dependencies", nargs="*", default=None)
     rec.add_argument("--verification")
@@ -205,7 +212,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # update-rec fields
     upd = parser.add_argument_group("--update-rec fields")
-    upd.add_argument("--status", choices=["open", "closed", "failed", "declined", "superseded"])
+    upd.add_argument("--status", choices=rec_choices("status"))
     upd.add_argument("--execution_result", choices=["success", "failure", "manual", "already_implemented"])
     upd.add_argument("--execution_date")
     upd.add_argument("--execution_branch")

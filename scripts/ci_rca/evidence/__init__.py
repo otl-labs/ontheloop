@@ -43,6 +43,7 @@ from scripts.ci_rca.fingerprint import (
     signature_for_declared_detail,
     signature_for_evidence_insufficient,
 )
+from scripts.paths import role_rel
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -68,7 +69,7 @@ def _resolve_bucket() -> str:
     except Exception:
         pass
     try:
-        personal_cfg = ROOT / "config" / "config.personal.yaml"
+        personal_cfg = ROOT / role_rel("config_personal")
         if personal_cfg.exists():
             with personal_cfg.open("r", encoding="utf-8") as f:
                 cfg = yaml.safe_load(f) or {}

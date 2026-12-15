@@ -34,6 +34,7 @@ class Fake:
     def run(self, rid: int, **record: Any) -> None:
         base = {
             "id": rid,
+            "status": "completed",
             "created_at": STAMP,
             "head_branch": "main",
             "path": ts.WORKFLOW_PATH,
@@ -213,3 +214,10 @@ def test_log_get_reads_a_capped_200_body_and_returns_a_302_location(monkeypatch)
     moved.headers["Location"] = "https://logs.example/1"
     monkeypatch.setattr(rec.urllib.request, "build_opener", lambda *_: _Opener(moved))
     assert rec._log_get("https://api.github.com/x", "tok", 2) == (302, "https://logs.example/1", b"")
+
+
+def test_listed_runs_keeps_completed_rows_without_the_status_filter(fake) -> None:
+    fake.run(1, status="completed")
+    fake.run(2, status="in_progress")
+    assert rec.listed_runs("otl-labs/ontheloop", "tok", T0, T1) == {"1"}
+    assert [p for p in fake.paths if "persona-verdict.yml/runs" in p] and all("status=" not in p for p in fake.paths)

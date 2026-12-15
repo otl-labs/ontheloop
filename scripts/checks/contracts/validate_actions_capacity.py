@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from scripts.checks import _common, registry
 from scripts.ci.actions_capacity_contract import CONTRACT_BASENAME, Contract, JobRef, load_contract
+from scripts.paths import role_rel
 
 _CHECK_LABEL = "Actions capacity contract"
 _WORKFLOW_DIR = ".github/workflows/"
@@ -64,7 +65,7 @@ def _check_job(where: str, ref: JobRef, root: Path) -> list[str]:
 
 
 def _registered_sources(root: Path) -> set[str]:
-    path = root / "config" / "agent" / "data_quality" / "source_registry.yaml"
+    path = root / role_rel("source_registry")
     entries = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("entries", [])
     return {str(e.get("canonical_id")) for e in entries if isinstance(e, dict)}
 

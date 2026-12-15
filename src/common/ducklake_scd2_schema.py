@@ -48,7 +48,7 @@ SMOKE_HISTORY_TABLE = "ducklake_smoke_history"
 SMOKE_CURRENT_TABLE = "ducklake_smoke_current"
 
 _FIELD_SEMANTICS_ENV = "DUCKLAKE_FIELD_SEMANTICS_PATH"
-_DEFAULT_FIELD_SEMANTICS_PATH = Path(__file__).resolve().parents[2] / "config" / "lambda" / "ducklake" / "field_semantics.yaml"
+_DEFAULT_FIELD_SEMANTICS_PATH = Path(__file__).resolve().parents[2] / "config" / "ops_verbs" / "field_semantics.yaml"
 
 # SQL-type -> Python type for the schema gate's input-field validation. Extended for the real ops_*
 # column types (T2.19): arrays (tags/dependencies/related_decisions -> list), integers
