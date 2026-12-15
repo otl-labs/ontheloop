@@ -65,14 +65,21 @@ from pathlib import Path
 from typing import Any
 
 from scripts.checks import _common
+from scripts.checks._testpaths import (
+    PYPROJECT_REL,
+    TestRootsError,
+    collapse_roots,
+    declared_test_roots,
+    roots_from_pyproject_text,
+)
 from scripts.checks.deps.affected_channels import is_extra_tree_py, new_file_reference_dirs, scan_reference_channels
 from scripts.checks.deps.affected_graph import (
-    _EDITED_TEST_RE,
     _import_closure_channel,
     _is_changed_source_py,
     _is_changed_tests_helper_py,
     _mirror_map_channel,
     _tests_tree_import_closure_channel,
+    edited_test_re,
 )
 from scripts.dependency_graph import _file_to_module
 
@@ -127,15 +134,15 @@ def __getattr__(name: str) -> Path:
 _ADDED_OR_MODIFIED = ("A", "M", "??")
 
 
-def _data_edge_reference_candidates(entries: list[tuple[str, str]]) -> list[tuple[str, str]]:
+def _data_edge_reference_candidates(entries: list[tuple[str, str]], roots: tuple[str, ...]) -> list[tuple[str, str]]:
     """(basename, relpath) candidates for the data-edge channel: any changed non-.py file
     (added/modified/untracked), any DELETED .py file (Incident B: a deleted test file's bytes are
     referenced, by basename, from a surviving meta-test), and any EXTRA-TREE .py file -- one
-    outside src/|scripts/|tests/ (setup.py, .claude/hooks/*.py, .claude/statusline.py), which has
+    outside src/|scripts/|the declared test roots (setup.py, .claude/hooks/*.py, .claude/statusline.py), which has
     no graph node and no mirror-map entry, so a text edge is its only edge to a test at all."""
     candidates: list[tuple[str, str]] = []
     for status, path in entries:
-        if path.endswith(".py") and status != "D" and not is_extra_tree_py(path):
+        if path.endswith(".py") and status != "D" and not is_extra_tree_py(path, roots):
             continue
         candidates.append((Path(path).name, path))
     return candidates
@@ -178,7 +185,9 @@ def _deleted_py_dotted_patterns(entries: list[tuple[str, str]], repo_root: Path)
     return patterns
 
 
-def _data_edge_channel(entries: list[tuple[str, str]], repo_root: Path) -> tuple[set[str], set[str], set[str]]:
+def _data_edge_channel(
+    entries: list[tuple[str, str]], repo_root: Path, roots: tuple[str, ...]
+) -> tuple[set[str], set[str], set[str]]:
     """Single-pass scan of tests/**/test_*.py yielding (precise, mention, directory_reference) hits.
 
     precise: the full candidate PATH appears literally in the text, the candidate's basename
@@ -187,13 +196,14 @@ def _data_edge_channel(entries: list[tuple[str, str]], repo_root: Path) -> tuple
     token (see _dotted_token_pattern).
     mention / directory_reference: see scripts/checks/deps/affected_channels.py.
     """
-    candidates = _data_edge_reference_candidates(entries)
+    candidates = _data_edge_reference_candidates(entries, roots)
     dotted_patterns = _deleted_py_dotted_patterns(entries, repo_root)
     directory_paths = new_file_reference_dirs(entries)
     if not candidates and not dotted_patterns and not directory_paths:
         return set(), set(), set()
     return scan_reference_channels(
         repo_root,
+        roots,
         path_literals=[relpath for _basename, relpath in candidates],
         quoted_patterns=[_quoted_token_pattern(basename) for basename, _relpath in candidates] + dotted_patterns,
         mention_basenames=[basename for basename, _relpath in candidates],
@@ -204,12 +214,16 @@ def _data_edge_channel(entries: list[tuple[str, str]], repo_root: Path) -> tuple
 _AUTOUSE_RE = re.compile(r"autouse\s*=\s*True")
 
 
-def _is_forcing_conftest(path: str, repo_root: Path) -> bool:
+def _is_root_conftest(path: str, roots: tuple[str, ...]) -> bool:
+    return any(path == f"{root}/conftest.py" for root in roots)
+
+
+def _is_forcing_conftest(path: str, repo_root: Path, roots: tuple[str, ...]) -> bool:
     """VTS-03: a conftest FORCES its subtree into protected/uncapped scope if it is the root
     tests/conftest.py (whose fixtures apply repo-wide, so its subtree IS the whole suite) or its
     text declares an autouse fixture (autouse=True applies to every test collected under it, so a
     change can alter EVERY test's behavior in its subtree, not just tests that import it)."""
-    if path == "tests/conftest.py":
+    if _is_root_conftest(path, roots):
         return True
     try:
         text = (repo_root / path).read_text(encoding="utf-8")
@@ -218,7 +232,9 @@ def _is_forcing_conftest(path: str, repo_root: Path) -> bool:
     return _AUTOUSE_RE.search(text) is not None
 
 
-def _conftest_subtree_channel(entries: list[tuple[str, str]], repo_root: Path) -> tuple[set[str], set[str]]:
+def _conftest_subtree_channel(
+    entries: list[tuple[str, str]], repo_root: Path, roots: tuple[str, ...]
+) -> tuple[set[str], set[str]]:
     """A changed (added/modified) tests/**/conftest.py selects every test_*.py in its subtree --
     pytest imports a conftest for every test collected beneath it, a real structural dependency,
     not a heuristic, so BOTH buckets returned here are protected/uncapped by the caller (W2-D,
@@ -238,12 +254,12 @@ def _conftest_subtree_channel(entries: list[tuple[str, str]], repo_root: Path) -
             continue
         if Path(path).name != "conftest.py":
             continue
-        if not (path == "tests/conftest.py" or path.startswith("tests/")):
+        if not path.startswith(tuple(root + "/" for root in roots)):
             continue
         conftest_dir = (repo_root / path).parent
         if not conftest_dir.is_dir():
             continue
-        bucket = forcing if _is_forcing_conftest(path, repo_root) else structural
+        bucket = forcing if _is_forcing_conftest(path, repo_root, roots) else structural
         for test_file in sorted(conftest_dir.rglob("test_*.py")):
             bucket.add(test_file.relative_to(repo_root).as_posix())
     return forcing, structural
@@ -280,6 +296,51 @@ def _residue_keep_set(
             depth = layer
             break
     return kept | set(sorted(residue_pool)[: max(cap - protected_size, 0)]), depth
+
+
+def _default_edited_test(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
+
+
+def _git_text(repo_root: Path, *args: str) -> str:
+    result = _common.run(["git", *args], capture_output=True, text=True, encoding="utf-8", cwd=repo_root)
+    if result.returncode != 0:
+        raise TestRootsError(f"git {args[0]} failed while reading the base testpaths")
+    return result.stdout
+
+
+def _base_roots(repo_root: Path) -> tuple[str, ...]:
+    """The declared test roots at the diff base (Decision 159's one base resolver), so a PR cannot narrow its own
+    selection by editing testpaths. A base with no pyproject.toml or no testpaths contributes nothing; an unreadable
+    or invalid base raises TestRootsError (fail closed, the loud fallback runs)."""
+    base = _common.status_diff_base(repo_root)
+    if base is None:
+        raise TestRootsError("no diff base resolves, so the base testpaths cannot be read")
+    if not _git_text(repo_root, "ls-tree", base, "--", PYPROJECT_REL).strip():
+        return ()
+    result = roots_from_pyproject_text(_git_text(repo_root, "show", f"{base}:{PYPROJECT_REL}"), repo_root)
+    if result.state == "invalid":
+        raise TestRootsError(f"base {result.reason}")
+    return result.roots
+
+
+def _resolve_roots(repo_root: Path, entries: list[tuple[str, str]]) -> tuple[str, ...]:
+    head = declared_test_roots(repo_root)
+    if head.state != "declared":
+        raise TestRootsError(head.reason)
+    if not any(path == PYPROJECT_REL for _status, path in entries):
+        return head.roots
+    return collapse_roots(head.roots + _base_roots(repo_root))
+
+
+def _all_test_modules(repo_root: Path, roots: tuple[str, ...]) -> set[str]:
+    return {
+        path.relative_to(repo_root).as_posix()
+        for root in roots
+        for path in sorted((repo_root / root).rglob("test_*.py"))
+        if "__pycache__" not in path.parts and path.is_file()
+    }
 
 
 def _current_sha(repo_root: Path) -> str:
@@ -327,25 +388,40 @@ def derive_affected_tests(
     entries = list(diff_entries)
     sha = _current_sha(root)
 
-    edited_set = sorted({path for status, path in entries if status in _ADDED_OR_MODIFIED and _EDITED_TEST_RE.match(path)})
+    roots: tuple[str, ...] | None
+    roots_error: TestRootsError | None = None
+    try:
+        roots = _resolve_roots(root, entries)
+    except TestRootsError as exc:
+        roots, roots_error = None, exc
+    if roots is not None:
+        edited_re = edited_test_re(roots)
+        edited_set = sorted({path for status, path in entries if status in _ADDED_OR_MODIFIED and edited_re.match(path)})
+    else:
+        edited_set = sorted({path for status, path in entries if status in _ADDED_OR_MODIFIED and _default_edited_test(path)})
 
     if not entries:
         manifest = _empty_manifest(sha, entries, edited_set, time.monotonic() - t0, cap)
         return {"selected": edited_set, "manifest": manifest}
 
     try:
+        if roots is None:
+            raise roots_error or TestRootsError("testpaths are not declared")
         changed_tests_helper_files = [
-            path for status, path in entries if status in _ADDED_OR_MODIFIED and _is_changed_tests_helper_py(path)
+            path for status, path in entries if status in _ADDED_OR_MODIFIED and _is_changed_tests_helper_py(path, roots)
         ]
         changed_source_files = [
-            path for status, path in entries if status in _ADDED_OR_MODIFIED and _is_changed_source_py(path)
+            path for status, path in entries if status in _ADDED_OR_MODIFIED and _is_changed_source_py(path, roots)
         ] + changed_tests_helper_files
 
-        direct, transitive, residue_distance = _import_closure_channel(changed_source_files, root)
-        direct |= _tests_tree_import_closure_channel(changed_tests_helper_files, root)
-        precise_hits, mention_hits, directory_hits = _data_edge_channel(entries, root)
+        direct, transitive, residue_distance = _import_closure_channel(changed_source_files, root, roots)
+        direct |= _tests_tree_import_closure_channel(changed_tests_helper_files, root, roots)
+        precise_hits, mention_hits, directory_hits = _data_edge_channel(entries, root, roots)
         mirror_hits = _mirror_map_channel(changed_source_files, root)
-        conftest_forced_hits, conftest_structural_hits = _conftest_subtree_channel(entries, root)
+        conftest_forced_hits, conftest_structural_hits = _conftest_subtree_channel(entries, root, roots)
+        full_suite_forced = any(status in _ADDED_OR_MODIFIED and _is_root_conftest(path, roots) for status, path in entries)
+        if full_suite_forced:
+            conftest_forced_hits |= _all_test_modules(root, roots)
 
         channel_sets: dict[str, set[str]] = {
             "edited_set": set(edited_set),
@@ -374,7 +450,6 @@ def derive_affected_tests(
 
         selected = sorted(protected | kept_set)
         capped = bool(deferred_residue)
-        full_suite_forced = any(status in _ADDED_OR_MODIFIED and path == "tests/conftest.py" for status, path in entries)
 
         if capped:
             print(

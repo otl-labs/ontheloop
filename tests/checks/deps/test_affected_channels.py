@@ -19,18 +19,18 @@ class TestIsExtraTreePy:
     that quote its basename, but no import-graph node and no dedicated channel)."""
 
     def test_repo_edge_python_files_are_extra_tree(self) -> None:
-        assert ac.is_extra_tree_py("setup.py")
-        assert ac.is_extra_tree_py(".claude/hooks/edit_scope_guard.py")
-        assert ac.is_extra_tree_py(".claude/statusline.py")
+        assert ac.is_extra_tree_py("setup.py", ("tests",))
+        assert ac.is_extra_tree_py(".claude/hooks/edit_scope_guard.py", ("tests",))
+        assert ac.is_extra_tree_py(".claude/statusline.py", ("tests",))
 
     def test_first_party_trees_are_not_extra_tree(self) -> None:
-        assert not ac.is_extra_tree_py("scripts/validate.py")
-        assert not ac.is_extra_tree_py("src/common/config.py")
-        assert not ac.is_extra_tree_py("tests/test_validate.py")
+        assert not ac.is_extra_tree_py("scripts/validate.py", ("tests",))
+        assert not ac.is_extra_tree_py("src/common/config.py", ("tests",))
+        assert not ac.is_extra_tree_py("tests/test_validate.py", ("tests",))
 
     def test_non_python_is_not_extra_tree(self) -> None:
-        assert not ac.is_extra_tree_py("docs/DECISIONS.md")
-        assert not ac.is_extra_tree_py(".github/workflows/ci.yml")
+        assert not ac.is_extra_tree_py("docs/DECISIONS.md", ("tests",))
+        assert not ac.is_extra_tree_py(".github/workflows/ci.yml", ("tests",))
 
 
 class TestMentionPattern:
@@ -176,10 +176,10 @@ class TestScanTestTexts:
         (tmp_path / "tests" / "pkg" / "test_a.py").write_text("body\n", encoding="utf-8")
         (tmp_path / "tests" / "__pycache__").mkdir()
         (tmp_path / "tests" / "__pycache__" / "test_b.py").write_text("cached\n", encoding="utf-8")
-        assert list(ac.scan_test_texts(tmp_path)) == [("tests/pkg/test_a.py", "body\n")]
+        assert list(ac.scan_test_texts(tmp_path, ("tests",))) == [("tests/pkg/test_a.py", "body\n")]
 
     def test_missing_tests_dir_yields_nothing(self, tmp_path: Path) -> None:
-        assert list(ac.scan_test_texts(tmp_path)) == []
+        assert list(ac.scan_test_texts(tmp_path, ("tests",))) == []
 
     def test_unreadable_entry_is_skipped_without_losing_its_siblings(self, tmp_path: Path) -> None:
         """A .py-suffixed directory is what rglob hands back for a stray build artifact; reading
@@ -187,14 +187,14 @@ class TestScanTestTexts:
         (tmp_path / "tests").mkdir()
         (tmp_path / "tests" / "test_artifact.py").mkdir()
         (tmp_path / "tests" / "test_a.py").write_text("body\n", encoding="utf-8")
-        assert list(ac.scan_test_texts(tmp_path)) == [("tests/test_a.py", "body\n")]
+        assert list(ac.scan_test_texts(tmp_path, ("tests",))) == [("tests/test_a.py", "body\n")]
 
     def test_only_test_modules_are_scanned(self, tmp_path: Path) -> None:
         pkg = tmp_path / "tests" / "pkg"
         pkg.mkdir(parents=True)
         for name in ("test_a.py", "conformance_suite.py", "helper.py", "conftest.py"):
             (pkg / name).write_text("x\n", encoding="utf-8")
-        assert [rel for rel, _ in ac.scan_test_texts(tmp_path)] == ["tests/pkg/test_a.py"]
+        assert [rel for rel, _ in ac.scan_test_texts(tmp_path, ("tests",))] == ["tests/pkg/test_a.py"]
 
     def test_test_module_glob_matches_pyproject_python_files(self) -> None:
         import tomllib
@@ -218,6 +218,7 @@ class TestScanReferenceChannels:
         self._repo(tmp_path, test_quoted='CFG = "thing.yaml"\n', test_prose='"""reads thing.yaml here."""\n')
         precise, mention, dirref = ac.scan_reference_channels(
             tmp_path,
+            ("tests",),
             path_literals=["config/thing.yaml"],
             quoted_patterns=[re.compile(r"['\"]([^'\"]*/)?thing\.yaml['\"]")],
             mention_basenames=["thing.yaml"],
@@ -231,6 +232,7 @@ class TestScanReferenceChannels:
         self._repo(tmp_path, test_dir_scanner='D = ROOT / ".github/workflows"\n')
         precise, mention, dirref = ac.scan_reference_channels(
             tmp_path,
+            ("tests",),
             path_literals=[],
             quoted_patterns=[],
             mention_basenames=[],

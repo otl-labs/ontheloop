@@ -19,6 +19,7 @@ from typing import Any, Iterator
 
 import yaml
 
+from scripts.checks import _common
 from scripts.checks.deps import fast_tier_harness_capture, fast_tier_harness_support
 from scripts.history_scrub.commit_map import CommitMap
 
@@ -450,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
             f"Corpus valid: base={corpus.base_sha} implementation={len(corpus.cases)} predictor={len(corpus.predictor_pairs)}"
         )
         return 0
-    repo_root = Path(__file__).resolve().parents[3]
+    repo_root = _common.ROOT
     result = run_comparison(
         repo_root, corpus, args.baseline_ref, args.candidate_ref, args.output, set(args.cases or []) or None
     )

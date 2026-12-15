@@ -23,6 +23,7 @@ import ast
 import fnmatch
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 
 _VERIFIER_BASE_NAME = "Verifier"
 
@@ -123,7 +124,7 @@ def validate_verifier_same_pr_guard(failed: list[str]) -> None:
     at all, regardless of what it declares.
     """
     print("\n=== Verifier same-PR guard (T3.1) ===")
-    verifiers_dir = _common.ROOT / "scripts" / "verifiers"
+    verifiers_dir = _common.ROOT / role_rel("verifiers")
     if not verifiers_dir.is_dir():
         print("  scripts/verifiers/ not found -- skip.")
         registry.skipped("scripts/verifiers/ not found")

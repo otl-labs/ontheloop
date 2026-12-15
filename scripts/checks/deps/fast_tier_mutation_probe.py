@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from scripts.checks import _common
 from scripts.verification_graduation import git_worktree
 
 
@@ -146,7 +147,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     probes = load_manifest(args.manifest)
-    repo_root = Path(__file__).resolve().parents[3]
+    repo_root = _common.ROOT
     result = run_probe(repo_root, probes, args.baseline_ref, args.candidate_ref, args.output)
     print(f"Mutation probe written: {args.output} ({result['probe_count']} mutation(s), all caught)")
     return 0

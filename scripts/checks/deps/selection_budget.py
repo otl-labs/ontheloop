@@ -26,8 +26,9 @@ its shared-aggregate deadline model. It is recorded because NON_TEST_BUDGET_SECO
 DOMINATE it -- a check sanctioned to consume the whole outer budget would make the two jointly
 unsatisfiable -- and because the breach diagnostic prints replay_s beside it. It is pinned equal to
 its source by a test rather than imported: importing that check's defining module here would trade
-this module's stdlib purity (and validate.py's eager import of it) for a coupling the pin already
-covers.
+this module's purity (and validate.py's eager import of it) for a coupling the pin already
+covers. The module imports scripts.checks._common, so pyyaml (and no other third-party package) is
+needed at module scope; every validate job installs it.
 
 Test-half allowance, measured-cost (Decision 208 point 1, amends 182 point 1): the retired
 ``max(180, 2.0 x min(n_selected, census))`` never distinguished two similar-count selections of
@@ -59,6 +60,10 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+
+from scripts.checks import _common
+from scripts.checks._testpaths import declared_test_roots
+from scripts.paths import ProjectRootNotFound
 
 # The two budgets the fast tier asserts on, the derived ceiling they are bounded by, and the floor
 # total they sum to. Re-derived in Decision 208 from the recorded pr-validate population (193
@@ -177,14 +182,18 @@ class BudgetVerdict:
 
 
 def count_test_modules(root: Path | str | None = None) -> int:
-    """Census of test modules on disk (tests/**/test_*.py) -- the sanity floor under the breadth
+    """Census of test modules on disk (<declared test root>/**/test_*.py) -- the sanity floor under the breadth
     allowance, so an over-selecting or corrupted selector cannot inflate its own allowance past
-    what the repository could actually run. stdlib rglob; never raises on a missing tree."""
-    base = Path(root) if root is not None else Path(__file__).resolve().parents[3]
-    tests_dir = base / "tests"
-    if not tests_dir.is_dir():
+    what the repository could actually run. stdlib rglob; never raises: undeclared or invalid testpaths, a
+    missing tree and an unreachable project all count 0 (the loud signal is the derivation fallback)."""
+    try:
+        base = Path(root) if root is not None else _common.ROOT
+    except ProjectRootNotFound:
         return 0
-    return sum(1 for _ in tests_dir.rglob("test_*.py"))
+    declared = declared_test_roots(base)
+    if declared.state != "declared":
+        return 0
+    return sum(1 for rel in declared.roots for _ in (base / rel).rglob("test_*.py"))
 
 
 def test_execution_allowance(n_selected: int, census: int | None = None) -> float:
@@ -464,7 +473,8 @@ def _paths_from_plan(plan_path: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Plan-time reporter. Exits 0 on every path -- it is a report, never a gate."""
+    """Plan-time reporter. Exits 0 on every path but one -- it is a report, never a gate -- and 2 when the
+    project's pytest testpaths are undeclared or invalid (the census would read 0)."""
     parser = argparse.ArgumentParser(
         prog="python -m scripts.checks.deps.selection_budget",
         description="Report a candidate scope's measured selection breadth and the fast-tier outcome it predicts.",
@@ -487,7 +497,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=None, help="repository root (defaults to this file's repo)")
     args = parser.parse_args(argv)
 
-    root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parents[3]
+    root = Path(args.root).resolve() if args.root else _common.ROOT
+    declared = declared_test_roots(root)
+    if declared.state != "declared":
+        print(f"testpaths {declared.state}: {declared.reason}")
+        return 2
     paths = list(args.paths)
     if args.plan:
         plan_path = Path(args.plan)

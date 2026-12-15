@@ -23,18 +23,18 @@ class TestChangedPathPredicates:
     """The admission rule deciding which changed paths the graph channels may follow."""
 
     def test_source_py_predicate_admits_only_non_test_src_and_scripts(self) -> None:
-        assert ag._is_changed_source_py("scripts/foo.py")
-        assert ag._is_changed_source_py("src/pkg/bar.py")
-        assert not ag._is_changed_source_py("scripts/foo.yaml"), "not a .py file"
-        assert not ag._is_changed_source_py("docs/foo.py"), "outside src/ and scripts/"
-        assert not ag._is_changed_source_py("tests/test_foo.py"), "a test file is the edited set"
+        assert ag._is_changed_source_py("scripts/foo.py", ("tests",))
+        assert ag._is_changed_source_py("src/pkg/bar.py", ("tests",))
+        assert not ag._is_changed_source_py("scripts/foo.yaml", ("tests",)), "not a .py file"
+        assert not ag._is_changed_source_py("docs/foo.py", ("tests",)), "outside src/ and scripts/"
+        assert not ag._is_changed_source_py("tests/test_foo.py", ("tests",)), "a test file is the edited set"
 
     def test_tests_helper_predicate_admits_only_non_test_non_conftest_tests_py(self) -> None:
-        assert ag._is_changed_tests_helper_py("tests/fixtures/helper.py")
-        assert not ag._is_changed_tests_helper_py("tests/fixtures/helper.yaml"), "not a .py file"
-        assert not ag._is_changed_tests_helper_py("scripts/helper.py"), "outside tests/"
-        assert not ag._is_changed_tests_helper_py("tests/test_helper.py"), "a test file is the edited set"
-        assert not ag._is_changed_tests_helper_py("tests/pkg/conftest.py"), "conftest has its own channel"
+        assert ag._is_changed_tests_helper_py("tests/fixtures/helper.py", ("tests",))
+        assert not ag._is_changed_tests_helper_py("tests/fixtures/helper.yaml", ("tests",)), "not a .py file"
+        assert not ag._is_changed_tests_helper_py("scripts/helper.py", ("tests",)), "outside tests/"
+        assert not ag._is_changed_tests_helper_py("tests/test_helper.py", ("tests",)), "a test file is the edited set"
+        assert not ag._is_changed_tests_helper_py("tests/pkg/conftest.py", ("tests",)), "conftest has its own channel"
 
 
 class TestModuleToTestPath:
@@ -42,28 +42,28 @@ class TestModuleToTestPath:
 
     def test_non_test_shaped_module_returns_none(self, tmp_path: Path) -> None:
         """A package or non-test module never reconstructs to a test path."""
-        assert ag._module_to_test_path("tests.pkg", tmp_path) is None
-        assert ag._module_to_test_path("scripts.checks.registry", tmp_path) is None
+        assert ag._module_to_test_path("tests.pkg", tmp_path, ("tests",)) is None
+        assert ag._module_to_test_path("scripts.checks.registry", tmp_path, ("tests",)) is None
 
     def test_test_shaped_module_absent_from_disk_returns_none(self, tmp_path: Path) -> None:
         """The regex matches but nothing is there -- a stale graph node, not a selectable test."""
-        assert ag._module_to_test_path("tests.foo.test_ghost", tmp_path) is None
+        assert ag._module_to_test_path("tests.foo.test_ghost", tmp_path, ("tests",)) is None
 
     def test_test_shaped_module_present_on_disk_returns_its_relative_path(self, tmp_path: Path) -> None:
         _write(tmp_path, "tests/foo/test_real.py", "def test_x():\n    assert True\n")
-        assert ag._module_to_test_path("tests.foo.test_real", tmp_path) == "tests/foo/test_real.py"
+        assert ag._module_to_test_path("tests.foo.test_real", tmp_path, ("tests",)) == "tests/foo/test_real.py"
 
 
 class TestImportClosureChannel:
     """The reverse-BFS channel: direct importers, transitive residue, and the distance rank."""
 
     def test_no_candidates_skips_the_graph_build_entirely(self, tmp_path: Path) -> None:
-        assert ag._import_closure_channel([], tmp_path) == (set(), set(), {})
+        assert ag._import_closure_channel([], tmp_path, ("tests",)) == (set(), set(), {})
 
     def test_changed_file_with_no_graph_node_contributes_nothing(self, tmp_path: Path) -> None:
         """A path that maps to a dotted name absent from the graph is skipped, not an error."""
         _write(tmp_path, "scripts/placeholder.py", "x = 1\n")
-        assert ag._import_closure_channel(["scripts/does_not_exist.py"], tmp_path) == (set(), set(), {})
+        assert ag._import_closure_channel(["scripts/does_not_exist.py"], tmp_path, ("tests",)) == (set(), set(), {})
 
     def test_direct_transitive_and_distance_are_split_by_import_hops(self, tmp_path: Path) -> None:
         """A direct importer is 1 hop; its own importer is 2 and lands in the residue."""
@@ -72,7 +72,7 @@ class TestImportClosureChannel:
         _write(tmp_path, "tests/test_direct.py", "from scripts.base import do\n\ndef test_d():\n    do()\n")
         _write(tmp_path, "tests/test_indirect.py", "from scripts.mid import mid\n\ndef test_i():\n    mid()\n")
 
-        direct, transitive, distance = ag._import_closure_channel(["scripts/base.py"], tmp_path)
+        direct, transitive, distance = ag._import_closure_channel(["scripts/base.py"], tmp_path, ("tests",))
 
         assert direct == {"tests/test_direct.py"}
         assert transitive == {"tests/test_indirect.py"}
@@ -85,10 +85,10 @@ class TestImportClosureChannel:
         _write(tmp_path, "scripts/mid.py", "from scripts.base import do\n\ndef mid():\n    do()\n")
         _write(tmp_path, "tests/test_far.py", "from scripts.mid import mid\n\ndef test_f():\n    mid()\n")
 
-        _, _, far_only = ag._import_closure_channel(["scripts/base.py"], tmp_path)
+        _, _, far_only = ag._import_closure_channel(["scripts/base.py"], tmp_path, ("tests",))
         assert far_only == {"tests/test_far.py": 2}
 
-        direct, _, both = ag._import_closure_channel(["scripts/base.py", "scripts/mid.py"], tmp_path)
+        direct, _, both = ag._import_closure_channel(["scripts/base.py", "scripts/mid.py"], tmp_path, ("tests",))
         assert both == {"tests/test_far.py": 1}, "the nearer changed module sets the distance"
         assert direct == {"tests/test_far.py"}
 
@@ -126,15 +126,15 @@ class TestTestsTreeImportClosureChannel:
 
     def test_no_candidates_skips_the_scan(self, tmp_path: Path) -> None:
         _write(tmp_path, "tests/test_a.py", "def test_a():\n    assert True\n")
-        assert ag._tests_tree_import_closure_channel([], tmp_path) == set()
+        assert ag._tests_tree_import_closure_channel([], tmp_path, ("tests",)) == set()
 
     def test_absent_tests_tree_skips_the_scan(self, tmp_path: Path) -> None:
-        assert ag._tests_tree_import_closure_channel(["tests/fixtures/helper.py"], tmp_path) == set()
+        assert ag._tests_tree_import_closure_channel(["tests/fixtures/helper.py"], tmp_path, ("tests",)) == set()
 
     def test_candidate_resolving_to_no_dotted_name_skips_the_scan(self, tmp_path: Path) -> None:
         """Nothing to match against, so the scan is skipped rather than matched against {}."""
         _write(tmp_path, "tests/test_a.py", "def test_a():\n    assert True\n")
-        assert ag._tests_tree_import_closure_channel(["notes.txt"], tmp_path) == set()
+        assert ag._tests_tree_import_closure_channel(["notes.txt"], tmp_path, ("tests",)) == set()
 
     def test_direct_importers_are_selected_and_others_are_not(self, tmp_path: Path) -> None:
         _write(tmp_path, "tests/fixtures/helper.py", "VALUE = 1\n")
@@ -150,7 +150,7 @@ class TestTestsTreeImportClosureChannel:
         )
         _write(tmp_path, "tests/test_unrelated.py", "def test_y():\n    assert True\n")
 
-        assert ag._tests_tree_import_closure_channel(["tests/fixtures/helper.py"], tmp_path) == {
+        assert ag._tests_tree_import_closure_channel(["tests/fixtures/helper.py"], tmp_path, ("tests",)) == {
             "tests/test_from_importer.py",
             "tests/test_plain_importer.py",
         }
@@ -161,7 +161,9 @@ class TestTestsTreeImportClosureChannel:
         _write(tmp_path, "tests/test_real_importer.py", importer)
         _write(tmp_path, "tests/__pycache__/test_stale_importer.py", importer)
 
-        assert ag._tests_tree_import_closure_channel(["tests/fixtures/helper.py"], tmp_path) == {"tests/test_real_importer.py"}
+        assert ag._tests_tree_import_closure_channel(["tests/fixtures/helper.py"], tmp_path, ("tests",)) == {
+            "tests/test_real_importer.py"
+        }
 
     def test_unparseable_test_file_is_skipped_without_losing_its_siblings(self, tmp_path: Path) -> None:
         """Decision 55: one malformed file degrades narrowly, it never takes the scan down."""
@@ -173,7 +175,9 @@ class TestTestsTreeImportClosureChannel:
             "from tests.fixtures.helper import VALUE\n\ndef test_x():\n    assert VALUE\n",
         )
 
-        assert ag._tests_tree_import_closure_channel(["tests/fixtures/helper.py"], tmp_path) == {"tests/test_good.py"}
+        assert ag._tests_tree_import_closure_channel(["tests/fixtures/helper.py"], tmp_path, ("tests",)) == {
+            "tests/test_good.py"
+        }
 
 
 class TestMirrorMapChannel:

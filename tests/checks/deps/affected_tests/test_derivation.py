@@ -16,6 +16,12 @@ import pytest
 
 from scripts.checks.deps import affected_tests as at
 from tests.fixtures.affected_tests_helpers import write_file as _write
+from tests.fixtures.declared_testpaths import declare_testpaths
+
+
+@pytest.fixture(autouse=True)
+def _declared_testpaths(tmp_path: Path) -> None:
+    declare_testpaths(tmp_path, "tests")
 
 
 class TestAdditiveOnlyInvariant:

@@ -25,6 +25,7 @@ from typing import Callable
 
 from scripts.checks import _common, registry
 from scripts.checks import _weakening_ast as wa
+from scripts.paths import contract_rel
 
 ReadFn = Callable[[str], "str | None"]
 
@@ -261,7 +262,7 @@ def find_candidates(changed: list[tuple[str, str]], read_base: ReadFn, read_head
 def _review_dispositions() -> dict[str, str]:
     import yaml  # noqa: PLC0415
 
-    contract_path = _common.ROOT / "docs" / "contracts" / "implement-scope-boundary.yaml"
+    contract_path = _common.ROOT / contract_rel("implement-scope-boundary.yaml")
     try:
         doc = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):

@@ -26,7 +26,10 @@ import pytest
 from scripts.checks.deps import module_cost_table as mct
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_TABLE_PATH = _REPO_ROOT / mct.TABLE_RELATIVE_PATH
+
+
+def _table_path() -> Path:
+    return _REPO_ROOT / mct.table_relative_path()
 
 
 def _forced_read() -> mct.CostTableRead:
@@ -34,7 +37,7 @@ def _forced_read() -> mct.CostTableRead:
     if state == "unreadable":
         return mct.CostTableRead("unreadable", {}, 0.0)
     if state == "ok":
-        table = json.loads(_TABLE_PATH.read_text(encoding="utf-8"))
+        table = json.loads(_table_path().read_text(encoding="utf-8"))
         costs = {str(path): float(seconds) for path, seconds in table["modules"].items()}
         values = list(costs.values())
         default_cost = statistics.quantiles(values, n=10, method="inclusive")[8]

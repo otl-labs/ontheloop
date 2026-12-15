@@ -3,6 +3,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts.checks import registry
 from scripts.checks.verification.validate_verifier_hermeticity import validate_verifier_hermeticity
 
 
@@ -14,6 +15,16 @@ class TestVerifierHermeticity:
         failed: list[str] = []
         validate_verifier_hermeticity(failed)
         assert failed == [], f"Expected no failures against real verifier tree, got: {failed}"
+
+    def test_clean_run_declares_the_verifier_files(self) -> None:
+        """The check declares how many verifier files it parsed, so a clean run is not unaccounted."""
+        registry.pop_declaration()
+        validate_verifier_hermeticity([])
+        declaration = registry.pop_declaration()
+        assert declaration is not None
+        assert declaration.kind == "examined"
+        assert declaration.unit == "verifier files"
+        assert declaration.count > 0
 
     def test_hermetic_declared_with_time_time_fails(self, tmp_path: Path) -> None:
         """A HERMETIC-defaulting class using time.time() is rejected."""

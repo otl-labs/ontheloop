@@ -30,11 +30,12 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.verification import _graduated_rerun_nodes as nodes
-from scripts.checks.verification.validate_known_red_shrinks import KNOWN_RED_REL
+from scripts.checks.verification.validate_known_red_shrinks import known_red_rel
+from scripts.paths import ENV_VAR, release_root
 from scripts.verification_graduation import GraduationError, load_entries, materialize_check_in_tree
 
 RECORD_TIMEOUT_S = 300
-HEAD_ROOT = Path(__file__).resolve().parents[3]
+HEAD_ROOT = release_root()
 _CHILD_SLOTS = frozenset({"command_exit_zero", "command_output_matches", "metric_under_threshold", "test_selector"})
 _MODULE = "scripts.checks.verification.validate_graduated_rerun"
 _PYTEST_HEADS = ("bin/venv-python", "python")
@@ -120,7 +121,7 @@ def _run_child_with_stub(row: dict, root: Path, stub_dir: str) -> tuple[bool, st
         encoding="utf-8",
         errors="replace",
         start_new_session=True,
-        env={**os.environ, "PATH": stub_dir + os.pathsep + os.environ.get("PATH", "")},
+        env={**os.environ, "PATH": stub_dir + os.pathsep + os.environ.get("PATH", ""), ENV_VAR: str(root)},
     )
     try:
         out, err = proc.communicate(timeout=RECORD_TIMEOUT_S)
@@ -184,15 +185,16 @@ def live_ids(root: Path) -> set[str]:
 
 
 def _load_known_red(root: Path) -> tuple[list[str] | None, str]:
-    path = root / KNOWN_RED_REL
+    known_red = known_red_rel()
+    path = root / known_red
     if not path.is_file():
-        return None, f"{KNOWN_RED_REL} is missing"
+        return None, f"{known_red} is missing"
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         entries = data["entries"]
         ids = [e["check_id"] for e in entries]
     except (yaml.YAMLError, KeyError, TypeError):
-        return None, f"{KNOWN_RED_REL} is malformed (expected entries: [{{check_id, owner_rec, entered_at}}])"
+        return None, f"{known_red} is malformed (expected entries: [{{check_id, owner_rec, entered_at}}])"
     return ids, ""
 
 
