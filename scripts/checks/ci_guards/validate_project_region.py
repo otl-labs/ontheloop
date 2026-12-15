@@ -37,6 +37,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 
 # (?<![\w-]) / (?![\w-]) keep this from matching inside a longer token such as the Neon region id
 # aws-eu-west-2 (there, "eu-west-2" is immediately preceded by a hyphen, so the lookbehind blocks
@@ -89,7 +90,7 @@ def _tf_hcl_files() -> list[Path]:
 
 
 def _check_region_file(violations: list[str]) -> str | None:
-    region_file = _common.ROOT / "config" / "aws-region"
+    region_file = _common.ROOT / role_rel("aws_region")
     if not region_file.is_file():
         violations.append("config/aws-region: R1 file is missing.")
         return None

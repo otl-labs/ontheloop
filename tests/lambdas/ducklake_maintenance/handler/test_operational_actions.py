@@ -192,10 +192,14 @@ def _merge_ops_semantics() -> dict:
                 "current_table": "ops_decisions_current",
             },
         },
-        "maintenance_policy": {
-            "scd2": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL},
-            "append_only": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL},
-            "control": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL},
+        "adapters": {
+            "ducklake": {
+                "maintenance_policy": {
+                    "scd2": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL},
+                    "append_only": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL},
+                    "control": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL},
+                }
+            }
         },
     }
 
@@ -324,7 +328,13 @@ _TELEMETRY_DISCOVERED = ["telemetry_sessions", "telemetry_agents"]
 def _telemetry_semantics() -> dict:
     return {
         "ops_tables": {},
-        "maintenance_policy": {"append_only": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL}},
+        "adapters": {
+            "ducklake": {
+                "maintenance_policy": {
+                    "append_only": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL}
+                }
+            }
+        },
     }
 
 

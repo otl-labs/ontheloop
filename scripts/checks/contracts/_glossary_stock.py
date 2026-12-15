@@ -17,9 +17,9 @@ import yaml
 from scripts import decisions_md
 from scripts.checks import _common
 from scripts.checks.contracts import _glossary_words
+from scripts.paths import role_rel
 
 _DATE = "[0-9]{4}-[0-9]{2}-[0-9]{2}"
-_DECISION_FILES = ("DECISIONS.md", "DECISIONS_ARCHIVE.md")
 
 
 def note_pattern(note: str) -> re.Pattern[str]:
@@ -29,8 +29,8 @@ def note_pattern(note: str) -> re.Pattern[str]:
 
 def _entries(root: Path) -> dict[int, list[str]]:
     found: dict[int, list[str]] = {}
-    for name in _DECISION_FILES:
-        path = root / "docs" / name
+    for rel in (role_rel("decisions"), role_rel("decisions_archive")):
+        path = root / rel
         if not path.is_file():
             continue
         for heading, block in decisions_md.iter_decision_sections(path.read_text(encoding="utf-8", errors="replace")):

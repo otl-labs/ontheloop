@@ -64,7 +64,7 @@
 #   .claude/hooks/session_start_precommit.sh -- re-wires the pre-commit .git hook (every session; .git/hooks does not survive a fresh clone).
 #
 # What it does:
-#   1. Creates .venv with python3.12.
+#   1. Creates .venv with the python<MAJOR.MINOR> that .python-version names.
 #   2. Installs uv (fast pip replacement); falls back to pip if install fails.
 #   2b. Installs bin/aws-proxy-placeholder-credentials to ~/.local/bin (credential_process target).
 #   3. Installs AWS CLI v2.
@@ -93,15 +93,25 @@ cd "$REPO_ROOT"
 
 log() { printf '[setup] %s\n' "$*"; }
 
-# 1. Python 3.12 venv ---------------------------------------------------------
+# 1. Python venv (version from .python-version) -------------------------------
 t0=$SECONDS
 if [ ! -x .venv/bin/python ]; then
-    if ! command -v python3.12 >/dev/null 2>&1; then
-        log "ERROR: python3.12 not found on PATH" >&2
+    version_line=""
+    if [ -r .python-version ]; then
+        IFS= read -r version_line < .python-version || true
+    fi
+    version_line="${version_line%$'\r'}"
+    if [[ ! "$version_line" =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]]; then
+        log "ERROR: .python-version is missing or not MAJOR.MINOR[.PATCH]" >&2
         exit 1
     fi
-    log "Creating .venv with $(python3.12 --version)"
-    python3.12 -m venv .venv
+    venv_python="python${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+    if ! command -v "$venv_python" >/dev/null 2>&1; then
+        log "ERROR: $venv_python (named by .python-version) not found on PATH" >&2
+        exit 1
+    fi
+    log "Creating .venv with $("$venv_python" --version)"
+    "$venv_python" -m venv .venv
 else
     log ".venv already present ($(.venv/bin/python --version))"
 fi

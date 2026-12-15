@@ -371,6 +371,7 @@ def test_registered_rendered_and_code_owned() -> None:
     groups = settings["hooks"]["PreToolUse"]
     group = groups[-1]
     assert group["matcher"] == "^(Bash|Monitor|Edit|Write|MultiEdit|NotebookEdit)$"
+    assert set(group["matcher"][2:-2].split("|")) == match.EDIT_TOOLS | {"Bash", "Monitor"}
     assert group["hooks"] == [
         {"type": "command", "command": 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/protected_action_gate.sh"', "timeout": 60}
     ]
@@ -383,6 +384,7 @@ def test_registered_rendered_and_code_owned() -> None:
     rendered = json.loads((REAL_ROOT / ".claude/hooks/hooks.json").read_text(encoding="utf-8"))
     assert rendered == plugin_hooks.render(settings)
     contract = yaml.safe_load((REAL_ROOT / "docs/contracts/protected-actions.yaml").read_text(encoding="utf-8"))
+    assert set(contract["gate"]["tools"]) == match.EDIT_TOOLS | {"Bash", "Monitor"}
     owners = (REAL_ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
     owned = {line.split()[0] for line in owners if line.startswith("/")}
     for module in [*contract["gate"]["modules"], "docs/contracts/protected-actions.yaml"]:

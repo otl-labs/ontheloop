@@ -220,10 +220,12 @@ def create_function(
     region: str = REGION,
 ) -> str:
     """Create one ephemeral function; returns CodeSha256 (the only create-response field read)."""
+    from scripts.build_lambda_config import _build_lambda_runtime  # noqa: PLC0415
+
     client = admin.client("lambda")
     created = client.create_function(
         FunctionName=name,
-        Runtime="python3.12",
+        Runtime=_build_lambda_runtime(),
         Role=role,
         Handler=HANDLER,
         Code={"S3Bucket": BUCKET, "S3Key": zip_key},

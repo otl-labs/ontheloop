@@ -229,6 +229,21 @@ def is_sentinel(text: str) -> bool:
     return any(text.startswith(p) for p in HARNESS_DENIAL_PREFIXES) or text in HARNESS_INTERRUPT_SENTINELS
 
 
+def payload_columns(ctx: Ctx, text: str | None, *, cleaned: bool = False, omitted: Digest | None = None) -> dict[str, Any]:
+    """The payload columns of a transcript row: withheld by policy, oversize identity only, or scrubbed content."""
+    if ctx.content_policy == "withheld":
+        return {"content_omitted_reason": "withheld_by_policy", "content_sha256": EMPTY_SHA256, "content_bytes": 0}
+    if omitted is not None:
+        return {"content_omitted_reason": "oversize", "content_sha256": omitted.sha256, "content_bytes": omitted.size}
+    assert text is not None
+    payload = text if cleaned else clean(text)
+    return {
+        "content": payload,
+        "content_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+        "content_bytes": len(payload.encode("utf-8")),
+    }
+
+
 def _row(
     ctx: Ctx,
     rec: Rec,
@@ -264,18 +279,7 @@ def _row(
         content_truncated=False,
         model=model if isinstance(model, str) else None,
     )
-    if ctx.content_policy == "withheld":
-        row.update(content_omitted_reason="withheld_by_policy", content_sha256=EMPTY_SHA256, content_bytes=0)
-    elif omitted is not None:
-        row.update(content_omitted_reason="oversize", content_sha256=omitted.sha256, content_bytes=omitted.size)
-    else:
-        assert text is not None
-        payload = text if cleaned else clean(text)
-        row.update(
-            content=payload,
-            content_sha256=hashlib.sha256(payload.encode("utf-8")).hexdigest(),
-            content_bytes=len(payload.encode("utf-8")),
-        )
+    row.update(payload_columns(ctx, text, cleaned=cleaned, omitted=omitted))
     return {k: v for k, v in row.items() if v is not None}
 
 

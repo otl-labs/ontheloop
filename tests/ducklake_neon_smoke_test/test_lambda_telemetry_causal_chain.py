@@ -44,7 +44,9 @@ class ProbeDeployment:
         self.catalog = "ducklake_smoke"
         self.served: dict[str, Any] = {"meta_schema": self.catalog, "data_path_is_smoke": True}
         self.bound: Any = dict(self.served)
-        self.health = [{"table_name": t, "record_count": 0, "meta_schema": self.catalog} for t in sorted(gates.HEALTH_TABLES)]
+        self.health = [
+            {"table_name": t, "record_count": 0, "meta_schema": self.catalog} for t in sorted(gates.health_tables())
+        ]
         self.event_function = "agent-platform-ducklake-reader"
         self.projects: dict[str, str] = {}
         self.writes: list[str] = []

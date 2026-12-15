@@ -1,0 +1,637 @@
+# Sidecar for the field_semantics.yaml generator (scripts/schema_to_field_semantics.py).
+# Machine-parseable config data (Decision 86 compliant -- not a prose-architecture doc).
+#
+# Contains four kinds of non-contract content spliced into the generated output:
+#   1. adapters.ducklake (smoke_harness tables/fields/..., connection_settings, maintenance_policy)
+#   2. dormant ops_tables (ops_priority_queue, ops_execution_plans) --
+#      no Class A contract yet; included verbatim in the generated ops_tables block
+#   3. smoke_ops_tables (ops_smoke_events) -- append-only kernel proof (T1.14); no Class A
+#      contract, no current projection (write_mode: append_only); included verbatim
+#   4. contract_table_ops: per-table operational keys not derivable from a Class A contract
+#      (status/entity_id_prefix/id_keyspace/migration_columns for the two contract-backed
+#      tables) PLUS reconcile-governance keys (reconcile_scope/pending_reconcile/reconciled)
+#      for ALL SIX ops tables, contract-backed or not (hotfix follow-up to the 2026-07-24
+#      ops_decisions incident) -- see the block's own header comment below
+#
+# Editable home for all non-contract config.
+# field_semantics.yaml is pure generator output -- edit HERE, then re-run the generator.
+
+adapters:
+  ducklake:
+    # ---------------------------------------------------------------------------
+    # Maintenance policy matrix (compaction-scope-policy-matrix, Decision 191): declares, per table
+    # CLASS x maintenance VERB, whether that verb applies and why. action_merge_ops enumerates the
+    # production catalog UNFILTERED (no naming-convention predicate anywhere in the path), classifies
+    # every discovered table via this same sidecar's write_mode declarations (src/common/
+    # ducklake_maintenance_scope.py::classify_table), then consults this matrix cell to decide whether
+    # to touch it. Both the class universe (scd2 | append_only | control | smoke_harness -- every
+    # distinct write_mode value across ops_tables, PLUS smoke_harness when this sidecar declares a
+    # `tables:` block -- Decision 191 amendment, PLAN-ducklake-smoke-harness-classification) and the
+    # verb universe (VERB_UNIVERSE in ducklake_maintenance_scope.py) are DECLARED independently of
+    # this matrix's own keys -- see
+    # scripts/checks/contracts/validate_maintenance_policy_matrix.py, which fails the build if the
+    # matrix is missing a cell, missing a reason on a false cell, or names a class outside the
+    # declared universe. Regenerates into config/ops_verbs/field_semantics.yaml (the Lambda-
+    # bundled asset) via scripts/schema_to_field_semantics.py's maintenance_policy passthrough --
+    # EDIT HERE, never the generated file.
+    #
+    # CATALOG-WIDE VERBS TAKE NO CELL (production-gc-and-storage-stability, T2.18 c2). This matrix
+    # governs PER-TABLE-SCOPED verbs only -- its production consumers are
+    # scope.resolve_scope, called from src/lambdas/ducklake_maintenance/handler.py's merge_ops
+    # dispatch (verb="merge_ops") and src/lambdas/ducklake_maintenance/partition_actions.py's
+    # action_reconcile_partitions / action_rewrite_partition_layout (verb="reconcile_partitions" /
+    # verb="rewrite_partition_layout", Decision 204) and src/common/ducklake_current_compaction.py's
+    # compact_current_tables, called from merge_ops (verb="rewrite_current_deletes"). gc_ops (the production destructive-GC pass,
+    # src/common/ducklake_gc_ops.py) is
+    # CATALOG-WIDE: its live-set collection enumerates every table unconditionally and its destructive
+    # primitives (expire_snapshots/cleanup_old_files/delete_orphaned_files) take a catalog, not a table
+    # list, so no maintenance_policy cell could ever scope it -- excluding a class from a per-table
+    # cell would not stop that class's files being expired/cleaned/orphan-deleted, it would only narrow
+    # what the G1/G3 guards and referenced_missing can SEE. VERB_UNIVERSE therefore never gains a
+    # gc_ops entry and this matrix never gains a gc_ops column.
+    # ---------------------------------------------------------------------------
+    maintenance_policy:
+      scd2:
+        merge_ops:
+          apply: true
+          reason: >-
+            Standard SCD2 history/current pair; the target of the every-6h non-destructive production
+            compaction cadence (Decision 88 cl.1(iii)).
+        reconcile_partitions:
+          apply: true
+          reason: >-
+            Decision 204: the history/current pair's live partition spec is compared to its declared
+            calendar-day spec and ALTERed on mismatch (no-op-free).
+        rewrite_partition_layout:
+          apply: true
+          reason: >-
+            Decision 204: a history table with legacy-scheme (day-of-month) files is re-laid onto the
+            declared calendar-day scheme under a row-preserving, digest-proven transaction; the verb
+            itself refuses a non-history table (current projections rebuild from history, Decision 81
+            cl.8).
+        rewrite_current_deletes:
+          apply: true
+          reason: >-
+            Decision 88 amended (PLAN-ops-current-table-compaction, rec-5179): the current side's
+            delete-bearing files are rewritten at an explicit delete threshold, proved row- and
+            digest-preserving, before the merge consolidates them; the verb itself skips a history side.
+      append_only:
+        merge_ops:
+          apply: true
+          reason: >-
+            History-only append table (no current projection); its live file count still grows with
+            write volume and benefits from the same non-destructive small-file compaction.
+        reconcile_partitions:
+          apply: true
+          reason: >-
+            Decision 204: same live-vs-declared partition comparison and ALTER as scd2 -- an
+            append-only table has no current projection to compare, only its one history table.
+        rewrite_partition_layout:
+          apply: true
+          reason: >-
+            Decision 204: the append-only table's history-class rows are re-laid onto the declared
+            calendar-day scheme by the same row-preserving, digest-proven transaction as scd2 history.
+        rewrite_current_deletes:
+          apply: false
+          reason: >-
+            An append-only table has no current projection and so no delete files to rewrite.
+      control:
+        merge_ops:
+          apply: true
+          reason: >-
+            rec-3762: a control table's live files also grow with churn -- ops_entity_counters is the
+            writer-owned entity-id allocation serialization point (Decision 84 I-2) and had never been
+            compacted because the naming-convention predicate this plan retires could not match it
+            (measured 2026-09-12: 26.5 percent of the catalog's live file set). Included by declared policy
+            cell, not a naming accident. OCC contention with concurrent allocation is verified
+            empirically by this plan's VP12 (a real merge window vs. a probe file_rec allocation), not
+            assumed away by exclusion.
+        reconcile_partitions:
+          apply: true
+          reason: >-
+            Decision 204: a control table's declared spec is its own identity partition -- comparing it
+            against the live spec still detects drift, even though the identity spec never changes in
+            practice.
+        rewrite_partition_layout:
+          apply: false
+          reason: >-
+            Decision 204: ops_entity_counters is the writer-internal entity-id allocation counter
+            (Decision 84 I-2); its identity partition spec never drifts, and a delete-all rewrite
+            transaction would contend with the same-table allocation serialization the counter exists
+            to provide.
+        rewrite_current_deletes:
+          apply: false
+          reason: >-
+            ops_entity_counters is the writer-internal entity-id allocation counter (Decision 84 I-2);
+            a rewrite would contend with the allocation serialization the counter exists to provide
+            (rec-5201).
+      smoke_harness:
+        merge_ops:
+          apply: true
+          reason: >-
+            Decision 191 amendment (PLAN-ducklake-smoke-harness-classification, rec-3864): bounds the
+            production-resident smoke-harness pair's live-file footprint left by operator-run churn
+            probes (Decision 88 egress). A probe overlapping a :30 pass may fail that one table's
+            merge under Decision 191's per-table isolation, surfacing as MergeOpsPassFailed --
+            accepted.
+        reconcile_partitions:
+          apply: false
+          reason: >-
+            The pair's partition layout is owned by its creator's create_scd2_tables force_recreate
+            from the declared spec and the deploy channel's --lambda-reader gate reads
+            ducklake_smoke_current; its drift is reported read-only (the `skipped` key), never
+            ALTERed.
+        rewrite_partition_layout:
+          apply: false
+          reason: >-
+            Same as reconcile_partitions: the pair's layout is owned by its creator's
+            create_scd2_tables force_recreate, never re-laid by this verb.
+        rewrite_current_deletes:
+          apply: true
+          reason: >-
+            Decision 88 amended (PLAN-ops-current-table-compaction): the production-resident smoke-harness
+            current table is the in-pass canary, compacted first; a probe overlapping the pass may fail
+            that one table under per-table isolation, surfacing as MergeOpsPassFailed -- accepted.
+
+    smoke_harness:
+      # ---------------------------------------------------------------------------
+      # Smoke table definitions (smoke schema drives the test harness)
+      # ---------------------------------------------------------------------------
+      tables:
+        history:
+          name: ducklake_smoke_history
+          purpose: append source-of-truth; one row per logical write attempt; deduplicated by ULID
+          partition: "year(created_timestamp), month(created_timestamp), day(created_timestamp)"
+          partition_timing: ALTER before first write (post-ALTER-only semantics, CD.33 M-5)
+          inlining: "ducklake_default_data_inlining_row_limit = 0 (smoke issue #921)"
+
+        current:
+          name: ducklake_smoke_current
+          purpose: Type-1 write-through projection; one row per rec_id (latest version only)
+          partition: "bucket(8, rec_id)"
+          partition_timing: ALTER before first write
+          inlining: "ducklake_default_data_inlining_row_limit = 0"
+
+      fields:
+        ulid:
+          role: derived
+          sql_type: VARCHAR
+          nullable: false
+          derivation: >
+            Monotonic ULID minted once at op-start via python-ulid, OUTSIDE the OCC-retry loop.
+            Reused unchanged on every retry iteration.
+            Serves as the logical PK of the history table and the idempotency key:
+            MERGE INTO history ON ulid = source.ulid / WHEN NOT MATCHED THEN INSERT.
+          key_role: history logical PK; idempotency dedup key in the MERGE-on-ULID append
+          partition_role: none
+          verified_by: >
+            VP idempotency probe: same op retried N times -> identical ULID in every attempt ->
+            MERGE deduplicates to exactly 1 history row.
+
+        rec_id:
+          role: input
+          sql_type: VARCHAR
+          nullable: false
+          derivation: null
+          description: >
+            Natural key supplied by the caller (e.g. a DynamoDB-allocated recommendation ID).
+            Validated present and non-empty by the schema gate.
+            For new records: must not already exist in the current projection (schema gate validates).
+            For updates: must already exist in current (schema gate validates).
+          key_role: natural key; MERGE key for current write-through projection
+          partition_role: bucket(8, rec_id) on ducklake_smoke_current
+          verified_by: >
+            VP current-uniqueness: same rec_id written twice -> exactly 1 current row,
+            exactly 2 history rows.
+
+        created_timestamp:
+          role: derived
+          sql_type: TIMESTAMP WITH TIME ZONE
+          nullable: false
+          derivation: >
+            High-precision now() minted ONCE at op-start, OUTSIDE the OCC-retry loop.
+            On INSERT (new record): written as the creation time.
+            On UPDATE (existing record): the EXISTING value from current is CARRIED UNCHANGED --
+            it is NEVER re-stamped. This preserves the original insert time across all future versions.
+          key_role: none (non-key)
+          partition_role: year(created_timestamp), month(created_timestamp), day(created_timestamp) on ducklake_smoke_history
+          verified_by: >
+            VP partition probe: two rows sharing a day-of-month across a month/year boundary (e.g.
+            2026-01-24 and 2026-02-24) land in DISTINCT calendar-day partitions, not merged into one
+            day=24 partition (Decision 137) -> date-filter prunes correctly.
+
+        last_updated_timestamp:
+          role: derived
+          sql_type: TIMESTAMP WITH TIME ZONE
+          nullable: false
+          derivation: >
+            High-precision now() minted ONCE at op-start, OUTSIDE the OCC-retry loop.
+            Stable across all retry iterations of the SAME write attempt.
+            Used for SCD2 ordering / tiebreak (together with ulid) to select the latest version.
+          key_role: SCD2 ordering key (tiebreak by ulid when timestamps collide)
+          partition_role: none
+          verified_by: >
+            VP: two retries of the same write -> same last_updated_timestamp in both attempts ->
+            latest-per-rec_id selection in current is deterministic.
+
+        payload:
+          role: input
+          sql_type: VARCHAR
+          nullable: true
+          derivation: null
+          description: >
+            Opaque business field stand-in (smoke table only; real ops_* fields are T2.19).
+            Optional -- may be null. Validated by the schema gate: unknown fields (not in this
+            contract) raise SchemaGateError; mis-typed fields raise SchemaGateError.
+          key_role: none
+          partition_role: none
+          verified_by: >
+            VP schema gate: a write with an unknown field key raises SchemaGateError;
+            a write with a mis-typed payload raises SchemaGateError.
+
+      derivation_timing:
+        mint_outside_retry_loop:
+          - ulid               # monotonic ULID, reused on retry
+          - last_updated_timestamp  # stable timestamp, reused on retry
+        mint_on_first_insert_carry_on_update:
+          - created_timestamp  # minted at op-start; for updates, carried from existing current row
+        input_fields:
+          - rec_id
+          - payload
+
+      partition_transforms:
+        history: "year(created_timestamp), month(created_timestamp), day(created_timestamp)"
+        current: "bucket(8, rec_id)"
+
+    connection_settings:
+      ducklake_default_data_inlining_row_limit: 0
+      autoinstall_known_extensions: false
+      autoload_known_extensions: false
+      custom_extension_repository: ""
+
+    # ---------------------------------------------------------------------------
+    # Dormant ops_* tables (no Class A contract; included verbatim in generator output)
+    # ---------------------------------------------------------------------------
+dormant_ops_tables:
+  ops_priority_queue:
+    status: dormant  # no producer (the retired executor was deleted, rec-5868); current-state is the Decision-70 latest-queue_run set
+    write_boundary: dormant
+    merge_key: rec_id
+    history_table: ops_priority_queue_history
+    current_table: ops_priority_queue_current
+    partition:
+      history: "year(created_timestamp), month(created_timestamp), day(created_timestamp)"
+      current: "bucket(8, rec_id)"
+    columns:
+      ulid: {role: derived, sql_type: VARCHAR, nullable: false}
+      rec_id: {role: input, sql_type: VARCHAR, nullable: false}
+      queue_run_id: {role: input, sql_type: VARCHAR, nullable: true}
+      rank: {role: input, sql_type: BIGINT, nullable: true}
+      mode: {role: input, sql_type: VARCHAR, nullable: true}
+      compound_with: {role: input, sql_type: "VARCHAR[]", nullable: true}
+      gates: {role: input, sql_type: "VARCHAR[]", nullable: true}
+      created_timestamp: {role: derived, sql_type: "TIMESTAMP WITH TIME ZONE", nullable: false}
+      last_updated_timestamp: {role: derived, sql_type: "TIMESTAMP WITH TIME ZONE", nullable: false}
+
+  ops_execution_plans:
+    status: live  # T2.26 c9: DuckLake migration landed; no producer since the retired executor was deleted, rec-5868 (table lands empty)
+    write_boundary: dormant
+    merge_key: rec_id
+    history_table: ops_execution_plans_history
+    current_table: ops_execution_plans_current
+    partition:
+      history: "year(created_timestamp), month(created_timestamp), day(created_timestamp)"
+      current: "bucket(8, rec_id)"
+    columns:
+      ulid: {role: derived, sql_type: VARCHAR, nullable: false}
+      rec_id: {role: input, sql_type: VARCHAR, nullable: false}
+      revision: {role: input, sql_type: BIGINT, nullable: false}
+      status: {role: input, sql_type: VARCHAR, nullable: false}
+      model: {role: input, sql_type: VARCHAR, nullable: true}
+      tokens_used: {role: input, sql_type: BIGINT, nullable: true}
+      prompt_hash: {role: input, sql_type: VARCHAR, nullable: true}
+      slug: {role: input, sql_type: VARCHAR, nullable: true}
+      planning_session_id: {role: input, sql_type: VARCHAR, nullable: true}
+      steps: {role: input, sql_type: VARCHAR, nullable: true}
+      critique_history: {role: input, sql_type: VARCHAR, nullable: true}
+      plan_text: {role: input, sql_type: VARCHAR, nullable: true}
+      # Required for ANY write_ops/file_ops write to land: the writer handler unconditionally
+      # injects _contract_version server-side (src/lambdas/ducklake_writer/handler.py
+      # action_write_ops/action_file_ops) before the schema gate validates the full record, for
+      # every ops table -- not just the Class A contract-backed ones. Discovered live (VP step 10
+      # write-path smoke, T2.26 c9): a write to a table missing this column 422s.
+      _contract_version: {role: input, sql_type: VARCHAR, nullable: true}
+      created_timestamp: {role: derived, sql_type: "TIMESTAMP WITH TIME ZONE", nullable: false}
+      last_updated_timestamp: {role: derived, sql_type: "TIMESTAMP WITH TIME ZONE", nullable: false}
+
+# ---------------------------------------------------------------------------
+# Smoke ops_* tables (append-only kernel proof, T1.14)
+# No Class A contract; write_mode: append_only -> history table only, no current
+# projection (ScdTableSpec.current_table=None). Included verbatim in generator output.
+# ---------------------------------------------------------------------------
+smoke_ops_tables:
+  ops_smoke_events:
+    write_mode: append_only
+    status: smoke
+    merge_key: event_id
+    history_table: ops_smoke_events_history
+    partition:
+      history: "year(created_timestamp), month(created_timestamp), day(created_timestamp)"
+    columns:
+      ulid: {role: derived, sql_type: VARCHAR, nullable: false}
+      event_id: {role: input, sql_type: VARCHAR, nullable: false}
+      event_type: {role: input, sql_type: VARCHAR, nullable: true}
+      payload: {role: input, sql_type: VARCHAR, nullable: true}
+      _contract_version: {role: input, sql_type: VARCHAR, nullable: true}
+      created_timestamp: {role: derived, sql_type: "TIMESTAMP WITH TIME ZONE", nullable: false}
+      last_updated_timestamp: {role: derived, sql_type: "TIMESTAMP WITH TIME ZONE", nullable: false}
+
+# ---------------------------------------------------------------------------
+# Operational keys for ALL SIX ops tables (contract-backed or not)
+#
+# - status/entity_id_prefix/id_keyspace/migration_columns: contract-backed tables only
+#   (ops_recommendations, ops_decisions) -- NOT in the contract; deployment/operational
+#   config owned here in the sidecar.
+# - reconcile_scope/pending_reconcile/reconciled: ALL SIX ops tables. Tracks which physical
+#   ALTER a serving deploy requires vs. which the deployed maintenance function has actually
+#   applied -- the sequencing gap that took ops_decisions hard-down for read AND write on
+#   2026-07-24 (see scripts/checks/ops_governance/validate_reconcile_pending_gate.py). This is
+#   the ONLY home for these three keys that does not leak into the generated, Lambda-bundled
+#   field_semantics.yaml: the dormant_ops_tables / smoke_ops_tables blocks above are spliced
+#   VERBATIM into the generator's output, so keys added there would ship inside four active
+#   Lambda packages.
+#   - reconcile_scope: "ducklake" | "exempt" (with exempt_reason for "exempt") | "telemetry_catalog" (with
+#     scope_reason: the table lives in the production telemetry catalog ducklake_telemetry, so a declared column
+#     reaches it only through the owner-login provision_telemetry_catalog re-run, never reconcile_columns; while its
+#     pending_reconcile is non-empty the governed deploy holds the production telemetry writer and reader, see
+#     validate_reconcile_pending_gate --telemetry-hold, and the ops serving gate ignores it).
+#   - pending_reconcile: {history: [...], current: [...]} -- columns whose physical ALTER on
+#     that physical table is still owed. A current-side entry is invalid for an append_only
+#     table (no current projection exists to reconcile).
+#   - reconciled: {history: {<column>: {at, evidence}}, current: {<column>: {...}}} -- columns
+#     whose physical ALTER has been confirmed applied, keyed with the reconcile_columns
+#     response that justified the clear.
+# ---------------------------------------------------------------------------
+contract_table_ops:
+  ops_recommendations:
+    status: live
+    entity_id_prefix: "rec-"
+    id_keyspace: writer
+    migration_columns:
+      history:
+        context_v2_json: {role: input, sql_type: VARCHAR, nullable: true}
+        provenance_json: {role: input, sql_type: VARCHAR, nullable: true}
+        _contract_version: {role: input, sql_type: VARCHAR, nullable: true}
+      current:
+        context_v2_json: {role: input, sql_type: VARCHAR, nullable: true}
+        provenance_json: {role: input, sql_type: VARCHAR, nullable: true}
+        _contract_version: {role: input, sql_type: VARCHAR, nullable: true}
+    reconcile_scope: ducklake
+    pending_reconcile:
+      history: []
+      current: []
+    reconciled:
+      history:
+        provenance_json: {at: "2026-11-17", evidence: "reconcile_columns(table=ops_recommendations) response: {\"ok\": true, \"action\": \"reconcile_columns\", \"table\": \"ops_recommendations\", \"meta_schema\": \"ducklake_ops\", \"data_path\": \"s3://agent-platform-data-lake/ducklake/\", \"added_history\": [\"provenance_json\"], \"added_current\": [\"provenance_json\"], \"columns_pre_existing\": {\"history\": false, \"current\": false}}"}
+      current:
+        provenance_json: {at: "2026-11-17", evidence: "reconcile_columns(table=ops_recommendations) response: {\"ok\": true, \"action\": \"reconcile_columns\", \"table\": \"ops_recommendations\", \"meta_schema\": \"ducklake_ops\", \"data_path\": \"s3://agent-platform-data-lake/ducklake/\", \"added_history\": [\"provenance_json\"], \"added_current\": [\"provenance_json\"], \"columns_pre_existing\": {\"history\": false, \"current\": false}}"}
+
+  # Control-class table (T2.26 control-table-class-and-counter-conformance): NO entity_id_prefix/
+  # id_keyspace -- this table has no writer-owned entity keyspace of its own (it IS the keyspace
+  # bookkeeping for other tables). reconcile_scope: exempt is GENUINE, not un-migrated: a control
+  # table is a single flat table with no history/current SCD2 split, so there is no physical
+  # ALTER surface for pending_reconcile/reconciled to track (validate_reconcile_pending_gate's
+  # _write_mode/_check_diff_added_column_gap read the GENERATED write_mode: control key -- see
+  # scripts/schema_to_field_semantics.py -- to require zero reconcile sides for this class).
+  ops_entity_counters:
+    status: live
+    reconcile_scope: exempt
+    exempt_reason: >-
+      Control-class table (write_mode: control, T2.26): a single flat table partitioned on
+      counter_name, no history/current SCD2 split -- there is no physical ALTER surface for
+      pending_reconcile/reconciled to track. Its invariants are asserted instead by the
+      ducklake_maintenance control_health verb (docs/contracts/ops_entity_counters.yaml's
+      dq_scope exemption names this health binding).
+    pending_reconcile:
+      history: []
+      current: []
+    reconciled:
+      history: {}
+      current: {}
+
+  ops_decisions:
+    status: live
+    entity_id_prefix: "dec-"
+    id_keyspace: caller
+    reconcile_scope: ducklake
+    pending_reconcile:
+      history: []
+      current: []
+    reconciled:
+      # Closed 2026-07-25: `intent` (PR f0e701d / Decision 151) shipped in the deployed reader/
+      # writer/maintenance spec on 2026-07-24 without the physical ALTER ever landing --
+      # INCIDENT ORIGIN in the plan context. Cleared via the admin-tier reconcile_columns action
+      # against the deployed ducklake_maintenance function (VP step 10); evidence below is that
+      # invocation's full response body.
+      history:
+        intent:
+          at: "2026-07-26"
+          evidence: >-
+            reconcile_columns(table=ops_decisions) response: {"ok": true, "action":
+            "reconcile_columns", "table": "ops_decisions", "meta_schema": "ducklake_ops",
+            "data_path": "s3://agent-platform-data-lake/ducklake/", "added_history": ["intent"],
+            "added_current": ["intent"], "columns_pre_existing": {"history": false, "current":
+            false}}
+      current:
+        intent:
+          at: "2026-07-26"
+          evidence: >-
+            reconcile_columns(table=ops_decisions) response: {"ok": true, "action":
+            "reconcile_columns", "table": "ops_decisions", "meta_schema": "ducklake_ops",
+            "data_path": "s3://agent-platform-data-lake/ducklake/", "added_history": ["intent"],
+            "added_current": ["intent"], "columns_pre_existing": {"history": false, "current":
+            false}}
+
+  # No Class A contract -- status/entity_id_prefix/id_keyspace/migration_columns do not apply.
+  # Schema lives in dormant_ops_tables.ops_priority_queue above; this entry carries ONLY the
+  # reconcile-governance keys (DECLARATION HOME, see block header comment).
+  ops_priority_queue:
+    row_rule_source:
+      disposition: pending_contract
+      owner: "T4.3:c6"
+      reason: >-
+        No Class A contract yet, so no row rules; the writer refuses write_ops, file_ops and update_ops on this table
+        (write_boundary dormant) until docs/contracts/ops_priority_queue.yaml lands and projects (Decision 210 cl.4).
+    reconcile_scope: ducklake  # Decision 84: live DuckLake table (status: dormant above means the table has no producer, not that it is absent)
+    pending_reconcile:
+      history: []
+      current: []
+    reconciled:
+      history: {}
+      current: {}
+
+  # No Class A contract. Schema lives in dormant_ops_tables.ops_execution_plans above (status:
+  # live -- T2.26 c9 DuckLake migration landed 2026-07-21); this entry carries ONLY the
+  # reconcile-governance keys. Classified against docs/ROADMAP-PLATFORM.yaml T2.26 exit
+  # criteria + this table's own sidecar `status`, NOT AGENTS.md (stale here -- rec-2852).
+  ops_execution_plans:
+    row_rule_source:
+      disposition: pending_contract
+      owner: "T4.5:c2"
+      reason: >-
+        No Class A contract yet, so no row rules; the writer refuses write_ops, file_ops and update_ops on this table
+        (write_boundary dormant) until docs/contracts/ops_execution_plans.yaml lands and projects (Decision 210 cl.4).
+    reconcile_scope: ducklake
+    pending_reconcile:
+      history: []
+      current: []
+    reconciled:
+      history: {}
+      current: {}
+
+  # No Class A contract. Schema lives in smoke_ops_tables.ops_smoke_events above. write_mode:
+  # append_only -> no current projection exists (ScdTableSpec.current_table=None), so this
+  # entry is seeded history-only (APPEND-ONLY in the plan context) -- a current-side
+  # pending_reconcile/reconciled entry for this table is rejected by the gate.
+  ops_smoke_events:
+    row_rule_source:
+      disposition: smoke_harness
+      reason: The T1.14 append-only kernel proof; shape rules only, no row-rule contract.
+    reconcile_scope: ducklake
+    pending_reconcile:
+      history: []
+    reconciled:
+      history: {}
+
+  # Telemetry slice 2a-2 plan 1 (rec-4024): the four telemetry event tables and the two SCD2 dimensions are
+  # REGISTERED in the generated registry. status pre_production stays and reconcile_scope is telemetry_catalog (the third scope): the tables live
+  # in the production telemetry catalog ducklake_telemetry (created by provision_telemetry_catalog, Decision 230), not in
+  # ducklake_ops, so live would make control_health expect their counter rows in ducklake_ops and route added columns to
+  # reconcile_columns, both wrong for a second catalog. A declared column reaches ducklake_telemetry by re-running that verb
+  # under the owner login (Decision 222 cl.3) and stays in pending_reconcile until that response lists it as added; while
+  # pending, the governed deploy holds the production telemetry writer and reader (validate_reconcile_pending_gate
+  # --telemetry-hold). The status vocabulary for a table in a non-ops catalog is rec-4483's.
+  # write_boundary: the generic write/read verbs refuse these tables (see the handlers).
+  telemetry_sessions:
+    status: pre_production
+    write_boundary: telemetry_append
+    reconcile_scope: telemetry_catalog
+    scope_reason: >-
+      Pre-production: registered in the generated registry; provisioned in the disposable ducklake_smoke catalog and, empty,
+      in the production telemetry catalog ducklake_telemetry (created by provision_telemetry_catalog, Decision 230), not in
+      ducklake_ops. A declared column reaches ducklake_telemetry by re-running provision_telemetry_catalog under the owner
+      login (Decision 222 cl.3); reconcile_columns never targets it. The status vocabulary for a table in a non-ops
+      catalog is rec-4483's. The governed deploy holds
+      the production telemetry writer and reader while pending_reconcile is non-empty (validate_reconcile_pending_gate
+      --telemetry-hold).
+    pending_reconcile:
+      history: []
+    reconciled:
+      history: {}
+
+  telemetry_observations:
+    status: pre_production
+    write_boundary: telemetry_append
+    reconcile_scope: telemetry_catalog
+    scope_reason: >-
+      Pre-production: registered in the generated registry; provisioned in the disposable ducklake_smoke catalog and, empty,
+      in the production telemetry catalog ducklake_telemetry (created by provision_telemetry_catalog, Decision 230), not in
+      ducklake_ops. A declared column reaches ducklake_telemetry by re-running provision_telemetry_catalog under the owner
+      login (Decision 222 cl.3); reconcile_columns never targets it. The status vocabulary for a table in a non-ops
+      catalog is rec-4483's. The governed deploy holds
+      the production telemetry writer and reader while pending_reconcile is non-empty (validate_reconcile_pending_gate
+      --telemetry-hold).
+    pending_reconcile:
+      history: []
+    reconciled:
+      history: {}
+
+  telemetry_transcripts:
+    status: pre_production
+    write_boundary: telemetry_append
+    reconcile_scope: telemetry_catalog
+    scope_reason: >-
+      Pre-production: registered in the generated registry; provisioned in the disposable ducklake_smoke catalog and, empty,
+      in the production telemetry catalog ducklake_telemetry (created by provision_telemetry_catalog, Decision 230), not in
+      ducklake_ops. A declared column reaches ducklake_telemetry by re-running provision_telemetry_catalog under the owner
+      login (Decision 222 cl.3); reconcile_columns never targets it. The status vocabulary for a table in a non-ops
+      catalog is rec-4483's. The governed deploy holds
+      the production telemetry writer and reader while pending_reconcile is non-empty (validate_reconcile_pending_gate
+      --telemetry-hold).
+    pending_reconcile:
+      history: []
+    reconciled:
+      history: {}
+
+  telemetry_agents:
+    status: pre_production
+    write_boundary: telemetry_append
+    reconcile_scope: telemetry_catalog
+    scope_reason: >-
+      Pre-production: registered in the generated registry; provisioned in the disposable ducklake_smoke catalog and, empty,
+      in the production telemetry catalog ducklake_telemetry (created by provision_telemetry_catalog, Decision 230), not in
+      ducklake_ops. A declared column reaches ducklake_telemetry by re-running provision_telemetry_catalog under the owner
+      login (Decision 222 cl.3); reconcile_columns never targets it. The status vocabulary for a table in a non-ops
+      catalog is rec-4483's. The governed deploy holds
+      the production telemetry writer and reader while pending_reconcile is non-empty (validate_reconcile_pending_gate
+      --telemetry-hold).
+    pending_reconcile:
+      history: []
+    reconciled:
+      history:
+        definition_sha256:
+          at: "2026-11-16"
+          evidence: >-
+            provision_telemetry_catalog(meta_schema=ducklake_telemetry) response (operator CloudShell, human-directed per Decision 230 cl.4):
+            {"ok": true, "meta_schema": "ducklake_telemetry", "added": ["telemetry_agents.definition_sha256"], "counters":
+            {"ops_tenants": 1, "ops_projects": 871}, "ownership": {"foreign_owned": 0, "schema_owner": "ducklake_telemetry_owner",
+            "schema_owner_held": true, "scoped_create_on_schema": false, "scoped_create_on_public": false}}
+        host_run_ref:
+          at: "2026-10-29"
+          evidence: >-
+            provision_telemetry_catalog(meta_schema=ducklake_telemetry) response (owner login, human-directed per Decision 230 cl.4):
+            {"ok": true, "meta_schema": "ducklake_telemetry", "created": [], "added": ["telemetry_agents.host_run_ref"],
+            "counters": {"ops_tenants": 1, "ops_projects": 175}, "ownership": {"foreign_owned": 0, "schema_owner":
+            "ducklake_telemetry_owner", "schema_owner_held": true, "scoped_create_on_schema": false}}
+
+  ops_tenants:
+    status: pre_production
+    id_keyspace: writer
+    id_scheme: ulid
+    write_boundary: registration
+    reconcile_scope: telemetry_catalog
+    scope_reason: >-
+      Pre-production: registered in the generated registry; provisioned in the disposable ducklake_smoke catalog and, empty,
+      in the production telemetry catalog ducklake_telemetry (created by provision_telemetry_catalog, Decision 230), not in
+      ducklake_ops. A declared column reaches ducklake_telemetry by re-running provision_telemetry_catalog under the owner
+      login (Decision 222 cl.3); reconcile_columns never targets it. The status vocabulary for a table in a non-ops
+      catalog is rec-4483's. The governed deploy holds
+      the production telemetry writer and reader while pending_reconcile is non-empty (validate_reconcile_pending_gate
+      --telemetry-hold).
+    pending_reconcile:
+      history: []
+      current: []
+    reconciled:
+      history: {}
+      current: {}
+
+  ops_projects:
+    status: pre_production
+    id_keyspace: writer
+    id_scheme: ulid
+    write_boundary: registration
+    reconcile_scope: telemetry_catalog
+    scope_reason: >-
+      Pre-production: registered in the generated registry; provisioned in the disposable ducklake_smoke catalog and, empty,
+      in the production telemetry catalog ducklake_telemetry (created by provision_telemetry_catalog, Decision 230), not in
+      ducklake_ops. A declared column reaches ducklake_telemetry by re-running provision_telemetry_catalog under the owner
+      login (Decision 222 cl.3); reconcile_columns never targets it. The status vocabulary for a table in a non-ops
+      catalog is rec-4483's. The governed deploy holds
+      the production telemetry writer and reader while pending_reconcile is non-empty (validate_reconcile_pending_gate
+      --telemetry-hold).
+    pending_reconcile:
+      history: []
+      current: []
+    reconciled:
+      history: {}
+      current: {}

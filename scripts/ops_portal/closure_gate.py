@@ -28,10 +28,13 @@ import hashlib
 import json
 import re
 import subprocess  # noqa: S404 -- one read-only local `git diff-tree` call; see module docstring
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from scripts.ops_portal._common import ROOT
+import yaml
+
+from scripts.paths import ProjectRootNotFound, UnknownRole, contract, current, role_rel
 
 # Declared strength ordering (contract: docs/contracts/ci-rca-lifecycle.yaml::closure_obligation.
 # kind_strength) -- strongest first. Only "shard:" carries the audit's still-red-on-reintroduction
@@ -53,8 +56,16 @@ WAIVER_CATEGORIES: frozenset[str] = frozenset(
 )
 
 _ARTIFACT_TOKEN_RE = re.compile(r"^(shard|pytest|check|fixture):(.+)$")
-_FIXTURES_ROOT = "tests/fixtures/"
-_BOUND_STATUSES = frozenset({"closed", "declined", "superseded"})
+
+
+@lru_cache(maxsize=None)
+def _resolved_set(path: Path) -> frozenset[str]:
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return frozenset(doc["fields"]["status"]["status_sets"]["resolved"])
+
+
+def _bound_statuses() -> frozenset[str]:
+    return _resolved_set(contract("ops_recommendations.yaml"))
 
 
 class ClosureArtifactRequired(ValueError):
@@ -130,7 +141,7 @@ def _check_kind_fact(name: str, root: Path) -> tuple[bool, list[str]]:
 
 def _shard_kind_fact(shard_id: str, root: Path) -> tuple[bool, list[str]]:
     """shard:<id> -- config/agent/verification_registry/entries/<id>.yaml exists."""
-    rel = f"config/agent/verification_registry/entries/{shard_id}.yaml"
+    rel = f"{role_rel('verification_registry')}entries/{shard_id}.yaml"
     if not (root / rel).exists():
         return False, []
     return True, [rel]
@@ -162,7 +173,7 @@ def _fixture_kind_fact(rel_path: str, root: Path) -> tuple[bool, list[str]]:
     """fixture:<path> -- the path exists AND is under tests/fixtures/. Unconstrained, a bare
     fixture:README.md would resolve while proving nothing -- the root constraint is load-bearing."""
     normalized = rel_path.replace("\\", "/")
-    if not normalized.startswith(_FIXTURES_ROOT):
+    if not normalized.startswith(role_rel("test_fixtures")):
         return False, []
     if not (root / normalized).exists():
         return False, []
@@ -200,7 +211,18 @@ def changed_files(sha: Optional[str], root: Path) -> Optional[set[str]]:
 
 
 _TEST_PATH_PREFIX = "tests/"
-_BOOKKEEPING_PREFIXES = ("docs/plans/", "config/agent/verification_registry/entries/")
+
+
+def bookkeeping_prefixes() -> tuple[str, str]:
+    """The plan and verification-registry-entry prefixes a fix commit may touch without changing product code."""
+    return (role_rel("plans"), role_rel("verification_registry") + "entries/")
+
+
+def _default_root() -> Optional[Path]:
+    try:
+        return current().project_root
+    except (ProjectRootNotFound, UnknownRole):
+        return None
 
 
 def confirmed_repair_track(fix_sha: Optional[str], root: Path) -> Optional[str]:
@@ -209,7 +231,7 @@ def confirmed_repair_track(fix_sha: Optional[str], root: Path) -> Optional[str]:
     touched = changed_files(fix_sha, root)
     if not touched:
         return None
-    remaining = [f for f in touched if not f.startswith(_BOOKKEEPING_PREFIXES)]
+    remaining = [f for f in touched if not f.startswith(bookkeeping_prefixes())]
     if not remaining:
         return None
     return "test_defect" if all(f.startswith(_TEST_PATH_PREFIX) for f in remaining) else "product_regression"
@@ -242,7 +264,9 @@ def resolve_closure_artifact(token: Optional[str], fix_sha: Optional[str], root:
     """
     if not token:
         return False
-    resolved_root = root if root is not None else ROOT
+    resolved_root = root if root is not None else _default_root()
+    if resolved_root is None:
+        return False
     match = _ARTIFACT_TOKEN_RE.match(token)
     if not match:
         return False
@@ -262,7 +286,9 @@ def artifact_exists(token: Optional[str], root: Optional[Path] = None) -> bool:
     named artifact SURVIVES today, not whether it was originally fix-bound. Never raises."""
     if not token:
         return False
-    resolved_root = root if root is not None else ROOT
+    resolved_root = root if root is not None else _default_root()
+    if resolved_root is None:
+        return False
     match = _ARTIFACT_TOKEN_RE.match(token)
     if not match:
         return False
@@ -304,12 +330,13 @@ def assert_closure_obligation(
     so update_rec(id, {"status": "closed", "context_v2_json": "{}"}) must still be refused --
     reading merged_ctx alone would let the closing write erase its own classification.
     """
-    if new_status not in _BOUND_STATUSES or existing_status in _BOUND_STATUSES:
+    bound = _bound_statuses()
+    if new_status not in bound or existing_status in bound:
         return
     if not (is_escape_classified(existing_ctx) or is_escape_classified(merged_ctx)):
         return
 
-    resolved_root = root if root is not None else ROOT
+    resolved_root = root if root is not None else current().project_root
     artifact = merged_ctx.get("closure_artifact")
     fix_sha = merged_ctx.get("fixed_by_sha")
     category = merged_ctx.get("closure_waiver_category")
@@ -372,7 +399,8 @@ def assert_acceptance_verdict(
     """
     if record is None:
         return
-    if new_status not in _BOUND_STATUSES or existing_status in _BOUND_STATUSES:
+    bound = _bound_statuses()
+    if new_status not in bound or existing_status in bound:
         return
     acceptance_sha256 = hashlib.sha256((acceptance or "").encode("utf-8")).hexdigest()
     if (

@@ -101,8 +101,8 @@ class TestGrandfatherRetiringTable:
         )
         assert map_source_to_test(source) == colocated
 
-    def test_roster_is_the_23_known_basenames(self) -> None:
-        """The fixed rec-2709 roster matches the 23 dec-130 config/sloc_budgets.yaml entries
+    def test_roster_is_the_22_known_basenames(self) -> None:
+        """The fixed rec-2709 roster matches the 22 dec-130 config/sloc_budgets.yaml entries
         (frozen membership -- retiring a home deletes it from _RETIRING_GRANDFATHER_HOMES only,
         never from this frozenset)."""
         expected = {
@@ -123,7 +123,6 @@ class TestGrandfatherRetiringTable:
             "test_ops_data_portal.py",
             "test_platform_roadmap_state.py",
             "test_s3_log_store.py",
-            "test_scheduled_agent_handler.py",
             "test_session_postflight.py",
             "test_session_preflight.py",
             "test_sync_ops.py",
@@ -132,8 +131,8 @@ class TestGrandfatherRetiringTable:
         }
         assert _ALL_MIRROR_TARGET_HOMES == expected
         assert (
-            len(_ALL_MIRROR_TARGET_HOMES) == 23
-        )  # count-coupling-ok: fixed historical roster of the 23 rec-2709 targets, not a growing collection
+            len(_ALL_MIRROR_TARGET_HOMES) == 22
+        )  # count-coupling-ok: fixed historical roster of the 22 rec-2709 targets, not a growing collection
 
 
 class TestCheckTestFileExistsDirectoryTarget:

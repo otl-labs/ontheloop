@@ -69,13 +69,12 @@ _DUCKLAKE_RUNTIME_SPLIT_MODULES = {
 # Nested scripts/ subpackages (RS-01 / rec-164): each len==3 module maps to a kept-in-place flat
 # test file. session_*/sync_* strip the family prefix (module stem alone re-prefixed here);
 # roadmap keeps full names (empty-suffix -> test_<stem>); llm is mixed (client/utils strip the
-# llm_ prefix, model_registry/github_models_client keep their names) but a single "test_llm_"
-# prefix reproduces all four via the two renamed tests (test_llm_model_registry.py,
-# test_llm_github_models_client.py). agent_sdk keeps full names (test_agent_sdk_<stem>.py), the
-# same convention as roadmap. backlog_health keeps full names (test_backlog_health_<stem>.py),
-# the same convention as roadmap/agent_sdk (PLAN-backlog-health-detection). Whitelisted to the
-# eight known subpackages so a NEW scripts/<pkg>/ does not silently inherit a mapping (do not
-# generalise to any len==3).
+# llm_ prefix, model_registry keeps its name) but a single "test_llm_"
+# prefix reproduces all three via the renamed test (test_llm_model_registry.py). agent_sdk keeps
+# full names (test_agent_sdk_<stem>.py), the same convention as roadmap. backlog_health keeps
+# full names (test_backlog_health_<stem>.py), the same convention as roadmap/agent_sdk
+# (PLAN-backlog-health-detection). Whitelisted to the eight known subpackages so a NEW
+# scripts/<pkg>/ does not silently inherit a mapping (do not generalise to any len==3).
 _NESTED_SUBPACKAGE_TEST_PREFIX = {
     "ci_rca": "test_ci_rca_",
     "session": "test_session_",
@@ -120,10 +119,10 @@ def _grandfathered_source_to_test(source_path: Path) -> Path | None:
                               test_ci_rca_/test_session_/test_sync_<name>.py; roadmap, agent_sdk
                               and backlog_health keep full names -> test_<name>.py /
                               test_agent_sdk_<name>.py / test_backlog_health_<name>.py; paths -> test_paths_<name>.py; llm is
-                              mixed (client/utils strip the llm_ prefix, model_registry/
-                              github_models_client keep their names) but all four resolve via the
+                              mixed (client/utils strip the llm_ prefix, model_registry
+                              keeps its name) but all three resolve via the
                               single test_llm_ prefix -> test_llm_client.py, test_llm_utils.py,
-                              test_llm_model_registry.py, test_llm_github_models_client.py. See
+                              test_llm_model_registry.py. See
                               _NESTED_SUBPACKAGE_TEST_PREFIX (whitelisted to these eight; no
                               general len==3 rule).
 
@@ -184,7 +183,6 @@ _ALL_MIRROR_TARGET_HOMES: frozenset[str] = frozenset(
         "test_ops_data_portal.py",
         "test_platform_roadmap_state.py",
         "test_s3_log_store.py",
-        "test_scheduled_agent_handler.py",
         "test_session_postflight.py",
         "test_session_preflight.py",
         "test_sync_ops.py",
@@ -227,7 +225,6 @@ _CONCERN_SPLIT_TEST_PACKAGES: frozenset[str] = frozenset(
         "src/common/ducklake_event_reads.py",
         "src/lambdas/ducklake_maintenance/handler.py",
         "src/lambdas/ducklake_writer/handler.py",
-        "src/data/handlers/scheduled_agent_handler.py",
         "scripts/checks/iam_tf/validate_ci_refresh_read_coverage.py",
         "scripts/validate.py",
         "scripts/session/preflight.py",

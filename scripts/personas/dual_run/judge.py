@@ -37,6 +37,7 @@ class Review:
     run_outcome: str = "verdict"
     valid_verdicts: tuple[str, ...] = ("PROCEED", "REVISE")
     cites: tuple[str, ...] = ()
+    source_event_id: str | None = None
 
     @property
     def usable(self) -> bool:

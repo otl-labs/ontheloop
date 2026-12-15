@@ -32,6 +32,8 @@ from scripts.build_lambda_config import (
     PINNED_PG_MAJOR,
     ROOT,
     _aws_profile_args,
+    _build_lambda_python_version,
+    _build_lambda_runtime,
     _build_size_limit_bytes,
 )
 
@@ -80,7 +82,7 @@ def build_app_package(temp_dir: Path) -> Path:
     app_dir.mkdir(parents=True)
 
     print("  Installing pip dependencies into app package...")
-    stage_bundle(manifest, app_dir, skip_pip=False)
+    stage_bundle(manifest, app_dir, skip_pip=False, python_version=_build_lambda_python_version())
 
     zip_path = OUTPUT_DIR / "data-pipeline.zip"
     return _zip_staged_dir(app_dir, zip_path)
@@ -178,7 +180,7 @@ def _prune_console_scripts(site_packages: Path) -> list[str]:
 def build_ducklake_deps_layer(temp_dir: Path) -> Path:
     """Create ducklake-deps-layer.zip (duckdb pinned via config/lambda/ducklake/version.yaml
     + psycopg2-binary + python-ulid + pyyaml)."""
-    site_packages = temp_dir / "ducklake-deps" / "python" / "lib" / "python3.12" / "site-packages"
+    site_packages = temp_dir / "ducklake-deps" / "python" / "lib" / _build_lambda_runtime() / "site-packages"
     site_packages.mkdir(parents=True)
 
     req_file = temp_dir / "requirements-ducklake.txt"
@@ -186,7 +188,7 @@ def build_ducklake_deps_layer(temp_dir: Path) -> Path:
 
     print("  Installing DuckLake deps to Lambda layer structure...")
     # duckdb publishes a manylinux_2_28 wheel (no manylinux2014/2_17 wheel above 1.2.2);
-    # Lambda python3.12 runs on Amazon Linux 2023 (glibc 2.34), compatible with 2_28. Offer both
+    # The Lambda runtime runs on Amazon Linux 2023 (glibc 2.34), compatible with 2_28. Offer both
     # tags newest-first so each dep resolves to its best available wheel.
     pip_result = subprocess.run(
         [
@@ -205,7 +207,7 @@ def build_ducklake_deps_layer(temp_dir: Path) -> Path:
             "--implementation",
             "cp",
             "--python-version",
-            "3.12",
+            _build_lambda_python_version(),
             "--only-binary=:all:",
             "--quiet",
         ],

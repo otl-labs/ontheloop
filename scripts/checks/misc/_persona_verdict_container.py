@@ -17,6 +17,8 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import role_rel
+
 PROBE = ".github/workflows/persona-verdict-egress-probe.yml"
 VERDICT = ".github/workflows/persona-verdict.yml"
 RUN_ROLES = {f"{VERDICT}::run": "primary", f"{VERDICT}::run-fallback": "warm_fetched_escape_hatch"}
@@ -39,8 +41,15 @@ SELF_CHECK = PROBE_PREFIX + "egress-self-check"
 RUN_SELF_CHECK = RUN_PREFIX + "egress-self-check"
 RUN_FLOOR = f"sudo {RUN_PREFIX}{CONTAINER_VERB}"
 AWS_HOSTS = ("sts.{aws_region}.amazonaws.com:443", "ssm.{aws_region}.amazonaws.com:443")
+BUCKET_TOKEN = "{data_lake_bucket}"
+STAGING_HOST = BUCKET_TOKEN + ".s3.{aws_region}.amazonaws.com:443"
 INFERENCE_PROVIDER = "docs/contracts/inference-provider.yaml"
-LIST_FILE = "config/persona_verdict_egress.yaml"
+
+
+def list_rel() -> str:
+    return role_rel("persona_verdict_egress")
+
+
 SECRET_REF = re.compile(r"(?<![\w.])secrets\b(?!\.GITHUB_TOKEN\b)", re.I)
 SECRET_NAME = re.compile(r"secrets\s*\.\s*([A-Za-z0-9_]+)", re.I)
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
@@ -98,7 +107,7 @@ def role_hosts(root: Path, data: dict[str, Any]) -> tuple[dict[str, str], list[s
         prefix = default.split("/", 1)[0] + "/" if "/" in default else ""
         host = (data.get("provider_hosts") or {}).get(prefix)
         if host is None:
-            out.append(f"{LIST_FILE}: provider_hosts has no entry for the LiteLLM prefix {prefix!r} of tier row {name}")
+            out.append(f"{list_rel()}: provider_hosts has no entry for the LiteLLM prefix {prefix!r} of tier row {name}")
         else:
             hosts[str(tier.get("role"))] = str(host)
     if "primary" not in hosts and not any(tier.get("role") == "primary" for tier in tiers if isinstance(tier, dict)):
@@ -194,10 +203,11 @@ def _run_order_problems(
         out.append(f"{where}: the second probe must be the step before the final self-check and follow the persona step")
     if not steps or runs[-1] != RUN_SELF_CHECK:
         out.append(f"{where}: the last step of a container job must be the final self-check")
-    want = sorted([*(AWS_HOSTS), BLOB_HOST, *([host] if host else [])])
+    want = sorted([*(AWS_HOSTS), BLOB_HOST, STAGING_HOST, *([host] if host else [])])
     if host is not None and sorted(map(str, row)) != want:
         out.append(
-            f"{where}: the run job's row must be exactly the role's provider host {host}, {BLOB_HOST} and the AWS hosts"
+            f"{where}: the run job's row must be exactly the role's provider host {host}, "
+            f"{BLOB_HOST}, {STAGING_HOST} and the AWS hosts"
         )
     return out
 

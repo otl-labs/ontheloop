@@ -14,9 +14,9 @@ from typing import Any, Callable, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from scripts.checks import _common
+from scripts.paths import contract_rel, current
 
-_CONTRACT_REL = "docs/contracts/structural-assumptions.yaml"
+_CONTRACT_REL = contract_rel("structural-assumptions.yaml")
 MOVED_IDS = frozenset(f"SA-{n:02d}" for n in range(1, 18))
 ROW_MAX_BYTES = 800
 MOVED_CEILINGS = {
@@ -66,7 +66,7 @@ class SiblingBody(_Strict):
 
 
 def _load_raw(root: Path | None) -> dict[str, Any]:
-    base = root if root is not None else _common.ROOT
+    base = root if root is not None else current().project_root
     return yaml.safe_load((base / _CONTRACT_REL).read_text(encoding="utf-8"))
 
 

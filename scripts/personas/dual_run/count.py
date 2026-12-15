@@ -217,6 +217,7 @@ def count_window(
     variance = {
         "heads_with_repeats": sum(1 for g in var_inputs if any(h.detail.get("repeats") for h in g)),
         "heads_changed": changed,
+        "in_session_dropped_heads": sum(1 for g in var_inputs if any(h.detail.get("in_session_dropped") for h in g)),
         "max_changed_heads": row.variance.get("max_changed_heads", 1),
         "untrusted": changed > row.variance.get("max_changed_heads", 1),
         "heads_wanted": row.variance.get("heads"),

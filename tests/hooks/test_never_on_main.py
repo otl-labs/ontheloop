@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -9,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from scripts.session import protected_action_match
+
+_ROOT = Path(__file__).parent.parent.parent
 _HOOK = Path(__file__).parent.parent.parent / ".claude" / "hooks" / "never_on_main.py"
 GIT_ENV = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
 _PATH_KEY = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
@@ -19,8 +23,12 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def _run(payload: dict | str, cwd: Path, branch: str | None = "main") -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_HOOK_BRANCH_OVERRIDE"}
+def _run(
+    payload: dict | str, cwd: Path, branch: str | None = "main", *, degraded: bool = False
+) -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_HOOK_BRANCH_OVERRIDE", "CLAUDE_PROJECT_DIR", "PYTHONPATH")}
+    if not degraded:
+        env["CLAUDE_PROJECT_DIR"] = str(_ROOT)
     if branch is not None:
         env["CLAUDE_HOOK_BRANCH_OVERRIDE"] = branch
     stdin = payload if isinstance(payload, str) else json.dumps(payload)
@@ -122,3 +130,37 @@ class TestBash:
 
 def test_malformed_json_fails_open(repo: Path) -> None:
     assert _run("{not json", repo).returncode == 0
+
+
+def test_edit_tools_come_from_the_one_home(repo: Path) -> None:
+    spec = importlib.util.spec_from_file_location("never_on_main_under_test", _HOOK)
+    mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    old = os.environ.get("CLAUDE_PROJECT_DIR")
+    os.environ["CLAUDE_PROJECT_DIR"] = str(_ROOT)
+    try:
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    finally:
+        if old is None:
+            os.environ.pop("CLAUDE_PROJECT_DIR", None)
+        else:
+            os.environ["CLAUDE_PROJECT_DIR"] = old
+    assert getattr(mod, "EDIT_TOOLS", None) is protected_action_match.EDIT_TOOLS
+    assert set(_PATH_KEY) == protected_action_match.EDIT_TOOLS
+    read = {"tool_name": "Read", "tool_input": {"file_path": str(repo / "f.txt")}}
+    assert _run(read, repo).returncode == 0
+
+
+def test_degraded_import_still_blocks_on_main(repo: Path) -> None:
+    inside = str(repo / "f.txt")
+    read = {"tool_name": "Read", "tool_input": {"file_path": inside}}
+    done = _run(read, repo, degraded=True)
+    assert done.returncode == 2
+    assert "HOOK-BLOCK" in done.stderr
+    for tool in TOOLS:
+        done = _run(_tool(tool, inside), repo, degraded=True)
+        assert done.returncode == 2, tool
+        assert "HOOK-BLOCK" in done.stderr
+    commit = {"tool_name": "Bash", "tool_input": {"command": "git commit -m x"}}
+    assert _run(commit, repo, degraded=True).returncode == 2
+    assert _run({"tool_name": "Bash", "tool_input": {"command": "ls"}}, repo, degraded=True).returncode == 0
+    assert _run(_tool("Edit", inside), repo, branch="claude/x", degraded=True).returncode == 0

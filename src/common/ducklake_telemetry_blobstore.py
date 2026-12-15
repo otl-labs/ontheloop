@@ -1,6 +1,7 @@
 """The content_blobs port's s3 adapter for the telemetry writer and reader (T2.36, slice 2a-2, plan 4; ports.yaml).
 
-The writer never puts, reads or deletes object bytes. It issues short-lived presigned PUTs bound to a payload's SHA-256 and
+The writer never deletes object bytes and puts only a spill it derived from a staged object (put_blob, Decision 304; staged
+reads live in ducklake_telemetry_staged_store). It issues short-lived presigned PUTs bound to a payload's SHA-256 and
 length (grant_put), proves an object by one HEAD (verify) and counts a session's objects through its own prefix-conditioned
 List (count_objects). The reader's transcript_content verb reads a stored object's bytes (get_blob): one HEAD proves the
 checksum and length, then a ranged GET bound to that HEAD's ETag returns the bytes. boto3 and botocore are imported only
@@ -178,6 +179,9 @@ class LazyBlobStore:
         data: bytes = self._get().get_blob(*args, **kwargs)
         return data
 
+    def put_blob(self, *args: Any, **kwargs: Any) -> None:
+        self._get().put_blob(*args, **kwargs)
+
     def reset(self) -> None:
         self._store = None
 
@@ -305,6 +309,15 @@ class S3BlobStore:
         if len(data) != length:
             raise _integrity("length_mismatch")
         return data
+
+    def put_blob(self, content_uri: str, data: bytes, sha_hex: str) -> None:
+        """One put_object of a spill the writer derived itself, bound to its SHA-256 at the content-addressed key."""
+        try:
+            self._client.put_object(
+                Bucket=self._root.bucket, Key=self._root.key(content_uri), Body=data, ChecksumSHA256=sha256_hex_to_b64(sha_hex)
+            )
+        except Exception as exc:  # noqa: BLE001 -- classified; the message (a bucket/key) is dropped
+            raise _classify(exc) from None
 
     def grant_put(self, content_uri: str, sha_hex: str, size: int, *, now: datetime | None = None) -> Grant:
         """A 15-minute presigned PUT bound to the digest and length; refused (self-check) if it signs anything else."""

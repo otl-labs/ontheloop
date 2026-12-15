@@ -22,7 +22,7 @@ _LOGIN = "ducklake_telemetry_writer_prod"
 _TENANT = "01HTENANT" + "0" * 17
 _TABLES = [f"t{i}" for i in range(9)]
 _BINDING = {"meta_schema": TELEMETRY_PROD_META_SCHEMA, "data_path_is_smoke": False}
-_DESCRIBE = {"ok": True, "actions": ["attach_check", "describe"], "catalog": dict(_BINDING)}
+_DESCRIBE = {"ok": True, "actions": ["attach_check", "describe", "ingest_staged_transcripts"], "catalog": dict(_BINDING)}
 _ATTACH = {"ok": True, **_BINDING, "catalog_login": _LOGIN}
 _PROBE = {
     "ok": True,
@@ -158,3 +158,11 @@ def test_production_gate_runs_no_append_or_registration_vector(writer):
         "register_tenant",
         "telemetry_probe",
     }
+
+
+def test_production_gate_requires_the_ingest_verb_in_describe(writer, capsys):
+    lambda_telemetry_gates.lambda_telemetry_production()
+    assert "TELEMETRY_INGEST_VERB_LISTED_OK" in capsys.readouterr().out
+    writer["describe"] = {**_DESCRIBE, "actions": ["attach_check", "describe"]}
+    with pytest.raises(core.SmokeTestFailure, match="describe actions missing ingest_staged_transcripts"):
+        lambda_telemetry_gates.lambda_telemetry_production()

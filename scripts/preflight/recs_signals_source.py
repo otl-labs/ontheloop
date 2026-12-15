@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from scripts.preflight import _common
+from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
 
 logger = logging.getLogger(__name__)
 
-_OPEN_STATES = ("open", "in_progress")
+_OPEN_STATES = STATUS_TRANSITIONS["ops_recommendations"]["active"]
 
 
 @dataclass
@@ -52,7 +53,7 @@ def fetch_recs_signal_inputs(reader: Any = None, followon_ids: Iterable[str] = (
 
 
 def ci_rca_open_total(signal_rows: list[dict] | None) -> int | None:
-    """Uncapped count of open/in_progress source=ci_rca rows; None when the signal is unavailable."""
+    """Uncapped count of open source=ci_rca rows; None when the signal is unavailable."""
     if signal_rows is None:
         return None
     return sum(1 for r in signal_rows if r.get("source") == "ci_rca" and r.get("status") in _OPEN_STATES)

@@ -162,27 +162,42 @@ def resolve_partition_block(block: dict[str, Any], write_mode: str) -> tuple[str
     return history, current or None
 
 
+DUCKLAKE_ADAPTER_ID = "ducklake"
+
+
+def ducklake_adapter(semantics: dict[str, Any]) -> dict[str, Any]:
+    """The DuckLake-only block of a field_semantics-shaped document (Decision 301 cl.3).
+
+    Lives in this stdlib-only module because the generator (run by the reconcile-gate deploy job with only pyyaml and
+    pydantic) and src.common.ducklake_scd2_schema both already import it. Returns {} when absent; each caller keeps
+    its own fail-loud rule.
+    """
+    return (semantics.get("adapters") or {}).get(DUCKLAKE_ADAPTER_ID) or {}
+
+
 def validate_projection_partitions(doc: dict[str, Any]) -> None:
     """Validate every partition spec a field_semantics-shaped *doc* emits (Decision 55 defense in depth).
 
-    Covers partition_transforms.{history,current}, every tables.<name>.partition (smoke tables),
-    and every ops_tables[*].partition.<role> (history/current, or the control-class 'table' role).
+    Covers adapters.ducklake.smoke_harness.partition_transforms.{history,current}, every
+    adapters.ducklake.smoke_harness.tables.<name>.partition (smoke tables), and every
+    ops_tables[*].partition.<role> (history/current, or the control-class 'table' role).
     Raises PartitionSpecError naming the failing site.
     """
-    for role, spec in doc.get("partition_transforms", {}).items():
+    smoke = ducklake_adapter(doc).get("smoke_harness") or {}
+    for role, spec in (smoke.get("partition_transforms") or {}).items():
         try:
             validate_partition_spec(spec)
         except PartitionSpecError as exc:
-            raise PartitionSpecError(f"partition_transforms.{role}: {exc}") from exc
+            raise PartitionSpecError(f"adapters.ducklake.smoke_harness.partition_transforms.{role}: {exc}") from exc
 
-    for table_name, table_spec in doc.get("tables", {}).items():
+    for table_name, table_spec in (smoke.get("tables") or {}).items():
         spec = table_spec.get("partition")
         if spec is None:
             continue
         try:
             validate_partition_spec(spec)
         except PartitionSpecError as exc:
-            raise PartitionSpecError(f"tables.{table_name}.partition: {exc}") from exc
+            raise PartitionSpecError(f"adapters.ducklake.smoke_harness.tables.{table_name}.partition: {exc}") from exc
 
     for table_name, entry in doc.get("ops_tables", {}).items():
         partition = entry.get("partition") or {}

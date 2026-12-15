@@ -16,11 +16,11 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import role_rel
 from scripts.roadmap import approved_words
 
 FINGERPRINT_MIN_SCHEMA_VERSION = 6
 _SLUG_RE = re.compile(r"[A-Za-z0-9._-]+")
-_PLANS_DIR = "docs/plans"
 _REMEDY = "(re-run the decision scout on the plan as it is now and record the value its report prints)"
 _BLOCK_REMEDY = (
     "(re-run the decision scout after the pivot; a BLOCK the operator accepted is merged only by the operator's admin "
@@ -169,7 +169,7 @@ def _plan_findings(
     scout = _last_scout(doc)
     if scout is not None and scout.verdict == "BLOCK":
         findings.append(f"{name}: re-scout required: the last decision-scout row is BLOCK {_BLOCK_REMEDY}")
-    base_text = read(f"{_PLANS_DIR}/{name}") if status == "M" else None
+    base_text = read(role_rel("plans") + name) if status == "M" else None
     base_plan: Mapping[str, Any] | None = None
     try:
         if base_text is not None:

@@ -15,7 +15,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 COVERED = sorted(WORKFLOWS.glob("persona-verdict*.yml"))
 SENDER = WORKFLOWS / "persona-telemetry-send.yml"
 HOST_FORM = re.compile(r"lambda-url|execute-api|on\.aws|telemetry_writer|telemetry-writer|telemetry/writer", re.IGNORECASE)
-SENDER_MODULES = re.compile(r"scripts\.personas\.telemetry_send|scripts\.telemetry_capture")
+SENDER_MODULES = re.compile(
+    r"scripts\.personas\.telemetry_send|scripts\.personas\.transcript_ingest|scripts\.telemetry_capture"
+)
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -57,6 +59,18 @@ def test_the_sender_sits_outside_the_covered_glob_and_holds_no_key() -> None:
     mask = next(i for i, s in enumerate(steps) if "::add-mask::" in str(s.get("run", "")))
     send = next(i for i, s in enumerate(steps) if "telemetry_send" in str(s.get("run", "")))
     assert mask < send and steps[-1]["if"] == "always()"
+    restore = next(i for i, s in enumerate(steps) if s.get("id") == "restore-ingest-cursor")
+    aws = next(i for i, s in enumerate(steps) if "configure-aws-credentials" in str(s.get("uses", "")))
+    ingest = next(i for i, s in enumerate(steps) if "transcript_ingest" in str(s.get("run", "")))
+    ingest_save = next(
+        i
+        for i, s in enumerate(steps)
+        if s.get("with", {}).get("path") == ".persona-transcript-ingest/cursor.json" and i > ingest
+    )
+    gate = "steps.restore-ingest-cursor.outcome == 'success'"
+    assert restore < aws and "if" not in steps[restore]
+    assert gate in steps[ingest]["if"] and gate in steps[ingest_save]["if"] and "always()" in steps[ingest_save]["if"]
+    assert max(mask, send) < ingest < ingest_save < len(steps) - 1
     for step in steps:
         uses = str(step.get("uses", ""))
         assert not uses or uses.startswith("./") or re.search(r"@[0-9a-f]{40}$", uses)

@@ -13,6 +13,7 @@ import subprocess
 from uuid import uuid4
 
 from scripts.ducklake_smoke import core, lambda_ec_gates
+from src.common.ducklake_scd2_schema import ops_table_names, table_write_boundary
 
 
 def ops_read_your_write(*, profile: str | None = None, region: str = "eu-west-2") -> None:
@@ -119,10 +120,17 @@ ROW_RULES_CASES: tuple[tuple[str, dict[str, object], str], ...] = (
 )
 
 
-DORMANT_TABLES = ("ops_priority_queue", "ops_execution_plans")
 DORMANT_VERBS = ("write_ops", "file_ops", "update_ops")
-# every (table, verb) pair the writer must refuse until the table's Class A contract lands (Decision 210 cl.4)
-DORMANT_REFUSAL_CASES: tuple[tuple[str, str], ...] = tuple((t, v) for t in DORMANT_TABLES for v in DORMANT_VERBS)
+
+
+def dormant_tables() -> tuple[str, ...]:
+    """The projection's tables the writer refuses as dormant (its own predicate: write_boundary == "dormant")."""
+    return tuple(t for t in ops_table_names() if table_write_boundary(t) == "dormant")
+
+
+def dormant_refusal_cases() -> tuple[tuple[str, str], ...]:
+    """Every (table, verb) pair the writer must refuse until the table's Class A contract lands (Decision 210 cl.4)."""
+    return tuple((t, v) for t in dormant_tables() for v in DORMANT_VERBS)
 
 
 def lambda_dormant_refusal(writer_url: str, *, profile: str | None = None, region: str = "eu-west-2") -> int:
@@ -132,7 +140,8 @@ def lambda_dormant_refusal(writer_url: str, *, profile: str | None = None, regio
     the schema gate first (422 schema_gate) and file_ops fails before it on the missing writer-owned keyspace (500
     runtime), so a failed probe never leaves a row.
     """
-    for table, verb in DORMANT_REFUSAL_CASES:
+    cases = dormant_refusal_cases()
+    for table, verb in cases:
         record = {"id": f"test-dormant-{uuid4().hex[:12]}", "unknown_probe_field": "x"}
         resp = core._sigv4_invoke(
             writer_url, {"action": verb, "table": table, "record": record}, profile=profile, region=region
@@ -143,7 +152,7 @@ def lambda_dormant_refusal(writer_url: str, *, profile: str | None = None, regio
                 f"LAMBDA_ROW_RULES FAIL: {verb} on dormant {table} answered {resp.status_code} instead of 400 naming dormant: "
                 f"{resp.text[:200]}"
             )
-    return len(DORMANT_REFUSAL_CASES)
+    return len(cases)
 
 
 def lambda_row_rules(*, profile: str | None = None, region: str = "eu-west-2") -> None:

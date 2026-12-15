@@ -180,6 +180,11 @@ def _validate_render_inputs(sidecar: Sidecar, slug: str, expected: str, finger: 
         raise RenderRefused(f"approved-words digest {found} differs from the approved {expected}")
     if finger != fingerprint(expected):
         raise RenderRefused("fingerprint does not match the digest")
+    check_renderable(sidecar)
+
+
+def check_renderable(sidecar: Sidecar) -> None:
+    """Raise RenderRefused for what the render job would refuse about the sidecar itself (the 1 MiB page cap aside)."""
     _check_tldr(sidecar.tldr)
     for block in sidecar.blocks:
         _check_block_file(block.file)

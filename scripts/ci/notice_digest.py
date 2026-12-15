@@ -2,8 +2,8 @@
 """Notice digest: one issue comment per merged commit with notice-class changes (PLAN-wording-approval-routing).
 
 Reads docs/contracts/approval-routing.yaml at each commit's parent (or the one --map-file map, the replay seam); a
-commit whose map is absent or not on sampled adds no row. Imports only stdlib, yaml and
-scripts.roadmap.approval_routing: the workflow installs pyyaml alone.
+commit whose map is absent or not on sampled adds no row. Imports only stdlib, yaml,
+scripts.roadmap.approval_routing and scripts.change_surface: the workflow installs pyyaml alone.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 
+from scripts import change_surface
 from scripts.roadmap import approval_routing as ar
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,7 +29,7 @@ LIMIT = 65536
 _ZERO = re.compile(r"^0+$")
 _PR = re.compile(r"\(#(\d+)\)\s*$")
 _ISSUE_URL = re.compile(r"/issues/(\d+)\s*$", re.M)
-_TRANSIENT = re.compile(r"HTTP (?:499|502|503|504)\b")
+_STATUS = re.compile(r"(?:HTTP |non-200 OK status code: )(\d{3})\b")
 _WAITS = (2, 5, 10)
 
 
@@ -98,6 +99,11 @@ def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
+def _transient(stderr: str) -> bool:
+    found = _STATUS.search(stderr)
+    return found is not None and int(found.group(1)) in change_surface.transient_statuses("github")
+
+
 def _gh_once(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["gh", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
@@ -109,7 +115,7 @@ def _fail(args: tuple[str, ...], done: subprocess.CompletedProcess) -> RuntimeEr
 def _gh(*args: str, check: bool = True, retry: bool = True) -> subprocess.CompletedProcess:
     for wait in (*_WAITS, None):
         done = _gh_once(*args)
-        if done.returncode == 0 or wait is None or not retry or not _TRANSIENT.search(done.stderr):
+        if done.returncode == 0 or wait is None or not retry or not _transient(done.stderr):
             break
         _sleep(wait)
     if check and done.returncode != 0:
@@ -190,7 +196,7 @@ def _comment(number: int, row: str) -> None:
         done = _gh(*args, check=False, retry=False)
         if done.returncode == 0:
             return
-        if not _TRANSIENT.search(done.stderr):
+        if not _transient(done.stderr):
             raise _fail(args, done)
         if wait is not None:
             _sleep(wait)

@@ -22,6 +22,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 import yaml
 
+from tests.fixtures.project_root import fixture_project  # noqa: F401
+
 
 class TestOrphanedCurrentIdsHelper:
     """Pure unit tests for _orphaned_current_ids -- no I/O, no reader, no filesystem."""
@@ -84,11 +86,10 @@ class TestLoadOrphanBaseline:
 
         assert "dec-010" in baseline
 
-    def test_missing_file_returns_empty_set(self, tmp_path) -> None:
+    def test_missing_file_returns_empty_set(self, fixture_project) -> None:  # noqa: F811
         from scripts.ops_portal import decisions as decisions_module
 
-        with patch.object(decisions_module, "_ORPHAN_BASELINE_PATH", tmp_path / "does-not-exist.yaml"):
-            assert decisions_module._load_orphan_baseline() == set()
+        assert decisions_module._load_orphan_baseline() == set()
 
 
 class TestAssertNoOrphanedCurrentRows:

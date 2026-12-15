@@ -14,6 +14,7 @@ from pathlib import Path
 import yaml
 
 from scripts.ci import terraform_hcl_screen
+from scripts.convergence_health import cron_period_seconds
 from tests.checks.iam_tf._ci_platform_role_iam import _hcl_statement_blocks, _parse_hcl_statement
 from tests.checks.iam_tf._platform_security_hcl import (
     _attr,
@@ -29,12 +30,14 @@ _ROLE_NAME = "agent-platform-workflow-dispatcher"
 _ROLE_ARN = f"arn:aws:iam::${{var.account_id}}:role/{_ROLE_NAME}"
 _PERSONAL = _REPO_ROOT / "terraform" / "personal"
 _STACK_FILE = _PERSONAL / "scheduled_workflow_dispatch.tf"
+_WINDOW_CAP_SECONDS = 604800
+_PERMISSION_PRINCIPAL = "events.amazonaws.com"
 _REGISTER = _REPO_ROOT / "config" / "lambda" / "scheduled_workflow_dispatcher" / "schedules.yaml"
 _FUNCTION_ARN = "arn:aws:lambda:${var.aws_region}:${var.account_id}:function:${local.workflow_dispatcher_function}"
 _BOUNDARY = "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary"
 _ALARM_PREFIX = "agent-platform-workflow-dispatch"
 _MAP_RE = re.compile(r"^\{(.*)\}\[var\.environment\]$")
-_RULES_PENDING_REC_5972 = frozenset(
+_TIGHT_FLOOR_PENDING_REC_5974 = frozenset(
     {
         "backlog-health",
         "ci-rca-inactivity-sweep",
@@ -94,22 +97,49 @@ def _admitted_environments() -> set[str]:
     return set(m.group(1).split("|"))
 
 
-def _github_cron_minute_and_hours(workflow: str) -> tuple[str, int]:
-    m = re.search(r"cron:\s*'(\S+) (\S+) ", _read(_REPO_ROOT / ".github" / "workflows" / workflow))
-    assert m, workflow
-    hours = re.fullmatch(r"\*/(\d+)", m.group(2))
-    return m.group(1), int(hours.group(1)) if hours else 1
-
-
-def _aws_cron_minute_and_hours(cron: str) -> tuple[str, int]:
-    m = re.fullmatch(r"cron\((\S+) (\S+) \S+ \S+ \S+ \S+\)", cron)
-    assert m, cron
-    hours = re.fullmatch(r"\d+/(\d+)", m.group(2))
-    return m.group(1), int(hours.group(1)) if hours else 1
-
-
 def _row_resource(row: str) -> str:
     return row.replace("-", "_")
+
+
+def _camel(row: str) -> str:
+    return "".join(part.capitalize() for part in row.split("-"))
+
+
+def _stack_text() -> str:
+    return "\n".join(_read(f) for f in sorted(_PERSONAL.glob("scheduled_workflow_dispatch*.tf")))
+
+
+def _has_alarm(row: str, spec: dict) -> bool:
+    return 2 * cron_period_seconds(spec["cron"]) <= _WINDOW_CAP_SECONDS
+
+
+def _register_problems(schedules: dict) -> list[str]:
+    out = []
+    for row, spec in schedules.items():
+        period = cron_period_seconds(spec["cron"])
+        has = "alarm_period_seconds" in spec or "alarm_evaluation_periods" in spec
+        if not _has_alarm(row, spec):
+            if has:
+                out.append(f"register alarm fields on a row over the window cap {row}")
+            continue
+        want_eval = 1 if row == "main-canary" else 2
+        if spec.get("alarm_period_seconds") != period:
+            out.append(f"register alarm_period_seconds {row}")
+        if spec.get("alarm_evaluation_periods") != want_eval:
+            out.append(f"register alarm_evaluation_periods {row}")
+        if spec.get("alarm_period_seconds", 0) * spec.get("alarm_evaluation_periods", 0) > _WINDOW_CAP_SECONDS:
+            out.append(f"register alarm window over seven days {row}")
+    return out
+
+
+def _tight_problems(schedules: dict, pending: frozenset[str]) -> list[str]:
+    out = [f"pending name is not a row {name}" for name in sorted(pending - set(schedules))]
+    for row, spec in schedules.items():
+        if row in pending and spec.get("liveness_floor"):
+            out.append(f"pending row carries liveness_floor {row}")
+        if row not in pending and spec.get("liveness_floor") != "tight":
+            out.append(f"row outside pending lacks liveness_floor tight {row}")
+    return out
 
 
 def _role_problems(tf: str) -> list[str]:
@@ -200,14 +230,38 @@ def _rules_problems(tf: str, schedules: dict) -> list[str]:
             out.append(f"target input {row}")
         if _attr(target, "rule") != f"aws_cloudwatch_event_rule.{res}.name":
             out.append(f"target rule {row}")
+        if _attr(target, "arn") != "aws_lambda_function.workflow_dispatcher.arn":
+            out.append(f"target arn {row}")
+        if _unquote(_attr(target, "target_id")) != "workflow-dispatcher":
+            out.append(f"target target_id {row}")
+        perm = _resource_body(tf, "aws_lambda_permission", res) or ""
+        want = {
+            "function_name": "aws_lambda_function.workflow_dispatcher.function_name",
+            "principal": _PERMISSION_PRINCIPAL,
+            "action": "lambda:InvokeFunction",
+            "source_arn": f"aws_cloudwatch_event_rule.{res}.arn",
+            "statement_id": f"AllowEventBridgeInvokeDispatch{_camel(row)}",
+        }
+        for key, value in want.items():
+            if _unquote(_attr(perm, key)) != value:
+                out.append(f"permission {key} {row}")
+    ids = re.findall(r'statement_id\s*=\s*"([^"]+)"', _strip_comments(tf))
+    out += [f"duplicate statement_id {sid}" for sid in sorted({i for i in ids if ids.count(i) > 1})]
     return out
+
+
+def _dimension(body: str, key: str) -> str | None:
+    m = re.search(rf"dimensions\s*=\s*\{{\s*{key}\s*=\s*([^\n}}]+?)\s*\}}", _strip_comments(body))
+    return m.group(1) if m else None
 
 
 def _alarm_problems(tf: str, schedules: dict) -> list[str]:
     out = []
     alarms = [n for _, t, n in _resources(tf) if t == "aws_cloudwatch_metric_alarm" and n.startswith("workflow_dispatch")]
+    want_rows = {row: spec for row, spec in schedules.items() if _has_alarm(row, spec)}
     if sorted(alarms) != sorted(
-        ["workflow_dispatcher_errors"] + [f"workflow_dispatch_not_fired_{_row_resource(r)}" for r in schedules]
+        ["workflow_dispatcher_errors", "workflow_dispatcher_async_events_dropped"]
+        + [f"workflow_dispatch_not_fired_{_row_resource(r)}" for r in want_rows]
     ):
         out.append(f"alarm set {sorted(alarms)}")
     for name in alarms:
@@ -218,30 +272,53 @@ def _alarm_problems(tf: str, schedules: dict) -> list[str]:
             out.append(f"alarm actions_enabled {name}")
         if _attr(body, "alarm_actions") != "[aws_sns_topic.alerts.arn]":
             out.append(f"alarm topic {name}")
-        want = "notBreaching" if name == "workflow_dispatcher_errors" else "breaching"
+        want = "breaching" if name.startswith("workflow_dispatch_not_fired_") else "notBreaching"
         if _unquote(_attr(body, "treat_missing_data")) != want:
             out.append(f"alarm treat_missing_data {name}")
-    for row, spec in schedules.items():
-        body = _resource_body(tf, "aws_cloudwatch_metric_alarm", f"workflow_dispatch_not_fired_{_row_resource(row)}") or ""
+    dropped = _resource_body(tf, "aws_cloudwatch_metric_alarm", "workflow_dispatcher_async_events_dropped") or ""
+    dropped_want = {
+        "namespace": "AWS/Lambda",
+        "metric_name": "AsyncEventsDropped",
+        "statistic": "Sum",
+        "comparison_operator": "GreaterThanOrEqualToThreshold",
+        "threshold": "1",
+        "period": "300",
+        "evaluation_periods": "1",
+    }
+    for key, value in dropped_want.items():
+        if _unquote(_attr(dropped, key)) != value:
+            out.append(f"dropped alarm {key}")
+    if _dimension(dropped, "FunctionName") != "aws_lambda_function.workflow_dispatcher.function_name":
+        out.append("dropped alarm dimension")
+    for row, spec in want_rows.items():
+        res = _row_resource(row)
+        body = _resource_body(tf, "aws_cloudwatch_metric_alarm", f"workflow_dispatch_not_fired_{res}") or ""
         if _attr(body, "period") != str(spec.get("alarm_period_seconds")):
             out.append(f"alarm period {row}")
         if _attr(body, "evaluation_periods") != str(spec.get("alarm_evaluation_periods")):
             out.append(f"alarm evaluation_periods {row}")
-        if f"aws_cloudwatch_event_rule.workflow_dispatch_{_row_resource(row)}.name" not in body:
+        if _dimension(body, "RuleName") != f"aws_cloudwatch_event_rule.workflow_dispatch_{res}.name":
             out.append(f"alarm rule {row}")
+        fixed = {
+            "alarm_name": f"{_ALARM_PREFIX}-not-fired-{row}",
+            "namespace": "AWS/Events",
+            "metric_name": "TriggeredRules",
+            "statistic": "Sum",
+            "comparison_operator": "LessThanThreshold",
+            "threshold": "1",
+        }
+        for key, value in fixed.items():
+            if _unquote(_attr(body, key)) != value:
+                out.append(f"alarm {key} {row}")
     return out
 
 
-def _stack_problems(tf: str, oidc: str, ci: str, reg: dict, pending: frozenset[str] = _RULES_PENDING_REC_5972) -> list[str]:
+def _stack_problems(
+    tf: str, oidc: str, ci: str, reg: dict, pending: frozenset[str] = _TIGHT_FLOOR_PENDING_REC_5974
+) -> list[str]:
     out = _role_problems(tf) + _policy_problems(tf, reg["key_parameter"]) + _function_problems(tf) + _flag_problems(tf)
-    ruled = {row: spec for row, spec in reg["schedules"].items() if row not in pending}
-    out += _rules_problems(tf, ruled) + _alarm_problems(tf, ruled)
-    out += [f"pending name is not a row {name}" for name in sorted(pending - set(reg["schedules"]))]
-    out += [
-        f"pending row carries liveness_floor {row}"
-        for row in sorted(pending)
-        if reg["schedules"].get(row, {}).get("liveness_floor")
-    ]
+    out += _rules_problems(tf, reg["schedules"]) + _alarm_problems(tf, reg["schedules"])
+    out += _register_problems(reg["schedules"]) + _tight_problems(reg["schedules"], pending)
     if _iam_roles_read_resources(oidc, "IAMPlatformRolesRead").count(_ROLE_ARN) != 1:
         out.append("oidc.tf IAMPlatformRolesRead")
     if _iam_roles_read_resources(ci, "ProdLambdaInvokeCI").count(_FUNCTION_ARN) != 1:
@@ -250,7 +327,7 @@ def _stack_problems(tf: str, oidc: str, ci: str, reg: dict, pending: frozenset[s
 
 
 def _real_inputs() -> tuple[str, str, str, dict]:
-    return _read(_STACK_FILE), _read(_PERSONAL / "oidc.tf"), _read(_PERSONAL / "oidc_ci_roles.tf"), _register()
+    return _stack_text(), _read(_PERSONAL / "oidc.tf"), _read(_PERSONAL / "oidc_ci_roles.tf"), _register()
 
 
 class TestScheduledWorkflowDispatch:
@@ -264,13 +341,8 @@ class TestScheduledWorkflowDispatch:
     def test_register_key_parameter_is_the_secret_path(self) -> None:
         assert _register()["key_parameter"] == "/secret/agent-platform-workflow-dispatcher-app-key"
 
-    def test_each_register_cron_matches_its_github_cron_and_alarm_covers_the_period(self) -> None:
-        for row, spec in _register()["schedules"].items():
-            if row in _RULES_PENDING_REC_5972:
-                continue
-            minute, hours = _aws_cron_minute_and_hours(spec["aws_cron"])
-            assert (minute, hours) == _github_cron_minute_and_hours(spec["workflow"]), row
-            assert spec["alarm_period_seconds"] >= hours * 3600, row
+    def test_alarm_window_fits_each_row_cadence(self) -> None:
+        assert _register_problems(_register()["schedules"]) == []
 
     def test_hcl_screen_passes_on_the_real_root(self) -> None:
         assert terraform_hcl_screen.screen_root(_PERSONAL) == []
@@ -321,16 +393,6 @@ class TestScheduledWorkflowDispatchStackRedCases:
         reg["schedules"]["extra-loop"] = dict(reg["schedules"]["terraform-drift"])
         assert _stack_problems(*inputs)
 
-    def test_pending_row_with_a_rule(self) -> None:
-        assert _stack_problems(*_real_inputs(), pending=_RULES_PENDING_REC_5972 | {"terraform-drift"})
-
-    def test_row_dropped_from_pending_without_a_rule(self) -> None:
-        problems = _stack_problems(*_real_inputs(), pending=_RULES_PENDING_REC_5972 - {"ghas-probe"})
-        assert "alarm period ghas-probe" in problems
-
-    def test_pending_name_not_a_row(self) -> None:
-        assert _stack_problems(*_real_inputs(), pending=_RULES_PENDING_REC_5972 | {"no-such-row"})
-
     def test_function_without_ignore_changes(self) -> None:
         assert _stack_with("ignore_changes = [source_code_hash]", "ignore_changes = [tags]")
 
@@ -350,3 +412,86 @@ class TestScheduledWorkflowDispatchStackRedCases:
             1,
         )
         assert terraform_hcl_screen.screen_tree({"scheduled_workflow_dispatch.tf": tf})
+
+    def test_weekly_row_with_alarm_fields(self) -> None:
+        inputs = list(_real_inputs())
+        inputs[3]["schedules"]["codeql"].update(alarm_period_seconds=86400, alarm_evaluation_periods=7)
+        assert _stack_problems(*inputs)
+
+    def test_daily_row_without_alarm(self) -> None:
+        inputs = list(_real_inputs())
+        for key in ("alarm_period_seconds", "alarm_evaluation_periods"):
+            del inputs[3]["schedules"]["decision-census"][key]
+        assert "register alarm_period_seconds decision-census" in _stack_problems(*inputs)
+
+    def test_alarm_window_over_seven_days(self) -> None:
+        inputs = list(_real_inputs())
+        inputs[3]["schedules"]["feedback-loop"]["alarm_evaluation_periods"] = 8
+        assert "register alarm window over seven days feedback-loop" in _stack_problems(*inputs)
+
+    def test_missing_async_dropped_alarm(self) -> None:
+        assert _stack_with("workflow_dispatcher_async_events_dropped", "workflow_dispatcher_async_events_lost")
+
+    def test_tight_floor_pending_row_with_tight(self) -> None:
+        inputs = list(_real_inputs())
+        inputs[3]["schedules"]["ghas-probe"]["liveness_floor"] = "tight"
+        assert "pending row carries liveness_floor ghas-probe" in _stack_problems(*inputs)
+
+    def test_ruled_row_outside_pending_without_tight(self) -> None:
+        inputs = list(_real_inputs())
+        del inputs[3]["schedules"]["terraform-drift"]["liveness_floor"]
+        assert "row outside pending lacks liveness_floor tight terraform-drift" in _stack_problems(*inputs)
+
+    def test_tight_pending_name_not_a_row(self) -> None:
+        problems = _stack_problems(*_real_inputs(), pending=_TIGHT_FLOOR_PENDING_REC_5974 | {"no-such-row"})
+        assert "pending name is not a row no-such-row" in problems
+
+    def test_new_row_rule_cron_differs(self) -> None:
+        assert "rule cron ci-rca-watchdog" in _stack_with("cron(23 * * * ? *)", "cron(24 * * * ? *)")
+
+    def test_permission_source_arn_names_another_rule(self) -> None:
+        problems = _stack_with(
+            "source_arn    = aws_cloudwatch_event_rule.workflow_dispatch_ci_rca_watchdog.arn",
+            "source_arn    = aws_cloudwatch_event_rule.workflow_dispatch_persona_telemetry_send.arn",
+        )
+        assert "permission source_arn ci-rca-watchdog" in problems
+
+    def test_target_arn_not_the_dispatcher(self) -> None:
+        assert "target arn terraform-drift" in _stack_with(
+            "arn       = aws_lambda_function.workflow_dispatcher.arn", "arn       = aws_lambda_function.other.arn"
+        )
+
+    def test_permission_principal_changed(self) -> None:
+        assert "permission principal terraform-drift" in _stack_with(
+            'principal     = "events.amazonaws.com"', 'principal     = "other.amazonaws.com"'
+        )
+
+    def test_duplicate_statement_id(self) -> None:
+        problems = _stack_with(
+            'AllowEventBridgeInvokeDispatchCiRcaWatchdog"', 'AllowEventBridgeInvokeDispatchPersonaTelemetrySend"'
+        )
+        assert "duplicate statement_id AllowEventBridgeInvokeDispatchPersonaTelemetrySend" in problems
+
+    def test_not_fired_alarm_wrong_comparison(self) -> None:
+        assert "alarm comparison_operator terraform-drift" in _stack_with(
+            'comparison_operator = "LessThanThreshold"', 'comparison_operator = "GreaterThanOrEqualToThreshold"'
+        )
+
+    def test_not_fired_alarm_wrong_metric(self) -> None:
+        assert "alarm metric_name terraform-drift" in _stack_with(
+            'metric_name         = "TriggeredRules"', 'metric_name         = "Invocations"'
+        )
+
+    def test_not_fired_alarm_names_another_rows_rule(self) -> None:
+        problems = _stack_with(
+            "RuleName = aws_cloudwatch_event_rule.workflow_dispatch_terraform_drift.name",
+            "RuleName = aws_cloudwatch_event_rule.workflow_dispatch_convergence_health.name",
+        )
+        assert "alarm rule terraform-drift" in problems
+
+
+def test_every_register_row_has_a_rule_and_dead_man() -> None:
+    """Dead-man exactly when two periods fit seven days; rec-5974 re-reviews the weekly/monthly gap."""
+    tf, _, _, reg = _real_inputs()
+    assert _rules_problems(tf, reg["schedules"]) == []
+    assert _alarm_problems(tf, reg["schedules"]) == []

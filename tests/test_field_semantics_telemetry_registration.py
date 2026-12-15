@@ -12,6 +12,7 @@ import yaml
 
 import scripts.field_semantics_event_projection as proj_mod
 from scripts.contracts import load_contract, resolve_refs
+from scripts.paths import role
 from scripts.schema_to_field_semantics import _map_iceberg_type
 from src.common import ducklake_scd2_schema as schema
 from src.telemetry.append import EventTableSpec
@@ -27,7 +28,7 @@ _FIXTURES_DIR = Path(__file__).parent / "fixtures" / "event_contracts"
 
 @pytest.fixture(scope="module")
 def registry() -> dict:
-    return yaml.safe_load((_ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml").read_text(encoding="utf-8"))
+    return yaml.safe_load(role("field_semantics").read_text(encoding="utf-8"))
 
 
 def test_six_tables_registered(registry) -> None:

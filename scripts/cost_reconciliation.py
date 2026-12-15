@@ -29,8 +29,13 @@ import yaml
 from pydantic import BaseModel, ConfigDict
 
 from scripts import rec_episode
+from scripts.paths import role_rel
 
-DEFAULT_CONFIG_PATH = Path("config/agent/cost_reconciliation.yaml")
+
+def default_config_path() -> Path:
+    return Path(role_rel("cost_reconciliation"))
+
+
 ROADMAP_FILE = "docs/ROADMAP-PLATFORM.yaml"
 SOURCE = "cost_reconciliation"
 
@@ -142,7 +147,7 @@ def load_snapshot(path: str) -> CostSnapshot:
 
 def load_config(path: Optional[str] = None) -> CostConfig:
     """Load baselines + thresholds from config/agent/cost_reconciliation.yaml (or path)."""
-    cfg_path = Path(path) if path else DEFAULT_CONFIG_PATH
+    cfg_path = Path(path) if path else default_config_path()
     raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
     return CostConfig.model_validate(raw)
 

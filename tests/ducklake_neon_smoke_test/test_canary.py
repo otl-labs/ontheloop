@@ -179,6 +179,21 @@ def test_canary_rehearsal_functions_torn_down_on_error(monkeypatch):
     assert len(deleted) == len(smoke._CANARY_FUNCTION_NAMES), "All ephemeral functions must be deleted in finally"
 
 
+def test_canary_create_function_uses_contract_runtime(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(
+        canary.subprocess,
+        "run",
+        lambda cmd, **kw: seen.setdefault("cmd", cmd) and types.SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr("scripts.build_lambda_config._build_lambda_runtime", lambda: "python3.99")
+    canary._canary_create_function(
+        "fn", handler="h", bucket="b", zip_key="k", role_arn="r", layer_arns=[], env_vars={}, profile=None, region="eu-west-2"
+    )
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--runtime") + 1] == "python3.99"
+
+
 def test_canary_rehearsal_budget_constants_unchanged():
     """CHURN constants used in _canary_churn must still come from ducklake_runtime (Decision 55)."""
     from src.common import ducklake_runtime

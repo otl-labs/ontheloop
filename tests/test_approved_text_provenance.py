@@ -93,7 +93,7 @@ class TestSidecarProvenance:
         assert _synthetic_digest(edit) == _synthetic_digest(lambda b: None)
 
     def test_record_prints_the_approved_digest_and_fingerprint(self, tmp_path, capsys) -> None:
-        fx.write(tmp_path, approved_text.sidecar_rel(SLUG), HISTORY[OWN])
+        fx.write(tmp_path, approved_text.sidecar_rel(SLUG), HISTORY[OWN].rstrip("\n") + "\ntldr: Why.\n")
         assert approved_text.main(["record", "--slug", SLUG, "--root", str(tmp_path)]) == 0
         out = dict(line.split("=", 1) for line in capsys.readouterr().out.replace(" blocks", "\nblocks").splitlines())
         assert out["approved"] == _digest(OWN) and out["fingerprint"] == approved_words.fingerprint(_digest(OWN))

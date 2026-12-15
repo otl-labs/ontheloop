@@ -15,7 +15,7 @@ existing `scripts/checks/`, `scripts/verifiers/`, `scripts/roadmap/` packages pr
   probe_health, back_validation, vacuous_pass), `scripts/session/` (preflight, postflight,
   metrics), `scripts/sync/` (ops, recommendations, ducklake_version), `scripts/roadmap/`
   (platform_roadmap, plan_document, plan_audit, find_plan -- names kept), `scripts/llm/`
-  (client, utils -- prefix stripped; model_registry, github_models_client -- names kept).
+  (client, utils -- prefix stripped; model_registry -- name kept).
   Pending: `scripts/ops/` (ops_data_portal; T-1.24; highest fan-out, deliberately deferred).
 - The `scripts_root_allowlist` key in `docs/contracts/file-router.yaml` (enforced by
   `validate_placement`) now makes "scripts/ root = entry points + declared singles" machine-checked:

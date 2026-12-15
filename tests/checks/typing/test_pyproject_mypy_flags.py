@@ -37,5 +37,6 @@ class TestAdoptedMypyFlags:
         not_true = [flag for flag in _ADOPTED_FLAGS if block[flag] is not True]
         assert not not_true, f"[tool.mypy] flag(s) not the TOML boolean true: {not_true}"
 
-        assert block["python_version"] == "3.12"
+        declared = (_common.ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        assert block["python_version"] == ".".join(declared.split(".")[:2])
         assert block["disable_error_code"] == ["import-untyped"]

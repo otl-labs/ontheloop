@@ -11,12 +11,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.checks.contracts.validate_telemetry_field_realization import LexiconTablesError, canonical_tables
 from scripts.preflight import telemetry_health as th
 from tests.fixtures.platform_roadmap_state import live_state_dict
 from tests.fixtures.session_preflight_module import MODULE_PATH
 from tests.fixtures.session_preflight_module import preflight as _preflight
 
 _CATALOG = "ducklake_smoke"
+TABLES = canonical_tables()
 _CONTEXT = {
     "roadmap_phase": "unknown",
     "open_decisions_count": 0,
@@ -34,7 +36,7 @@ def _reader(counts: dict[str, int], *, catalog: str = _CATALOG) -> MagicMock:
 
 
 def _all(**overrides: int) -> dict[str, int]:
-    return {**dict.fromkeys(th.TABLES, 0), **overrides}
+    return {**dict.fromkeys(TABLES, 0), **overrides}
 
 
 def test_pass_when_sessions_hold_rows() -> None:
@@ -63,7 +65,7 @@ def test_unavailable_carries_null_counts_never_zero() -> None:
     reader.named.side_effect = RuntimeError("reader down")
     gauge = th.check_telemetry_health(reader)
     assert gauge["status"] == "unavailable" and gauge["catalog"] is None
-    assert gauge["tables"] == dict.fromkeys(th.TABLES) and "RuntimeError" in gauge["reason"]
+    assert gauge["tables"] == dict.fromkeys(TABLES) and "RuntimeError" in gauge["reason"]
     missing = th.check_telemetry_health(_reader({"telemetry_sessions": 0}))
     assert missing["status"] == "unavailable" and missing["tables"]["telemetry_agents"] is None
     assert missing["tables"]["telemetry_sessions"] == 0
@@ -105,7 +107,7 @@ def test_gauge_reads_through_the_common_event_reader_seam(monkeypatch: pytest.Mo
     monkeypatch.delenv(read_route.CATALOG_ENV, raising=False)
     gauge = th.check_telemetry_health()
     assert gauge["status"] == "unavailable" and gauge["reason"].startswith("TelemetryCatalogUnresolved: ")
-    assert gauge["tables"] == dict.fromkeys(th.TABLES) and ops.named.call_count == 0
+    assert gauge["tables"] == dict.fromkeys(TABLES) and ops.named.call_count == 0
 
 
 def _run_main(tmp_path: Path, *, creds: str, reader: MagicMock) -> tuple[dict, MagicMock]:
@@ -164,11 +166,11 @@ def test_no_reader_call_without_credentials(tmp_path: Path) -> None:
     report, reader = _run_main(tmp_path, creds="unavailable", reader=_reader(_all(telemetry_sessions=2)))
     assert not [c for c in reader.named.call_args_list if c.args and c.args[0] == "telemetry_health_count"]
     assert report["telemetry_health"]["status"] == "unavailable"
-    assert report["telemetry_health"]["tables"] == dict.fromkeys(th.TABLES)
+    assert report["telemetry_health"]["tables"] == dict.fromkeys(TABLES)
 
 
 def test_health_flag_prints_the_telemetry_gauge(capsys: pytest.CaptureFixture) -> None:
-    gauge = {"status": "pass", "catalog": _CATALOG, "tables": dict.fromkeys(th.TABLES, 1)}
+    gauge = {"status": "pass", "catalog": _CATALOG, "tables": dict.fromkeys(TABLES, 1)}
     with (
         patch.object(th, "check_telemetry_health", return_value=gauge),
         patch("scripts.preflight.context_docs.print_data_quality_health"),
@@ -178,3 +180,11 @@ def test_health_flag_prints_the_telemetry_gauge(capsys: pytest.CaptureFixture) -
         runpy.run_path(str(MODULE_PATH), run_name="__main__")
     assert exit_info.value.code == 0
     assert "Telemetry store: pass on ducklake_smoke" in capsys.readouterr().out
+
+
+def test_unreadable_table_registry_gives_the_unavailable_shape() -> None:
+    with patch.object(th, "canonical_tables", side_effect=LexiconTablesError("lexicon gone")):
+        gauge = th.check_telemetry_health(_reader(dict.fromkeys(TABLES, 1)))
+        direct = th.unavailable_gauge("reader down")
+    for shape in (gauge, direct):
+        assert shape["status"] == "unavailable" and shape["tables"] == {} and "lexicon gone" in shape["reason"]

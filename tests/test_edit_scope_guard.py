@@ -5,8 +5,11 @@ from __future__ import annotations
 import importlib
 import io
 import json
+import sys
 from pathlib import Path
 from unittest.mock import patch
+
+from scripts.session import protected_action_match
 
 # The hook lives outside the normal package tree; import by path.
 _HOOK_PATH = Path(__file__).parent.parent / ".claude" / "hooks" / "edit_scope_guard.py"
@@ -484,3 +487,31 @@ class TestFileIsInScope:
 
     def test_empty_scope_always_false(self) -> None:
         assert not _file_is_in_scope("scripts/validate.py", [])
+
+
+class TestEditToolsHome:
+    def test_edit_tools_come_from_the_one_home(self) -> None:
+        assert getattr(_MOD, "EDIT_TOOLS", None) is protected_action_match.EDIT_TOOLS
+
+    def test_degraded_import_still_gates_edits(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setitem(sys.modules, "scripts.session.protected_action_match", None)
+        spec = importlib.util.spec_from_file_location("edit_scope_guard_degraded", _HOOK_PATH)
+        fresh = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+        spec.loader.exec_module(fresh)  # type: ignore[union-attr]
+        assert fresh.EDIT_TOOLS is None
+        monkeypatch.setattr(fresh, "_MARKER_FILE", Path("/nonexistent/__marker__"))
+        monkeypatch.delenv("CLAUDE_ACTIVE_PLAN", raising=False)
+
+        def call(payload: dict) -> int:
+            with patch("sys.stdin", io.StringIO(json.dumps(payload))), patch("sys.stderr", io.StringIO()):
+                return fresh.main()
+
+        plan = tmp_path / "plan.yaml"
+        plan.write_text("scope:\n- file: nothing/here.py\n", encoding="utf-8")
+        outside = {"file_path": "other/file.py"}
+        no_plan = call({"tool_name": "Edit", "tool_input": outside})
+        monkeypatch.setenv("CLAUDE_ACTIVE_PLAN", str(plan))
+        assert call({"tool_name": "MultiEdit", "tool_input": outside}) == 2
+        assert call({"tool_name": "Read", "tool_input": outside}) == 2
+        assert call({"tool_name": "Bash", "tool_input": {"command": "ls"}}) == 0
+        assert no_plan == 0

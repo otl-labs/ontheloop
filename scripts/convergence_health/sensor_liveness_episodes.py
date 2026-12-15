@@ -18,12 +18,12 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
+
 _Info = dict[str, Any]
 _Rows = list[_Info]
 
-# SoT: src.common.ducklake_scd2_schema.STATUS_TRANSITIONS["ops_recommendations"]["resolved"] --
-# mirrored (not imported) like budget_ingest.RESOLVED_REC_STATUSES; a test pins the two together.
-RESOLVED_REC_STATUSES: frozenset[str] = frozenset({"closed", "declined", "superseded"})
+RESOLVED_REC_STATUSES: frozenset[str] = STATUS_TRANSITIONS["ops_recommendations"]["resolved"]
 
 _REMEDIATION_GENERIC = (
     "State unknown; investigate a removed `schedule:` block, a delivery drop, or GitHub's own inactivity auto-disable."

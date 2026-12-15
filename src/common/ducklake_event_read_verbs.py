@@ -151,6 +151,62 @@ FRICTION_SIGNATURE_SQL = sql.compose(
     "fs.observation_type NULLS LAST, fs.signature NULLS LAST, fs.disposition NULLS LAST, fs.rule_id NULLS LAST",
 )
 
+# persona_runs_window: one row per persona agent run (telemetry_agents.agent_type is a persona registry key) whose tree started
+# in the window, with the run session's model-call totals and its transcript row keys (never content). The key order is
+# session_transcript_masked's within one session (src/common/ducklake_content_read_verbs.py, copied: that module is the content
+# reader's protective set and is not bundled by the telemetry reader).
+_PURPOSE_RANK = (
+    "CASE t.purpose WHEN 'prompt' THEN 0 WHEN 'system' THEN 1 WHEN 'thinking' THEN 2 WHEN 'response' THEN 3 "
+    "WHEN 'tool_input' THEN 4 WHEN 'tool_result' THEN 5 WHEN 'tool_output' THEN 6 ELSE 7 END"
+)
+_BLOCK_INDEX = "coalesce(try_cast(regexp_extract(t.external_ref, '#([0-9]+)(/|$)', 1) AS BIGINT), -1)"
+_FULL_ROLE = "(t.external_ref LIKE '%/full')"
+_RUN_KEY = "tenant_id, project_id, session_started_at, session_id"
+_PERSONA_RUN_CTES = (
+    "pr AS (SELECT " + _RUN_KEY + ", agent_run_id, any_value(agent_type) AS persona, min(producer) AS producer, "
+    "arg_max(model, struct_pack(t := event_timestamp, o := coalesce(source_ordinal, -1), e := event_id)) "
+    "FILTER (WHERE model IS NOT NULL) AS model, "
+    + ", ".join(
+        f"{sql._FIRST.format(c=c)} AS {c}" for c in ("entity_ref", "host_run_ref", "workflow_run_id", "definition_sha256")
+    )
+    + ", min(event_timestamp) FILTER (WHERE event_kind = 'open') AS opened_at, "
+    "max(event_timestamp) FILTER (WHERE event_kind = 'close') AS closed_at, "
+    "arg_max(outcome, event_timestamp) FILTER (WHERE event_kind = 'close') AS outcome "
+    "FROM a WHERE list_contains($persona_keys, agent_type) GROUP BY " + _RUN_KEY + ", agent_run_id), "
+    "mc AS (SELECT session_id, count(*) AS model_call_count, sum(tokens_input) AS tokens_input_total, "
+    "sum(tokens_output) AS tokens_output_total, sum(tokens_cache_read) AS tokens_cache_read_total, "
+    "sum(tokens_cache_creation) AS tokens_cache_creation_total, "
+    "count(*) FILTER (WHERE tokens_input IS NULL OR tokens_output IS NULL) AS usage_missing_count "
+    "FROM o WHERE observation_type = 'model_call' GROUP BY session_id), "
+    "tkeys AS (SELECT session_id, list(struct_pack(producer := t.producer, event_id := t.event_id, "
+    "parser_version := t.parser_version, purpose := t.purpose, origin := t.origin, "
+    "event_timestamp := strftime(timezone('UTC', t.event_timestamp), '%Y-%m-%dT%H:%M:%S.%f+00:00'), "
+    "source_ordinal := t.source_ordinal, external_ref := t.external_ref) "
+    f"ORDER BY t.event_timestamp, coalesce(t.source_ordinal, -1), {_BLOCK_INDEX}, {_FULL_ROLE}, {_PURPOSE_RANK}, "
+    "t.producer, t.event_id, t.parser_version) AS transcript_keys FROM t GROUP BY session_id)"
+)
+PERSONA_RUNS_SQL = sql.compose(
+    (sql.AGENTS, sql.SESSIONS, sql.OBSERVATIONS, sql.TRANSCRIPTS),
+    sql._USAGE_TREE
+    + ", "
+    + _PERSONA_RUN_CTES
+    + " SELECT pr.persona AS persona, pr.producer AS producer, pr.model AS model, pr.agent_run_id AS agent_run_id, "
+    "pr.session_id AS session_id, tx.root_session_id AS root_session_id, tx.session_started_at AS session_started_at, "
+    "tx.harness_session_key AS harness_session_key, tx.branch AS branch, pr.entity_ref AS entity_ref, "
+    "pr.host_run_ref AS host_run_ref, pr.workflow_run_id AS workflow_run_id, pr.opened_at AS opened_at, "
+    "pr.closed_at AS closed_at, pr.outcome AS outcome, pr.definition_sha256 AS definition_sha256, "
+    "coalesce(mc.model_call_count, 0) AS model_call_count, mc.tokens_input_total AS tokens_input_total, "
+    "mc.tokens_output_total AS tokens_output_total, mc.tokens_cache_read_total AS tokens_cache_read_total, "
+    "mc.tokens_cache_creation_total AS tokens_cache_creation_total, "
+    "coalesce(mc.usage_missing_count, 0) AS usage_missing_count, "
+    "coalesce(tkeys.transcript_keys, []) AS transcript_keys, "
+    + sql._TREE_STAMPS
+    + " FROM pr JOIN tx ON (pr.tenant_id, pr.project_id, pr.session_started_at) = "
+    "(tx.tenant_id, tx.project_id, tx.session_started_at) LEFT JOIN mc ON mc.session_id = pr.session_id "
+    "LEFT JOIN tkeys ON tkeys.session_id = pr.session_id "
+    "ORDER BY tx.session_started_at, tx.root_session_id NULLS LAST, pr.opened_at NULLS LAST, pr.agent_run_id",
+)
+
 _PRODUCTION = "Reads the production telemetry catalog through the telemetry reader."
 _IDLE = {"idle_seconds": IDLE_THRESHOLD_SECONDS}
 _ALL = (sql.SESSIONS, sql.OBSERVATIONS, sql.AGENTS, sql.TRANSCRIPTS)
@@ -329,6 +385,20 @@ EVENT_READS: dict[str, EventRead] = {
             description=_derived_rows_note(
                 "Friction facts, one row per tree, session workflow and signature (observation type, signature, disposition, "
                 "the labelling rule, label, class and whether that rule is generic) with fact and session counts" + _TREE_NOTE
+            ),
+        ),
+        EventRead(
+            verb="persona_runs_window",
+            tables=(sql.AGENTS, sql.SESSIONS, sql.OBSERVATIONS, sql.TRANSCRIPTS),
+            sql=PERSONA_RUNS_SQL,
+            params=("persona", "day_from", "day_to"),
+            binding="window",
+            max_window_days=MAX_WINDOW_DAYS,
+            description=_derived_rows_note(
+                "Verdict-persona runs, one row per persona agent run (persona is a registry key or all) of real-purpose "
+                "projects whose tree started in the window, with the run session's model-call count and token totals "
+                "(per run session) and transcript_keys, its transcript row keys in content-reader order; no row carries "
+                "content" + _TREE_NOTE
             ),
         ),
         EventRead(

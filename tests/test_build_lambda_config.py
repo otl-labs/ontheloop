@@ -120,6 +120,30 @@ class TestBuildLambdaContract:
         assert bl_config._build_ducklake_function_zip_keys() == d["deploy_targets"]["ducklake_function_zip_keys"]
         assert list(bl_config._build_ducklake_layer_names()) == list(d["deploy_targets"]["ducklake_layer_names"])
 
+    def test_lambda_runtime_accessors(self, tmp_path):
+        """_build_lambda_runtime reads the contract and fails loud, with no fallback copy."""
+        import yaml
+
+        d = yaml.safe_load(bl_config._BUILD_CONTRACT_PATH.read_text(encoding="utf-8"))
+        assert bl_config._build_lambda_runtime() == d["lambda_runtime"]
+        assert bl_config._build_lambda_python_version() == d["lambda_runtime"].removeprefix("python")
+        contract = tmp_path / "build-lambda.yaml"
+        bl_config._BUILD_CONTRACT_PATH = tmp_path / "absent.yaml"
+        with pytest.raises(ValueError, match="absent.yaml"):
+            bl_config._build_lambda_runtime()
+        for body in (
+            "size_limit_bytes: 1\n",
+            "lambda_runtime: python3\n",
+            "lambda_runtime: 3.12\n",
+            "lambda_runtime: nodejs20.x\n",
+        ):
+            contract.write_text(body, encoding="utf-8")
+            bl_config._BUILD_CONTRACT_PATH = contract
+            with pytest.raises(ValueError, match="build-lambda.yaml"):
+                bl_config._build_lambda_runtime()
+        contract.write_text("lambda_runtime: python3.99\n", encoding="utf-8")
+        assert bl_config._build_lambda_python_version() == "3.99"
+
     def test_anti_drift(self):
         """YAML registry equals in-code FALLBACK_* constants (no silent divergence)."""
         import yaml

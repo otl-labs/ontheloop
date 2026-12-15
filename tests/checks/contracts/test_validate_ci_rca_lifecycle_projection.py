@@ -9,13 +9,20 @@ malformed-YAML.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
 import pytest
 import yaml
+from pydantic import BaseModel
 
 from scripts.checks import registry
-from scripts.checks.contracts import validate_ci_rca_lifecycle_projection as _mod
-from scripts.checks.contracts.validate_ci_rca_lifecycle_projection import _field_pattern, validate_ci_rca_lifecycle_projection
+from scripts.checks.contracts.validate_ci_rca_lifecycle_projection import (
+    _field_pattern,
+    _resolve_live_field,
+    validate_ci_rca_lifecycle_projection,
+)
+from scripts.paths import use_project
+from tests.fixtures.project_root import make_fixture_project
 
 _CONTRACT_NAME = "ci-rca-lifecycle.yaml"
 
@@ -130,17 +137,18 @@ class TestDeadPointer:
 
         assert any("does not resolve to an existing file" in f for f in failed)
 
-    def test_unparseable_source_of_truth_yaml_is_a_dead_pointer(self, tmp_path: Path, monkeypatch) -> None:
-        (tmp_path / "config").mkdir()
-        (tmp_path / "config" / "bad.yaml").write_text("{unterminated", encoding="utf-8")
-        monkeypatch.setattr(_mod._common, "ROOT", tmp_path)
+    def test_unparseable_source_of_truth_yaml_is_a_dead_pointer(self, tmp_path: Path) -> None:
+        project = make_fixture_project(tmp_path)
+        (project / "config").mkdir()
+        (project / "config" / "bad.yaml").write_text("{unterminated", encoding="utf-8")
 
         watched = dict(_VALID_WATCHED_WORKFLOW_SET)
         watched["source_of_truth"] = "config/bad.yaml"
         _write_contract(tmp_path, _VALID_PROJECTION_FIELDS, watched)
 
         failed: list[str] = []
-        validate_ci_rca_lifecycle_projection(failed, contracts_dir=tmp_path)
+        with use_project(project):
+            validate_ci_rca_lifecycle_projection(failed, contracts_dir=tmp_path)
 
         assert any("names no top-level key present in" in f for f in failed)
 
@@ -177,6 +185,27 @@ class TestDottedProjectionFieldResolution:
         validate_ci_rca_lifecycle_projection(failed, contracts_dir=tmp_path)
 
         assert any("not on CiRcaContext" in f for f in failed)
+
+    def test_optional_nested_model_dotted_key_resolves(self) -> None:
+        class Inner(BaseModel):
+            leaf: str = ""
+
+        class Outer(BaseModel):
+            inner: Optional[Inner] = None
+
+        assert _resolve_live_field(Outer.model_fields, "inner.leaf") is Inner.model_fields["leaf"]
+
+    def test_dotted_key_through_non_model_segment_is_none(self) -> None:
+        class Outer(BaseModel):
+            plain: str = ""
+
+        assert _resolve_live_field(Outer.model_fields, "plain.leaf") is None
+
+    def test_unknown_intermediate_segment_is_none(self) -> None:
+        class Outer(BaseModel):
+            plain: str = ""
+
+        assert _resolve_live_field(Outer.model_fields, "ghost.leaf") is None
 
 
 class TestGeneralisedEnumParity:

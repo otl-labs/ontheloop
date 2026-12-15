@@ -43,7 +43,7 @@ Decided, not yet built; the build items are `deferred_post_mvp`, and the Decisio
 | Instruction Architecture (5-layer) | [live] | CLAUDE.md -> PROJECT_CONTEXT.md -> commands -> skills -> executor prompts |
 | Environment Taxonomy | [live] | The operator deployment's environments (sandbox/SIT/PROD) and their apply guards; defined by Decision 77 |
 | Autonomous Executor | [partial] | repo-owned loop definition (ASL subset) hosted on Step Functions; the legacy Python executor is retired (Decision 247) |
-| Scheduled Agents | [partial] | Lambda dispatcher disabled May 2026; migrating to Claude Code scheduled-agent model |
+| Scheduled Agents | [retired] | Lambda dispatcher retired December 2026 (Decision 302); to be rebuilt under T4.12 |
 | Lambda Tooling | [partial] | Per-Lambda manifests and Function URL auth live (Decision 79); the rendered loop definition on Step Functions is T4.19 / T4.1 |
 | DuckLake Lakehouse | [live] | DuckDB + DuckLake catalog on Neon; sole backend for the ops tables (Decision 84) |
 | Verification / Validation Kernel | [partial] | Typed checks kernel and graduation registry live (T3.1); causal-chain verifier next (T3.2) |

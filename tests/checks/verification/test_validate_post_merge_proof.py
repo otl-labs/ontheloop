@@ -275,7 +275,7 @@ def test_gated_step_reading_own_bundled_rec_closed_fails(tmp_path, monkeypatch):
     text = " ".join(_run(repo, [pr.PLAN]))
     assert pr.PLAN in text and "step 1" in text and "rec-1" in text
     assert "only at the first all-PASS proof merge" in text
-    assert "post-deploy step without after_merge" in text
+    assert "drop any rec-closed read" in text
     ok = _circular_branch(_sub(tmp_path, "ok"), monkeypatch, "pytest tests/test_x.py::test_y")
     assert _run(ok, [pr.PLAN]) == []
 
@@ -290,3 +290,35 @@ def test_gated_step_grepping_own_resolves_trailer_fails(tmp_path, monkeypatch):
 def test_unchanged_circular_plan_is_not_examined(tmp_path, monkeypatch):
     repo = _circular_branch(tmp_path, monkeypatch, "bin/venv-python read_status rec-1 closed")
     assert _run(repo, []) == []
+
+
+def _own_rec_read_plan(extra=None):
+    plan = pr.plan_mapping(declared=True, **(extra or {}))
+    plan["verification_plan"][0]["command"] = "pytest tests/test_x.py::test_y"
+    plan["verification_plan"].append(
+        {"step": 2, "phase": "post-deploy", "command": "bin/venv-python read_status rec-1 closed"}
+    )
+    return plan
+
+
+def test_changed_plan_adding_an_own_rec_read_step_fails(tmp_path, monkeypatch):
+    repo, _ = pr.make_built_repo(tmp_path, monkeypatch)
+    fx.branch(repo, "amend")
+    fx.write(repo, pr.PLAN, yaml.safe_dump(_own_rec_read_plan(), sort_keys=False))
+    pr.commit(repo, "add an own-rec read")
+    text = " ".join(_run(repo, [pr.PLAN]))
+    assert pr.PLAN in text and "step 2" in text and "rec-1" in text
+    assert _run(repo, []) == []
+
+
+def test_changed_plan_with_unchanged_own_rec_read_step_passes(tmp_path, monkeypatch):
+    repo, _ = pr.make_built_repo(tmp_path, monkeypatch)
+    plan = _own_rec_read_plan()
+    fx.write(repo, pr.PLAN, yaml.safe_dump(plan, sort_keys=False))
+    pr.commit(repo, "plan with an own-rec read")
+    fx.push_main(repo)
+    fx.branch(repo, "flip")
+    plan["scope"] = plan["scope"] + [{"file": "extra.py"}]
+    fx.write(repo, pr.PLAN, yaml.safe_dump(plan, sort_keys=False))
+    pr.commit(repo, "change another field")
+    assert not [e for e in _run(repo, [pr.PLAN]) if "step 2" in e]

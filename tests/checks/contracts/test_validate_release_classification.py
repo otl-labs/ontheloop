@@ -30,6 +30,7 @@ BASES = {
         "upstream_release_qa",
     )
 }
+HOMES = {"settings": {"to": "s", "holds_settings": True}, "instance": {"to": "i", "holds_settings": False}}
 OK_REASON = {"basis": "operator_deployment", "why": "x"}
 
 
@@ -47,6 +48,7 @@ def mk(dirs: dict, files: dict, pins: Any = None, exact: Any = None, **extra: An
         "reasons": {},
         "directories": dirs,
         "files": files,
+        "destinations": {"homes": HOMES, "paths": {}},
     }
     body.update(extra)
     return yaml.safe_dump(body, sort_keys=False)
@@ -56,6 +58,10 @@ def run(tmp_path: Path, text: str, paths: list[str], base_text: str | None = Non
     contract = tmp_path / "c.yaml"
     contract.write_text(text, encoding="utf-8")
     failed: list[str] = []
+    if "project_configuration_path" not in kw:
+        cfg = tmp_path / "pc.yaml"
+        cfg.write_text("settings: []\n", encoding="utf-8")
+        kw["project_configuration_path"] = cfg
     mod.validate_release_classification(failed, contract_path=contract, paths=paths, base_text=base_text, **kw)
     return failed
 
@@ -370,3 +376,98 @@ def test_reasons_must_be_sorted(tmp_path: Path) -> None:
     unsorted = {"src/data/": OK_REASON, "src/a.py": OK_REASON}
     failed = run(tmp_path, reasoned(unsorted), PATHS)
     assert len(failed) == 1 and "sorted" in failed[0] and "reasons" in failed[0]
+
+
+CFG = ["config/a.yaml", "config/d/x.yaml", "config/d/y/z.yaml"]
+
+
+def dest(paths: dict[str, Any], homes: Any = None) -> str:
+    return mk({"config/": RO}, {}, destinations={"homes": HOMES if homes is None else homes, "paths": paths})
+
+
+def pc(tmp_path: Path, *currents: Any) -> Path:
+    rows = [{"id": f"s{i}", "this_repository": {"current_home": c}} for i, c in enumerate(currents)]
+    target = tmp_path / "pc2.yaml"
+    target.write_text(yaml.safe_dump({"settings": rows}), encoding="utf-8")
+    return target
+
+
+GOOD = {"instance": ["config/a.yaml", "config/d/"], "settings": ["config/d/y/"]}
+
+
+def test_destinations_good_ledger_passes(tmp_path: Path) -> None:
+    assert run(tmp_path, dest(GOOD), CFG) == []
+
+
+def test_destinations_unlisted_file_fails(tmp_path: Path) -> None:
+    failed = run(tmp_path, dest({"instance": ["config/a.yaml"]}), CFG)
+    assert len(failed) == 1 and "config/d/x.yaml" in failed[0] and "destinations.paths" in failed[0]
+
+
+def test_destinations_stale_entry_fails(tmp_path: Path) -> None:
+    failed = run(tmp_path, dest({**GOOD, "settings": ["config/d/y/", "config/gone.yaml"]}), CFG)
+    assert len(failed) == 1 and "config/gone.yaml" in failed[0] and "no tracked file" in failed[0]
+
+
+def test_destinations_two_homes_fails(tmp_path: Path) -> None:
+    failed = run(tmp_path, dest({"instance": ["config/a.yaml", "config/d/"], "settings": ["config/a.yaml"]}), CFG)
+    assert any("both" in f and "config/a.yaml" in f for f in failed)
+
+
+def test_destinations_unknown_home_fails(tmp_path: Path) -> None:
+    failed = run(tmp_path, dest({**GOOD, "ghost": ["config/q"]}), CFG)
+    assert any("'ghost'" in f for f in failed)
+
+
+def test_destinations_deepest_directory_wins(tmp_path: Path) -> None:
+    assert run(tmp_path, dest(GOOD), CFG) == []
+    cfg = pc(tmp_path, "config/d/y/z.yaml")
+    assert run(tmp_path, dest(GOOD), CFG, project_configuration_path=cfg) == []
+
+
+def test_destinations_settings_home_fails(tmp_path: Path) -> None:
+    cfg = pc(tmp_path, "config/a.yaml")
+    failed = run(tmp_path, dest(GOOD), CFG, project_configuration_path=cfg)
+    assert len(failed) == 1 and "holds no settings" in failed[0]
+
+
+def test_destinations_reads_home_names(tmp_path: Path) -> None:
+    homes = {"mine": {"to": "m", "holds_settings": True}}
+    cfg = pc(tmp_path, "config/a.yaml")
+    assert run(tmp_path, dest({"mine": ["config/a.yaml", "config/d/"]}, homes), CFG, project_configuration_path=cfg) == []
+
+
+def test_destinations_malformed_entries_fail(tmp_path: Path) -> None:
+    bad_paths = (
+        {"instance": ["config/b", "config/a.yaml"]},
+        {"instance": ["config/a.yaml", "config/a.yaml"]},
+        {"instance": ["docs/a.yaml"]},
+        {"instance": ["config/"]},
+        {"instance": ["config/d/", "config/d/x.yaml"]},
+        {"instance": "config/a.yaml"},
+    )
+    for paths in bad_paths:
+        assert len(run(tmp_path, dest(paths), CFG)) == 1, paths
+    for homes in (
+        {"settings": {"to": "s", "holds_settings": 1}},
+        {"settings": {"to": "s", "holds_settings": "true"}},
+        {},
+        "x",
+    ):
+        assert len(run(tmp_path, dest({}, homes), CFG)) == 1, homes
+    for odd in (["a"], {"homes": HOMES}):
+        assert len(run(tmp_path, mk({"config/": RO}, {}, destinations=odd), CFG)) == 1, odd
+    untracked = pc(tmp_path, "config/nowhere.yaml")
+    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=untracked)) == 1
+    nonstring = pc(tmp_path, 7)
+    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=nonstring)) == 1
+    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=tmp_path / "missing.yaml")) == 1
+    broken = tmp_path / "broken.yaml"
+    broken.write_text(": : [", encoding="utf-8")
+    assert len(run(tmp_path, dest(GOOD), CFG, project_configuration_path=broken)) == 1
+
+
+def test_destinations_live_table() -> None:
+    failed: list[str] = []
+    mod.validate_release_classification(failed)
+    assert [f for f in failed if "destinations" in f] == []

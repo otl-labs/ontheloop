@@ -11,6 +11,8 @@ from scripts.checks import registry
 from scripts.checks.contracts._shared import _load_prompt_compliance
 from scripts.checks.deps import affected_tests as at
 from scripts.checks.misc.validate_test_coverage import _load_coverage_checker
+from scripts.paths import use_project
+from tests.fixtures.project_root import make_fixture_project
 from tests.fixtures.subprocess_stubs import _pre_mock_run
 from tests.fixtures.validate_module import _validate
 
@@ -65,7 +67,7 @@ class TestLoadHelpers:
 
     def test_load_prompt_compliance_returns_none_when_missing(self, tmp_path: Path) -> None:
         """Returns None when the script does not exist."""
-        with patch("scripts.checks._common.ROOT", tmp_path):
+        with use_project(make_fixture_project(tmp_path)):
             result = _load_prompt_compliance()
         assert result is None
 

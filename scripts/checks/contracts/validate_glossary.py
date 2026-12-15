@@ -21,6 +21,7 @@ from scripts.checks import _common, registry
 from scripts.checks.contracts import _glossary_words
 from scripts.checks.contracts._glossary_stock import live_hits, unnoted
 from scripts.ops_portal.rec_write_guidance import get_rec_write_guidance
+from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
 
 _CONTRACT = "glossary.yaml"
 _LABEL = "Glossary"
@@ -42,11 +43,20 @@ _TERM_KEYS = (
     "adopter_product",
 )
 _TERM_FIELDS = ("written", "reserved_meaning", "do_not_use_for")
-_EXTRA_PATHSPECS = (".claude/agents/**/*.md", ".github/prompts/**/*.md", "docs/audit-prompts/*.md")
-_RECORD_FILES = frozenset(
-    {"docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md", "docs/ROADMAP-PLATFORM.yaml", "docs/ROADMAP-PLATFORM-ARCHIVE.yaml"}
-)
-_RECORD_DIRS = ("docs/plans/", "docs/audit-prompts/")
+
+
+def _extra_pathspecs() -> tuple[str, ...]:
+    return (".claude/agents/**/*.md", ".github/prompts/**/*.md", role_rel("audit_prompts") + "*.md")
+
+
+def _record_files() -> frozenset[str]:
+    return frozenset(role_rel(n) for n in ("decisions", "decisions_archive", "roadmap", "roadmap_archive"))
+
+
+def _record_dirs() -> tuple[str, ...]:
+    return (role_rel("plans"), role_rel("audit_prompts"))
+
+
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _ISO_DATE = "[0-9]{4}-[0-9]{2}-[0-9]{2}"
 _FILLS = {"NNN": "[0-9]+", "{{N}}": "[0-9]+", "DATE": _ISO_DATE, "{{DATE}}": _ISO_DATE, "YYYY-MM-DD": _ISO_DATE}
@@ -71,8 +81,8 @@ def _shape(data: dict[str, Any], root: Path) -> list[str]:
     out += _terms(data.get("terms") or {})
     out += _relative(data)
     out += _read_as(data.get("read_as") or {})
-    pointer = root / "docs" / "CLAUDE.md"
-    if not pointer.is_file() or "docs/contracts/glossary.yaml" not in pointer.read_text(encoding="utf-8"):
+    pointer = root / role_rel("docs_claude_md")
+    if not pointer.is_file() or contract_rel("glossary.yaml") not in pointer.read_text(encoding="utf-8"):
         out.append("docs/CLAUDE.md does not name docs/contracts/glossary.yaml (the ambient pointer)")
     return out
 
@@ -80,8 +90,8 @@ def _shape(data: dict[str, Any], root: Path) -> list[str]:
 def _ratified(via: str, root: Path) -> list[str]:
     found = re.search(r"Decision (\d+)", via)
     header = rf"^## Decision {found.group(1)}:" if found else ""
-    for name in ("DECISIONS.md", "DECISIONS_ARCHIVE.md"):
-        path = root / "docs" / name
+    for rel in (role_rel("decisions"), role_rel("decisions_archive")):
+        path = root / rel
         if header and path.is_file() and re.search(header, path.read_text(encoding="utf-8"), re.MULTILINE):
             return []
     return [f"contract.ratified_via {via!r} names no existing Decision header"]
@@ -144,7 +154,7 @@ def _stock(block: dict[str, Any]) -> list[str]:
     out += [
         f"read_as.records entry {entry} lies outside the record classes"
         for entry in block.get("records") or []
-        if not (isinstance(entry, str) and (entry in _RECORD_FILES or entry.startswith(_RECORD_DIRS)))
+        if not (isinstance(entry, str) and (entry in _record_files() or entry.startswith(_record_dirs())))
     ]
     return out
 
@@ -168,10 +178,10 @@ def _git(root: Path, *args: str) -> str:
 
 
 def _pathspecs(root: Path) -> list[str]:
-    arch = yaml.safe_load((root / "docs/contracts/instruction-architecture.yaml").read_text(encoding="utf-8"))
+    arch = yaml.safe_load((root / contract_rel("instruction-architecture.yaml")).read_text(encoding="utf-8"))
     globs = [g for layer in arch["layers"] for g in layer.get("content_locations", [])]
-    globs += ["docs/contracts/**/*.yaml", "docs/DECISIONS.md", "docs/plans/PLAN-*.yaml", *_EXTRA_PATHSPECS]
-    return [*(f":(glob){g}" for g in dict.fromkeys(globs)), ":(glob,exclude)docs/contracts/glossary.yaml"]
+    globs += [f"{CONTRACTS_REL}/**/*.yaml", role_rel("decisions"), role_rel("plans") + "PLAN-*.yaml", *_extra_pathspecs()]
+    return [*(f":(glob){g}" for g in dict.fromkeys(globs)), f":(glob,exclude){contract_rel('glossary.yaml')}"]
 
 
 def _added_lines(root: Path, base: str, specs: list[str]) -> tuple[list[tuple[str, int, str]], set[str]]:
@@ -197,12 +207,12 @@ def _added_lines(root: Path, base: str, specs: list[str]) -> tuple[list[tuple[st
 
 def _defining_range(root: Path, via: str, added: list[tuple[str, int, str]]) -> range:
     found = re.search(r"Decision (\d+)", via)
-    path = root / "docs" / "DECISIONS.md"
+    path = root / role_rel("decisions")
     if not found or not path.is_file():
         return range(0)
     lines = path.read_text(encoding="utf-8").splitlines()
     start = next((i for i, t in enumerate(lines, 1) if t.startswith(f"## Decision {found.group(1)}:")), 0)
-    if not start or ("docs/DECISIONS.md", start) not in {(p, n) for p, n, _ in added}:
+    if not start or (role_rel("decisions"), start) not in {(p, n) for p, n, _ in added}:
         return range(0)
     end = next((i for i in range(start + 1, len(lines) + 1) if lines[i - 1].startswith("## Decision ")), len(lines) + 1)
     return range(start, end)
@@ -233,7 +243,7 @@ def _template(line: str) -> re.Pattern[str]:
 
 def _plan_lines_at(root: Path, base: str) -> _PlanText:
     """Approved plan text on the base: exact lines, and templates for the lines that carry a placeholder."""
-    out = _git(root, "grep", "-h", "-I", "-i", "-E", "platform|product", base, "--", ":(glob)docs/plans/PLAN-*.yaml")
+    out = _git(root, "grep", "-h", "-I", "-i", "-E", "platform|product", base, "--", f":(glob){role_rel('plans')}PLAN-*.yaml")
     lines = {line.strip() for line in out.splitlines()}
     return lines, [_template(line) for line in lines if _PLACEHOLDER.search(line)]
 
@@ -253,9 +263,9 @@ def _lint(data: dict[str, Any], root: Path, base: str) -> tuple[list[str], int]:
         uses = _glossary_words.unqualified_uses(text, yaml_keys=path.endswith(".yaml"), identifiers=known)
         if not uses or text.strip() in removed:
             continue
-        if path == "docs/DECISIONS.md" and number in defining:
+        if path == role_rel("decisions") and number in defining:
             continue
-        if not path.startswith("docs/plans/"):
+        if not path.startswith(role_rel("plans")):
             plan = _plan_lines_at(root, base) if plan is None else plan
             if _in_plan(text.strip(), plan):
                 continue
@@ -271,8 +281,8 @@ def _lint(data: dict[str, Any], root: Path, base: str) -> tuple[list[str], int]:
 def validate_glossary(failed: list[str], root: Path | None = None) -> None:
     """Fail if the glossary is malformed, a roster Decision lacks its note, or a live or added line uses a word."""
     print("\n=== Glossary (glossary.yaml) ===")
-    base_dir = root if root is not None else _common.ROOT
-    path = base_dir / "docs" / "contracts" / _CONTRACT
+    base_dir = root if root is not None else current().project_root
+    path = base_dir / contract_rel(_CONTRACT)
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         findings = _shape(data, base_dir)

@@ -31,8 +31,8 @@ class TestValidateCiRcaTaxonomy:
         tax_path.write_text(yaml.dump(incomplete_taxonomy))
 
         taxonomy_mod._TAXONOMY_CACHE = None
-        original_path = taxonomy_mod._TAXONOMY_PATH
-        taxonomy_mod._TAXONOMY_PATH = tax_path
+        original_path = taxonomy_mod.taxonomy_path
+        taxonomy_mod.taxonomy_path = lambda: tax_path
         try:
             from scripts.ci_rca.taxonomy import enumerate_workflow_names
 
@@ -48,7 +48,7 @@ class TestValidateCiRcaTaxonomy:
                 f"Expected taxonomy failure for missing workflows, got: {failed}"
             )
         finally:
-            taxonomy_mod._TAXONOMY_PATH = original_path
+            taxonomy_mod.taxonomy_path = original_path
             taxonomy_mod._TAXONOMY_CACHE = None
 
     def test_registry_totality_guard_fails_on_unmapped_registered_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,14 +158,14 @@ class TestValidateCiRcaTaxonomy:
         import scripts.ci_rca.taxonomy as taxonomy_mod
 
         taxonomy_mod._TAXONOMY_CACHE = None
-        original_path = taxonomy_mod._TAXONOMY_PATH
-        taxonomy_mod._TAXONOMY_PATH = tmp_path / "nonexistent.yaml"
+        original_path = taxonomy_mod.taxonomy_path
+        taxonomy_mod.taxonomy_path = lambda: tmp_path / "nonexistent.yaml"
         try:
             failed: list[str] = []
             validate_ci_rca_taxonomy(failed)
             assert any("CI-RCA taxonomy" in f for f in failed), f"Expected taxonomy error, got: {failed}"
         finally:
-            taxonomy_mod._TAXONOMY_PATH = original_path
+            taxonomy_mod.taxonomy_path = original_path
             taxonomy_mod._TAXONOMY_CACHE = None
 
     def test_success_exit_declares_examined_taxonomy_subjects(self, monkeypatch: pytest.MonkeyPatch) -> None:

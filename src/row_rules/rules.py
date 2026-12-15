@@ -452,14 +452,21 @@ def _check_relations(table: str, row: Mapping[str, Any], rules: RowRules, create
             raise RowRuleError(table, "max_after_write_seconds", column, f"more than {seconds} s after write")
 
 
-def _check_content(table: str, row: Mapping[str, Any], rules: RowRules) -> None:
+def check_content_integrity(table: str, row: Mapping[str, Any], rules: RowRules) -> None:
     rule = rules.content
     assert rule is not None
-    inline, uri, size = row.get(rule.inline), row.get(rule.uri), row.get(rule.size)
+    inline, size = row.get(rule.inline), row.get(rule.size)
     if inline is not None and rule.integrity and "integrity" not in rules.exemptions:
         data = inline.encode("utf-8")
         if row.get(rule.sha) != hashlib.sha256(data).hexdigest() or size != len(data):
             raise RowRuleError(table, "integrity", rule.inline, f"{rule.sha}/{rule.size} do not describe the payload")
+
+
+def _check_content(table: str, row: Mapping[str, Any], rules: RowRules) -> None:
+    rule = rules.content
+    assert rule is not None
+    check_content_integrity(table, row, rules)
+    inline, uri, size = row.get(rule.inline), row.get(rule.uri), row.get(rule.size)
     if size is None:
         return
     if inline is not None and size > rule.threshold and "inline_within_threshold" not in rules.exemptions:
@@ -480,5 +487,6 @@ __all__ = [
     "RuleProjectionError",
     "WRITER_REFERENCE_KINDS",
     "WRITER_SHAPE_KINDS",
+    "check_content_integrity",
     "check_row",
 ]

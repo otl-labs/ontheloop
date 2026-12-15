@@ -296,6 +296,7 @@ def test_contract_verbs_match_the_dispatched_production_verbs() -> None:
         "describe",
         "append_telemetry",
         "begin_blobs",
+        "ingest_staged_transcripts",
         "provision_telemetry",
         "register_tenant",
         "register_project",

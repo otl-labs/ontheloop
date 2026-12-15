@@ -5,10 +5,12 @@ its GITHUB_TOKEN, inherits the caller's secrets, or has a row in config/persona_
 starts with the SHA-pinned block-mode filter whose list equals its row, then a behavioural self-check before any step that
 can reach a credential. Reads YAML and text only; imports nothing from scripts/personas/. Two derived forms are admitted
 (PLAN-persona-verdict-first-key-read): a row entry holding {aws_region}, matched by the workflow's one
-${{ needs.<job>.outputs.aws_region }} expression, and provider hosts derived from the committed tier models. The module is
+${{ needs.<job>.outputs.aws_region }} expression, and provider hosts derived from the committed tier models. A third,
+a leading {data_lake_bucket} label (run and run-fallback rows only) resolved from the account-names registry, is
+PLAN-persona-run-staging-egress's. The module is
 imported by ci_guards/_persona_verdict_keyed.py (misc is upstream of ci_guards; validate_project_region imports only
 _common and registry, so there is no cycle).
-Allowed-endpoints parsing assumes the pinned harden-runner agent (v0.18.1, ports.yaml SA-16): after the action's trim the
+Allowed-endpoints parsing assumes the pinned harden-runner agent (v0.18.1, SA-16): after the action's trim the
 value is split on single spaces (empty tokens skipped) and each token is host:port with the port read by strconv.Atoi, so
 a newline, tab or CR between entries makes the agent read the whole value as one malformed entry; the check refuses it.
 """
@@ -25,7 +27,9 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.ci_guards.validate_project_region import job_outputs_aws_region_via_action
+from scripts.checks.misc._persona_verdict_bucket import bucket_value, filter_bucket_label, token_placement_problems
 from scripts.checks.misc._persona_verdict_container import (
+    BUCKET_TOKEN,
     LAUNCHER,
     RUN_ROLES,
     class_problems,
@@ -34,8 +38,13 @@ from scripts.checks.misc._persona_verdict_container import (
     sequence_problems,
 )
 from scripts.checks.misc._persona_verdict_floor import PROBE_PREFIX, floor_problems, is_floor_line
+from scripts.paths import role_rel
 
-LIST_FILE = "config/persona_verdict_egress.yaml"
+
+def list_rel() -> str:
+    return role_rel("persona_verdict_egress")
+
+
 WORKFLOW_GLOB = ".github/workflows/persona-verdict*.yml"
 PROBE = ".github/workflows/persona-verdict-egress-probe.yml"
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
@@ -57,19 +66,22 @@ CHECKOUT = re.compile(r"^actions/checkout@[0-9a-f]{40}$")
 MKDIR = 'mkdir -p "$RUNNER_TEMP/work"'
 RUN_PREFIX = 'python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" '
 FILTER_WITH = {"egress-policy", "allowed-endpoints", "disable-telemetry", "disable-sudo-and-containers"}
-PROBE_TRIGGER = {
-    "pull_request": {
-        "paths": [
-            "tests/fixtures/persona_verdict/fixture_pr/**",
-            "config/persona_verdict_egress.yaml",
-            "config/persona_image.yaml",
-            "scripts/personas/egress_*.py",
-            "scripts/personas/run.py",
-            ".github/workflows/persona-verdict-egress-probe.yml",
-        ]
-    }
-}
 SELF = PROBE_PREFIX + "egress-self-check"
+
+
+def probe_trigger() -> dict[str, Any]:
+    return {
+        "pull_request": {
+            "paths": [
+                "tests/fixtures/persona_verdict/fixture_pr/**",
+                role_rel("persona_verdict_egress"),
+                role_rel("persona_image"),
+                "scripts/personas/egress_*.py",
+                "scripts/personas/run.py",
+                ".github/workflows/persona-verdict-egress-probe.yml",
+            ]
+        }
+    }
 
 
 def _drill(verb: str) -> list[tuple[str, str]]:
@@ -155,31 +167,31 @@ def _covered(workflow: dict[str, Any], job: dict[str, Any], has_row: bool) -> bo
 
 def _load_list(root: Path, out: list[str]) -> dict[str, Any] | None:
     try:
-        data = yaml.safe_load((root / LIST_FILE).read_text(encoding="utf-8"))
+        data = yaml.safe_load((root / list_rel()).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        out.append(f"{LIST_FILE} does not parse: {type(exc).__name__}")
+        out.append(f"{list_rel()} does not parse: {type(exc).__name__}")
         return None
     filt = data.get("filter") if isinstance(data, dict) else None
     if not isinstance(filt, dict) or not all(
         isinstance(filt.get(k), str) for k in ("action", "sha", "version", "agent_sha256")
     ):
-        out.append(f"{LIST_FILE}: filter needs action, sha, version and agent_sha256")
+        out.append(f"{list_rel()}: filter needs action, sha, version and agent_sha256")
         return None
     if not HEX40.match(filt["sha"]):
-        out.append(f"{LIST_FILE}: filter.sha is not a 40-hex commit")
+        out.append(f"{list_rel()}: filter.sha is not a 40-hex commit")
     if not HEX64.match(filt["agent_sha256"]):
-        out.append(f"{LIST_FILE}: filter.agent_sha256 is missing or not a 64-hex digest")
+        out.append(f"{list_rel()}: filter.agent_sha256 is missing or not a 64-hex digest")
     if not data.get("filter_supplied"):
-        out.append(f"{LIST_FILE}: filter_supplied is empty")
+        out.append(f"{list_rel()}: filter_supplied is empty")
     if not isinstance(data.get("wildcard_residuals"), list):
-        out.append(f"{LIST_FILE}: wildcard_residuals must be a list")
+        out.append(f"{list_rel()}: wildcard_residuals must be a list")
         return None
     if not isinstance(data.get("jobs"), dict):
-        out.append(f"{LIST_FILE}: jobs must be a mapping")
+        out.append(f"{list_rel()}: jobs must be a mapping")
         return None
     hosts = data.get("provider_hosts", {})
     if not isinstance(hosts, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in hosts.items()):
-        out.append(f"{LIST_FILE}: provider_hosts must map a LiteLLM prefix to a host:port")
+        out.append(f"{list_rel()}: provider_hosts must map a LiteLLM prefix to a host:port")
         return None
     return data
 
@@ -191,6 +203,11 @@ def _endpoint_problems(where: str, hosts: list[Any], residuals: list[Any], uses_
             out.append(f"{where}: endpoint {endpoint} holds more than one {REGION_TOKEN}")
             continue
         shaped = endpoint.replace(REGION_TOKEN, "regionx")
+        if endpoint.startswith(BUCKET_TOKEN + "."):
+            shaped = shaped.replace(BUCKET_TOKEN, "bucketx", 1)
+        elif BUCKET_TOKEN in endpoint:
+            out.append(f"{where}: endpoint {endpoint}: {BUCKET_TOKEN} must be the whole leading label")
+            continue
         host = shaped.rsplit(":", 1)[0]
         if not ENDPOINT.match(shaped):
             out.append(f"{where}: endpoint {endpoint} is not host:port with a numeric port")
@@ -216,7 +233,9 @@ def _needs(job: dict[str, Any]) -> list[str]:
     return [needs] if isinstance(needs, str) else [str(n) for n in needs] if isinstance(needs, list) else []
 
 
-def _tokenised_endpoints(where: str, raw: str, workflow: dict[str, Any], job: dict[str, Any]) -> tuple[set[str], list[str]]:
+def _tokenised_endpoints(
+    where: str, raw: str, workflow: dict[str, Any], job: dict[str, Any], bucket: str | None = None
+) -> tuple[set[str], list[str]]:
     """The filter's endpoints with each admitted aws_region expression replaced by the row token; problems for the rest."""
     out: list[str] = []
     jobs = workflow.get("jobs") or {}
@@ -233,6 +252,8 @@ def _tokenised_endpoints(where: str, raw: str, workflow: dict[str, Any], job: di
             out.append(f"{where}: needs.{needed}.outputs.aws_region is not an aws-region action output of a needed job")
         return REGION_TOKEN
 
+    if re.search(r"[{}]", EXPRESSION.sub("", raw)):
+        out.append(f"{where}: the filter's allowed-endpoints holds a brace outside an admitted expression")
     value = EXPRESSION.sub(admit, raw)
     if not value.isascii():
         out.append(
@@ -250,7 +271,7 @@ def _tokenised_endpoints(where: str, raw: str, workflow: dict[str, Any], job: di
         host, colon, port = token.partition(":")
         if not (colon and host and ":" not in port and AGENT_PORT.fullmatch(port) and 1 <= int(port) <= 65535):
             out.append(f"{where}: the filter's allowed-endpoints entry {token!r} is not host:port with a port from 1 to 65535")
-    return set(tokens), out
+    return {filter_bucket_label(t, bucket) for t in tokens}, out
 
 
 def _provider_hosts_expected(root: Path, data: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
@@ -286,6 +307,7 @@ def _step0_problems(
     text: str,
     workflow: dict[str, Any],
     job: dict[str, Any],
+    bucket: str | None = None,
 ) -> list[str]:
     out: list[str] = []
     uses = f"{filt['action']}@{filt['sha']}"
@@ -307,10 +329,10 @@ def _step0_problems(
         out.append(f"{where}: disable-sudo-and-containers must be false")
     if any("${{" in str(v) for k, v in with_.items() if k != "allowed-endpoints"):
         out.append(f"{where}: a filter with: value other than allowed-endpoints holds an expression")
-    listed, problems = _tokenised_endpoints(where, str(with_["allowed-endpoints"]), workflow, job)
+    listed, problems = _tokenised_endpoints(where, str(with_["allowed-endpoints"]), workflow, job, bucket)
     out.extend(problems)
     if listed != set(map(str, row)):
-        out.append(f"{where}: allowed-endpoints differ from the job's row in {LIST_FILE}")
+        out.append(f"{where}: allowed-endpoints differ from the job's row in {list_rel()}")
     return out
 
 
@@ -363,7 +385,9 @@ def _order_problems(where: str, steps: list[Any], probe: bool) -> list[str]:
     return out
 
 
-def _job_problems(rel: str, name: str, workflow: dict[str, Any], data: dict[str, Any], text: str, root: Path) -> list[str]:
+def _job_problems(
+    rel: str, name: str, workflow: dict[str, Any], data: dict[str, Any], text: str, root: Path, bucket: str | None = None
+) -> list[str]:
     out: list[str] = []
     where, probe, job, row = f"{rel}::{name}", rel == PROBE, workflow["jobs"][name], data["jobs"][rel][name]
     steps = job.get("steps") or []
@@ -379,7 +403,7 @@ def _job_problems(rel: str, name: str, workflow: dict[str, Any], data: dict[str,
         out.append(f"{where}: the job's or the workflow's env: holds a secrets expression")
     if not steps or not isinstance(steps[0], dict):
         return [*out, f"{where}: no steps"]
-    out.extend(_step0_problems(where, steps[0], data["filter"], row, text, workflow, job))
+    out.extend(_step0_problems(where, steps[0], data["filter"], row, text, workflow, job, bucket))
     if is_container_job(job):
         hosts, found = _provider_hosts_expected(root, data)
         out.extend(found)
@@ -433,7 +457,7 @@ def _probe_problems(workflow: dict[str, Any]) -> list[str]:
     triggers = flags.get("on", flags.get(True))
     if workflow.get("name") != "persona-verdict-egress-probe":
         out.append(f"{PROBE}: name must be persona-verdict-egress-probe")
-    if triggers != PROBE_TRIGGER:
+    if triggers != probe_trigger():
         out.append(f"{PROBE}: the trigger or its paths drift from the scope row")
     if workflow.get("permissions") != {}:
         out.append(f"{PROBE}: top-level permissions must be {{}}")
@@ -467,16 +491,21 @@ def check_tree(root: Path) -> tuple[list[str], int]:
         for name in jobs:
             declared = (docs.get(rel, ({}, ""))[0].get("jobs") or {}).get(name)
             if declared is None or not _covered(docs[rel][0], declared, True):
-                out.append(f"{LIST_FILE}: row {rel}::{name} names no existing covered job")
+                out.append(f"{list_rel()}: row {rel}::{name} names no existing covered job")
+    bucket = None
+    if any(BUCKET_TOKEN in str(e) for jobs in rows.values() for row in (jobs or {}).values() for e in row):
+        bucket, found = bucket_value(root)
+        out.extend(found)
+    out.extend(token_placement_problems(data, bucket))
     for rel, (workflow, text) in docs.items():
         for name, job in (workflow.get("jobs") or {}).items():
             has_row = name in (rows.get(rel) or {})
             if not _covered(workflow, job, has_row):
                 continue
             if not has_row:
-                out.append(f"{rel}::{name}: a covered job has no row in {LIST_FILE}")
+                out.append(f"{rel}::{name}: a covered job has no row in {list_rel()}")
                 continue
-            out.extend(_job_problems(rel, name, workflow, data, text, root))
+            out.extend(_job_problems(rel, name, workflow, data, text, root, bucket))
     return out, len(files)
 
 

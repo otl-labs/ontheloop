@@ -304,9 +304,7 @@ def test_reader_predicate_red_on_each_mutation(mutate: Callable[[str], str]) -> 
     [
         lambda t: t.replace("local.ducklake_telemetry_prod_meta_schema", "local.ducklake_smoke_meta_schema", 1),
         lambda t: t.replace("local.ducklake_telemetry_data_path", "local.ducklake_smoke_data_path", 1),
-        lambda t: t.replace(
-            "TELEMETRY_DSN_PARAMETER       = ", "TELEMETRY_BLOB_ROOT = local.x\n      TELEMETRY_DSN_PARAMETER       = ", 1
-        ),
+        lambda t: t.replace("TELEMETRY_DSN_PARAMETER", "TELEMETRY_BLOB_ROOT = local.x\n      TELEMETRY_DSN_PARAMETER", 1),
         lambda t: t.replace(_READER_SECRET, _WRITER_SECRET, 1),
     ],
 )

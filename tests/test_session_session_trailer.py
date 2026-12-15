@@ -327,6 +327,7 @@ def test_pre_commit_runs_the_hooks(tmp_path):
     (repo / "bin").mkdir()
     shutil.copy2(ROOT / "bin" / "venv-python", repo / "bin" / "venv-python")
     (repo / ".venv").symlink_to(ROOT / ".venv")
+    shutil.copy2(ROOT / ".python-version", repo / ".python-version")
     env = _env("cse_OWN", PRE_COMMIT_HOME=str(tmp_path / "pch"), GIT_CONFIG_GLOBAL=os.devnull, NO_COLOR="1")
     run = lambda *a: subprocess.run(a, cwd=repo, env=env, capture_output=True, text=True)  # noqa: E731
     run("git", "init", "-q")

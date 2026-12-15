@@ -125,7 +125,17 @@ class TestBijection:
 
     def test_exactly_one_declared_unsequenced_entry(self) -> None:
         unsequenced = [e for e in registry._ALL_ENTRIES.values() if not e.pre and e.full_segment is None]
-        assert [e.name for e in unsequenced] == ["validate_terraform_try"]
+        names = {e.name for e in unsequenced}
+        assert "validate_terraform_try" in names
+        for entry in unsequenced:
+            if entry.name == "validate_terraform_try":
+                continue
+            manifest = _CHECKS_DIR / entry.module.split(".")[2] / "_manifest.py"
+            text = manifest.read_text(encoding="utf-8")
+            start = text.index(f'name="{entry.name}"')
+            end = text.find("Entry(", start)
+            span = text[start : end if end != -1 else len(text)]
+            assert "tier-demotion-approved:" in span, f"{entry.name}: unsequenced without a tier-demotion marker"
 
 
 class TestAllChecksEagerPopulationIsComplete:

@@ -106,12 +106,23 @@ fail=0
 
 if [ "$py_drift" = "1" ]; then
     if [ ! -x .venv/bin/python ]; then
-        if command -v python3.12 >/dev/null 2>&1; then
-            log "creating .venv with python3.12 (drift: no venv)"
-            python3.12 -m venv .venv || { log "WARNING: venv creation failed"; fail=1; }
-        else
-            log "WARNING: python3.12 not found on PATH; cannot create .venv"
+        version_line=""
+        if [ -r .python-version ]; then
+            IFS= read -r version_line < .python-version || true
+        fi
+        version_line="${version_line%$'\r'}"
+        if [[ ! "$version_line" =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]]; then
+            log "WARNING: .python-version is missing or not MAJOR.MINOR[.PATCH]; cannot create .venv"
             fail=1
+        else
+            venv_python="python${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+            if command -v "$venv_python" >/dev/null 2>&1; then
+                log "creating .venv with $venv_python (drift: no venv)"
+                "$venv_python" -m venv .venv || { log "WARNING: venv creation failed"; fail=1; }
+            else
+                log "WARNING: $venv_python (named by .python-version) not found on PATH; cannot create .venv"
+                fail=1
+            fi
         fi
     fi
 

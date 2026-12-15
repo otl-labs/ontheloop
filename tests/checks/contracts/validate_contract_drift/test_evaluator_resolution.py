@@ -12,9 +12,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts.checks.contracts import _population
 from scripts.checks.contracts._evaluator_coverage import CoverageRow, LiveTable
 from scripts.contracts_schema import EvaluatorSpec
+from scripts.paths import ENV_VAR
+from tests.fixtures.project_root import make_fixture_project
 
 from .conftest import validate_contract_drift
 
@@ -160,14 +164,13 @@ def _population_text() -> str:
 def _gate_tree(
     tmp_path, monkeypatch, install_fake_git, FakeGit, write_contract, class_d_yaml, *, surface, population=None, arch=None
 ):
-    from scripts.checks import _common
-
-    monkeypatch.setattr(_common, "ROOT", tmp_path)
+    root = make_fixture_project(tmp_path)
+    monkeypatch.setenv(ENV_VAR, str(root))
     install_fake_git(FakeGit(merge_base_rc=1))
-    contracts = tmp_path / "docs" / "contracts"
+    contracts = root / "docs" / "contracts"
     contracts.mkdir(parents=True)
-    (tmp_path / "LIVE.md").write_text(_TRIGGER + "\n", encoding="utf-8")
-    skill = tmp_path / ".claude" / "skills" / "old"
+    (root / "LIVE.md").write_text(_TRIGGER + "\n", encoding="utf-8")
+    skill = root / ".claude" / "skills" / "old"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text(f"---\nname: old\ndescription: Being retired.\n---\n{_TRIGGER}\n", encoding="utf-8")
     write_contract(contracts, "instruction-architecture.yaml", arch if arch is not None else _arch_text())
@@ -232,7 +235,7 @@ def test_gate_fails_unlisted_retired_marker(
     tmp_path, monkeypatch, install_fake_git, FakeGit, write_contract, class_d_yaml
 ) -> None:
     contracts = _gate_tree(tmp_path, monkeypatch, install_fake_git, FakeGit, write_contract, class_d_yaml, surface="LIVE.md")
-    second = tmp_path / ".claude" / "skills" / "second"
+    second = contracts.parents[1] / ".claude" / "skills" / "second"
     second.mkdir(parents=True)
     (second / "SKILL.md").write_text("---\nname: second\ndescription: Being retired soon.\n---\nbody\n", encoding="utf-8")
     failed: list[str] = []
@@ -286,3 +289,17 @@ def test_gate_fails_closed_on_malformed_coverage_table_and_unknown_row(
     failed = []
     validate_contract_drift(failed, contracts_dir=contracts)
     assert len(failed) == 1 and "ghost.yaml" in failed[0], failed
+
+
+class TestIndexBuiltOncePerGateCall:
+    def test_gate_builds_the_index_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[Path] = []
+        real = _population.check_module_index
+
+        def spy(root: Path) -> dict[str, Path]:
+            calls.append(root)
+            return real(root)
+
+        monkeypatch.setattr(_population, "check_module_index", spy)
+        validate_contract_drift([])
+        assert len(calls) == 1

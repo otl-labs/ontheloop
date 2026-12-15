@@ -15,6 +15,7 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import contracts_dir as _contracts_dir
 
 _REQUIRED_STANDARD_SECTIONS = ("rules", "write_modes", "indexes", "arrival_expectations")
 
@@ -114,7 +115,7 @@ def validate_data_model_standard(
     """
     print("\n=== Data-modeling standard gate ===")
 
-    target_dir = contracts_dir if contracts_dir is not None else _common.ROOT / "docs" / "contracts"
+    target_dir = contracts_dir if contracts_dir is not None else _contracts_dir()
     changed = changed_files if changed_files is not None else _common.get_changed_files()
     changed_names = {Path(f).name for f in changed}
 

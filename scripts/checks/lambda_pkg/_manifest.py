@@ -23,6 +23,8 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "src/lambdas/**",
+            "config/lambda/**",
+            "config/ops_verbs/**",
             "scripts/lambda_manifest.py",
             "scripts/checks/lambda_pkg/**",
             *COMMON_GLOBS,

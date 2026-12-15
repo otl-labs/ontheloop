@@ -138,8 +138,8 @@ def _row_rules_invoke(monkeypatch, *, answer, stored=0, dormant=_dormant_400):
     def fake_invoke(url, payload, **kw):
         action = payload["action"]
         table = payload.get("table")
-        if table in lambda_ops_gates.DORMANT_TABLES:
-            if (table, action) not in lambda_ops_gates.DORMANT_REFUSAL_CASES:
+        if table in lambda_ops_gates.dormant_tables():
+            if (table, action) not in lambda_ops_gates.dormant_refusal_cases():
                 raise AssertionError(f"unexpected call on a dormant table: {table} {action}")
             calls.dormant.append((table, action))
             return dormant(table, action)
@@ -166,11 +166,11 @@ def test_lambda_row_rules_ok(monkeypatch, capsys):
     smoke.lambda_row_rules()
     out = capsys.readouterr().out
     assert f"LAMBDA_ROW_RULES OK {len(lambda_ops_gates.ROW_RULES_CASES)} cases" in out
-    assert f"{len(lambda_ops_gates.DORMANT_REFUSAL_CASES)} dormant (table, verb) cases refused 400" in out
+    assert f"{len(lambda_ops_gates.dormant_refusal_cases())} dormant (table, verb) cases refused 400" in out
     assert [a for a, _ in calls].count("write_ops") == len(lambda_ops_gates.ROW_RULES_CASES)
     assert "array_element_reference" in [c[0] for c in lambda_ops_gates.ROW_RULES_CASES]  # Decision 268's dangling case
     assert calls[-1][0] == "read_ops_current" and "update_ops" not in [a for a, _ in calls]
-    assert sorted(calls.dormant) == sorted(lambda_ops_gates.DORMANT_REFUSAL_CASES)  # each pair sent exactly once
+    assert sorted(calls.dormant) == sorted(lambda_ops_gates.dormant_refusal_cases())  # each pair sent exactly once
 
 
 _DORMANT_FAILURES = {
@@ -184,8 +184,8 @@ _DORMANT_FAILURES = {
 
 def test_dormant_refusal_cases_answer_400(monkeypatch):
     calls = _row_rules_invoke(monkeypatch, answer=_expected_422)
-    assert lambda_ops_gates.lambda_dormant_refusal("https://writer") == len(lambda_ops_gates.DORMANT_REFUSAL_CASES) == 6
-    assert sorted(calls.dormant) == sorted(lambda_ops_gates.DORMANT_REFUSAL_CASES)
+    assert lambda_ops_gates.lambda_dormant_refusal("https://writer") == len(lambda_ops_gates.dormant_refusal_cases())
+    assert sorted(calls.dormant) == sorted(lambda_ops_gates.dormant_refusal_cases())
     for name, answer in _DORMANT_FAILURES.items():
         _row_rules_invoke(monkeypatch, answer=_expected_422, dormant=answer)
         with pytest.raises(smoke.SmokeTestFailure, match="instead of 400 naming dormant"):
@@ -231,3 +231,12 @@ def test_lambda_row_rules_fails_when_a_row_is_read_back(monkeypatch):
     with pytest.raises(smoke.SmokeTestFailure, match="left a row in current"):
         smoke.lambda_row_rules()
     assert any(a == "update_ops" for a, _ in calls)
+
+
+def test_dormant_tables_follow_the_writer_boundary():
+    from src.common.ducklake_scd2_schema import ops_table_names, table_write_boundary
+
+    got = lambda_ops_gates.dormant_tables()
+    assert all(table_write_boundary(t) == "dormant" for t in got)
+    assert {t for t in ops_table_names() if table_write_boundary(t) == "dormant"} == set(got)
+    assert {"ops_priority_queue", "ops_execution_plans"} <= set(got)

@@ -41,10 +41,14 @@ def _semantics() -> dict:
                 "current_table": "ops_priority_queue_current",
             },
         },
-        "maintenance_policy": {
-            "scd2": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL},
-            "control": {"merge_ops": {"apply": True, "reason": "rec-3762"}, **_NO_COMPACTION_CELL},
-            "append_only": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL},
+        "adapters": {
+            "ducklake": {
+                "maintenance_policy": {
+                    "scd2": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL},
+                    "control": {"merge_ops": {"apply": True, "reason": "rec-3762"}, **_NO_COMPACTION_CELL},
+                    "append_only": {"merge_ops": {"apply": True, "reason": "standard"}, **_NO_COMPACTION_CELL},
+                }
+            }
         },
     }
 

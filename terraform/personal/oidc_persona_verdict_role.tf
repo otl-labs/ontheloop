@@ -91,12 +91,24 @@ data "aws_iam_policy_document" "github_ci_persona_verdict" {
       values   = ["true"]
     }
   }
+
+  statement {
+    # Decision 303 cl.3: the role's one S3 write, a put-only grant under its own staging sub-prefix; the bucket policy
+    # (aws_s3_bucket_policy.data_lake_https_only) fences reads, overwrites and deletes.
+    sid       = "TranscriptStagingPut"
+    effect    = "Allow"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.data_lake.arn}/${local.transcript_staging_persona_verdict_prefix}/*"]
+  }
 }
 
 resource "aws_iam_role_policy" "github_ci_persona_verdict" {
   name   = "agent-platform-github-ci-persona-verdict"
   role   = aws_iam_role.github_ci_persona_verdict.id
   policy = data.aws_iam_policy_document.github_ci_persona_verdict.json
+
+  # The fence exists before the grant (Decision 303 cl.2-3).
+  depends_on = [aws_s3_bucket_policy.data_lake_https_only]
 
   lifecycle {
     precondition {

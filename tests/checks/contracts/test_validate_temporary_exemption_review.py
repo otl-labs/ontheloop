@@ -13,7 +13,7 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts import validate_temporary_exemption_review as check
 from scripts.checks.contracts._manifest import ENTRIES
-from scripts.checks.contracts._rule_ratchet import FIELD_SEMANTICS_REL
+from scripts.checks.contracts._rule_ratchet import field_semantics_rel
 
 _TODAY = dt.date(2026, 10, 15)
 
@@ -28,7 +28,7 @@ def _tree(root: Path, exemptions: dict[str, dict[str, Any]]) -> Path:
     (contracts / "demo.yaml").write_text(
         yaml.safe_dump({"governance": {"table_class": "SCD2"}, "fields": fields}), encoding="utf-8"
     )
-    fs = root / FIELD_SEMANTICS_REL
+    fs = root / field_semantics_rel()
     fs.parent.mkdir(parents=True)
     fs.write_text(yaml.safe_dump({"ops_tables": {"demo": {}}}), encoding="utf-8")
     return root

@@ -42,7 +42,7 @@ class Deployment:
         self.catalog = catalog
         self.served = {"meta_schema": catalog, "data_path_is_smoke": catalog == SMOKE}
         self.bound: Any = dict(self.served)
-        self.health = [{"table_name": t, "record_count": 0, "meta_schema": catalog} for t in sorted(gates.HEALTH_TABLES)]
+        self.health = [{"table_name": t, "record_count": 0, "meta_schema": catalog} for t in sorted(gates.health_tables())]
         self.event_function = (
             "agent-platform-ducklake-reader" if catalog == SMOKE else "agent-platform-ducklake-telemetry-reader"
         )

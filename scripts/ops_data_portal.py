@@ -48,11 +48,9 @@ import yaml
 from scripts.ops_portal import decisions as _decisions
 from scripts.ops_portal._common import (  # noqa: F401
     _AWS_REGION,
-    _REPO_ROOT,
     _SSO_PROFILE,
     DECISIONS_JSONL,  # imported-name trap; read by decisions.py, re-exported here
     RECS_JSONL,  # retained patch target (tests patch it); the recs cache is retired (Decision 215)
-    ROOT,
 )
 from scripts.ops_portal.cache import (  # noqa: F401
     _append_to_local_jsonl,
@@ -123,6 +121,7 @@ from scripts.ops_portal.writer_transport import (  # noqa: F401
     _project_ops_record,
     _resolve_writer_url,
 )
+from scripts.paths import current, role
 from src.schemas.rec import RecRecord as Recommendation  # imported-name trap (Decision 124); facade callers use this name
 
 logger = logging.getLogger(__name__)
@@ -159,7 +158,9 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-_FEATURE_FLAGS_YAML = _REPO_ROOT / "config" / "feature_flags.yaml"
+def _feature_flags_yaml() -> Path:
+    return role("feature_flags")
+
 
 _ci_rca_strict_mode_cache: Optional[str] = None
 _ci_rca_strict_mode_cache_path: Optional[Path] = None
@@ -169,23 +170,24 @@ def get_ci_rca_strict_mode() -> str:
     """Return the CI_RCA_STRICT_MODE flag value ('warn' or 'strict').
 
     Module-level cached read of config/feature_flags.yaml, re-read only when
-    the bound _FEATURE_FLAGS_YAML path changes (no hot-reload for a constant
+    the resolved feature_flags path changes (no hot-reload for a constant
     path, Decision 88). Defaults to 'warn' when the key or file is absent.
     Raises ValueError for unrecognised values so misconfiguration is loud
     (Decision 55).
     """
     global _ci_rca_strict_mode_cache, _ci_rca_strict_mode_cache_path
-    if _ci_rca_strict_mode_cache is not None and _ci_rca_strict_mode_cache_path == _FEATURE_FLAGS_YAML:
+    flags_path = _feature_flags_yaml()
+    if _ci_rca_strict_mode_cache is not None and _ci_rca_strict_mode_cache_path == flags_path:
         return _ci_rca_strict_mode_cache
     try:
-        data = yaml.safe_load(_FEATURE_FLAGS_YAML.read_text(encoding="utf-8")) or {}
+        data = yaml.safe_load(flags_path.read_text(encoding="utf-8")) or {}
         value = data.get("CI_RCA_STRICT_MODE", "warn")
     except (FileNotFoundError, OSError, yaml.YAMLError):
         value = "warn"
     if value not in _CI_RCA_VALID_MODES:
         raise ValueError(f"CI_RCA_STRICT_MODE={value!r} is not a valid mode; accepted: {sorted(_CI_RCA_VALID_MODES)}")
     _ci_rca_strict_mode_cache = value
-    _ci_rca_strict_mode_cache_path = _FEATURE_FLAGS_YAML
+    _ci_rca_strict_mode_cache_path = flags_path
     return value
 
 
@@ -513,7 +515,7 @@ def update_rec(
     }
     closure_stamps = {k: v for k, v in closure_stamps.items() if v is not None}
     if closure_fix_sha:
-        closure_stamps.update(confirmed_track_stamp(merged.get("source"), closure_fix_sha, ROOT))
+        closure_stamps.update(confirmed_track_stamp(merged.get("source"), closure_fix_sha, current().project_root))
     if closure_stamps:
         if not closure_stamps_applicable(merged.get("context_v2_json")):
             raise ValueError(

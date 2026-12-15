@@ -9,13 +9,14 @@ import pytest
 import yaml
 
 from scripts.checks.contracts import validate_maintenance_policy_matrix as check
+from scripts.paths import PathRoleError, ProjectRootNotFound
 
 pytestmark = pytest.mark.unit
 
 
 def _write_sidecar(tmp_path: Path, matrix: dict) -> Path:
     path = tmp_path / "field_semantics.static.yaml"
-    path.write_text(yaml.dump({"maintenance_policy": matrix}), encoding="utf-8")
+    path.write_text(yaml.dump({"adapters": {"ducklake": {"maintenance_policy": matrix}}}), encoding="utf-8")
     return path
 
 
@@ -34,7 +35,7 @@ _UNIVERSE = {"scd2", "append_only", "control"}
 _VERBS = ("merge_ops", "reconcile_partitions", "rewrite_partition_layout", "rewrite_current_deletes")
 
 # The live registry's class universe includes smoke_harness (field_semantics.yaml declares a
-# `tables:` block, Decision 191 amendment) -- a matrix exhaustive against the LIVE default
+# adapters.ducklake.smoke_harness.tables block, Decision 191 amendment) -- a matrix exhaustive against the LIVE default
 # universe (never overridden with class_universe=) needs this row too.
 _EXHAUSTIVE_MATRIX_WITH_SMOKE_HARNESS = {
     **_EXHAUSTIVE_MATRIX,
@@ -164,3 +165,21 @@ def test_missing_rewrite_current_deletes_cell_fails(tmp_path: Path) -> None:
     failed: list[str] = []
     check.validate_maintenance_policy_matrix(failed, sidecar_path=path, class_universe=_UNIVERSE, verb_universe=_VERBS)
     assert failed == ["Maintenance policy matrix exhaustiveness"]
+
+
+def test_sidecar_path_follows_the_role(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "sidecar.yaml"
+    monkeypatch.setattr(check, "role", lambda name, paths: target)
+    assert check._SIDECAR_PATH == target
+
+
+@pytest.mark.parametrize("error", [PathRoleError("bad role"), ProjectRootNotFound("no root")])
+def test_role_error_is_one_failed_entry(error: Exception, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(name: str, paths: object) -> Path:
+        raise error
+
+    monkeypatch.setattr(check, "role", boom)
+    failed: list[str] = []
+    check.validate_maintenance_policy_matrix(failed, class_universe=_UNIVERSE, verb_universe=_VERBS)
+    assert len(failed) == 1
+    assert "field_semantics_static role" in failed[0]

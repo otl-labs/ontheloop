@@ -23,7 +23,6 @@ _GREP_GLOB_SURFACES: tuple[str, ...] = (
     "**/*.tf",
     "*.prompt.md",
     ".github/workflows/*.yml",
-    ".github/agents/schedule.yaml",
     ".claude/**/*.md",
     "docs/**/*.md",
 )

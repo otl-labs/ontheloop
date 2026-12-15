@@ -18,12 +18,12 @@ from typing import Any, cast
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
 from scripts.checks.contracts import _population
 from scripts.checks.contracts.validate_telemetry_field_realization import load_inputs
+from scripts.paths import contract_rel, current, role_rel
 
-_REGISTRY_REL = "docs/contracts/telemetry-metadata-keys.yaml"
-_PARSER_VERSIONS_REL = "config/telemetry/parser_versions.yaml"
+_REGISTRY_REL = contract_rel("telemetry-metadata-keys.yaml")
 _SINCE_RE = re.compile(r"^<=([0-9]+)$")
 RowKey = tuple[str, str, str, str]
 
@@ -107,7 +107,7 @@ def metadata_key_errors(
 def load_registry_inputs(root: Path) -> tuple[list[dict[str, Any]], dict[str, Any], list[str], dict[str, int]]:
     inputs = load_inputs(root)
     body = yaml.safe_load((root / _REGISTRY_REL).read_text(encoding="utf-8"))
-    versions = yaml.safe_load((root / _PARSER_VERSIONS_REL).read_text(encoding="utf-8"))["producers"]
+    versions = yaml.safe_load((root / role_rel("parser_versions")).read_text(encoding="utf-8"))["producers"]
     currents = {name: spec["current"] for name, spec in versions.items()}
     return body["keys"], inputs["golden"], inputs["producers"], currents
 
@@ -116,7 +116,7 @@ def load_registry_inputs(root: Path) -> tuple[list[dict[str, Any]], dict[str, An
 def validate_telemetry_metadata_keys(failed: list[str], *, root: Path | None = None) -> None:
     """Fail when the metadata key registry and a producer's golden rows disagree in either direction."""
     print("\n=== Telemetry metadata keys ===")
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
     try:
         errors, examined = metadata_key_errors(*load_registry_inputs(root))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:

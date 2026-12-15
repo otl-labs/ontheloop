@@ -17,8 +17,9 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common
+from scripts.paths import contract_rel
 
-_POPULATION_REL = "docs/contracts/contract-population.yaml"
+_POPULATION_REL = contract_rel("contract-population.yaml")
 _KEY = "amendment_log_retention"
 _DEFAULT_TERSE_KEYS = ("date", "semantic_break", "change_class", "summary")
 

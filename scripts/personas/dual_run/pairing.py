@@ -44,21 +44,43 @@ def require_clean(row: Row) -> bool:
     return row.unit != "plan_pr" or row.subject_key == "plan_blob"
 
 
-def in_session_side(head: HeadFacts, *, require_clean: bool = True) -> tuple[Review | None, str | None]:
-    """(the head's clean usable in-session review, else a skip reason: no_pair, in_session_failure or unstable).
+def _identity(review: Review) -> tuple[str | None, str | None]:
+    return (review.definition_sha256, review.served_model)
 
-    A plan scout result projects subject_dirty None (the round judges a plan, not a worktree), so unit plan_pr passes
-    require_clean False.
+
+def original_rounds(head: HeadFacts, *, require_clean: bool = True) -> tuple[list[Review], int]:
+    """(the head's original round and the repeats sharing its definition and served model, the dropped count).
+
+    Clean rows are ordered by final-text event id (an untimed row after every timed one, run_ref breaking ties); the
+    first usable one is the original round and is always kept. A row whose (definition_sha256, served_model) pair
+    differs from the original's is dropped, so a calibration repeat on another model or definition never reads as a
+    changed head. With no usable clean row every clean row is kept.
     """
     clean = [r for r in head.in_session if r.dirty is False or not require_clean]
-    if not clean:
+    ordered = sorted(clean, key=lambda r: (r.source_event_id is None, r.source_event_id or "", r.run_ref))
+    anchor = next((r for r in ordered if r.usable), None)
+    if anchor is None:
+        return ordered, 0
+    kept = [r for r in ordered if r is anchor or _identity(r) == _identity(anchor)]
+    return kept, len(ordered) - len(kept)
+
+
+def in_session_side(head: HeadFacts, *, require_clean: bool = True) -> tuple[Review | None, str | None]:
+    """(the head's original in-session review, else a skip reason: no_pair, in_session_failure or unstable).
+
+    A plan scout result projects subject_dirty None (the round judges a plan, not a worktree), so unit plan_pr passes
+    require_clean False. The in-session lane keeps the original round (repeats measure variance); the Actions lane
+    takes the latest run because a later run replaces a failed one.
+    """
+    kept, _ = original_rounds(head, require_clean=require_clean)
+    if not kept:
         return None, "no_pair"
-    usable = [r for r in clean if r.usable]
+    usable = [r for r in kept if r.usable]
     if not usable:
         return None, "in_session_failure"
     if len({r.verdict for r in usable}) > 1:
         return None, "unstable"
-    return usable[-1], None
+    return usable[0], None
 
 
 def actions_review(head: HeadFacts) -> Review | None:
@@ -151,8 +173,11 @@ def pair_head(pr: PrFacts, head: HeadFacts, ctx: Context) -> HeadResult:
     cand = actions_review(head)
     base.in_session_run_ref = ref.run_ref if ref else None
     base.actions_run_ref = cand.run_ref if cand else None
-    base.detail["variance_changed"] = _verdicts_differ(head.actions) or _verdicts_differ(head.in_session)
-    base.detail["repeats"] = len([r for r in head.actions if r.usable]) > 1 or len(head.in_session) > 1
+    kept, dropped = original_rounds(head, require_clean=require_clean(ctx.row))
+    base.detail["variance_changed"] = _verdicts_differ(head.actions) or _verdicts_differ(kept)
+    base.detail["repeats"] = len([r for r in head.actions if r.usable]) > 1 or len(kept) > 1
+    if dropped:
+        base.detail["in_session_dropped"] = dropped
     if cand is not None:
         base.detail.update(actions_definition_sha256=cand.definition_sha256, actions_served_model=cand.served_model)
     if ref is not None:

@@ -36,7 +36,7 @@ def make_root(tmp_path: Path, overrides: dict[str, dict[str, Any]] | None = None
     """A tmp repo root holding five minimal telemetry contracts plus the two Class C targets they reference."""
     contracts = tmp_path / "docs" / "contracts"
     contracts.mkdir(parents=True)
-    for name in ("tenant-id.yaml", "project-id.yaml"):
+    for name in ("tenant-id.yaml", "project-id.yaml", "telemetry-lexicon.yaml"):
         shutil.copy(REPO / "docs" / "contracts" / name, contracts / name)
     docs: dict[str, dict[str, Any]] = {
         "telemetry_sessions": _contract(

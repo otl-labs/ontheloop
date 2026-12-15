@@ -74,7 +74,7 @@ def _point_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, roster: str | N
     (tmp_path / "scripts").mkdir()
     (tmp_path / "config" / "telemetry").mkdir(parents=True)
     if roster is not None:
-        (tmp_path / mod.ROSTER_PATH).write_text(roster, encoding="utf-8")
+        (tmp_path / mod.roster_rel()).write_text(roster, encoding="utf-8")
     monkeypatch.setattr(_common, "ROOT", tmp_path)
 
 

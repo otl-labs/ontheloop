@@ -13,6 +13,7 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts import validate_write_time_enforcement_conformance as check
 from scripts.checks.contracts._manifest import ENTRIES
+from scripts.paths import role_rel
 
 _ROADMAP = (
     "  - id: T4.3\n    name: x\n    exit_criteria:\n      - id: c1\n      - id: c6\n"
@@ -85,7 +86,7 @@ def _world() -> dict[str, Any]:
         },
     }
     fs = {
-        "tables": {"history": {}, "current": {}},
+        "adapters": {"ducklake": {"smoke_harness": {"tables": {"history": {}, "current": {}}}}},
         "ops_tables": {
             "demo_scd2": {
                 "columns": {
@@ -262,7 +263,11 @@ _ARMS: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
         "carries rule key(s) ['min_length']",
     ),
     ("ops-yaml-table-missing-from-the-registry", lambda w: w.update(ops_yaml={"demo_scd2", "ghost"}), "names table 'ghost'"),
-    ("tables-block-widened", lambda w: w["fs"]["tables"].update(extra={}), "tables: block holds"),
+    (
+        "tables-block-widened",
+        lambda w: w["fs"]["adapters"]["ducklake"]["smoke_harness"]["tables"].update(extra={}),
+        "smoke_harness.tables holds",
+    ),
 ]
 
 
@@ -299,8 +304,8 @@ def test_registered_in_the_contracts_manifest() -> None:
     globs = set(entry.pre_globs or ())
     for required in (
         "docs/contracts/*.yaml",
-        "config/lambda/ducklake/field_semantics.yaml",
-        "config/lambda/ducklake/field_semantics.static.yaml",
+        role_rel("field_semantics"),
+        role_rel("field_semantics_static"),
         "config/agent/data_quality/ops.yaml",
         "config/agent/data_quality/source_registry.yaml",
         "docs/ROADMAP-PLATFORM.yaml",

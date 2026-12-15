@@ -16,12 +16,11 @@ import hashlib
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
 import scripts.ops_data_portal as p
-from scripts.ops_portal import ci_rca_schema as _ci_rca_schema_mod
+from tests.fixtures.portal_project import use_portal_root
 
 _REC_2923_SCOPE = [
     {
@@ -87,7 +86,7 @@ class TestUnobservedStepsStampAndEcho:
         ctx = _ctx_v2()
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)  # warn mode: must not raise
 
         assert ctx["unobserved_steps_authoritative"] == [
@@ -103,18 +102,17 @@ class TestUnobservedStepsStampAndEcho:
         ctx = _ctx_v2()
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)
         assert ctx["warn_mode_reject"]["reasons"] == ["cross_check_check_5"]
 
         ctx2 = _ctx_v2()
         ctx2["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
-        with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
-            patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file),
-        ):
+        p._ci_rca_strict_mode_cache = None  # the warn read above cached this same path
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="check-5"):
                 p._run_ci_rca_cross_check(ctx2)
 
@@ -130,7 +128,7 @@ class TestUnobservedStepsStampAndEcho:
         ]
         ctx["unobserved_steps"] = list(echo)
 
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)
 
         assert ctx.get("warn_mode_reject") is None
@@ -158,7 +156,7 @@ class TestUnobservedStepsStampAndEcho:
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
         ctx["unobserved_steps"] = echo
 
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)
 
         assert ctx["warn_mode_reject"]["reasons"] == ["cross_check_check_5"]
@@ -179,7 +177,7 @@ class TestUnobservedStepsStampAndEcho:
         ctx = _ctx_v2()
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)
 
         assert ctx["unobserved_steps_authoritative"] == [{"job_id": 1, "step_index": 4}]
@@ -192,7 +190,7 @@ class TestUnobservedStepsStampAndEcho:
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
         ctx["unobserved_steps"] = [{"job_id": 1, "step_index": 1}]
 
-        with patch.object(_ci_rca_schema_mod, "ROOT", tmp_path):
+        with use_portal_root(tmp_path):
             p._run_ci_rca_cross_check(ctx)  # must not raise
 
         assert "unobserved_steps_authoritative" not in ctx

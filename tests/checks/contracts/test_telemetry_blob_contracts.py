@@ -47,7 +47,7 @@ def test_transcripts_carry_no_exemption_and_name_the_route() -> None:
 def test_writer_contract_carries_begin_blobs_and_the_claim_check() -> None:
     contract = load("docs/contracts/ducklake_telemetry_writer.yaml")
     verbs = contract["verbs"]
-    assert {"begin_blobs", "append_telemetry", "describe"} <= set(verbs)
+    assert {"begin_blobs", "append_telemetry", "describe", "ingest_staged_transcripts"} <= set(verbs)
     typed = verbs["begin_blobs"]["typed_errors"]
     assert {"too_many_blobs", "blob_store_unavailable", "blob_integrity", "blob_grant_self_check", "blob_store_access"} <= set(
         typed
@@ -73,9 +73,12 @@ def test_writer_contract_carries_begin_blobs_and_the_claim_check() -> None:
         "Decision 213 cl.2",
         "Decision 212 cl.4",
         "Decision 84 I-4",
-        "never ingest",
+        "no other process ingests",
+        "ingest_staged_transcripts",
+        "read_staged",
+        "put_blob",
     ):
-        assert needle.replace("never ingest", "no process ever ingests") in invariants, needle
+        assert needle in invariants, needle
     assert "blob_route_" + "unavailable" not in yaml.safe_dump(contract) and "six data verbs" in invariants
     assert any(e["date"] == "2026-10-15" and "PLAN-telemetry-blob-route" in e["summary"] for e in contract["amendment_log"])
 
@@ -90,7 +93,10 @@ def test_commit_age_matches_the_contract() -> None:
 def test_ports_content_blobs_row() -> None:
     ports = load("docs/contracts/ports.yaml")
     row = next(p for p in ports["ports"] if p["id"] == "content_blobs")
-    assert row["required_verbs"] == ["grant_put", "verify", "get_blob"] and row["verbs_status"] == "provisional"
+    assert (
+        row["required_verbs"] == ["grant_put", "verify", "get_blob", "put_blob", "read_staged"]
+        and row["verbs_status"] == "provisional"
+    )
     adapters = {a["id"]: a for a in row["adapters"]}
     assert (
         adapters["s3"]["status"] == "implemented"
@@ -118,4 +124,7 @@ def test_t2_36_c2_c4_name_the_claim_check() -> None:
     annotation = criteria["c4"].split(c4_tail, 1)[1]
     assert annotation.startswith(" [Annotated ") and "blob-root write fence" in annotation, annotation
     assert "rg finds no staging-writer callers on any telemetry path" in criteria["c2"]
+    for name in ("c2", "c4"):
+        tail = criteria[name].rsplit("[Re-grounded ", 1)[1]
+        assert tail.startswith("2026-12-09, Decision 304") and "ingest_staged_transcripts" in tail, name
     assert criteria["c1"].startswith("Four telemetry tables") and criteria["c5"].startswith("[Re-grounded 2026-09-24")

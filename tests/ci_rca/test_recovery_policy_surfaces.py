@@ -85,7 +85,7 @@ class TestContractPolicy:
         assert policy["decision"] == 226
         assert isinstance(policy["slo_hours"], int) and policy["slo_hours"] > 0
         assert policy["test_path_prefix"] == closure_gate._TEST_PATH_PREFIX
-        assert tuple(policy["bookkeeping_prefixes"]) == closure_gate._BOOKKEEPING_PREFIXES
+        assert tuple(policy["bookkeeping_prefixes"]) == closure_gate.bookkeeping_prefixes()
         assert policy["preventive"]["window_days"] == 90 and policy["preventive"]["threshold"] == 2
 
     def test_halt_rules_in_order(self) -> None:

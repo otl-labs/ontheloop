@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from scripts.ducklake_smoke.telemetry_append_vectors import agent_row
+from scripts.paths import role
 from src.row_rules.rules import RowRules, check_row
 from src.telemetry.append import EventTableSpec, prepare_batch
 from src.telemetry.gate import RowRuleGateError
@@ -21,7 +22,6 @@ from tests.fixtures.turn_capture_corpus import PROJECT_REF, load_case, mem_tree
 from tests.fixtures.turn_capture_v8_cases import ci_rca_hook_pin_and_host_run_files
 
 ROOT = Path(__file__).resolve().parents[2]
-GENERATED = ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml"
 PERSONAS = ROOT / "docs" / "contracts" / "executor-personas.yaml"
 TENANT = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 PROJECT = "01BRZ3NDEKTSV4RRFFQ69G5FBW"
@@ -30,7 +30,7 @@ KEYS = ["implement-agent", "planning", "code-review", "decision-scout", "plan-cr
 
 @pytest.fixture(scope="module")
 def projection() -> dict[str, Any]:
-    return yaml.safe_load(GENERATED.read_text(encoding="utf-8"))["ops_tables"]["telemetry_agents"]
+    return yaml.safe_load(role("field_semantics").read_text(encoding="utf-8"))["ops_tables"]["telemetry_agents"]
 
 
 @pytest.fixture(scope="module")

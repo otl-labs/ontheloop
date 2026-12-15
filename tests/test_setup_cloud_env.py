@@ -181,3 +181,40 @@ def test_setup_fetches_no_terraform_assets() -> None:
     assert 'bash "$REPO_ROOT/bin/sync-deps.sh"' in code
     admin = "\n".join(_header_block(script, "# ADMIN environment", "# Identity checks"))
     assert "the agent proxy never signs its requests" in admin
+
+
+def _venv_block(script: str) -> str:
+    start = script.index("# 1. Python venv")
+    end = script.index("# 2. uv install")
+    return script[start:end]
+
+
+def _run_venv_block(repo: Path, declared: str | None) -> tuple[subprocess.CompletedProcess[str], Path]:
+    if declared is not None:
+        (repo / ".python-version").write_text(f"{declared}\n", encoding="utf-8")
+    stub_dir = repo / "stubs"
+    stub_dir.mkdir()
+    record = repo / "argv.txt"
+    stub = stub_dir / "python3.99"
+    stub.write_text(f'#!/usr/bin/env bash\necho "$*" >> "{record}"\n', encoding="utf-8")
+    stub.chmod(0o755)
+    harness = "set -euo pipefail\nlog() { printf '%s\\n' \"$*\"; }\n" + _venv_block(SETUP_SCRIPT.read_text(encoding="utf-8"))
+    env = {"PATH": f"{stub_dir}:{os.environ['PATH']}", "HOME": str(repo)}
+    result = subprocess.run(
+        ["bash", "-c", harness], cwd=repo, capture_output=True, text=True, encoding="utf-8", env=env, timeout=30, check=False
+    )
+    return result, record
+
+
+@pytest.mark.parametrize("declared", ["3.99", "3.99.1"])
+def test_venv_interpreter_named_by_python_version_file(tmp_path: Path, declared: str) -> None:
+    result, record = _run_venv_block(tmp_path, declared)
+    assert result.returncode == 0, result.stderr
+    assert "-m venv .venv" in record.read_text(encoding="utf-8").splitlines()
+
+    missing = tmp_path / "missing"
+    missing.mkdir()
+    result, record = _run_venv_block(missing, None)
+    assert result.returncode == 1
+    assert ".python-version" in result.stdout + result.stderr
+    assert not record.exists()

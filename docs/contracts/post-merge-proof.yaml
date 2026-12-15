@@ -15,6 +15,7 @@ contract:
 amendment_log:
   - {date: "2026-12-02", semantic_break: false, change_class: field_add, summary: "PLAN-post-merge-proof (rec-5854): first authoring."}
   - {date: "2026-12-07", semantic_break: false, change_class: field_add, summary: "PLAN-gated-step-own-rec-closed (rec-6038): authoring key."}
+  - {date: "2026-12-07", semantic_break: false, change_class: field_add, summary: "PLAN-closure-step-shapes (rec-6123, rec-5927): step_shapes key; authoring drops the own-rec read."}
 
 proof_gated: A plan with a verification step whose after_merge_due_days is an int (rec-5862). Plans without it keep today's trailer rule; nothing is backfilled.
 proof_path: docs/plans/proof/<slug>.yaml, grammar ^docs/plans/proof/[a-z0-9][a-z0-9-]*[.]yaml$ (trailer_closure_gate.PROOF_PATH_RE). One slug per proof PR.
@@ -53,9 +54,39 @@ closer:
     unbundles it. The manual-close FALLBACK is never sanctioned for a PROOF-GATED refusal.
 authoring: >-
   validate_post_merge_proof fails a changed plan whose gated step's command names one of the plan's own bundled recs
-  (a status read or a Resolves grep): the rec closes and the trailer lands only on the all-PASS proof merge, so the
-  step can never pass. Prove the merge with a check on main (such as the acceptance node passing on origin/main at the
-  implementation merge) and read the rec on a post-deploy step without after_merge. Evaluated on changed plans only.
+  (a status read or a Resolves grep: the rec closes and the trailer lands only on the all-PASS proof merge, so the step
+  can never pass), and a changed plan whose new or edited post-deploy step names one without after_merge (ungated: the
+  rec reads open before merge and nothing runs the step after). Prove the merge with a check on main (such as the
+  acceptance node passing on origin/main at the implementation merge); closure needs no step: the trailer-closure job
+  closes each Resolves rec only on a holds acceptance verdict (Decision 201 cl.3-4), a refusal stays open and is
+  reported by the build's closeout (implement Commit Flow step 5; Decision 186 cl.7), junit-routed recs close on the
+  covering full-tier run (Decision 254), and a proof-gated plan's recs close on its first all-PASS proof merge.
+  Evaluated on changed plans only. step_shapes lists every legal verification-step shape and each reader's verdict.
+step_shapes:
+  readers:
+    plan_document: scripts/roadmap/plan_document.py PlanDocument validation
+    due_days_findings: scripts/roadmap/vp_evidence.py due_days_findings (no pins)
+    circular_steps: scripts/checks/verification/post_merge_proof.py circular_steps (gated steps)
+    own_rec_read_steps: scripts/checks/verification/post_merge_proof.py own_rec_read_steps (ungated post-deploy steps)
+    vp_evidence: scripts/roadmap/vp_evidence.py pre_merge_post_deploy_steps and pending_block (pre_merge, pending, none)
+    code_reviewer: "[v3 evidence] rule of docs/contracts/personas/code_reviewer.yaml (prose; V3 unmarked post-deploy steps need a run URL)"
+    implement_vp_gate: .claude/skills/implement/SKILL.md VP Compliance Gate (prose; after_merge rows read pending)
+  verdicts: "ok | refuse | na (reader cannot run, plan_document refused the plan); vp_evidence: pre_merge | pending | none | na"
+  keys: "phase pre-deploy|post-deploy; after_merge true|false; due_days int|none; names_own_rec true|false; any matches every value"
+  rows:
+    - {phase: pre-deploy, after_merge: false, due_days: none, names_own_rec: any, legal: true, runner: build pre-merge, plan_document: ok, due_days_findings: ok, circular_steps: ok, own_rec_read_steps: ok, vp_evidence: none}
+    - {phase: pre-deploy, after_merge: false, due_days: int, names_own_rec: false, legal: false, runner: plan_document, plan_document: refuse, due_days_findings: na, circular_steps: ok, own_rec_read_steps: ok, vp_evidence: na}
+    - {phase: pre-deploy, after_merge: false, due_days: int, names_own_rec: true, legal: false, runner: plan_document, plan_document: refuse, due_days_findings: na, circular_steps: refuse, own_rec_read_steps: ok, vp_evidence: na}
+    - {phase: pre-deploy, after_merge: true, due_days: none, names_own_rec: any, legal: false, runner: plan_document, plan_document: refuse, due_days_findings: na, circular_steps: ok, own_rec_read_steps: ok, vp_evidence: na}
+    - {phase: pre-deploy, after_merge: true, due_days: int, names_own_rec: false, legal: false, runner: plan_document, plan_document: refuse, due_days_findings: na, circular_steps: ok, own_rec_read_steps: ok, vp_evidence: na}
+    - {phase: pre-deploy, after_merge: true, due_days: int, names_own_rec: true, legal: false, runner: plan_document, plan_document: refuse, due_days_findings: na, circular_steps: refuse, own_rec_read_steps: ok, vp_evidence: na}
+    - {phase: post-deploy, after_merge: false, due_days: none, names_own_rec: false, legal: true, runner: build pre-merge (V3 needs a run URL), plan_document: ok, due_days_findings: ok, circular_steps: ok, own_rec_read_steps: ok, vp_evidence: pre_merge}
+    - {phase: post-deploy, after_merge: false, due_days: none, names_own_rec: true, legal: false, runner: own_rec_read_steps, plan_document: ok, due_days_findings: ok, circular_steps: ok, own_rec_read_steps: refuse, vp_evidence: pre_merge}
+    - {phase: post-deploy, after_merge: false, due_days: int, names_own_rec: false, legal: false, runner: plan_document, plan_document: refuse, due_days_findings: na, circular_steps: ok, own_rec_read_steps: ok, vp_evidence: na}
+    - {phase: post-deploy, after_merge: false, due_days: int, names_own_rec: true, legal: false, runner: plan_document, plan_document: refuse, due_days_findings: na, circular_steps: refuse, own_rec_read_steps: ok, vp_evidence: na}
+    - {phase: post-deploy, after_merge: true, due_days: none, names_own_rec: any, legal: false, runner: due_days_findings (unless pinned in due_days_exempt.yaml), plan_document: ok, due_days_findings: refuse, circular_steps: ok, own_rec_read_steps: ok, vp_evidence: pending}
+    - {phase: post-deploy, after_merge: true, due_days: int, names_own_rec: false, legal: true, runner: proof PR row, plan_document: ok, due_days_findings: ok, circular_steps: ok, own_rec_read_steps: ok, vp_evidence: pending}
+    - {phase: post-deploy, after_merge: true, due_days: int, names_own_rec: true, legal: false, runner: circular_steps, plan_document: ok, due_days_findings: ok, circular_steps: refuse, own_rec_read_steps: ok, vp_evidence: pending}
 fail_closed: A merge changing more than one proof file, an unreadable evidence-shape list, and the deletion of a declared proof-gated plan or of any proof file each fail.
 residuals:
   - {what: a PASS row's run conclusion is not read back, owner: rec-5857}
@@ -63,4 +94,5 @@ residuals:
   - {what: a non-trailer update_rec close of a proof-gated rec before its proof is not examined, owner: rec-3999}
   - {what: pick_rec and the ci-rca inactivity sweep do not yet know a rec awaits proof, owner: rec-5864}
   - {what: "plans on main not in a diff are unexamined until edited (24 match on main 52dbdc83: 13 owned by rec-6060..rec-6072, one by PR 2796, and 10 bundling only recs already closed, which block no closure but fail on their next edit, fixed by the same command amendment)", owner: rec-6073}
+  - {what: "an own-rec read step in a plan not new or edited in a diff is not examined; on a V3 build it meets the [v3 evidence] rule and routes as a plan defect (its planner amends the step away)", owner: rec-6126}
   - {what: "a rec named indirectly (a shell variable, a file read, a slug or subject grep) passes the authoring rule; the scheduled sweep files a rec for any proof overdue past its due days whatever the cause", owner: rec-6073}

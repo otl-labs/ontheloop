@@ -105,7 +105,8 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
     # rec-4068 (R2): the module joins this check's closure via ducklake_scd2_schema.py's
     # module-scope import of ducklake_partition_spec.
     "validate_maintenance_policy_matrix": (
-        "config/lambda/ducklake/field_semantics.static.yaml",
+        "config/ops_verbs/field_semantics.static.yaml",
+        "docs/contracts/path-roles.yaml",
         "src/common/ducklake_maintenance_scope.py",
         "src/common/ducklake_scd2_schema.py",
         "src/common/ducklake_named_reads.py",
@@ -236,7 +237,7 @@ class TestTelemetryFieldRealizationRegistered:
             "docs/contracts/telemetry_*.yaml",
             "config/telemetry/parser_versions.yaml",
             "tests/fixtures/turn_capture/golden/**",
-            "config/lambda/ducklake/field_semantics.yaml",
+            "config/ops_verbs/field_semantics.yaml",
             "docs/ROADMAP-PLATFORM.yaml",
             "scripts/contracts_schema.py",
         ):
@@ -279,3 +280,20 @@ class TestPathRolesGlob:
     def test_a_table_only_diff_matches_the_project_configuration_gate(self, path: str) -> None:
         globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
         assert any(fnmatch(path, glob) for glob in globs)
+
+
+def test_role_reading_entries_select_on_the_role_table() -> None:
+    names = {
+        "validate_ports_contract",
+        "validate_telemetry_field_realization",
+        "validate_telemetry_metadata_keys",
+        "validate_prompt_compliance",
+        "validate_instruction_architecture_layers",
+        "validate_ops_rule_source",
+        "validate_write_time_enforcement_conformance",
+        "validate_project_configuration",
+    }
+    entries = {entry.name: entry for entry in _manifest.ENTRIES}
+    assert names <= set(entries)
+    for name in sorted(names):
+        assert any(fnmatch("docs/contracts/path-roles.yaml", g) for g in entries[name].pre_globs), name

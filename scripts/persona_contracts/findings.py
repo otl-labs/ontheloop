@@ -15,10 +15,10 @@ from typing import Any
 
 from scripts.persona_contracts import ROOT, load_contract, load_index
 
-PROJECTION_VERSION = 2
+PROJECTION_VERSION = 3
 BLOCK_MARKER = "PERSONA_RESULT: "
 
-_SHA = re.compile(r"^[0-9a-f]{40}$")
+_SHA = re.compile(r"^[0-9a-f]{7,40}$")
 _LEAF_KEYS = ("type", "enum")
 
 

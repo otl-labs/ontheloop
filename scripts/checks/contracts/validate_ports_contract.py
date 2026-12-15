@@ -21,8 +21,9 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
 from scripts.checks.contracts._structural_assumptions import check_structural_assumptions
+from scripts.paths import contract_rel, current, role_rel
 
 _CONTRACT_BASENAME = "ports.yaml"
 _CHECK_LABEL = "Ports contract"
@@ -150,13 +151,13 @@ class PortsBody(_Strict):
 def _dec_numbers(root: Path) -> set[int]:
     from scripts.decisions_md import decision_header_numbers  # noqa: PLC0415
 
-    return decision_header_numbers([root / "docs" / "DECISIONS.md", root / "docs" / "DECISIONS_ARCHIVE.md"])
+    return decision_header_numbers([root / role_rel("decisions"), root / role_rel("decisions_archive")])
 
 
 def _roadmap_criteria(root: Path) -> dict[str, set[str]]:
     from scripts.platform_roadmap_state import load  # noqa: PLC0415
 
-    doc = load(root / "docs" / "ROADMAP-PLATFORM.yaml")
+    doc = load(root / role_rel("roadmap"))
     return {item.id: {c.id for c in item.exit_criteria} for item in doc.tier_items}
 
 
@@ -229,7 +230,7 @@ def _check_semantics(body: PortsBody) -> list[str]:
 
 def _check_trigger(body: PortsBody, root: Path) -> list[str]:
     path = root / body.ambient_trigger
-    if not path.is_file() or "docs/contracts/ports.yaml" not in path.read_text(encoding="utf-8"):
+    if not path.is_file() or contract_rel("ports.yaml") not in path.read_text(encoding="utf-8"):
         return [f"ambient_trigger {body.ambient_trigger!r} does not exist or no longer names docs/contracts/ports.yaml"]
     return []
 
@@ -238,7 +239,7 @@ def _check_personas(body: PortsBody, root: Path) -> list[str]:
     port = next((p for p in body.ports if p.id == "run_persona"), None)
     if port is None:
         return []
-    data = yaml.safe_load((root / "docs" / "contracts" / "inference-provider.yaml").read_text(encoding="utf-8"))
+    data = yaml.safe_load((root / contract_rel("inference-provider.yaml")).read_text(encoding="utf-8"))
     axis = data["vocabulary"]["axes"]["persona_backend"]
     values, reserved = set(axis["values"]), set(axis.get("reserved") or [])
     adapters = {a.id for a in port.adapters}
@@ -270,8 +271,8 @@ def _rule_findings(body: PortsBody, root: Path) -> list[str]:
 def validate_ports_contract(failed: list[str], root: Path | None = None) -> None:
     """Fail if docs/contracts/ports.yaml violates its schema or any cross-reference rule."""
     print("\n=== Ports contract (ports.yaml) ===")
-    base = root if root is not None else _common.ROOT
-    path = base / "docs" / "contracts" / _CONTRACT_BASENAME
+    base = root if root is not None else current().project_root
+    path = base / contract_rel(_CONTRACT_BASENAME)
     try:
         body = PortsBody.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
         findings = _rule_findings(body, base)

@@ -20,7 +20,6 @@ from typing import Any
 
 import yaml
 
-from scripts.checks import _common
 from scripts.checks.contracts._amendment_retention import load_retention
 from scripts.checks.contracts._amendment_terse import (
     Refusal,
@@ -31,6 +30,7 @@ from scripts.checks.contracts._amendment_terse import (
     rows_past_keep,
 )
 from scripts.checks.structural._classify import effective_lines
+from scripts.paths import contracts_dir
 
 _LINES = re.compile(r"[^\r\n\x85\u2028\u2029]*(?:\r\n|[\r\n\x85\u2028\u2029])|[^\r\n\x85\u2028\u2029]+")
 _EOL = re.compile(r"(?:\r\n|[\r\n\x85\u2028\u2029])$")
@@ -366,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--write and --check are exclusive")
     if args.rows is not None and args.rows < 1:
         parser.error("--rows must be at least 1")
-    paths = args.files or sorted((_common.ROOT / "docs" / "contracts").glob("*.yaml"))
+    paths = args.files or sorted(contracts_dir().glob("*.yaml"))
     return run(paths, load_retention(), args.write, args.check, args.rows)
 
 

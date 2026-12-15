@@ -70,10 +70,10 @@ def tree(repo: Path, tmp_path: Path) -> Path:
     return scratch
 
 
-def _sidecar(tmp_path: Path, blocks: list[dict[str, str]] | None = None) -> Path:
+def _sidecar(tmp_path: Path, blocks: list[dict[str, str]] | None = None, tldr: str = "Why.") -> Path:
     blocks = blocks or [{"id": "b1", "file": _SKILL, "before": "two\n", "after": "TWO\n"}]
     path = tmp_path / "sidecar.yaml"
-    path.write_text(yaml.safe_dump({"schema_version": 1, "slug": "demo", "blocks": blocks}), encoding="utf-8")
+    path.write_text(yaml.safe_dump({"schema_version": 1, "slug": "demo", "tldr": tldr, "blocks": blocks}), encoding="utf-8")
     return path
 
 
@@ -580,3 +580,11 @@ class TestHardening:
     def test_echo_keeps_gate_markers_and_drops_noise(self) -> None:
         out = f"Error: unrelated noise\n  FAIL: boom\nFailed checks:\n  - ruff\n{_GATE}ruff\nValueError seen\nMore\n"
         assert pwc._failing_lines(out).splitlines() == ["  FAIL: boom", "Failed checks:", "  - ruff", f"{_GATE}ruff"]
+
+
+def test_render_refusal_fails_the_wording_check(tmp_path: Path, tree: Path) -> None:
+    runner = FakeRunner()
+    result = pwc.run("demo", tree, _sidecar(tmp_path, tldr="x" * 601), runner)
+    assert result.verdict == "FAIL" and result.digest
+    assert "tldr is over 600 characters" in result.reason
+    assert not any("scripts.validate" in cmd for cmd in runner.commands)

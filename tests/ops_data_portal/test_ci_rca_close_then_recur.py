@@ -21,9 +21,9 @@ import pytest
 
 duckdb = pytest.importorskip("duckdb")
 
-from scripts.ops_portal import ci_rca_schema as _ci_rca_schema_mod  # noqa: E402
 from scripts.ops_portal.ci_rca_lifecycle import ChainRecord  # noqa: E402
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS  # noqa: E402
+from tests.fixtures.portal_project import use_portal_root  # noqa: E402
 
 
 class TestCiRcaClosedHeadRegression:
@@ -89,7 +89,7 @@ class TestCiRcaClosedHeadRegression:
         head = ChainRecord(rec_id="rec-777", status="closed", fixed_by_sha="fixed_sha", last_touched="")
 
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint", return_value=None),
             patch.object(p, "closed_head_of_chain", return_value=head) as mock_head,
             patch.object(p, "current_commit_sha", return_value="failing_sha"),
@@ -117,7 +117,7 @@ class TestCiRcaClosedHeadRegression:
         head = ChainRecord(rec_id="rec-777", status="closed", fixed_by_sha="fixed_sha", last_touched="")
 
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint", return_value=None),
             patch.object(p, "closed_head_of_chain", return_value=head),
             patch.object(p, "current_commit_sha", return_value="failing_sha"),
@@ -148,7 +148,7 @@ class TestCiRcaClosedHeadRegression:
         head = ChainRecord(rec_id="rec-777", status="closed", fixed_by_sha="fixed_sha", last_touched="")
 
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint", return_value=None),
             patch.object(p, "closed_head_of_chain", return_value=head),
             patch.object(p, "current_commit_sha", return_value="failing_sha"),
@@ -176,7 +176,7 @@ class TestCiRcaClosedHeadRegression:
         head = ChainRecord(rec_id="rec-777", status="closed", fixed_by_sha=None, last_touched="")
 
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint", return_value=None),
             patch.object(p, "closed_head_of_chain", return_value=head),
             patch.object(p, "current_commit_sha", return_value="failing_sha"),
@@ -206,7 +206,7 @@ class TestCiRcaClosedHeadRegression:
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint", return_value=None),
             patch.object(p, "closed_head_of_chain", return_value=None) as mock_head,
             patch.object(p, "_ducklake_write", return_value={"key": "rec-903"}) as mock_write,
@@ -236,7 +236,7 @@ class TestCiRcaClosedHeadRegression:
         ctx["evidence_bundle_ref"] = {"sha256": sha, "s3_uri": "", "upload_status": "ok"}
 
         with (
-            patch.object(_ci_rca_schema_mod, "ROOT", tmp_path),
+            use_portal_root(tmp_path),
             patch.object(p, "find_open_ci_rca_rec_by_fingerprint", return_value="rec-555"),
             patch.object(p, "bump_ci_rca_occurrence") as mock_bump,
             patch.object(p, "closed_head_of_chain") as mock_head,

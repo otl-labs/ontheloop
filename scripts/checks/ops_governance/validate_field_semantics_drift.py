@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 
 from scripts.checks import _common, registry
+from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
 
 
 @registry.register("validate_field_semantics_drift", owner="platform")
@@ -29,11 +30,11 @@ def validate_field_semantics_drift(failed: list[str]) -> None:
     try:
         import scripts.schema_to_field_semantics as _gen_mod
 
-        output_path = _gen_mod._OUTPUT_PATH
         try:
+            output_path = _gen_mod._OUTPUT_PATH
             committed = output_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            failed.append(f"Field semantics drift gate: cannot read {output_path}: {exc}")
+        except (OSError, PathRoleError, ProjectRootNotFound) as exc:
+            failed.append(f"Field semantics drift gate: cannot read the field_semantics role file: {exc}")
             return
 
         try:
@@ -47,7 +48,7 @@ def validate_field_semantics_drift(failed: list[str]) -> None:
 
         if generated != committed:
             failed.append(
-                "Field semantics drift gate: config/lambda/ducklake/field_semantics.yaml "
+                f"Field semantics drift gate: {role_rel('field_semantics')} "
                 "differs from generator output -- run: "
                 "bin/venv-python -m scripts.schema_to_field_semantics (then commit the result). "
                 "Do NOT hand-edit field_semantics.yaml (Decision 55)."

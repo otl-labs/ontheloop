@@ -22,6 +22,7 @@ duckdb = pytest.importorskip("duckdb")
 from pydantic import ValidationError  # noqa: E402
 
 from tests.fixtures.ops_portal_records import VALID_FIELDS as _VALID_FIELDS  # noqa: E402
+from tests.fixtures.portal_project import use_portal_root  # noqa: E402
 
 _CI_RCA_FIELDS = {
     **_VALID_FIELDS,
@@ -127,10 +128,11 @@ class TestCiRcaEvidenceDispute:
         """Malformed dispute payload raises ValueError even when CI_RCA_STRICT_MODE=warn (mode-independent)."""
         import scripts.ops_data_portal as p
 
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: warn\n", encoding="utf-8")
         bad_payload = {**_VALID_DISPUTE_PAYLOAD, "disputed_field": "invalid_field_name"}
-        with patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file):
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="ci_rca_evidence_dispute"):
                 p.file_rec(dict(_DISPUTE_FIELDS), context_v2_json=bad_payload)
 
@@ -164,9 +166,10 @@ class TestCiRcaStrictLegacyReject:
     def test_strict_mode_rejects_legacy_no_context(self, tmp_path: Path) -> None:
         import scripts.ops_data_portal as p
 
-        flags_file = tmp_path / "feature_flags.yaml"
+        flags_file = tmp_path / "config" / "feature_flags.yaml"
+        flags_file.parent.mkdir(parents=True, exist_ok=True)
         flags_file.write_text("CI_RCA_STRICT_MODE: strict\n", encoding="utf-8")
-        with patch("scripts.ops_data_portal._FEATURE_FLAGS_YAML", flags_file):
+        with use_portal_root(tmp_path):
             with pytest.raises(ValueError, match="CI_RCA_STRICT_MODE=strict"):
                 p.file_rec(dict(_CI_RCA_FIELDS))
 

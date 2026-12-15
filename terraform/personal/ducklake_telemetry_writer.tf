@@ -84,6 +84,13 @@ resource "aws_iam_role_policy" "ducklake_telemetry_writer" {
         Resource = ["${aws_s3_bucket.data_lake.arn}/${local.telemetry_blob_data_prefix}/${local.ducklake_telemetry_prod_meta_schema}/*"]
       },
       {
+        # Decision 303 cl.3: read-only on the staging root (no List, Put or Delete); the bucket policy excepts only this role.
+        Sid      = "TranscriptStagingRead"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = ["${aws_s3_bucket.data_lake.arn}/${local.transcript_staging_data_prefix}/*"]
+      },
+      {
         Sid      = "TelemetryBlobList"
         Effect   = "Allow"
         Action   = ["s3:ListBucket"]
@@ -108,6 +115,8 @@ resource "aws_iam_role_policy" "ducklake_telemetry_writer" {
       },
     ]
   })
+
+  depends_on = [aws_s3_bucket_policy.data_lake_https_only]
 }
 
 resource "aws_lambda_function" "ducklake_telemetry_writer" {
@@ -134,12 +143,11 @@ resource "aws_lambda_function" "ducklake_telemetry_writer" {
 
   environment {
     variables = {
-      TELEMETRY_META_SCHEMA         = local.ducklake_telemetry_meta_schema
-      TELEMETRY_DATA_PATH           = local.ducklake_telemetry_data_path
-      TELEMETRY_BLOB_ROOT           = local.ducklake_telemetry_blob_root
-      DUCKLAKE_EXTENSION_DIRECTORY  = local.ducklake_extension_dir
-      DUCKLAKE_FIELD_SEMANTICS_PATH = "/var/task/config/lambda/ducklake/field_semantics.yaml"
-      TELEMETRY_DSN_PARAMETER       = local.secret_parameter_names.telemetry_writer_prod_dsn
+      TELEMETRY_META_SCHEMA        = local.ducklake_telemetry_meta_schema
+      TELEMETRY_DATA_PATH          = local.ducklake_telemetry_data_path
+      TELEMETRY_BLOB_ROOT          = local.ducklake_telemetry_blob_root
+      DUCKLAKE_EXTENSION_DIRECTORY = local.ducklake_extension_dir
+      TELEMETRY_DSN_PARAMETER      = local.secret_parameter_names.telemetry_writer_prod_dsn
     }
   }
 

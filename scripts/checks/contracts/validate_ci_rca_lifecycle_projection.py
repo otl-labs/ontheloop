@@ -16,7 +16,9 @@ from pathlib import Path
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
+from scripts.paths import contracts_dir as _contracts_dir
+from scripts.paths import current
 
 _CONTRACT_NAME = "ci-rca-lifecycle.yaml"
 _ALTERNATION_RE = re.compile(r"^\^\((.*)\)\$$")
@@ -39,15 +41,12 @@ def _resolve_live_field(live_fields: dict, dotted_key: str) -> object | None:
     segment(s) against that, one level at a time. Returns None if any segment fails to resolve, or
     an intermediate segment's annotation is not a nested pydantic model (no model_fields).
     """
-    parts = dotted_key.split(".")
+    *heads, last = dotted_key.split(".")
     fields = live_fields
-    field_info = None
-    for i, part in enumerate(parts):
+    for part in heads:
         field_info = fields.get(part)
         if field_info is None:
             return None
-        if i == len(parts) - 1:
-            return field_info
         annotation = getattr(field_info, "annotation", None)
         if typing.get_origin(annotation) is typing.Union:
             non_none = [a for a in typing.get_args(annotation) if a is not type(None)]
@@ -56,7 +55,7 @@ def _resolve_live_field(live_fields: dict, dotted_key: str) -> object | None:
         if not isinstance(nested_fields, dict):
             return None
         fields = nested_fields
-    return field_info
+    return fields.get(last)
 
 
 def _check_projection_fields(failed: list[str], path: Path, projection_fields: dict) -> None:
@@ -98,12 +97,12 @@ def _check_watched_workflow_set(failed: list[str], watched: dict) -> None:
 
     sot_path = watched.get("source_of_truth")
     sot_field = watched.get("source_of_truth_field")
-    if not isinstance(sot_path, str) or not (_common.ROOT / sot_path).is_file():
+    if not isinstance(sot_path, str) or not (current().project_root / sot_path).is_file():
         problems.append(f"source_of_truth {sot_path!r} does not resolve to an existing file")
     else:
         key = sot_field.split(":", 1)[0].strip() if isinstance(sot_field, str) else ""
         try:
-            sot_data = yaml.safe_load((_common.ROOT / sot_path).read_text(encoding="utf-8"))
+            sot_data = yaml.safe_load((current().project_root / sot_path).read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError):
             sot_data = None
         if not key or not isinstance(sot_data, dict) or key not in sot_data:
@@ -114,7 +113,7 @@ def _check_watched_workflow_set(failed: list[str], watched: dict) -> None:
         problems.append(f"evaluator {evaluator_name!r} is not a registered check")
 
     evaluator_module = watched.get("evaluator_module")
-    if not isinstance(evaluator_module, str) or not (_common.ROOT / evaluator_module).is_file():
+    if not isinstance(evaluator_module, str) or not (current().project_root / evaluator_module).is_file():
         problems.append(f"evaluator_module {evaluator_module!r} does not resolve to an existing file")
 
     if problems:
@@ -125,7 +124,7 @@ def _check_watched_workflow_set(failed: list[str], watched: dict) -> None:
 def validate_ci_rca_lifecycle_projection(failed: list[str], *, contracts_dir: Path | None = None) -> None:
     """Fail if projection_fields, escape_class's enum, or watched_workflow_set's pointers drift."""
     print("\n=== CI-RCA lifecycle projection parity ===")
-    target_dir = contracts_dir if contracts_dir is not None else _common.ROOT / "docs" / "contracts"
+    target_dir = contracts_dir if contracts_dir is not None else _contracts_dir()
     path = target_dir / _CONTRACT_NAME
 
     if not path.is_file():

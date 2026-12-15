@@ -28,7 +28,7 @@ USER_ARN = "arn:aws:sts::acct-under-test:assumed-role/Some/secret-session"
 SECRET_ID = "/secret/agent-platform-ducklake-telemetry-writer-dsn"
 VERB_NAMES = ["provision_telemetry", "register_project", "register_tenant", "telemetry_probe"]
 _PW = "pass" + "word=hunter2"
-ALL_ACTIONS = sorted(["append_telemetry", "attach_check", "begin_blobs", "describe", *VERB_NAMES])
+ALL_ACTIONS = sorted(["append_telemetry", "attach_check", "begin_blobs", "describe", "ingest_staged_transcripts", *VERB_NAMES])
 
 
 @pytest.fixture(autouse=True)

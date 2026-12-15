@@ -61,7 +61,7 @@ def test_smoke_agent_step_equals_the_ci_rca_agent_step_and_the_taxonomy_cap() ->
 
 @pytest.mark.parametrize(
     "name",
-    ["Install Claude Code CLI", "Set up Python 3.12", "Activate venv", "Configure AWS credentials (OIDC -- branch role)"],
+    ["Install Claude Code CLI", "Set up Python", "Activate venv", "Configure AWS credentials (OIDC -- branch role)"],
 )
 def test_setup_steps_equal_their_rca_partners(name: str) -> None:
     rca = _step(_wf("ci-rca.yml"), "rca", name)

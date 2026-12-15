@@ -186,6 +186,32 @@ class TestBuildDucklakeDepsLayer:
         assert any(n.endswith("foo.py") for n in names)
         assert any("dist-info" in n for n in names)
 
+    def test_deps_layer_uses_contract_runtime(self, tmp_path):
+        captured = {}
+
+        def fake_run(cmd, **kw):
+            captured["cmd"] = cmd
+            captured["target"] = cmd[cmd.index("--target") + 1]
+            return types.SimpleNamespace(returncode=0)
+
+        def build(subdir):
+            with patch("scripts.build_lambda.subprocess.run", side_effect=fake_run):
+                with patch("scripts.build_lambda_packaging.OUTPUT_DIR", tmp_path):
+                    bm.build_ducklake_deps_layer(tmp_path / subdir)
+
+        (tmp_path / "real").mkdir()
+        build("real")
+        assert captured["target"].endswith("lib/python3.12/site-packages")
+        assert captured["cmd"][captured["cmd"].index("--python-version") + 1] == "3.12"
+        (tmp_path / "patched").mkdir()
+        with (
+            patch("scripts.build_lambda_packaging._build_lambda_runtime", return_value="python3.99"),
+            patch("scripts.build_lambda_packaging._build_lambda_python_version", return_value="3.99"),
+        ):
+            build("patched")
+        assert captured["target"].endswith("lib/python3.99/site-packages")
+        assert captured["cmd"][captured["cmd"].index("--python-version") + 1] == "3.99"
+
     def test_pip_failure_exits(self, tmp_path):
         with patch("scripts.build_lambda.subprocess.run", return_value=types.SimpleNamespace(returncode=1)):
             with patch("scripts.build_lambda_packaging.OUTPUT_DIR", tmp_path):
@@ -212,11 +238,26 @@ class TestBuildDucklakeDepsLayer:
         with patch("scripts.build_lambda.subprocess.run", side_effect=fake_run):
             with patch("scripts.build_lambda_packaging.OUTPUT_DIR", tmp_path):
                 bm.build_ducklake_deps_layer(tmp_path)
-        site_packages = tmp_path / "ducklake-deps" / "python" / "lib" / "python3.12" / "site-packages"
+        site_packages = tmp_path / "ducklake-deps" / "python" / "lib" / bm._build_lambda_runtime() / "site-packages"
         assert not (site_packages / "bin" / "ulid").exists()
         assert (site_packages / "bin" / "data.txt").read_text(encoding="utf-8") == "kept"
         assert (site_packages / "python_ulid-4.0.1.dist-info" / "RECORD").read_bytes() == kept
         assert (site_packages / "pyyaml-6.0.3.dist-info" / "RECORD").read_bytes() == other
+
+
+def test_app_package_passes_contract_python_version(tmp_path):
+    seen = {}
+
+    def fake_stage(manifest, stage_dir, *, skip_pip=True, python_version=None):
+        seen["python_version"] = python_version
+
+    with (
+        patch("scripts.lambda_manifest.stage_bundle", side_effect=fake_stage),
+        patch("scripts.build_lambda_packaging._build_lambda_python_version", return_value="3.99"),
+        patch("scripts.build_lambda_packaging._zip_staged_dir", return_value=tmp_path / "x.zip"),
+    ):
+        bm.build_app_package(tmp_path)
+    assert seen["python_version"] == "3.99"
 
 
 class TestBuildDucklakeExtensionsLayer:

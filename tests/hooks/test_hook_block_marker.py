@@ -17,7 +17,7 @@ from src.turn_capture.markers import format_hook_block_marker, hook_block_stems
 
 ROOT = Path(__file__).resolve().parents[2]
 HOOKS = ROOT / ".claude" / "hooks"
-STEMS = ("never_on_main", "fresh_branch_base", "edit_scope_guard", "scheduled_agent_log_only")
+STEMS = ("never_on_main", "fresh_branch_base", "edit_scope_guard")
 _BASE_ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_", "CC_"))}
 
 
@@ -63,12 +63,6 @@ def test_edit_scope_guard_out_of_scope_path_ends_with_its_marker(tmp_path: Path)
     plan.write_text("scope:\n  - file: allowed.txt\n", encoding="utf-8")
     payload = {"tool_name": "Write", "tool_input": {"file_path": "elsewhere.txt"}}
     _assert_marked(_run("edit_scope_guard", payload, {"CLAUDE_ACTIVE_PLAN": str(plan)}, tmp_path), "edit_scope_guard")
-
-
-def test_scheduled_agent_log_only_block_ends_with_its_marker(tmp_path: Path) -> None:
-    payload = {"tool_name": "Write", "tool_input": {"file_path": "src/x.py"}}
-    env = {"CC_SCHEDULED_AGENT_NAME": "probe-agent"}
-    _assert_marked(_run("scheduled_agent_log_only", payload, env, tmp_path), "scheduled_agent_log_only")
 
 
 @pytest.mark.parametrize("stem", STEMS)

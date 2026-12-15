@@ -36,9 +36,9 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 
 _CONTRACT_NAME = "composite-action-shape.yaml"
-_BASELINE_CONFIG_REL_PATH = "config/composite_action_body_baseline.yaml"
 
 
 def _dig(data: object, *keys: str) -> object:
@@ -82,11 +82,13 @@ def _check_known_r1_violators(
         )
     baseline_r1 = _read_baseline_section(baseline_config_path, "r1")
     if baseline_r1 is None:
-        failed.append(f"Composite-action-shape roster parity: {_BASELINE_CONFIG_REL_PATH} missing or empty 'r1' section")
+        failed.append(
+            f"Composite-action-shape roster parity: {role_rel('composite_action_body_baseline')} missing or empty 'r1' section"
+        )
     elif declared_pinned != baseline_r1:
         failed.append(
             f"Composite-action-shape roster parity: {_CONTRACT_NAME} known_r1_violators "
-            f"{declared_pinned} does not equal {_BASELINE_CONFIG_REL_PATH}'s r1 section {baseline_r1}"
+            f"{declared_pinned} does not equal {role_rel('composite_action_body_baseline')}'s r1 section {baseline_r1}"
         )
     return failed, len(declared_pinned)
 
@@ -275,7 +277,9 @@ def validate_composite_action_shape_rosters(
 def _read_baseline_section(baseline_config_path: Path | None, section: str) -> dict[str, int] | None:
     """Read `section` from config/composite_action_body_baseline.yaml (or the injected override).
     Returns None if the file, the section, or the section's shape is missing/malformed."""
-    baseline_path = baseline_config_path if baseline_config_path is not None else _common.ROOT / _BASELINE_CONFIG_REL_PATH
+    baseline_path = (
+        baseline_config_path if baseline_config_path is not None else _common.ROOT / role_rel("composite_action_body_baseline")
+    )
     try:
         data = yaml.safe_load(baseline_path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):

@@ -17,6 +17,7 @@ from scripts.checks.contracts import validate_ops_rule_source as check_mod
 from scripts.checks.contracts._manifest import ENTRIES
 from scripts.contract_rules import declared_rules
 from scripts.ops_portal.write_validators import gate_write
+from scripts.paths import role, role_rel
 from tests.fixtures.ducklake_fakes import ops_rec_fields
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -43,11 +44,12 @@ _BASELINES = (
 _FILE_BACKED = ("exit-criteria-ledger", "verification-registry")
 _FILES = (
     *(f"docs/contracts/{name}.yaml" for name in (*_WRITER_TABLES, *_BASELINES, *_FILE_BACKED)),
-    "config/lambda/ducklake/field_semantics.yaml",
     "config/agent/data_quality/ops.yaml",
     "config/agent/data_quality/source_registry.yaml",
     "src/common/ducklake_scd2_schema.py",
     "src/schemas/rec.py",
+    "src/common/ducklake_named_reads.py",
+    *(f"docs/contracts/personas/{name}.yaml" for name in ("plan_agent", "implement_agent", "code_reviewer")),
     "scripts/ops_portal/write_validators.py",
     check_mod.CHECK_REL,
 )
@@ -55,7 +57,7 @@ _RECS = "docs/contracts/ops_recommendations.yaml"
 
 
 def _make_root(tmp_path: Path, *, with_check: bool = True) -> Path:
-    for rel in _FILES:
+    for rel in (*_FILES, role_rel("field_semantics")):
         if rel == check_mod.CHECK_REL and not with_check:
             continue
         dest = tmp_path / rel
@@ -112,7 +114,7 @@ def test_real_tree_passes(capsys: pytest.CaptureFixture[str]) -> None:
     assert failed == []
     out = capsys.readouterr().out
     assert "PASS" in out
-    fs = yaml.safe_load((_REPO_ROOT / "config/lambda/ducklake/field_semantics.yaml").read_text(encoding="utf-8"))
+    fs = yaml.safe_load(role("field_semantics").read_text(encoding="utf-8"))
     derived = {t for t in fs["ops_tables"] if (_REPO_ROOT / "docs/contracts" / f"{t}.yaml").is_file()}
     assert set(_WRITER_TABLES) <= derived
     assert f"across {len(derived)} tables" in out
@@ -387,7 +389,7 @@ def test_registered_in_the_contracts_manifest() -> None:
         "docs/contracts/ops_decisions.yaml",
         "docs/contracts/source-lineage.yaml",
         "docs/contracts/*.yaml",
-        "config/lambda/ducklake/field_semantics.yaml",
+        role_rel("field_semantics"),
         "config/agent/data_quality/ops.yaml",
         "config/agent/data_quality/source_registry.yaml",
         "scripts/contract_rules.py",
@@ -459,3 +461,26 @@ def test_registry_removal_fails_the_ratchet(tmp_path: Path) -> None:
         _edit(root, registry, lambda d: d["entries"].pop())
 
     assert _run(_git_root(tmp_path / "added", base_mutation=drop_one)) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "carriers"),
+    [("effort", 3), ("priority", 2), ("risk", 3)],
+)
+def test_effort_priority_risk_vocabularies_equal_contract(tmp_path: Path, field: str, carriers: int) -> None:
+    root = _make_root(tmp_path)
+    assert _run(root) == []
+
+    def drop_last(doc: dict) -> None:
+        values = _fields(doc)[field]["dq_intent"]["accepted_values"]["values"]
+        values.pop()
+
+    _edit_recs(root, drop_last)
+    failed = _run(root)
+    assert any("src/schemas/rec.py" in item for item in failed), failed
+    persona_files = {
+        name
+        for name in ("plan_agent", "implement_agent", "code_reviewer")
+        if any(f"personas/{name}.yaml" in i for i in failed)
+    }
+    assert len(persona_files) == carriers, failed

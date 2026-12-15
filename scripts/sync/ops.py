@@ -36,12 +36,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
+from scripts.paths import current
+
 logger = logging.getLogger(__name__)
 
-_REPO_ROOT = Path(__file__).parent.parent.parent
-_LOGS_DIR = _REPO_ROOT / "logs"
 
-# Maps warehouse table name -> local JSONL file (relative to _LOGS_DIR)
+def _logs_dir() -> Path:
+    return current().project_root / "logs"
+
+
+# Maps warehouse table name -> local JSONL file (relative to _logs_dir())
 _TABLE_TO_LOCAL: dict[str, str] = {
     "ops_decisions": ".decisions-index.jsonl",
     "ops_priority_queue": "priority-queue/.priority-queue.jsonl",
@@ -51,15 +55,21 @@ _TABLE_TO_LOCAL: dict[str, str] = {
 # Retired recs cache (Decision 215): never written; any pre-existing copy is deleted on every sync.
 _RETIRED_RECS_CACHE = ".recommendations-log.jsonl"
 _SSO_PROFILE = "agent_platform"
-_SYNC_REJECTS_LOG = _LOGS_DIR / "debug" / "dq-sync-rejects.jsonl"
-_DECISIONS_SYNC_REJECTS_LOG = _LOGS_DIR / "debug" / "decisions-sync-rejects.jsonl"
 _REQUIRED_REC_FIELDS = ["title", "source", "effort", "priority"]
+
+
+def _sync_rejects_log() -> Path:
+    return _logs_dir() / "debug" / "dq-sync-rejects.jsonl"
+
+
+def _decisions_sync_rejects_log() -> Path:
+    return _logs_dir() / "debug" / "decisions-sync-rejects.jsonl"
 
 
 def _delete_retired_recs_cache() -> None:
     """Remove a stale full-looking recs cache copy left by a pre-Decision-215 sync."""
     try:
-        (_LOGS_DIR / _RETIRED_RECS_CACHE).unlink(missing_ok=True)
+        (_logs_dir() / _RETIRED_RECS_CACHE).unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("sync_ops._delete_retired_recs_cache: could not delete stale recs cache: %s", exc)
 
@@ -91,9 +101,9 @@ def _pull_via_reader(table: str) -> list[dict] | None:
 def _write_sync_reject(row: dict, reason: str) -> None:
     """Append a rejected ops_recommendations row to the sync-rejects debug log."""
     try:
-        _SYNC_REJECTS_LOG.parent.mkdir(parents=True, exist_ok=True)
+        _sync_rejects_log().parent.mkdir(parents=True, exist_ok=True)
         entry = {"rejected_at": datetime.now(timezone.utc).isoformat(), "reason": reason, "row": row}
-        with _SYNC_REJECTS_LOG.open("a", encoding="utf-8", newline="\n") as fh:
+        with _sync_rejects_log().open("a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception as exc:  # noqa: BLE001
         logger.warning("sync_ops._write_sync_reject: could not write reject log: %s", exc)
@@ -185,9 +195,9 @@ def _coerce_ops_priority_queue_row(row: dict) -> dict:
 def _write_decisions_sync_reject(row: dict, reason: str) -> None:
     """Append a rejected ops_decisions row to the decisions sync-rejects debug log."""
     try:
-        _DECISIONS_SYNC_REJECTS_LOG.parent.mkdir(parents=True, exist_ok=True)
+        _decisions_sync_rejects_log().parent.mkdir(parents=True, exist_ok=True)
         entry = {"rejected_at": datetime.now(timezone.utc).isoformat(), "reason": reason, "row": row}
-        with _DECISIONS_SYNC_REJECTS_LOG.open("a", encoding="utf-8", newline="\n") as fh:
+        with _decisions_sync_rejects_log().open("a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception as exc:  # noqa: BLE001
         logger.warning("sync_ops._write_decisions_sync_reject: could not write reject log: %s", exc)
@@ -310,7 +320,7 @@ def upsert_cache_row(table: str, row: dict, *, merge_key: str = "id", path: Path
     re-staged to the writer. The authoritative write already transited ducklake_writer; this
     only keeps the local projection current without a reader round-trip (neon-egress-reduction D4).
 
-    *path* overrides the cache-file location (defaults to _LOGS_DIR/_TABLE_TO_LOCAL[table]); the
+    *path* overrides the cache-file location (defaults to _logs_dir()/_TABLE_TO_LOCAL[table]); the
     portal passes its own RECS_JSONL/DECISIONS_JSONL symbol so a single cache path is authoritative.
 
     Returns 0 (no-op) for an unknown table or a row missing the merge key.
@@ -326,7 +336,7 @@ def upsert_cache_row(table: str, row: dict, *, merge_key: str = "id", path: Path
 
     # The guard above already returned 0 when `path` is None and `local_rel` is falsy, so this
     # arm is reached only with a non-empty _TABLE_TO_LOCAL entry.
-    local_path = path if path is not None else _LOGS_DIR / cast("str", local_rel)
+    local_path = path if path is not None else _logs_dir() / cast("str", local_rel)
     # No-op for /dev/null sentinel or character devices -- real-path write errors still propagate (Decision 55).
     if str(local_path) == os.devnull:
         return 0
@@ -389,14 +399,14 @@ def _coerce_rows_list(table: str, raw_rows: list[dict]) -> list[dict]:
             "sync_ops._coerce_rows_list: rejected %d invalid rows for %s (see %s)",
             rejected_count,
             table,
-            _SYNC_REJECTS_LOG,
+            _sync_rejects_log(),
         )
     return rows
 
 
 def _write_rows_to_local(table: str, rows: list[dict], local_rel: str) -> int:
     """Write *rows* to the local JSONL cache for *table*. Returns row count."""
-    local_path = _LOGS_DIR / local_rel
+    local_path = _logs_dir() / local_rel
     local_path.parent.mkdir(parents=True, exist_ok=True)
     with local_path.open("w", encoding="utf-8", newline="\n") as fh:
         for row in rows:

@@ -57,7 +57,7 @@ def _keyed_job(**extra: Any) -> dict[str, Any]:
 
 
 def _good() -> Docs:
-    cfg = yaml.safe_load((LIVE / v.LIST_FILE).read_text(encoding="utf-8"))
+    cfg = yaml.safe_load((LIVE / v.list_rel()).read_text(encoding="utf-8"))
     cfg["jobs"][KEYED] = {"smoke": ["sts.amazonaws.com:443"]}
     probe = yaml.safe_load((LIVE / v.PROBE).read_text(encoding="utf-8"))
     keyed = {
@@ -77,7 +77,10 @@ def _tree(tmp_path: Path, edit: Callable[[Docs], None] | None = None) -> Path:
     for rel in (v.INFERENCE_PROVIDER, ".github/workflows/persona-verdict.yml", "scripts/personas/keyed_sequence.py"):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text((LIVE / rel).read_text(encoding="utf-8"), encoding="utf-8")
-    (tmp_path / v.LIST_FILE).write_text(yaml.safe_dump(docs["cfg"]), encoding="utf-8")
+    reg = tmp_path / "terraform/personal/account_names.tf"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    reg.write_text((LIVE / "terraform/personal/account_names.tf").read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / v.list_rel()).write_text(yaml.safe_dump(docs["cfg"]), encoding="utf-8")
     wf = tmp_path / ".github/workflows"
     wf.mkdir(parents=True, exist_ok=True)
     (wf / "persona-verdict-egress-probe.yml").write_text(_render(docs["probe"], docs["version"]), encoding="utf-8")
@@ -486,9 +489,9 @@ def test_a_missing_probe_workflow_is_reported(tmp_path: Path) -> None:
 
 def test_a_missing_or_unparseable_list_file_is_reported(tmp_path: Path) -> None:
     root = _tree(tmp_path)
-    (root / v.LIST_FILE).write_text("a: [", encoding="utf-8")
+    (root / v.list_rel()).write_text("a: [", encoding="utf-8")
     assert any("does not parse" in p for p in v.check_tree(root)[0])
-    (root / v.LIST_FILE).unlink()
+    (root / v.list_rel()).unlink()
     assert any("does not parse" in p for p in v.check_tree(root)[0])
 
 
@@ -530,7 +533,7 @@ def test_the_endpoint_split_never_raises(raw: str) -> None:
 
 def test_role_host_map_passed_to_container(monkeypatch: pytest.MonkeyPatch) -> None:
     root = Path(__file__).resolve().parents[3]
-    data = yaml.safe_load((root / v.LIST_FILE).read_text(encoding="utf-8"))
+    data = yaml.safe_load((root / v.list_rel()).read_text(encoding="utf-8"))
     hosts, problems = v._provider_hosts_expected(root, data)
     assert problems == [] and hosts == {
         "primary": "api.deepseek.com:443",
@@ -538,3 +541,63 @@ def test_role_host_map_passed_to_container(monkeypatch: pytest.MonkeyPatch) -> N
     }
     shared = {**data, "provider_hosts": {"deepseek/": "h:443", "anthropic/": "h:443"}}
     assert any("share a provider host" in p for p in v._provider_hosts_expected(root, shared)[1])
+
+
+_VERDICT = ".github/workflows/persona-verdict.yml"
+_STAGING = "{data_lake_bucket}.s3.{aws_region}.amazonaws.com:443"
+
+
+def _rewrite_workflow(root: Path, old: str, new: str) -> None:
+    path = root / _VERDICT
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def test_bucket_form_red_cases_through_check_tree(tmp_path: Path) -> None:
+    host = "agent-platform-data-lake.s3.${{ needs.keyprep.outputs.aws_region }}.amazonaws.com:443"
+    cases = {
+        "wrong-bucket": ("agent-platform-data-lake.s3.", "other-bucket.s3."),
+        "raw-bucket-token": (host, "{data_lake_bucket}.s3.${{ needs.keyprep.outputs.aws_region }}.amazonaws.com:443"),
+        "raw-region-token": (host, "agent-platform-data-lake.s3.{aws_region}.amazonaws.com:443"),
+    }
+    for name, (old, new) in cases.items():
+        root = _tree(tmp_path / name, None)
+        _rewrite_workflow(root, old, new)
+        assert v.check_tree(root)[0], name
+
+
+def test_bucket_token_in_a_non_leading_label_is_refused(tmp_path: Path) -> None:
+    def edit(d: Docs) -> None:
+        d["cfg"]["jobs"][_VERDICT]["run"].append("x." + _STAGING)
+
+    assert any("whole leading label" in p for p in _problems(tmp_path, edit))
+
+
+def test_bucket_token_outside_run_rows_is_refused(tmp_path: Path) -> None:
+    def post(d: Docs) -> None:
+        d["cfg"]["jobs"][_VERDICT]["post"].append(_STAGING)
+
+    def residual(d: Docs) -> None:
+        d["cfg"]["wildcard_residuals"].append(_STAGING)
+
+    for name, edit in {"post-row": post, "residual": residual}.items():
+        assert any("data-lake bucket host" in p for p in _problems(tmp_path / name, edit)), name
+
+
+def test_bucket_host_in_the_post_filter_is_refused(tmp_path: Path) -> None:
+    region = "${{ needs.keyprep.outputs.aws_region }}"
+    tail = f"ssm.{region}.amazonaws.com:443\n          disable-telemetry"
+    host = f"agent-platform-data-lake.s3.{region}.amazonaws.com:443"
+    filter_only = _tree(tmp_path / "filter-only", None)
+    _rewrite_workflow(filter_only, tail, f"ssm.{region}.amazonaws.com:443 {host}\n          disable-telemetry")
+    assert any("differ from the job's row" in p for p in v.check_tree(filter_only)[0])
+
+    def row(d: Docs) -> None:
+        d["cfg"]["jobs"][_VERDICT]["post"].append(_STAGING)
+
+    both = _tree(tmp_path / "row-and-filter", row)
+    _rewrite_workflow(both, tail, f"ssm.{region}.amazonaws.com:443 {host}\n          disable-telemetry")
+    problems = v.check_tree(both)[0]
+    assert any("only in" in p and "post" in p for p in problems), problems
+    assert not any("differ from the job's row" in p and "::post" in p for p in problems)

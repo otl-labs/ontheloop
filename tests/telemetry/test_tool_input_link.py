@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import role
 from scripts.telemetry_verify.joins import load_telemetry_joins
 from src.turn_capture import refs
 from tests.fixtures import turn_capture_corpus as corpus
@@ -85,7 +86,7 @@ class TestToolInputLink:
 
     def test_joins_consumers_exclude_the_ref_link(self) -> None:
         assert all(join_id != LINK_ID for join_id, *_ in load_telemetry_joins())
-        fs = (ROOT / "config" / "lambda" / "ducklake" / "field_semantics.yaml").read_text(encoding="utf-8")
+        fs = role("field_semantics").read_text(encoding="utf-8")
         assert LINK_ID not in fs
 
     def test_pointers_resolve(self) -> None:

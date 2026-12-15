@@ -15,10 +15,10 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.decisions_md import extract_entry_envelope, iter_decision_sections
+from scripts.paths import role_rel
 from scripts.roadmap import approval_routing as ar
 from scripts.roadmap import approved_text, plan_decision_drafts
 
-_SIDECAR = re.compile(r"^docs/plans/approved/(.+)\.yaml$")
 _PR_ONLY = "pull_request"
 
 
@@ -53,7 +53,7 @@ def _leg_p(m: dict, root: Path, base: str, changed: list[str]) -> list[str]:
 
 
 def _kind_at_base(root: Path, base: str, number: int) -> str | None:
-    for rel in ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md"):
+    for rel in (role_rel("decisions"), role_rel("decisions_archive")):
         text = ar.text_at(root, base, rel) or ""
         for heading, block in iter_decision_sections(text):
             if int(heading.group(1)) == number:
@@ -68,7 +68,7 @@ def _blind_verdict(plan: dict) -> str | None:
 
 
 def _leg_b_slug(slug: str, root: Path, base: str) -> list[str]:
-    plan_rel = f"docs/plans/PLAN-{slug}.yaml"
+    plan_rel = f"{role_rel('plans')}PLAN-{slug}.yaml"
     entries = plan_decision_drafts.drafted_entries(root / plan_rel, root)
     try:
         plan = yaml.safe_load((root / plan_rel).read_text(encoding="utf-8")) or {}
@@ -94,8 +94,9 @@ def _leg_b_slug(slug: str, root: Path, base: str) -> list[str]:
 
 def _leg_b(root: Path, base: str, changed: list[str]) -> list[str]:
     findings: list[str] = []
+    sidecar = re.compile(rf"^{re.escape(role_rel('plans'))}approved/(.+)\.yaml$")
     for rel in changed:
-        found = _SIDECAR.match(rel)
+        found = sidecar.match(rel)
         if found and approved_text.sidecar_state(found.group(1), root, base) in ("added", "changed"):
             findings += _leg_b_slug(found.group(1), root, base)
     return findings

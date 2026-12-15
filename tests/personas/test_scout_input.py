@@ -15,6 +15,7 @@ import yaml
 from scripts.north_star_models import load_north_star
 from scripts.personas import execute, materialise, scout_input
 from scripts.personas.materialise import Unusable
+from scripts.roadmap import plan_fingerprint
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "a" * 40
@@ -117,7 +118,47 @@ def test_main_side_fields_read_from_base_root(tmp_path: Path, base: Path) -> Non
     assert body["decisions_index"] == (base / scout_input.INDEX).read_text(encoding="utf-8")
     assert body["decisions"] == (base / scout_input.DECISIONS).read_text(encoding="utf-8")
     assert all("HEAD VERSION" not in v for v in body.values() if isinstance(v, str))
-    assert body["plan"] == (tmp_path / "snap" / PLAN_REL).read_text(encoding="utf-8")
+    assert yaml.safe_load(body["plan"]) == PLAN
+
+
+def test_decision_scout_input_omits_recorded_scout_results(tmp_path: Path, base: Path) -> None:
+    sentinel = "SENTINEL-RECORDED-SCOUT-VERDICT"
+    plan = {
+        "slug": "sample",
+        "intent": "hide the recorded answer",
+        "plan_type": "IMPLEMENTATION",
+        "verification_tier": "V2",
+        "phase": "T4.30 c4",
+        "cites": ["dec:229"],
+        "closes_criteria": [],
+        "scope": [
+            {
+                "file": "scripts/personas/scout_input.py",
+                "action": "Modify",
+                "purpose": "keep this purpose",
+                "new_imports": [sentinel],
+            }
+        ],
+        "constraints": [sentinel],
+        "context": [sentinel],
+        "verification_plan": [{"step": 1, "action": sentinel}],
+        "gate_rounds": [{"gate": "decision-scout", "round": 1, "verdict": "NO_FLAGS", "note": sentinel}],
+    }
+    text = "# " + sentinel + "\n" + yaml.safe_dump(plan, sort_keys=False)
+    body = _build(_snap(tmp_path, text), base)
+    assert sentinel not in body["plan"] and "#" not in body["plan"]
+    provided = yaml.safe_load(body["plan"])
+    assert not {"gate_rounds", "context", "constraints", "verification_plan"} & set(provided)
+    assert {k: provided[k] for k in ("intent", "plan_type", "verification_tier", "cites", "phase")} == {
+        k: plan[k] for k in ("intent", "plan_type", "verification_tier", "cites", "phase")
+    }
+    assert provided["scope"] == [
+        {"file": "scripts/personas/scout_input.py", "action": "Modify", "purpose": "keep this purpose"}
+    ]
+    tree = plan_fingerprint.load_tree(ROOT)
+    assert plan_fingerprint.projection(provided, tree) == plan_fingerprint.projection(plan, tree)
+    for bad in ({**plan, "scope": "x"}, {**plan, "scope": None}, {k: v for k, v in plan.items() if k != "scope"}):
+        assert "scope" in _fails(_snap(tmp_path / "bad", bad), base, "input_unusable")
 
 
 def test_approved_text_is_the_head_sidecar_or_empty(tmp_path: Path, base: Path) -> None:

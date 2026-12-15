@@ -311,34 +311,75 @@ def test_run_ordinal_without_route_or_malformed_defers() -> None:
         assert keyed_run.run_ref(env) is None
 
 
-def test_record_reads_large_result_and_records_content_status_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import io
-    import sys
+def test_public_rows_file_is_identical_under_either_policy(tmp_path: Path) -> None:
+    golden = ROOT / "tests/fixtures/turn_capture/golden/litellm_transcripts/tool_round_with_repair.json"
+    case = json.loads(golden.read_text(encoding="utf-8"))["cases"][0]
+    (tmp_path / "events.json").write_text(json.dumps(case["events"]), encoding="utf-8")
+    outs = []
+    for policy in ("full", "withheld"):
+        host = {**json.loads(case["host_run"]), "content_policy": policy}
+        (tmp_path / f"host-{policy}.json").write_text(json.dumps(host), encoding="utf-8")
+        argv = ["--events", str(tmp_path / "events.json"), "--host-run", str(tmp_path / f"host-{policy}.json")]
+        assert keyed_run.telemetry_rows.main([*argv, "--out", str(tmp_path / f"{policy}.json")]) == 0
+        outs.append((tmp_path / f"{policy}.json").read_bytes())
+    assert outs[0] == outs[1]
+    assert json.loads(keyed_run.sidecar_bytes({**ENV, "GITHUB_JOB": "run"}, ROOT, "canary-persona") or b"null")
 
-    from scripts.personas import egress_launcher
 
-    assert keyed_run.MAX_STDIN >= (
-        4 * egress_launcher.MAX_RESULT + 6 * egress_launcher.MAX_RESULT + egress_launcher.MAX_CONTENT_ENCODED + 4 * 1024 * 1024
-    )
-    work = tmp_path / "work"
-    (work / "prepared").mkdir(parents=True)
-    (work / "prepared" / "routes.json").write_text(json.dumps({"routes": [ROUTE], "plan_paths": []}))
-    (work / "prepared" / f"input-{ROUTE}.json").write_text(json.dumps(GOOD))
-    monkeypatch.setattr(keyed_run, "_telemetry", lambda *a: None)
-    monkeypatch.chdir(work)
-    payload = "PRIVATE-BODY-" + "x" * (40 * 1024 * 1024)
-    for status, want in (("ok", "ok"), ("weird", None)):
-        body = {
-            "exit_code": 0,
-            "timed_out": False,
-            "stdout": "{}",
-            "events": EVENTS,
-            "content": payload,
-            "content_status": status,
-        }
-        monkeypatch.setattr(sys, "stdin", type("S", (), {"buffer": io.BytesIO(json.dumps(body).encode())})())
-        monkeypatch.setattr(keyed_run.os, "environ", dict(ENV))
-        assert keyed_run.record_main() == 0
-        text = (work / "results" / f"{ROUTE}.json").read_text()
-        got = json.loads(text)
-        assert got["exit_code"] == 0 and got["content_status"] == want and "PRIVATE-BODY" not in text
+def test_put_staged_maps_status_classes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError
+
+    calls: list[dict] = []
+
+    def client_error(code: int) -> ClientError:
+        return ClientError({"Error": {"Code": "x"}, "ResponseMetadata": {"HTTPStatusCode": code}}, "PutObject")
+
+    cases = [
+        (None, "staged"),
+        (client_error(412), "staged"),
+        (client_error(403), "denied"),
+        (client_error(500), "error"),
+        (ConnectTimeoutError(endpoint_url="u"), "timeout"),
+        (EndpointConnectionError(endpoint_url="u"), "network"),
+        (RuntimeError("x"), "error"),
+    ]
+    for failure, want in cases:
+
+        class Client:
+            def put_object(self, **kwargs: object) -> None:
+                calls.append(kwargs)
+                if failure is not None:
+                    raise failure
+
+        class Session:
+            def client(self, *a: object, **k: object) -> Client:
+                return Client()
+
+        monkeypatch.setattr(keyed_run, "_session", lambda creds, region: Session())
+        assert keyed_run.put_staged({}, "xx-test-1", "b", "k", b"body") == want
+    assert calls[0] == {"Bucket": "b", "Key": "k", "Body": b"body", "ContentType": "application/json", "IfNoneMatch": "*"}
+    _stage_put_checks(monkeypatch)
+
+
+def _stage_put_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[object, ...]] = []
+
+    def assume(env: object, policy: str | None = None) -> dict[str, str]:
+        seen.append(("assume", policy))
+        return {"k": "v"}
+
+    def put(creds: object, region: str, bucket: str, key: str, body: bytes) -> str:
+        seen.append(("put", creds, region, bucket, key, body))
+        return "staged"
+
+    monkeypatch.setattr(keyed_run, "assume_role", assume)
+    monkeypatch.setattr(keyed_run, "put_staged", put)
+    assert keyed_run.stage_put({}, "r", "b", "k", b"x", "POLICY") == "staged"
+    assert seen == [("assume", "POLICY"), ("put", {"k": "v"}, "r", "b", "k", b"x")]
+
+    def refuse(env: object, policy: str | None = None) -> dict[str, str]:
+        raise keyed_run.Refusal("assume")
+
+    monkeypatch.setattr(keyed_run, "assume_role", refuse)
+    seen.clear()
+    assert keyed_run.stage_put({}, "r", "b", "k", b"x", "P") == "assume" and not seen

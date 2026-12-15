@@ -1,5 +1,5 @@
 """Derived output columns of the usage verbs (model_usage_rollup, tool_use_rollup, session_startup_baseline,
-session_tree_rollup, friction_signature_counts), in SQL order.
+session_tree_rollup, friction_signature_counts, persona_runs_window), in SQL order.
 
 Pure data, no imports; the response stamps are appended by src.common.ducklake_reader_client.VERB_FIELDS.
 """
@@ -101,4 +101,30 @@ FRICTION_SIGNATURE_FIELDS = (
     "fact_count",
     "session_count",
     "classifier_version",
+)
+
+PERSONA_RUN_FIELDS = (
+    "persona",
+    "producer",
+    "model",
+    "agent_run_id",
+    "session_id",
+    "root_session_id",
+    "session_started_at",
+    "harness_session_key",
+    "branch",
+    "entity_ref",
+    "host_run_ref",
+    "workflow_run_id",
+    "opened_at",
+    "closed_at",
+    "outcome",
+    "definition_sha256",
+    "model_call_count",
+    "tokens_input_total",
+    "tokens_output_total",
+    "tokens_cache_read_total",
+    "tokens_cache_creation_total",
+    "usage_missing_count",
+    "transcript_keys",
 )

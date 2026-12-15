@@ -21,15 +21,17 @@ Reject a plan that invents a third validation tier, treats mapped coverage or re
 
 2. Read `docs/PROJECT_CONTEXT.md` in full (for rules); read `docs/contracts/north-star.yaml` when a Phase 2b answer turns on a north star.
 
-3. **Targeted roadmap extraction, not a full-file read:** extract only the `tier_items[]` (from `docs/ROADMAP-PLATFORM.yaml`) the plan's `phase` and `context` fields name, via a `bin/venv-python -c` yaml.safe_load projection -- do not `Read` the file in full.
+3. **Targeted roadmap extraction:** extract only the `tier_items[]` (from `docs/ROADMAP-PLATFORM.yaml`) the plan's `phase` and `context` name, via a `bin/venv-python -c` yaml.safe_load projection, not a full `Read`.
 
-4. **Targeted decision extraction + conflict-sweep, not a full-file read:** read only the decision sections named in the plan's context `Decision-scout verdict + CITE list` (locate each via `rg "^## Decision N:" docs/DECISIONS.md`), plus a conflict-sweep: `rg` 2-3 keywords drawn from the plan's approach over `^## Decision` headers in `docs/DECISIONS.md` to catch a contradiction the scout's CITE list omitted. Do not Read the full file; the decision-scout gate already paid that cost.
+4. **Targeted decision extraction + conflict-sweep:** read only the decision sections named in the plan's context `Decision-scout verdict + CITE list` (locate each via `rg "^## Decision N:" docs/DECISIONS.md`), plus a conflict-sweep: `rg` 2-3 keywords drawn from the plan's approach over `^## Decision` headers in `docs/DECISIONS.md` to catch a contradiction the scout's CITE list omitted. Never Read the full file.
 
 5. **For IMPLEMENTATION plans:** Read every `scope` file to verify the plan's accuracy.
 
 5b. For IMPLEMENTATION plans, run `bin/venv-python -m scripts.roadmap.plan_obligations --plan <plan path>` and fold its report (companions, size headroom, unbuilt plans on the same files, undecidable acceptance) into the scope check above -- arithmetic is the tool's, adequacy is yours. With an approved-text sidecar, read the last `wording-check` gate row (never re-run it): REVISE when it is absent, not PASS, its digest differs from `approved_text record`, or its selection was degraded.
 
 5c. **Guard input check (PCL-01, from round 1):** if the plan adds or changes a hook, a `scripts/checks` check, an IAM or boundary statement, a sandbox or a governance cap, list every input form the guard decides on (unknown, malformed, substituted, grouped or indirect, a present key with a bad value) with its outcome, and for each live VP step the identity and limits it runs under. A path that passes unexamined, or a live step that cannot run as written, is blocking.
+
+5d. **Predicted-outcome trace:** apply the `[step 5d]` text of `docs/contracts/personas/plan_critic.yaml` word for word, read at origin/main (`git show origin/main:docs/contracts/personas/plan_critic.yaml`).
 
 ### Phase 2: Strategic Analysis
 
@@ -63,18 +65,18 @@ Presence/link validators are deterministic; adequacy is this fresh-context judge
 
 Trigger condition 1 -- **Rec-resolving plan**: `bundled_recommendations` is non-empty, OR the plan's `intent`, `context`, `scope`, or `acceptance_criteria` names an open rec id as the motivation.
 - Required: every named rec id also appears in `bundled_recommendations` (a named rec with an empty list is the exact miss this catches).
-- Required: at least one VP step verifies each listed rec closed (e.g. ducklake-reads `recs_by_ids` returns the rec with status closed).
-- If either is missing, recommend REVISE: "Rec-resolving plan omits closure obligation: add bundled_recommendations list and a VP step to verify each rec closed."
+- Required: no post-deploy VP step names a listed rec (blocking): before merge it reads open and nothing runs it after; the merge closeout proves closure (`docs/contracts/post-merge-proof.yaml` step_shapes).
+- If the list is missing, recommend REVISE: "Rec-resolving plan omits closure obligation: list every rec in bundled_recommendations."
 
 Trigger condition 2 -- **Surface-retiring plan**: `scope` carries an `action: Delete` row OR the plan states an X->Y migration/cutover (old path deleted, Lambda retired, write path swapped, config flag removed, backend superseded).
 - Required: a VP step proving the old surface dead; for a deleted writer, each caller disposed per `tier-item-lifecycle.yaml#replacement_closure_check` (5).
-- If missing, recommend REVISE: "Surface-retiring plan omits stale-reference sweep VP step: add a VP step that verifies the old surface is dead."
+- If missing, recommend REVISE: "Surface-retiring plan omits stale-reference sweep VP step."
 
-12l. **closes_criteria check (follow-on plans, IMPLEMENTATION only):** If the plan's phase/context names an `in_progress` tier_item, `closes_criteria` MUST be non-empty; each ref must name a criterion carrying `status: open` in `docs/ROADMAP-PLATFORM.yaml`; and `acceptance_criteria` must map 1:1 onto the chosen open criteria. If any of these fail, recommend REVISE: "Follow-on plan omits or misdeclares closes_criteria: [specifics]." No in_progress tier_item: exempt.
+12l. **closes_criteria check (follow-on plans, IMPLEMENTATION only):** If the plan's phase/context names an `in_progress` tier_item, `closes_criteria` MUST be non-empty; each ref must name a `status: open` criterion in `docs/ROADMAP-PLATFORM.yaml`; and `acceptance_criteria` must map 1:1 onto the chosen open criteria. If any of these fail, recommend REVISE: "Follow-on plan misdeclares closes_criteria." No in_progress tier_item: exempt.
 
-12m. **Tier fitness check:** `verification_tier` must satisfy the planning skill's Verification Tier Guidelines, narrowed by an intentional refinement (Decision 48/79) so comment-only `.tf` or docstring-only Python edits are not force-escalated: a **resource-affecting** `.tf` scope file (not comment-only) OR an **active-manifest** Lambda scope file (`status: active` in its manifest, Decision 79; a stub does not) => `V3`; any Python source scope file => `>= V2`. A lower declared tier => REVISE citing the scope file and the tier it demands.
+12m. **Tier fitness check:** `verification_tier` must meet the planning skill's Verification Tier Guidelines, narrowed by an intentional refinement (Decision 48/79) so comment-only `.tf` or docstring-only Python edits are not force-escalated: a **resource-affecting** `.tf` scope file (not comment-only) OR an **active-manifest** Lambda scope file (`status: active` in its manifest, Decision 79; a stub does not) => `V3`; any Python source scope file => `>= V2`. A lower tier => REVISE citing the scope file and the tier it demands.
 
-12n. **Size headroom check (Decisions 128, 166):** For each scope row the 5b report marks over budget or NEAR_CAP, or whose planned change crosses its limit, the plan MUST include a decomposition step (facade package, Decision 80/104/124), a class relief-valve step measured at build time, or a justified raise step citing `# raise-approved: dec-NNN`. With none => REVISE: "Scope file [path] crosses or nears its size limit with no decomposition, relief or cited raise step -- decompose by default."
+12n. **Size headroom check (Decisions 128, 166):** For each scope row the 5b report marks over budget or NEAR_CAP, or whose planned change crosses its limit, the plan MUST include a decomposition step (facade package, Decision 80/104/124), a class relief-valve step measured at build time, or a justified raise step citing `# raise-approved: dec-NNN`. With none => REVISE: "Scope file [path] crosses or nears its size limit with no decomposition, relief or cited raise step."
 
 12o. **Graduation-classification honesty (T3.21, VF-05):** each `phase: pre-deploy` VP step's `graduation` (three-way classification: docs/contracts/vp-red-before.yaml) is REVISE-worthy when **missing** (exempt only for a pre-T3.21 plan declaring no disposition anywhere); **suspect `not-applicable`** on a plainly single command_exit_zero / grep_count / file_presence / test_selector / command_output_matches / metric_under_threshold shape (`scripts.verification_checks.CANONICAL_SLOTS`), the gaming shape, since `not-applicable` carries no registry obligation; or a **thin waiver** whose `graduation_waiver_reason` is generic ("not needed", "skip", "later") rather than a concrete reason. Cite the step and sub-check; else report "graduation dispositions complete and honest."
 
@@ -116,10 +118,10 @@ Ask the following five questions against the plan's chosen approach. For each, w
 
 **Frame Challenge (Decision 75):**
 - Q1 (right primitive?): [one-sentence answer, or "no frame issue"]
-- Q2 (right decomposition?): [one-sentence answer, or "no frame issue"]
-- Q3 (existing capability could absorb?): [one-sentence answer, or "no frame issue"]
-- Q4 (inherited assumptions still valid?): [one-sentence answer, or "no frame issue"]
-- Q5 (tools acquired since approach was conceived?): [one-sentence answer, or "no frame issue"]
+- Q2 (right decomposition?): [as Q1]
+- Q3 (existing capability could absorb?): [as Q1]
+- Q4 (inherited assumptions still valid?): [as Q1]
+- Q5 (tools acquired since approach was conceived?): [as Q1]
 - Concrete contradiction surfaced: yes / no
   [if yes, cite the contradiction]
 
@@ -140,6 +142,8 @@ Ask the following five questions against the plan's chosen approach. For each, w
 **VP Executable Commands:** Complete / Missing commands for VP rows [list] / Missing pre/post-deploy tags [list]
 
 **Guard Input Check (5c):** N/A -- no guard in scope / each input form -> outcome; each live VP step -> identity, limits / REVISE -- [unexamined path or unrunnable step]
+
+**Outcome Trace (5d):** N traced, N contradicted, N untraced / N/A (REPORT-ONLY)
 
 **Closure Obligation (12k) / closes_criteria (12l):** each N/A / Compliant / Missing [specifics]
 

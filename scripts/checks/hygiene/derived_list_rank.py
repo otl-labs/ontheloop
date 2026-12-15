@@ -18,6 +18,8 @@ from typing import Any, Optional
 
 import yaml
 
+from scripts.paths import role_rel
+
 GENERIC_STEMS = frozenset({"__init__", "README", "main", "index", "conftest"})
 SLOC_LIMIT = 500
 _MARK = "\x1fC"
@@ -64,7 +66,7 @@ def _load(path: Path) -> Any:
 
 
 def _structural_limit(root: Path, rel: str) -> int:
-    data = _load(root / "config/structural_size_budgets.yaml")
+    data = _load(root / role_rel("structural_size_budgets"))
     if not isinstance(data, dict):
         return 0
     override = (data.get("budgets") or {}).get(rel)
@@ -80,7 +82,7 @@ def _structural_limit(root: Path, rel: str) -> int:
 
 def size_limit(root: Path, rel: str) -> int:
     if rel.endswith(".py"):
-        data = _load(root / "config/sloc_budgets.yaml")
+        data = _load(root / role_rel("sloc_budgets"))
         budget = (data.get("budgets") or {}).get(rel) if isinstance(data, dict) else None
         return budget if isinstance(budget, int) else SLOC_LIMIT
     return _structural_limit(root, rel)

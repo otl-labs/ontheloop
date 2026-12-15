@@ -10,6 +10,7 @@ from typing import Any
 from scripts.checks import registry
 from scripts.checks.contracts import validate_telemetry_metadata_keys as check
 from scripts.checks.contracts._manifest import ENTRIES
+from scripts.paths import role_rel
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -126,7 +127,7 @@ def test_check_runs_in_the_fast_and_full_tiers() -> None:
         "docs/contracts/telemetry-metadata-keys.yaml",
         "config/telemetry/parser_versions.yaml",
         "tests/fixtures/turn_capture/golden/**",
-        "config/lambda/ducklake/field_semantics.yaml",
+        role_rel("field_semantics"),
         "docs/ROADMAP-PLATFORM.yaml",
         "scripts/contracts_schema.py",
     ):

@@ -101,7 +101,7 @@ def _parse(body: bytes) -> dict[str, str]:
     return {_local(el.tag): (el.text or "").strip() for el in root.iter() if len(el) == 0}
 
 
-def assume(role_name: str, jwt: str, env: Mapping[str, str] | None = None) -> Outcome:
+def assume(role_name: str, jwt: str, env: Mapping[str, str] | None = None, policy: str | None = None) -> Outcome:
     env = os.environ if env is None else env
     region, account = env.get("PERSONA_AWS_REGION", ""), env.get("AWS_ACCOUNT_ID", "")
     if not REGION.match(region):
@@ -109,16 +109,17 @@ def assume(role_name: str, jwt: str, env: Mapping[str, str] | None = None) -> Ou
     if not ACCOUNT.match(account):
         raise OidcError("AWS_ACCOUNT_ID is missing or malformed")
     session = SESSION_CHARS.sub("-", f"persona-verdict-{env.get('GITHUB_RUN_ID', '0')}")[:64]
-    form = urllib.parse.urlencode(
-        {
-            "Action": "AssumeRoleWithWebIdentity",
-            "Version": "2011-06-15",
-            "RoleArn": f"arn:aws:iam::{account}:role/{role_name}",
-            "RoleSessionName": session,
-            "WebIdentityToken": jwt,
-            "DurationSeconds": "900",
-        }
-    ).encode()
+    fields: dict[str, str] = {
+        "Action": "AssumeRoleWithWebIdentity",
+        "Version": "2011-06-15",
+        "RoleArn": f"arn:aws:iam::{account}:role/{role_name}",
+        "RoleSessionName": session,
+        "WebIdentityToken": jwt,
+        "DurationSeconds": "900",
+    }
+    if policy is not None:
+        fields["Policy"] = policy
+    form = urllib.parse.urlencode(fields).encode()
     request = urllib.request.Request(  # noqa: S310
         f"https://sts.{region}.amazonaws.com/",
         data=form,

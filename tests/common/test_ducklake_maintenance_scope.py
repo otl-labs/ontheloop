@@ -42,7 +42,7 @@ def _semantics(**extra_ops_tables) -> dict:
 
 
 def _tables_block(*, history_name: str = "ducklake_smoke_history", current_name: str = "ducklake_smoke_current") -> dict:
-    """A field_semantics-shaped `tables:` block, matching the smoke-harness pair's declared shape."""
+    """A field_semantics-shaped smoke_harness tables block, matching the smoke-harness pair's declared shape."""
     return {
         "history": {
             "name": history_name,
@@ -54,7 +54,7 @@ def _tables_block(*, history_name: str = "ducklake_smoke_history", current_name:
 
 def _semantics_with_smoke_tables(**extra_ops_tables) -> dict:
     semantics = _semantics(**extra_ops_tables)
-    semantics["tables"] = _tables_block()
+    semantics["adapters"] = {"ducklake": {"smoke_harness": {"tables": _tables_block()}}}
     return semantics
 
 
@@ -129,7 +129,7 @@ class TestClassUniverse:
 # ---------------------------------------------------------------------------
 class TestLoadPolicy:
     def test_returns_matrix_when_present(self):
-        semantics = {"maintenance_policy": _policy()}
+        semantics = {"adapters": {"ducklake": {"maintenance_policy": _policy()}}}
         assert scope.load_policy(semantics) == _policy()
 
     def test_raises_when_absent(self):
@@ -138,7 +138,7 @@ class TestLoadPolicy:
 
     def test_raises_when_empty(self):
         with pytest.raises(scope.DuckLakeMaintenanceScopeError, match="maintenance_policy is absent"):
-            scope.load_policy({"maintenance_policy": {}})
+            scope.load_policy({"adapters": {"ducklake": {"maintenance_policy": {}}}})
 
 
 # ---------------------------------------------------------------------------
@@ -228,14 +228,14 @@ class TestSmokeHarnessRegistry:
         """A `tables:` block declaring only one side (e.g. mid-migration) registers that side
         and skips the absent one -- never a KeyError on the missing side."""
         semantics = _semantics_with_smoke_tables()
-        del semantics["tables"]["current"]
+        del semantics["adapters"]["ducklake"]["smoke_harness"]["tables"]["current"]
         registry = scope.build_registry(semantics)
         assert "ducklake_smoke_history" in registry
         assert "ducklake_smoke_current" not in registry
 
     def test_build_registry_raises_on_smoke_harness_name_collision(self):
         semantics = _semantics_with_smoke_tables()
-        semantics["tables"]["history"]["name"] = "ops_recommendations_history"
+        semantics["adapters"]["ducklake"]["smoke_harness"]["tables"]["history"]["name"] = "ops_recommendations_history"
         with pytest.raises(scope.DuckLakeMaintenanceScopeError, match="collides"):
             scope.build_registry(semantics)
 
@@ -243,20 +243,28 @@ class TestSmokeHarnessRegistry:
         assert scope.SMOKE_HARNESS_CLASS not in scope.class_universe(_semantics())
         assert scope.SMOKE_HARNESS_CLASS in scope.class_universe(_semantics_with_smoke_tables())
 
+    def test_top_level_tables_block_no_longer_declares_smoke_harness(self):
+        """A legacy top-level `tables:` block adds neither registry entries nor the class (Decision 301 cl.3)."""
+        semantics = _semantics()
+        semantics["tables"] = _tables_block()
+        assert scope.SMOKE_HARNESS_CLASS not in scope.class_universe(semantics)
+        assert scope.build_registry(semantics) == scope.build_registry(_semantics())
+
     def test_tables_block_agrees_with_smoke_spec(self):
-        """The `tables:` block (MEMBERSHIP source) and partition_transforms via resolve_table_spec(None)
+        """The smoke_harness tables block (MEMBERSHIP source) and partition_transforms via resolve_table_spec(None)
         (declared-SPEC source, consulted by _declared_spec_text) must never diverge -- the live,
         generated field_semantics.yaml pins both names and both normalized partition specs."""
         from src.common.ducklake_partition_spec import normalize_partition_spec
         from src.common.ducklake_scd2_schema import (
             SMOKE_CURRENT_TABLE,
             SMOKE_HISTORY_TABLE,
+            ducklake_adapter,
             load_field_semantics,
             resolve_table_spec,
         )
 
         semantics = load_field_semantics()
-        tables = semantics["tables"]
+        tables = ducklake_adapter(semantics)["smoke_harness"]["tables"]
         assert tables["history"]["name"] == SMOKE_HISTORY_TABLE
         assert tables["current"]["name"] == SMOKE_CURRENT_TABLE
 

@@ -83,6 +83,58 @@ resource "aws_s3_bucket_policy" "data_lake_https_only" {
             "aws:SecureTransport" = "false"
           }
         }
+      },
+      # Transcript staging fence (Decision 303 cl.2): the bucket policy, not the permissions boundary, fences
+      # transcript-staging/ for every principal. Object actions on that prefix only, never a bucket-policy or
+      # bucket-configuration action. Residual: an agent PR editing this policy plus the operator's tf-gated-apply
+      # approval can drop the fence; code running as the writer role reads staged text (Decision 239 cl.6).
+      {
+        Sid       = "DenyTranscriptStagingRead"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:GetObject*"
+        Resource  = "${aws_s3_bucket.data_lake.arn}/${local.transcript_staging_data_prefix}/*"
+        Condition = {
+          ArnNotLike = {
+            "aws:PrincipalArn" = aws_iam_role.ducklake_telemetry_writer.arn
+          }
+        }
+      },
+      {
+        Sid       = "DenyTranscriptStagingPut"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:PutObject*"
+        Resource  = "${aws_s3_bucket.data_lake.arn}/${local.transcript_staging_data_prefix}/*"
+        Condition = {
+          ArnNotLike = {
+            "aws:PrincipalArn" = aws_iam_role.github_ci_persona_verdict.arn
+          }
+        }
+      },
+      {
+        Sid       = "DenyTranscriptStagingOverwrite"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.data_lake.arn}/${local.transcript_staging_data_prefix}/*"
+        Condition = {
+          Null = {
+            "s3:if-none-match" = "true"
+          }
+        }
+      },
+      {
+        Sid       = "DenyTranscriptStagingDelete"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:DeleteObject*"
+        Resource  = "${aws_s3_bucket.data_lake.arn}/${local.transcript_staging_data_prefix}/*"
+        Condition = {
+          ArnNotLike = {
+            "aws:PrincipalArn" = "arn:aws:iam::${var.account_id}:role/PlatformAdmin"
+          }
+        }
       }
     ]
   })
@@ -109,6 +161,10 @@ resource "aws_s3_bucket_policy" "data_lake_https_only" {
 # outside the referenced set and the rule touches no referenced blob. Current blobs never expire, because
 # telemetry_transcripts rows reference them by content_uri; orphans are rec-4033's. The window moves with
 # SNAPSHOT_RETAIN_DAYS if rec-3870 changes it.
+#
+# A staging rule (transcript-staging-expiry, Decision 303 cl.4) is the one current-version expiration: staging is a
+# hand-off no catalog row references, so expiring it deletes no referenced data. A PlatformAdmin purge leaves a
+# noncurrent version for about one day (no DeleteObjectVersion grant), unreadable under the read Deny.
 # ---------------------------------------------------------------------------
 
 resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {
@@ -203,6 +259,30 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {
 
     expiration {
       expired_object_delete_marker = true
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
+    }
+  }
+
+  # Decision 303 cl.4: staged transcripts expire 7 days after write. The Expiration action also removes a delete marker
+  # left as an object's only version (AWS S3 User Guide, "Expiring objects"), so no expired_object_delete_marker here:
+  # S3 refuses it beside days.
+  rule {
+    id     = "transcript-staging-expiry"
+    status = "Enabled"
+
+    filter {
+      prefix = "${local.transcript_staging_data_prefix}/"
+    }
+
+    expiration {
+      days = 7
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 1
     }
 
     abort_incomplete_multipart_upload {

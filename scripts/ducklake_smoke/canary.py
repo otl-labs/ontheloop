@@ -122,6 +122,8 @@ def _canary_create_function(
     no new IAM is created (Decision 77). The function is ephemeral: torn down in canary_rehearsal's
     finally block.
     """
+    from scripts.build_lambda_config import _build_lambda_runtime  # noqa: PLC0415
+
     env_str = "Variables={" + ",".join(f"{k}={v}" for k, v in env_vars.items()) + "}"
     cmd = _aws_cmd(
         [
@@ -130,7 +132,7 @@ def _canary_create_function(
             "--function-name",
             fn_name,
             "--runtime",
-            "python3.12",
+            _build_lambda_runtime(),
             "--role",
             role_arn,
             "--handler",

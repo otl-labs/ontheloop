@@ -143,7 +143,7 @@ def _recs_fixture(now: datetime) -> list[dict]:
             "file": "c.py",
         },
     ]
-    # ci_rca recs: 6 open/in_progress (to exercise the LIMIT 5), plus same-file clustering for
+    # ci_rca recs: 6 open (to exercise the LIMIT 5), plus same-file clustering for
     # forward_fix_recursion. file 'fwd.py' gets 3 within 24h (-> recursion); 'two.py' gets 2 (-> no).
     for i, days in enumerate([0.1, 0.2, 0.3]):  # 3 on fwd.py within 24h
         rows.append(
@@ -177,7 +177,7 @@ def _recs_fixture(now: datetime) -> list[dict]:
             "context": "x",
             "created_timestamp": ts(0.4),
             "automatable": True,
-            "status": "in_progress",
+            "status": "open",
             "priority": "High",
             "source": "ci_rca",
             "file": "two.py",
@@ -256,7 +256,7 @@ class TestVerbEquivalence:
         _load_recs(con, rows)
         verb_rows = _run_verb(con, "ci_rca_open", "recs")
         derived = _preflight._derive_ci_rca_open(rows)
-        assert len(verb_rows) == 5  # LIMIT 5 fires (6 open/in_progress ci_rca recs in the fixture)
+        assert len(verb_rows) == 5  # LIMIT 5 fires (6 open ci_rca recs in the fixture)
         assert [r["id"] for r in derived] == [r["id"] for r in verb_rows]
         # Both projections must carry the `file` field (Decision 84 I-3 divergence guard).
         for row in derived:

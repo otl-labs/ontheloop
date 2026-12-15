@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.fixtures.portal_project import use_project_at
+
 
 def _make_plan_dict(**overrides: object) -> dict:
     base = {
@@ -35,11 +37,10 @@ class TestSaveExecutionPlan:
     def test_projects_scalars_and_json_dumps_blobs(self, tmp_path: Path) -> None:
         """save_execution_plan writes via write_ops with steps/critique_history JSON-serialized."""
         plan_dict = _make_plan_dict()
-        cache_path = tmp_path / ".execution-plans-index.jsonl"
 
         with (
             patch("scripts.ops_portal.execution_plans._ducklake_write", return_value={"ok": True}) as mock_write,
-            patch("scripts.ops_portal.execution_plans.EXECUTION_PLANS_JSONL", cache_path),
+            use_project_at(tmp_path),
         ):
             from scripts.ops_portal.execution_plans import save_execution_plan
 
@@ -69,11 +70,10 @@ class TestSaveExecutionPlan:
     def test_planning_session_id_passes_through_opaque(self, tmp_path: Path) -> None:
         """planning_session_id is carried verbatim -- no UUID/ULID translation (session-id.yaml)."""
         plan_dict = _make_plan_dict(planning_session_id="11111111-2222-3333-4444-555555555555")
-        cache_path = tmp_path / ".execution-plans-index.jsonl"
 
         with (
             patch("scripts.ops_portal.execution_plans._ducklake_write", return_value={"ok": True}) as mock_write,
-            patch("scripts.ops_portal.execution_plans.EXECUTION_PLANS_JSONL", cache_path),
+            use_project_at(tmp_path),
         ):
             from scripts.ops_portal.execution_plans import save_execution_plan
 
@@ -85,11 +85,10 @@ class TestSaveExecutionPlan:
     def test_does_not_mutate_json_blobs_already_serialized(self, tmp_path: Path) -> None:
         """A caller that already passed a JSON string for steps/critique_history is left untouched."""
         plan_dict = _make_plan_dict(steps="[]", critique_history="[]")
-        cache_path = tmp_path / ".execution-plans-index.jsonl"
 
         with (
             patch("scripts.ops_portal.execution_plans._ducklake_write", return_value={"ok": True}) as mock_write,
-            patch("scripts.ops_portal.execution_plans.EXECUTION_PLANS_JSONL", cache_path),
+            use_project_at(tmp_path),
         ):
             from scripts.ops_portal.execution_plans import save_execution_plan
 
@@ -102,11 +101,11 @@ class TestSaveExecutionPlan:
     def test_local_cache_upserted_by_rec_id(self, tmp_path: Path) -> None:
         """The local read-cache is upserted keyed on rec_id (aliased to 'id' for upsert_cache_row)."""
         plan_dict = _make_plan_dict()
-        cache_path = tmp_path / ".execution-plans-index.jsonl"
+        cache_path = tmp_path / "logs" / ".execution-plans-index.jsonl"
 
         with (
             patch("scripts.ops_portal.execution_plans._ducklake_write", return_value={"ok": True, "ulid": "01ULID"}),
-            patch("scripts.ops_portal.execution_plans.EXECUTION_PLANS_JSONL", cache_path),
+            use_project_at(tmp_path),
         ):
             from scripts.ops_portal.execution_plans import save_execution_plan
 
@@ -122,11 +121,10 @@ class TestSaveExecutionPlan:
     def test_cache_upsert_does_not_leak_id_alias_onto_the_wire_record(self, tmp_path: Path) -> None:
         """The 'id' cache-alias key is added AFTER the warehouse write -- never sent to _ducklake_write."""
         plan_dict = _make_plan_dict()
-        cache_path = tmp_path / ".execution-plans-index.jsonl"
 
         with (
             patch("scripts.ops_portal.execution_plans._ducklake_write", return_value={"ok": True}) as mock_write,
-            patch("scripts.ops_portal.execution_plans.EXECUTION_PLANS_JSONL", cache_path),
+            use_project_at(tmp_path),
         ):
             from scripts.ops_portal.execution_plans import save_execution_plan
 
@@ -140,14 +138,14 @@ class TestSaveExecutionPlan:
         import pytest
 
         plan_dict = _make_plan_dict()
-        cache_path = tmp_path / ".execution-plans-index.jsonl"
+        cache_path = tmp_path / "logs" / ".execution-plans-index.jsonl"
 
         with (
             patch(
                 "scripts.ops_portal.execution_plans._ducklake_write",
                 side_effect=RuntimeError("writer unreachable"),
             ),
-            patch("scripts.ops_portal.execution_plans.EXECUTION_PLANS_JSONL", cache_path),
+            use_project_at(tmp_path),
         ):
             from scripts.ops_portal.execution_plans import save_execution_plan
 

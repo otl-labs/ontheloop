@@ -20,7 +20,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.roadmap import review_page
+from scripts.roadmap import approved_words, review_page
 from scripts.roadmap.approved_words import (
     _PLACEHOLDERS as _PLACEHOLDERS,
 )
@@ -268,6 +268,11 @@ def _cmd_record(args: argparse.Namespace) -> int:
         sidecar = load_sidecar(args.slug, args.root)
     except ApprovedTextError as exc:
         print(f"APPROVED-TEXT ERROR {exc}")
+        return 2
+    try:
+        approved_words.check_renderable(sidecar)
+    except approved_words.RenderRefused as exc:
+        print(f"APPROVED-TEXT ERROR the approval run would refuse to render this sidecar: {exc}")
         return 2
     print(f"digest={digest(sidecar)} blocks={len(sidecar.blocks)}")
     approved = approved_digest(sidecar)

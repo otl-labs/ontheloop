@@ -10,8 +10,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from scripts import lambda_manifest
-from scripts.checks import _common, registry
+from scripts.checks import registry
 from scripts.contract_rules import parse_yaml
+from scripts.paths import role
 
 _TIER_RANK: dict[str, int] = {"V1": 1, "V2": 2, "V3": 3}
 
@@ -73,7 +74,7 @@ def validate_tier_floor(failed: list[str], plans_dir: Path | None = None) -> Non
     """
     print("\n=== Deterministic V-tier floor validation ===")
 
-    target_dir = plans_dir if plans_dir is not None else _common.ROOT / "docs" / "plans"
+    target_dir = plans_dir if plans_dir is not None else role("plans")
     plan_paths = sorted(target_dir.glob("PLAN-*.yaml"))
     if not plan_paths:
         registry.examined(0, unit="v2 plans")

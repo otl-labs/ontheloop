@@ -15,8 +15,6 @@ CE_BUCKETS = ("core_engine", "optional_profile")
 PRE_EXISTING_EDGES = {
     ("scripts/checks/_scaffolding.py", "scripts/checks/_terraform.py"),
     ("scripts/checks/contracts/validate_project_configuration.py", "scripts/checks/contracts/_path_roles.py"),
-    ("scripts/checks/misc/sensitive_value_detectors.py", "scripts/checks/ci_guards/validate_schedule_removal_markers.py"),
-    ("scripts/checks/misc/sensitive_value_detectors.py", "scripts/checks/ci_guards/validate_trusted_plan_environment.py"),
     ("scripts/checks/registry.py", "scripts/checks/ci_guards/_manifest.py"),
     ("scripts/checks/registry.py", "scripts/checks/executor/_manifest.py"),
     ("scripts/checks/registry.py", "scripts/checks/iam_tf/_manifest.py"),

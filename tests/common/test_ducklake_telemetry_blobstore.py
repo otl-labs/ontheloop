@@ -8,14 +8,12 @@ from __future__ import annotations
 import ast
 import hashlib
 import io
-import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-import yaml
 
 from src.common import ducklake_telemetry_blobstore as store_mod
 from src.common.ducklake_scd2_schema import DuckLakeRuntimeError
@@ -30,6 +28,7 @@ from src.common.ducklake_telemetry_blobstore import (
     S3BlobStore,
 )
 from src.telemetry.blobs import sha256_hex_to_b64
+from tests.fixtures import object_ingest_guard as guard
 from tests.fixtures.telemetry_blob_fakes import SIGNED, ClientErrorLike, FakeS3Client, presigned_url
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -194,104 +193,53 @@ def test_count_objects_pages_through_the_prefix() -> None:
     assert store(FakeS3Client()).count_objects("t/p/s/") == {"count": 0, "bytes": 0}
 
 
-_OBJECT_READS = frozenset({"get_object", "download_file", "download_fileobj", "select_object_content", "copy_object"})
-_S3_OPERATIONS = _OBJECT_READS | {
-    "put_object", "delete_object", "delete_objects", "head_object", "list_objects", "list_objects_v2", "list_object_versions",
-    "upload_file", "upload_fileobj", "copy", "create_multipart_upload", "upload_part", "complete_multipart_upload",
-    "abort_multipart_upload", "generate_presigned_url", "generate_presigned_post", "put_object_acl", "restore_object",
-}  # fmt: skip
-_SQL_READ = re.compile(r"(read_parquet|read_json|read_csv|read_blob|read_text)", re.IGNORECASE)
-_SQL_COPY = re.compile(r"\bCOPY\b[^;]*?\bFROM\b", re.DOTALL)
-_SEAM = ("src/common/ducklake_telemetry_blobstore.py", "get_blob")
-
-
-def _bundled(function: str | None = None) -> list[str]:
-    """The .py files named by the DuckLake manifests (every ducklake_* function, or just one)."""
-    found: set[str] = set()
-    pattern = f"ducklake_{function}" if function else "ducklake_*"
-    for manifest in sorted((ROOT / "src" / "lambdas").glob(f"{pattern}/manifest.yaml")):
-        for include in yaml.safe_load(manifest.read_text(encoding="utf-8"))["includes"]:
-            path = ROOT / include
-            found.update(p.relative_to(ROOT).as_posix() for p in ([path] if path.suffix == ".py" else path.rglob("*.py")))
-    return sorted(found)
-
-
-def _scan(rel: str) -> tuple[list[tuple[str, int]], list[tuple[str, int]], list[str]]:
-    """(S3 operation calls, SQL object-storage reads, names of get_blob definitions) outside docstrings."""
-    tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
-    docstrings = {
-        id(node.body[0].value)
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.body
-        and isinstance(node.body[0], ast.Expr)
-        and isinstance(node.body[0].value, ast.Constant)
-    }
-    seam_lines: set[int] = set()
-    if rel == _SEAM[0]:
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == _SEAM[1]:
-                seam_lines.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
-    calls, sql, seams = [], [], []
-    for node in ast.walk(tree):
-        line = getattr(node, "lineno", 0)
-        if isinstance(node, ast.FunctionDef) and node.name == _SEAM[1]:
-            seams.append(node.name)
-        if line in seam_lines:
-            continue
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _S3_OPERATIONS:
-            calls.append((node.func.attr, line))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
-            text = node.value
-            if (_SQL_READ.search(text) and "s3://" in text) or _SQL_COPY.search(text) or "ducklake_add_data_files" in text:
-                sql.append((text[:40], line))
-    return calls, sql, seams
-
-
 def test_no_ducklake_bundle_ingests_from_object_storage() -> None:
-    """T2.36 c4 guard. Staging is an S3 object read whose bytes become catalog rows. Leg (a): no module bundled by any DuckLake
-    manifest (the only processes that write catalog rows, Decision 84 I-1) reads an object (get_object, download_file,
-    download_fileobj, select_object_content, copy_object) or holds SQL that reads object storage into a table (read_* over
-    s3://, COPY ... FROM, ducklake_add_data_files). Uploads and listings are not reads (catalog_dr's upload_file, the
-    maintenance list paginator). One named seam is admitted: a function get_blob in the blob store adapter, the content_blobs
-    port's read verb (rec-4291, slice 2b), which returns bytes to a caller and never feeds a table. Leg (b): the telemetry
-    writer bundle's S3 client calls are exactly head_object, generate_presigned_url (put_object) and list_objects_v2."""
-    every = _bundled()
-    assert _SEAM[0] in every and "src/common/ducklake_runtime.py" in every
-    for rel in every:
-        calls, sql, _ = _scan(rel)
-        assert not [c for c in calls if c[0] in _OBJECT_READS], (rel, calls)
-        assert not sql, (rel, sql)
-    writer = _bundled("telemetry_writer")
-    used = {name for rel in writer for name, _ in _scan(rel)[0]}
-    assert used == {"head_object", "generate_presigned_url", "list_objects_v2"}, used
+    """T2.36 c4 guard (Decision 304 cl.5). Staging is an S3 object read whose bytes become catalog rows. No module bundled by
+    any DuckLake manifest (the only processes that write catalog rows, Decision 84 I-1) holds SQL that reads object storage
+    into a table, and every S3 operation it references, directly or through an alias or getattr, sits in its admitted
+    (file, function):
+    get_object in the blob store's get_blob and the staged store's _get_staged; put_object in put_blob; list_objects_v2 in
+    count_objects, _exact_key_present and list_staged; head_object and the put grant keep their functions. The staged read's
+    callers are pinned: _get_staged by read_staged and probe_staged, read_staged by the ingest verb, make_staging_store by the
+    verb's lazy store."""
+    every = guard.bundled(ROOT)
+    assert guard.BLOBSTORE in every and "src/common/ducklake_runtime.py" in every
+    assert guard.violations(ROOT, every) == []
+    writer = guard.bundled(ROOT, "telemetry_writer")
+    assert {guard.BLOBSTORE, guard.STAGED_STORE, guard.INGEST_VERB} <= set(writer)
+    used = {op for rel in writer for op, _, _ in guard.scan(ROOT, rel).ops}
+    assert used == {"head_object", "generate_presigned_url", "list_objects_v2", "get_object", "put_object"}, used
     for rel in writer:
-        text = (ROOT / rel).read_text(encoding="utf-8")
-        if rel != _SEAM[0]:
-            assert _SEAM[1] not in text, rel
-        for node in ast.walk(ast.parse(text)):
+        for node in ast.walk(ast.parse((ROOT / rel).read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "generate_presigned_url":
                 assert isinstance(node.args[0], ast.Constant) and node.args[0].value == "put_object", rel
+    for seam, allowed in guard.CALLERS.items():
+        seen = {(rel, fn) for rel in every for name, fn, _ in guard.scan(ROOT, rel).names if name == seam}
+        assert seen - {(guard.STAGED_STORE, seam)} <= allowed, (seam, seen)
 
 
-def test_the_guard_flags_a_read_and_admits_only_the_named_seam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_guard_flags_a_read_and_admits_only_the_named_seams(tmp_path: Path) -> None:
     sample = tmp_path / "sample.py"
     sample.write_text(
         'def go(c, con):\n    c.get_object(Bucket="b")\n    con.execute("SELECT * FROM read_parquet(\'s3://b/x\')")\n'
-        '    con.execute("COPY t FROM \'x\'")\n    c.upload_file("a", "b", "c")\n    c.list_objects_v2()\n',
+        '    con.execute("COPY t FROM \'x\'")\n    c.upload_file("a", "b", "c")\n    c.list_objects_v2()\n'
+        '    op = c.get_object\n    getattr(c, "put_object")\n    c.read_staged("k", 1)\n',
         encoding="utf-8",
     )
-    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
-    calls, sql, _ = _scan("sample.py")
-    assert [c[0] for c in calls] == ["get_object", "upload_file", "list_objects_v2"] and len(sql) == 2
-    seam = tmp_path / _SEAM[0]
+    walked = guard.scan(tmp_path, "sample.py")
+    assert [o[0] for o in walked.ops] == ["get_object", "upload_file", "list_objects_v2", "get_object", "put_object"]
+    assert len(walked.sql) == 2 and [n[0] for n in walked.names] == ["read_staged"]
+    found = guard.violations(tmp_path, ["sample.py"])
+    assert len(found) == 8 and all("sample.py" in line for line in found)
+    seam = tmp_path / guard.BLOBSTORE
     seam.parent.mkdir(parents=True)
     seam.write_text(
-        'def get_blob(c):\n    return c.get_object(Bucket="b")\n\ndef other(c):\n    c.get_object(Bucket="b")\n',
+        'def get_blob(c):\n    return c.get_object(Bucket="b")\n\ndef other(c):\n    c.get_object(Bucket="b")\n'
+        'def put_blob(c):\n    c.get_object(Bucket="b")\n',
         encoding="utf-8",
     )
-    calls, _, seams = _scan(_SEAM[0])
-    assert seams == ["get_blob"] and [c[0] for c in calls] == ["get_object"] and calls[0][1] == 5
+    found = guard.violations(tmp_path, [guard.BLOBSTORE])
+    assert [line.split(" ", 1)[0] for line in found] == [f"{guard.BLOBSTORE}:5", f"{guard.BLOBSTORE}:7"]
 
 
 def _offline_client(monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -510,3 +458,38 @@ def _StubBody(data: bytes) -> Any:
     from botocore.response import StreamingBody
 
     return StreamingBody(io.BytesIO(data), len(data))
+
+
+class _PutClient:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error, self.puts = error, []
+
+    def put_object(self, **kwargs: Any) -> dict[str, Any]:
+        if self.error is not None:
+            raise self.error
+        self.puts.append(kwargs)
+        return {}
+
+
+def test_put_blob_binds_the_object_to_its_sha_at_the_content_addressed_key() -> None:
+    client = _PutClient()
+    store(client).put_blob(OBJ_URI, b"payload", OBJ_SHA)
+    (put,) = client.puts
+    assert put["Bucket"] == "bucket" and put["Key"] == BLOB_ROOT.key(OBJ_URI) and put["Body"] == b"payload"
+    assert put["ChecksumSHA256"] == sha256_hex_to_b64(OBJ_SHA)
+
+
+def test_put_blob_faults_are_classified_without_the_key() -> None:
+    for error, expected in (
+        (ClientErrorLike("AccessDenied", 403), BlobStoreAccessError),
+        (ClientErrorLike("SlowDown", 503), BlobStoreUnavailableError),
+    ):
+        with pytest.raises(expected) as raised:
+            store(_PutClient(error)).put_blob(OBJ_URI, b"x", OBJ_SHA)
+        assert "secret" not in str(raised.value)
+
+
+def test_lazy_store_forwards_put_blob() -> None:
+    client = _PutClient()
+    store_mod.LazyBlobStore(lambda: store(client)).put_blob(OBJ_URI, b"x", OBJ_SHA)
+    assert len(client.puts) == 1

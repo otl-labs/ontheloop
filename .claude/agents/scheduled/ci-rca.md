@@ -32,7 +32,7 @@ as "Local bundle path: <path>" when the evidence step succeeded.
 Bounded recurrence read, evidence for `recurrence_class` (the portal computes the class key in code, Decision 226):
 
 - `ci_rca_since` -- call with since_ts 14 days before the current UTC date; it returns ids only.
-- `ci_rca_open` -- title and file of up to 5 open or in_progress ci_rca recs.
+- `ci_rca_open` -- title and file of up to 5 open ci_rca recs.
 - `recs_by_ids` -- follow-up body read, called once with the 5 numerically highest ids ci_rca_since returned that ci_rca_open did not already show, as one comma-joined batch (ids are allocated in order, so highest is newest; a whole-window batch is about 33k tokens, past the CLI's MCP output cap).
 
 Judge relatedness from those titles and files against the failing check and its bundle's files. Add one why_chain entry that starts "Recurrence evidence:" and names the verbs called, the count ci_rca_since returned, how many of them you read (examined of total) and only the ids judged related (or "none"), for example "Recurrence evidence: ci_rca_since 18, 5 read via recs_by_ids; ci_rca_open 5; related: none". Keep it inside the 400-character entry cap, and never make it the final why_chain entry (the final one needs a systemic keyword and a file:line citation). If a verb errors or is missing, that entry says the evidence is unavailable, which never means novel (Decision 215).

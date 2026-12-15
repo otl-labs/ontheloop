@@ -8,13 +8,17 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import role_rel
 from scripts.telemetry_fact_index.contracts import FactRow, Serving, condition_of, parse_address, tokens
 
 _SERVED_KINDS = ("stored", "unproduced", "retired", "payload_key", "metadata_key")
 _REGISTRY_REL = "docs/contracts/telemetry-metadata-keys.yaml"
 _LEXICON_REL = "docs/contracts/telemetry-lexicon.yaml"
 _JOINS_REL = "docs/contracts/_joins.yaml"
-_PARSER_VERSIONS_REL = "config/telemetry/parser_versions.yaml"
+
+
+def _parser_versions_rel() -> str:
+    return role_rel("parser_versions")
 
 
 def _read_yaml(path: Path) -> Any:
@@ -83,7 +87,7 @@ def add_lexicon_facts(root: Path, rows: list[FactRow], lexicon: dict[str, Any] |
 
 
 def _golden_keys(root: Path) -> dict[tuple[str, str, str, str], None]:
-    versions = _read_yaml(root / _PARSER_VERSIONS_REL)
+    versions = _read_yaml(root / _parser_versions_rel())
     seen: dict[tuple[str, str, str, str], None] = {}
     for producer, spec in (versions.get("producers") or {}).items():
         index_rel = (spec or {}).get("golden_index")

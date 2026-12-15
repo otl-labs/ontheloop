@@ -18,12 +18,13 @@ pytestmark = pytest.mark.unit
 
 _REPO = Path(__file__).resolve().parents[3]
 _TITLE = "The released-version rule binds per plane"
+_LAYOUT_TITLE = "This repository configures itself the way an adopter will"
 _PIN = "config/engine_pin.yaml"
 
 
-def _decision_number() -> int:
+def _decision_number(title: str = _TITLE) -> int:
     rows = json.loads((_REPO / "docs/decisions-index.json").read_text(encoding="utf-8"))["decisions"]
-    hits = [r["number"] for r in rows if (r.get("title") or "").startswith(_TITLE)]
+    hits = [r["number"] for r in rows if (r.get("title") or "").startswith(title)]
     assert len(hits) == 1, hits
     return hits[0]
 
@@ -74,5 +75,7 @@ def test_decision_185_binds_per_plane_and_names_pin_file() -> None:
 
     items = yaml.safe_load((_REPO / "docs/ROADMAP-PLATFORM.yaml").read_text(encoding="utf-8"))["tier_items"]
     c3 = next(c for c in next(i for i in items if i["id"] == "T4.24")["exit_criteria"] if c["id"] == "c3")
-    assert f"Decision {n}" in c3["text"] and _PIN in c3["text"]
+    layout = _decision_number(_LAYOUT_TITLE)
+    assert f"Decision {n}" in c3["text"] and "pinned requirement set" in c3["text"]
+    assert f"Decision {layout} cl.7" in c3["text"] and _PIN not in c3["text"]
     assert "first_of(concurrency above 1, package ships)" not in c3["text"]

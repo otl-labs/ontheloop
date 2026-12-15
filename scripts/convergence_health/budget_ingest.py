@@ -73,6 +73,7 @@ from scripts import repo_identity
 from scripts.checks._budget_recs import _find_open_budget_breach_rec
 from scripts.convergence_health.approvals import _make_github_caller
 from scripts.rec_episode import find_recs
+from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
 
 ARTIFACT_NAME = "selection-manifest"
 MANIFEST_MEMBER = "selection-manifest.json"
@@ -85,10 +86,7 @@ MANIFEST_MEMBER = "selection-manifest.json"
 # ("budget_breach"), hiding it from every budget_bypass consumer.
 INGESTED_OUTCOMES: tuple[str, ...] = ("breach", "forced_ceiling_breach")
 
-# Resolved (done) rec statuses. SoT: src.common.ducklake_scd2_schema.STATUS_TRANSITIONS
-# ["ops_recommendations"]["resolved"] -- mirrored rather than imported to keep this module's import
-# graph free of the schema layer; a test pins the two in step.
-RESOLVED_REC_STATUSES: frozenset[str] = frozenset({"closed", "declined", "superseded"})
+RESOLVED_REC_STATUSES: frozenset[str] = STATUS_TRANSITIONS["ops_recommendations"]["resolved"]
 
 # The title prefix every budget rec shares -- this ingester's and the local validate path's
 # (scripts/checks/_budget_recs._file_budget_breach_rec) alike. Bound into the

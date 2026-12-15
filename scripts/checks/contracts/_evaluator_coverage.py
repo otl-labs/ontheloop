@@ -13,13 +13,15 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from scripts.paths import CONTRACTS_REL, contract_rel
+
 ENVELOPE_KEYS = frozenset(
     {"contract", "amendment_log", "version", "contract_version", "status", "ratified_at", "ratified_via"}
 )
 MAX_CHAIN_DEPTH = 1
 _ARCHITECTURE = "instruction-architecture.yaml"
 _POPULATION = "contract-population.yaml"
-_CONTRACTS = "docs/contracts/"
+_CONTRACTS = f"{CONTRACTS_REL}/"
 
 
 def body_keys(data: Any) -> list[str]:
@@ -88,7 +90,7 @@ def load_live_table_from(path: Path) -> LiveTable | str:
 
 
 def load_live_table(root: Path) -> LiveTable | str:
-    return load_live_table_from(root / "docs" / "contracts" / _ARCHITECTURE)
+    return load_live_table_from(root / contract_rel(_ARCHITECTURE))
 
 
 def directly_live(path: str, table: LiveTable) -> bool:
@@ -189,7 +191,7 @@ def load_coverage_from(path: Path) -> dict[str, CoverageRow] | str:
 
 
 def load_coverage(root: Path) -> dict[str, CoverageRow] | str:
-    return load_coverage_from(root / "docs" / "contracts" / _POPULATION)
+    return load_coverage_from(root / contract_rel(_POPULATION))
 
 
 def coverage_table_errors(rows: dict[str, CoverageRow], kinds: dict[str, str]) -> list[str]:

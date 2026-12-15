@@ -333,9 +333,9 @@ class TestSymbolGranularity:
 class TestKnownUnsound:
     """Tests for KNOWN_UNSOUND enumeration."""
 
-    def test_known_unsound_has_four_entries(self) -> None:
-        """KNOWN_UNSOUND enumerates exactly 4 blind spots."""
-        assert len(KNOWN_UNSOUND) == 4
+    def test_known_unsound_has_three_entries(self) -> None:
+        """KNOWN_UNSOUND enumerates exactly 3 blind spots."""
+        assert len(KNOWN_UNSOUND) == 3
 
     def test_getattr_present(self) -> None:
         patterns = [e["pattern"] for e in KNOWN_UNSOUND]
@@ -348,10 +348,6 @@ class TestKnownUnsound:
     def test_importlib_present(self) -> None:
         patterns = [e["pattern"] for e in KNOWN_UNSOUND]
         assert "importlib.spec_from_file_location" in patterns
-
-    def test_schedule_yaml_indirection_present(self) -> None:
-        patterns = [e["pattern"] for e in KNOWN_UNSOUND]
-        assert any("schedule.yaml" in p for p in patterns)
 
 
 class TestFacadeInitPackageNode:

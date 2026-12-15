@@ -10,14 +10,16 @@ import json
 import sys
 from unittest.mock import MagicMock, patch
 
+from tests.fixtures.portal_project import use_project_at
+
 
 class TestWriteSyncReject:
     def test_writes_reject_entry_to_log(self, tmp_path):
         """_write_sync_reject() appends a JSONL entry with reason and row."""
         from scripts.sync.ops import _write_sync_reject
 
-        reject_log = tmp_path / "debug" / "dq-sync-rejects.jsonl"
-        with patch("scripts.sync.ops._SYNC_REJECTS_LOG", reject_log):
+        reject_log = tmp_path / "logs" / "debug" / "dq-sync-rejects.jsonl"
+        with use_project_at(tmp_path):
             _write_sync_reject({"id": "rec-bad"}, "invalid id prefix")
 
         entry = json.loads(reject_log.read_text(encoding="utf-8").strip())
@@ -28,11 +30,10 @@ class TestWriteSyncReject:
         """_write_sync_reject() logs a warning and does not raise when the write fails."""
         from scripts.sync.ops import _write_sync_reject
 
-        blocking_file = tmp_path / "blocked"
+        blocking_file = tmp_path / "logs"
         blocking_file.write_text("not a directory", encoding="utf-8")
-        reject_log = blocking_file / "nested" / "dq-sync-rejects.jsonl"
 
-        with patch("scripts.sync.ops._SYNC_REJECTS_LOG", reject_log):
+        with use_project_at(tmp_path):
             _write_sync_reject({"id": "rec-bad"}, "some reason")  # must not raise
 
 
@@ -41,8 +42,8 @@ class TestWriteDecisionsSyncReject:
         """_write_decisions_sync_reject() appends a JSONL entry with reason and row."""
         from scripts.sync.ops import _write_decisions_sync_reject
 
-        reject_log = tmp_path / "debug" / "decisions-sync-rejects.jsonl"
-        with patch("scripts.sync.ops._DECISIONS_SYNC_REJECTS_LOG", reject_log):
+        reject_log = tmp_path / "logs" / "debug" / "decisions-sync-rejects.jsonl"
+        with use_project_at(tmp_path):
             _write_decisions_sync_reject({"id": "dec-010"}, "dual-write invariant violated")
 
         entry = json.loads(reject_log.read_text(encoding="utf-8").strip())
@@ -53,11 +54,10 @@ class TestWriteDecisionsSyncReject:
         """_write_decisions_sync_reject() logs a warning and does not raise when the write fails."""
         from scripts.sync.ops import _write_decisions_sync_reject
 
-        blocking_file = tmp_path / "blocked"
+        blocking_file = tmp_path / "logs"
         blocking_file.write_text("not a directory", encoding="utf-8")
-        reject_log = blocking_file / "nested" / "decisions-sync-rejects.jsonl"
 
-        with patch("scripts.sync.ops._DECISIONS_SYNC_REJECTS_LOG", reject_log):
+        with use_project_at(tmp_path):
             _write_decisions_sync_reject({"id": "dec-010"}, "some reason")  # must not raise
 
 

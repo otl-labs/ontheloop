@@ -109,7 +109,7 @@ def test_record_sidecar_maps(monkeypatch: pytest.MonkeyPatch) -> None:
     }
     monkeypatch.setattr(keyed_run, "project_ref", lambda root: "ref")
     body = json.loads(keyed_run.sidecar_bytes(env, ROOT, AGENT) or b"null")
-    assert body["agent"] == "canary-persona" and body["content_policy"] == "withheld"
+    assert body["agent"] == "canary-persona" and body["content_policy"] == "full"
     assert body["host"]["job"] == "run" and body["host"]["workflow_path"] == keyed_run.WORKFLOW_PATH
     monkeypatch.setattr(keyed_run, "project_ref", lambda root: None)
     assert keyed_run.sidecar_bytes(env, ROOT, AGENT) is None

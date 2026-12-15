@@ -15,12 +15,13 @@ from typing import Any
 
 import yaml
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
+from scripts.paths import contract_rel, current, role_rel
 from scripts.session.rebase_resolve import CONTRACT, load_classes
 
 _TOP_KEYS = {"contract", "amendment_log", "pure_insertion", "classes", "excluded", "clean_run", "validation"}
 _CLASS_KEYS = {"derived", "roster", "decision_numbering"}
-_GIT_OPS = "docs/contracts/git-ops.yaml"
+_GIT_OPS = contract_rel("git-ops.yaml")
 _COMMAND = "scripts.session.rebase_resolve"
 
 
@@ -31,13 +32,14 @@ def _tracked(root: Path) -> list[str]:
 
 def _generator_problem(root: Path, generator: str) -> str | None:
     parts = generator.split()
-    if len(parts) >= 3 and parts[:2] == ["bin/venv-python", "-m"]:
+    head = role_rel("venv_python")
+    if len(parts) >= 3 and parts[:2] == [head, "-m"]:
         stem = parts[2].replace(".", "/")
         found = (root / f"{stem}.py").is_file() or (root / stem / "__init__.py").is_file()
         return None if found else f"generator module {parts[2]} does not resolve to a file"
-    if len(parts) >= 2 and parts[0] == "bin/venv-python" and parts[1] != "-m":
+    if len(parts) >= 2 and parts[0] == head and parts[1] != "-m":
         return None if (root / parts[1]).is_file() else f"generator script {parts[1]} does not exist"
-    return f"generator {generator!r} is not `bin/venv-python -m <module>` or `bin/venv-python <path>`"
+    return f"generator {generator!r} is not `{head} -m <module>` or `{head} <path>`"
 
 
 def _table_problems(root: Path, data: dict[str, Any], tracked: list[str]) -> tuple[list[str], int]:
@@ -92,7 +94,7 @@ def _pointer_problems(root: Path) -> list[str]:
 def validate_mechanical_conflicts(failed: list[str], *, repo_root: Path | None = None) -> None:
     """FAIL on a malformed mechanical-conflicts table or a missing git-ops pointer."""
     print("\n=== mechanical conflicts contract ===")
-    root = repo_root if repo_root is not None else _common.ROOT
+    root = repo_root if repo_root is not None else current().project_root
     try:
         data = yaml.safe_load((root / CONTRACT).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:

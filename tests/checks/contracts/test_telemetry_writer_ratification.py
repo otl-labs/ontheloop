@@ -28,6 +28,9 @@ EMIT_MODULES = (
     HANDLER,
     EDGE,
     ACTIONS,
+    WRITER_DIR + "telemetry_ingest.py",
+    "src/common/ducklake_telemetry_ingest.py",
+    "src/common/ducklake_telemetry_staged_store.py",
     "src/telemetry/request.py",
     "src/telemetry/blobs.py",
     "src/common/ducklake_telemetry_append.py",
@@ -50,6 +53,7 @@ BASES = frozenset({"verb", "layer", "shared"})
 ENTRY = {
     "append_telemetry": "action_append_telemetry",
     "begin_blobs": "action_begin_blobs",
+    "ingest_staged_transcripts": "ingest_staged_transcripts",
     "describe": "action_describe",
     "provision_telemetry": "provision_telemetry",
     "register_tenant": "register_tenant",
@@ -427,7 +431,7 @@ class TestWriterContractRatification:
     def test_registry_matches_contract(self) -> None:
         raw = _contract()
         assert registry_pair_problems(TYPED_ERROR_TESTS, declared_pairs(raw)) == []
-        assert len(declared_pairs(raw)) == 71
+        assert len(declared_pairs(raw)) == 90
         assert set(raw["verbs"]) == handler_verbs()
 
     def test_registry_nodes_resolve_and_name_their_error(self) -> None:

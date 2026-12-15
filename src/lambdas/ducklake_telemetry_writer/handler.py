@@ -36,12 +36,13 @@ from src.common.ducklake_telemetry_blobstore import (
 )
 from src.common.ducklake_telemetry_handshake import capabilities
 from src.common.ducklake_telemetry_registration import CallerPrincipal, clear_telemetry_caches
+from src.common.ducklake_telemetry_staged_store import StagedTooLargeError, StagedUnreadableError
 from src.common.ducklake_telemetry_txn import TelemetryOCCRetryExhaustedError, TelemetryRequestError
 from src.common.ducklake_write_rules import RowRuleViolationError
 from src.common.ducklake_writes import OCCRetryExhaustedError
 from src.lambdas.ducklake_telemetry_writer import telemetry_actions as actions
 from src.lambdas.ducklake_telemetry_writer import telemetry_edge as edge
-from src.lambdas.ducklake_telemetry_writer import telemetry_log
+from src.lambdas.ducklake_telemetry_writer import telemetry_ingest, telemetry_log
 from src.telemetry.gate import GateError, GrainConflictError, RowRuleGateError
 
 METRIC_NAMESPACE = "DuckLakeTelemetryWriter"
@@ -216,7 +217,7 @@ def run_verb(request: actions.TelemetryRequest, stats: telemetry_log.RequestStat
     return _verbs()[request.action](request, con, deps)
 
 
-_EDGE_VERBS = frozenset({"append_telemetry", "begin_blobs"})
+_EDGE_VERBS = frozenset({"append_telemetry", "begin_blobs", "ingest_staged_transcripts"})
 _BLOB_FAULTS: tuple[tuple[type[Exception], str], ...] = (
     (BlobIntegrityError, "blob_integrity"),
     (BlobGrantSelfCheckError, "blob_grant_self_check"),
@@ -230,7 +231,12 @@ _ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
 
 
 def _verbs() -> dict[str, Callable[[actions.TelemetryRequest, Any, actions.Deps], dict[str, Any]]]:
-    return {**actions.VERBS, "append_telemetry": edge.action_append_telemetry, "begin_blobs": edge.action_begin_blobs}
+    return {
+        **actions.VERBS,
+        "append_telemetry": edge.action_append_telemetry,
+        "begin_blobs": edge.action_begin_blobs,
+        telemetry_ingest.ACTION: telemetry_ingest.ingest_staged_transcripts,
+    }
 
 
 def _all_actions() -> list[str]:
@@ -261,6 +267,8 @@ _ERROR_MAP: tuple[tuple[type[Exception], int, str], ...] = (
     (SchemaGateError, 422, "schema_gate"),
     (OCCRetryExhaustedError, 503, "occ_exhausted"),
     (BlobStoreUnavailableError, 503, "blob_store_unavailable"),
+    (StagedUnreadableError, 404, "staged_unreadable"),
+    (StagedTooLargeError, 413, "staged_too_large"),
     (rt.DuckLakeRuntimeError, 500, "runtime"),
 )
 
@@ -314,6 +322,9 @@ def _answer(event: dict[str, Any], context: Any, answer: _Answer) -> tuple[int, 
         answer.principal = _principal(event)
         payload, nbytes, invoke_bytes = _parse_body(event)
         answer.payload = payload
+        remaining = getattr(context, "get_remaining_time_in_millis", None)
+        if callable(remaining):
+            answer.stats.deadline_ms = int(time.time() * 1000) + int(remaining())
         action = payload.get("action")
         answer.action = _registered_action(action)
         if isinstance(action, str) and action in _verbs():

@@ -355,3 +355,46 @@ class TestBaseAndRefEdges:
     def test_unparseable_ref_target_does_not_resolve(self, tmp_path: Path) -> None:
         (tmp_path / "x.yaml").write_text("a: [unclosed\n", encoding="utf-8")
         assert not module._ref_resolves(tmp_path, "x.yaml#a")
+
+
+class TestRefTargetParsedOnce:
+    def _setup(self, root: Path, files: dict[str, str], refs: list[str]) -> dict[str, dict[str, Any]]:
+        doc = copy.deepcopy(_REAL)
+        keep = [r for r in doc["rows"] if "ref" not in r]
+        template = next(r for r in doc["rows"] if "ref" in r)
+        for i, ref in enumerate(refs):
+            row = copy.deepcopy(template)
+            row["id"] = f"ZZ-{i:02d}"
+            row["ref"] = ref
+            keep.append(row)
+        doc["rows"] = keep
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+        return {r["id"]: r for r in keep if r["id"].startswith("ZZ-")}
+
+    def test_each_target_parsed_once_per_run(self, tmp_path: Path) -> None:
+        rows = self._setup(
+            tmp_path,
+            {"a.yaml": "x: {p: 1, q: 2}\n", "b.yaml": "y: {z: 1}\n"},
+            ["a.yaml#x.p", "a.yaml#x.q", "a.yaml#x", "b.yaml#y.z"],
+        )
+        failed: list[str] = []
+        parsed_texts: list[str] = []
+        real = module.parse_yaml
+
+        def spy(text: str) -> Any:
+            parsed_texts.append(text)
+            return real(text)
+
+        with patch.object(module, "parse_yaml", spy):
+            module._check_refs_and_follows(tmp_path, rows, failed)
+        assert parsed_texts.count("x: {p: 1, q: 2}\n") == 1
+        assert parsed_texts.count("y: {z: 1}\n") == 1
+        assert failed == []
+
+    def test_unparseable_target_fails_every_ref_into_it(self, tmp_path: Path) -> None:
+        rows = self._setup(tmp_path, {"bad.yaml": "a: [unclosed\n"}, ["bad.yaml#a", "bad.yaml#a.b"])
+        failed: list[str] = []
+        module._check_refs_and_follows(tmp_path, rows, failed)
+        assert sum("does not resolve" in f for f in failed) == 2

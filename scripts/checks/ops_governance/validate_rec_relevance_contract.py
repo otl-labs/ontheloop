@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from scripts import paths
 from scripts.checks import _common, registry
 
 
@@ -27,7 +28,7 @@ def validate_rec_relevance_contract(failed: list[str]) -> None:
     try:
         import yaml as _yaml
 
-        contract_path = _common.ROOT / "docs" / "contracts" / "recommendation-relevance.yaml"
+        contract_path = paths.contract("recommendation-relevance.yaml")
         if not contract_path.exists():
             failed.append("rec-relevance contract: docs/contracts/recommendation-relevance.yaml not found")
             return

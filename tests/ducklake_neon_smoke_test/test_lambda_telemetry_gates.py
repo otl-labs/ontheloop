@@ -109,6 +109,7 @@ def wired(monkeypatch):
         "project_ids": lambda n: PROJECT_ID,
         "probe": _Resp(200, PROBE_OK),
         "self_only": _Resp(400, {"ok": False, "error_type": "bad_request"}),
+        "staging": _Resp(403, {"ok": False, "error_type": "staging_disabled"}),
         "project_purpose": "synthetic",
         "live": LiveFake(),
     }
@@ -143,6 +144,7 @@ def wired(monkeypatch):
             "no_such_action": state["unknown"],
             "provision_telemetry": state["provision"],
             "telemetry_probe": state["probe"],
+            "ingest_staged_transcripts": state["staging"],
         }[action]
 
     class Session:
@@ -490,3 +492,25 @@ def test_twin_gate_targets_the_twin_function(wired, monkeypatch, capsys):
     assert wired["client"].calls == [
         {"FunctionName": "agent-platform-ducklake-telemetry-writer-smoke", "InvocationType": "DryRun", "Payload": b"{}"}
     ]
+
+
+def test_twin_gate_expects_staging_disabled_before_the_success_line(wired, capsys):
+    lambda_telemetry_gates.lambda_telemetry_smoke()
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines.index("TELEMETRY_STAGING_DISABLED_OK") < len(lines) - 1 and lines[-1] == SUCCESS_LINE
+    sent = [p for p, _ in wired["sent"] if p["action"] == "ingest_staged_transcripts"]
+    assert len(sent) == 1 and sent[0]["job"] == "run" and "content" not in sent[0]
+
+
+@pytest.mark.parametrize(
+    "resp",
+    [
+        _Resp(200, {"ok": True}),
+        _Resp(403, {"ok": False, "error_type": "forbidden"}),
+        _Resp(422, {"ok": False, "error_type": "staging_disabled"}),
+    ],
+)
+def test_twin_gate_fails_unless_the_twin_refuses_staging(wired, resp):
+    wired["staging"] = resp
+    with pytest.raises(core.SmokeTestFailure, match="want 403 staging_disabled"):
+        lambda_telemetry_gates.lambda_telemetry_smoke()

@@ -19,14 +19,23 @@ from scripts import decisions_md
 from scripts.checks import _common, registry
 from scripts.checks.contracts import _amendment_retention, _evaluator_coverage
 from scripts.checks.decisions import consolidation, decisions_size_measure, entry_measure
+from scripts.paths import role_rel
 
 CENSUS_REL = "audits/standards-cleanup-census.yaml"
 DECISIONS_REL = "docs/DECISIONS.md"
 INDEX_REL = "docs/decisions-index.json"
 ROADMAP_REL = "docs/ROADMAP-PLATFORM.yaml"
 ENTRY_CONTRACT_REL = "docs/contracts/decision-entry.yaml"
-EXEMPTIONS_REL = "config/decision_options_exemptions.yaml"
-BUDGETS_REL = "config/structural_size_budgets.yaml"
+
+
+def _exemptions_rel() -> str:
+    return role_rel("decision_options_exemptions")
+
+
+def _budgets_rel() -> str:
+    return role_rel("structural_size_budgets")
+
+
 CONTRACTS_REL = "docs/contracts"
 DISPOSITIONS = frozenset({"exempt", "consolidate", "conform", "handed_off", "clean"})
 MEASURES = frozenset({"query", "judgement", "gate", "census_workflow", "read_set_report"})
@@ -108,7 +117,7 @@ def options_missing(root: Path) -> list[str] | Unreadable:
     gov = _governance(root)
     if isinstance(gov, Unreadable):
         return gov
-    exempt = {title for _, title in decisions_size_measure.exemption_rows(_read(root, EXEMPTIONS_REL))}
+    exempt = {title for _, title in decisions_size_measure.exemption_rows(_read(root, _exemptions_rel()))}
     return _sorted(
         number
         for number, block in _live_entries(root)
@@ -147,7 +156,7 @@ def manual_conditions(root: Path) -> list[str]:
 
 
 def byte_seeded(root: Path) -> list[str]:
-    data = _load_yaml(root, BUDGETS_REL)
+    data = _load_yaml(root, _budgets_rel())
     budgets = data.get("byte_budgets") if isinstance(data, dict) else None
     return _sorted(budgets) if isinstance(budgets, dict) else []
 

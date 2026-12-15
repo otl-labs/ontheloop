@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.fixtures.portal_project import use_project_at
+
 # ---------------------------------------------------------------------------
 # sync() tests
 # ---------------------------------------------------------------------------
@@ -22,7 +24,7 @@ class TestSync:
     def test_sync_returns_pulled_counts(self, tmp_path):
         """sync() delegates to _rebuild_with_failures() and returns counts under "pulled", failures under "failed"."""
         with (
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._rebuild_with_failures", return_value=({"ops_recommendations": 50}, [])) as mock_rebuild,
         ):
             from scripts.sync.ops import sync
@@ -57,7 +59,7 @@ class TestSyncExitStatus:
 
         with (
             patch("scripts.sync.ops._pull_via_reader", side_effect=_reader_failing_for({"ops_recommendations"})),
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._TABLE_TO_LOCAL", _TWO_TABLES),
         ):
             result = sync_ops.sync()
@@ -71,7 +73,7 @@ class TestSyncExitStatus:
 
         with (
             patch("scripts.sync.ops._pull_via_reader", return_value=[]),
-            patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+            use_project_at(tmp_path),
             patch("scripts.sync.ops._TABLE_TO_LOCAL", _TWO_TABLES),
         ):
             result = sync_ops.sync()
@@ -89,7 +91,7 @@ class TestSyncExitStatus:
         try:
             with (
                 patch("scripts.sync.ops._pull_via_reader", side_effect=_reader_failing_for({"ops_priority_queue"})),
-                patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+                use_project_at(tmp_path),
                 patch("scripts.sync.ops._TABLE_TO_LOCAL", _TWO_TABLES),
                 pytest.raises(SystemExit) as exc_info,
             ):
@@ -109,7 +111,7 @@ class TestSyncExitStatus:
         try:
             with (
                 patch("scripts.sync.ops._pull_via_reader", side_effect=_reader_failing_for(set())),
-                patch("scripts.sync.ops._LOGS_DIR", tmp_path),
+                use_project_at(tmp_path),
                 patch("scripts.sync.ops._TABLE_TO_LOCAL", _TWO_TABLES),
             ):
                 sync_ops.main()

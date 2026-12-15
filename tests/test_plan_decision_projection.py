@@ -42,7 +42,8 @@ def test_overflowing_annotation_is_reported_before_approval(tmp_path: Path) -> N
     annotation = "short body\nUpdate: " + "an annotation that overflows the cap " * 3 + "\n"
     sidecar = tmp_path / "sidecar.yaml"
     blocks = [{"id": "d1", "file": "docs/DECISIONS.md", "before": "short body\n", "after": annotation}]
-    sidecar.write_text(yaml.safe_dump({"schema_version": 1, "slug": "demo", "blocks": blocks}), encoding="utf-8")
+    data = {"schema_version": 1, "slug": "demo", "tldr": "Why.", "blocks": blocks}
+    sidecar.write_text(yaml.safe_dump(data), encoding="utf-8")
     (scratch / "docs" / "DECISIONS.md").write_text("## Decision 1: demo\n" + annotation, encoding="utf-8")
 
     def runner(cmd: list[str], cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:

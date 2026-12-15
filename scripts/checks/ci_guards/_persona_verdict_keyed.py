@@ -270,7 +270,7 @@ def _canonical_run_steps(job: str = "run") -> list[dict[str, Any]]:
             "with": {"name": PREPARED, "path": WORKDIR + "/prepared"},
         },
         run("Probe from the container", pre + "probe", PROBE),
-        {"name": "Set up Python 3.12", "uses": "actions/setup-python", "with": {"python-version": "3.12"}},
+        {"name": "Set up Python", "uses": "actions/setup-python", "with": {"python-version-file": "main/.python-version"}},
         {
             "name": "Download the wheelhouse",
             "uses": "actions/download-artifact",

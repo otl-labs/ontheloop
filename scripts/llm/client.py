@@ -8,7 +8,7 @@ Anthropic-direct) lands with T4.2's transport rewrite.
 
 The active provider resolves via ``model_registry.resolve_provider()``
 (``LLM_PROVIDER`` env var, default ``"gemini"``).  Lambda handlers do not
-use this path -- they route by the ``provider`` field in ``schedule.yaml``.
+use this path.
 
 Usage
 -----
@@ -40,8 +40,7 @@ def _resolve_provider() -> str:
 
     Delegates to ``model_registry.resolve_provider()`` which reads the
     ``LLM_PROVIDER`` environment variable and defaults to ``"gemini"``
-    for executor use.  Lambda handlers do not call this path (they route
-    by the ``provider`` field in schedule.yaml).
+    for executor use.  Lambda handlers do not call this path.
     """
     from scripts.llm.model_registry import resolve_provider
 

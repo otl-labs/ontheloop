@@ -23,7 +23,7 @@ VERBS = {
     "materialise": "materialise",
     "review-context": "review_context",
     "persona-request": "keyed_run:request_main",
-    "persona-record": "keyed_run:record_main",
+    "persona-record": "transcript_stage:record_main",
     "keyed-sequence": "keyed_sequence",
     "post": "post_verdict",
     "override-render": "override",

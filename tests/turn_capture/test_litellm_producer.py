@@ -332,3 +332,26 @@ def test_turn_reads_are_ignored_by_the_producer():
     with_reads = {**_turn(), "reads": [read]}
     assert _calls(_map(_events([with_reads]))) == _calls(_map(_events([plain])))
     assert _events([with_reads])["header"]["schema"] == 2
+
+
+def test_call_refs_match_map_run_model_call_rows():
+    probe = _record(role=FB, response_id=None, at=300)
+    first = _turn(1, attempts=[_attempt(outcome="outage"), _attempt(role=FB, attempt=1)], probe=probe, record=_record(role=FB))
+    loss_only = _turn(2, attempts=[_attempt(outcome="outage"), _attempt(outcome="outage", attempt=2)], record=None)
+    unknown = _turn(3, known=False, attempts=[])
+    events = _events([first, loss_only, unknown])
+    rows = _calls(_map(events, HOST))
+    refs = lp.call_refs(events, HOST)
+    assert isinstance(refs, lp.CallRefs) and set(refs.turns) == {1, 2}
+    assert refs.pin == lp._at(PIN) and refs.session.startswith("litellm:") and refs.host.agent == "ci_rca"
+    non_probe = [r for r in rows if r["name"] != "cold_start_probe"]
+    assert refs.turns[1].last == non_probe[1] and refs.turns[1].success == non_probe[1]
+    assert refs.turns[2].success is None and refs.turns[2].last == non_probe[3]
+    assert all(refs.turns[1].last["entity_ref"] != r["entity_ref"] for r in rows if r["name"] == "cold_start_probe")
+    for name in ("event_timestamp", "source_ordinal", "model"):
+        assert name in refs.turns[1].last
+
+
+def test_call_refs_passes_refusals_through():
+    assert isinstance(lp.call_refs({}, HOST), lp.Refused)
+    assert isinstance(lp.call_refs(_events([]), None), lp.Deferred)

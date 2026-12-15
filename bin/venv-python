@@ -14,7 +14,7 @@
 #
 # Why the version half exists: the sentinel alone admits ANY interpreter carrying
 # pydantic, and a fresh cloud dev container (a GitHub Codespace, observed at 3.14.2)
-# ships a default python far ahead of the 3.12 that every CI job pins. That
+# ships a default python far ahead of the minor every CI job pins. That
 # interpreter imports pydantic happily, so the pre-existing sentinel-only fallback
 # selected it silently and every downstream ruff/mypy/pytest divergence from the
 # gate read as a code defect rather than an environment one. The .venv path is
@@ -50,12 +50,6 @@ if [ -n "${OTL_VENV_PYTHON:-}" ]; then
     exec "$OTL_VENV_PYTHON" "$@"
 fi
 
-# The repo's target minor. Single source of truth for the FALLBACK gate only; pinned
-# to pyproject.toml's [tool.mypy] python_version and the setup-python pins in
-# .github/workflows/*.yml by tests/test_venv_python.py, so bumping the repo's Python
-# without bumping this line fails that test rather than drifting silently.
-REQUIRED_PYTHON_MINOR="3.12"
-
 # Exit code the qualify-probe uses for "sentinel imports, but wrong minor" -- distinct
 # from any nonzero pytest/python status, so the two failure modes stay separable in a
 # single probe rather than costing every candidate two interpreter start-ups.
@@ -73,6 +67,19 @@ case "$(uname -s)" in
 esac
 
 if [ ! -f "$PYTHON" ]; then
+    # The repo's target minor comes from .python-version (the one source every setup-python step and
+    # pyproject.toml's pins are held to by tests/test_venv_python.py), read only here, off the .venv hot path.
+    VERSION_FILE="$REPO_ROOT/.python-version"
+    version_line=""
+    if [ -r "$VERSION_FILE" ]; then
+        IFS= read -r version_line < "$VERSION_FILE" || true
+    fi
+    version_line="${version_line%$'\r'}"
+    if [[ ! "$version_line" =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]]; then
+        echo "ERROR: venv Python not found at $PYTHON, and $VERSION_FILE is missing or not MAJOR.MINOR[.PATCH]; it names the Python every CI job pins" >&2
+        exit 1
+    fi
+    REQUIRED_PYTHON_MINOR="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
     RESOLVED=""
     OFF_VERSION=""
     for candidate in "${FALLBACK_CANDIDATES[@]}"; do

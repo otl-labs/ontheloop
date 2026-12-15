@@ -78,9 +78,15 @@ def test_filed_rec_fields(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("title", ["Review Decision 901 before X", "Supersede Decision 901 now"])
 def test_owned_by_either_prefix_files_nothing(tmp_path: Path, title: str) -> None:
-    store = Store([{"id": "rec-1", "status": "in_progress", "title": title}])
+    store = Store([{"id": "rec-1", "status": "open", "title": title}])
     out, lines = _run(_md(tmp_path, _stanza(901, "2020-01-01")), store)
     assert out["filed"] == 0 and lines[0].endswith("owned by rec-1")
+
+
+def test_in_progress_owner_does_not_own_a_review(tmp_path: Path) -> None:
+    store = Store([{"id": "rec-1", "status": "in_progress", "title": "Review Decision 901 before X"}])
+    out, _ = _run(_md(tmp_path, _stanza(901, "2020-01-01")), store)
+    assert out["filed"] == 1
 
 
 def test_closed_owner_gets_a_new_rec(tmp_path: Path) -> None:

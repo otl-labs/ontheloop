@@ -316,3 +316,15 @@ def test_scan_edges_deep_path_joinpath_and_syntax_error() -> None:
 
 def test_module_facts_unreadable_file_is_empty(tmp_path: Path) -> None:
     assert v._module_facts("absent.py", str(tmp_path)) == (False, False, frozenset(), 0)
+
+
+def test_declared_dynamic_target_already_in_the_closure_is_walked_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    undeclared = "import importlib\ndef f(n):\n    return importlib.import_module(n)\n"
+    mods = {"pkg.dyn": undeclared, "tools.cov": "x = 1\n"}
+    block = _block(dynamic_loads=[{"module": "pkg.dyn", "target": "tools.cov", "basis": "walks it"}])
+    root = _synth(tmp_path, monkeypatch, mods, [("pkg.dyn", "tools.cov")], block, {"c_dyn": "pkg.dyn"})
+    view = closure._closure_view(root)
+    declared = {"pkg.dyn": "tools.cov"}
+    assert v._walk_check(view, "pkg.dyn", root, declared) == (False, False, [])

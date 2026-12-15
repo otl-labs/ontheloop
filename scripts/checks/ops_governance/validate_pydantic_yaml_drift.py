@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from scripts import paths
 from scripts.checks import _common, registry
 
 _YAML_TO_DQ: dict[str, str] = {
@@ -17,13 +18,13 @@ _YAML_TO_DQ: dict[str, str] = {
 }
 
 
-def _check_drift_for_table(failed: list[str], model_cls: type, table_data: dict) -> None:
+def _check_drift_for_table(failed: list[str], model_cls: type, table_data: dict) -> int:
     """Compare DqXxx Annotated markers in model_cls against YAML table_data column checks.
 
     Only in-vocabulary checks are compared (not_null, accepted_values, unique, relationships).
     expression, path_syntax, acceptance_lint have no Pydantic equivalents per CD.12.
     DqDeleted fields short-circuit before YAML lookup. MigratingMarker allows divergence
-    until target date passes. Added by T0.12.
+    until target date passes. Added by T0.12. Returns the number of fields compared.
     """
     import typing  # noqa: PLC0415
 
@@ -31,6 +32,7 @@ def _check_drift_for_table(failed: list[str], model_cls: type, table_data: dict)
 
     columns: dict = table_data.get("columns", {})
     hints = typing.get_type_hints(model_cls, include_extras=True)
+    compared = 0
 
     for field_name, hint in hints.items():
         if typing.get_origin(hint) is not typing.Annotated:
@@ -50,6 +52,7 @@ def _check_drift_for_table(failed: list[str], model_cls: type, table_data: dict)
         if migrating_marker and not migrating_marker.is_expired():
             continue
 
+        compared += 1
         pydantic_dq_names: set[str] = {type(m).__name__ for m in metadata if type(m).__name__.startswith("Dq")}
 
         col_entry = columns[field_name] or {}
@@ -76,6 +79,7 @@ def _check_drift_for_table(failed: list[str], model_cls: type, table_data: dict)
                 f"Pydantic={sorted(pydantic_dq_names)}, YAML={sorted(yaml_dq_names)}{note}"
             )
             failed.append(f"Pydantic-YAML drift: {model_cls.__name__}.{field_name}")
+    return compared
 
 
 @registry.register("validate_pydantic_yaml_drift", owner="platform")
@@ -91,9 +95,9 @@ def validate_pydantic_yaml_drift(failed: list[str]) -> None:
 
     print("\n=== Pydantic-YAML DQ drift ===")
 
-    yaml_path = _common.ROOT / "config" / "agent" / "data_quality" / "ops.yaml"
+    yaml_path = paths.role("data_quality") / "ops.yaml"
     if not yaml_path.exists():
-        print(f"  FAIL: {yaml_path.relative_to(_common.ROOT)} not found")
+        print(f"  FAIL: {paths.role_rel('data_quality')}ops.yaml not found")
         failed.append("Pydantic-YAML drift")
         return
 
@@ -109,8 +113,9 @@ def validate_pydantic_yaml_drift(failed: list[str]) -> None:
         tables: dict = ops.get("tables", {})
 
         before = len(failed)
-        _check_drift_for_table(failed, RecPayload, tables.get("ops_recommendations", {}))
-        _check_drift_for_table(failed, DecisionPayload, tables.get("ops_decisions", {}))
+        compared = _check_drift_for_table(failed, RecPayload, tables.get("ops_recommendations", {}))
+        compared += _check_drift_for_table(failed, DecisionPayload, tables.get("ops_decisions", {}))
+        registry.examined(compared, unit="compared fields")
 
         if len(failed) == before:
             print("  PASS: pydantic-yaml drift check")

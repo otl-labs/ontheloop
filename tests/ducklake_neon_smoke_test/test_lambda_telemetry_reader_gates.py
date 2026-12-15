@@ -85,6 +85,8 @@ def wired(monkeypatch):
         "health": _Resp(200, HEALTH_OK),
         "window": _j(200, EMPTY_OK),
         "usage": {name: _j(200, EMPTY_OK) for name in USAGE_VERBS},
+        "persona": _j(200, EMPTY_OK),
+        "bad_persona": _j(400, INPUT_400),
         "absent": _j(200, EMPTY_OK),
         "bad_session": _j(400, INPUT_400),
         "tree": _j(200, EMPTY_OK),
@@ -107,6 +109,9 @@ def wired(monkeypatch):
                 return state["ops_verb"]
             if verb in USAGE_VERBS:
                 return state["usage"][verb]
+            if verb == "persona_runs_window":
+                params = payload["params"]
+                return state["bad_persona"] if params["persona"] != "all" else state["persona"]
             params = payload.get("params") or {}
             refused = MARKER in str(params.get("session_id", "")) or params.get("max_rows") == 0
             if verb == "session_state_and_duration":
@@ -150,6 +155,8 @@ def test_happy_path_prints_the_fixed_line(wired, capsys):
         "session_startup_baseline",
         "session_tree_rollup",
         "friction_signature_counts",
+        "persona_runs_window",
+        "persona_runs_window",
         "session_state_and_duration",
         "session_state_and_duration",
         "session_tree_rows",
@@ -267,3 +274,25 @@ def test_reader_gate_reads_the_usage_verbs(wired, capsys):
             wired["usage"][verb] = _j(status, body)
             _gate_fails(wired, capsys, match)
         wired["usage"][verb] = _j(200, EMPTY_OK)
+
+
+def test_reader_gate_reads_persona_runs_window(wired, capsys):
+    lambda_telemetry_reader_gates.lambda_telemetry_reader()
+    capsys.readouterr()
+    sent = [p["params"] for p, _ in wired["sent"] if p.get("verb") == "persona_runs_window"]
+    assert [p["persona"] for p in sent] == ["all", "not-a-registered-persona"]
+    assert all(p["day_from"] == p["day_to"] for p in sent)
+    columns = dict.fromkeys(VERB_FIELDS["persona_runs_window"])
+    saved = wired["persona"]
+    wired["persona"] = _j(200, {"ok": True, "rows": [columns], "row_count": 1})
+    lambda_telemetry_reader_gates.lambda_telemetry_reader()
+    capsys.readouterr()
+    wired["persona"] = _j(200, {"ok": True, "rows": [{"persona": PLANTED}], "row_count": 1})
+    _gate_fails(wired, capsys, "persona_runs_window rows do not carry")
+    wired["persona"] = saved
+    for answer, match in (
+        (_j(200, EMPTY_OK), "unregistered persona status=200"),
+        (_j(400, {**INPUT_400, "error": "not-a-registered-persona"}), "was echoed"),
+    ):
+        wired["bad_persona"] = answer
+        _gate_fails(wired, capsys, match)

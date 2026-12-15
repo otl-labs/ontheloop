@@ -19,6 +19,18 @@ def _write_config(body: str) -> str:
         return fh.name
 
 
+def test_personal_config_holds_only_keys_a_reader_reads() -> None:
+    import yaml
+
+    readers = {"aws.region": "src/common/config.py", "aws.s3_agent_logs_bucket": "scripts/ci_rca/evidence/__init__.py"}
+    root = Path(__file__).resolve().parents[1]
+    data = yaml.safe_load((root / "config" / "config.personal.yaml").read_text(encoding="utf-8"))
+    leaves = {f"{top}.{key}" for top, body in data.items() for key in (body if isinstance(body, dict) else {"": 0})}
+    assert leaves == set(readers)
+    for key, reader in readers.items():
+        assert f'"{key}"' in (root / reader).read_text(encoding="utf-8")
+
+
 def test_config_initialization() -> None:
     config = Config()
     assert config is not None

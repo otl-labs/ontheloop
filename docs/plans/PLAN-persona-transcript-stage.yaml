@@ -1,0 +1,540 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-transcript-stage
+intent: >-
+  Every GitHub Actions verdict persona run hands its full transcript (system prompt, opening message, every turn's
+  reasoning, response and tool calls, tool results and repairs) to the private staging prefix after its verdict is
+  written, so the telemetry writer can store it and the DeepSeek flip and later analysis can read what each persona
+  actually thought. Serves the operator's 2026-12-07 rule that everything an agent does and thinks is captured
+  wherever it runs (rec-6079), and NS.6 (persona runs measurable).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-persona-transcript-stage.yaml
+phase: >-
+  T4.32 (persona foundation): the c7 ENDPOINTS and TELEMETRY amendment is carried by rec-6171's plan
+  (PLAN-persona-run-staging-egress, merged #2902), whose build lands first; this plan edits no roadmap row. rec-6085 (High, ws-agents-in-github,
+  agent-capture-completeness). No exit criterion closes here. Depends on rec-6081 (staging fence), rec-6084 (writer
+  ingest verb and src/telemetry/staging.py), rec-6170 (sweep calls the verb), rec-6171 (the run jobs' egress host) and
+  rec-6082/rec-6083 (merged).
+cites: [dec:128, dec:199, dec:212, dec:263, dec:290, dec:293, dec:298, dec:300, dec:303, dec:304]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/transcript_stage.py
+    action: Create
+    purpose: >-
+      The persona-record entry point and the stage. record_main() reads stdin exactly as keyed_run.record_main does
+      today (MAX_STDIN cap), calls keyed_run.record(env, cwd, ROOT, raw) and keeps its return code, then calls
+      stage(env, work, root, result, stage_put) (stage_put the injected keyed_run.stage_put, the seam the tests patch) and returns the record code unchanged whatever stage does. The module imports only
+      the standard library and keyed_run at top level; src.telemetry.staging, src.common.ducklake_runtime and
+      src.turn_capture.litellm_transcripts are imported inside stage(), under its guard, so a broken stage dependency
+      cannot stop record() (an ImportError there writes "failed error"; if src.telemetry.staging itself fails to import,
+      the stage writes the literal fallback line "failed error" to transcript-<route>.status, both pinned by a test to
+      equal staging.format_status("failed", "error") and staging.status_name(route)). stage() writes one status for every route
+      record() wrote a results/<route>.json for (keyed_run._record_routes): a multi-route record or a prepared
+      prepared/failure-<route>.json (no container ran for the route; keyed off those inputs, never off the results
+      record's "failure" field, which the guidance-slot paths also write after the container ran) write "skipped
+      no_events"; a None launcher result (keyed_run.launcher_result: no parseable launcher stdout) writes "failed
+      error", red, because it cannot prove no container ran (a launcher killed or crashed after run_container leaves
+      no result while turns happened); and "skipped no_events" is also written for an events dict with no model-call turn (call_refs(events,
+      sidecar).turns empty, loss rows counted as turns) AND no content line (content_status "absent", or "ok" with an
+      empty log): the MCP bridge, budget or input check stopped the run before the first transport call, so nothing is
+      owed (litellm_backend's step() logs the messages immediately before each transport call, so a logged line with
+      no turn means a first call started and its row was lost, e.g. a container killed mid-call: that maps through
+      content_turn_unmapped, or content_status not "ok", to "failed error", red); an outage-only or repair-only run
+      with content ok has turns and stages its system and prompt rows; a launcher result whose events is
+      not a dict (events.json over the launcher's cap, unreadable or malformed after the container ran) writes "failed
+      error" (red: model turns may have happened, so the transcript is lost loudly, Decisions 199 and 298 cl.2); a
+      launcher result with an events dict that has a model-call turn and whose content_status is not "ok" (the
+      launcher dropped content.jsonl as absent, oversize or unreadable) also puts nothing and writes "failed error" (a transcript without its system,
+      prompt, tool-result and repair rows is a partial transcript, the body_cap rule, Decision 199); an agent that
+      execute.registry_key(root, route) cannot resolve (None, as keyed_run._telemetry handles it) writes "skipped
+      refused"; a single route with an events dict and content ok runs the full stage under one wall-clock bound (the SIGALRM handler installed
+      before signal.alarm(120), alarm(0) before the status write) and one BaseException guard around the whole stage
+      and its status write, so neither an alarm nor any error escapes into record's exit code: map_transcripts(events, sidecar_bytes(env, root, agent) [content
+      policy full], result.get("content")) -> body in the rows-doc envelope {producer, producer_version,
+      parser_version, batches: [one telemetry_transcripts batch], diagnostics} serialised compact UTF-8; if the body
+      exceeds staging.BODY_CAP_BYTES nothing is put and the status is "skipped body_cap" (red at rec-6170's sweep; no
+      partial transcript and no relabelled omission, Decisions 199 and 298); map_transcripts' LT-4 loss diagnostics,
+      which rec-6082's plan hands to this plan to ledger (content_log_short, content_seq_gap, content_unreadable_line,
+      content_turn_unmapped, assistant_turn_unmapped, system_hash_mismatch: a partial log such as a ContentLog that
+      disabled itself mid-run while the file stays readable; also a container timeout or transport abort whose last
+      logged turn has no model_call row, content_turn_unmapped), put nothing and write "failed error" by the same rule,
+      one test per class; tool_arguments_not_json is not a loss (the row keeps canonical_json of the raw string), so
+      such a run stages, its count only in the envelope's diagnostics, with one test; map_transcripts' Deferred writes "skipped deferred" and Refused "skipped refused"; one call to the stage callable record_main injects, keyed_run.stage_put(env, region,
+      bucket, key, body, policy), with a session policy (built here) allowing s3:PutObject on the one key ARN only:
+      stage_put assumes the persona-verdict role again and makes one put_object (IfNoneMatch="*", ContentType
+      application/json, no multipart), so this module holds no assume or other credential call (every credential call
+      stays in keyed_run, as persona-request's does; tests/test_sts_call_sites.py::test_no_session_code_mints_credentials
+      flags any dotted .assume_role( call); the key is staging.staging_key(run_id, run_attempt, job, route) in the bucket named by
+      src.common.ducklake_runtime.TELEMETRY_PROD_DATA_PATH's netloc (the source rec-6084's writer and rec-6170's sweep
+      use, so the chain has one bucket source; no repository-path literal in this shipping module and no import of a
+      repository_only check module; never config/config.personal.yaml, whose key PLAN-dead-config-entries deletes),
+      (this module imports no boto3 or botocore, Decision 293); put_staged's client has region_name,
+      addressing_style virtual and no endpoint_url (the build observed path-style addressing with its explicit
+      endpoint_url client and a failing host test; the region resolves the regional virtual host the egress row lists), connect 3 s, read 10 s,
+      total_max_attempts 2. HTTP 200 or 412 (the key is unique to this run, attempt, job and route and only this role
+      can put it, so a 412 is this stage's own earlier attempt) write "staged"; every other end writes exactly one
+      staging.format_status line to results/transcript-<route>.status (skipped no_events|deferred|refused|body_cap,
+      failed assume|denied|network|timeout|error). Never raises, never prints content, a key body, a host or exception
+      text; only fixed marker lines reach stderr.
+  - file: scripts/personas/keyed_run.py
+    action: Modify
+    purpose: >-
+      sidecar_bytes writes content_policy "full" and run_ref's HostRun literal says "full" (no "withheld" constant
+      left); assume_role(env, policy=None) passes policy through to oidc_assume.assume; one closed verb
+      stage_put(env, region, bucket, key, body, policy) -> status token, the only keyed_run call transcript_stage makes
+      for the put: assume_role(env, policy), whose Refusal returns "assume", then put_staged; and its inner helper
+      put_staged(creds, region, bucket, key, body) -> status token (a private Session builder shared with _ssm_value;
+      Config via boto3.session.Config, never a botocore import; failures classified by HTTP status and class name) is
+      the module's only new boto3 use, so .importlinter and import-boundary.yaml gain nothing (Decision 293 cl.2, the
+      blind consult's option A; rec-6172 owns moving it behind a storage port so the store is interchangeable). MAX_READS, _reads, _clean_path and _not_examined
+      (keyed_run.py:40 and 435-476, 39 SLOC, SDK-free, called only inside keyed_run) move to the new
+      scripts/personas/keyed_reads.py and come back by one import (keyed_run.MAX_READS stays an attribute for the
+      tests), so put_staged and stage_put (about +38 with the shared Session builder and the import) fit and the file stays <= 500 SLOC (measured at build; if it lands over 500, also move the SDK-free served_model, served_models and started_at, keyed_run.py:326-355, 26 SLOC, into keyed_reads.py, kept as keyed_run attributes for the tests); record_main moves to
+      transcript_stage (deleted here, so the file does not grow; docstring names the new entry point). No other
+      behaviour changes: results/<route>.json, the rows file, the outage marker and GITHUB_OUTPUT stay byte-identical.
+  - file: scripts/personas/keyed_reads.py
+    action: Create
+    purpose: >-
+      The SDK-free reads helpers moved verbatim out of keyed_run.py (Decision 128 relief): MAX_READS, reads(events),
+      clean_path(value), not_examined(body, reads); standard library only, no behaviour change.
+  - file: tests/personas/test_keyed_reads.py
+    action: Create
+    purpose: >-
+      Mirror test of keyed_reads.py: reads caps at MAX_READS and flags the drop, refuses a non-list or non-dict row;
+      not_examined lists only unread out-of-bundle hits, with clean_path normalising both sides.
+  - file: scripts/personas/oidc_assume.py
+    action: Modify
+    purpose: >-
+      assume(role_name, jwt, env=None, policy=None): a non-None policy (a JSON string) is sent as the
+      AssumeRoleWithWebIdentity Policy form field; None sends the form unchanged, so every current caller is unchanged.
+  - file: scripts/personas/run.py
+    action: Modify
+    purpose: VERBS["persona-record"] becomes "transcript_stage:record_main"; RECORD_ARGV and every other verb unchanged.
+  - file: config/agents.yaml
+    action: Modify
+    purpose: >-
+      verdict_personas_actions drops withheld_sites (keyed_run.py holds no "withheld" constant after this plan) and its
+      capture becomes {state: captured, adapters: [litellm_events]}.
+  - file: config/telemetry/parser_versions.yaml
+    action: Modify
+    purpose: >-
+      The litellm comment (lines 74-75) is replaced: transcript rows are pinned at parser_version 2 by
+      tests/fixtures/turn_capture/golden/litellm_transcripts/index.json, and the next litellm bump for any reason moves
+      those cases into the registry golden (rec-6173). current, history and every digest unchanged.
+  - file: tests/fixtures/turn_capture/golden/litellm_transcripts/index.json
+    action: Create
+    purpose: >-
+      The transcript golden index: purpose, parser_version 2, the ordered case list and golden_digest (sha256 over the
+      case basenames and canonical expected rows, the litellm index's digest rule, normalised_out the same columns).
+  - file: tests/fixtures/turn_capture/golden/litellm_transcripts/tool_round_with_repair.json
+    action: Create
+    purpose: >-
+      One golden case: events plus content.jsonl (system, opening, assistant with a tool call, tool result, a repair,
+      final reply) and the expected map_transcripts rows; written through rec-6083's ContentLog shape.
+  - file: tests/fixtures/turn_capture/golden/litellm_transcripts/content_absent_and_hash_mismatch.json
+    action: Create
+    purpose: "One golden case: no content log (assistant rows only, content_absent) and a system line whose hash differs."
+  - file: tests/turn_capture/test_litellm_transcripts_golden.py
+    action: Create
+    purpose: >-
+      Recomputed map_transcripts rows equal each case's expected rows; tool_round_with_repair maps with zero LT-4 loss
+      diagnostics (the healthy-run baseline for the stage's partial-transcript rule); the index digest equals the recomputed digest;
+      the index parser_version equals litellm_producer.PARSER_VERSION; against origin/main's index (merge base, the
+      registry test's git read and skip rule), a changed digest with an unchanged parser_version fails.
+  - file: tests/personas/test_transcript_stage.py
+    action: Create
+    purpose: >-
+      Mirror test of transcript_stage.py: the acceptance node test_stage_failure_never_changes_the_verdict (stage
+      patched to raise, a stage dependency import made to raise ImportError (src.telemetry.staging's included: the
+      literal fallback line), a result with content_status absent or oversize_or_unreadable and an events dict
+      (failed error, nothing put), an unresolvable agent (skipped refused), the wall bound exceeded, and stage
+      returning each status: results/<route>.json, the outage marker,
+      GITHUB_OUTPUT and the return code are byte-identical to staging absent); the body envelope and key; the body
+      cap (a body one byte over BODY_CAP_BYTES puts nothing and writes "skipped body_cap");
+      scripts.personas.transcript_ingest.CAPTURE_MARKER names a file that exists (rec-6170's cut-over); 200 and 412 write staged, 403 denied, a connect timeout network/timeout, assume failure
+      assume; every status line parses with staging.parse_status; a marker string planted in content, events and the
+      prompt appears in no file under results/ and not on stderr; a before-send handler proves the request host is
+      the egress row's host with the region filled and the bucket equal to terraform/personal/account_names.tf's
+      data_lake_bucket_name (read here, in the test, so the runtime copy is held to the registry, Decision 301 cl.4),
+      and the If-None-Match header is "*"; the session policy names only
+      s3:PutObject on the key ARN; no stage for a multi-route record, a failure file or no result.
+  - file: tests/personas/test_keyed_run.py
+    action: Modify
+    purpose: >-
+      record_main's test moves to test_transcript_stage.py; _ssm_value's tests pass unchanged; put_staged maps 200/412/403/timeout/connection classes to tokens with a stubbed client; stage_put returns "assume" when assume_role refuses (nothing put) and passes the policy through to assume_role, then put_staged's token; add test_public_rows_file_is_identical_under_either_policy
+      (the rows file bytes do not depend on content_policy) and assert the sidecar says full.
+  - file: tests/personas/test_execute.py
+    action: Modify
+    purpose: The sidecar assertion at line 112 expects content_policy "full".
+  - file: tests/personas/test_oidc_assume.py
+    action: Modify
+    purpose: A policy argument adds exactly one Policy form field; no policy leaves the form byte-identical.
+  - file: tests/personas/test_run.py
+    action: Modify
+    purpose: >-
+      The persona-record verb maps to transcript_stage:record_main; "transcript_stage" and "keyed_reads" join ALLOWED
+      (lines 17-44), so the verb-closure guard (test_run.py:159-160) holds every import of the new modules
+      (it walks the whole module and treats src as opaque) to the run job's install: ALLOWED["transcript_stage"] is
+      keyed_run's set {boto3, botocore, jsonschema, yaml, src} and ALLOWED["keyed_reads"] is empty.
+  - file: docs/contracts/ports.yaml
+    action: Modify
+    purpose: >-
+      New coupling row, the next free PC id at build (rec-6084's plan claims PC-17 and rec-6170's adds one more)
+      (ports [persona_compute_host, session_capture, content_blobs]; location scripts/personas/transcript_stage.py;
+      status open, owning_item rec-6172, Decision 212 cl.3): the GitHub Actions compute host puts transcript bytes to
+      S3 directly through keyed_run.stage_put (put_staged), bypassing the content_blobs adapter, under Decision 303's staging
+      transport; rec-6172's storage port retires it; the Actions run job, not the session_capture adapter, delivers the
+      litellm_events adapter's transcript rows, through the staging prefix to the writer verb; another compute host
+      needs its own delivery. amendment_log row, compacting the oldest full row per Decision 282's decay rule
+      (scripts/checks/contracts/_amendment_retention.py in --pre).
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/personas/test_execute.py::test_record_sidecar_maps"
+    disposition: planned-change
+    cite: "test_obligations[3]"
+  - candidate: "[assertion-changed] tests/personas/test_run.py::test_verbs_name_the_keyed_run_and_not_execute"
+    disposition: planned-change
+    cite: "test_obligations[7]"
+  - candidate: "[test-moved-weaker] tests/personas/test_transcript_stage.py::test_record_reads_large_result_and_records_content_status_only"
+    disposition: refactor
+    cite: "tests/personas/test_transcript_stage.py::test_record_reads_large_result_and_records_content_status_only"
+implementation_declared: true
+bundled_recommendations: [rec-6085]
+closes_criteria: []
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    No Terraform here. Needs, live before this build merges: Decision 303's bucket-policy fence and the persona-verdict
+    role's s3:PutObject grant (rec-6081, merged #2903, applied by its gated apply), rec-6084's verb deployed, rec-6170's sweep and rec-6171's egress host on main. The build
+    checks each at start (execution step 1) and stops if one is missing.
+  - >-
+    No Lambda-packaged file and no persona-image input (config/persona_image.yaml build.copy) is touched: no re-pin, no
+    dual-run reset source (persona-dual-run.yaml reset_sources).
+item_outcomes:
+  pipeline: true
+  outcomes:
+    - {outcome: "staged (S3 200 or own-key 412, events a dict, content_status ok and none of the six LT-4 loss classes; tool_arguments_not_json still stages); ingested by rec-6084's verb when rec-6170's sweep reads the status", ends: delivered}
+    - {outcome: "skipped no_events (multi-route record or failure file: no container ran for the route; or an events dict with no model-call turn and no content line: stopped before the first transport call; nothing owed. A None launcher result, a logged content line with no turn, or events not a dict, is failed error, red; rec-6170 classes no_events delivered)", ends: delivered}
+    - {outcome: "failed error for a None launcher result (cannot prove no container ran), a launcher result whose events is not a dict, whose content_status is not ok after a model call, or whose mapped transcript carries one of the six LT-4 loss
+      classes (a container timeout or transport abort lands here through content_turn_unmapped) (nothing put; the loss is red, never delivered); failed assume|denied|network|timeout|error, skipped refused, skipped deferred, skipped body_cap, or a missing or unreadable status beside a results/<route>.json on a capture-era run (rec-6170's sweep turns each red)", ends: red}
+  drain:
+    arrival_per_day: "persona-verdict run and run-fallback route records; measured at build from the workflow's run listing for the last 7 days (worst day)"
+    capacity_per_pass: "1 record per stage, inline in its own record child"
+    passes_per_day: "one per record"
+    deadline: "staged before the job ends; ingested within the 7-day staging expiry (rec-6170 hourly)"
+    measured: ["0 assumed -> verification step 7 reads the real count for its window"]
+  denominator: >-
+    The results/<route>.json files in the persona-verdict-results and persona-verdict-results-fallback artifacts of
+    main's persona-verdict.yml runs completed in the window (GitHub's artifact store, outside the stage).
+  reconcile_step: 7
+acceptance_criteria:
+  - tests/personas/test_transcript_stage.py::test_stage_failure_never_changes_the_verdict passes (rec-6085's acceptance, updated from the pre-mirror file name).
+  - A real persona-verdict run on main stages its transcript (status staged) and its rows reach telemetry_transcripts through rec-6170 and rec-6084.
+  - No transcript byte reaches results/, a job log or the public rows file; the rows file is byte-identical under either content policy.
+  - Transcript rows are pinned by their own golden; the litellm registry golden and parser_version are unchanged.
+  - Over one closed window, results/<route>.json count equals staged plus each non-staged token, with missing statuses at zero.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the acceptance node and the other step-1 obligation nodes; the new nodes fail on origin/main (no module) and pass on HEAD.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_transcript_stage.py::test_stage_failure_never_changes_the_verdict
+      tests/personas/test_transcript_stage.py::test_request_host_is_the_egress_row_host
+      tests/personas/test_transcript_stage.py::test_partial_transcript_puts_nothing_and_is_red
+      tests/personas/test_keyed_run.py::test_public_rows_file_is_identical_under_either_policy
+      tests/personas/test_keyed_run.py::test_put_staged_maps_status_classes
+      tests/personas/test_keyed_reads.py::test_reads_caps_and_flags_the_drop
+      tests/personas/test_oidc_assume.py::test_policy_adds_one_form_field_and_none_changes_nothing
+      tests/personas/test_run.py::test_verbs_name_the_keyed_run_and_not_execute -q
+    expected: All selected tests pass.
+    expected_literals: [passed]
+    fix_if: A failure - fix the code, never the assertion.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: persona-transcript-stage
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The stage's S3 request goes to exactly the staging host the run rows of config/persona_verdict_egress.yaml list
+      (rec-6171's row, region filled), with If-None-Match "*", and the unpublished-hosts guard stays green.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_transcript_stage.py::test_request_host_is_the_egress_row_host
+      tests/ci/test_persona_verdict_unpublished_hosts.py -q
+    expected: Both pass.
+    expected_literals: [passed]
+    fix_if: A host mismatch - fix the client settings (addressing style, region; no endpoint_url), never the egress row.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The node is step 1's file, graduated there; this step names it so the host coupling is read on its own.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The transcript golden and the parser registry (unchanged digest and version), and whole-file re-runs of the
+      in-scope persona test files.
+    command: >-
+      bin/venv-python -m pytest tests/turn_capture/test_litellm_transcripts_golden.py
+      tests/telemetry/test_parser_version_registry.py tests/turn_capture/test_litellm_transcripts.py
+      tests/personas/test_transcript_stage.py tests/personas/test_keyed_run.py tests/personas/test_keyed_reads.py
+      tests/personas/test_execute.py tests/personas/test_oidc_assume.py tests/personas/test_run.py tests/test_sts_call_sites.py -q
+    expected: All pass (test_sts_call_sites included, so no new module holds a dotted credential call).
+    fix_if: A digest mismatch - regenerate only if map_transcripts' rules changed, which this plan does not do.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: whole-file re-run of in-scope tests (vp-red-before rule v); step 1 graduates the obligation nodes and the files run in every pytest tier.
+  - step: 4
+    phase: pre-deploy
+    action: Capture coverage with the row captured and no withheld site left.
+    command: bin/venv-python -m pytest tests/checks/misc/test_validate_capture_coverage.py tests/checks/contracts/test_validate_ports_contract.py -q && bin/venv-python -m scripts.validate --pre
+    expected: Both exit 0.
+    fix_if: An L4 withheld line - a "withheld" constant remains in keyed_run.py.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: validate_capture_coverage runs in both tiers.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier before hand-off, started in the background from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip a test (Decision 235).
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: >-
+      The first persona-verdict run on main created after the merge whose run job succeeded (run=none: none yet, re-read
+      later): download its results
+      artifact and read every transcript-<route>.status; confirm the final egress self-check step succeeded.
+    command: >-
+      M=<merge commit time, ISO>; R=none; for C in $(gh api
+      "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?branch=main&per_page=100" --jq
+      "[.workflow_runs[] | select(.created_at > \"$M\" and .status == \"completed\")] | reverse | .[].id"); do
+      [ -n "$(gh api "repos/otl-labs/ontheloop/actions/runs/$C/jobs" --jq '.jobs[] | select(.name=="run" and
+      .conclusion=="success") | .id')" ] && R=$C && break; done; echo "run=$R";
+      A=$(gh api "repos/otl-labs/ontheloop/actions/runs/$R/artifacts" --jq '.artifacts[] | select(.name=="persona-verdict-results") | .id');
+      gh api "repos/otl-labs/ontheloop/actions/artifacts/$A/zip" > /tmp/r.zip && unzip -o -q /tmp/r.zip -d /tmp/r &&
+      cat /tmp/r/transcript-*.status && gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '.jobs[] |
+      select(.name=="run") | .steps[] | select(.name=="Check the egress filter again") | .conclusion'
+    expected: >-
+      Every status line reads staged, except skipped no_events for a route with a prepared/failure-<route>.json in
+      that run (no container ran) or an events dict with no model-call turn and no content line (an input-refused run); the final self-check conclusion is success. A failed error on a run that completed its
+      last turn means an LT-4 class fires on healthy runs: fix the mapping forward, never relax the rule (a timed-out
+      or aborted run is red by design).
+    fix_if: Any other token - read its class and fix forward in a new PR; never retry by hand.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Only a real persona run on main after the merge stages an object.
+    after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Reconcile one closed 6-hour window after the merge, read within the artifacts' 1-day retention: the count of
+      results/<route>.json across the window's run artifacts equals staged plus each non-staged token, with missing
+      status files at zero.
+    command: >-
+      W0=<window start ISO>; W1=<window end ISO, at least 1 h past>; rm -rf /tmp/rc && mkdir /tmp/rc && for R in $(for P in
+      1 2 3 4 5 6 7 8 9 10; do gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?branch=main&per_page=100&page=$P"
+      --jq ".workflow_runs[] | select(.created_at >= \"$W0\" and .created_at < \"$W1\") | .id"; done | sort -u); do for A in $(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$R/artifacts" --jq '.artifacts[] | select(.name |
+      startswith("persona-verdict-results")) | .id'); do gh api "repos/otl-labs/ontheloop/actions/artifacts/$A/zip" >
+      /tmp/rc/$A.zip && unzip -o -q /tmp/rc/$A.zip -d /tmp/rc/$A; done; done; F=$(ls /tmp/rc/*/*.json | grep -v -E
+      '/(telemetry|outage)-'); N=$(echo "$F" | grep -c json); cat /tmp/rc/*/transcript-*.status | sort | uniq -c; M=0;
+      for f in $F; do [ -f "$(dirname "$f")/transcript-$(basename "$f" .json).status" ] || M=$((M+1)); done; echo
+      "results=$N missing=$M"
+    expected: "The token counts sum to results=N, N is above zero (an empty window proves nothing: pick a later one), and the last line ends missing=0; ten pages (1,000 runs, about two days) cover any 6-hour window read within the artifacts' 1-day retention."
+    fix_if: missing above zero or an unaccounted record - a stage path writes no status; fix forward.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The window must hold real runs after the merge.
+    after_merge_due_days: 4
+  - step: 8
+    phase: post-deploy
+    action: >-
+      rec-6170's capture-era reconcile (its VP 6, whose proof this step supplies) over the 24 h window starting at the
+      first full UTC hour after this build's merge, then read the step-6 run's transcript through the masked content
+      reader: system, prompt, thinking, response, tool_input and tool_result rows.
+    command: >-
+      : "${T0:?first full UTC hour after the merge}" && T1=$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ) &&
+      TOK=$(gh auth token) && test -n "$TOK" && GH_TOKEN="$TOK" bin/venv-python -m scripts.personas.transcript_ingest_reconcile
+      --repo otl-labs/ontheloop --from "$T0" --to "$T1" && bin/venv-python -m scripts.telemetry_content --profile
+      agent_platform session "litellm:gha:<step-6 run id>/<attempt>/run/<ordinal>" --include-tool-output
+    expected: >-
+      Read after T1 plus about 1 h (rec-6170's reconcile refuses too_early before that). The reconcile exits 0 with delivered above 0, held_at_close=0, deferred_at_close=0 and unaccounted=0; rows of each
+      purpose present for that session; no read error.
+    fix_if: No rows - read rec-6170's sweep line for that run and rec-6084's verb counts; fix forward in the owning rec.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs a staged run plus the hourly sweep after the merge.
+    after_merge_due_days: 5
+test_obligations:
+  - source: scripts/personas/transcript_stage.py
+    behavior: the stage never changes record's outputs or return code, writes one grammar status per results file, stages the envelope under the session-policy-scoped key to the egress row's host, and leaks no content to results/ or stderr
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_stage.py::test_stage_failure_never_changes_the_verdict
+    red_green_expectation: red before (no module), green after
+  - source: scripts/personas/transcript_stage.py
+    behavior: the put goes to the egress row's host with If-None-Match "*", and no planted marker reaches results/ or stderr
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_stage.py::test_request_host_is_the_egress_row_host
+    red_green_expectation: red before (no module), green after
+  - source: scripts/personas/transcript_stage.py
+    behavior: every LT-4 loss class, a content drop after a model call, a logged content line with no model-call turn (first call killed mid-flight), a None launcher result and a non-dict events put nothing and write failed error
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_stage.py::test_partial_transcript_puts_nothing_and_is_red
+    red_green_expectation: red before (no module), green after
+  - source: scripts/personas/keyed_run.py
+    behavior: the sidecar says full, the public rows file is identical under either policy, and record's outputs are unchanged
+    verification_step: 1
+    test_selector: tests/personas/test_keyed_run.py::test_public_rows_file_is_identical_under_either_policy
+    red_green_expectation: red before (sidecar says withheld), green after
+  - source: scripts/personas/keyed_run.py
+    behavior: put_staged maps 200 and 412 to staged, 403 to denied, a timeout to timeout, a connection error to network and anything else to error; stage_put returns assume when assume_role refuses and puts nothing, and otherwise passes the policy through to assume_role and returns put_staged's token
+    verification_step: 1
+    test_selector: tests/personas/test_keyed_run.py::test_put_staged_maps_status_classes
+    red_green_expectation: red before (no put_staged), green after
+  - source: scripts/personas/keyed_reads.py
+    behavior: the moved reads helpers behave as before (cap, drop flag, refusals, unread out-of-bundle hits)
+    verification_step: 1
+    test_selector: tests/personas/test_keyed_reads.py::test_reads_caps_and_flags_the_drop
+    red_green_expectation: red before (no module), green after
+  - source: scripts/personas/oidc_assume.py
+    behavior: a policy argument adds exactly one Policy form field; none leaves the form unchanged
+    verification_step: 1
+    test_selector: tests/personas/test_oidc_assume.py::test_policy_adds_one_form_field_and_none_changes_nothing
+    red_green_expectation: red before (no policy parameter), green after
+  - source: scripts/personas/run.py
+    behavior: persona-record dispatches to transcript_stage.record_main
+    verification_step: 1
+    test_selector: tests/personas/test_run.py::test_verbs_name_the_keyed_run_and_not_execute
+    red_green_expectation: red before (keyed_run:record_main), green after
+  - source: config/agents.yaml
+    behavior: verdict_personas_actions is captured by litellm_events with no withheld site
+    verification_step: 4
+    test_selector: tests/checks/misc/test_validate_capture_coverage.py
+    waiver_reason: registry data validate_capture_coverage checks in both tiers
+  - source: config/telemetry/parser_versions.yaml
+    behavior: a comment only; no version or digest moves
+    verification_step: 3
+    test_selector: tests/telemetry/test_parser_version_registry.py::test_registry_matches_producer
+    waiver_reason: a YAML comment; the registry test proves nothing else changed
+  - source: docs/contracts/ports.yaml
+    behavior: the new coupling row is a valid open row owned by rec-6172
+    verification_step: 4
+    test_selector: tests/checks/contracts/test_validate_ports_contract.py
+    waiver_reason: contract data the ports contract check validates
+constraints:
+  - "The verdict is never changed or delayed past the stage's 120 s bound: record's return code, results/<route>.json, the outage marker and GITHUB_OUTPUT are byte-identical with staging absent (acceptance node)."
+  - "Content never enters results/, a log or the public rows file (Decision 290 cl.2); only class tokens reach the status file and stderr."
+  - "No persona-image input and no dual-run reset source changes (calibration windows open 2026-12-09); docs/contracts/project-configuration.yaml is an image input and stays untouched."
+  - "No parser_version or producer_version change (telemetry_send exact match); map_run's golden unchanged."
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 251 of 251; Roadmap items intersected: 5; CONFLICT: 1; RELATED: 4; Serves: NS.6 4/5. CITE: 199, 212, 290, 300. WARN 263 -> cited, rec-6081's Decision merged and applied before build. WARN 293 -> S3 put through keyed_run.put_staged (closed verb, injected), no .importlinter line. WARN 298 -> body over the cap is skipped body_cap (red), no partial put. T4.32 CONFLICT -> c7 amendment carried by rec-6171's plan. NS label -> NS.6."
+  - "Decision-scout r2 FLAGS_FOUND; Decisions triaged: 251 of 251; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 4; Serves: NS.6 4/5. CITE: 199, 212, 263, 290, 293, 298, 300. WARN 199/298 -> body over the cap puts nothing and is skipped body_cap (red); no oversize relabel. SPIRIT 293 -> blind consult rec-6085-consult/ADVICE-2.md: closed put_staged verb in keyed_run, injected, follow-on adapter rec; operator asked (option B would be its own rec and Decision). Roadmap T4.32 CITE: c1 wording is rec-6081's amendment."
+  - "Split 2026-12-08: the whole of rec-6085 in one PR predicted a fast-tier breach (322-329 tests); the egress half is rec-6171 (merged plan #2902). This stage half predicts breadth_waived (262 selected, 289-1044 s, measured 2026-12-08 on main b90c875c), declared here."
+  - "Decision 303 coverage gap: VP 6 proves live that the role's conditional put is admitted under the fence; the refusal of a put without If-None-Match stays statically proven only (tests/checks/iam_tf/test_transcript_staging_fence.py::test_staging_overwrite_is_refused) and no code here can send one (put_staged always sets IfNoneMatch, pinned by the before-send test)."
+  - "Decision-scout r3 FLAGS_FOUND; Decisions triaged: 252 of 252; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5; Serves: NS.6 4/5. CITE: 199, 212, 263, 290, 293, 298, 300, 303. NOTE 212 -> coupling row open, ports + content_blobs, owner rec-6172. NOTE 303 -> coverage-gap line above. RELATED 301 -> bucket from ducklake_runtime (no registry path literal in a core_engine module); the test holds it to account_names.tf. VP 8 reads rec-6170's reconcile after T1 plus ~1 h (its too_early refusal)."
+  - "Decision-scout r4 NO_FLAGS; Decisions triaged: 252 of 252; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5; Serves: NS.6 4/5. CITE: 128, 199, 212, 263, 290, 293, 298, 300, 303 (128 cl.1: keyed_reads.py relief, no raise). Note: test_run's verb-closure guard treats src as opaque, so a missing third-party import under src would surface live as failed error (red), never a lost verdict."
+  - "Decision-scout r5 (amendment) NO_FLAGS; Decisions triaged: 253 of 253; Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5; Serves: NS.6 4/5. CITE: 128, 199, 212, 263, 290, 293, 298, 300, 303, 304 (304: the writer reads this stage's staged object; VP 8 is its live staged read). RELATED 256 cl.1: the re-assume is the Actions job's Decision 263 channel, inside keyed_run.stage_put."
+  - "PLAN-persona-chain-onto-resolver (unbuilt) deletes keyed_run.ROOT and has record_main pass trusted_base.root(); whichever builds second carries that trusted-root accessor into transcript_stage.record_main and adds transcript_stage to its chain-module walk."
+  - "Golden check at build: the tool_round_with_repair golden case must map with zero LT-4 loss diagnostics (asserted in the golden test), so the partial-transcript rule cannot red every healthy run; VP 6 confirms on a real run."
+  - "Status grammar: the content-drop and events-drop losses use the existing red token failed error, so rec-6084's grammar and rec-6170's classes need no change; a finer token is a grammar change for those plans, not this one."
+  - "Design: blind consult /mnt/project-files/persona-transcripts-ducklake/rec-6085-consult/ADVICE.md (all eight points adopted; 412 as staged agreed with rec-6084's planner)."
+  - "Contract with rec-6084 (agreed 2026-12-08): key, envelope, 48 MiB cap and status grammar live in rec-6084's src/telemetry/staging.py (STAGING_ROOT, PERSONA_VERDICT_SURFACE, LAYOUT_VERSION, staging_key, BODY_CAP_BYTES, format_status, parse_status, status_name); this plan imports them and defines none."
+  - "Red rule agreed with rec-6170's planner 2026-12-08: no_events delivered; every other non-staged token and a missing status red; capture era = the run's head_sha holds scripts/personas/transcript_stage.py (confirmed in their merged plan #2900: CAPTURE_MARKER = \"scripts/personas/transcript_stage.py\" in scripts.personas.transcript_ingest, read per head_sha)."
+  - "keyed_run.py is at its 500-SLOC limit: the stage and the stdin entry live in the new module; keyed_run loses record_main and gains the closed stage_put verb and its put_staged helper (NEAR_CAP: measure against main at build; must stay <= 500)."
+  - "Before build: Decision 303 (rec-6081, merged #2903; cl.2 the bucket-policy fence, cl.3 amends Decision 263 cl.2 to grant s3:PutObject on transcript-staging/persona-verdict/* only) applied by its gated apply; the new coupling row is open, owned by rec-6172 (Decision 212 cl.3: Decision 303 holds the staging transport, not the bypass of content_blobs)."
+  - "Operator 2026-12-08 15:09-15:10Z: option A (closed keyed_run.put_staged) FOR NOW; storage for GitHub agents' telemetry and transcripts must become interchangeable (storable anywhere). rec-6172 (storage port, filed 2026-12-08, depends on rec-6085) carries that as its acceptance (staging put and its reader behind a port with a non-AWS adapter possible), related to T4.23 c7 (local content-blob adapter)."
+  - "Graduated shards kept unchanged: keyed-run-registry-key, persona-findings-actions-lane-units, persona-guidance-chain-guards, persona-placement-rerun-integrity-read, persona-record-telemetry-first, persona-verdict-fallback-run-units, persona-verdict-first-key-read-units, persona-verdict-fixture-run-units and plan-critic-add-sequence name node ids in tests/personas/test_keyed_run.py, test_execute.py, test_oidc_assume.py and test_run.py; this plan keeps every graduated node id and path (test_record_reads_large_result_and_records_content_status_only, in no registry entry, moves with record_main to test_transcript_stage.py; test_record_sidecar_maps only changes its content_policy assertion to full; test_verbs_name_the_keyed_run_and_not_execute keeps its name) and each stays green."
+  - "realization.produced for telemetry_transcripts: this plan's golden is not registered in parser_versions, so validate_telemetry_field_realization does not read it; rec-6173 (Low, depends on rec-6085) folds the cases into the litellm registry golden and owns that realization (rec-6084's plan defers to this golden)."
+  - "red_overlap --plan: blocked by Release Prep's SLO-breached reds rec-5906 and rec-6140 (no shared paths). Operator override 2026-12-08 15:59:49Z (card): both rec-6085 plans merge on green."
+  - >-
+    Amendment 2026-12-09 (relayed from the build): transcript_stage's keyed_run.assume_role(env, policy) call is a
+    dotted .assume_role( that tests/test_sts_call_sites.py::test_no_session_code_mints_credentials refuses, so the
+    stage calls one closed keyed_run.stage_put verb that does the re-assume and the put, and holds no credential call;
+    put_staged stays as its inner helper. put_staged's client also drops endpoint_url (boto3 addressed path-style with it).
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:32192f98059257182f154b79177fb72c23647c1eb4344d8d8d06ca21bbef3ba8"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:674807328c73056a4524bdf913903530be5f2221ca14aa730c8ff4d51c6efbc4"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4ee0096a708667c1934a32416c61bcba836fd4bd52595ce96c59da0b1f52c72d"}
+  - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:fc7d616a8ada45cfe08f0e35567e035db9f5962cb871bb53c10ff4c7f772199c"}
+  - {gate: decision-scout, round: 5, verdict: NO_FLAGS, scout_input_fingerprint: "v1:1d1c8db1099ee8eea630ec229fd87d59f5eef06f3e76ce7e63e9453f4b429777"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 7
+    findings:
+      - {id: B1, severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "keyed_run relief block has no destination module in scope; file ~22 SLOC over", disposition: fixed}
+      - {id: B2, severity: blocking, origin: judgement, anchor: "item_outcomes.outcomes[1]", subject: "events not a dict after the container ran classed no_events (delivered): silent transcript loss", disposition: fixed}
+      - {id: B3, severity: blocking, origin: judgement, anchor: "constraints[0]", subject: "persona-record dispatch to transcript_stage: an import failure loses every results file; closure unguarded", disposition: fixed}
+      - {id: N1, severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "put_staged status mapping has no obligation", disposition: fixed}
+      - {id: N2, severity: nit, origin: mechanical, anchor: "verification_plan[7].action", subject: "post-deploy step text names bundled rec-6085", disposition: fixed}
+      - {id: N3, severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "declare closes_criteria: []", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "context[11]", subject: "a non-registry node moves with record_main", disposition: fixed}
+      - {id: N5, severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "VP 6 run job may be skipped; VP 7 unpaged; VP 8 session id placeholder", disposition: fixed}
+      - {id: N6, severity: nit, origin: judgement, anchor: "context[12]", subject: "realization.produced owner unnamed", disposition: fixed}
+      - {id: N7, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "alarm handling order and BaseException guard", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    findings:
+      - {id: B1, severity: blocking, origin: judgement, anchor: "item_outcomes.outcomes[0]", subject: "launcher content drop (content_status not ok, events a dict) staged and delivered; unledgered loss", disposition: fixed}
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "status line when src.telemetry.staging itself fails to import", disposition: fixed}
+      - {id: N2, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "agent source for sidecar_bytes and its None outcome", disposition: fixed}
+      - {id: N3, severity: nit, origin: mechanical, anchor: "context", subject: "PLAN-persona-chain-onto-resolver overlap: trusted root in transcript_stage.record_main", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "verification_plan[5].expected", subject: "VP 6 admits skipped no_events for a failure-file route", disposition: fixed}
+      - {id: N5, severity: nit, origin: judgement, anchor: "scope[13].purpose", subject: "closure guard walks all imports; name the ALLOWED sets", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    findings:
+      - {id: B1, severity: blocking, origin: judgement, anchor: "item_outcomes.outcomes[0]", subject: "partial content log (content_status ok) staged and delivered; LT-4 loss classes only counted in diagnostics", disposition: fixed}
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "content absent with no model call is nothing owed", disposition: fixed}
+      - {id: N2, severity: nit, origin: judgement, anchor: "verification_plan[5].expected", subject: "no_events keyed off prepared failure file and result None", disposition: fixed}
+      - {id: N3, severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "add host, leak and partial-transcript selectors", disposition: fixed}
+      - {id: N4, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "Deferred/Refused mapping unstated", disposition: fixed}
+      - {id: N5, severity: nit, origin: mechanical, anchor: "scope[docs/contracts/ports.yaml].purpose", subject: "amendment_log row triggers Decision 282 compaction", disposition: fixed}
+      - {id: N6, severity: nit, origin: judgement, anchor: "context", subject: "staging.py names and rec-6171 egress row untraced on main", disposition: build-note}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    findings:
+      - {id: N1, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[0]", subject: "tool_arguments_not_json is no loss; name the six red classes", disposition: applied-wording}
+      - {id: N2, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "pin 'model-call turn' to call_refs turns; no-model-call no_events in ledger and VP 6", disposition: applied-wording}
+      - {id: N3, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[2]", subject: "timeout or abort runs red via content_turn_unmapped; VP 6 reading", disposition: applied-wording}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    findings:
+      - {id: N1, severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "moved block is 39 SLOC; name a fallback move if keyed_run lands over 500", disposition: applied-wording}
+      - {id: N2, severity: nit, origin: judgement, anchor: "test_obligations[4].behavior", subject: "stage_put passes the policy through and returns put_staged's token", disposition: applied-wording}
+      - {id: N3, severity: nit, origin: judgement, anchor: "verification_plan[1].fix_if", subject: "endpoint_url cause is the build's observation; fix_if names no endpoint", disposition: applied-wording}
+      - {id: N4, severity: nit, origin: mechanical, anchor: "scope[0].purpose", subject: "stage() signature names the injected stage_put", disposition: applied-wording}
+      - {id: N5, severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "VP 3 runs tests/test_sts_call_sites.py", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - rec-6081 applied, rec-6084 deployed, rec-6170 and rec-6171 built on main
+execution_steps:
+  - "Preconditions: rec-6081's persona-verdict inline policy names transcript-staging/persona-verdict/* (aws iam get-role-policy, agent_platform); src/telemetry/staging.py on main; rec-6170's sweep and rec-6171's egress rows on main. Stop and report if any is missing."
+  - "scripts/personas/oidc_assume.py, keyed_run.py, run.py, transcript_stage.py per scope."
+  - "Golden, parser_versions comment, agents.yaml, ports.yaml per scope."
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - "Report: what was implemented, verification results"

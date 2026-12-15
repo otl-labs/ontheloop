@@ -47,9 +47,10 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
 from scripts.checks.contracts._path_roles import check_path_roles
 from scripts.checks.contracts.validate_ports_contract import _dec_numbers, _resolves, _roadmap_criteria
+from scripts.paths import contract_rel, current
 from scripts.settings.schema import parse_text, schema_from_contract, validate_document, value_matches
 
 _CONTRACT_BASENAME = "project-configuration.yaml"
@@ -339,7 +340,7 @@ def _check_trigger(body: ProjectConfigurationBody, root: Path) -> list[str]:
 
 
 def _ports_map(root: Path) -> dict[str, set[str]]:
-    data = yaml.safe_load((root / "docs" / "contracts" / "ports.yaml").read_text(encoding="utf-8"))
+    data = yaml.safe_load((root / contract_rel("ports.yaml")).read_text(encoding="utf-8"))
     return {p["id"]: {a["id"] for a in p["adapters"]} for p in data["ports"]}
 
 
@@ -348,7 +349,7 @@ _GATE_VALUES = ("in_session", "actions")
 
 
 def _verdict_personas(root: Path) -> set[str]:
-    data = yaml.safe_load((root / "docs" / "contracts" / "executor-personas.yaml").read_text(encoding="utf-8"))
+    data = yaml.safe_load((root / contract_rel("executor-personas.yaml")).read_text(encoding="utf-8"))
     return {p["persona"] for p in data["personas"] if p.get("kind") == "verdict"}
 
 
@@ -531,8 +532,8 @@ def _rule_findings(body: ProjectConfigurationBody, root: Path, contracts: Path) 
 def validate_project_configuration(failed: list[str], root: Path | None = None) -> None:
     """Fail if docs/contracts/project-configuration.yaml violates its schema or any cross-reference rule."""
     print("\n=== Project configuration contract (project-configuration.yaml) ===")
-    base = root if root is not None else _common.ROOT
-    path = base / "docs" / "contracts" / _CONTRACT_BASENAME
+    base = root if root is not None else current().project_root
+    path = base / contract_rel(_CONTRACT_BASENAME)
     try:
         body = ProjectConfigurationBody.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
         findings = _rule_findings(body, base, path.parent)

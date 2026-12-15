@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from pathlib import Path
 from typing import Any
 
 import boto3
@@ -27,14 +26,14 @@ from botocore.exceptions import ClientError
 
 from scripts.aws_profile import resolve_aws_profile
 from scripts.llm import litellm_transport, tier_selection
+from scripts.paths import role
 
-DEFAULT_REGION_PATH = Path(__file__).resolve().parents[1] / "config" / "aws-region"
 _ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
 _ROLES = ("primary", "warm_fetched_escape_hatch")
 
 
 def _default_region() -> str:
-    return DEFAULT_REGION_PATH.read_text(encoding="utf-8").strip()
+    return role("aws_region").read_text(encoding="utf-8").strip()
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:

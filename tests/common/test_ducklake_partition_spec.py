@@ -10,6 +10,8 @@ per-site rejection coverage lives here, not in scripts/schema_to_field_semantics
 from __future__ import annotations
 
 import importlib.util
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ import pytest
 
 from src.common.ducklake_partition_spec import (
     PartitionSpecError,
+    ducklake_adapter,
     normalize_partition_spec,
     parse_partition_by,
     resolve_partition_block,
@@ -162,14 +165,23 @@ def test_resolve_partition_block_append_only_validates_current_when_present() ->
 
 
 def test_validate_projection_partitions_skips_table_with_no_partition_key() -> None:
-    doc: dict[str, Any] = {"partition_transforms": {}, "tables": {"no_partition": {}}, "ops_tables": {}}
+    doc: dict[str, Any] = {
+        "adapters": {"ducklake": {"smoke_harness": {"partition_transforms": {}, "tables": {"no_partition": {}}}}},
+        "ops_tables": {},
+    }
     validate_projection_partitions(doc)  # must not raise
 
 
 def test_validate_projection_partitions_accepts_calendar_projection() -> None:
     doc: dict[str, Any] = {
-        "partition_transforms": {"history": "year(c), month(c), day(c)", "current": "bucket(8, id)"},
-        "tables": {"history": {"partition": "year(c), month(c), day(c)"}},
+        "adapters": {
+            "ducklake": {
+                "smoke_harness": {
+                    "partition_transforms": {"history": "year(c), month(c), day(c)", "current": "bucket(8, id)"},
+                    "tables": {"history": {"partition": "year(c), month(c), day(c)"}},
+                }
+            }
+        },
         "ops_tables": {
             "ops_recommendations": {"partition": {"history": "year(c), month(c), day(c)", "current": "bucket(8, id)"}},
         },
@@ -183,20 +195,54 @@ def test_validate_projection_partitions_accepts_calendar_projection() -> None:
 )
 def test_validate_projection_partitions_rejects_day_of_month_per_site(site: str) -> None:
     doc: dict[str, Any] = {
-        "partition_transforms": {"history": "year(c), month(c), day(c)", "current": "bucket(8, id)"},
-        "tables": {"history": {"partition": "year(c), month(c), day(c)"}},
+        "adapters": {
+            "ducklake": {
+                "smoke_harness": {
+                    "partition_transforms": {"history": "year(c), month(c), day(c)", "current": "bucket(8, id)"},
+                    "tables": {"history": {"partition": "year(c), month(c), day(c)"}},
+                }
+            }
+        },
         "ops_tables": {
             "ops_recommendations": {"partition": {"history": "year(c), month(c), day(c)", "current": "bucket(8, id)"}},
         },
     }
     if site == "partition_transforms":
-        doc["partition_transforms"]["history"] = "day(c)"
+        doc["adapters"]["ducklake"]["smoke_harness"]["partition_transforms"]["history"] = "day(c)"
     elif site == "tables":
-        doc["tables"]["history"]["partition"] = "day(c)"
+        doc["adapters"]["ducklake"]["smoke_harness"]["tables"]["history"]["partition"] = "day(c)"
     else:
         doc["ops_tables"]["ops_recommendations"]["partition"]["history"] = "day(c)"
     with pytest.raises(PartitionSpecError):
         validate_projection_partitions(doc)
+
+
+def test_ducklake_adapter_reads_block() -> None:
+    block = {"smoke_harness": {"fields": {}}}
+    assert ducklake_adapter({"adapters": {"ducklake": block}}) is block
+    assert ducklake_adapter({}) == {}
+    assert ducklake_adapter({"adapters": {}}) == {}
+    assert ducklake_adapter({"adapters": None}) == {}
+
+
+def test_partition_spec_stays_stdlib_only() -> None:
+    """The reconcile-gate deploy job runs the generator with only pyyaml and pydantic: nothing else may load."""
+    code = (
+        "import sys\n"
+        "import src.common.ducklake_partition_spec\n"
+        "own = ('src', 'src.common', 'src.common.ducklake_partition_spec')\n"
+        "loaded = sorted(m for m in sys.modules if m.startswith('src') and m not in own)\n"
+        "third = sorted(m for m in ('yaml', 'pydantic', 'boto3', 'duckdb') if m in sys.modules)\n"
+        "print(repr((loaded, third)))\n"
+    )
+    out = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=_ROOT,
+    )
+    assert out.stdout.strip() == "([], [])"
 
 
 # ---------------------------------------------------------------------------
@@ -259,12 +305,12 @@ def test_generate_rejects_day_of_month_at_every_emission_site(site: str, monkeyp
 
         def _patched_safe_load(stream):
             doc = real_safe_load(stream)
-            if not isinstance(doc, dict) or "tables" not in doc:
+            if not isinstance(doc, dict) or "adapters" not in doc:
                 return doc
             if site == "smoke_tables_history":
-                doc["tables"]["history"]["partition"] = "day(created_timestamp)"
+                doc["adapters"]["ducklake"]["smoke_harness"]["tables"]["history"]["partition"] = "day(created_timestamp)"
             elif site == "smoke_partition_transforms_history":
-                doc["partition_transforms"]["history"] = "day(created_timestamp)"
+                doc["adapters"]["ducklake"]["smoke_harness"]["partition_transforms"]["history"] = "day(created_timestamp)"
             elif site == "dormant_ops_priority_queue":
                 doc["dormant_ops_tables"]["ops_priority_queue"]["partition"]["history"] = "day(created_timestamp)"
             elif site == "dormant_ops_execution_plans":

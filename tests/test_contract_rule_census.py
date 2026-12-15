@@ -136,3 +136,14 @@ def test_writer_shape_leg_reported_not_compiled(monkeypatch: pytest.MonkeyPatch)
     code, lines, _ = census.census(("ops_recommendations",), dry_run=True)
     assert code == census.EXIT_OK
     assert sum(line.startswith("WRITER-SHAPE ops_recommendations.j json_object") for line in lines) == 1
+
+
+def test_census_tables_are_the_contract_backed_generic_tables():
+    from scripts.contract_rules import CONTRACTS_DIR
+    from src.common.ducklake_control_tables import is_control_table
+    from src.common.ducklake_scd2_schema import table_write_boundary
+
+    got = census.census_tables()
+    assert all((CONTRACTS_DIR / f"{t}.yaml").is_file() for t in got)
+    assert all(table_write_boundary(t) is None and not is_control_table(t) for t in got)
+    assert {"ops_recommendations", "ops_decisions"} <= set(got)

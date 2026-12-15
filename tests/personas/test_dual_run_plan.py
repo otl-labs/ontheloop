@@ -272,7 +272,7 @@ def test_two_in_session_runs_on_one_key_with_different_verdicts_are_unstable() -
     assert pairing.pair_pr(facts, ctx())[0].skip_reason == "unstable"
     again = plan_pr(2, [head("h2", 300.0, [rev("litellm:gha:2/1/r", "NO_FLAGS")])])
     prepared(again, {"h2": REAL_FP}, {REAL_FP: [rev("is1", "NO_FLAGS"), rev("is3", "NO_FLAGS")]})
-    assert pairing.pair_pr(again, ctx())[0].in_session_run_ref == "is3"
+    assert pairing.pair_pr(again, ctx())[0].in_session_run_ref == "is1"
 
 
 def test_plan_row_normaliser_cuts_the_anchor_at_its_first_bracket() -> None:
@@ -289,7 +289,7 @@ def test_counting_needs_a_seed_key_or_a_waiver() -> None:
         doc["personas"][PERSONA].update(fields)
         return yaml.safe_dump(doc)
 
-    base = {"status": "counting", "n": 20}
+    base = {"status": "counting", "n": 20, "seed_key_sha256": None}
     for bad in (
         base,
         {**base, "seed_key_sha256": "xyz"},
@@ -298,7 +298,7 @@ def test_counting_needs_a_seed_key_or_a_waiver() -> None:
     ):
         with pytest.raises(registration.RegistrationError):
             registration.parse_row(edit(**bad), PERSONA)
-    assert registration.parse_row(edit(**base, seed_key_sha256="b" * 64), PERSONA).status == "counting"
+    assert registration.parse_row(edit(**{**base, "seed_key_sha256": "b" * 64}), PERSONA).status == "counting"
     with pytest.raises(registration.RegistrationError):
         registration.parse_row(edit(match_rule={"kind": "anchor", "normaliser": "nope"}), PERSONA)
     waived = edit(**base, seed_requirement={"waiver": "natural validity from live revise rates"})

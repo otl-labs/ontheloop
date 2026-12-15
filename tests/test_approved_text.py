@@ -23,7 +23,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     fx.clear_ci_env(monkeypatch)
     work = fx.make_repo(tmp_path)
     fx.write(work, "doc.md", BASE_TEXT)
-    fx.write_sidecar(work, SLUG, BLOCKS)
+    fx.write(work, at.sidecar_rel(SLUG), fx.sidecar_text(SLUG, BLOCKS) + "tldr: Why.\n")
     fx.git(work, "add", "-A")
     fx.git(work, "commit", "-m", "base")
     fx.push_main(work)
@@ -388,3 +388,11 @@ def test_cli_verify_prints_landed(tmp_path, monkeypatch, capsys) -> None:
     sha = _apply(repo)
     assert at.main(["verify", "--slug", SLUG, "--root", str(repo), "--base", "HEAD"]) == 0
     assert f"APPROVED-TEXT LANDED doc.md {sha}" in capsys.readouterr().out
+
+
+def test_record_refuses_tldr_over_render_cap(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fx.write(tmp_path, at.sidecar_rel(SLUG), fx.sidecar_text(SLUG, BLOCKS) + f"tldr: {'x' * 601}\n")
+    assert at.main(["record", "--slug", SLUG, "--root", str(tmp_path)]) == 2
+    out = capsys.readouterr().out
+    assert "APPROVED-TEXT ERROR the approval run would refuse to render this sidecar: tldr is over 600 characters" in out
+    assert "digest=" not in out

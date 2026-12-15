@@ -582,7 +582,7 @@ def test_l_reads_the_gate_by_its_assignments(tree, gh) -> None:
 def test_apply_job_pins_python_and_preview_checks_login_shape(wf) -> None:
     apply_steps = wf["jobs"]["apply"]["steps"]
     setup = [s for s in apply_steps if str(s.get("uses", "")).startswith("actions/setup-python@")]
-    assert len(setup) == 1 and setup[0]["with"]["python-version"] == "3.12"
+    assert len(setup) == 1 and setup[0]["with"] == {"python-version-file": ".python-version"}
     names = [s.get("name", "") for s in apply_steps]
     assert names.index(setup[0]["name"]) < next(i for i, n in enumerate(names) if n.startswith("Apply only"))
     lookup = next(s for s in wf["jobs"]["preview"]["steps"] if str(s.get("name", "")).startswith("Resolve reviewer ids"))

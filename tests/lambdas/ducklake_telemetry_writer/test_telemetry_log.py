@@ -213,3 +213,26 @@ def test_lines_never_carry_a_presigned_url() -> None:
     )
     for banned in ("X-Amz-Signature", "X-Amz-Security-Token", "X-Amz-Credential", "ASIA", "https://", "digest"):
         assert banned not in text, banned
+
+
+def test_ingest_line_carries_the_run_fields_and_counts_without_emf_or_the_deadline() -> None:
+    fields = {
+        "run_id": "12345678901",
+        "run_attempt": 1,
+        "job": "run",
+        "route": "code_reviewer",
+        "complete": True,
+        "object_rows": 4,
+        "collapsed": 1,
+        "spilled": 2,
+        "omitted_oversize": 1,
+    }
+    stats = log.RequestStats(tenant_id="T" * 26, project_id="P" * 26, ingest=dict(fields), deadline_ms=1_800_000_000_000)
+    line = log.build_request_line(
+        "ingest_staged_transcripts", 200, None, payload={}, principal=None, request_bytes=1, invoke_bytes=1, stats=stats
+    )
+    assert {name: line[name] for name in log.INGEST_FIELDS} == fields
+    assert "_aws" not in line and "deadline_ms" not in line and "ingest" not in line
+    assert "ingest_staged_transcripts" not in log.DATA_VERBS
+    for other in ("append_telemetry", "begin_blobs", "register_tenant", "describe"):
+        assert not set(log.INGEST_FIELDS) & set(line_for(other)), other

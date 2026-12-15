@@ -13,7 +13,5 @@ ENTRIES: tuple[Entry, ...] = (
         name="validate_prompt_files",
         module="scripts.checks.prompts.validate_prompt_files",
         attr="validate_prompt_files",
-        pre=True,
-        full_segment="full_after_dependency_health",
-    ),
+    ),  # tier-demotion-approved: dec-302 retired with the scheduled agents (Decision 302 cl.2)
 )

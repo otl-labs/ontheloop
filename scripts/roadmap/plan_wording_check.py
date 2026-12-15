@@ -21,7 +21,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from scripts.roadmap import approved_text, plan_document, wording_check_baseline, wording_check_clone, wording_check_pending
+from scripts.roadmap import (
+    approved_text,
+    approved_words,
+    plan_document,
+    wording_check_baseline,
+    wording_check_clone,
+    wording_check_pending,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 PRE_TIMEOUT_S = 900
@@ -240,6 +247,10 @@ def run(
         except (OSError, approved_text.ApprovedTextError) as exc:
             raise CheckFailure(f"sidecar {sidecar_file} cannot be read: {exc}") from exc
         digest = approved_text.digest(sidecar)
+        try:
+            approved_words.check_renderable(sidecar)
+        except approved_words.RenderRefused as exc:
+            raise CheckFailure(f"the approval run would refuse to render this sidecar: {exc}") from exc
         sidecar_files = {block.file for block in sidecar.blocks}
         base = _check_base(tree)
         plan_text = wording_check_clone.plan_text_for(plan_file, slug, plan is not None)

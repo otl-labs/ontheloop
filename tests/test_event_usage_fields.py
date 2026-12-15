@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import yaml
+
 from src.common import event_usage_fields as fields
 from src.common.ducklake_reader_client import VERB_FIELDS
 
@@ -11,6 +15,7 @@ _BY_VERB = {
     "session_startup_baseline": fields.STARTUP_BASELINE_FIELDS,
     "session_tree_rollup": fields.TREE_ROLLUP_FIELDS,
     "friction_signature_counts": fields.FRICTION_SIGNATURE_FIELDS,
+    "persona_runs_window": fields.PERSONA_RUN_FIELDS,
 }
 
 
@@ -23,3 +28,15 @@ def test_each_tuple_is_unique_and_precedes_the_stamps_in_verb_fields() -> None:
 def test_no_usage_column_carries_content_cost_or_a_summed_total() -> None:
     banned = ("content", "cost", "tokens_total")
     assert not [c for columns in _BY_VERB.values() for c in columns if any(b in c for b in banned)]
+
+
+_CONTRACT = Path(__file__).resolve().parents[1] / "docs" / "contracts" / "ducklake_telemetry_reader.yaml"
+
+
+def test_reader_contract_declares_the_persona_runs_verb() -> None:
+    contract = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
+    invariant = next(i for i in contract["audit_invariants"] if i.startswith("Persona runs verb"))
+    assert "persona_runs_window" in invariant
+    logged = [e for e in contract["amendment_log"] if "PLAN-persona-runs-read" in str(e.get("summary"))]
+    assert len(logged) == 1 and "persona_runs_window" in logged[0]["summary"]
+    assert logged[0]["change_class"] == "field_add" and logged[0]["semantic_break"] is False

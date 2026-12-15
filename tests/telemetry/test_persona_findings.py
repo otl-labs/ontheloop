@@ -59,7 +59,7 @@ def test_code_review_findings_block_yields_one_row_per_finding() -> None:
         assert (r.tenant_id, r.project_id, r.agent_run_id, r.agent_type) == ("t1", "p1", "run-1", "code-review")
         assert (r.definition_sha256, r.lane) == ("a" * 64, "in_session")
         assert (r.subject_sha, r.subject_dirty) == (SHA, True)
-        assert (r.parse_status, r.projection_version, r.source_event_id) == ("parsed", 2, "ev-1")
+        assert (r.parse_status, r.projection_version, r.source_event_id) == ("parsed", 3, "ev-1")
         assert "Two issues" not in repr(r)
 
 
@@ -244,9 +244,22 @@ def test_contract_fields_match_the_row() -> None:
     assert contract.fields is not None
     assert all(f.derivation is not None and f.derivation["timing"] == "read" for f in contract.fields.values())
     assert list(contract.fields) == [f.name for f in dataclasses.fields(FindingRow)]
-    assert PROJECTION_VERSION == 2
+    assert PROJECTION_VERSION == 3
 
 
 @pytest.mark.parametrize("name", ["code_review_two_findings.txt", "code_review_no_findings.txt"])
 def test_fixture_marker_is_last_line(name: str) -> None:
     assert _fixture(name).splitlines()[-1].startswith(BLOCK_MARKER)
+
+
+def test_the_projection_keeps_an_abbreviated_subject_sha() -> None:
+    def sha_of(value: str) -> str | None:
+        block = {"verdict": "PROCEED", "findings": [], "subject_sha": value, "subject_dirty": False}
+        rows = project_result(_identity(), text=BLOCK_MARKER + json.dumps(block))
+        return rows[0].subject_sha
+
+    assert sha_of("90b781b8") == "90b781b8"
+    assert sha_of("90b781b") == "90b781b"
+    assert sha_of("90b781") is None
+    assert sha_of("90B781B8") is None
+    assert sha_of("a" * 41) is None

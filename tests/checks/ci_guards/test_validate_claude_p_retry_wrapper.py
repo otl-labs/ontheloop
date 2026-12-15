@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.checks import registry
 from scripts.checks.ci_guards import validate_claude_p_retry_wrapper as subject
@@ -170,8 +171,20 @@ _PAIRED = (
 )
 
 
+def _agents(*sites: str) -> str:
+    """A config/agents.yaml whose one exempt row carries the given call_sites."""
+    row = {"id": "x", "host": "github_actions", "call_sites": list(sites)}
+    row["capture"] = {"state": "exempt", "decision": "238 cl.1", "withholds": "w", "bytes_at": "b"}
+    doc = {"hosts": ["github_actions"], "transports": [], "withheld_vocabulary": [], "surfaces": [row]}
+    return yaml.safe_dump(doc)
+
+
 def _tree(
-    tmp_path: Path, workflow: str | None = None, switch: str | None = _SWITCH, actions: dict[str, str] | None = None
+    tmp_path: Path,
+    workflow: str | None = None,
+    switch: str | None = _SWITCH,
+    actions: dict[str, str] | None = None,
+    agents: str | None = None,
 ) -> Path:
     (tmp_path / ".github" / "workflows").mkdir(parents=True)
     if workflow is not None:
@@ -183,6 +196,8 @@ def _tree(
     if switch is not None:
         (tmp_path / "config" / "telemetry").mkdir(parents=True)
         (tmp_path / "config" / "telemetry" / "capture.yaml").write_text(switch, encoding="utf-8")
+    if agents is not None:
+        (tmp_path / "config" / "agents.yaml").write_text(agents, encoding="utf-8")
     return tmp_path
 
 
@@ -223,36 +238,31 @@ class TestClaudePCapturePairing:
         problems = _pairing(tmp_path / "b", workflow=None)
         assert problems == ["ci_workflows entry names a workflow that does not exist: .github/workflows/agent.yml"]
 
-    def test_claude_yml_listed_in_either_list_fails(self, tmp_path: Path) -> None:
+    def test_claude_yml_in_ci_workflows_is_judged_like_any_workflow(self, tmp_path: Path) -> None:
         listed = (
             "enabled: true\nci_workflows:\n  - {workflow: .github/workflows/claude.yml, agent: ci_rca, content_policy: full}\n"
         )
-        assert "claude.yml appears in ci_workflows" in _pairing(tmp_path / "a", switch=listed)
-        (tmp_path / "b").mkdir()
-        exempt = "ci_uncaptured:\n  - {call_site: .github/workflows/claude.yml, reason: r, owner: rec-1}\n"
-        assert "claude.yml appears in ci_uncaptured" in _pairing(tmp_path / "b", switch=exempt)
+        root = _tree(tmp_path, switch=listed)
+        (root / ".github" / "workflows" / "claude.yml").write_text(_job("run: echo hi"), encoding="utf-8")
+        problems = subject._check_pairing(root)
+        assert problems == ["claude.yml: ci_workflows entry has no claude_p_retry.sh call-site job"]
 
     def test_a_pending_exemption_covers_an_action_only_job(self, tmp_path: Path) -> None:
         action = {"review/action.yml": "runs: {using: composite}\n", "review/run.sh": "scripts/ci/claude_p_retry.sh o -- x\n"}
         uses = _job("uses: ./.github/actions/review")
-        exempt = _SWITCH + "ci_uncaptured:\n  - {call_site: .github/actions/review, reason: r, owner: rec-4420}\n"
-        assert _pairing(tmp_path / "a", workflow=uses, switch=exempt, actions=action) == [
+        exempt = _agents(".github/actions/review")
+        assert _pairing(tmp_path / "a", workflow=uses, switch=_SWITCH, actions=action, agents=exempt) == [
             "agent.yml: ci_workflows entry has no claude_p_retry.sh call-site job"
         ]
-        bare = "enabled: true\nci_uncaptured:\n  - {call_site: .github/actions/review, reason: r, owner: rec-4420}\n"
-        assert _pairing(tmp_path / "b", workflow=uses, switch=bare, actions=action) == []
+        bare = "enabled: true\n"
+        assert _pairing(tmp_path / "b", workflow=uses, switch=bare, actions=action, agents=exempt) == []
         problems = _pairing(tmp_path / "c", workflow=uses, switch="enabled: true\n", actions=action)
         assert problems == ["agent.yml: job run runs claude -p but holds 0 capture steps, expected exactly one"]
 
-    def test_a_stale_or_ownerless_exemption_fails(self, tmp_path: Path) -> None:
-        stale = "enabled: true\nci_uncaptured:\n  - {call_site: .github/actions/gone, reason: r, owner: rec-4420}\n"
-        assert _pairing(tmp_path / "a", switch=stale) == [
-            "stale ci_uncaptured entry: .github/actions/gone is not a claude_p_retry.sh call site"
-        ]
-        action = {"review/run.sh": "scripts/ci/claude_p_retry.sh o -- x\n"}
-        ownerless = "enabled: true\nci_uncaptured:\n  - {call_site: .github/actions/review, reason: r, owner: someone}\n"
-        assert _pairing(tmp_path / "b", switch=ownerless, actions=action) == [
-            "ci_uncaptured entry for .github/actions/review has no rec-NNNN owner"
+    def test_a_stale_exemption_fails(self, tmp_path: Path) -> None:
+        stale = _agents(".github/actions/gone")
+        assert _pairing(tmp_path, switch="enabled: true\n", agents=stale) == [
+            "stale exemption: .github/actions/gone is not a claude_p_retry.sh call site (config/agents.yaml)"
         ]
 
     def test_an_unwrapped_call_in_an_action_is_flagged(self, tmp_path: Path) -> None:

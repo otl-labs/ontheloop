@@ -197,6 +197,7 @@ def project_event_table(
     *,
     map_iceberg_type: Callable[[str | None, str], str],
     include_prose: bool = False,
+    staged_path_rules: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Project a table_class: event contract's resolved fields into a history-only ops entry."""
     if ops_config.get("migration_columns"):
@@ -260,7 +261,22 @@ def project_event_table(
     }
     if table_rules:
         entry["table_rules"] = table_rules
+    if staged_path_rules:
+        entry["staged_path_rules"] = _staged_path_rules(table_id, staged_path_rules)
     return entry
+
+
+_STAGED_RULE_KEYS = frozenset({"mask_profile", "on_hit"})
+
+
+def _staged_path_rules(table_id: str, rules: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The contract's staged-path rules carried verbatim into the entry; an unknown key fails closed."""
+    out: dict[str, dict[str, Any]] = {}
+    for verb, rule in rules.items():
+        if not isinstance(rule, dict) or set(rule) != _STAGED_RULE_KEYS:
+            raise ValueError(f"{table_id}: governance.staged_path_rules.{verb} must carry exactly {sorted(_STAGED_RULE_KEYS)}")
+        out[verb] = dict(rule)
+    return out
 
 
 __all__ = ["project_event_table"]

@@ -101,6 +101,33 @@ def _assert_no_current_version_expiration_rule(block: str) -> None:
         )
 
 
+_STAGING_LOCAL = "local.transcript_staging_data_prefix"
+
+
+def _split_staging_rule(block: str) -> tuple[list[str], list[str]]:
+    """(governed rules, staging rules): Decision 303 cl.4 exempts only the rule naming the staging prefix local."""
+    rules = split_rule_blocks(block)
+    return [r for r in rules if _STAGING_LOCAL not in r], [r for r in rules if _STAGING_LOCAL in r]
+
+
+def _assert_staging_rule_exact(block: str) -> None:
+    """The one exempt rule is pinned exactly: any other shape, a second staging rule or a literal prefix fails."""
+    _, staging = _split_staging_rule(block)
+    assert len(staging) == 1, f"expected exactly one rule naming {_STAGING_LOCAL}, found {len(staging)}"
+    rule = staging[0]
+    assert re.search(r'\bid\s*=\s*"transcript-staging-expiry"', rule), "staging rule id changed"
+    assert re.search(r'\bstatus\s*=\s*"Enabled"', rule), "staging rule is not Enabled"
+    assert re.search(r'\bprefix\s*=\s*"\$\{local\.transcript_staging_data_prefix\}/"', rule), (
+        "staging prefix is not the local with a slash"
+    )
+    assert re.search(r"(?<!noncurrent_version_)\bexpiration\s*\{\s*days\s*=\s*7\s*\}", rule), (
+        "staging expiration is not days = 7"
+    )
+    assert re.search(r"noncurrent_version_expiration\s*\{\s*noncurrent_days\s*=\s*1\s*\}", rule), "noncurrent_days is not 1"
+    assert re.search(r"abort_incomplete_multipart_upload\s*\{\s*days_after_initiation\s*=\s*1\s*\}", rule), "abort is not 1"
+    assert "expired_object_delete_marker" not in rule, "S3 refuses expired_object_delete_marker beside days"
+
+
 _DEPLOY_RECORDS_PREFIX = "deploy-records/"
 _LOCAL_REF_RE = re.compile(r"^\$\{local\.(\w+)\}(.*)$", re.DOTALL)
 _RULE_PREFIX_RE = re.compile(r'\bprefix\s*=\s*"([^"]*)"')
@@ -193,12 +220,14 @@ class TestDataLakeLifecycleGoverned:
 
     def test_no_current_version_expiration_rule(self) -> None:
         block = _single_data_lake_lifecycle_block(tf_dir_file_texts(_TERRAFORM_PERSONAL_DIR))
-        _assert_no_current_version_expiration_rule(block)
+        governed, _ = _split_staging_rule(block)
+        _assert_no_current_version_expiration_rule("\n".join(governed))
+        _assert_staging_rule_exact(block)
 
     def test_expired_object_delete_marker_is_present(self) -> None:
         """PER-RULE: rec-3907's acceptance criterion 1 second half, now asserted on every rule."""
         block = _single_data_lake_lifecycle_block(tf_dir_file_texts(_TERRAFORM_PERSONAL_DIR))
-        assert_every_rule_has_expired_object_delete_marker(split_rule_blocks(block))
+        assert_every_rule_has_expired_object_delete_marker(_split_staging_rule(block)[0])
 
     def test_noncurrent_days_bound_to_snapshot_retain_days(self) -> None:
         """PER-RULE (the load-bearing reshape): the predecessor guard re.searched only the FIRST
@@ -209,7 +238,7 @@ class TestDataLakeLifecycleGoverned:
         from src.common.ducklake_maintenance import SNAPSHOT_RETAIN_DAYS
 
         block = _single_data_lake_lifecycle_block(tf_dir_file_texts(_TERRAFORM_PERSONAL_DIR))
-        assert_every_rule_noncurrent_days(split_rule_blocks(block), SNAPSHOT_RETAIN_DAYS)
+        assert_every_rule_noncurrent_days(_split_staging_rule(block)[0], SNAPSHOT_RETAIN_DAYS)
 
     def test_every_declared_data_prefix_local_is_covered_or_declared_excluded(self) -> None:
         file_texts = tf_dir_file_texts(_TERRAFORM_PERSONAL_DIR)
@@ -431,3 +460,87 @@ class TestDataLakeLifecycleRedCases:
         roster = {"ducklake_prod_data_prefix": "ducklake", "ducklake_smoke_data_prefix": "ducklake-neon-smoke"}
         with pytest.raises(AssertionError):
             assert_every_declared_prefix_covered(roster, block, {})
+
+
+_STAGING_RULE_TF = """
+  rule {
+    id     = "transcript-staging-expiry"
+    status = "Enabled"
+
+    filter {
+      prefix = "${local.transcript_staging_data_prefix}/"
+    }
+
+    expiration {
+      days = 7
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
+    }
+  }
+"""
+
+
+def _with_staging(staging_rule: str = _STAGING_RULE_TF, prod_rule: str = _PROD_RULE_TF) -> str:
+    return (
+        'resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {\n'
+        "  bucket = aws_s3_bucket.data_lake.id\n"
+        f"{prod_rule}\n{staging_rule}"
+        "}\n"
+    )
+
+
+class TestStagingRuleExemption:
+    """Decision 303 cl.4 / Decision 235 cl.1 (operator-approved): one exempt rule, pinned exactly."""
+
+    def test_good_configuration_passes_every_split_guard(self) -> None:
+        block = _single_data_lake_lifecycle_block({"main.tf": _with_staging()})
+        governed, staging = _split_staging_rule(block)
+        assert len(governed) == 1 and len(staging) == 1, "fixture does not split into one governed and one staging rule"
+        _assert_no_current_version_expiration_rule("\n".join(governed))
+        assert_every_rule_has_expired_object_delete_marker(governed)
+        assert_every_rule_noncurrent_days(governed, 30)
+        assert_every_rule_enabled(split_rule_blocks(block))
+        assert_every_rule_prefix_derived_with_trailing_slash(split_rule_blocks(block))
+        _assert_staging_rule_exact(block)
+
+    def test_current_version_expiration_on_another_rule_still_trips(self) -> None:
+        prod = _PROD_RULE_TF.replace(
+            "expired_object_delete_marker = true", "expired_object_delete_marker = true\n      days = 45"
+        )
+        block = _single_data_lake_lifecycle_block({"main.tf": _with_staging(prod_rule=prod)})
+        governed, _ = _split_staging_rule(block)
+        with pytest.raises(AssertionError):
+            _assert_no_current_version_expiration_rule("\n".join(governed))
+
+    def test_staging_rule_shape_drift_trips(self) -> None:
+        drifted = {
+            "days other than 7": _STAGING_RULE_TF.replace("days = 7", "days = 30"),
+            "noncurrent days other than 1": _STAGING_RULE_TF.replace("noncurrent_days = 1", "noncurrent_days = 30"),
+            "literal prefix": _STAGING_RULE_TF.replace('"${local.transcript_staging_data_prefix}/"', '"transcript-staging/"'),
+            "disabled": _STAGING_RULE_TF.replace('"Enabled"', '"Disabled"'),
+            "delete marker added": _STAGING_RULE_TF.replace("days = 7", "days = 7\n      expired_object_delete_marker = true"),
+            "second staging rule": _STAGING_RULE_TF + _STAGING_RULE_TF.replace("transcript-staging-expiry", "extra"),
+        }
+        for label, rule in drifted.items():
+            block = _single_data_lake_lifecycle_block({"main.tf": _with_staging(rule)})
+            with pytest.raises(AssertionError):
+                _assert_staging_rule_exact(block)
+            assert label
+
+    def test_exemption_does_not_reach_a_rule_without_the_staging_local(self) -> None:
+        rule = _STAGING_RULE_TF.replace("transcript-staging-expiry", "other-expiry").replace(
+            "transcript_staging_data_prefix", "ducklake_smoke_data_prefix"
+        )
+        block = _single_data_lake_lifecycle_block({"main.tf": _with_staging(rule)})
+        governed, staging = _split_staging_rule(block)
+        assert len(governed) == 2 and staging == []
+        with pytest.raises(AssertionError):
+            _assert_no_current_version_expiration_rule("\n".join(governed))
+        with pytest.raises(AssertionError):
+            _assert_staging_rule_exact(block)

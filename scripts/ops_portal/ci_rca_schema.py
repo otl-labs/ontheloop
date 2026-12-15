@@ -17,7 +17,8 @@ from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from scripts.ops_portal._common import _AWS_REGION, ROOT
+from scripts.ops_portal._common import _AWS_REGION
+from scripts.paths import current
 
 _CI_RCA_VALID_MODES = frozenset({"warn", "strict"})
 _WHY_CHAIN_SYSTEMIC_KEYWORDS = frozenset(
@@ -293,7 +294,7 @@ def _load_and_verify_bundle(evidence_bundle_ref: dict) -> dict | None:
 
     # Search standard emit dirs for the bundle file
     candidates = [
-        ROOT / "logs" / ".ci-rca-evidence-pending" / f"{sha256}.json",
+        current().project_root / "logs" / ".ci-rca-evidence-pending" / f"{sha256}.json",
     ]
     # CIRCA-01: env-parameterised, sha-keyed emit-dir candidate. A single BUNDLE_LOCAL_PATH
     # cannot cover multi-failure CI runs where the evidence step emits N bundles (N shas) to

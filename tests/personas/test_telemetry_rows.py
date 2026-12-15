@@ -88,3 +88,15 @@ def test_entry_imports_no_writer_or_network_module():
         "src.telemetry_client",
     )
     assert not [n for n in names if n in banned or "writer" in n or "append" in n], names
+
+
+def test_rows_document_never_carries_transcripts():
+    from scripts.personas import telemetry_send
+
+    sendable = {name for name, _ in telemetry_send.TABLES}
+    for name in LITELLM_BUILDERS:
+        mapped = lp.map_run(_events(name), HOST_RUN.encode())
+        assert isinstance(mapped, lp.Mapped)
+        tables = {batch["table"] for batch in entry.rows_document(mapped)["batches"]}
+        assert tables <= sendable and "telemetry_transcripts" not in tables, name
+    assert "telemetry_transcripts" not in sendable

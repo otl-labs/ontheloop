@@ -16,10 +16,10 @@ class TestLoadSourceRegistry:
         """load_source_registry()'s entry count matches an independent raw-text scan of
         source_registry.yaml (regex, not yaml.safe_load -- catches a loader bug that a
         second yaml.safe_load() cross-check could not), and canonical_ids have no dupes."""
-        from scripts.ops_portal.rec_write_guidance import _DEFAULT_REGISTRY, load_source_registry
+        from scripts.ops_portal.rec_write_guidance import _default_registry, load_source_registry
 
         entries = load_source_registry()
-        raw_text = _DEFAULT_REGISTRY.read_text(encoding="utf-8")
+        raw_text = _default_registry().read_text(encoding="utf-8")
         raw_count = len(re.findall(r"^\s*-\s*canonical_id:\s*\S+", raw_text, re.MULTILINE))
         assert len(entries) == raw_count
 

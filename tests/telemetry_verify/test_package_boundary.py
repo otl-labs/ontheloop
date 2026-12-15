@@ -21,6 +21,7 @@ _ALLOWED_MODULES = {
     "scripts.rec_episode",
     "scripts.checks.contracts.validate_telemetry_field_realization",
     "scripts.telemetry_capture.read_route",
+    "scripts.paths",
 }
 _FORBIDDEN = (
     "duckdb",

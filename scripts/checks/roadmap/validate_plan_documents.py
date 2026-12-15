@@ -8,10 +8,16 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from scripts.checks import _common, registry
-from scripts.checks.roadmap import _plan_category_verdicts, _plan_critique_end, _plan_rescout_wiring, _plan_sidecar_approval
+from scripts.checks.roadmap import (
+    _plan_category_verdicts,
+    _plan_critique_end,
+    _plan_render_refusal,
+    _plan_rescout_wiring,
+    _plan_sidecar_approval,
+)
+from scripts.paths import role, role_rel
 from scripts.roadmap import approved_text_provenance as prov
 
-_NON_BEHAVIOR_PREFIXES = ("tests/", "docs/plans/")
 _DOCUMENTATION_SUFFIXES = {".md", ".rst", ".txt"}
 
 # Two independently pinned floors (PLAN-vp-expected-literal-carrier split this from one shared
@@ -149,7 +155,9 @@ def _behavior_scope_files(doc: Any) -> list[str]:
     return [
         entry.file
         for entry in doc.scope
-        if entry.action != "Delete" and not entry.file.startswith(_NON_BEHAVIOR_PREFIXES) and not _is_documentation(entry.file)
+        if entry.action != "Delete"
+        and not entry.file.startswith(("tests/", role_rel("plans")))
+        and not _is_documentation(entry.file)
     ]
 
 
@@ -191,7 +199,7 @@ def validate_plan_documents(
     """
     print("\n=== Plan document schema validation ===")
 
-    target_dir = plans_dir if plans_dir is not None else _common.ROOT / "docs" / "plans"
+    target_dir = plans_dir if plans_dir is not None else role("plans")
     plan_paths = sorted(target_dir.glob("PLAN-*.yaml"))
     if not plan_paths:
         print("  PASS: no PLAN-*.yaml files to validate.")
@@ -244,6 +252,7 @@ def validate_plan_documents(
                 approval_failures, approval_advisories = _approval_gaps(path, doc, wording_base, in_push, deadline)
                 errors += approval_failures
                 advisories += approval_advisories
+            errors += _plan_render_refusal.run(path, doc, _common.ROOT, sidecar_slugs)
             (errors if on_plan_pr else advisories).extend(gaps)
             if path.name in added_names:
                 span = context_block_lines(path)

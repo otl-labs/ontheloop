@@ -1,4 +1,4 @@
-"""Source-registry CI guard: schedule.yaml agent names + the complete producer-module scan set's
+"""Source-registry CI guard: the complete producer-module scan set's
 hardcoded source string literals (Decision 104, extended by Decision 124, widened by
 PLAN-convergence-health-prod-drift-red / Decision 170)."""
 
@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 
 # The COMPLETE scan set (constraints: exactly this list, never scripts/** wholesale -- src/ and
 # tests/ carry unrelated "source": "..." keys (layer, mock, custom-source) that would
@@ -50,9 +51,7 @@ def _resolve_scanned_paths(root: Path) -> list[Path]:
 
 @registry.register("check_source_registry", owner="platform")
 def check_source_registry(failed: list[str]) -> None:
-    """Verify that all agent names in schedule.yaml are registered canonical_ids.
-
-    Also scans every module in SCANNED_PATHS (the portal surface plus the enumerated producer
+    """Scan every module in SCANNED_PATHS (the portal surface plus the enumerated producer
     modules that file/close recs -- see that constant's docstring) for hardcoded source string
     literals and verifies each is registered. Wired into run_python_checks() -- runs on presubmit
     (pre=True, pre_globs=None -- ungated, so no scanned path can skip the fast tier regardless of
@@ -64,7 +63,7 @@ def check_source_registry(failed: list[str]) -> None:
 
     print("\n=== Source registry CI guard ===")
 
-    registry_path = _common.ROOT / "config" / "agent" / "data_quality" / "source_registry.yaml"
+    registry_path = _common.ROOT / role_rel("source_registry")
     if not registry_path.exists():
         print(f"  FAIL: {registry_path} not found -- create source_registry.yaml first")
         failed.append("Source registry CI guard")
@@ -75,16 +74,6 @@ def check_source_registry(failed: list[str]) -> None:
     valid_ids: set[str] = {e["canonical_id"] for e in registry_data.get("entries", [])}
 
     violations: list[str] = []
-
-    schedule_path = _common.ROOT / ".github" / "agents" / "schedule.yaml"
-    if schedule_path.exists():
-        schedule_data = _yaml.safe_load(schedule_path.read_text(encoding="utf-8"))
-        for agent in schedule_data.get("agents", []):
-            name = agent.get("name", "")
-            if name and name not in valid_ids:
-                violations.append(f"schedule.yaml agent name '{name}' not in source_registry.yaml")
-    else:
-        print(f"  WARNING: {schedule_path} not found -- skipping agent name check")
 
     scanned_files = [p for p in _resolve_scanned_paths(_common.ROOT) if p.exists()]
 
@@ -109,6 +98,6 @@ def check_source_registry(failed: list[str]) -> None:
         failed.append("Source registry CI guard")
     else:
         print(
-            f"  PASS: all agent names and {literal_count} hardcoded source value(s) registered "
+            f"  PASS: {literal_count} hardcoded source value(s) registered "
             f"({len(valid_ids)} entries, {len(scanned_files)} files scanned)"
         )

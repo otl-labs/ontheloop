@@ -14,12 +14,13 @@ from pathlib import Path
 from typing import Any
 
 from scripts import contract_rules
-from scripts.checks import _common, registry
+from scripts.checks import registry
 from scripts.checks.contracts import _rule_ratchet
+from scripts.paths import CONTRACTS_REL, current
 
 
 def temporary_exemptions(root: Path) -> list[tuple[str, str, str, dict[str, Any]]]:
-    contracts = root / "docs" / "contracts"
+    contracts = root / CONTRACTS_REL
     found: list[tuple[str, str, str, dict[str, Any]]] = []
     for table in _rule_ratchet.in_scope_tables(root):
         intents = contract_rules.read_intents(
@@ -56,7 +57,7 @@ def lapsed_errors(root: Path, today: dt.date) -> tuple[list[str], int]:
 def validate_temporary_exemption_review(failed: list[str], *, root: Path | None = None, today: dt.date | None = None) -> None:
     """Fail when a temporary write-time exemption's review_by date is in the past (UTC)."""
     print("\n=== Temporary exemption review ===")
-    root = root if root is not None else _common.ROOT
+    root = root if root is not None else current().project_root
     today = today if today is not None else dt.datetime.now(dt.timezone.utc).date()
     try:
         errors, examined = lapsed_errors(root, today)

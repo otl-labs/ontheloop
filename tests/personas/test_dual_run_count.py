@@ -187,3 +187,116 @@ def test_an_unstable_in_session_head_counts_as_a_changed_variance_head() -> None
         ],
     )
     assert _window([shared], []).variance["heads_changed"] == 1
+
+
+def _round(ref: str, verdict: str, event: str | None, **over: Any) -> Review:
+    findings = (Finding("a.py", 10, "High"),) * (verdict == "REVISE")
+    return _rev(ref, verdict, findings, source_event_id=event, **over)
+
+
+def _pair(in_session: list[Review], row: Any = COUNTING) -> Any:
+    head = HeadFacts(
+        sha="h1",
+        committed_at=200.0,
+        in_session=in_session,
+        actions=[_rev("litellm:gha:1/1/run/1/run", "PROCEED")],
+        actions_created_at=201.0,
+    )
+    pr = _pr(1, [head])
+    ctx = pairing.Context(row, ("agent/", "claude/", "ccr-"), lambda _t: "enabled")
+    return pairing.pair_head(pr, head, ctx), pr, ctx
+
+
+def test_a_repeat_on_another_served_model_is_not_read_as_the_heads_repeat() -> None:
+    original = _round("zz-original", "PROCEED", "01A", served_model="opus")
+    repeat = _round("aa-repeat", "REVISE", "01B", served_model="sonnet")
+    result, pr, ctx = _pair([repeat, original])
+    assert result.skip_reason is None and result.in_session_run_ref == "zz-original"
+    assert result.detail["variance_changed"] is False and result.detail["repeats"] is False
+    assert result.detail["in_session_dropped"] == 1
+    reads = count.count_window(tool.pair_window([pr], ctx), COUNTING, START, [], 10_000.0)
+    assert reads.variance["heads_changed"] == 0 and reads.variance["in_session_dropped_heads"] == 1
+    same = _round("aa-repeat", "REVISE", "01B", served_model="opus")
+    again, _, _ = _pair([same, original])
+    assert again.skip_reason == "unstable" and again.detail["variance_changed"] is True
+    assert "in_session_dropped" not in again.detail
+
+
+def test_a_repeat_on_another_definition_is_dropped() -> None:
+    original = _round("o", "PROCEED", "01A")
+    other_def = _round("r1", "REVISE", "01B", definition_sha256="e" * 64)
+    no_model = _round("r2", "REVISE", "01C", served_model=None)
+    result, _, _ = _pair([original, other_def, no_model])
+    assert result.skip_reason is None and result.in_session_run_ref == "o"
+    assert result.detail["in_session_dropped"] == 2 and result.detail["repeats"] is False
+
+
+def test_the_original_is_the_earliest_usable_final_text() -> None:
+    early_unusable = _round("u", "PROCEED", "01A", served_model="other", parsed=False)
+    original = _round("o", "PROCEED", "01B")
+    untimed = _round("t", "REVISE", None, served_model="x")
+    repeat = _round("r", "PROCEED", "01C")
+    head = HeadFacts("h", 1.0, in_session=[repeat, untimed, original, early_unusable])
+    kept, dropped = pairing.original_rounds(head)
+    assert [r.run_ref for r in kept] == ["o", "r"] and dropped == 2
+    review, why = pairing.in_session_side(HeadFacts("h", 1.0, in_session=[repeat, original]))
+    assert (review.run_ref if review else None, why) == ("o", None)
+
+
+def test_the_plan_critic_row_reads_the_same_filter() -> None:
+    row = registration.parse_row(REG_TEXT, "plan_critic")
+    assert pairing.require_clean(row) is True
+    original = _round("o", "PROCEED", "01A")
+    repeat = _round("r", "REVISE", "01B", served_model="sonnet")
+    review, why = pairing.in_session_side(
+        HeadFacts("h", 1.0, in_session=[repeat, original]), require_clean=pairing.require_clean(row)
+    )
+    assert (review.run_ref if review else None, why) == ("o", None)
+    doc = yaml.safe_load(REG_TEXT)["personas"]
+    for name in ("code_reviewer", "decision_scout", "plan_critic"):
+        assert "original round" in doc[name]["skip_reason_meaning"]["unstable"]
+
+
+def test_an_anchor_without_served_model_is_kept() -> None:
+    original = _round("o", "PROCEED", "01A", served_model=None)
+    same = _round("r1", "PROCEED", "01B", served_model=None)
+    other = _round("r2", "REVISE", "01C", served_model="opus")
+    result, _, _ = _pair([original, same, other])
+    assert result.in_session_run_ref == "o" and result.detail["in_session_dropped"] == 1
+    assert result.detail["repeats"] is True and result.detail["variance_changed"] is False
+
+
+def test_the_review_builders_carry_source_event_id() -> None:
+    import dataclasses
+
+    from scripts.personas.dual_run import plan_pairing
+
+    rows = [
+        dataclasses.replace(
+            _fr("a.py:1"), kind="verdict", verdict="PROCEED", subject_sha="a" * 40, run_ref=ref, source_event_id=event
+        )
+        for ref, event in (("r1", "01AAA"), ("r2", "01BBB"))
+    ]
+    got = tool.reviews_by_head(rows, "code_reviewer", "in_session")["a" * 40]
+    assert [r.source_event_id for r in got] == ["01AAA", "01BBB"]
+    plan = plan_pairing.reviews(rows, "code_reviewer", "in_session", lambda r: r.subject_sha, ("PROCEED", "REVISE"))
+    assert [r.source_event_id for r in plan["a" * 40]] == ["01AAA", "01BBB"]
+
+
+def test_a_dirty_row_is_no_repeat() -> None:
+    original = _round("o", "PROCEED", "01A")
+    dirty = _round("d", "REVISE", "01B", dirty=True)
+    result, _, _ = _pair([original, dirty])
+    assert result.detail["repeats"] is False and result.detail["variance_changed"] is False
+
+
+def test_the_read_back_json_prints_in_session_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.personas.dual_run import records
+
+    monkeypatch.setattr(records, "load_records", lambda *a, **k: records.Records())
+    result, pr, ctx = _pair([_round("o", "PROCEED", "01A", served_model="opus"), _round("r", "REVISE", "01B")])
+    reg = registration.Registration("code_reviewer", COUNTING, "x", ())
+    out = tool.read_back(None, reg, tool.pair_window([pr], ctx), window={}, until=10_000.0, main_resets=[], judge_tree=None)  # type: ignore[arg-type]
+    head = out["prs"][0]["heads"][0]
+    assert head["in_session_dropped"] == 1 and head["outcome"] != "unstable"
+    assert out["variance"]["in_session_dropped_heads"] == 1

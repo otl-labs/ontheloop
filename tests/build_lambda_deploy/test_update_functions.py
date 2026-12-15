@@ -4,6 +4,7 @@ tests/test_build_lambda_deploy.py, rec-2709 Wave 12).
 
 import json
 import types
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -25,8 +26,8 @@ pytestmark = pytest.mark.unit
 
 
 class TestUpdateLambdaFunctions:
-    """Tests for the update_lambda_functions deploy path (prod class: dispatcher,
-    findings-processor).
+    """Tests for the update_lambda_functions deploy path (prod class: the workflow
+    dispatcher).
 
     T2.43: the prod (only_ducklake=False) path now ALSO writes a deploy-records/prod/<fn>.json
     record per function, mirroring the T2.38 ducklake path -- update-function-code THEN (on
@@ -125,10 +126,31 @@ class TestUpdateLambdaFunctions:
             assert exc_info.value.code == 1
 
     def test_lambda_function_names_constant(self):
-        """All expected Lambda function names are present."""
-        assert "agent-platform-scheduled-agent-dispatcher" in _LAMBDA_FUNCTION_NAMES
-        assert "agent-platform-findings-processor" in _LAMBDA_FUNCTION_NAMES
-        assert "agent-platform-workflow-dispatcher" in _LAMBDA_FUNCTION_NAMES
+        """Only the workflow dispatcher is a prod-class function."""
+        assert _LAMBDA_FUNCTION_NAMES == ["agent-platform-workflow-dispatcher"]
+
+    def test_retired_scheduled_agent_functions_are_not_deployed(self):
+        """Decision 302: neither retired scheduled-agent function is built, deployed or listed."""
+        import yaml
+
+        root = Path(__file__).resolve().parents[2]
+        retired_functions = (
+            "agent-platform-scheduled-agent-dispatcher",
+            "agent-platform-findings-processor",
+        )
+        retired_handlers = (
+            "src/data/handlers/scheduled_agent_handler.py",
+            "src/data/handlers/findings_processor_handler.py",
+        )
+        manifest = yaml.safe_load((root / "src/lambdas/data-pipeline/manifest.yaml").read_text(encoding="utf-8"))
+        contract = yaml.safe_load((root / "docs/contracts/build-lambda.yaml").read_text(encoding="utf-8"))
+        prod_functions = contract["deploy_targets"]["prod_functions"]
+        for name in retired_functions:
+            assert name not in _LAMBDA_FUNCTION_NAMES
+            assert name not in manifest["functions"]
+            assert name not in prod_functions
+        for handler in retired_handlers:
+            assert handler not in manifest["handlers"]
 
     def test_prod_path_writes_deploy_records_to_prod_prefix(self):
         """T2.43: the prod path (only_ducklake=False, default) now writes deploy-records/prod/<fn>.json

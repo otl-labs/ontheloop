@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
+from scripts.checks.contracts.validate_telemetry_field_realization import canonical_tables
 from scripts.ducklake_smoke import core, lambda_ec_gates, lambda_telemetry_gates
 from src.common.ducklake_event_read_verbs import EVENT_READS
 from src.common.ducklake_reader_client import VERB_FIELDS
@@ -23,7 +24,6 @@ _FUNCTION_NAME = "agent-platform-ducklake-telemetry-reader"
 _PROD_META_SCHEMA = "ducklake_telemetry"
 _LOGIN = "ducklake_telemetry_reader"
 _SERVED = frozenset(EVENT_READS) - {"transcript_content"}
-_TABLES = frozenset({"telemetry_sessions", "telemetry_observations", "telemetry_transcripts", "telemetry_agents"})
 _OPS_VERB = "open_recs_tally"
 _USAGE_VERBS = (
     "model_usage_rollup",
@@ -32,6 +32,7 @@ _USAGE_VERBS = (
     "session_tree_rollup",
     "friction_signature_counts",
 )
+_UNREGISTERED_PERSONA = "not-a-registered-persona"
 _SUCCESS = (
     "LAMBDA_TELEMETRY_READER OK unsigned=403 describe=200 attach_check=ok query_ops=400 content=400 direct_invoke=denied"
 )
@@ -123,7 +124,7 @@ def _check_reads(url: str, profile: str | None, region: str) -> None:
     )
     rows = health.get("rows")
     tables = {row.get("table_name") for row in rows if isinstance(row, dict)} if isinstance(rows, list) else set()
-    if tables != _TABLES:
+    if tables != frozenset(canonical_tables()):
         raise _fail(f"telemetry_health_count named {len(tables)} tables (want the four event tables)")
     today = datetime.now(timezone.utc).date()
     window = {"day_from": (today - timedelta(days=1)).isoformat(), "day_to": today.isoformat()}
@@ -139,6 +140,25 @@ def _check_reads(url: str, profile: str | None, region: str) -> None:
             set(row) != set(cast(tuple[str, ...], VERB_FIELDS[verb])) for row in usage_rows
         ):
             raise _fail(f"{verb} rows do not carry exactly the declared columns")
+    _check_persona_runs(url, profile, region, today.isoformat())
+
+
+def _check_persona_runs(url: str, profile: str | None, region: str, today: str) -> None:
+    """persona_runs_window over today only (one UTC day keeps the production read small), then a refused persona."""
+
+    def read(persona: str) -> Any:
+        params = {"persona": persona, "day_from": today, "day_to": today}
+        return _invoke(url, {"action": "named_read", "verb": "persona_runs_window", "params": params}, profile, region)
+
+    body = _expect_ok(read("all"), "persona_runs_window")
+    rows = body.get("rows")
+    columns = set(cast(tuple[str, ...], VERB_FIELDS["persona_runs_window"]))
+    if not isinstance(rows, list) or any(set(row) != columns for row in rows):
+        raise _fail("persona_runs_window rows do not carry exactly the declared columns")
+    bad = read(_UNREGISTERED_PERSONA)
+    if _UNREGISTERED_PERSONA in bad.text:
+        raise _fail(f"an unregistered persona was echoed status={bad.status_code}")
+    _expect_400(bad, "unregistered persona", "named_read_input")
 
 
 def _check_sessions(url: str, profile: str | None, region: str) -> None:

@@ -99,6 +99,10 @@ def _check_describe(url: str, profile: str | None, region: str, *, binding: _Bin
     catalog = body.get("catalog")
     if not isinstance(actions, list) or not {"describe", "attach_check"} <= set(actions):
         raise _fail("describe actions missing describe or attach_check")
+    if binding is _PRODUCTION:
+        if "ingest_staged_transcripts" not in actions:
+            raise _fail("describe actions missing ingest_staged_transcripts")
+        print("TELEMETRY_INGEST_VERB_LISTED_OK")
     if not isinstance(catalog, dict) or catalog.get("meta_schema") != binding.meta_schema:
         raise _fail(f"describe meta_schema is not the {binding.label} schema")
     if catalog.get("data_path_is_smoke") is not binding.smoke:
@@ -241,6 +245,24 @@ def _check_self_only(url: str, profile: str | None, region: str) -> None:
     print("TELEMETRY_SELF_ONLY_OK")
 
 
+def _check_staging_disabled(url: str, profile: str | None, region: str) -> None:
+    payload = {
+        "action": "ingest_staged_transcripts",
+        "project_ref": "smoke-twin",
+        "run_id": "1",
+        "run_attempt": 1,
+        "job": "run",
+        "route": "twin",
+    }
+    resp = _invoke(url, payload, profile, region)
+    if resp.status_code != 403 or _error_type(resp) != "staging_disabled":
+        raise _fail(
+            f"ingest_staged_transcripts on the twin status={resp.status_code} error_type={_error_type(resp)} "
+            f"{_diagnostics(resp)} (want 403 staging_disabled)"
+        )
+    print("TELEMETRY_STAGING_DISABLED_OK")
+
+
 def _run(*, role: str, function_name: str, label: str, profile: str | None, region: str) -> None:
     url = core._function_url(role)
     _check_unsigned(url, profile, region)
@@ -254,6 +276,7 @@ def _run(*, role: str, function_name: str, label: str, profile: str | None, regi
     project_ref = _check_project_fan_out(url, profile, region)
     _check_probe(url, profile, region)
     _check_self_only(url, profile, region)
+    _check_staging_disabled(url, profile, region)
     from scripts.ducklake_smoke import lambda_telemetry_append_gates  # noqa: PLC0415 -- it imports this module's helpers
 
     lambda_telemetry_append_gates.lambda_telemetry_append(url, project_ref, profile=profile, region=region)
