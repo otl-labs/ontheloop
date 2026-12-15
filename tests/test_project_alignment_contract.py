@@ -173,7 +173,7 @@ class TestRoadmap:
     def test_t4_29_c5_bracket_marks_ready_on_the_sign_off(self) -> None:
         c5 = _criterion(_tier_items()["T4.29"], "c5")
         text = " ".join(c5["text"].split())
-        assert c5["status"] == "open"
+        assert c5["status"] == "met"
         bracket = text[text.index("[Amendment 2026-10-24, PLAN-project-alignment") :]
         assert "only on the operator's alignment sign-off" in bracket
 
