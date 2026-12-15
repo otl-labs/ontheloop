@@ -7,6 +7,7 @@ merge base, so the red-before run fails by assertion, never by collection error.
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path
 from unittest import mock
@@ -86,3 +87,32 @@ def test_pathspecs_resolve_lazily() -> None:
         with pytest.raises(ValueError, match="no role"):
             list(mod.DUCKLAKE_SOURCE_PATHSPECS)
         assert "field_semantics" in repr(mod.DUCKLAKE_SOURCE_PATHSPECS)
+
+
+def _strays(tracked: list[str], allowed: list[str]) -> list[str]:
+    def admitted(path: str) -> bool:
+        return any(path == a or (a.endswith("/") and path.startswith(a)) for a in allowed)
+
+    return [path for path in tracked if not admitted(path)]
+
+
+def _role_paths() -> list[str]:
+    from scripts.paths import role_rel, role_table
+
+    return [role_rel(name) for name, row in role_table().items() if row.root == "project"]
+
+
+def test_stray_file_is_reported() -> None:
+    allowed = ["config/ops_verbs/field_semantics.yaml", "config/lambda/ducklake/"]
+    tracked = ["config/ops_verbs/field_semantics.yaml", "config/lambda/ducklake/version.yaml", "config/ops_verbs/stray.yaml"]
+    assert _strays(tracked, allowed) == ["config/ops_verbs/stray.yaml"]
+
+
+def test_watched_config_folders_hold_only_role_files_or_assets() -> None:
+    folders = [spec for spec in DUCKLAKE_SOURCE_PATHSPECS if spec.startswith("config/")]
+    assert folders
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", *folders], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", check=True
+    ).stdout.split()
+    assert tracked
+    assert _strays(tracked, [*_role_paths(), *_config_assets()]) == []

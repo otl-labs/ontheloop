@@ -53,7 +53,7 @@ class TestGatedEntryInputClosures:
         the ops_*.yaml-only gate covered."""
         assert {
             "docs/contracts/**",
-            "config/lambda/ducklake/field_semantics.static.yaml",
+            "config/ops_verbs/field_semantics.static.yaml",
             "src/schemas/**",
             "scripts/schema_to_field_semantics.py",
             "scripts/contracts.py",
@@ -72,7 +72,7 @@ class TestGatedEntryInputClosures:
 # closure (module-scope AND the deferred imports its body always executes).
 _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
     "validate_reconcile_pending_gate": (
-        "config/lambda/ducklake/field_semantics.static.yaml",
+        "config/ops_verbs/field_semantics.static.yaml",
         "docs/contracts/ops_recommendations.yaml",
         "scripts/schema_to_field_semantics.py",
         "scripts/field_semantics_event_projection.py",

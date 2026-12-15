@@ -2,7 +2,7 @@
 
 Replaces the retired suffix-matching naming-convention predicate action_merge_ops used to
 discover which tables the production compaction cadence touches with catalog enumeration crossed
-against a declared per-class, per-verb policy matrix (config/lambda/ducklake/
+against a declared per-class, per-verb policy matrix (config/ops_verbs/
 field_semantics.static.yaml -> maintenance_policy).
 
 Every table is classified via the SAME registry the runtime already carries -- field_semantics'
@@ -130,7 +130,7 @@ def load_policy(semantics: dict[str, Any] | None = None) -> dict[str, dict[str, 
     if not policy:
         raise DuckLakeMaintenanceScopeError(
             "adapters.ducklake.maintenance_policy is absent from field_semantics.yaml -- edit "
-            "config/lambda/ducklake/field_semantics.static.yaml and regenerate via "
+            "config/ops_verbs/field_semantics.static.yaml and regenerate via "
             "scripts.schema_to_field_semantics (never hand-edit field_semantics.yaml)"
         )
     return policy

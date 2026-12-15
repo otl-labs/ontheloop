@@ -28,8 +28,8 @@ NEW_ROLES = {
     "audit_prompts": "docs/audit-prompts/",
     "data_quality": "config/agent/data_quality/",
     "docs_claude_md": "docs/CLAUDE.md",
-    "field_semantics": "config/lambda/ducklake/field_semantics.yaml",
-    "field_semantics_static": "config/lambda/ducklake/field_semantics.static.yaml",
+    "field_semantics": "config/ops_verbs/field_semantics.yaml",
+    "field_semantics_static": "config/ops_verbs/field_semantics.static.yaml",
     "parser_versions": "config/telemetry/parser_versions.yaml",
     "prompt_compliance": "scripts/prompt_compliance.py",
     "readme": "README.md",
@@ -77,7 +77,7 @@ def test_contract_names_are_byte_identical() -> None:
     assert validate_persona_contracts._INDEX_REL == "docs/contracts/executor-personas.yaml"
     assert validate_telemetry_metadata_keys._REGISTRY_REL == "docs/contracts/telemetry-metadata-keys.yaml"
     assert _rule_ratchet.registry_rel() == "config/agent/data_quality/source_registry.yaml"
-    assert _rule_ratchet.field_semantics_rel() == "config/lambda/ducklake/field_semantics.yaml"
+    assert _rule_ratchet.field_semantics_rel() == "config/ops_verbs/field_semantics.yaml"
 
 
 def test_contracts_checks_follow_active_project(
