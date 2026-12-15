@@ -212,3 +212,12 @@ class TestMirrorMapChannel:
         with patch("scripts.test_coverage_checker.ROOT", tmp_path):
             hits = ag._mirror_map_channel(["scripts/ops_data_portal.py"], tmp_path)
         assert hits == {"tests/ops_data_portal/test_write.py", "tests/ops_data_portal/nested/test_retry.py"}
+
+
+class TestDottedName:
+    def test_paths_map_to_dotted_modules_or_none(self) -> None:
+        assert ag._dotted_name("tests/fixtures/helper.py") == "tests.fixtures.helper"
+        assert ag._dotted_name("suite/pkg/__init__.py") == "suite.pkg"
+        assert ag._dotted_name("notes.txt") is None
+        assert ag._dotted_name("tests/bad-name/helper.py") is None
+        assert ag._dotted_name("__init__.py") is None

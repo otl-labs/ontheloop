@@ -513,3 +513,21 @@ class TestCli:
             runpy.run_module("scripts.checks.deps.fast_tier_env", run_name="__main__")
 
         assert exc.value.code == 2
+
+
+class TestUnresolvableProject:
+    def test_ensure_env_maps_a_missing_project_to_the_env_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(fte.FastTierEnvError, match="cannot be resolved"):
+            fte.ensure_env(tmp_path, cache_root=tmp_path / "cache")
+
+    def test_reexec_reports_a_missing_project_and_exits_1(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit) as exc:
+            fte.reexec_pre_if_needed(["validate", "--pre"], {})
+        assert exc.value.code == 1
+        assert "no project root resolves" in capsys.readouterr().err

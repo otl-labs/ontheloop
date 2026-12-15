@@ -66,6 +66,7 @@ def test_missing_key_or_file_is_undeclared_with_a_reason(tmp_path: Path) -> None
         '["x/../tests"]',
         '["tests/./unit"]',
         '["tests//unit"]',
+        '["././"]',
     ],
 )
 def test_bad_entries_are_invalid_with_a_reason(tmp_path: Path, entries: str) -> None:

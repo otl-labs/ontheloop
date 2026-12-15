@@ -598,3 +598,19 @@ class TestCountTestModules:
 
     def test_returns_zero_when_tests_dir_absent(self, tmp_path) -> None:
         assert sb.count_test_modules(root=tmp_path) == 0
+
+
+def test_census_is_zero_without_a_reachable_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.checks import _common
+    from scripts.paths import ProjectRootNotFound
+
+    def unreachable(name: str) -> Path:
+        raise ProjectRootNotFound(name)
+
+    monkeypatch.setattr(_common, "__getattr__", unreachable, raising=False)
+    assert sb.count_test_modules() == 0
+
+
+def test_cli_exits_two_when_testpaths_are_undeclared(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert sb.main(["--root", str(tmp_path), "--paths", "a.py"]) == 2
+    assert "testpaths" in capsys.readouterr().out

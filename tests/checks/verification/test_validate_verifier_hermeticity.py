@@ -130,3 +130,18 @@ class TestVerifierHermeticity:
         with patch("scripts.checks._common.ROOT", tmp_path):
             validate_verifier_hermeticity(failed)
         assert failed == ["verifier-hermeticity: from_import_verifier.py:1: from requests import ..."]
+
+
+def test_annotated_non_hermetic_declaration_is_exempt(tmp_path: Path) -> None:
+    verifiers_dir = tmp_path / "scripts" / "verifiers"
+    verifiers_dir.mkdir(parents=True)
+    (verifiers_dir / "annotated.py").write_text(
+        "import time\n\nclass AnnotatedVerifier:\n"
+        "    hermeticity: Hermeticity = Hermeticity.NON_HERMETIC_BY_CONSTRUCTION\n"
+        "    async def verify(self):\n        return time.time()\n",
+        encoding="utf-8",
+    )
+    failed: list[str] = []
+    with patch("scripts.checks._common.ROOT", tmp_path):
+        validate_verifier_hermeticity(failed)
+    assert failed == []

@@ -53,8 +53,6 @@ def _entry_problem(entry: Any, project_root: Path) -> str | None:
         return f"testpaths entry {entry!r} holds a glob character"
     stripped = entry[2:] if entry.startswith("./") else entry
     stripped = stripped.rstrip("/")
-    if not stripped:
-        return f"testpaths entry {entry!r} names the whole project"
     shape = bad_path(stripped)
     if shape is not None:
         return f"testpaths entry {entry!r} {shape}"
