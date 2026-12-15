@@ -72,7 +72,7 @@ def oldest_uncovered(git: Git, last_green: Optional[str], head: str, now: float)
     if last_green is None:
         return None, None
     for sha in git.out("rev-list", "--first-parent", "--reverse", f"{last_green}..{head}").split():
-        plans_only, _ = push_scope.classify(f"{sha}^", sha, "", git.cwd)
+        plans_only, _ = push_scope.classify(f"{sha}^", sha, "false", git.cwd)
         if not plans_only:
             return sha, now - float(git.out("show", "-s", "--format=%ct", sha))
     return None, None

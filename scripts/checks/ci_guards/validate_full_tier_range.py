@@ -13,12 +13,12 @@ from scripts.checks import _common, registry
 from scripts.ci import batch_range, last_green, trailer_range
 from scripts.ci_rca import fingerprint, vacuous_pass
 from scripts.ci_rca.evidence._bundle_core import _slugify_workflow
+from scripts.paths import role_rel
 
 _CONTRACT_BASENAME = "full-tier-range.yaml"
 _TAXONOMY_RELPATH = ("config", "ci_rca_taxonomy.yaml")
 _CHECK_LABEL = "Full-tier range contract"
 _CI_TIER = "CI"
-_REGISTRY_RELPATH = ("config", "agent", "data_quality", "source_registry.yaml")
 
 
 def _load(path_parts: tuple[str, ...]) -> dict:
@@ -63,7 +63,7 @@ def _vehicle_errors(contract: dict) -> tuple[list[str], int]:
     elif hours * 3600 != batch_range.STALE_AFTER_S:
         errors.append(f"vehicle.alarms.stale_after_hours drift: {hours!r} hours is not {batch_range.STALE_AFTER_S} s")
     try:
-        rows = _load(_REGISTRY_RELPATH).get("entries")
+        rows = _load(tuple(role_rel("source_registry").split("/"))).get("entries")
         ids = {r.get("canonical_id") for r in rows or [] if isinstance(r, dict)}
     except (OSError, ValueError, yaml.YAMLError) as exc:
         errors.append(f"could not read source_registry.yaml: {type(exc).__name__}: {exc}")
