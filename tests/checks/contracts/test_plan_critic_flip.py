@@ -10,7 +10,6 @@ import yaml
 
 from scripts.personas.dual_run import registration
 from scripts.session import merge_checks as mc
-from tests.fixtures.plan_critic_flip_proof import CRITERIA, expected_status
 
 _REPO = Path(__file__).resolve().parents[3]
 _CONFIG = "docs/contracts/project-configuration.yaml"
@@ -83,10 +82,8 @@ def test_t4_29_records_the_discretion_flip() -> None:
     item = next(i for i in _items(roadmap) if i.get("id") == "T4.29")
     crit = {c["id"]: c for c in item["exit_criteria"]}
     assert item["status"] == "in_progress"
-    expected = expected_status(_REPO)
-    for cid in CRITERIA:
-        assert crit[cid]["status"] == expected, cid
-        assert (crit[cid].get("met_by") == "plan-critic-flip") == (expected == "met"), cid
+    for cid in ("c1", "c2", "c4", "c5"):
+        assert crit[cid]["status"] == "met" and crit[cid]["met_by"] == "plan-critic-flip", cid
     assert crit["c3"]["status"] == "open" and crit["c6"]["status"] == "open"
     assert "rec-6256" in crit["c3"]["text"]
     assert "rec-6253" in crit["c4"]["text"] and "discretion" in crit["c4"]["text"]
