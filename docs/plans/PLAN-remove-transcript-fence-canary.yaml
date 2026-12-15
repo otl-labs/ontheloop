@@ -1,0 +1,188 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: remove-transcript-fence-canary
+intent: >-
+  The hourly persona transcript sweep stops probing its never-staged fence canary key and stops printing
+  fence_canary=, now that the listed-key fence probe has proved the staging bucket's read Deny live for the CI role; the
+  fence gate itself (fence=pass only on an explicit resource-policy deny of the newest listed staged key) is unchanged.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-remove-transcript-fence-canary.yaml
+phase: >-
+  T4.32 (persona foundation: transport of persona evidence). rec-6200 (Low, XS, ws-agents-in-github,
+  agent-capture-completeness), the follow-up PLAN-transcript-ingest-sweep's 2026-12-10 fence amendment (#2925) named
+  for the ungated canary. Depends on rec-6170 (closed) and rec-6081 (closed).
+closes_criteria: []
+cites: [dec:235, dec:290, dec:299, dec:303, dec:304]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/transcript_ingest.py
+    action: Modify
+    purpose: >-
+      Delete FENCE_KEY, Pass.canary, the canary probe_staged call in Pass.open_store (open_store keeps only the
+      make_staging_store call and its fixed-token fault path) and the fence_canary=<token> field of the summary line.
+      guard(), PROBE_TOKENS, FENCE_FAIL, fence_probe=, unprobed_capture_era= and the exit-code rule are unchanged.
+  - file: tests/personas/test_transcript_ingest.py
+    action: Modify
+    purpose: >-
+      Drop the CANARY constant. test_fence_probe_passes_only_on_an_explicit_resource_policy_deny keeps every
+      parameter row and asserts s3.probes == [newest] (one probe, the newest listed key) and no fence_canary field in the
+      summary. test_fence_probe_ignores_the_canary_and_takes_the_newest_key_even_unparseable becomes
+      test_fence_probe_takes_the_newest_listed_key_even_unparseable (fence=pass, s3.probes is exactly the unparseable
+      newest key). test_an_incomplete_listing_is_fence_error_and_probes_only_the_canary becomes
+      test_an_incomplete_listing_is_fence_error_and_probes_nothing (fence=error, exit 1, s3.probes == []).
+      test_a_complete_empty_listing_is_unprobed_and_not_red asserts s3.probes == [].
+  - file: tests/personas/transcript_ingest_fakes.py
+    action: Modify
+    purpose: FakeS3 drops its canary attribute and the fence-probe.json branch of probe_staged; it records every probed key as today.
+bundled_recommendations: [rec-6200]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    rec-6200's acceptance holds: ! grep -q FENCE_KEY scripts/personas/transcript_ingest.py && bin/venv-python -m pytest
+    tests/personas/test_transcript_ingest.py::test_fence_probe_passes_only_on_an_explicit_resource_policy_deny -q
+  - The changed and renamed fence nodes pass and each fails against main's transcript_ingest.py (main probes the canary first).
+  - The transcript ingest suites pass with no assertion loosened; every changed assertion pins fewer S3 reads, never more latitude.
+  - "Live, after merge: the first sweep run on main with a staged listing prints fence=pass and fence_probe=explicit_resource_deny and no fence_canary field."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The four fence nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_transcript_ingest.py::test_fence_probe_passes_only_on_an_explicit_resource_policy_deny
+      tests/personas/test_transcript_ingest.py::test_fence_probe_takes_the_newest_listed_key_even_unparseable
+      tests/personas/test_transcript_ingest.py::test_an_incomplete_listing_is_fence_error_and_probes_nothing
+      tests/personas/test_transcript_ingest.py::test_a_complete_empty_listing_is_unprobed_and_not_red -q
+    expected: exit 0; the six parameter rows plus three nodes pass
+    fix_if: a node fails or is missing; fix the source or create the node, never loosen the assertion (Decision 235)
+    hermetic: true
+    expected_literals: ["9 passed"]
+    graduation: graduate
+    graduation_check_id: remove-transcript-fence-canary-units
+  - step: 2
+    phase: pre-deploy
+    action: Stale-reference sweep - no canary key, constant or field is left in the sweep, its tests or its fakes.
+    command: >-
+      ! grep -n -E 'FENCE_KEY|fence_canary|fence-probe|canary' scripts/personas/transcript_ingest.py
+      tests/personas/test_transcript_ingest.py tests/personas/transcript_ingest_fakes.py
+    expected: exit 0, no line printed
+    fix_if: a line prints; delete the leftover reference
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: a grep over three edited files; step 1's graduated nodes pin the probe sequence and the summary field
+  - step: 3
+    phase: pre-deploy
+    action: The suites that run the sweep pass.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_transcript_ingest.py tests/personas/test_transcript_ingest_account.py
+      tests/personas/test_transcript_ingest_reconcile.py tests/ci/test_persona_verdict_unpublished_hosts.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the source, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The first persona-telemetry-send run on main created after the merge time whose fence is not unprobed prints the
+      ingest summary with fence=pass and fence_probe=explicit_resource_deny and no fence_canary field.
+    command: >-
+      : "${MT:?set MT to the merge time, UTC ISO}" && for R in $(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&created=>$MT&per_page=100"
+      --jq "[.workflow_runs[] | select(.created_at > \"$MT\" and .status == \"completed\")] | reverse | .[].id"); do
+      J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs --jq '.jobs[0].id') && L=$(gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs
+      | grep -E '^[^ ]+ PERSONA_TRANSCRIPT_INGEST keys=') && if ! printf '%s\n' "$L" | grep -q 'fence=unprobed'; then
+      printf '%s\n' "$L"; printf '%s\n' "$L" | grep -q 'fence=pass fence_probe=explicit_resource_deny unprobed_capture_era=' &&
+      ! printf '%s\n' "$L" | grep -q 'fence_canary='; exit $?; fi; done; exit 1
+    expected: >-
+      exit 0 and one PERSONA_TRANSCRIPT_INGEST line holding fence=pass fence_probe=explicit_resource_deny followed directly
+      by unprobed_capture_era=, with no fence_canary field; run id recorded in the proof PR.
+    fix_if: >-
+      No such run yet - read later; fence=fail - rec-6081's bucket policy no longer holds for the CI branch role (a
+      blocker filed against it, never loosened here); fence_canary still printed - the deploy did not carry the change,
+      read the run's head_sha against the merge SHA.
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Needs an hourly sweep run on main after the merge, with the CI branch role and the live fence.
+    after_merge_due_days: 2
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/personas/transcript_ingest.py
+    behavior: the fence probe reads only the newest listed staged key; no canary key is probed and no fence_canary field prints
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest.py::test_fence_probe_passes_only_on_an_explicit_resource_policy_deny
+    red_green_expectation: red before (main probes the canary key first, so s3.probes holds two keys), green after
+  - source: scripts/personas/transcript_ingest.py
+    behavior: an incomplete listing probes no key at all
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest.py::test_an_incomplete_listing_is_fence_error_and_probes_nothing
+    red_green_expectation: red before (main probes the canary on an incomplete listing), green after
+  - source: tests/personas/transcript_ingest_fakes.py
+    behavior: the fake answers every probed key with its scripted probe token and records it
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest.py::test_fence_probe_takes_the_newest_listed_key_even_unparseable
+    red_green_expectation: red before (the node does not exist on main and main probes the canary first), green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The sweep is a pipeline, but this change moves no item: the canary key was never listed, delivered, accounted or
+    stored, and the listing, delivery, accounting and exit rules are unchanged, so PLAN-transcript-ingest-sweep's
+    ledger and its closed-window reconcile stand as they are; step 5 reads only the fence fields this change touches.
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/personas/test_transcript_ingest.py::test_fence_probe_passes_only_on_an_explicit_resource_policy_deny"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/personas/test_transcript_ingest.py::test_a_complete_empty_listing_is_unprobed_and_not_red"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[test-removed] tests/personas/test_transcript_ingest.py::test_fence_probe_ignores_the_canary_and_takes_the_newest_key_even_unparseable"
+    disposition: planned-change
+    cite: "test_obligations[2]"
+  - candidate: "[test-removed] tests/personas/test_transcript_ingest.py::test_an_incomplete_listing_is_fence_error_and_probes_only_the_canary"
+    disposition: planned-change
+    cite: "test_obligations[1]"
+constraints:
+  - "The fence gate is retargeted nowhere: guard(), fence=pass/fail/error/unprobed, the capture-era unprobed red and the exit-code rule are unchanged (Decision 299 cl.1, Decision 235)."
+  - "Print rule unchanged (Decision 290 cl.2): fixed tokens, counts, run ids, attempts, job and route names and stamps only."
+  - "Never edit scripts/personas/telemetry_send.py (rec-6033, ws-release-prep) or src/common/ducklake_telemetry_staged_store.py (rec-6084's adapter; probe_staged stays as is)."
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "rec-6200: PLAN-transcript-ingest-sweep amendment #2925 (2bdf54e3) kept a never-staged canary GET (FENCE_KEY, printed fence_canary, never gating) until rec-6081's fence-effect question closed. Sweep run 48555736575 (2026-12-10 13:23Z, head 9f11bba5) printed fence=pass fence_probe=explicit_resource_deny fence_canary=no_such_key: the Deny is live for the CI branch role and the canary's 404 is S3's missing-key answer. rec-6081 and rec-6170 are closed (read 2026-12-15)."
+  - "Still live on main f1fd27df (2026-12-15): runs 49562212214 and 49588570162 print fence=pass fence_probe=explicit_resource_deny beside the canary; their reds are runs_red (other recs), not the fence."
+  - "One plan, not an amendment: rec-6200's context names an amendment to PLAN-transcript-ingest-sweep, but that plan is implemented and its rec closed, so this follow-up gets its own plan (one plan, one rec). PLAN-transcript-ingest-sweep's text keeps its historical canary lines; nothing reads them."
+  - "No other reader: only transcript_ingest.py, its test, its fakes and the historical plan name FENCE_KEY or fence_canary (grep over the tree, 2026-12-15); no workflow, reconcile or contract parses the field."
+  - "Size: transcript_ingest.py 349 lines, shrinks."
+  - "red_overlap at plan time (2026-12-15 16:5xZ): blocked only by slo_breached on rec-5906 (shared: []). Deferral: this plan neither touches nor repairs it. rec-6197 (the first-run fence=fail red on this sweep) was closed 16:4xZ on run 49588570162. The build re-runs red_overlap and waits while an overlapping red is open."
+  - "Decision-scout r1 FLAGS_FOUND (fp v1:17646214); CITE 235, 299, 303, 290 (304 kept as RELATED). NOTE 298 cl.5 (pipeline plan without a closed-window reconcile): resolved by item_outcomes pipeline false with not_pipeline_reason (item-outcomes.yaml: a plan that trips the trigger but moves no items says why). Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 2/5."
+  - "Selection budget: within_budget (predicted CI test half 5-16 s); one unit."
+  - "No open PR touches transcript_ingest.py, its test or its fakes (open PR file lists read 2026-12-15); sibling open recs on the same file (rec-6214, rec-6186, rec-6183, rec-6180, rec-6225 build merged) have no unbuilt plan."
+  - "Operator approval of the approach: Benjamin chose \"Write the plan\" on decision card cmsg_013uUnYHc1Muc8Nd9vFP7qXySjQ34MyQhTiYbHLMZbt4TC, 2026-12-15 18:18:25Z (drop the canary read and fence_canary field, fence gate unchanged, four stricter test edits named, own plan, one after-merge live read)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1764621476f6ae5b174479ccb35d13c9c891ff6a20e2a6c9711621bbfa7552a0"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/personas/test_transcript_ingest.py and transcript_ingest_fakes.py -- the changed and renamed fence nodes; run each red against main's transcript_ingest.py first.
+  - scripts/personas/transcript_ingest.py -- delete FENCE_KEY, Pass.canary, the canary probe in open_store and the fence_canary summary field.
+  - Record the four weakening candidates as planned-change in the PR as this plan lists them.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the PR: the sweep probes the canary again and prints fence_canary=; nothing stored changes (the cursor never
+  held the canary key).
