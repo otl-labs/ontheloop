@@ -25,8 +25,9 @@ scope:
       docs/plans/PLAN-*.yaml. Base and head are read through the injected readers and parsed with yaml.safe_load. A
       None read on either side, or a mapping with no verification_plan key, means no carried steps and no candidate
       (the per-diff gate's fixture plans have no verification_plan, and code_reviewer's review_input reads no base text
-      for a plan file, review_context.py, so neither may see a phantom). For each step id S of a base step (a mapping with a
-      step key): (1) no head step with id S -> detail "deleted"; (2) base after_merge not true and head after_merge true
+      for a plan file, review_context.py, so neither may see a phantom). Step ids compare as str(int(id)) (the schema
+      coerces step: "7" to 7; an id that does not coerce is unparseable). For each step id S of a base step (a mapping
+      with a step key): (1) no head step with id S -> detail "deleted"; (2) base after_merge not true and head after_merge true
       -> "deferred after merge"; (3) base and head after_merge both true, base after_merge_due_days an int, and head's
       None or a larger int -> "due days <b> -> <h|none>". One tuple per step, node "step-<S>", details joined with "; ".
       Not candidates: status A, D or ?? (a net-new or deleted plan file), a head step id absent at base (added with or
@@ -45,18 +46,22 @@ scope:
     purpose: >-
       The amendment-sidecar cite resolver and the one approval seam. read_approval(slug, root, in_push, deadline)
       reads sidecar docs/plans/approved/<slug>.yaml at the head and returns the provenance verdict and mode from
-      approved_text_github.resolve(slug, sidecar, root, in_push, deadline, informational=False) (the only GitHub
+      approved_text_github.resolve(slug, sidecar, root, in_push, deadline, informational=False,
+      translate=commit_map.translator(root)) (as both sibling seams pass it; the only GitHub
       approval call in this module; rec-6262 registers the approval port this seam becomes the first caller of).
       loosening_cite_resolves(cite, candidate, root, head, added, in_push, deadline) -> (resolves, note): false unless the
       candidate category is plan-step-loosened; the cite is a path docs/plans/approved/<slug>.yaml with slug matching
       ^[a-z0-9-]+$ and not equal to the amended plan's own slug (an amendment sidecar, never the plan's build sidecar,
-      which validate_merge_step binds at the build); the cite is in added, the paths with status A in this diff (an
+      which validate_merge_step binds at the build); the slug ends -step-<S>[-<S>...] and the candidate's S is in that
+      list (the approval run's title carries the slug, so the steps the human approved are recorded on GitHub; the
+      approved digest keeps only changed words and drops an unchanged "- step: S" anchor, so a block alone cannot
+      bind the step); the cite is in added, the paths with status A in this diff (an
       approval is spent once: a sidecar already on base, or approved for an earlier amendment, never clears a new
       loosening); the sidecar parses (approved_words.parse_sidecar); at least one block's file equals the candidate's
       plan path; one such block's before text quotes the loosened step (re.M regex
-      ^\s*(?:-\s*)?\{?\s*step:\s*S\b on the block's before, S the candidate's step id, so verification_step: S in a
-      test_obligations row never counts; so an approval names each step it clears, Decision 235 cl.1 "a human-confirmed plan naming
-      it"); and every such block's after words occur, in order, in the head plan's words (approved_words.words; the
+      ^\s*(?:-\s*)?\{?\s*step:\s*["']?S["']?(?=[\s,}]|$) on the block's before, S the candidate's step id, so
+      verification_step: S in a test_obligations row never counts). With the slug rule, an approval names each step it
+      clears (Decision 235 cl.1 "a human-confirmed plan naming it"); and every such block's after words occur, in order, in the head plan's words (approved_words.words; the
       approved text is what landed). Then the verdict: mode skip (push
       context, the pull-request run was the gate) resolves with note "approval lookup skipped (push)"; APPROVED or
       GRANDFATHERED resolves; MISSING or UNVERIFIED in enforce mode (pull-request CI) does not resolve; in advisory mode
@@ -75,7 +80,7 @@ scope:
       (the human's approval is the only clearance, Decision 235 cl.1). Every other category keeps today's dispatch, so
       the review_dispositions key set and the plan schema's Literal do not change. A plan-step-loosened candidate with
       no entry fails with a remedy naming the flow: "add an amendment sidecar
-      docs/plans/approved/<plan-slug>-loosening-<n>.yaml quoting the loosened step, dispatch approved-text-approval.yml
+      docs/plans/approved/<plan-slug>-loosening-<n>-step-<S>[-<S>...].yaml quoting each loosened step, dispatch approved-text-approval.yml
       for it, and record {disposition: planned-change, cite: docs/plans/approved/<sidecar slug>.yaml} (Decision 235
       cl.1)". A "plan" node "unparseable" candidate resolves under no key and fails with its own remedy, "fix the plan
       YAML" (no sidecar can clear it).
@@ -110,8 +115,10 @@ scope:
       Mirror test for the resolver with approved_text_github.resolve monkeypatched: approved resolves; missing in
       enforce mode does not; advisory resolves with an ADVISORY note; push skips; own-slug sidecar, a sidecar naming
       another file, after words absent from the head plan, a malformed cite, a sidecar already on base (not in
-      added), a block whose before quotes only verification_step: S, a sidecar whose blocks quote step 7 cited for a step-8 candidate, and a sidecar cite on an
-      assertion-removed candidate are each refused.
+      added), a block whose before quotes only verification_step: S, a sidecar whose blocks quote step 7 cited for a
+      step-8 candidate, a slug naming step 7 cited for step 8 although a block's unchanged context quotes step 8
+      (grouped), a slug with no -step- suffix, and a sidecar cite on an assertion-removed candidate are each refused;
+      a quoted id (step: "8") is matched.
   - file: tests/checks/verification/test_validate_weakening_dispositions_plan_steps.py
     action: Create
     purpose: >-
@@ -119,9 +126,10 @@ scope:
       plan-only amendment deferring a carried step fails with the remedy line; recorded planned-change citing an
       amendment sidecar with an approved lookup passes; the same with a missing lookup in pull-request mode fails;
       planned-change citing acceptance_criteria[0] on that candidate fails; a later amendment PR citing the sidecar
-      an earlier PR added fails. Plus
+      an earlier PR added fails. All in class TestPlanStepLoosenedGate, which also holds
       test_contract_planned_change_names_amendment_sidecar: the real contract's planned-change text names
-      docs/plans/approved/ and plan-step-loosened.
+      docs/plans/approved/ and plan-step-loosened. The detector and resolver mirror tests sit in classes
+      TestPlanStepCandidates and TestLooseningCiteResolves.
 bundled_recommendations:
   - rec-6252
 followon_recs:
@@ -148,7 +156,7 @@ verification_plan:
   - step: 2
     phase: pre-deploy
     action: Detector, resolver and gate tests (red before, the three files and modules are absent).
-    command: bin/venv-python -m pytest tests/checks/verification/test__plan_amendment_candidates.py tests/checks/verification/test__loosening_approval.py tests/checks/verification/test_validate_weakening_dispositions_plan_steps.py -q
+    command: bin/venv-python -m pytest tests/checks/verification/test__plan_amendment_candidates.py::TestPlanStepCandidates tests/checks/verification/test__loosening_approval.py::TestLooseningCiteResolves tests/checks/verification/test_validate_weakening_dispositions_plan_steps.py::TestPlanStepLoosenedGate -q
     expected: exit 0, every node passed, none failed
     fix_if: a rule in scope rows 1, 3 or 4 is not met (fix the code, never the assertion)
     hermetic: true
@@ -185,7 +193,9 @@ verification_plan:
       | grep '^CANDIDATE \[plan-step-loosened\]' | sed "s/^/$c /"; done
     expected: >-
       Lines for 303f195c (steps 7, 8), 0ecedbf3 (8, 9, 10), b0ebd90a (9, due days 1 -> 3) and the six step-deletion
-      commits found at planning (b70aa488, dda6f843, 08a6112e, 01b68321, c3230400, d7dfdc9d); no unparseable line
+      commits found at planning (b70aa488, dda6f843, 08a6112e, 01b68321, c3230400, d7dfdc9d), plus any later
+      plan-only commit that deletes, defers or raises due days on a carried step (2a90afc7, #2999, step-6 deleted);
+      no unparseable line
     fix_if: a listed commit is missing, or a line names a step that was not loosened (read its diff)
     hermetic: false
     graduation: waive
@@ -212,7 +222,7 @@ test_obligations:
   - source: scripts/checks/verification/_plan_amendment_candidates.py
     behavior: every loosening shape is a candidate and every non-loosening shape is not
     verification_step: 2
-    test_selector: tests/checks/verification/test__plan_amendment_candidates.py
+    test_selector: tests/checks/verification/test__plan_amendment_candidates.py::TestPlanStepCandidates
     red_green_expectation: red before (file absent), green after
   - source: scripts/checks/verification/validate_weakening_candidates.py
     behavior: find_candidates lists plan-step-loosened for a carried step newly after_merge
@@ -222,17 +232,17 @@ test_obligations:
   - source: scripts/checks/verification/_loosening_approval.py
     behavior: approved resolves only for an approved amendment sidecar naming the plan whose words landed
     verification_step: 2
-    test_selector: tests/checks/verification/test__loosening_approval.py
+    test_selector: tests/checks/verification/test__loosening_approval.py::TestLooseningCiteResolves
     red_green_expectation: red before (file absent), green after
   - source: scripts/checks/verification/validate_weakening_dispositions.py
     behavior: the gate fails an unrecorded or unapproved plan-step-loosened candidate and passes an approved one
     verification_step: 2
-    test_selector: tests/checks/verification/test_validate_weakening_dispositions_plan_steps.py
+    test_selector: tests/checks/verification/test_validate_weakening_dispositions_plan_steps.py::TestPlanStepLoosenedGate
     red_green_expectation: red before (file absent), green after
   - source: docs/contracts/implement-scope-boundary.yaml
     behavior: planned-change's cite forms name the amendment sidecar for a plan-step-loosened candidate
     verification_step: 2
-    test_selector: tests/checks/verification/test_validate_weakening_dispositions_plan_steps.py::test_contract_planned_change_names_amendment_sidecar
+    test_selector: tests/checks/verification/test_validate_weakening_dispositions_plan_steps.py::TestPlanStepLoosenedGate::test_contract_planned_change_names_amendment_sidecar
     red_green_expectation: red before (file absent), green after
 constraints:
   - Decision 235 cl.1 - loosening needs the human's own approval; nothing is loosened to obtain green.
@@ -246,10 +256,10 @@ context:
   - "Operator 2026-12-15: chose the GitHub approval run (thread msg cmsg_013uUnYHc1Muc8Nd9vFP7qXyBA3a7YvTNswXfPsQwRF8aq, card closed option 0); approvals should become a port with GitHub as one adapter, filed as rec-6262 (own planner); 'write the plan' 18:27Z (cmsg_013uUnYHc1Muc8Nd9vFP7qXyU3eE2TgJ7HPCM6AYVT4UKU)."
   - "Blind consult: /mnt/project-files/plan-amendment-loosening-gate/advisor-brief/ADVICE.md (candidate category, approval run, deleted step counts, item_outcomes follow-on)."
   - "Follow-ons: rec-6263 (item_outcomes leg, Decision 299) and rec-6264 (renamed or deleted plan file, Decision 181 cl.2 residual from scout r2, named in the coverage row); both depend on this. Approval port: rec-6262."
-  - "Amendment flow this enables: the amendment PR adds docs/plans/approved/<plan-slug>-loosening-<n>.yaml whose blocks quote the loosened step lines of PLAN-<plan-slug>.yaml, runs scripts.roadmap.approved_text record for the digest, dispatches approved-text-approval.yml from main with that slug, and records the planned-change entry citing that sidecar; the operator taps the approved-text gate."
+  - "Amendment flow this enables: the amendment PR adds docs/plans/approved/<plan-slug>-loosening-<n>-step-<S>[-<S>...].yaml (the slug names every step it clears, so the approval run's title shows them) whose blocks quote the loosened step lines of PLAN-<plan-slug>.yaml, runs scripts.roadmap.approved_text record for the digest, dispatches approved-text-approval.yml from main with that slug, and records the planned-change entry citing that sidecar; the operator taps the approved-text gate."
   - "Probe 2026-12-15 (origin/main f1fd27df worktree, GITHUB_EVENT_NAME=pull_request): an orphan amendment sidecar binding a plan file leaves validate_plan_documents, validate_approval_routing and validate_merge_step green (no plan of that slug, no build reads it)."
   - "Replay at planning: the step 5 filter gives 641 plan-only of 1012 first-parent commits since 2026-11-01; 3 hit deferral/due-days (303f195c, 0ecedbf3, b0ebd90a), 6 deleted a carried step."
-  - "Residuals: a rename (D plus A) or whole-plan deletion escapes (owner rec-6264; 0 renames and 2 deletions on main since 2026-11-01, both in build PRs); a loosened command/expected text on a carried step stays the test-oracle problem (rec-4413); a plan-only diff that renumbers steps reads as deletions (approval cost, not a miss)."
+  - "Residuals: a rename (D plus A) or whole-plan deletion escapes (owner rec-6264; 0 renames and 2 deletions on main since 2026-11-01, both in build PRs); a loosened command/expected text on a carried step stays the test-oracle problem (rec-4413); flipping a carried step's hermetic true -> false, demoting graduation from graduate, or dropping expected_literals is not detected (rec-6264 owns these too, added to its context); a plan-only diff that renumbers steps reads as deletions (approval cost, not a miss)."
   - "Graduated shards weakening-candidates-discriminate and weakening-candidates-report-only name test_validate_weakening_candidates.py: kept (their TestCandidates class is untouched; the new nodes are module level)."
   - "Size: candidates 298, dispositions 300 of 500 SLOC; implement-scope-boundary.yaml 436 of 500 effective lines, 35,766 of 49,152 B."
   - "Scout r4 FLAGS_FOUND: WARN 235 cl.1 folded (an approval cleared any step and any later PR: the resolver now requires the cited sidecar added in this diff and a block quoting step S, and isb-coverage says so); NOTE 83 folded: this hold is Decision 235 cl.1 (as amended by 299) made mechanical, not a new gate, and an operator merge in the GitHub UI stays the release valve (Decision 83, 264)."
@@ -285,6 +295,19 @@ gate_rounds:
       - {id: "5d:context[7]", severity: nit, origin: mechanical, anchor: "context[7]", subject: "Replay count: the step 5 filter yields 641 plan-only commits of 1012 since 2026-11-01, not 210", disposition: applied-wording}
       - {id: "5d:scope[6].purpose", severity: nit, origin: mechanical, anchor: "scope[6].purpose", subject: "commit_map.new_for is a CommitMap method; use commit_map.translator(ROOT)(sha) or CommitMap(ROOT).new_for", disposition: applied-wording}
   - {gate: wording-check, round: 7, verdict: PASS, digest: dfe4fbe3deb04ccc0c618a91d1ac17c0b6a12b11088be214db1391590d1c7e7b, base: 38549aee8da8b8878c84c7c6d806881b32e4f1e5, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    findings:
+      - {id: "5d:verification_plan[1]", severity: blocking, origin: mechanical, anchor: "verification_plan[1]", subject: "VP step 2 is hermetic: true over three whole in-scope test files; validate_vp_replay rule_v_lint fails the plan PR", disposition: fixed}
+      - {id: "5c:scope[2].purpose", severity: blocking, origin: judgement, anchor: "scope[2].purpose", subject: "approved_digest drops the step anchor, so a grouped-context or re-anchored sidecar clears a step the GitHub approval never covered; bind step ids in the slug", disposition: fixed}
+      - {id: "5c:scope[2].read_approval", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "resolve call omits translate=commit_map.translator(root) that both sibling seams pass; after a history rewrite every lookup is UNVERIFIED", disposition: applied-wording}
+      - {id: "5d:verification_plan[4].expected", severity: nit, origin: mechanical, anchor: "verification_plan[4].expected", subject: "Replay now also lists 2a90afc7 (#2999) step-6 deleted; state that later loosening commits may appear", disposition: applied-wording}
+      - {id: "5c:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "hermetic true->false, graduation demotion and expected_literals removal on a carried step are undetected loosenings; name them as residuals", disposition: applied-wording}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "Raw step-id compare and step regex miss a quoted id (step: \"7\"): phantom uncleared deleted candidate; normalise ids", disposition: applied-wording}
+      - {id: "12c-1:scope[8].purpose", severity: nit, origin: judgement, anchor: "scope[8].purpose", subject: "AC5 any-other-key refusal tested only for acceptance_criteria[0]; add refactor, retirement, growth-safe-pin cases (carried from r1)", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
