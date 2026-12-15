@@ -36,20 +36,28 @@ scope:
     action: Modify
     purpose: >-
       the prod fixture writer, _PROD_TF_PATH and the unreadable-terraform parametrize name move from prod_lambdas.tf to
-      scheduled_workflow_dispatch.tf; the absent-file test names that file. The file sits at 500 of 500 SLOC (f1fd27df),
-      so the new red-before test (a coupled function in a stray prod_lambdas.tf is no longer scanned) goes in a new
-      sibling tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py unless the repoint
-      frees the lines
+      scheduled_workflow_dispatch.tf; the absent-file test names that file. Two tests that overwrite
+      scheduled_workflow_dispatch.tf are rewritten, not deleted: test_dispatcher_tf_without_ignore_changes_fails_the_prod_class
+      asserts the coupled-mismatch failure (it is now the only prod file), and
+      test_dispatcher_tf_with_ignore_changes_passes_the_prod_class gives its fixture a function_name the prod name set
+      reads (critique r1 simulated the bare repoint: 2 failed, 51 passed). The file sits at 500 of 500 SLOC (f1fd27df),
+      so the new red-before test goes in the sibling file below
   - file: tests/test_github_pat_retirement.py
     action: Modify
     purpose: >-
-      drop test_real_policies_have_no_secretsmanager_action (parametrized on the two destroyed role policies) and
-      _ROLE_POLICIES; the tree-wide forbidden-string scan and its red cases stay. Graduated shard
+      drop the four tests whose subject is the two destroyed role policies: test_real_policies_have_no_secretsmanager_action
+      and test_control_s3_statements_remain (both parametrized on _ROLE_POLICIES, both read prod_lambdas.tf), and their
+      synthetic red cases test_red_case_policy_with_secretsmanager and test_red_case_control_without_s3; drop
+      _ROLE_POLICIES, _policy_sids, _policy_names_secretsmanager and any import left unused (ruff). The tree-wide
+      forbidden-string scan, its red cases and the contracts tests stay. Graduated shard
       github-pat-secret-retired (whole file) record unchanged: a guard_target-only edit is green on origin/main, so the
       differential would refuse it; its stale guard_target label is named for rec-6089's sweep
   - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
     action: Create
-    purpose: the stray-prod_lambdas.tf red-before test, if the SLOC cap keeps it out of the mirror file
+    purpose: >-
+      the red-before test: a coupled function in a stray prod_lambdas.tf is no longer scanned (passes on the branch,
+      fails on main). Self-contained, no import from the mirror test (precedent
+      test_validate_reconcile_pending_gate_base_read.py)
   - file: config/agent/verification_registry/entries/exec-role-boundary-attach-present.yaml
     action: Delete
     purpose: >-
@@ -100,14 +108,15 @@ infrastructure_dependencies:
   - "rec-6086 build merged (#2876 aecc75ea): deploy-prod-lambdas.yml and build-lambda.yaml deploy_targets no longer target either function, so no deploy hits a destroyed function. Build precondition: git grep -c on main finds neither function name in .github/workflows/deploy-prod-lambdas.yml outside comments."
   - "Apply path: PR -> terraform-apply-sandbox.yml speculative plan; merge push -> apply-sandbox, guard exit 2 (destroy_replace) -> gated-apply job in Environment tf-gated-apply; Benjamin approves in Actions (environment-taxonomy.yaml sandbox_gated_apply, Decision 277 cl.1, 283 cl.3)."
   - "Apply role holds every destroy verb, read 2026-12-08 on main: lambda:DeleteFunction (LambdaFunctionWrite), lambda:RemovePermission (LambdaPermissionWrite), iam:DeleteRole/DeleteRolePolicy/ListInstanceProfilesForRole (IAMRoleDeleteBounded, boundary ceiling too), logs:DeleteLogGroup (CloudWatchLogsWrite), events:DeleteRule/RemoveTargets (EventBridgeWrite), s3:PutBucketNotification (DataLakeBucketConfigWrite) -- terraform/bootstrap/github_ci_apply_policy.tf, github_ci_apply_boundary.tf. No bootstrap change."
+  - "No Lambda build or deploy: data-pipeline (status active) is touched only through docs/ROADMAP-PLATFORM.yaml (a bundled asset) and its manifest notes line; neither path is in PROD_SOURCE_PATHSPECS (scripts/ci/code_drift.py), the runtime is unchanged, so the deploy gate correctly does not redeploy."
   - "Planner/apply refresh-read grants (oidc.tf:230-231, github_ci_apply_reads.tf:113-114) and the s3:GetBucketNotification reads (oidc.tf:140, github_ci_apply_reads.tf:41, commented as data_lake_prod_triggers' refresh read) stay until the destroy applies: rec-6089 (bootstrap drain rule, Decision 129 cl.2)."
 acceptance_criteria:
   - terraform/personal/prod_lambdas.tf is gone and no terraform/personal file names scheduled_agent_dispatcher_function or findings_processor_function
-  - "The PR's names-only speculative-plan comment (Decision 238 cl.4) reads 0 to import, 0 to add, 1 to change, 13 to destroy, predicts guard verdict BLOCKED, lists only the 13 prod_lambdas.tf addresses plus aws_iam_role_policy.github_ci_branch, and reports no drift outside Terraform"
-  - "The bucket notification carries no target beyond the findings processor before destroy: prod_lambdas.tf declares one lambda_function block and the last terraform-drift run on main before merge is green (its refresh reads the whole notification configuration, so an out-of-band target would show as drift)"
-  - The gated apply on the merge commit succeeds after the operator's approval, and the next terraform-drift run is a no-op
-  - The dispatcher and findings-processor log groups and IAM roles no longer exist in the account
-  - The three graduated records and the changed tests are green on the PR head
+  - "The PR's names-only speculative-plan comment (Decision 238 cl.4) reads 0 to import, 0 to add, 1 to change, 13 to destroy, predicts guard verdict BLOCKED, lists only the 13 prod_lambdas.tf addresses plus aws_iam_role_policy.github_ci_branch, names the two removed outputs, and has no 'Drift detected outside Terraform' line"
+  - "The bucket notification carries no target beyond the findings processor before destroy: prod_lambdas.tf declares one lambda_function block, and the latest completed terraform-drift run on main before merge measured plan exit 0 (its 'Handle drift' step skipped and its 'Self-clear' step, gated on plan_ec 0, succeeded). A run's conclusion is not the evidence: a drift cycle concludes success too"
+  - The gated apply on the merge commit succeeds after the operator's approval, and the first terraform-drift run created after it measures plan exit 0 the same way
+  - The dispatcher and findings-processor log groups and both IAM roles no longer exist in the account
+  - t412-scheduled-agent-placement-split and github-pat-secret-retired rerun green and the changed tests pass on the PR head; exec-role-boundary-attach-present sits in deprecated unchanged
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -116,22 +125,29 @@ verification_plan:
     expected: exit 0
     fix_if: a reference survives in another .tf file
     hermetic: true
+    graduation: waive
+    graduation_waiver_reason: the lasting guard is step 2's stray-file red-before test, which every full tier runs; this grep would duplicate it
   - step: 2
     phase: pre-deploy
     action: conformance check, PAT guard and the edited tests
     command: bin/venv-python -m pytest tests/checks/ops_governance/test_validate_deploy_channel_conformance.py tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py tests/test_github_pat_retirement.py tests/test_terraform_apply_guard.py -q
     expected: all pass; the new stray-prod_lambdas.tf test fails on main
     fix_if: a prod fixture still writes prod_lambdas.tf
-    hermetic: true
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: every full tier already runs these four test files; a graduated selector over them would duplicate that
   - step: 3
     phase: pre-deploy
-    action: the three edited graduated records rerun green  # confirm the rerun CLI at resume
+    action: the two live graduated records that read the edited files rerun green
     command: >-
-      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id t412-scheduled-agent-placement-split --root .
-      && bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id github-pat-secret-retired --root .
-    expected: both records green on the branch
+      { bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id t412-scheduled-agent-placement-split --root .
+      ; bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id github-pat-secret-retired --root . ; }
+      | grep -c '"passed": true'
+    expected: "2 (the CLI exits 0 either way and prints {\"passed\": ...}, so the count is the verdict)"
     fix_if: a record still reads prod_lambdas.tf
     hermetic: true
+    graduation: waive
+    graduation_waiver_reason: the full tier reruns every graduated record (Decision 244 cl.1); a record guarding records duplicates that
   - step: 4
     phase: pre-deploy
     action: stale-reference sweep (surface-retiring plan)
@@ -142,25 +158,38 @@ verification_plan:
       -e config/agent/verification_registry/entries/deprecated/exec-role-boundary-attach-present.yaml
       -e config/agent/verification_registry/entries/github-pat-secret-retired.yaml
       -e tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+      && ! grep -E '^\s+root: terraform/personal' docs/contracts/build-lambda.yaml | grep -q prod_lambdas
     expected: >-
-      exit 0 and no output: the only survivors are build-lambda.yaml's amendment_log history, the deprecated record,
-      the unchanged PAT record's guard_target label and the stray-file red-before test (14 files name it at 9e674504)
+      exit 0 and no output: the only survivors are build-lambda.yaml's older amendment_log history, the deprecated
+      record, the unchanged PAT record's guard_target label and the stray-file red-before test (14 files name it at
+      9e674504); the prod_functions root comment no longer names the file. New amendment_log rows in this change do
+      not spell the file name
     fix_if: any other file lists
     hermetic: false
+    graduation: waive
+    graduation_waiver_reason: "moment claim: an exact survivor set that unrelated later edits change (Decision 244 cl.4)"
   - step: 5
     phase: pre-deploy
     action: names-only speculative plan on the PR head shows only the intended change (terraform-plan-trusted comment, Decision 238)
     command: >-
-      gh api 'repos/otl-labs/ontheloop/issues/<pr>/comments?per_page=100' --jq '[.[] | select(.body | startswith("### terraform/personal speculative plan"))] | last | .body'
-      | tee /dev/stderr | grep -c -e '0 to import, 0 to add, 1 to change, 13 to destroy (0 replaced).' -e 'Predicted guard verdict: BLOCKED'
-      ; gh api 'repos/otl-labs/ontheloop/actions/workflows/terraform-drift.yml/runs?per_page=1' --jq '.workflow_runs[0].conclusion'
+      B=$(gh api 'repos/otl-labs/ontheloop/issues/<pr>/comments?per_page=100' --jq '[.[] | select(.body | startswith("### terraform/personal speculative plan"))] | last | .body')
+      ; printf '%s\n' "$B"
+      ; printf '%s\n' "$B" | grep -cF -e '0 to import, 0 to add, 1 to change, 13 to destroy (0 replaced).' -e 'Predicted guard verdict: BLOCKED'
+      -e 'Changed outputs: findings_processor_function_name, scheduled_agent_dispatcher_function_name'
+      ; printf '%s\n' "$B" | grep -cF 'Drift detected outside Terraform'
+      ; R=$(gh api 'repos/otl-labs/ontheloop/actions/workflows/terraform-drift.yml/runs?branch=main&status=completed&per_page=1' --jq '.workflow_runs[0] | .id')
+      ; gh api "repos/otl-labs/ontheloop/actions/runs/$R" --jq '.created_at'
+      ; gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '.jobs[].steps[] | select(.name | startswith("Handle drift") or startswith("Self-clear")) | .name[0:12] + " " + .conclusion'
     expected: >-
-      count 2; the comment's table lists only the 13 prod_lambdas.tf addresses (delete) and
-      aws_iam_role_policy.github_ci_branch (update), with no drift line; the latest drift run concludes success
+      3, then 0; the comment's table lists only the 13 prod_lambdas.tf addresses (delete) and
+      aws_iam_role_policy.github_ci_branch (update); the latest completed drift run on main was created within 2 hours
+      and prints "Handle drift skipped" and "Self-clear a success" (plan exit 0, no drift and no pending delta; a run's
+      conclusion alone does not discriminate, since a drift cycle also concludes success)
     fix_if: >-
-      any other address, a drift line, or a red drift run: stop before merge (destroying the notification would clear
-      an out-of-band target)
+      any other address, a drift line, a stale drift run, or Handle drift not skipped: stop before merge (destroying the
+      notification would clear an out-of-band target)
     hermetic: false
+    graduation: not-applicable
   - step: 6
     phase: post-deploy
     action: gated apply succeeded on the merge commit
@@ -177,7 +206,8 @@ verification_plan:
       aws logs describe-log-groups --log-group-name-prefix /aws/lambda/agent-platform-scheduled-agent-dispatcher --profile agent_platform --query 'length(logGroups)'
       ; aws logs describe-log-groups --log-group-name-prefix /aws/lambda/agent-platform-findings-processor --profile agent_platform --query 'length(logGroups)'
       ; aws iam get-role --role-name agent-platform-findings-processor --profile agent_platform 2>&1 | grep -c NoSuchEntity
-    expected: 0, 0, 1  # UNPROVEN: agent_platform's logs/iam read grants; probe at resume
+      ; aws iam get-role --role-name agent-platform-scheduled-agent-dispatcher --profile agent_platform 2>&1 | grep -c NoSuchEntity
+    expected: 0, 0, 1, 1 (both reads proven under agent_platform in critique r1; functions and rule are not readable from a session, the apply run and step 8 cover them)
     fix_if: a resource survives (apply partial; reconcile)
     after_merge: true
     after_merge_reason: resources exist until the gated apply runs
@@ -185,9 +215,11 @@ verification_plan:
   - step: 8
     phase: post-deploy
     action: next scheduled drift plan is a no-op
-    command: gh api 'repos/otl-labs/ontheloop/actions/workflows/terraform-drift.yml/runs?per_page=5' --jq '.workflow_runs[] | .created_at + " " + .conclusion'
-    expected: the first run created after the apply concludes success (exit 0, no drift)
-    fix_if: drift red names a prod_lambdas.tf address
+    command: >-
+      R=$(gh api 'repos/otl-labs/ontheloop/actions/workflows/terraform-drift.yml/runs?branch=main&status=completed&created=>=<apply-completed-at>&per_page=100' --jq '.workflow_runs | last | .id')
+      ; gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '.jobs[].steps[] | select(.name | startswith("Handle drift") or startswith("Self-clear")) | .name[0:12] + " " + .conclusion'
+    expected: the first completed drift run created after the gated apply prints "Handle drift skipped" and "Self-clear a success" (plan exit 0)
+    fix_if: Handle drift ran (a delta remains); read the names-only drift summary and reconcile per deploy-paths.yaml
     after_merge: true
     after_merge_reason: needs the apply plus the next hourly drift run
     after_merge_due_days: 3
@@ -195,9 +227,10 @@ verification_plan:
     phase: pre-deploy
     action: handoff tiers
     command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
-    expected: both tiers exit 0 and the verdict matches HEAD
+    expected: both tiers exit 0 and the verdict matches HEAD (the full tier runs as a background task, AGENTS.md; the verdict comes from --verify-head)
     fix_if: any red; fix on the branch
     hermetic: false
+    graduation: not-applicable
 test_obligations:
   - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
     behavior: prod class scans scheduled_workflow_dispatch.tf only
@@ -250,7 +283,7 @@ test_obligations:
     command: "bin/venv-python -m pytest tests/checks/ops_governance/test_validate_deploy_channel_conformance.py tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py tests/test_github_pat_retirement.py tests/test_terraform_apply_guard.py -q"
     waiver_reason: "a fixture repoint; step 2 runs the file and its nodes stay green"
   - source: tests/test_github_pat_retirement.py
-    behavior: the tree-wide PAT scan stays; the destroyed-policy test goes
+    behavior: the tree-wide PAT scan stays; the four destroyed-policy tests go
     verification_step: 2
     command: "bin/venv-python -m pytest tests/checks/ops_governance/test_validate_deploy_channel_conformance.py tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py tests/test_github_pat_retirement.py tests/test_terraform_apply_guard.py -q"
     waiver_reason: "a test removal whose subject Decision 302 cl.1 retires; step 2 runs the file"
@@ -276,14 +309,15 @@ test_obligations:
     waiver_reason: "a graduated record is its own check; the differential admission gate in --pre runs it red at base and green at head"
 constraints:
   - Agents never run terraform apply; the destroy applies only through tf-gated-apply on Benjamin's approval in Actions (Decision 283 cl.3)
-  - "always_ask, each named to Benjamin before build merge -- IAM narrowing of ProdLambdaInvokeCI; the destroy approval; exec-role-boundary-attach-present to deprecated and the t412 record edit (Decision 244 cl.5); removal of test_real_policies_have_no_secretsmanager_action (Decision 235, subject destroyed)"
+  - "always_ask, each named to Benjamin before build merge -- IAM narrowing of ProdLambdaInvokeCI; the destroy approval; exec-role-boundary-attach-present to deprecated and the t412 record edit (Decision 244 cl.5); removal of test_real_policies_have_no_secretsmanager_action, test_control_s3_statements_remain, test_red_case_policy_with_secretsmanager and test_red_case_control_without_s3 (Decision 235, subject destroyed); the rewrite (not removal) of the two dispatcher-file conformance tests"
   - No change to terraform/bootstrap or the refresh-read ARNs (rec-6089); the workflow dispatcher and scheduled_workflow_dispatch.tf are untouched
-  - Stop at step 5 if the plan comment lists any other address or drift, or the latest drift run is red
-  - "Decision 235 cl.1: test_real_policies_have_no_secretsmanager_action is removed because Decision 302 cl.1 retires its subject (the two role policies), not to reach green; the tree-wide forbidden-string scan stays"
+  - Stop at step 5 if the plan comment lists any other address or a drift line, or the latest completed drift run did not measure plan exit 0
+  - "Decision 235 cl.1: test_real_policies_have_no_secretsmanager_action, test_control_s3_statements_remain and their red cases test_red_case_policy_with_secretsmanager and test_red_case_control_without_s3 are removed because Decision 302 cl.1 retires their subject (the two role policies), not to reach green; the tree-wide forbidden-string scan stays"
   - VP output prints counts and names only, never an account-bearing ARN (Decision 290); no step reads Terraform state or a saved plan (Decision 238 cl.1)
   - S3 objects under agents/ and findings/ stay (rec-6080 consult)
 context:
-  - "Operator signed off the approach and the four confirmations (IAM narrowing, gated destroy approval, Decision 244 cl.5 record moves, Decision 235 test removal) on 2026-12-15."
+  - "Operator signed off the approach and the four confirmations (IAM narrowing, gated destroy approval, Decision 244 cl.5 record moves, Decision 235 test removal) on 2026-12-15. Critique r1 found three more PAT-file tests on the destroyed policies (test_control_s3_statements_remain and the two red cases); named to the operator on 2026-12-15 for the Decision 235 word, and named again in the final-diff word."
+  - "Unbuilt PLAN-bootstrap-trusted-pr-plan also edits docs/contracts/deploy-paths.yaml and docs/contracts/environment-taxonomy.yaml: whichever build lands second rebases and re-measures deploy-paths.yaml's byte relief (77 B of headroom at f1fd27df)."
   - "Split of rec-6080 (rec-6086 merged #2876 aecc75ea, plan PLAN-retire-scheduled-agent-surfaces, amendment #2857); siblings rec-6087 (check deletions, separate planner) and rec-6089 (read-grant prune after this applies). Decision 302 is the retirement."
   - "Graduated records exec-role-boundary-attach-present and github-pat-secret-retired also name prod_lambdas.tf (found 2026-12-08, not in the rec text). A modified record must fail on origin/main and pass on the head (validate_verification_registry differential), so a pointer-only repair cannot land in place: exec-role-boundary goes to deprecated, the PAT record stays unchanged, t412 gains a discriminating assertion."
   - "rec-4480 and rec-4205 (open, untagged) name oidc_ci_roles.tf for other statements; no overlap with ProdLambdaInvokeCI."
@@ -295,6 +329,27 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d413e9a8fe0c89620b274b46e3058d80615ce86e23559c06d09e64fdc7d36ed5"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8b122c482242cf46f99c1c0853b3420c48bceeb732a5be570061ae75ecfa1c02"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 11
+    category_consistency: []
+    findings:
+      - {id: "12o:verification_plan.graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[1,2,3,4,5,9].graduation", subject: "dispositions added: 1-4 waive with reasons, 5 and 9 not-applicable", disposition: fixed}
+      - {id: "5d:scope.test_github_pat_retirement", severity: blocking, origin: judgement, anchor: "scope[tests/test_github_pat_retirement.py]", subject: "test_control_s3_statements_remain and the two red cases also read the destroyed policies; all four named in scope, constraints and always_ask, and to the operator", disposition: fixed}
+      - {id: "5d:vp5-vp8-drift-run-success", severity: blocking, origin: judgement, anchor: "verification_plan[step=5]", subject: "drift evidence is plan exit 0 on the latest completed run (Handle drift skipped, Self-clear success) and no drift line in the comment, not the run conclusion", disposition: fixed}
+      - {id: "5d:scope.conformance-tests-328-341", severity: nit, origin: judgement, anchor: "scope[tests/checks/ops_governance/test_validate_deploy_channel_conformance.py]", subject: "both dispatcher-file tests named for rewrite, not deletion", disposition: fixed}
+      - {id: "12b:data-pipeline", severity: nit, origin: mechanical, anchor: "infrastructure_dependencies", subject: "no-deploy rationale line added", disposition: fixed}
+      - {id: "12c:vp3.exit-zero", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "piped through grep -c passed true, expect 2; resume note dropped", disposition: fixed}
+      - {id: "5d:vp7.coverage", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "dispatcher role added; UNPROVEN dropped", disposition: fixed}
+      - {id: "5d:vp5.changed-outputs", severity: nit, origin: mechanical, anchor: "verification_plan[step=5]", subject: "Changed outputs line predicted", disposition: fixed}
+      - {id: "8:scope.conditional-create", severity: nit, origin: judgement, anchor: "scope[tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py]", subject: "Create unconditional, self-contained", disposition: fixed}
+      - {id: "11:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "reworded: two records rerun, exec-role-boundary deprecated unchanged", disposition: fixed}
+      - {id: "5b:bootstrap-trusted-pr-plan-overlap", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/deploy-paths.yaml]", subject: "context line: second build rebases and re-measures byte relief", disposition: fixed}
+      - {id: "12c:vp4.build-lambda-root", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "line-level root-comment check added; new amendment rows do not spell the file name", disposition: fixed}
+      - {id: "AGENTS:vp9.background", severity: nit, origin: judgement, anchor: "verification_plan[step=9]", subject: "full tier as a background task, verdict from --verify-head", disposition: fixed}
+      - {id: "AGENTS:vp.gh-vs-mcp", severity: nit, origin: mechanical, anchor: "verification_plan[5,6,8].command", subject: "gh works in session; the GitHub MCP server is missing from threads (operator ruling 2026-11-30)", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
