@@ -1,0 +1,314 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: destroy-scheduled-agent-lambdas
+intent: >-
+  Destroy the retired scheduled-agent dispatcher and findings-processor Lambdas and everything terraform/personal
+  holds for them (prod_lambdas.tf), narrow the CI branch role's ProdLambdaInvokeCI grant to the workflow dispatcher,
+  and bring the conformance check, the graduated records and the docs that name prod_lambdas.tf in line, so
+  Decision 302's retirement reaches the live account. The destroy applies through tf-gated-apply on the operator's
+  approval; the refresh-read grants stay for rec-6089.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-destroy-scheduled-agent-lambdas.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6088, third child of rec-6080 (split 2026-12-07, Decision 247).
+  T4.12 cA loses its pointer to prod_lambdas.tf; no exit criterion closes, so closes_criteria is empty.
+cites: [dec:125, dec:128, dec:129, dec:235, dec:238, dec:244, dec:257, dec:275, dec:277, dec:282, dec:283, dec:302]
+scope:
+  - file: terraform/personal/prod_lambdas.tf
+    action: Delete
+    purpose: >-
+      13 destroys: 2 functions, 2 roles, 2 inline policies, 2 log groups, the DISABLED hourly rule and its target,
+      the EventBridge and S3 lambda permissions, and the singleton aws_s3_bucket_notification.data_lake_prod_triggers
+      (its only target is the findings processor); the two locals go with it
+  - file: terraform/personal/main.tf
+    action: Modify
+    purpose: move the singleton bucket-notification GOTCHA comment next to aws_s3_bucket.data_lake (no resource change)
+  - file: terraform/personal/oidc_ci_roles.tf
+    action: Modify
+    purpose: ProdLambdaInvokeCI keeps only the workflow-dispatcher ARN (the two removed ARNs use locals defined in the deleted file); IAM narrowing, 1 in-place update of aws_iam_role_policy.github_ci_branch
+  - file: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: _PROD_TF_GLOBS and the docstring name scheduled_workflow_dispatch.tf only
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+    action: Modify
+    purpose: >-
+      the prod fixture writer, _PROD_TF_PATH and the unreadable-terraform parametrize name move from prod_lambdas.tf to
+      scheduled_workflow_dispatch.tf; the absent-file test names that file. The file sits at 500 of 500 SLOC (f1fd27df),
+      so the new red-before test (a coupled function in a stray prod_lambdas.tf is no longer scanned) goes in a new
+      sibling tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py unless the repoint
+      frees the lines
+  - file: tests/test_github_pat_retirement.py
+    action: Modify
+    purpose: >-
+      drop test_real_policies_have_no_secretsmanager_action (parametrized on the two destroyed role policies) and
+      _ROLE_POLICIES; the tree-wide forbidden-string scan and its red cases stay. Graduated shard
+      github-pat-secret-retired (whole file) record unchanged: a guard_target-only edit is green on origin/main, so the
+      differential would refuse it; its stale guard_target label is named for rec-6089's sweep
+  - file: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    action: Create
+    purpose: the stray-prod_lambdas.tf red-before test, if the SLOC cap keeps it out of the mirror file
+  - file: config/agent/verification_registry/entries/exec-role-boundary-attach-present.yaml
+    action: Delete
+    purpose: >-
+      git mv to entries/deprecated/ (Decision 244 cl.5, operator word): its spec asserts prod_lambdas.tf carries two
+      boundaries; any rewrite stays green on origin/main, so the differential admission gate refuses it in place.
+      validate_boundary_attached (scans every terraform/personal role) keeps guarding the live property
+  - file: config/agent/verification_registry/entries/deprecated/exec-role-boundary-attach-present.yaml
+    action: Create
+    purpose: the moved record, unchanged
+  - file: config/agent/verification_registry/entries/t412-scheduled-agent-placement-split.yaml
+    action: Modify
+    purpose: >-
+      the 'terraform/personal/prod_lambdas.tf' in cA assertion becomes 'Decision 302' in cA (red on origin/main, green
+      after the cA rewrite, so the differential admits it); every other assertion kept (Decision 244 cl.5, operator word)
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: T4.12 cA drops "(... today's dispatcher lives in terraform/personal/prod_lambdas.tf)" for "(the earlier dispatcher was retired by Decision 302)"; progress note line
+  - file: docs/contracts/environment-taxonomy.yaml
+    action: Modify
+    purpose: conformance.prod_detail names the workflow dispatcher in scheduled_workflow_dispatch.tf and the 302 retirement; prod_class stays DECOUPLED; one new terse amendment_log row and one decay (Decision 282 cl.1, amendment_compact --rows 1 --write)
+  - file: docs/contracts/build-lambda.yaml
+    action: Modify
+    purpose: deploy_channels.prod_functions.root comment names scheduled_workflow_dispatch.tf only; one new terse amendment_log row and one decay (Decision 282 cl.1); older history rows untouched
+  - file: docs/contracts/deploy-paths.yaml
+    action: Modify
+    purpose: "the T2.43 channel status says provisioned by scheduled_workflow_dispatch.tf; one new terse amendment_log row and one decay (Decision 282 cl.1), byte relief per Decision 275 cl.3's order (51715 of 51792 B at f1fd27df)"
+  - file: src/lambdas/data-pipeline/manifest.yaml
+    action: Modify
+    purpose: notes line says the workflow dispatcher is provisioned in scheduled_workflow_dispatch.tf (was wrong already)
+  - file: .github/workflows/deploy-prod-lambdas.yml
+    action: Modify
+    purpose: header comment names scheduled_workflow_dispatch.tf only (comment-only workflow edit)
+  - file: scripts/terraform_apply_guard.py
+    action: Modify
+    purpose: two comments cite prod_lambdas.tf as the S3-permission example; repoint to history wording (comment-only)
+  - file: tests/test_terraform_apply_guard.py
+    action: Modify
+    purpose: comment at the S3-principal negative case; fixture stays synthetic (comment-only)
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The plan destroys the live half of two retired pipelines (the dispatcher and the findings processor's S3 agents/
+    trigger) and moves no items: no producer of agents/ objects remains in the repository since rec-6086 (#2876), the
+    hourly rule is DISABLED, and the deploy-prod-lambdas.yml edit is a header comment only.
+bundled_recommendations: [rec-6088]
+followon_recs: []
+infrastructure_dependencies:
+  - "rec-6086 build merged (#2876 aecc75ea): deploy-prod-lambdas.yml and build-lambda.yaml deploy_targets no longer target either function, so no deploy hits a destroyed function. Build precondition: git grep -c on main finds neither function name in .github/workflows/deploy-prod-lambdas.yml outside comments."
+  - "Apply path: PR -> terraform-apply-sandbox.yml speculative plan; merge push -> apply-sandbox, guard exit 2 (destroy_replace) -> gated-apply job in Environment tf-gated-apply; Benjamin approves in Actions (environment-taxonomy.yaml sandbox_gated_apply, Decision 277 cl.1, 283 cl.3)."
+  - "Apply role holds every destroy verb, read 2026-12-08 on main: lambda:DeleteFunction (LambdaFunctionWrite), lambda:RemovePermission (LambdaPermissionWrite), iam:DeleteRole/DeleteRolePolicy/ListInstanceProfilesForRole (IAMRoleDeleteBounded, boundary ceiling too), logs:DeleteLogGroup (CloudWatchLogsWrite), events:DeleteRule/RemoveTargets (EventBridgeWrite), s3:PutBucketNotification (DataLakeBucketConfigWrite) -- terraform/bootstrap/github_ci_apply_policy.tf, github_ci_apply_boundary.tf. No bootstrap change."
+  - "Planner/apply refresh-read grants (oidc.tf:230-231, github_ci_apply_reads.tf:113-114) and the s3:GetBucketNotification reads (oidc.tf:140, github_ci_apply_reads.tf:41, commented as data_lake_prod_triggers' refresh read) stay until the destroy applies: rec-6089 (bootstrap drain rule, Decision 129 cl.2)."
+acceptance_criteria:
+  - terraform/personal/prod_lambdas.tf is gone and no terraform/personal file names scheduled_agent_dispatcher_function or findings_processor_function
+  - "The PR's names-only speculative-plan comment (Decision 238 cl.4) reads 0 to import, 0 to add, 1 to change, 13 to destroy, predicts guard verdict BLOCKED, lists only the 13 prod_lambdas.tf addresses plus aws_iam_role_policy.github_ci_branch, and reports no drift outside Terraform"
+  - "The bucket notification carries no target beyond the findings processor before destroy: prod_lambdas.tf declares one lambda_function block and the last terraform-drift run on main before merge is green (its refresh reads the whole notification configuration, so an out-of-band target would show as drift)"
+  - The gated apply on the merge commit succeeds after the operator's approval, and the next terraform-drift run is a no-op
+  - The dispatcher and findings-processor log groups and IAM roles no longer exist in the account
+  - The three graduated records and the changed tests are green on the PR head
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: retired terraform is gone
+    command: test ! -e terraform/personal/prod_lambdas.tf && ! grep -rqE 'scheduled_agent_dispatcher_function|findings_processor_function' terraform/personal
+    expected: exit 0
+    fix_if: a reference survives in another .tf file
+    hermetic: true
+  - step: 2
+    phase: pre-deploy
+    action: conformance check, PAT guard and the edited tests
+    command: bin/venv-python -m pytest tests/checks/ops_governance/test_validate_deploy_channel_conformance.py tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py tests/test_github_pat_retirement.py tests/test_terraform_apply_guard.py -q
+    expected: all pass; the new stray-prod_lambdas.tf test fails on main
+    fix_if: a prod fixture still writes prod_lambdas.tf
+    hermetic: true
+  - step: 3
+    phase: pre-deploy
+    action: the three edited graduated records rerun green  # confirm the rerun CLI at resume
+    command: >-
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id t412-scheduled-agent-placement-split --root .
+      && bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id github-pat-secret-retired --root .
+    expected: both records green on the branch
+    fix_if: a record still reads prod_lambdas.tf
+    hermetic: true
+  - step: 4
+    phase: pre-deploy
+    action: stale-reference sweep (surface-retiring plan)
+    command: >-
+      ! git grep -l 'prod_lambdas' -- . ':!docs/plans' ':!docs/SESSION_LOG_ARCHIVE.md' ':!audits' ':!docs/audit-prompts'
+      ':!docs/decision-migration' ':!docs/DECISIONS*.md' ':!docs/ROADMAP-PLATFORM-ARCHIVE.yaml' ':!tests/fixtures'
+      | grep -vxF -e docs/contracts/build-lambda.yaml
+      -e config/agent/verification_registry/entries/deprecated/exec-role-boundary-attach-present.yaml
+      -e config/agent/verification_registry/entries/github-pat-secret-retired.yaml
+      -e tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    expected: >-
+      exit 0 and no output: the only survivors are build-lambda.yaml's amendment_log history, the deprecated record,
+      the unchanged PAT record's guard_target label and the stray-file red-before test (14 files name it at 9e674504)
+    fix_if: any other file lists
+    hermetic: false
+  - step: 5
+    phase: pre-deploy
+    action: names-only speculative plan on the PR head shows only the intended change (terraform-plan-trusted comment, Decision 238)
+    command: >-
+      gh api 'repos/otl-labs/ontheloop/issues/<pr>/comments?per_page=100' --jq '[.[] | select(.body | startswith("### terraform/personal speculative plan"))] | last | .body'
+      | tee /dev/stderr | grep -c -e '0 to import, 0 to add, 1 to change, 13 to destroy (0 replaced).' -e 'Predicted guard verdict: BLOCKED'
+      ; gh api 'repos/otl-labs/ontheloop/actions/workflows/terraform-drift.yml/runs?per_page=1' --jq '.workflow_runs[0].conclusion'
+    expected: >-
+      count 2; the comment's table lists only the 13 prod_lambdas.tf addresses (delete) and
+      aws_iam_role_policy.github_ci_branch (update), with no drift line; the latest drift run concludes success
+    fix_if: >-
+      any other address, a drift line, or a red drift run: stop before merge (destroying the notification would clear
+      an out-of-band target)
+    hermetic: false
+  - step: 6
+    phase: post-deploy
+    action: gated apply succeeded on the merge commit
+    command: gh api 'repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs?event=push&head_sha=<merge-sha>' --jq '.workflow_runs[0] | .id, .conclusion'
+    expected: conclusion success with the gated-apply job concluded success
+    fix_if: gated-apply failed (red convergence record; recover per deploy-paths.yaml reconcile row)
+    after_merge: true
+    after_merge_reason: the apply runs only on the merge push, behind the operator's approval
+    after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: live account no longer holds the log groups or roles
+    command: >-
+      aws logs describe-log-groups --log-group-name-prefix /aws/lambda/agent-platform-scheduled-agent-dispatcher --profile agent_platform --query 'length(logGroups)'
+      ; aws logs describe-log-groups --log-group-name-prefix /aws/lambda/agent-platform-findings-processor --profile agent_platform --query 'length(logGroups)'
+      ; aws iam get-role --role-name agent-platform-findings-processor --profile agent_platform 2>&1 | grep -c NoSuchEntity
+    expected: 0, 0, 1  # UNPROVEN: agent_platform's logs/iam read grants; probe at resume
+    fix_if: a resource survives (apply partial; reconcile)
+    after_merge: true
+    after_merge_reason: resources exist until the gated apply runs
+    after_merge_due_days: 3
+  - step: 8
+    phase: post-deploy
+    action: next scheduled drift plan is a no-op
+    command: gh api 'repos/otl-labs/ontheloop/actions/workflows/terraform-drift.yml/runs?per_page=5' --jq '.workflow_runs[] | .created_at + " " + .conclusion'
+    expected: the first run created after the apply concludes success (exit 0, no drift)
+    fix_if: drift red names a prod_lambdas.tf address
+    after_merge: true
+    after_merge_reason: needs the apply plus the next hourly drift run
+    after_merge_due_days: 3
+  - step: 9
+    phase: pre-deploy
+    action: handoff tiers
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: both tiers exit 0 and the verdict matches HEAD
+    fix_if: any red; fix on the branch
+    hermetic: false
+test_obligations:
+  - source: scripts/checks/ops_governance/validate_deploy_channel_conformance.py
+    behavior: prod class scans scheduled_workflow_dispatch.tf only
+    verification_step: 2
+    test_selector: tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py
+    red_green_expectation: red before, green after (stray coupled prod_lambdas.tf no longer scanned)
+  - source: terraform/personal/oidc_ci_roles.tf
+    behavior: ProdLambdaInvokeCI names no retired function (the speculative plan's 1-to-change line, step 5, is the live evidence)
+    verification_step: 1
+    command: test ! -e terraform/personal/prod_lambdas.tf && ! grep -rqE 'scheduled_agent_dispatcher_function|findings_processor_function' terraform/personal
+    waiver_reason: no repo test parses this policy statement; the grep is red on main and green after, and step 5 shows the single in-place change
+  - source: terraform/personal/main.tf
+    behavior: the singleton-notification comment sits beside the bucket (no resource change)
+    verification_step: 9
+    command: "bin/venv-python -m scripts.validate --pre"
+    waiver_reason: "a comment move; the speculative plan (step 5) shows no main.tf address and terraform fmt/validate run in --pre"
+  - source: config/agent/verification_registry/entries/deprecated/exec-role-boundary-attach-present.yaml
+    behavior: the record moves to deprecated unchanged
+    verification_step: 9
+    command: "bin/venv-python -m scripts.validate --pre"
+    waiver_reason: "a git mv of an unchanged record; the verification-registry checks in --pre read the deprecated directory shape"
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: T4.12 cA names Decision 302 instead of the deleted file and stays open
+    verification_step: 9
+    command: "bin/venv-python -m scripts.validate --pre"
+    waiver_reason: "validate_platform_roadmap and the exit-criteria ledger checks in --pre read the item; step 3 reruns the t412 record against the new text"
+  - source: docs/contracts/environment-taxonomy.yaml
+    behavior: conformance.prod_detail matches the tree; prod_class stays DECOUPLED
+    verification_step: 9
+    command: "bin/venv-python -m scripts.validate --pre"
+    waiver_reason: "validate_deploy_channel_conformance in --pre reads prod_class against the scanned Terraform"
+  - source: docs/contracts/build-lambda.yaml
+    behavior: prod_functions.root names the one remaining prod Terraform file
+    verification_step: 9
+    command: "bin/venv-python -m scripts.validate --pre"
+    waiver_reason: "a prose comment plus one amendment_log row; deploy-channel conformance and the contract-shape checks run in --pre"
+  - source: docs/contracts/deploy-paths.yaml
+    behavior: the T2.43 status names the right provisioning file within the byte budget
+    verification_step: 9
+    command: "bin/venv-python -m scripts.validate --pre"
+    waiver_reason: "a prose fix plus one amendment_log row; the contract byte-budget and shape checks run in --pre"
+  - source: src/lambdas/data-pipeline/manifest.yaml
+    behavior: the notes line names the right provisioning file
+    verification_step: 9
+    command: "bin/venv-python -m scripts.validate --pre"
+    waiver_reason: "a notes-string edit; validate_lambda_manifests and deploy-channel conformance read the manifest in --pre"
+  - source: tests/checks/ops_governance/test_validate_deploy_channel_conformance.py
+    behavior: prod fixtures write scheduled_workflow_dispatch.tf
+    verification_step: 2
+    command: "bin/venv-python -m pytest tests/checks/ops_governance/test_validate_deploy_channel_conformance.py tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py tests/test_github_pat_retirement.py tests/test_terraform_apply_guard.py -q"
+    waiver_reason: "a fixture repoint; step 2 runs the file and its nodes stay green"
+  - source: tests/test_github_pat_retirement.py
+    behavior: the tree-wide PAT scan stays; the destroyed-policy test goes
+    verification_step: 2
+    command: "bin/venv-python -m pytest tests/checks/ops_governance/test_validate_deploy_channel_conformance.py tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py tests/test_github_pat_retirement.py tests/test_terraform_apply_guard.py -q"
+    waiver_reason: "a test removal whose subject Decision 302 cl.1 retires; step 2 runs the file"
+  - source: tests/test_terraform_apply_guard.py
+    behavior: a comment names the retired example as history
+    verification_step: 2
+    command: "bin/venv-python -m pytest tests/checks/ops_governance/test_validate_deploy_channel_conformance.py tests/checks/ops_governance/test_validate_deploy_channel_conformance_prod_files.py tests/test_github_pat_retirement.py tests/test_terraform_apply_guard.py -q"
+    waiver_reason: "a comment-only edit; step 2 runs the file"
+  - source: .github/workflows/deploy-prod-lambdas.yml
+    behavior: the header comment names scheduled_workflow_dispatch.tf only
+    verification_step: 9
+    command: "bin/venv-python -m scripts.validate --pre"
+    waiver_reason: "a comment-only workflow edit; the workflow lint and deploy-gate wiring checks run in --pre"
+  - source: scripts/terraform_apply_guard.py
+    behavior: two comments name the retired S3-permission example as history
+    verification_step: 9
+    command: "bin/venv-python -m scripts.validate --pre"
+    waiver_reason: "comment-only; the guard's behaviour is unchanged and its tests run in step 2"
+  - source: config/agent/verification_registry/entries/t412-scheduled-agent-placement-split.yaml
+    behavior: the record asserts cA names Decision 302 (red on origin/main, green after)
+    verification_step: 3
+    command: "bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id t412-scheduled-agent-placement-split --root ."
+    waiver_reason: "a graduated record is its own check; the differential admission gate in --pre runs it red at base and green at head"
+constraints:
+  - Agents never run terraform apply; the destroy applies only through tf-gated-apply on Benjamin's approval in Actions (Decision 283 cl.3)
+  - "always_ask, each named to Benjamin before build merge -- IAM narrowing of ProdLambdaInvokeCI; the destroy approval; exec-role-boundary-attach-present to deprecated and the t412 record edit (Decision 244 cl.5); removal of test_real_policies_have_no_secretsmanager_action (Decision 235, subject destroyed)"
+  - No change to terraform/bootstrap or the refresh-read ARNs (rec-6089); the workflow dispatcher and scheduled_workflow_dispatch.tf are untouched
+  - Stop at step 5 if the plan comment lists any other address or drift, or the latest drift run is red
+  - "Decision 235 cl.1: test_real_policies_have_no_secretsmanager_action is removed because Decision 302 cl.1 retires its subject (the two role policies), not to reach green; the tree-wide forbidden-string scan stays"
+  - VP output prints counts and names only, never an account-bearing ARN (Decision 290); no step reads Terraform state or a saved plan (Decision 238 cl.1)
+  - S3 objects under agents/ and findings/ stay (rec-6080 consult)
+context:
+  - "Operator signed off the approach and the four confirmations (IAM narrowing, gated destroy approval, Decision 244 cl.5 record moves, Decision 235 test removal) on 2026-12-15."
+  - "Split of rec-6080 (rec-6086 merged #2876 aecc75ea, plan PLAN-retire-scheduled-agent-surfaces, amendment #2857); siblings rec-6087 (check deletions, separate planner) and rec-6089 (read-grant prune after this applies). Decision 302 is the retirement."
+  - "Graduated records exec-role-boundary-attach-present and github-pat-secret-retired also name prod_lambdas.tf (found 2026-12-08, not in the rec text). A modified record must fail on origin/main and pass on the head (validate_verification_registry differential), so a pointer-only repair cannot land in place: exec-role-boundary goes to deprecated, the PAT record stays unchanged, t412 gains a discriminating assertion."
+  - "rec-4480 and rec-4205 (open, untagged) name oidc_ci_roles.tf for other statements; no overlap with ProdLambdaInvokeCI."
+  - "rec-6087's plan (#2993, f1fd27df) edits T4.12 cF and releases cA to this plan; its build goes first (coordinator ordering). A conformance rework (rec-6156, 7aabcdbb) added prod name-copy legs: prod_functions (workflow dispatcher only since Decision 302) stays a subset of the scanned Terraform names after the delete."
+  - "Graduated shards kept (node ids untouched; the build confirms each still resolves after the fixture repoint): deploy-channel-block-spans-nested-inner-blocks, deploy-channel-blocks-do-not-bleed-into-next-resource, deploy-channel-conformance-missing-key-fails, deploy-channel-conformance-unit-tests, deploy-channel-pass-line-only-when-clean."
+  - "red_overlap 2026-12-15 exit 1 (slo_breached, shared paths none): deferral rationale -- rec-6207 and rec-6235 (Release Prep's reds: notice_digest retry, telemetry session arrival) share no path with this scope, and this plan only removes retired Terraform and its references, so it cannot widen either (Decision 226)."
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 255 of 255; Roadmap items intersected: 4; CONFLICT: 0; RELATED: 3; Serves: NS.9 2/5. CITE: 302, 283, 277, 244, 235, 238, 129, 282, 275, 128. Flags resolved: 238 WARN (VP 5 read job logs and acceptance read notification state) -> VP 5 reads the names-only PR comment and the no-other-target proof is HCL plus a green drift run; 235 NOTE -> constraint names Decision 302 cl.1 as the reason for the test removal. 92, 94 and 154 dropped from cites (compacted into 277)."
+  - "Decision-scout r2 FLAGS_FOUND; Decisions triaged: 255 of 255; Roadmap items intersected: 4; CONFLICT: 0; RELATED: 3; Serves: NS.9 2/5. CITE: 302, 283, 277, 238, 244, 235, 129, 128, 275, 282, 125 (257 kept as the cite for rec-6089's bootstrap path). Flag resolved: 298 WARN (deploy-prod-lambdas.yml row trips the ledger trigger) -> item_outcomes pipeline false with a not-a-pipeline reason."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d413e9a8fe0c89620b274b46e3058d80615ce86e23559c06d09e64fdc7d36ed5"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8b122c482242cf46f99c1c0853b3420c48bceeb732a5be570061ae75ecfa1c02"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - rec-6086's deploy-prod-lambdas.yml run after #2876 concluded success
+execution_steps:
+  - Delete prod_lambdas.tf; move the singleton GOTCHA comment to main.tf beside aws_s3_bucket.data_lake
+  - Narrow ProdLambdaInvokeCI in oidc_ci_roles.tf
+  - Update the conformance check and its tests (red-before test first)
+  - Trim tests/test_github_pat_retirement.py; edit the three graduated records
+  - Rewrite T4.12 cA, environment-taxonomy prod_detail, build-lambda/deploy-paths/manifest/workflow/guard comments
+  - Open the PR; run VP 1-5; hold merge for Benjamin's final-diff word on the IAM edit, record edits and test removal
+  - After merge, Benjamin approves the gated apply; run VP 6-8 in the proof PR; tell the rec-6089 planner the apply run id
+rollback: >-
+  Before apply: revert the PR. After apply: re-creating the functions needs a revert PR plus a gated apply and a
+  deploy; nothing reads them (Decision 302), so forward-fix only.
