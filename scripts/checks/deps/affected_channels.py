@@ -38,6 +38,8 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path, PurePosixPath
 
+from scripts.paths import CONTRACTS_REL
+
 # Curated roots whose contents are GLOB-SCANNED by a validator, so that adding OR removing one
 # file changes what an existing directory-counting test observes. Evidence (ci-failure recon,
 # 60-day window): .github/workflows -- the test_real_workflows_dir cluster, 7 recs on one added
@@ -49,9 +51,9 @@ from pathlib import Path, PurePosixPath
 # the WORD config. docs/plans is deliberately EXCLUDED: plan YAMLs are added on nearly every PR
 # and validate_plan_documents is already pre_globs-gated on them, so the channel would cost ~15
 # test modules per plan PR for no measured recall.
-GLOB_SCANNED_DIRS: tuple[str, ...] = (".github/workflows", "docs/contracts", "config")
+GLOB_SCANNED_DIRS: tuple[str, ...] = (".github/workflows", CONTRACTS_REL, "config")
 
-_FIRST_PARTY_TREES = ("src/", "scripts/", "tests/")
+_PACKAGE_TREES = ("src/", "scripts/")
 
 # Statuses that change a directory's MEMBERSHIP, which is what a glob-scanning validator counts:
 # an addition (tracked or untracked) and a deletion. "M" is deliberately absent -- an in-place
@@ -91,10 +93,10 @@ _NOT_A_LATER_SEGMENT = r"(?<!['\"]/['\"])(?<!['\"]\s/['\"])(?<!['\"]/\s['\"])(?<
 _SINGLE_SEGMENT_CONTEXT = r"(?=/(?:\*|['\"]))"
 
 
-def is_extra_tree_py(path: str) -> bool:
-    """A .py file outside src/|scripts/|tests/ -- no graph node, no mirror-map entry, no
+def is_extra_tree_py(path: str, roots: tuple[str, ...]) -> bool:
+    """A .py file outside src/|scripts/|the declared test roots -- no graph node, no mirror-map entry, no
     conftest channel; its only edge to a test is textual."""
-    return path.endswith(".py") and not path.startswith(_FIRST_PARTY_TREES)
+    return path.endswith(".py") and not path.startswith(_PACKAGE_TREES + tuple(root + "/" for root in roots))
 
 
 def mention_pattern(basename: str) -> re.Pattern[str]:
@@ -145,8 +147,8 @@ def new_file_reference_dirs(entries: Iterable[tuple[str, str]]) -> list[str]:
 TEST_MODULE_GLOB = "test_*.py"
 
 
-def scan_test_texts(repo_root: Path) -> Iterator[tuple[str, str]]:
-    """Yield (repo-relative posix path, text) for every readable tests/**/test_*.py, in sorted order.
+def scan_test_texts(repo_root: Path, roots: tuple[str, ...]) -> Iterator[tuple[str, str]]:
+    """Yield (repo-relative posix path, text) for every readable <declared root>/**/test_*.py, in sorted order.
 
     Test modules only (pyproject python_files): a non-test module such as tests/persona_hosts/conformance_suite.py has its
     own dedicated CI step and must not be selected into the fast tier by a text channel.
@@ -154,21 +156,23 @@ def scan_test_texts(repo_root: Path) -> Iterator[tuple[str, str]]:
     One shared read for every text channel -- reading the 653-file, 7 MB tests tree once costs
     ~0.15 s, and doing it per-channel would multiply that against the fast tier's budget.
     """
-    tests_dir = repo_root / "tests"
-    if not tests_dir.is_dir():
-        return
-    for path in sorted(tests_dir.rglob(TEST_MODULE_GLOB)):
-        if "__pycache__" in path.parts:
+    for root in roots:
+        tests_dir = repo_root / root
+        if not tests_dir.is_dir():
             continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        yield path.relative_to(repo_root).as_posix(), text
+        for path in sorted(tests_dir.rglob(TEST_MODULE_GLOB)):
+            if "__pycache__" in path.parts:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            yield path.relative_to(repo_root).as_posix(), text
 
 
 def scan_reference_channels(
     repo_root: Path,
+    roots: tuple[str, ...],
     *,
     path_literals: Sequence[str],
     quoted_patterns: Sequence[re.Pattern[str]],
@@ -192,7 +196,7 @@ def scan_reference_channels(
     precise: set[str] = set()
     mention: set[str] = set()
     directory: set[str] = set()
-    for rel_test, text in scan_test_texts(repo_root):
+    for rel_test, text in scan_test_texts(repo_root, roots):
         if any(literal in text for literal in path_literals) or any(p.search(text) for p in quoted_patterns):
             precise.add(rel_test)
         elif any(name in text and mention_patterns[name].search(text) for name in mention_basenames):

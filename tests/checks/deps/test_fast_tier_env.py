@@ -22,6 +22,9 @@ import pytest
 import yaml
 
 from scripts.checks.deps import fast_tier_env as fte
+from scripts.checks.deps.fast_tier_harness_support import requirement_rels
+from scripts.paths import release_root
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 REPO = Path(__file__).resolve().parents[3]
 DAY = "2026-10-30"
@@ -52,7 +55,7 @@ class FakeRunner:
 def repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
-    for name in fte.INSTALL_REQUIREMENTS:
+    for name in requirement_rels():
         (root / name).write_text(f"# {name}\n", encoding="utf-8")
     return root
 
@@ -114,7 +117,7 @@ class TestReexecDecision:
 
         command, env, cwd = exec_calls.call_args.args
         assert command == ["/e/bin/python", "-m", "scripts.validate", "--pre", "--flag"]
-        assert cwd == fte.REPO_ROOT
+        assert cwd == release_root()
         assert env["OTL_VENV_PYTHON"] == "/e/bin/python"
         out = capsys.readouterr().out
         assert "CI-parity: running --pre in the CI-shaped fast-tier environment /e/bin/python;" in out
@@ -136,11 +139,8 @@ class TestReexecDecision:
         assert "uv pip install failed: no index" in err
         assert "--full-env runs in the current interpreter (not CI-predictive)" in err
 
-    def test_missing_requirements_file_exits_1(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        monkeypatch.setattr(fte, "REPO_ROOT", tmp_path)
-
+    @pytest.mark.usefixtures("fixture_project")
+    def test_missing_requirements_file_exits_1(self, capsys: pytest.CaptureFixture) -> None:
         with pytest.raises(SystemExit) as exc:
             fte.reexec_pre_if_needed(self.ARGV, {})
 
@@ -191,7 +191,7 @@ class TestWindowsReexec:
         assert exc.value.code == 7
         command = run.call_args.args[0]
         assert command[1:] == ["-m", "scripts.validate", "--pre"]
-        assert run.call_args.kwargs["cwd"] == fte.REPO_ROOT
+        assert run.call_args.kwargs["cwd"] == release_root()
         assert run.call_args.kwargs["env"]["OTL_FAST_TIER_ENV"] == "fp1"
         execve.assert_not_called()
 
@@ -486,7 +486,7 @@ class TestInstallSequenceMatchesCi:
             m.group(1) for line in step["run"].splitlines() if "pip install" in line for m in re.finditer(r"-r\s+(\S+)", line)
         ]
 
-        assert installed == list(fte.INSTALL_REQUIREMENTS)
+        assert installed == list(requirement_rels())
 
 
 class TestCli:
@@ -513,3 +513,21 @@ class TestCli:
             runpy.run_module("scripts.checks.deps.fast_tier_env", run_name="__main__")
 
         assert exc.value.code == 2
+
+
+class TestUnresolvableProject:
+    def test_ensure_env_maps_a_missing_project_to_the_env_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(fte.FastTierEnvError, match="cannot be resolved"):
+            fte.ensure_env(tmp_path, cache_root=tmp_path / "cache")
+
+    def test_reexec_reports_a_missing_project_and_exits_1(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.delenv("OTL_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit) as exc:
+            fte.reexec_pre_if_needed(["validate", "--pre"], {})
+        assert exc.value.code == 1
+        assert "no project root resolves" in capsys.readouterr().err

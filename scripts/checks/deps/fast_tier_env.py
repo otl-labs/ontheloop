@@ -1,6 +1,7 @@
 """CI-shaped fast-tier environment: build, cache, and re-exec `validate --pre` inside it.
 
-Stdlib-only: scripts/validate.py imports this on every --pre, including CI jobs that carry only pyyaml and pydantic.
+Stdlib and pyyaml only (scripts.paths reads the role list through pyyaml): scripts/validate.py imports this on every
+--pre, including CI jobs that carry only pyyaml and pydantic.
 PR CI runs the fast tier on requirements-fast.txt + requirements-dev.txt (no duckdb, psycopg2, pytz or radon); the agent
 container's full .venv has them, so duckdb-dependent failures pass locally and go red in CI. Re-executing --pre in an
 environment built the way CI builds it closes that gap.
@@ -21,11 +22,10 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.checks.deps.fast_tier_harness_support import HarnessError, environment_fingerprint
+from scripts.checks.deps.fast_tier_harness_support import HarnessError, environment_fingerprint, requirement_rels
+from scripts.paths import ENV_VAR, PathRoleError, ProjectRootNotFound, current, release_root
 
-INSTALL_REQUIREMENTS = ("requirements-fast.txt", "requirements-dev.txt")
 FULL_ENV_BANNER = "CI-parity: OFF (--full-env) -- this --pre result is not CI-predictive"
-REPO_ROOT = Path(__file__).resolve().parents[3]
 READY_NAME = ".ready"
 PRUNE_AGE_SECONDS = 24 * 3600
 _BYPASS_FLAGS = ("--full-env", "--ignore-budget")
@@ -109,11 +109,11 @@ def _build(env_dir: Path, repo_root: Path, run: Runner) -> None:
     if uv:
         run([uv, "venv", "--python", sys.executable, str(env_dir)], repo_root)
         installs = [
-            [uv, "pip", "install", "--python", str(python), "-r", str(repo_root / name)] for name in INSTALL_REQUIREMENTS
+            [uv, "pip", "install", "--python", str(python), "-r", str(repo_root / name)] for name in requirement_rels()
         ]
     else:
         run([sys.executable, "-m", "venv", str(env_dir)], repo_root)
-        installs = [[str(python), "-m", "pip", "install", "-r", str(repo_root / name)] for name in INSTALL_REQUIREMENTS]
+        installs = [[str(python), "-m", "pip", "install", "-r", str(repo_root / name)] for name in requirement_rels()]
     for install in installs:
         run(install, repo_root)
 
@@ -138,19 +138,24 @@ def ensure_env(
     """Build or reuse the CI-shaped environment; returns (its python, fingerprint)."""
     run = runner or run_command
     root = cache_root or default_cache_root()
-    fingerprint = _fingerprint(repo_root, today or datetime.now(UTC).strftime("%Y-%m-%d"))
-    env_dir = root / fingerprint
-    root.mkdir(parents=True, exist_ok=True)
-    with _held(root / f"{fingerprint}.lock", blocking=True):
-        if not _is_ready(env_dir, fingerprint):
-            shutil.rmtree(env_dir, ignore_errors=True)
-            _build(env_dir, repo_root, run)
-            (env_dir / READY_NAME).write_text(f"{fingerprint}\n", encoding="utf-8")
+    try:
+        fingerprint = _fingerprint(repo_root, today or datetime.now(UTC).strftime("%Y-%m-%d"))
+        env_dir = root / fingerprint
+        root.mkdir(parents=True, exist_ok=True)
+        with _held(root / f"{fingerprint}.lock", blocking=True):
+            if not _is_ready(env_dir, fingerprint):
+                shutil.rmtree(env_dir, ignore_errors=True)
+                _build(env_dir, repo_root, run)
+                (env_dir / READY_NAME).write_text(f"{fingerprint}\n", encoding="utf-8")
+    except (ProjectRootNotFound, PathRoleError) as exc:
+        raise FastTierEnvError(f"project requirements cannot be resolved: {exc}") from exc
     _prune(root, fingerprint)
     return env_python(env_dir), fingerprint
 
 
-def child_env(environ: Mapping[str, str], python: Path, fingerprint: str) -> dict[str, str]:
+def child_env(
+    environ: Mapping[str, str], python: Path, fingerprint: str, *, project_root: Path | None = None
+) -> dict[str, str]:
     """The re-exec environment: CI-like (no AWS credentials, no leaked interpreter variables), env python first."""
     env = {
         key: value
@@ -164,6 +169,8 @@ def child_env(environ: Mapping[str, str], python: Path, fingerprint: str) -> dic
     env["AWS_CONFIG_FILE"] = os.devnull
     env["AWS_SHARED_CREDENTIALS_FILE"] = os.devnull
     env["AWS_EC2_METADATA_DISABLED"] = "true"
+    if project_root is not None:
+        env[ENV_VAR] = str(project_root)
     return env
 
 
@@ -185,12 +192,20 @@ def flush_and_exec(command: Sequence[str], env: Mapping[str, str], cwd: Path) ->
     os.execve(command[0], list(command), dict(env))
 
 
+def _project_root() -> Path:
+    try:
+        return current().project_root
+    except (ProjectRootNotFound, PathRoleError) as exc:
+        raise FastTierEnvError(f"no project root resolves: {exc}") from exc
+
+
 def reexec_pre_if_needed(argv: Sequence[str], environ: Mapping[str, str]) -> None:
     """Re-run `validate --pre` in the CI-shaped environment unless a no-op condition holds."""
     if not _should_reexec(argv, environ):
         return
     try:
-        python, fingerprint = ensure_env(REPO_ROOT)
+        project_root = _project_root()
+        python, fingerprint = ensure_env(project_root)
     except FastTierEnvError as exc:
         print(f"[ERROR] CI-parity environment unavailable: {exc}", file=sys.stderr)
         print(
@@ -203,7 +218,11 @@ def reexec_pre_if_needed(argv: Sequence[str], environ: Mapping[str, str]) -> Non
         f"CI-parity: running --pre in the CI-shaped fast-tier environment {python}; "
         "it predicts PR CI's fast tier only, not the full tier"
     )
-    flush_and_exec([str(python), "-m", "scripts.validate", *argv[1:]], child_env(environ, python, fingerprint), REPO_ROOT)
+    flush_and_exec(
+        [str(python), "-m", "scripts.validate", *argv[1:]],
+        child_env(environ, python, fingerprint, project_root=project_root),
+        release_root(),
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -211,7 +230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ensure", action="store_true", required=True, help="print the environment's python path")
     parser.parse_args(argv)
     try:
-        python, _ = ensure_env(REPO_ROOT)
+        python, _ = ensure_env(_project_root())
     except FastTierEnvError as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 1

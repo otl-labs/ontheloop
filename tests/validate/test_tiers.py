@@ -12,6 +12,7 @@ from scripts.checks.contracts._shared import _load_prompt_compliance
 from scripts.checks.deps import affected_tests as at
 from scripts.checks.misc.validate_test_coverage import _load_coverage_checker
 from scripts.paths import use_project
+from tests.fixtures.declared_testpaths import declare_testpaths
 from tests.fixtures.project_root import make_fixture_project
 from tests.fixtures.subprocess_stubs import _pre_mock_run
 from tests.fixtures.validate_module import _validate
@@ -508,8 +509,8 @@ class TestRoadmapGuardSubsumption:
     roadmap-specific special case."""
 
     def _make_tests_dir(self, tmp_path: Path) -> None:
+        declare_testpaths(tmp_path, "tests")
         tests_dir = tmp_path / "tests"
-        tests_dir.mkdir()
         (tests_dir / "test_roadmap_guard.py").write_text(
             'ROADMAP = "ROADMAP-PLATFORM.yaml"\n\ndef test_x():\n    assert ROADMAP\n', encoding="utf-8"
         )
@@ -527,8 +528,8 @@ class TestRoadmapGuardSubsumption:
         assert "tests/test_roadmap_guard.py" not in result["selected"]
 
     def test_semanto_roadmap_yaml_also_selects_via_general_channel(self, tmp_path: Path) -> None:
+        declare_testpaths(tmp_path, "tests")
         tests_dir = tmp_path / "tests"
-        tests_dir.mkdir()
         (tests_dir / "test_semanto_guard.py").write_text(
             'ROADMAP = "ROADMAP-SEMANTO.yaml"\n\ndef test_x():\n    assert ROADMAP\n', encoding="utf-8"
         )

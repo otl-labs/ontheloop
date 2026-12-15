@@ -3,7 +3,10 @@
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts.checks import registry
 from scripts.checks.verification.validate_verifier_hermeticity import validate_verifier_hermeticity
+from scripts.paths import use_project
+from tests.fixtures.project_root import make_fixture_project
 
 
 class TestVerifierHermeticity:
@@ -14,6 +17,16 @@ class TestVerifierHermeticity:
         failed: list[str] = []
         validate_verifier_hermeticity(failed)
         assert failed == [], f"Expected no failures against real verifier tree, got: {failed}"
+
+    def test_clean_run_declares_the_verifier_files(self) -> None:
+        """The check declares how many verifier files it parsed, so a clean run is not unaccounted."""
+        registry.pop_declaration()
+        validate_verifier_hermeticity([])
+        declaration = registry.pop_declaration()
+        assert declaration is not None
+        assert declaration.kind == "examined"
+        assert declaration.unit == "verifier files"
+        assert declaration.count > 0
 
     def test_hermetic_declared_with_time_time_fails(self, tmp_path: Path) -> None:
         """A HERMETIC-defaulting class using time.time() is rejected."""
@@ -119,3 +132,19 @@ class TestVerifierHermeticity:
         with patch("scripts.checks._common.ROOT", tmp_path):
             validate_verifier_hermeticity(failed)
         assert failed == ["verifier-hermeticity: from_import_verifier.py:1: from requests import ..."]
+
+
+def test_annotated_non_hermetic_declaration_is_exempt(tmp_path: Path) -> None:
+    project = make_fixture_project(tmp_path)
+    verifiers_dir = project / "scripts" / "verifiers"
+    verifiers_dir.mkdir(parents=True)
+    (verifiers_dir / "annotated.py").write_text(
+        "import time\n\nclass AnnotatedVerifier:\n"
+        "    hermeticity: Hermeticity = Hermeticity.NON_HERMETIC_BY_CONSTRUCTION\n"
+        "    async def verify(self):\n        return time.time()\n",
+        encoding="utf-8",
+    )
+    failed: list[str] = []
+    with use_project(project):
+        validate_verifier_hermeticity(failed)
+    assert failed == []

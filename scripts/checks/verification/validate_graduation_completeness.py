@@ -186,7 +186,7 @@ def _implement_pr_leg(
 
     current_rows = [e for e in _current_registry_entries(root) if isinstance(e, dict)]
     baseline_ids = {e.get("check_id") for e in baseline_registry_reader(root) if isinstance(e, dict)}
-    known_red_path = root / validate_known_red_shrinks.KNOWN_RED_REL
+    known_red_path = root / validate_known_red_shrinks.known_red_rel()
     known_red_ids = (
         set(validate_known_red_shrinks.ids_from_text(known_red_path.read_text(encoding="utf-8")))
         if known_red_path.is_file()
