@@ -82,9 +82,9 @@ def test_t4_29_records_the_discretion_flip() -> None:
     item = next(i for i in _items(roadmap) if i.get("id") == "T4.29")
     crit = {c["id"]: c for c in item["exit_criteria"]}
     assert item["status"] == "in_progress"
-    for cid in ("c1", "c2", "c3", "c4", "c5"):
+    for cid in ("c1", "c2", "c4", "c5"):
         assert crit[cid]["status"] == "met" and crit[cid]["met_by"] == "plan-critic-flip", cid
-    assert crit["c6"]["status"] == "open"
+    assert crit["c3"]["status"] == "open" and crit["c6"]["status"] == "open"
     assert "rec-6253" in crit["c4"]["text"] and "discretion" in crit["c4"]["text"]
     assert "samples.plan_critic" in crit["c6"]["text"]
 
