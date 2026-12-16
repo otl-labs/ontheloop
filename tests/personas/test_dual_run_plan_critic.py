@@ -166,6 +166,7 @@ def test_plan_md_opens_a_draft_pr_and_marks_it_ready_at_proceed() -> None:
 
 
 def test_nothing_counts_while_the_plan_critic_row_is_calibrating() -> None:
+    assert CALIBRATING.status == "calibrating"
     blocking = (fnd("scope[a].purpose"),)
     prs = [
         single(1, 200.0, rev("is1", "PROCEED"), rev("a1", "PROCEED")),

@@ -86,7 +86,8 @@ def test_t4_29_records_the_discretion_flip() -> None:
         assert crit[cid]["status"] == "met" and crit[cid]["met_by"] == "plan-critic-flip", cid
     assert crit["c3"]["status"] == "open" and crit["c6"]["status"] == "open"
     assert "rec-6256" in crit["c3"]["text"]
-    assert "rec-6253" in crit["c4"]["text"] and "CAP_READBACK_FIGURES" not in crit["c4"]["text"] and "discretion" in crit["c4"]["text"]
+    c4_text = crit["c4"]["text"]
+    assert "rec-6253" in c4_text and "discretion" in c4_text and "CAP_READBACK_FIGURES" not in c4_text
     assert "samples.plan_critic" in crit["c6"]["text"]
 
 
