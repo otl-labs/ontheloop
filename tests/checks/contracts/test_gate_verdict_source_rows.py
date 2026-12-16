@@ -31,13 +31,23 @@ def _real_sources() -> dict[str, str]:
 def _with(persona: str, value: str) -> str:
     data = yaml.safe_load(_text(_CONFIG))
     for row in data["settings"]:
+        if row["id"].startswith("gates.") and row["id"].endswith(".verdict_source"):
+            row["defaults"] = {"local": "in_session", "cloud": "in_session"}
         if row["id"] == f"gates.{persona}.verdict_source":
             row["defaults"] = {"local": value, "cloud": value}
     return yaml.safe_dump(data)
 
 
-def test_rows_read_in_session() -> None:
-    assert _real_sources() == dict.fromkeys(mc.PERSONA_CLASSES, "in_session")
+def _in_session_base() -> dict[str, str]:
+    sources = mc.verdict_sources(_with("plan_critic", "in_session"))
+    assert isinstance(sources, dict), sources
+    return sources
+
+
+def test_rows_read_the_flipped_sources() -> None:
+    expected = dict.fromkeys(mc.PERSONA_CLASSES, "in_session")
+    expected["plan_critic"] = "actions"
+    assert _real_sources() == expected
 
 
 def test_one_field_flip_requires_the_persona_check() -> None:
@@ -45,15 +55,16 @@ def test_one_field_flip_requires_the_persona_check() -> None:
     assert isinstance(flipped, dict)
     assert mc.persona_checks(flipped, "code") == [mc.persona_check_name("code_reviewer")]
     assert mc.persona_checks(flipped, "plan") == []
-    assert mc.persona_checks(_real_sources(), "code") == [] == mc.persona_checks(_real_sources(), "plan")
+    assert mc.persona_checks(_in_session_base(), "code") == [] == mc.persona_checks(_in_session_base(), "plan")
 
 
 def test_switch_back_names_the_persona() -> None:
     flipped = mc.verdict_sources(_with("code_reviewer", "actions"))
     assert isinstance(flipped, dict)
-    assert mc.switch_backs(flipped, _real_sources()) == ["code_reviewer"]
-    assert mc.switch_backs(_real_sources(), flipped) == []
-    assert mc.switch_backs(_real_sources(), _real_sources()) == []
+    base = _in_session_base()
+    assert mc.switch_backs(flipped, base) == ["code_reviewer"]
+    assert mc.switch_backs(base, flipped) == []
+    assert mc.switch_backs(base, base) == []
 
 
 def test_persona_classes_match_the_registry_and_the_rows() -> None:

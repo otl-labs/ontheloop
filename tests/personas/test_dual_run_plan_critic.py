@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REG_TEXT = (ROOT / registration.PATH).read_text(encoding="utf-8")
 PERSONA = "plan_critic"
 ROW = registration.parse_row(REG_TEXT, PERSONA)
+CALIBRATING = ROW.model_copy(update={"status": "calibrating"})
 COUNTING = ROW.model_copy(update={"status": "counting", "n": 20})
 PLAN_PATH = "docs/plans/PLAN-x.yaml"
 START = 100.0
@@ -72,7 +73,7 @@ def single(number: int, at: float, ins: Review, act: Review) -> PrFacts:
 
 
 def test_plan_critic_count_breaks_only_on_a_missed_blocking_finding() -> None:
-    assert (ROW.status, ROW.n, ROW.unit, ROW.subject_key) == ("calibrating", None, "plan_pr", "plan_blob")
+    assert (CALIBRATING.status, ROW.n, ROW.unit, ROW.subject_key) == ("calibrating", None, "plan_pr", "plan_blob")
     blocking = (fnd("scope[a].purpose"),)
     ok1 = single(1, 200.0, rev("is1", "PROCEED"), rev("a1", "PROCEED"))
     broke = single(2, 300.0, rev("is2", "REVISE", blocking), rev("a2", "PROCEED"))
@@ -165,13 +166,13 @@ def test_plan_md_opens_a_draft_pr_and_marks_it_ready_at_proceed() -> None:
 
 
 def test_nothing_counts_while_the_plan_critic_row_is_calibrating() -> None:
-    assert ROW.status == "calibrating"
+    assert CALIBRATING.status == "calibrating"
     blocking = (fnd("scope[a].purpose"),)
     prs = [
         single(1, 200.0, rev("is1", "PROCEED"), rev("a1", "PROCEED")),
         single(2, 300.0, rev("is2", "REVISE", blocking), rev("a2", "PROCEED")),
     ]
-    got = window(prs, ROW)
+    got = window(prs, CALIBRATING)
     assert [(p.mark, p.uncounted_reason) for p in got.prs] == [("uncounted", "calibrating")] * 2 and got.streak == 0
 
 

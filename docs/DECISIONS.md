@@ -5953,6 +5953,11 @@ c1, c10 (cl.3); c6 (cl.4); the parked status -- validate_platform_roadmap.
 
 > **Amended by Decision 305 (2026-12-10):** Clause 1's no-drop rule and clause 2's raw-reasoning capture (read as the reasoning the provider returns) hold for every persona run on any lane, not only this offline lane; clause 3's isolation of the sealed set stands (Decision 305 cl.4 and cl.5).
 
+> **Update (2026-12-15, PLAN-plan-critic-flip, rec-6253):** cl.1's exclusion of Decision 229 cl.4's dual-run
+> stage covers plan_critic's post-flip sampled comparison until T4.29 c6 (docs/contracts/persona-dual-run.yaml
+> samples.plan_critic, Decision 229's 2026-12-15 Update): that sample's blind LLM judge, its recs and its
+> coordinator-started runs belong to that stage, not to this lane (operator 2026-12-14).
+
 ---
 
 ## Decision 230: Production telemetry gets its own catalog -- an owner role per catalog, one login per catalog binding, operator admin verbs to create it, and only the telemetry functions on its prefixes (amends Decision 216 clauses 1 and 3, Decision 213 clauses 1, 3 and 5, Decision 126 and Decision 81 clause 6) (Decided)
@@ -6135,6 +6140,12 @@ child criteria; the self-review gap -- rec-4476.
 > ready_for_review on the head SHA" now reads: plan-critique runs on every head SHA of a plan PR, draft or
 > ready (operator 2026-11-30). /plan opens the plan PR as a draft after its first push and marks it ready at
 > the critique loop's first PROCEED, so each critique round's head carries a verdict for the dual-run.
+
+> **Update (2026-12-15, PLAN-plan-critic-flip, rec-6253):** cl.4's dual-run stage for plan_critic continues
+> past its flip as a sampled post-merge comparison (docs/contracts/persona-dual-run.yaml samples.plan_critic:
+> a Claude critique of a hash-selected share of merged plan PRs, judged blind) until T4.29 c6's remove plan
+> ends it (operator 2026-12-14). The sample gates nothing. The flip was the operator's discretion on the
+> calibration read-back, not a locked N.
 
 ---
 
