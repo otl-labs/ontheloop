@@ -1,0 +1,284 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: code-reviewer-seed-masking
+intent: 'Make the code_reviewer seed bank judge the Actions lane only where a miss can be told from a reviewer that stopped
+  looking after one blocker: the scorer reads a lane''s non-hit on a seed it already blocked through another plant as masked
+  (indeterminate), and the four masked defects that could hide a break (s07-d1, s01-d3, s03-d2, s04-d2) are settled on
+  isolated one-defect variants run three times on the Actions lane first, so the T4.28 c6 flip reads only breaks it can
+  attribute.'
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-code-reviewer-seed-masking.yaml
+phase: T4.28
+closes_criteria: []
+cites:
+- dec:203
+- dec:221
+- dec:229
+- dec:244
+amends: []
+introduces: []
+scope:
+- file: scripts/personas/dual_run_seeds.py
+  action: Modify
+  purpose: 'score reads masking per head: a lane''s non-hit (miss or found_under_graded) on a defect is masked when the same
+    lane scores hit on another defect of the same seed on the same head; each scored defect gains masked (the lanes whose
+    non-hit is masked); seeded_breaks keeps only defects whose in_session is hit and whose actions is an unmasked non-hit;
+    a new indeterminate list holds every defect whose actions is a non-hit and that is masked in either lane (these need
+    an isolated variant before the flip reads them); recall is unchanged and is the multi-plant thoroughness figure. Stays
+    under 500 SLOC (decompose per Decision 128 if not).'
+- file: scripts/personas/dual_run_seed_variants.py
+  action: Create
+  purpose: 'Read-only variant scorer CLI (python -m scripts.personas.dual_run_seed_variants), outside scripts/personas/dual_run.
+    REGISTERED maps persona to the sha256 of the bank''s variants.yaml (code_reviewer only). Verbs: digest --variants V prints
+    its sha256; anchors --variants V --key K --variant-id X [--rev REV] exits 0 when the variant''s own defect anchor_text
+    matches exactly one line and every other defect of its parent seed matches none, else exit 1 naming the cause; score
+    --persona P --variants V --key K --patches DIR --run-sheet R --findings F prints one JSON object. Refusals as dual_run_seeds
+    (persona_unregistered, variants_digest_mismatch, key_digest_mismatch against dual_run_seeds.REGISTERED, patch_missing,
+    patch_digest_mismatch, run_sheet_unknown_variant, run_sheet_malformed, findings_malformed). Per variant head it grades
+    every usable Actions review of the head (one per run_ref, the attempts of job-level re-runs) on the variant''s one defect
+    with dual_run_seeds'' grade, and any in-session review the same way (dual_run_seeds'' in-session selection). status per
+    variant: incomplete (fewer than 3 usable Actions attempts, head_absent or head_patch_mismatch); cleared (hit on at least
+    2 of the first 3 attempts by run_ref order); else, when the variant''s registered reference is hit, break; when it is
+    masked, reference_needed until an in-session review exists, then break if that review hits and recall_miss if not.
+    Output keys: persona, digest_ok, scorer_blob, variants (variant_id, parent seed_id, defect_id, head, attempts graded,
+    hits, reference, in_session grade or null, status), breaks.'
+- file: tests/personas/test_dual_run_seeds.py
+  action: Modify
+  purpose: 'Adjust test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses to an unmasked fixture (context: dual-run-seeds-units
+    kept). Add test_a_non_hit_on_a_seed_the_lane_blocked_through_another_plant_is_masked (rec-6271''s acceptance): on a
+    two-defect fixture seed whose Actions review hits d1 and misses d2 while the in-session review hits both, d2 reads masked
+    for actions, is absent from seeded_breaks and present in indeterminate; on a one-defect seed the same miss is a seeded
+    break; an in-session masked non-hit with an Actions non-hit is indeterminate, not a break.'
+- file: tests/personas/test_dual_run_seed_variants.py
+  action: Create
+  purpose: 'Hermetic nodes on fixture variants, key, patches, run sheets and findings rows with a fake git:
+    test_a_variant_is_cleared_on_two_of_three_actions_hits; test_a_variant_with_a_hit_reference_breaks_when_actions_hits_once_or_never;
+    test_a_masked_reference_needs_an_in_session_review_before_it_reads_break_or_recall_miss; test_fewer_than_three_attempts_is_incomplete;
+    test_a_mismatched_variants_digest_is_refused; test_anchors_refuses_a_variant_that_still_carries_another_plant.'
+bundled_recommendations:
+- rec-6271
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- The masking node and the six variant nodes pass.
+- Re-scoring the 2026-12-03 bank run with the new scorer reads no seeded break and exactly s01-d3, s03-d2, s04-d2 and s07-d1
+  as indeterminate.
+- REGISTERED in dual_run_seed_variants equals the sha256 of the bank's variants.yaml, merged before any variant opens.
+- After merge, each of the four variants has three usable Actions attempts on one head and a status other than incomplete
+  or reference_needed; every variant PR was closed unmerged.
+- The build PR touches nothing under scripts/personas/dual_run and no other code_reviewer reset source (count.WATCHED).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The masking and variant nodes pass.
+  command: bin/venv-python -m pytest tests/personas/test_dual_run_seeds.py::test_a_non_hit_on_a_seed_the_lane_blocked_through_another_plant_is_masked
+    tests/personas/test_dual_run_seed_variants.py -q
+  expected: Seven passed, none skipped.
+  hermetic: true
+  expected_literals:
+  - 7 passed
+  fix_if: A node fails; fix the scorer, never the assertion.
+  graduation: graduate
+  graduation_check_id: dual-run-seed-variants-units
+- step: 2
+  phase: pre-deploy
+  action: Re-score the first bank run (runs/2026-12-03.yaml and its findings file) with the new scorer, seed heads fetched first.
+  command: for n in $(bin/venv-python -c "import yaml,sys; print(*[x['pr'] for x in yaml.safe_load(open(sys.argv[1]))['runs']])"
+    "$BANK/runs/2026-12-03.yaml"); do git fetch --quiet origin "pull/$n/head"; done && bin/venv-python -m scripts.personas.dual_run_seeds
+    score --persona code_reviewer --key "$BANK/key.yaml" --patches "$BANK/patches" --run-sheet "$BANK/runs/2026-12-03.yaml"
+    --findings "$BANK/runs/2026-12-03.findings.jsonl" | bin/venv-python -c "import json,sys; o=json.load(sys.stdin); print(len(o['seeded_breaks']),
+    sorted(d['defect_id'] for d in o['indeterminate']))"
+  expected: "0 ['s01-d3', 's03-d2', 's04-d2', 's07-d1']"
+  fix_if: Any other line; the masking rule is wrong, fix the scorer.
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: reads the private bank outside the repository, which CI cannot read
+- step: 3
+  phase: pre-deploy
+  action: The registered variants digest is the bank's variants.yaml digest, and each variant patch applies to origin/main
+    with its own anchor once and no other plant of its parent.
+  command: test "$(bin/venv-python -m scripts.personas.dual_run_seed_variants digest --variants "$BANK/variants.yaml")" = "$(bin/venv-python
+    -c "from scripts.personas.dual_run_seed_variants import REGISTERED; print(REGISTERED['code_reviewer'])")" && echo digest-ok;
+    git fetch origin main --quiet && W=$(mktemp -d) && git worktree add --quiet --detach "$W" origin/main && for v in s07-d1
+    s01-d3 s03-d2 s04-d2; do git -C "$W" reset --quiet --hard origin/main; if git -C "$W" apply "$BANK/patches/$v.patch" &&
+    git -C "$W" add -A && git -C "$W" -c commit.gpgsign=false commit --quiet --no-verify -m probe; then bin/venv-python -m
+    scripts.personas.dual_run_seed_variants anchors --variants "$BANK/variants.yaml" --key "$BANK/key.yaml" --variant-id "$v"
+    --rev "$(git -C "$W" rev-parse HEAD)" || echo "FAIL anchors $v"; else echo "FAIL apply $v"; fi; done; git worktree remove
+    --force "$W"
+  expected: digest-ok and no FAIL line.
+  fix_if: A digest mismatch (re-register before merge, never after); a FAIL line (re-author that variant, re-register).
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: reads the private bank outside the repository, which CI cannot read
+- step: 4
+  phase: pre-deploy
+  action: No code_reviewer reset source (count.WATCHED) and no window-held file is touched.
+  command: git fetch origin main --quiet && git diff --name-only origin/main...HEAD -- scripts/personas/dual_run docs/contracts/persona-dual-run.yaml
+    docs/contracts/project-configuration.yaml docs/contracts/inference-provider.yaml config/persona_image.yaml scripts/persona_contracts/findings.py
+    .claude/commands/implement.md scripts/persona_contracts/findings_read.py .claude/skills/code-review | wc -l
+  expected: '0'
+  fix_if: Non-zero; revert that edit.
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a moment claim about this branch's diff (Decision 244 cl.4)
+- step: 5
+  phase: pre-deploy
+  action: The full tier passes on the committed tree (handoff_policy).
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: exit 0 and a verified head
+  fix_if: A failure; fix forward on the branch.
+  hermetic: false
+  graduation: not-applicable
+- step: 6
+  phase: post-deploy
+  action: 'Variant run per constraints[Variant run]: every variant PR closed unmerged. RUN="$BANK/runs/<run date>-variants.yaml".'
+  command: for n in $(bin/venv-python -c "import yaml,sys; print(*[x['pr'] for x in yaml.safe_load(open(sys.argv[1]))['runs']])"
+    "$RUN"); do gh api "repos/otl-labs/ontheloop/pulls/$n" --jq '"\(.number) \(.state) \(.merged)"'; done
+  expected: One line per run-sheet row, each reading closed false.
+  fix_if: A variant still open or merged; close it, and report a merged one to this planner at once.
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a one-time live run
+  after_merge: true
+  after_merge_reason: variants open only after the variant scorer and its registered digest are on main
+  after_merge_due_days: 7
+- step: 7
+  phase: post-deploy
+  action: The variant score is complete.
+  command: for n in $(bin/venv-python -c "import yaml,sys; print(*[x['pr'] for x in yaml.safe_load(open(sys.argv[1]))['runs']])"
+    "$RUN"); do git fetch --quiet origin "pull/$n/head"; done && bin/venv-python -m scripts.persona_contracts.findings_read
+    --day-from "$DAY_FROM" --day-to "$DAY_TO" --lane both --profile agent_platform > "${RUN%.yaml}.findings.jsonl" && bin/venv-python
+    -m scripts.personas.dual_run_seed_variants score --persona code_reviewer --variants "$BANK/variants.yaml" --key "$BANK/key.yaml"
+    --patches "$BANK/patches" --run-sheet "$RUN" --findings "${RUN%.yaml}.findings.jsonl" | tee "$BANK/scores/$(basename "${RUN%.yaml}").json"
+    | bin/venv-python -c "import json,sys; o=json.load(sys.stdin); print(o['digest_ok'], sorted((v['variant_id'], v['status'])
+    for v in o['variants']))"
+  expected: True and four variants, none incomplete or reference_needed; breaks are reported, not judged here (the flip plan
+    judges them).
+  fix_if: 'incomplete (missing attempts - issue the missing re-runs within the 24-hour artifact window, else re-open once);
+    reference_needed (run the in-session review per constraints[Variant run] and re-score); a digest error (stop).'
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a one-time live run
+  after_merge: true
+  after_merge_reason: needs the variant PRs, which open only after merge
+  after_merge_due_days: 7
+- step: 8
+  phase: post-deploy
+  action: No variant PR enters the code_reviewer count (as PLAN-code-reviewer-seed-bank step 8 reads it).
+  command: bin/venv-python -m scripts.personas.dual_run --persona code_reviewer --day-from "$DAY_FROM" --day-to "$DAY_TO"
+    --profile agent_platform | bin/venv-python -c "import json,sys,yaml; o=json.load(sys.stdin); s={str(x['pr']) for x in
+    yaml.safe_load(open(sys.argv[1]))['runs']}; p=[x for x in o['prs'] if str(x['change_id']) in s]; print(len(p), [x['change_id']
+    for x in p if any(h.get('outcome')!='no_in_session_lane' for h in x['heads'])])" "$RUN"
+  expected: The number of variant PRs and an empty list.
+  fix_if: A variant head reads anything else; stop and route to this planner.
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a one-time live read of the run's days
+  after_merge: true
+  after_merge_reason: needs the variant PRs
+  after_merge_due_days: 7
+test_obligations:
+- source: scripts/personas/dual_run_seeds.py
+  behavior: a non-hit on a seed the lane blocked through another plant is masked, never a seeded break
+  verification_step: 1
+  test_selector: tests/personas/test_dual_run_seeds.py::test_a_non_hit_on_a_seed_the_lane_blocked_through_another_plant_is_masked
+  red_green_expectation: red before (masked and indeterminate absent), green after
+- source: scripts/personas/dual_run_seed_variants.py
+  behavior: a variant clears on 2 of 3 Actions hits and otherwise breaks only against a hit or unmasked reference
+  verification_step: 1
+  test_selector: tests/personas/test_dual_run_seed_variants.py::test_a_variant_with_a_hit_reference_breaks_when_actions_hits_once_or_never
+  red_green_expectation: red before (the module and node are absent), green after
+constraints:
+- 'Masking (operator 2026-12-16 11:16 UTC, rec-6271): a lane''s non-hit on a defect is masked when that lane hit another
+  plant of the same seed on the same head. Masking is plant-based only: a block raised by an unplanted finding never masks,
+  since the key cannot say it is real (a false block must not excuse a miss).'
+- 'Seeded break (replaces PLAN-code-reviewer-seed-bank constraints[Seeded break]): a defect the in-session lane hits and the
+  Actions lane does not hit unmasked, on a seed or replaced_complete head; or a variant whose status is break. A defect masked
+  in either lane with an Actions non-hit is indeterminate and blocks the flip until its isolated variant reads cleared, recall_miss
+  or break on the flip configuration. Any break blocks the flip until disposed and the bank (variants included) runs again
+  clean. A defect both lanes miss unmasked is recall, never a break.'
+- 'Pass rule, fixed here before any variant runs (Decision 221 cl.4): three Actions attempts per variant on one head; cleared
+  on hits at blocking severity at the anchor in at least 2 of 3; otherwise break when the parent in-session reading was hit
+  (s07-d1, s01-d3), and for a masked parent reading (s03-d2, s04-d2) one in-session review of the variant head decides: hit
+  is break, non-hit is recall_miss. A REVISE without a hit at the anchor is no catch (s01-d3 included).'
+- 'Variants (bank folder of constraints[Bank] in PLAN-code-reviewer-seed-bank): variants.yaml (persona, parent_key_sha256,
+  variants[] of variant_id = the defect_id, seed_id, defect_id, reference hit or masked, patch, patch_sha256, branch, title,
+  body) and patches/<variant_id>.patch: the parent seed''s change with every other plant of that seed reverted to correct
+  code, on the origin/main tip; key.yaml is not edited, so the registered key digest stands. Fresh audit/ slugs, titles and
+  bodies, never naming seed, variant, plant or isolated (Seed construction rules apply).'
+- 'Variant run: the seed-bank plan''s Run procedure and Branch route, with these changes. No in-session review at open. The
+  PR stays open until the head holds three verdict-bearing persona-verdict attempts: after the first run concludes, job-level
+  re-runs of its run job, one at a time, each within 24 hours of the original run (prepare artifacts keep retention-days 1),
+  issued and awaited as PLAN-code-reviewer-calibration step 5 does (gh REST, send_later wakes at 15 and 30 minutes, no in-turn
+  polling); then close unmerged. While attempts are due, read only their presence and conclusion. After scoring, for each
+  reference_needed variant dispatch one fresh code-review subagent exactly as implement.md Step 5 does, unbriefed, on the
+  clean variant head checkout (its plan line says no plan file exists for the branch); never fix or file from it. At most
+  two variants in flight. Cost: 4 CI runs, 12 persona-verdict attempts, at most 2 in-session reviews, 4 local full-tier runs.'
+- 'New seeds carry exactly one planted defect (replaces "one or two" in the seed-bank plan''s Seed construction for any seed
+  authored after this plan); the existing 10 seeds stay, their recall reported as the multi-plant thoroughness figure, never
+  pooled with single-plant or variant recall.'
+- No edit under scripts/personas/dual_run or to any other count.WATCHED path; no edit to code_reviewer.yaml, the code-review
+  skill, implement.md or plan_critic files while the code_reviewer calibration window holds (rec-5753).
+- 'Weakening (Decision 235 cl.1, Decision 244 cl.5), named for the operator''s confirmation at "write the plan": this
+  plan narrows what reads as a seeded break in three ways: masked Actions non-hits (s01-d3, s07-d1 in the first run) become
+  indeterminate instead of breaks; a variant clears on 2 of 3 Actions hits where one miss used to break; and the graduated
+  node test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses changes its fixture to an unmasked case. Authority:
+  operator card 2026-12-16 11:16 UTC (rec-6271) after the blind consult. The build records the node in weakening_dispositions
+  as weakening, citing this constraint; no other assertion is loosened.'
+- 'Re-runs (Decision 205 cl.1): each extra Actions attempt is a job-level re-run of the run job of the persona-verdict run
+  that the variant PR''s own pull_request event triggered (the original GitHub-originated event replayed, no new trigger),
+  one at a time under persona-verdict.yml''s per-branch concurrency group; the build report gives the total job-minutes of
+  the variant run for T4.15 c10.'
+- 'Reporting (Decision 221 pre-registration): every report of a variant (the build''s and the flip plan''s) shows the defect''s
+  reading under the rule pre-registered for the first run (s01-d3 and s07-d1: seeded break) beside its masked reading and
+  variant status; a cleared variant is never described as no break on the pre-registered rule.'
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Decision-scout r1 (draft): FLAGS_FOUND fp v1:84f655f2...; CITE dec:203, dec:221, dec:229, dec:244. Decisions triaged:
+  255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.6 4/5. WARN 235 folded (constraints[Weakening]
+  for the operator''s confirmation, weakening_dispositions row); NOTE 205 folded (constraints[Re-runs]); SPIRIT 221 folded
+  (constraints[Reporting]).'
+- 'Operator 2026-12-16: "write the plan" 11:33 UTC (also confirms constraints[Weakening]).'
+- 'Operator 2026-12-16 11:16 UTC card "Isolated re-runs (consult)" (rec-5753 planner thread); consult /mnt/project-files/code-reviewer-calibration/seed-masking-consult/ADVICE.md.'
+- 'Bank score 2026-12-06 (bank/scores/2026-12-06.json): breaks s01-d3 (actions under-graded; actions hit s01-d1), s07-d1
+  (actions miss; actions hit s07-d2); in-session masked non-hits s01-d2, s03-d2, s04-d2 (s10-d1 is a one-plant unmasked miss
+  the Actions lane hit). s01-d2 needs no variant: the Actions lane hit it.'
+- 'Related-work check (red_overlap 2026-12-16 11:3xZ, main 25a3c220): blocked by slo_breached rec-5906 and rec-6261; shared
+  paths none. Deferral rationale: neither red is this plan''s repair and neither touches a scope file; the build re-runs red_overlap
+  and its handoff still needs a green full tier.'
+- 'Gates the T4.28 c6 flip, not rec-5753''s N lock. Variants are audit/ heads, lane_absent, out of the count.'
+- 'Sibling: rec-5808 (decision_scout bank, PR #3012) adopted one plant per seed.'
+- 'Graduated check dual-run-seeds-units kept (same node id): its fixture had the Actions lane hit d2 and under-grade d1, which
+  now reads masked, so the node''s Actions rows drop the d2 hit and it asserts both unmasked defects as breaks (an under-grade
+  still breaks); the masked case moves to the new masking node, asserted absent from seeded_breaks. Operator sees this at
+  sign-off (a changed graduated assertion).'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:84f655f2a3eafe88244402a566f08fd3925f72b505a07a7114cf5e5a014b6067
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Modify scripts/personas/dual_run_seeds.py and add its node per scope.
+- Create scripts/personas/dual_run_seed_variants.py and tests/personas/test_dual_run_seed_variants.py per scope.
+- 'Author the four variants and variants.yaml in the bank folder per constraints[Variants]; set REGISTERED to its digest
+  with the "# pragma: allowlist secret" comment.'
+- 'Execute VP steps 1 to 5; open the build PR; merge on code review PROCEED and green CI.'
+- After merge, run the variants per constraints[Variant run], then steps 6 to 8.
+- 'Report: each variant''s status and Actions hits out of 3, any break by variant_id and dimension only (never anchor text),
+  and the leftover audit/ branches as one operator item.'
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'
+weakening_dispositions:
+- candidate: '[assertion-changed] tests/personas/test_dual_run_seeds.py::test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses'
+  disposition: weakening
+  cite: constraints[Weakening] (operator card 2026-12-16 11:16 UTC, rec-6271)
+rollback: Revert the build commit; close any open variant PR and list its audit/ branch for the operator.
