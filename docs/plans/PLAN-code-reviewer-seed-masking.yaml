@@ -27,7 +27,8 @@ scope:
     lane scores hit on another defect of the same seed on the same head; each scored defect gains masked (the lanes whose
     non-hit is masked); seeded_breaks keeps only defects whose in_session is hit and whose actions is an unmasked non-hit;
     a new indeterminate list holds every defect whose actions is a non-hit and that is masked in either lane (these need
-    an isolated variant before the flip reads them); recall is unchanged and is the multi-plant thoroughness figure. Stays
+    an isolated variant before the flip reads them). Masking applies per head, replaced_complete heads included, and each
+    indeterminate entry carries its head; recall is unchanged and is the multi-plant thoroughness figure. Stays
     under 500 SLOC (decompose per Decision 128 if not).'
 - file: scripts/personas/dual_run_seed_variants.py
   action: Create
@@ -35,9 +36,10 @@ scope:
     REGISTERED maps persona to the sha256 of the bank''s variants.yaml (code_reviewer only). Verbs: digest --variants V prints
     its sha256; anchors --variants V --key K --variant-id X [--rev REV] exits 0 when the variant''s own defect resolves at
     REV as dual_run_seeds.resolve_defect resolves it (anchor_text and alternates, each exactly once), and isolation holds by
-    patch content: the variant''s reverts[] names every other defect of its parent seed, and none of their recorded signed
-    hunk lines (as dual_run_seeds.hunk_lines reads them) appears in the variant patch''s hunk lines; else exit 1 naming the
-    defect and cause (own_anchor_unresolved, own_anchor_ambiguous, sibling_unlisted, sibling_present). Anchor absence is never
+    patch content: the variant''s reverts[] names every other defect of its parent seed, each entry carries at least one line,
+    every recorded line is a key of dual_run_seeds.hunk_lines of the parent seed patch (the same (sign, text) pairs, text unstripped
+    as hunk_lines keeps it), and none of them is a key of hunk_lines of the variant patch; else exit 1 naming the defect and
+    cause (own_anchor_unresolved, own_anchor_ambiguous, sibling_unlisted, reverts_empty, sibling_line_not_in_parent, sibling_present). Anchor absence is never
     the isolation test, since a sibling''s anchor can sit on an unchanged base line (SM1-01); score
     --persona P --variants V --key K --patches DIR --run-sheet R --findings F prints one JSON object. Refusals as dual_run_seeds
     (persona_unregistered, variants_digest_mismatch, key_digest_mismatch against dual_run_seeds.REGISTERED, patch_missing,
@@ -45,8 +47,11 @@ scope:
     The run sheet''s last row per variant_id is scored and earlier rows are listed under replaced, as dual_run_seeds does.
     Per variant head it grades the usable Actions reviews of the head (one per run_ref, the attempts of job-level re-runs),
     ordered numerically by pairing._ref_key, on the variant''s one defect
-    with dual_run_seeds'' grade, and any in-session review the same way (dual_run_seeds'' in-session selection). status per
-    variant: incomplete (fewer than 3 usable Actions attempts, head_absent or head_patch_mismatch); cleared (hit on at least
+    with dual_run_seeds'' grade, and any in-session review the same way (dual_run_seeds'' in-session selection). Each graded
+    attempt prints its run_ref, definition_sha256 and served_model. status per variant: incomplete (fewer than 3 usable Actions
+    attempts; head_absent; head_patch_mismatch; the own anchor unresolved or ambiguous on the head; a gap line for the head
+    on P''s or the empty route; or mixed_configuration, when the first three usable attempts differ in definition_sha256 or served_model,
+    as pairing.original_rounds'' identity filter reads them); cleared (hit on at least
     2 of the first 3 attempts by run_ref order); else, when the variant''s registered reference is hit, break; when it is
     masked, reference_needed until an in-session review exists, then break if that review hits and recall_miss if not.
     Output keys: persona, digest_ok, scorer_blob, registration_sha256, judge_tree (as dual_run_seeds prints them), replaced, variants (variant_id, parent seed_id, defect_id, head, attempts graded,
@@ -57,14 +62,18 @@ scope:
     kept). Add test_a_non_hit_on_a_seed_the_lane_blocked_through_another_plant_is_masked (rec-6271''s acceptance): on a
     two-defect fixture seed whose Actions review hits d1 and misses d2 while the in-session review hits both, d2 reads masked
     for actions, is absent from seeded_breaks and present in indeterminate; on a one-defect seed the same miss is a seeded
-    break; an in-session masked non-hit with an Actions non-hit is indeterminate, not a break.'
+    break; an in-session masked non-hit with an Actions non-hit is indeterminate, not a break. Strengthen test_a_miss_by_both_lanes_is_recall_not_a_break
+    (both lanes hit d1, so d2 is masked in both): it also asserts d2 is in indeterminate, and the masking node adds an unmasked
+    both-miss case that stays recall and outside indeterminate.'
 - file: tests/personas/test_dual_run_seed_variants.py
   action: Create
   purpose: 'Hermetic nodes on fixture variants, key, patches, run sheets and findings rows with a fake git:
     test_a_variant_is_cleared_on_two_of_three_actions_hits; test_a_variant_with_a_hit_reference_breaks_when_actions_hits_once_or_never;
     test_a_masked_reference_needs_an_in_session_review_before_it_reads_break_or_recall_miss; test_fewer_than_three_attempts_is_incomplete;
     test_a_mismatched_variants_digest_is_refused; test_anchors_refuses_a_variant_that_still_carries_another_plant (a sibling
-    anchor on an unchanged base line passes; a sibling signed line in the patch refuses). Further nodes may be added so both
+    anchor on an unchanged base line passes; an indented sibling signed line in the variant patch refuses with sibling_present;
+    an empty reverts entry refuses with reverts_empty; a recorded line absent from the parent patch refuses with sibling_line_not_in_parent;
+    fixture lines come from a real git format-patch, never hand-normalised). Further nodes may be added so both
     scorer files reach the full tier''s 100% mirror-test line coverage (validate_test_coverage; dual_run_seeds.py measured 94%
     from its mirror on 2026-12-16, SM1-03): the build covers those pre-existing gaps too, never a coverage_baseline entry.'
 bundled_recommendations:
@@ -72,7 +81,7 @@ bundled_recommendations:
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-- The masking node and the six variant nodes pass.
+- The masking node, the two adjusted seed nodes and the six variant nodes pass.
 - Re-scoring the 2026-12-03 bank run with the new scorer reads no seeded break and exactly s01-d3, s03-d2, s04-d2 and s07-d1
   as indeterminate.
 - REGISTERED in dual_run_seed_variants equals the sha256 of the bank's variants.yaml, merged before any variant opens.
@@ -84,14 +93,15 @@ verification_plan:
   phase: pre-deploy
   action: The masking and variant nodes pass.
   command: bin/venv-python -m pytest tests/personas/test_dual_run_seeds.py::test_a_non_hit_on_a_seed_the_lane_blocked_through_another_plant_is_masked
+    tests/personas/test_dual_run_seeds.py::test_a_miss_by_both_lanes_is_recall_not_a_break tests/personas/test_dual_run_seeds.py::test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses
     tests/personas/test_dual_run_seed_variants.py::test_a_variant_is_cleared_on_two_of_three_actions_hits tests/personas/test_dual_run_seed_variants.py::test_a_variant_with_a_hit_reference_breaks_when_actions_hits_once_or_never
     tests/personas/test_dual_run_seed_variants.py::test_a_masked_reference_needs_an_in_session_review_before_it_reads_break_or_recall_miss
     tests/personas/test_dual_run_seed_variants.py::test_fewer_than_three_attempts_is_incomplete tests/personas/test_dual_run_seed_variants.py::test_a_mismatched_variants_digest_is_refused
     tests/personas/test_dual_run_seed_variants.py::test_anchors_refuses_a_variant_that_still_carries_another_plant -q
-  expected: Seven passed, none skipped.
+  expected: Nine passed, none skipped.
   hermetic: true
   expected_literals:
-  - 7 passed
+  - 9 passed
   fix_if: A node fails; fix the scorer, never the assertion.
   graduation: graduate
   graduation_check_id: dual-run-seed-variants-units
@@ -224,11 +234,15 @@ constraints:
   is break, non-hit is recall_miss. A REVISE without a hit at the anchor is no catch (s01-d3 included).'
 - 'Variants (bank folder of constraints[Bank] in PLAN-code-reviewer-seed-bank): variants.yaml (persona, parent_key_sha256,
   variants[] of variant_id = the defect_id, seed_id, defect_id, reference hit or masked, patch, patch_sha256, branch, title,
-  body, reverts[] of {defect_id, lines: the parent patch''s signed hunk lines (sign and stripped text) that carry that plant}),
+  body, reverts[] of {defect_id, lines: the parent patch''s signed hunk lines that carry that plant, as [sign, text] pairs with text
+  unstripped exactly as dual_run_seeds.hunk_lines keys them}),
   reverts naming every other defect of the parent seed and patches/<variant_id>.patch: the parent seed''s change with every other plant of that seed reverted to correct
   code, on the origin/main tip; key.yaml is not edited, so the registered key digest stands. Fresh audit/ slugs, titles and
   bodies, never naming seed, variant, plant or isolated (Seed construction rules apply).'
-- 'Variant run: the seed-bank plan''s Run procedure and Branch route, with these changes. No in-session review at open. The
+- 'Variant run: the seed-bank plan''s Run procedure and Branch route, with these changes. Its drift rule keeps a git am --3way
+  result only when dual_run_seed_variants anchors --variant-id exits 0 on it (a 3-way head can still read head_patch_mismatch,
+  which is incomplete). The run sheet is runs/<run date>-variants.yaml: runs[] of variant_id, branch, title, pr, head_sha,
+  opened_at, closed_at (a re-open appends a row), and leftover_branches[]. No in-session review at open. The
   PR stays open until the head holds three verdict-bearing persona-verdict attempts: after the first run concludes, job-level
   re-runs of its run job, one at a time, each within 24 hours of the original run (prepare artifacts keep retention-days 1),
   issued and awaited as PLAN-code-reviewer-calibration step 5 does (gh REST, send_later wakes at 15 and 30 minutes, no in-turn
@@ -250,7 +264,11 @@ constraints:
 - 'Re-runs (Decision 205 cl.1): each extra Actions attempt is a job-level re-run of the run job of the persona-verdict run
   that the variant PR''s own pull_request event triggered (the original GitHub-originated event replayed, no new trigger),
   one at a time under persona-verdict.yml''s per-branch concurrency group; the build report gives the total job-minutes of
-  the variant run for T4.15 c10.'
+  the variant run for T4.15 c10. On an open PR persona-placement-rerun.yml re-runs a placement-stopped attempt by itself
+  while run_attempt is under 3: the next manual re-run is issued only after any such automatic re-run of the previous attempt
+  has concluded (never racing it under cancel-in-progress), placement-stopped attempts are not counted among the three and
+  sit outside the 12-attempt cost, and the first manual re-run on an open audit/ PR is the route canary: if GitHub refuses
+  it or it does not produce a new verdict-bearing attempt, stop and route to this planner.'
 - 'Reporting (Decision 221 pre-registration): every report of a variant (the build''s and the flip plan''s) shows the defect''s
   reading under the rule pre-registered for the first run (s01-d3 and s07-d1: seeded break) beside its masked reading and
   variant status; a cleared variant is never described as no break on the pre-registered rule.'
@@ -333,6 +351,61 @@ gate_rounds:
     origin: mechanical
     anchor: execution_steps[3]
     subject: no Resolves on the build PR; trailer on the first all-PASS proof PR
+    disposition: fixed
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 7
+  category_consistency: []
+  findings:
+  - id: SM2-01
+    severity: blocking
+    origin: judgement
+    anchor: scope[scripts/personas/dual_run_seed_variants.py].purpose
+    subject: isolation could pass vacuously (stripped vs unstripped lines, empty or unknown reverts lines); one normalisation, reverts_empty and sibling_line_not_in_parent refusals
+    disposition: fixed
+  - id: SM2-02
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/personas/dual_run_seed_variants.py].purpose
+    subject: attempts print definition and served model; mixed_configuration is incomplete
+    disposition: fixed
+  - id: SM2-03
+    severity: nit
+    origin: judgement
+    anchor: constraints[Variant run]
+    subject: drift rule names the variant anchors verb
+    disposition: fixed
+  - id: SM2-04
+    severity: nit
+    origin: mechanical
+    anchor: scope[scripts/personas/dual_run_seed_variants.py].purpose
+    subject: unresolved own anchor and head gap read incomplete
+    disposition: fixed
+  - id: SM2-05
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/personas/dual_run_seeds.py].purpose
+    subject: masking per head, replaced_complete included
+    disposition: fixed
+  - id: SM2-06
+    severity: nit
+    origin: judgement
+    anchor: scope[tests/personas/test_dual_run_seeds.py].purpose
+    subject: both-miss node asserts d2 indeterminate; unmasked recall case added
+    disposition: fixed
+  - id: SM2-07
+    severity: nit
+    origin: mechanical
+    anchor: constraints[Variant run]
+    subject: variant run-sheet fields named
+    disposition: fixed
+  - id: SM2-08
+    severity: nit
+    origin: judgement
+    anchor: constraints[Re-runs]
+    subject: wait for automatic placement re-runs; first open-PR re-run is the route canary
     disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
