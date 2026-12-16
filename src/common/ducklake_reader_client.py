@@ -22,9 +22,10 @@ import json
 import logging
 import os
 import re
-import time
+import time  # noqa: F401 -- tests patch ir.time.sleep; the shared time module is the one the retry loop sleeps through
 from typing import Any, Protocol
 
+from src.common.ducklake_reader_retry import post_with_retries
 from src.common.event_usage_fields import (
     FRICTION_SIGNATURE_FIELDS,
     MODEL_USAGE_FIELDS,
@@ -375,12 +376,16 @@ class ReaderInvokeError(RuntimeError):
     prod Lambda. errors.py imports FROM here, never the reverse.
     """
 
-    def __init__(self, action: str | None, status: int | None, text: str, body: dict[str, Any] | None) -> None:
+    def __init__(
+        self, action: str | None, status: int | None, text: str, body: dict[str, Any] | None, *, verb: str | None = None
+    ) -> None:
         self.action = action
         self.status = status
         self.text = text
         self.body = body
-        super().__init__(f"ducklake_reader {action!r} failed (HTTP {status}): {text[:300]}")
+        self.verb = verb
+        named = f" verb {verb!r}" if verb else ""
+        super().__init__(f"ducklake_reader {action!r}{named} failed (HTTP {status}): {text[:300]}")
 
 
 class ResponseTooLargeError(ReaderInvokeError):
@@ -389,8 +394,8 @@ class ResponseTooLargeError(ReaderInvokeError):
     Never retried: the same request yields the same oversize answer. Narrow the read to a named verb.
     """
 
-    def __init__(self, action: str | None, text: str, body: dict[str, Any] | None) -> None:
-        super().__init__(action, 413, text, body)
+    def __init__(self, action: str | None, text: str, body: dict[str, Any] | None, *, verb: str | None = None) -> None:
+        super().__init__(action, 413, text, body, verb=verb)
         self.bytes = (body or {}).get("bytes")
         self.cap = (body or {}).get("cap")
 
@@ -401,8 +406,17 @@ class ReadDeadlineExceededError(ReaderInvokeError):
     Never retried: the same read overruns again. Narrow the window.
     """
 
-    def __init__(self, action: str | None, text: str, body: dict[str, Any] | None) -> None:
-        super().__init__(action, 504, text, body)
+    def __init__(self, action: str | None, text: str, body: dict[str, Any] | None, *, verb: str | None = None) -> None:
+        super().__init__(action, 504, text, body, verb=verb)
+
+
+class ReaderBusyError(ReaderInvokeError):
+    """The busy retry budget (429 or API Gateway's default 500 for a Lambda throttle) ran out (rec-5913)."""
+
+    def __init__(self, action: str | None, status: int, text: str, body: dict[str, Any] | None, *, verb: str | None = None):
+        super().__init__(action, status, text, body, verb=verb)
+        cause = "reader busy (429)" if status == 429 else "reader busy or gateway integration failure (gateway 500; rec-6277)"
+        self.args = (f"{cause}: {self.args[0]}",)
 
 
 def _parse_error_body(text: str) -> dict[str, Any] | None:
@@ -486,35 +500,32 @@ class DuckLakeReader:
         session = boto3.Session(profile_name=resolve_aws_profile(self._profile, default="agent_platform"))
         creds = session.get_credentials().get_frozen_credentials()
 
-        last_status: int | None = None
-        last_text = ""
-        last_body: dict[str, Any] | None = None
-        for attempt in range(_READER_MAX_ATTEMPTS):
+        action, verb = payload.get("action"), payload.get("verb")
+        kinds = {
+            "too_large": lambda st, tx, bd: ResponseTooLargeError(action, tx, bd, verb=verb),
+            "deadline": lambda st, tx, bd: ReadDeadlineExceededError(action, tx, bd, verb=verb),
+            "busy": lambda st, tx, bd: ReaderBusyError(action, st, tx, bd, verb=verb),
+            "error": lambda st, tx, bd: ReaderInvokeError(action, st, tx, bd, verb=verb),
+        }
+
+        def send() -> Any:
             # Re-sign per attempt: SigV4 carries a timestamp, so a fresh request avoids skew on retry.
             aws_req = AWSRequest(method="POST", url=url, data=body, headers={"Content-Type": "application/json"})
             service, region = signing_scope(url, self._region)
             SigV4Auth(creds, service, region).add_auth(aws_req)
-            resp = requests.post(url, data=body, headers=dict(aws_req.headers), timeout=180)
-            if resp.status_code == 200:
-                return resp.json()
-            last_status, last_text = resp.status_code, resp.text
-            last_body = _parse_error_body(resp.text)
-            if resp.status_code == 413:
-                raise ResponseTooLargeError(payload.get("action"), last_text, last_body)
-            if resp.status_code == 504 and (last_body or {}).get("error_type") == _READ_DEADLINE_ERROR_TYPE:
-                raise ReadDeadlineExceededError(payload.get("action"), last_text, last_body)
-            if resp.status_code in _READER_TRANSIENT_STATUS and attempt < _READER_MAX_ATTEMPTS - 1:
-                logger.warning(
-                    "ducklake_reader %r HTTP %d (attempt %d/%d) -- retrying after backoff",
-                    payload.get("action"),
-                    resp.status_code,
-                    attempt + 1,
-                    _READER_MAX_ATTEMPTS,
-                )
-                time.sleep(_READER_RETRY_BACKOFF_S[attempt])
-                continue
-            break
-        raise ReaderInvokeError(payload.get("action"), last_status, last_text, last_body)
+            return requests.post(url, data=body, headers=dict(aws_req.headers), timeout=180)
+
+        return post_with_retries(
+            send,
+            action=action,
+            verb=verb,
+            parse_error=_parse_error_body,
+            fail=lambda kind, st, tx, bd: kinds[kind](st, tx, bd),
+            log=logger,
+            transient_status=_READER_TRANSIENT_STATUS,
+            transient_backoff=_READER_RETRY_BACKOFF_S,
+            deadline_error_type=_READ_DEADLINE_ERROR_TYPE,
+        )
 
     def current_state(
         self,
