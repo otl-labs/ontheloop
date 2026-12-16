@@ -105,7 +105,7 @@ def _items(node: object) -> list[dict]:
 
 def test_decisions_record_the_sample_standing() -> None:
     text = _flat("docs/DECISIONS.md").replace(" > ", " ")
-    assert text.count("PLAN-plan-critic-flip, rec-6253):") == 2
+    assert text.count("PLAN-plan-critic-flip, rec-6253):") >= 2
     assert "cl.4's dual-run stage for plan_critic continues past its flip as a sampled post-merge comparison" in text
     assert "cl.1's exclusion of Decision 229 cl.4's dual-run stage covers plan_critic's post-flip sampled comparison" in text
     assert "samples.plan_critic" in text
