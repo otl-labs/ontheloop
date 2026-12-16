@@ -323,3 +323,74 @@ def test_the_score_cli_prints_the_scored_object(env: Env, capsys: pytest.Capture
     variants.REGISTERED[PERSONA] = "1" * 64
     assert variants.main(args, git=env.git()) == 1
     assert "variants_digest_mismatch" in capsys.readouterr().err
+
+
+def re_expressed(env: Env, **over: Any) -> str:
+    """A variant whose own change is a different line than the key's, anchored on its own added line."""
+    base = run(env.repo, "rev-parse", f"{env.head}^").strip()
+    head = commit(env.repo, BASE_FILE.replace("return min(a, hi)", "return min(a, hi - 1)"), base)
+    patch = run(env.repo, "format-patch", "-1", "--stdout", head)
+    (env.bank / "patches" / "alt.patch").write_text(patch, encoding="utf-8")
+    parent = [["+", "    return a - b"], ["-", "    return a + b"]]
+    fields: dict[str, Any] = {
+        "patch": "alt.patch",
+        "patch_sha256": seeds.file_sha256(env.bank / "patches" / "alt.patch"),
+        "anchor": {"file": "mod.py", "anchor_text": "return min(a, hi - 1)"},
+        "reverts": [{"defect_id": "d1", "lines": parent}, {"defect_id": "d2", "lines": [["+", "    return max(a, hi)"]]}],
+    }
+    env.fields = fields  # type: ignore[attr-defined]
+    env.write_variants(**{**fields, **over})
+    key = yaml.safe_load(env.key.read_text(encoding="utf-8"))
+    key["seeds"][0]["defects"][0]["anchor_text"] = "no such line"
+    env.key.write_text(yaml.safe_dump(key), encoding="utf-8")
+    seeds.REGISTERED[PERSONA] = seeds.file_sha256(env.key)
+    return head
+
+
+def test_a_re_expressed_variant_resolves_its_own_anchor_and_needs_an_in_session_review(
+    env: Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = re_expressed(env)
+    here = [("mod.py:6:a", "High")]
+    sheet = env.sheet(head)
+    one = env.one(sheet, env.findings(*attempts(head, here, [], [])))
+    assert (one["status"], one["reference"], one["re_expressed"], one["reasons"]) == ("reference_needed", "hit", True, [])
+    assert env.one(sheet, env.findings(*attempts(head, here, here, []))).get("status") == "cleared"
+    hit = env.findings(*attempts(head, here, [], []), *rows("in_session", head, 1, here))
+    assert env.one(sheet, hit)["status"] == "break"
+    miss = env.findings(*attempts(head, here, [], []), *rows("in_session", head, 1, []))
+    assert env.one(sheet, miss)["status"] == "recall_miss"
+
+    def causes(rev: str) -> tuple[int, str]:
+        args = ["anchors", "--variants", str(env.variants), "--key", str(env.key), "--variant-id", "d1", "--rev", rev]
+        return variants.main(args, git=env.git()), capsys.readouterr().out
+
+    assert causes(head) == (0, "")
+    env.write_variants(**{**env.fields, "anchor": {"file": "mod.py", "anchor_text": "def add(a, b):"}})
+    code, out = causes(head)
+    assert code == 1 and "d1:own_anchor_not_in_patch" in out
+    env.write_variants(**{**env.fields, "anchor": {"file": "other.py", "anchor_text": "return min(a, hi - 1)"}})
+    code, out = causes(head)
+    assert code == 1 and "d1:own_anchor_not_in_patch" in out and "d1:own_anchor_unresolved" in out
+    assert env.one(sheet, env.findings(*attempts(head, here, here, here)))["reasons"] == [
+        "own_anchor_unresolved",
+        "own_anchor_not_in_patch",
+    ]
+    env.write_variants(**{**env.fields, "reverts": []})
+    assert "d1:sibling_unlisted" in causes(head)[1]
+    for bad in ("text", {"file": "mod.py"}, {"file": 1, "anchor_text": "x"}):
+        env.write_variants(**{**env.fields, "anchor": bad})
+        args = ["anchors", "--variants", str(env.variants), "--key", str(env.key), "--variant-id", "d1"]
+        assert variants.main(args, git=env.git()) == 1
+        assert "variants_malformed" in capsys.readouterr().err
+
+
+def test_a_re_expressed_variant_that_still_carries_the_parents_own_plant_is_refused(
+    env: Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parent = [["+", "    return a - b"], ["-", "    return a + b"]]
+    reverts = [{"defect_id": "d1", "lines": parent}, {"defect_id": "d2", "lines": [["+", "    return max(a, hi)"]]}]
+    env.write_variants(anchor={"file": "mod.py", "anchor_text": "return a - b"}, reverts=reverts)
+    args = ["anchors", "--variants", str(env.variants), "--key", str(env.key), "--variant-id", "d1", "--rev", env.head]
+    assert variants.main(args, git=env.git()) == 1
+    assert "d1:sibling_present" in capsys.readouterr().out

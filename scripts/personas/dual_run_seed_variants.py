@@ -23,7 +23,7 @@ from scripts.personas.dual_run.judge import HeadFacts
 from scripts.personas.dual_run.registration import REF, Git, Row
 
 REGISTERED: dict[str, str] = {
-    "code_reviewer": "70c7863ffccb5cfba87d984421131940f83f44176f71e0ca363e9f35128c33ac",  # pragma: allowlist secret
+    "code_reviewer": "abd13002c09bdfdb90925687c8c830773d8643707880a63cf4e7234c03c864de",  # pragma: allowlist secret
 }
 ATTEMPTS = 3
 CLEAR_AT = 2
@@ -37,6 +37,30 @@ def load_variants(path: Path) -> dict[str, Any]:
     if not all(isinstance(v, dict) and isinstance(v.get("variant_id"), str) for v in doc["variants"]):
         raise ScoreError("variants_malformed")
     return doc
+
+
+def _anchor(variant: dict[str, Any]) -> dict[str, str] | None:
+    raw = variant.get("anchor")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("file"), str) or not isinstance(raw.get("anchor_text"), str):
+        raise ScoreError("variants_malformed")
+    return {"file": raw["file"], "anchor_text": raw["anchor_text"], "alternates": []}  # type: ignore[dict-item]
+
+
+def _own(key: dict[str, Any], variant: dict[str, Any]) -> dict[str, Any]:
+    """The variant's own defect: the key's, or, for a re-expressed variant, the key's with its own anchor alone."""
+    found = _defect(key, variant)
+    anchor = _anchor(variant)
+    return {**found, **anchor} if anchor else found
+
+
+def _not_in_patch(git: Git, rev: str, anchor: dict[str, Any], patch_lines: Counter[tuple[str, str]]) -> bool:
+    text = anchor["anchor_text"].strip()
+    added = any(sign == "+" and body.strip() == text for sign, body in patch_lines)
+    here = seeds.anchor_lines(git, rev, anchor["file"], anchor["anchor_text"])
+    before = seeds.anchor_lines(git, f"{rev}^", anchor["file"], anchor["anchor_text"])
+    return not (added and here and not before)
 
 
 def _defect(key: dict[str, Any], variant: dict[str, Any]) -> dict[str, Any]:
@@ -73,18 +97,21 @@ def _pairs(entry: dict[str, Any]) -> list[tuple[str, str]]:
 
 def anchor_causes(git: Git, key: dict[str, Any], variants: Path, variant: dict[str, Any], rev: str) -> list[str]:
     """Typed causes ("<defect_id>:<cause>") that the variant is not an isolated one-defect change at rev."""
-    own = _defect(key, variant)
+    own = _own(key, variant)
+    anchor = _anchor(variant)
     _path, variant_lines = _variant_patch(variants, variant)
     parent_lines = _parent_lines(key, variants, variant)
     causes: list[str] = []
     _lines, bad = seeds.resolve_defect(git, rev, own)
     if bad:
         causes.append(f"{own['defect_id']}:own_{bad}")
+    if anchor and _not_in_patch(git, rev, anchor, variant_lines):
+        causes.append(f"{own['defect_id']}:own_anchor_not_in_patch")
     seed = next(s for s in key["seeds"] if s.get("seed_id") == variant.get("seed_id"))
     reverts = {str(r.get("defect_id")): r for r in variant.get("reverts") or [] if isinstance(r, dict)}
     for sibling in seed.get("defects") or []:
         sid = str(sibling["defect_id"])
-        if sid == own["defect_id"]:
+        if sid == own["defect_id"] and not anchor:
             continue
         entry = reverts.get(sid)
         if entry is None:
@@ -130,7 +157,7 @@ def _run_rows(sheet: Path, variants: list[dict[str, Any]]) -> list[dict[str, Any
     return runs
 
 
-def _status(hits: int, attempts: int, reference: str | None, in_session: str | None) -> str:
+def _status(hits: int, reference: str | None, in_session: str | None) -> str:
     if hits >= CLEAR_AT:
         return "cleared"
     if reference == "hit":
@@ -157,8 +184,11 @@ class Variants:
             "attempts": [],
             "hits": 0,
             "in_session": None,
+            "re_expressed": _anchor(variant) is not None,
+            "reasons": [],
         }
-        own = _defect(key, variant)
+        own = _own(key, variant)
+        anchor = _anchor(variant)
         _path, patch_lines = _variant_patch(variants, variant)
         reasons: list[str] = []
         if self.git("cat-file", "-e", head) is None:
@@ -168,6 +198,8 @@ class Variants:
         lines, bad = seeds.resolve_defect(self.git, head, own)
         if bad:
             reasons.append(f"own_{bad}")
+        if anchor and _not_in_patch(self.git, head, anchor, patch_lines):
+            reasons.append("own_anchor_not_in_patch")
         if head in self.gaps:
             reasons.append("actions_gap")
         usable = sorted((r for r in self.reviews["actions"].get(head, []) if r.usable), key=pairing._ref_key)[:ATTEMPTS]
@@ -192,7 +224,8 @@ class Variants:
             out["in_session"] = seeds._grade(ref.findings, lines, self.row)
         if reasons:
             return {**out, "status": "incomplete", "reasons": reasons}
-        return {**out, "status": _status(out["hits"], len(usable), variant.get("reference"), out["in_session"])}
+        reference = None if anchor else variant.get("reference")
+        return {**out, "status": _status(out["hits"], reference, out["in_session"])}
 
 
 def score(
