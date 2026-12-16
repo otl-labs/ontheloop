@@ -27,8 +27,9 @@ scope:
       of (1) every scope file with its blob line range and line count or its absent marker, (2) every repo path the plan
       names outside its scope with exists/absent at main and line count, (3) a symbol outline (Python def/class via
       reference_hits' AST helper, YAML top-level keys, Markdown headings) only for files over 400 lines. Bounds: 60
-      named paths, 40 outline entries a file, 8 KiB in all, dropped in a fixed order (tier 3, then tier 2's tail) with a
-      "N more not listed" line. Never the "=== x ===" header form. It never imports plan_input (the caller passes its
+      named paths, 40 outline entries a file, and 8 KiB for tiers 2 and 3 together, dropped in a fixed order (tier 3,
+      then tier 2's tail) with a "N more not listed" line. Tier 1 is never dropped or cut (a 145-row scope is about 10 KB
+      of tier 1), so the preamble is tier 1 plus at most 8 KiB and the drop loop always ends. Never the "=== x ===" header form. It never imports plan_input (the caller passes its
       path filter in), so no import cycle.
     new_imports: [scripts.personas.reference_hits, scripts.personas.snapshot]
   - file: scripts/personas/plan_input.py
@@ -52,7 +53,7 @@ scope:
     purpose: LoadedContract gains optional wrap_up {notice_turns_left, stop_tools_turns_left}; one public shape function refuses anything but positive integers with stop < notice < max_turns, used by the loader and the check.
   - file: scripts/checks/contracts/validate_persona_contracts.py
     action: Modify
-    purpose: Calls contract.py's one wrap_up shape function at check time (DRY), so a bad contract fails CI before an image is built; about 31 SLOC headroom, so no rule text is restated here (Decision 128). The module docstring's "Never imports jsonschema" line is corrected, since importing src.persona_backends.contract runs the package __init__ (jsonschema and mcp, both in requirements-fast.txt).
+    purpose: Calls contract.py's one wrap_up shape function at check time (DRY), so a bad contract fails CI before an image is built; about 31 SLOC headroom, so no rule text is restated here (Decision 128). It imports src.persona_backends.contract lazily, only for a contract carrying budget.wrap_up (the package __init__ loads jsonschema, in requirements-fast.txt), and its docstring's "Never imports jsonschema" line says so.
     new_imports: [src.persona_backends.contract]
   - file: docs/contracts/executor-personas.yaml
     action: Modify
@@ -82,7 +83,8 @@ scope:
     purpose: >-
       Coverage-mapped (100% baseline), 497 of 500 SLOC on main. First decomposed (Decision 128): its warehouse helpers
       (_contract, _server, _warehouse, _recording_devnull) move to fakes.py as public helpers, callers renamed, no node
-      id or assertion changed. Then scripted-transport nodes - notice at 18 left as a user message, refusals at 12 left,
+      id or assertion changed. If that leaves too little room, _head_then_end, _fill_cut, _cut_turn, _flight and _inject move
+      too. Then scripted-transport nodes - notice at 18 left as a user message, refusals at 12 left,
       the notice and refusals reach on_message when the next turn sends them, the end record's marker counts a
       budget_exhausted end's refusals, and a contract without wrap_up sends exactly the messages it sent before.
   - file: tests/persona_backends/fakes.py
@@ -311,6 +313,19 @@ gate_rounds:
       - {id: PTB3-05, severity: nit, origin: judgement, anchor: "execution_steps[1]", subject: "2 MiB cap on named-path reads", disposition: fixed}
       - {id: PTB3-06, severity: nit, origin: judgement, anchor: "context[3]", subject: "events.json 4 MiB cap, wall clock and provider message order named for rec-6278", disposition: fixed}
       - {id: PTB3-07, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "drop-renumber fixed point and forced-drop case", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: PTB4-01, severity: blocking, origin: mechanical, anchor: "scope[0].purpose", subject: "8 KiB bound unsatisfiable on tier 1 alone; 8 KiB now bounds tiers 2-3, tier 1 never cut, node test_tier_one_is_never_cut", disposition: fixed}
+      - {id: PTB4-02, severity: nit, origin: judgement, anchor: "execution_steps[4]", subject: "end() passes the marker and keeps no flush", disposition: fixed}
+      - {id: PTB4-03, severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "lazy contract import only for a wrap_up contract; mcp claim dropped", disposition: fixed}
+      - {id: PTB4-04, severity: nit, origin: judgement, anchor: "scope[6]", subject: "contract.py not leashed: src/persona_backends/ is already in boundary_patterns (config/agent/executor/capabilities.yaml:90)", disposition: disputed}
+      - {id: PTB4-05, severity: nit, origin: mechanical, anchor: "scope[13].purpose", subject: "fallback helpers named for the fakes.py move", disposition: fixed}
+      - {id: PTB4-06, severity: nit, origin: judgement, anchor: "execution_steps[1]", subject: "split on newline like read_input.serve; fixture with CR and form feed", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -339,11 +354,13 @@ execution_steps:
     lines that does not parse gets no outline entry and "(no outline)" on its row; a named file over 2 MiB
     (reference_hits.MAX_FILE_BYTES) is written "| too large at main" with no line count or outline; nothing in the
     index raises. Python outline through reference_hits._parse (noqa SLF001), YAML top-level keys by
-    a ^[A-Za-z_][A-Za-z0-9_-]*: line match, Markdown headings by ^#{1,6} , each cut to 80 characters. Bounds and drop
+    a ^[A-Za-z_][A-Za-z0-9_-]*: line match, Markdown headings by ^#{1,6} , each cut to 80 characters. Ranges count lines as read_input.serve does (text.split("\n"), never
+    splitlines()), and test_ranges_land_on_headers carries a scope file holding \r and \x0c. Bounds and drop
     order as the scope row; no line in the preamble matches reference_hits.BUNDLE_HEADER.
     plan_input.py passes the filter as build(..., keep=lambda p: ...), so the import runs one way. Dropping rows
     changes the preamble's line count and every range's digits, so build drops, renumbers and re-measures until the
-    preamble is stable and under 8 KiB; test_ranges_land_on_headers carries a forced-drop case.
+    preamble is stable and under 8 KiB; test_ranges_land_on_headers carries a forced-drop case; test_tier_one_is_never_cut builds a 150-row scope and asserts every row is listed,
+    tiers 2 and 3 stay within 8 KiB, and build returns.
   - >-
     scripts/personas/plan_input.py: _scope_files collects its blocks, then returns plan_index.build(...) + blocks, with
     every blob line range computed after the preamble's own line count is known.
@@ -362,7 +379,7 @@ execution_steps:
     the user message to append (first crossing of notice_turns_left, and each tool turn in the stop stage) or None;
     refusing() tells on_tools to serve REFUSAL instead of the tool. litellm_backend.py wires it in on_tools (tool
     messages first, then the notice) and passes the marker to ev.end_record when wrap_up is set; events.end_record gains
-    wrap_up=None, written only when given. end() is unchanged: messages reach on_message when the next turn sends
+    wrap_up=None, written only when given. end() passes the marker and keeps no flush: messages reach on_message when the next turn sends
     them (log_messages at step start), so a notice or refusal appended on the last turn of a budget_exhausted run is
     never sent and not logged, as test_tool_result_capture.py's test_unsent_messages_are_not_logged pins today; the
     marker's tool_calls_refused still counts it on the end record. litellm_backend.py stays under 500 SLOC.
