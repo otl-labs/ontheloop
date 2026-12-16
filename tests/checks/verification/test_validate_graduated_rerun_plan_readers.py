@@ -11,7 +11,7 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.verification import validate_graduated_rerun as rerun
 from scripts.checks.verification import validate_graduated_rerun_plan_readers as readers
-from scripts.checks.verification.validate_known_red_shrinks import KNOWN_RED_REL
+from scripts.checks.verification.validate_known_red_shrinks import known_red_rel
 from scripts.verification_graduation import shard_path_for
 
 GREEN = ["bash", "-c", "exit 0"]
@@ -32,7 +32,7 @@ def _record(root: Path, check_id: str, command: list[str] | None = None) -> None
 
 
 def _listed(root: Path, ids: list[str]) -> None:
-    path = root / KNOWN_RED_REL
+    path = root / known_red_rel()
     path.parent.mkdir(parents=True, exist_ok=True)
     entries = [{"check_id": i, "owner_rec": "rec-1", "entered_at": "2026-11-03"} for i in ids]
     path.write_text(yaml.safe_dump({"schema_version": 1, "entries": entries}), encoding="utf-8")

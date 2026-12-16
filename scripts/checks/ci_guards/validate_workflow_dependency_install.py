@@ -57,8 +57,7 @@ from pathlib import Path
 from scripts import dependency_graph
 from scripts.checks import registry
 from scripts.checks.ci_guards import _workflow_shell_bodies
-
-_REAL_ROOT = Path(__file__).resolve().parents[3]
+from scripts.paths import release_root
 
 _INVOCATION_MARKERS: tuple[str, ...] = (
     "python -m scripts.",
@@ -199,7 +198,7 @@ def _module_needs_third_party(module: str) -> bool:
     code_only = dependency_graph.import_subgraph(graph)
     members = [module, *dependency_graph.forward_closure(code_only, module)]
     for member in members:
-        path = _module_to_path(member, _REAL_ROOT)
+        path = _module_to_path(member, release_root())
         if path is not None and _top_level_third_party_roots(path):
             return True
     return False
@@ -217,8 +216,8 @@ def _iter_job_steps() -> list[tuple[str, str, list[tuple[str, str]]]]:
         except Exception:
             continue
         # Relative to the workflow's OWN repo root (two parents up from .github/workflows/<file>),
-        # never _REAL_ROOT: _iter_workflows() resolves under _common.ROOT, which a caller (test
-        # fixtures) may point at a tmp_path distinct from the real repo _REAL_ROOT anchors NEED
+        # never release_root(): _iter_workflows() resolves under _common.ROOT, which a caller (test
+        # fixtures) may point at a tmp_path distinct from the real repo release_root() anchors NEED
         # resolution against.
         rel_path = str(path.relative_to(path.parents[2])).replace("\\", "/")
         raw_jobs = data.get("jobs") if isinstance(data, dict) else None

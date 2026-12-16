@@ -43,7 +43,6 @@ class FakeS3:
         self.keys: list[tuple[str, Any]] = []
         self.fail: Exception | None = None
         self.probe = EXPLICIT_DENY
-        self.canary: str | None = None
         self.probes: list[str] = []
 
     def add(self, rid: int, route: str, hours_ago: float = 1, job: str = "run") -> str:
@@ -58,8 +57,6 @@ class FakeS3:
 
     def probe_staged(self, name: str) -> str:
         self.probes.append(name)
-        if name.endswith("/fence-probe.json") and self.canary is not None:
-            return self.canary
         return self.probe
 
 

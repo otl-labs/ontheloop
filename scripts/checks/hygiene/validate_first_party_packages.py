@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import configparser
 import os
-import tomllib
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
 from scripts.checks import _common, registry
+from scripts.checks._testpaths import declared_test_roots
 
 IMPORTABLE = (".py", ".pyi", ".pyw", ".pyc", ".so", ".pyd")
 INSTANCE_BANNED = IMPORTABLE + (".pyx", ".pxd", ".pth")
@@ -70,13 +70,14 @@ def _default_root_names(root: Path, failed: list[str]) -> set[str] | None:
         cfg = configparser.ConfigParser(interpolation=None)
         cfg.read_string((root / ".importlinter").read_text(encoding="utf-8"))
         names |= {n.strip() for n in cfg.get("importlinter", "root_packages").split() if n.strip()}
-        pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-        testpaths = pyproject["tool"]["pytest"]["ini_options"]["testpaths"]
-        names |= {str(t).strip("/").split("/")[0] for t in testpaths}
     except (OSError, ValueError, KeyError, TypeError, configparser.Error) as exc:
         failed.append(f"first-party packages: cannot read .importlinter or pyproject.toml root names: {exc!r}")
         return None
-    return names
+    declared = declared_test_roots(root)
+    if declared.state != "declared":
+        failed.append(f"first-party packages: cannot read .importlinter or pyproject.toml root names: {declared.reason}")
+        return None
+    return names | {r.split("/")[0] for r in declared.roots}
 
 
 def _probe_instance_root(root: Path) -> list[str]:

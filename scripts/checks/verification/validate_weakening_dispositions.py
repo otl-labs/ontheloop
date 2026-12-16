@@ -28,6 +28,7 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.verification.validate_weakening_candidates import Candidate, find_candidates
+from scripts.paths import contract_rel, role_rel
 
 _FILE_NAME_TOKEN_RE = re.compile(r"^(?P<file>.+\.py)::(?P<name>[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?)$")
 _PLANNED_CHANGE_RE = re.compile(r"^(?P<field>acceptance_criteria|test_obligations)\[(?P<idx>\d+)\]$")
@@ -65,7 +66,7 @@ def _plan_doc_at(root: Path, ref: str | None, plan_rel: str) -> dict | None:
 
 
 def _review_dispositions_from_contract(root: Path) -> dict[str, str]:
-    doc = _plan_doc_at(root, None, "docs/contracts/implement-scope-boundary.yaml") or {}
+    doc = _plan_doc_at(root, None, contract_rel("implement-scope-boundary.yaml")) or {}
     return (doc.get("invariants", {}).get("content", {}).get("review_dispositions")) or {}
 
 
@@ -187,7 +188,7 @@ def run_check(
         print(f"  {len(candidates)} candidate(s), 0 touched plan(s) -- {len(failed)} issue(s).")
         return len(candidates), 0
 
-    plans_only = all(p.startswith("docs/plans/") for p in changed_paths)
+    plans_only = all(p.startswith(role_rel("plans")) for p in changed_paths)
     recorded: dict[str, list[tuple[str, str, bool]]] = {}
     for plan_rel in plans:
         base_entries = _entries(_plan_doc_at(root, base, plan_rel))

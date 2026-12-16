@@ -96,6 +96,8 @@ def test_root_names_follow_importlinter_and_testpaths(tmp_path: Path) -> None:
     (tmp_path / ".importlinter").write_text("[importlinter]\nroot_packages =\n    scripts\n    newpkg\n", encoding="utf-8")
     (tmp_path / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["suite/unit"]\n', encoding="utf-8")
 
+    (tmp_path / "suite" / "unit").mkdir(parents=True)
+
     def go(paths: list[str]) -> list[str]:
         failed: list[str] = []
         validate_first_party_packages(failed, paths=[BUILD_INIT, *paths], links=[], root=tmp_path)
@@ -108,6 +110,22 @@ def test_root_names_follow_importlinter_and_testpaths(tmp_path: Path) -> None:
     assert "ontheloop/__init__.py" in "\n".join(go(["ontheloop/__init__.py"]))
     (tmp_path / ".importlinter").write_text("not an ini [[", encoding="utf-8")
     assert len(go(["scripts/a.py"])) == 1
+
+
+def test_testpaths_with_no_existing_root_fails_loudly(tmp_path: Path) -> None:
+    (tmp_path / ".importlinter").write_text("[importlinter]\nroot_packages =\n    scripts\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["suite/unit"]\n', encoding="utf-8")
+    failed: list[str] = []
+    validate_first_party_packages(failed, paths=[BUILD_INIT], links=[], root=tmp_path)
+    assert len(failed) == 1
+    assert "cannot read" in failed[0]
+    assert "no existing directory" in failed[0]
+    (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
+    failed = []
+    validate_first_party_packages(failed, paths=[BUILD_INIT], links=[], root=tmp_path)
+    assert len(failed) == 1
+    assert "cannot read" in failed[0]
+    assert "testpaths" in failed[0]
 
 
 def _git(repo: Path, *args: str) -> None:

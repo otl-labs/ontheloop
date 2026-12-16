@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import registry
-from scripts.checks.verification.validate_known_red_shrinks import KNOWN_RED_REL, ids_from_text, validate_known_red_shrinks
+from scripts.checks.verification.validate_known_red_shrinks import ids_from_text, known_red_rel, validate_known_red_shrinks
 
 
 def _git(root: Path, *args: str) -> None:
@@ -14,7 +14,7 @@ def _git(root: Path, *args: str) -> None:
 
 
 def _write(root: Path, ids: list[str]) -> None:
-    path = root / KNOWN_RED_REL
+    path = root / known_red_rel()
     path.parent.mkdir(parents=True, exist_ok=True)
     entries = [{"check_id": i, "owner_rec": "rec-1", "entered_at": "2026-11-03"} for i in ids]
     path.write_text(yaml.safe_dump({"schema_version": 1, "entries": entries}), encoding="utf-8")
@@ -108,7 +108,7 @@ class TestShrinkEdges:
     def test_origin_main_fallback_and_deleted_list(self, tmp_path: Path) -> None:
         root = _repo(tmp_path, ["a"])
         _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
-        (root / KNOWN_RED_REL).unlink()
+        (root / known_red_rel()).unlink()
         _commit(root, "delete list")
         failed = _run(root)
         assert failed == []

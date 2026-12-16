@@ -20,6 +20,7 @@ import pytest
 
 from scripts.checks import _common, registry
 from scripts.checks.deps import affected_tests as at
+from tests.fixtures.declared_testpaths import declare_testpaths
 from tests.fixtures.subprocess_stubs import _pre_mock_run
 from tests.fixtures.validate_module import _validate
 
@@ -73,7 +74,7 @@ class TestSelectionManifestIsolation:
         from scripts.checks.deps.affected_tests import derive_affected_tests, emit_manifest
 
         explicit_root = tmp_path_factory.mktemp("explicit-repo-root")
-        (explicit_root / "tests").mkdir()
+        declare_testpaths(explicit_root, "tests")
         (explicit_root / "tests" / "test_a.py").write_text("def test_a():\n    assert True\n", encoding="utf-8")
         result = derive_affected_tests([("M", "tests/test_a.py")], repo_root=explicit_root)
         with patch.dict("os.environ", {}, clear=False):

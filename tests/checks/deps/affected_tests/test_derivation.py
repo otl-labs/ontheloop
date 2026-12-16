@@ -9,13 +9,21 @@ tests/checks/deps/affected_tests/test_channels.py's per-channel derivation tests
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from scripts.checks._testpaths import TestRootsError
 from scripts.checks.deps import affected_tests as at
 from tests.fixtures.affected_tests_helpers import write_file as _write
+from tests.fixtures.declared_testpaths import declare_testpaths
+
+
+@pytest.fixture(autouse=True)
+def _declared_testpaths(tmp_path: Path) -> None:
+    declare_testpaths(tmp_path, "tests")
 
 
 class TestAdditiveOnlyInvariant:
@@ -468,3 +476,105 @@ def test_requirements_lock_selects_mcp_server_tests_through_data_edge() -> None:
 
     assert "tests/test_agent_sdk_mcp_server.py" in result["selected"]
     assert result["manifest"]["provenance"]["tests/test_agent_sdk_mcp_server.py"] == "data_edge"
+
+
+@pytest.fixture
+def work(tmp_path: Path) -> Path:
+    path = tmp_path / "work"
+    path.mkdir()
+    return path
+
+
+def _git_run(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True, encoding="utf-8")
+
+
+def _declared_repo(root: Path, pyproject: str | None) -> None:
+    _git_run(root, "init", "-q")
+    _git_run(root, "config", "user.email", "t@example.invalid")
+    _git_run(root, "config", "user.name", "t")
+    if pyproject is not None:
+        (root / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    (root / "a.txt").write_text("a\n", encoding="utf-8")
+    _git_run(root, "add", "-A")
+    _git_run(root, "commit", "-q", "-m", "base")
+    _git_run(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def test_default_edited_test_uses_pytests_basename_patterns() -> None:
+    assert at._default_edited_test("x/test_a.py")
+    assert at._default_edited_test("x/a_test.py")
+    assert not at._default_edited_test("x/helper.py")
+    assert not at._default_edited_test("x/test_a.txt")
+
+
+def test_git_text_raises_on_a_git_failure(work: Path) -> None:
+    with pytest.raises(TestRootsError):
+        at._git_text(work, "rev-parse", "--verify", "nothere")
+
+
+def test_base_roots_cover_every_base_state(work: Path) -> None:
+    (work / "tests").mkdir()
+    _declared_repo(work, '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
+    assert at._base_roots(work) == ("tests",)
+    absent = work / "absent"
+    absent.mkdir()
+    _declared_repo(absent, None)
+    assert at._base_roots(absent) == ()
+    invalid = work / "invalid"
+    invalid.mkdir()
+    _declared_repo(invalid, "not [[ toml")
+    with pytest.raises(TestRootsError):
+        at._base_roots(invalid)
+    bare = work / "bare"
+    bare.mkdir()
+    _git_run(bare, "init", "-q")
+    with pytest.raises(TestRootsError):
+        at._base_roots(bare)
+
+
+def test_resolve_roots_takes_head_roots_unless_pyproject_is_in_the_diff(work: Path) -> None:
+    declare_testpaths(work, "tests")
+    assert at._resolve_roots(work, [("M", "x.py")]) == ("tests",)
+    empty = work / "empty"
+    empty.mkdir()
+    with pytest.raises(TestRootsError):
+        at._resolve_roots(empty, [("M", "x.py")])
+
+
+def test_resolve_roots_unions_head_and_base_roots_on_a_pyproject_diff(work: Path) -> None:
+    (work / "tests").mkdir()
+    (work / "other").mkdir()
+    _declared_repo(work, '[tool.pytest.ini_options]\ntestpaths = ["tests", "other"]\n')
+    (work / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', encoding="utf-8")
+    assert at._resolve_roots(work, [("M", "pyproject.toml")]) == ("other", "tests")
+
+
+def test_all_test_modules_lists_every_module_under_every_root(work: Path) -> None:
+    declare_testpaths(work, "a", "b")
+    (work / "a" / "test_x.py").write_text("", encoding="utf-8")
+    (work / "b" / "sub").mkdir()
+    (work / "b" / "sub" / "test_y.py").write_text("", encoding="utf-8")
+    (work / "b" / "__pycache__").mkdir()
+    (work / "b" / "__pycache__" / "test_z.py").write_text("", encoding="utf-8")
+    assert at._all_test_modules(work, ("a", "b")) == {"a/test_x.py", "b/sub/test_y.py"}
+
+
+def test_undeclared_roots_take_the_loud_fallback_with_the_default_edited_set(work: Path) -> None:
+    (work / "x").mkdir()
+    (work / "x" / "a_test.py").write_text("", encoding="utf-8")
+    result = at.derive_affected_tests([("M", "x/a_test.py"), ("M", "x/helper.py")], repo_root=work)
+    assert result["selected"] == ["x/a_test.py"]
+    assert result["manifest"]["fallback"] is True
+    assert "testpaths" in result["manifest"]["fallback_reason"]
+    assert result["manifest"]["full_suite_forced"] is False
+    assert at.derive_affected_tests([], repo_root=work)["selected"] == []
+
+
+def test_a_declared_root_conftest_forces_every_root(work: Path) -> None:
+    declare_testpaths(work, "a", "b")
+    (work / "a" / "conftest.py").write_text("", encoding="utf-8")
+    (work / "b" / "test_b.py").write_text("def test_b():\n    assert True\n", encoding="utf-8")
+    result = at.derive_affected_tests([("M", "a/conftest.py")], repo_root=work)
+    assert result["manifest"]["full_suite_forced"] is True
+    assert "b/test_b.py" in result["selected"]
