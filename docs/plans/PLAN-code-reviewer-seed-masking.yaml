@@ -64,7 +64,7 @@ scope:
     2 of the first 3 attempts by run_ref order); else, when the variant''s registered reference is hit, break; when it is
     masked, reference_needed until an in-session review exists, then break if that review hits and recall_miss if not.
     Output keys: persona, digest_ok, scorer_blob, registration_sha256, judge_tree (as dual_run_seeds prints them), replaced, variants (variant_id, parent seed_id, defect_id, head, attempts graded,
-    hits, reference, in_session grade or null, status), breaks.'
+    hits, reference, re_expressed (true for an anchored variant), in_session grade or null, status), breaks.'
 - file: tests/personas/test_dual_run_seeds.py
   action: Modify
   purpose: 'Adjust test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses to an unmasked fixture (context: dual-run-seeds-units
@@ -167,14 +167,17 @@ verification_plan:
   command: git fetch origin main --quiet && git diff --name-only origin/main...HEAD -- scripts/personas/dual_run docs/contracts/persona-dual-run.yaml
     docs/contracts/project-configuration.yaml docs/contracts/inference-provider.yaml config/persona_image.yaml scripts/persona_contracts/findings.py
     .claude/commands/implement.md scripts/persona_contracts/findings_read.py .claude/skills/code-review .claude/skills/plan-critique
-    docs/contracts/personas | wc -l; bin/venv-python -c "import sys,yaml; d=sys.stdin.read();
-    k=yaml.safe_load(open(sys.argv[1])); v=yaml.safe_load(open(sys.argv[2])); a=[x['anchor_text'] for s in k['seeds'] for y in
-    s['defects'] for x in [y, *(y.get('alternates') or [])]]+[x['anchor']['anchor_text'] for x in v['variants'] if x.get('anchor')];
-    print(sum(t.strip() in d for t in a))" "$BANK/key.yaml" "$BANK/variants.yaml" < <(git log -p --format=%B origin/main..HEAD)
-  expected: Two lines, each 0.
+    docs/contracts/personas | wc -l; bin/venv-python -c "import subprocess,sys,yaml; d=sys.stdin.read(); k=yaml.safe_load(open(sys.argv[1]));
+    v=yaml.safe_load(open(sys.argv[2])); a=[(y['defect_id'], x['anchor_text'].strip()) for s in k['seeds'] for y in s['defects']
+    for x in [y, *(y.get('alternates') or [])]]+[(x['variant_id'], x['anchor']['anchor_text'].strip()) for x in v['variants']
+    if x.get('anchor')]; m=sorted({i for i, t in a if t in d and subprocess.run(['git', 'grep', '-q', '-F', t, 'origin/main'],
+    capture_output=True).returncode != 0}); print(len(m), m)" "$BANK/key.yaml" "$BANK/variants.yaml" < <(git log -p --format=%B
+    origin/main..HEAD)
+  expected: 'Two lines: 0, then 0 [] (an anchor whose text already occurs on origin/main is not counted: its appearance reveals
+    nothing, SMA3-02).'
   fix_if: 'First line non-zero: revert that edit. Second line non-zero before a push: rewrite the unpushed commits to drop
-    the text, printing only the file name, never the text. Non-zero after a push: stop, route to this planner, and re-author
-    the affected variant before it opens (a match in scorer or test code that is not about the bank is reported by file name).'
+    the text; the line prints defect or variant ids only, never text. Non-zero after a push: stop, route to this planner, and
+    re-author the affected variant before it opens.'
   hermetic: false
   graduation: waive
   graduation_waiver_reason: a moment claim about this branch's diff (Decision 244 cl.4)
@@ -302,12 +305,14 @@ constraints:
   reference_needed variant dispatch one fresh code-review subagent exactly as implement.md Step 5 does, unbriefed, on the
   clean variant head checkout, a fresh single-branch clone of the variant''s audit/ branch in which git cat-file -e ef5f07b4
   fails (the build report says yes or no) (its plan line says no plan file exists for the branch); never fix or file from it. At most
-  two variants in flight. Cost: 4 CI runs, 12 persona-verdict attempts, at most 3 in-session reviews, 4 local full-tier runs.'
+  two variants in flight. Cost: 4 CI runs, 12 persona-verdict attempts, at most 3 in-session reviews, 4 local full-tier runs plus one per re-expression attempt.'
 - 'New seeds carry exactly one planted defect (replaces "one or two" in the seed-bank plan''s Seed construction for any seed
   authored after this plan); the existing 10 seeds stay, their recall reported as the multi-plant thoroughness figure, never
-  pooled with single-plant or variant recall. Parent seed s07 is retired (SMA1-01, SMA2-05): any later bank run, a re-run after
-  a break under constraints[Seeded break] included, leaves s07 out and authors a fresh one-plant seed in its place; key.yaml is
-  not edited for it.'
+  pooled with single-plant or variant recall. Parent seed s07 is retired (SMA1-01, SMA2-05, SMA3-01): any later bank run, a re-run after
+  a break under constraints[Seeded break] included, leaves s07 off its run sheet, so s07 reads not_run and its key entry stays;
+  a fresh one-plant seed takes its place only through a PLAN-code-reviewer-seed-bank key amendment that re-registers
+  dual_run_seeds.REGISTERED, made after this plan''s VP step 7 score is recorded so the variants'' key-digest check holds for
+  the whole variant run.'
 - No edit under scripts/personas/dual_run or to any other count.WATCHED path; no edit to code_reviewer.yaml, the code-review
   skill, implement.md or plan_critic files while the code_reviewer calibration window holds (rec-5753).
 - 'Weakening (Decision 235 cl.1, Decision 244 cl.5), named for the operator''s confirmation at "write the plan": this
@@ -360,8 +365,8 @@ context:
   the full tier without its sibling plant. Operator card 2026-12-16
   16:01 UTC: "Swap in a lone sibling defect". s07-d1 moves to the masked path because the re-expressed code differs from the
   parent the in-session lane hit.'
-- 'Exposure (SMA1-01): this amendment''s first commit ef5f07b4 on PR #3024''s branch quoted s07-d1''s key anchor and described
-  the defect; the squash merge keeps origin/main clean, and the variant heads the Actions lane checks out are cut from origin/main.
+- 'Exposure (SMA1-01, SMA3-04): this amendment''s first commit ef5f07b4 on PR #3024''s branch quoted s07-d1''s key anchor and
+  described the defect, and the scrub commit 6143aa8b carries the same text in its removed lines; the squash merge keeps origin/main clean, and the variant heads the Actions lane checks out are cut from origin/main.
   Its 2026-12-03 reading stands; constraints[New seeds] retires it from later runs. The plan branch is listed among the operator''s
   leftover branches after the merge (ref deletion is the operator''s branch-cleanup workflow).'
 gate_rounds:
@@ -632,6 +637,49 @@ gate_rounds:
     anchor: scope[scripts/personas/dual_run_seed_variants.py].purpose
     subject: anchor resolves at REV and not REV^; node names malformed anchor and missing own reverts entry
     disposition: fixed
+- gate: plan-critique
+  round: 6
+  verdict: REVISE
+  blocking: 1
+  nits: 5
+  category_consistency: []
+  findings:
+  - id: SMA3-01
+    severity: blocking
+    origin: judgement
+    anchor: constraints[New seeds]
+    subject: a fresh seed without a key entry is refused by the scorer; s07 reads not_run, a replacement enters via a seed-bank key amendment after VP7
+    disposition: fixed
+  - id: SMA3-02
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[4].command
+    subject: leak scan prints matched ids and skips anchors whose text already occurs on origin/main
+    disposition: fixed
+  - id: SMA3-03
+    severity: nit
+    origin: judgement
+    anchor: execution_steps[4]
+    subject: PR 2 starts from origin/main after #3024 merges
+    disposition: fixed
+  - id: SMA3-04
+    severity: nit
+    origin: judgement
+    anchor: context[Exposure]
+    subject: scrub commit 6143aa8b named beside ef5f07b4
+    disposition: fixed
+  - id: SMA3-05
+    severity: nit
+    origin: mechanical
+    anchor: scope[scripts/personas/dual_run_seed_variants.py].purpose
+    subject: re_expressed added to the per-variant output keys
+    disposition: fixed
+  - id: SMA3-06
+    severity: nit
+    origin: judgement
+    anchor: constraints[Variant run]
+    subject: cost counts one full-tier run per re-expression attempt
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -648,7 +696,8 @@ execution_steps:
 - 'Amendment 1 (build PR 2, before s07-d1 opens): add the anchor field and its node per scope; re-author s07-d1 as a re-expressed
   variant per constraints[Variants] (the lone change proved through the full tier first), re-register REGISTERED to the new
   variants.yaml digest, run VP steps 1 to 5, merge on code review PROCEED and green CI. Variants already open or scored keep
-  their heads: the digest moves, their entries do not. PR 2 adds nodes and edits no existing assertion; on any weakening candidate
+  their heads: the digest moves, their entries do not. PR 2 starts from origin/main after #3024 merges, so git log origin/main..HEAD lists only
+  its own commits (SMA3-03); it adds nodes and edits no existing assertion; on any weakening candidate
   in its diff, or when no re-expression passes the full tier without a plan entry, stop and route to this planner (SMA2-06).'
 - After merge, run the variants per constraints[Variant run], then steps 6 to 8.
 - 'Report: each variant''s status and Actions hits out of 3, any break by variant_id and dimension only (never anchor text),
