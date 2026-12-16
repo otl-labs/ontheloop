@@ -18,8 +18,11 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 
-KNOWN_RED_REL = "config/agent/verification_registry/known_red.yaml"
+
+def known_red_rel() -> str:
+    return role_rel("verification_registry") + "known_red.yaml"
 
 
 def ids_from_text(text: str) -> list[str]:
@@ -55,11 +58,11 @@ def validate_known_red_shrinks(failed: list[str], root: Path | None = None) -> N
     if base is None:
         registry.skipped("no base ref resolves (neither the merge base with origin/main nor origin/main)")
         return
-    shown = _git(tree, "show", f"{base}:{KNOWN_RED_REL}")
+    shown = _git(tree, "show", f"{base}:{known_red_rel()}")
     if shown.returncode != 0:
-        registry.skipped(f"{KNOWN_RED_REL} absent at the base (the introducing change)")
+        registry.skipped(f"{known_red_rel()} absent at the base (the introducing change)")
         return
-    path = tree / KNOWN_RED_REL
+    path = tree / known_red_rel()
     head_ids = ids_from_text(path.read_text(encoding="utf-8")) if path.is_file() else []
     base_ids = set(ids_from_text(shown.stdout))
     added = sorted(set(head_ids) - base_ids)

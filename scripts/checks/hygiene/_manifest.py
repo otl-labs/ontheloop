@@ -58,11 +58,6 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
-        name="validate_cli_tools_in_prompts",
-        module="scripts.checks.hygiene.validate_cli_tools_in_prompts",
-        attr="validate_cli_tools_in_prompts",
-    ),  # tier-demotion-approved: dec-302 retired with the scheduled agents (Decision 302 cl.2)
-    Entry(
         name="validate_prose_allowlist",
         module="scripts.checks.hygiene.validate_prose_allowlist",
         attr="validate_prose_allowlist",

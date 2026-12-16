@@ -34,7 +34,6 @@ ACTION = "ingest_staged_transcripts"
 BUDGET_S = 300.0
 STOP_TAKING_S = 130.0
 AGING = timedelta(days=5)
-FENCE_KEY = ("0", 1, "run", "fence-probe")
 PREFIX = f"{staging.STAGING_ROOT}/{staging.PERSONA_VERDICT_SURFACE}/{staging.LAYOUT_VERSION}/"
 RECORDED: dict[tuple[int, str | None], str] = {
     (413, "staged_too_large"): "staged_too_large",
@@ -89,7 +88,6 @@ class Pass:
         self.lines: list[str] = []
         self.fence = "error"
         self.probe = "none"
-        self.canary = "none"
         self.fence_red = False
         self.writer = "unready"
         self.s3_listing = "incomplete"
@@ -107,11 +105,6 @@ class Pass:
             self.store = make_staging_store(TELEMETRY_PROD_DATA_PATH, os.environ.get("AWS_REGION", ""))
         except Exception:  # noqa: BLE001 -- fixed token, never the message
             return
-        try:
-            canary = self.store.probe_staged(staging.staging_key(*FENCE_KEY))
-        except Exception:  # noqa: BLE001 -- fixed token, never the message
-            canary = "error"
-        self.canary = canary if canary in PROBE_TOKENS else "other"
 
     def guard(self, listed: list[tuple[str, Any]]) -> None:
         """Fence-effect guard on the newest listed staged key (parseable or not), before any verb call."""
@@ -323,7 +316,6 @@ def summary(p: Pass, acct: Counter[str], present: bool) -> str:
         f"rate_remaining={p.rate_remaining()}",
         f"fence={p.fence}",
         f"fence_probe={p.probe}",
-        f"fence_canary={p.canary}",
         f"unprobed_capture_era={int(p.fence_red)}",
         f"writer={p.writer}",
         f"s3_listing={p.s3_listing}",

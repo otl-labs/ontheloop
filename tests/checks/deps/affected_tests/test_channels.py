@@ -11,9 +11,17 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks.deps import affected_graph
 from scripts.checks.deps import affected_tests as at
 from tests.fixtures.affected_tests_helpers import write_file as _write
+from tests.fixtures.declared_testpaths import declare_testpaths
+
+
+@pytest.fixture(autouse=True)
+def _declared_testpaths(tmp_path: Path) -> None:
+    declare_testpaths(tmp_path, "tests")
 
 
 class TestImportClosureChannel:
@@ -200,7 +208,6 @@ class TestConftestSubtreeChannelEdgeCases:
         assert result["selected"] == []
 
     def test_conftest_dir_missing_on_disk_is_skipped(self, tmp_path: Path) -> None:
-        (tmp_path / "tests").mkdir()
         result = at.derive_affected_tests([("M", "tests/ghost_subdir/conftest.py")], repo_root=tmp_path)
         assert result["selected"] == []
 
@@ -214,10 +221,10 @@ class TestModuleToTestPathHelper:
     """
 
     def test_regex_matches_but_file_does_not_exist_returns_none(self, tmp_path: Path) -> None:
-        assert affected_graph._module_to_test_path("tests.foo.test_ghost", tmp_path) is None
+        assert affected_graph._module_to_test_path("tests.foo.test_ghost", tmp_path, ("tests",)) is None
 
     def test_non_test_shaped_module_returns_none(self, tmp_path: Path) -> None:
-        assert affected_graph._module_to_test_path("tests.pkg", tmp_path) is None
+        assert affected_graph._module_to_test_path("tests.pkg", tmp_path, ("tests",)) is None
 
 
 class TestImportClosureChannelDirect:
@@ -226,7 +233,7 @@ class TestImportClosureChannelDirect:
 
     def test_nonexistent_changed_file_contributes_nothing(self, tmp_path: Path) -> None:
         _write(tmp_path, "scripts/placeholder.py", "x = 1\n")
-        direct, transitive, distance = at._import_closure_channel(["scripts/does_not_exist.py"], tmp_path)
+        direct, transitive, distance = at._import_closure_channel(["scripts/does_not_exist.py"], tmp_path, ("tests",))
         assert direct == set()
         assert transitive == set()
         assert distance == {}
@@ -238,7 +245,7 @@ class TestImportClosureChannelDirect:
         _write(tmp_path, "tests/test_direct.py", "from scripts.base import do\n\ndef test_d():\n    do()\n")
         _write(tmp_path, "tests/test_indirect.py", "from scripts.mid import mid\n\ndef test_i():\n    mid()\n")
 
-        direct, transitive, distance = at._import_closure_channel(["scripts/base.py"], tmp_path)
+        direct, transitive, distance = at._import_closure_channel(["scripts/base.py"], tmp_path, ("tests",))
 
         assert direct == {"tests/test_direct.py"}
         assert transitive == {"tests/test_indirect.py"}
@@ -297,10 +304,10 @@ class TestTestsTreeHelperImportClosure:
 
     def test_predicate_and_empty_channel_branches(self, tmp_path: Path) -> None:
         rejected = ["tests/conftest.py", "tests/pkg/conftest.py", "tests/test_something.py", "scripts/foo.py"]
-        assert not any(at._is_changed_tests_helper_py(p) for p in rejected)
-        assert at._is_changed_tests_helper_py("tests/fixtures/helper.py")
-        assert at._tests_tree_import_closure_channel([], tmp_path) == set()
-        assert at._tests_tree_import_closure_channel(["tests/fixtures/ghost.py"], tmp_path) == set()
+        assert not any(at._is_changed_tests_helper_py(p, ("tests",)) for p in rejected)
+        assert at._is_changed_tests_helper_py("tests/fixtures/helper.py", ("tests",))
+        assert at._tests_tree_import_closure_channel([], tmp_path, ("tests",)) == set()
+        assert at._tests_tree_import_closure_channel(["tests/fixtures/ghost.py"], tmp_path, ("tests",)) == set()
 
 
 class TestDeletedModuleStructuralRecall:

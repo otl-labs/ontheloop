@@ -33,6 +33,8 @@ from __future__ import annotations
 import ast
 import dataclasses
 import importlib
+import importlib.util
+import subprocess
 from fnmatch import fnmatch
 from pathlib import Path
 from unittest.mock import patch
@@ -42,12 +44,7 @@ import pytest
 import scripts.checks.registry as registry
 from scripts.checks import _common
 
-_UNSEQUENCED_CHECKS = (
-    "validate_terraform_try",
-    "validate_scheduled_agent_logs",
-    "validate_prompt_files",
-    "validate_cli_tools_in_prompts",
-)
+_UNSEQUENCED_CHECKS = ("validate_terraform_try",)
 
 
 def _re_derive_pre_sequence() -> list[registry.Step]:
@@ -187,15 +184,26 @@ class TestOD5PreOnlyAndUnsequencedChecks:
 
 
 class TestRetiredScheduledAgentChecks:
-    """Decision 302 cl.2: the three checks guarding only retired scheduled-agent surfaces are demoted."""
+    """Decision 302 cl.2: the three checks guarding only retired scheduled-agent surfaces stay deleted."""
 
-    def test_demoted_checks_are_in_neither_tier(self) -> None:
-        demoted = ("validate_scheduled_agent_logs", "validate_prompt_files", "validate_cli_tools_in_prompts")
-        pre_names = {step.name for step in registry.pre_sequence() if step.kind == "check"}
-        full_names = {step.name for step in registry.full_sequence() if step.kind == "check"}
-        for name in demoted:
-            assert name not in pre_names, name
-            assert name not in full_names, name
+    def test_retired_checks_are_deleted(self) -> None:
+        from scripts.checks.hygiene import validate_check_accounting
+
+        retired = ("validate_scheduled_agent_logs", "validate_prompt_files", "validate_cli_tools_in_prompts")
+        for name in retired:
+            assert name not in registry._ALL_ENTRIES, name
+            assert name not in validate_check_accounting._BASELINE_SEED, name
+        assert importlib.util.find_spec("scripts.checks.misc.validate_scheduled_agent_logs") is None
+        assert importlib.util.find_spec("scripts.checks.hygiene.validate_cli_tools_in_prompts") is None
+        tracked = subprocess.run(
+            ["git", "ls-files", "scripts/checks/prompts/", "tests/checks/prompts/"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        ).stdout.split()
+        assert tracked == []
 
 
 class TestOD6TrailingScaffolds:

@@ -31,11 +31,6 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
-        name="validate_scheduled_agent_logs",
-        module="scripts.checks.misc.validate_scheduled_agent_logs",
-        attr="validate_scheduled_agent_logs",
-    ),  # tier-demotion-approved: dec-302 retired with the scheduled agents (Decision 302 cl.2)
-    Entry(
         name="validate_ghas_probe",
         module="scripts.checks.misc.validate_ghas_probe",
         attr="validate_ghas_probe",

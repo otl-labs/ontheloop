@@ -64,11 +64,11 @@ if TYPE_CHECKING:  # networkx is imported only by the deferred scripts.dependenc
 # a `# pruned-edge-approved: dec-NNN <reason>` marker on the row's own line span (rec-3558) --
 # removing a row, or shrinking one, stays free.
 _PRUNED_EDGES: dict[str, tuple[str, ...]] = {
-    # 17 _manifest targets: Decision 169 registration fan-out -- registry imports each only to assemble _ALL_ENTRIES.
+    # 16 _manifest targets: Decision 169 registration fan-out -- registry imports each only to assemble _ALL_ENTRIES.
     # The _schema target is a DISTINCT argument: a pure declaration module (Entry, SEGMENT_TOKENS) with no first-party
     # imports, so it drops one path and nothing behind it; 0 of the 45 checks that lose it import it directly.
     # REMOVE this row if a check is shown to need _schema or a manifest in its closure, or at the wave-4c flip.
-    # COUPLING: the mirror test pins 17 targets EXACTLY, so a PR adding an 18th check domain must extend this row too.
+    # COUPLING: the mirror test pins 16 targets EXACTLY, so a PR adding a 17th check domain must extend this row too.
     "scripts.checks.registry": (
         "scripts.checks._schema",
         "scripts.checks.ci_guards._manifest",
@@ -81,7 +81,6 @@ _PRUNED_EDGES: dict[str, tuple[str, ...]] = {
         "scripts.checks.lambda_pkg._manifest",
         "scripts.checks.misc._manifest",
         "scripts.checks.ops_governance._manifest",
-        "scripts.checks.prompts._manifest",
         "scripts.checks.prose._manifest",
         "scripts.checks.roadmap._manifest",
         "scripts.checks.sloc._manifest",

@@ -170,9 +170,6 @@ def test_run_read_faults_hold_one_pass_or_red_and_never_stop_delivery(monkeypatc
     assert "account run=204 attempt=1 outcome=unreadable" in fifth
 
 
-CANARY = "transcript-staging/persona-verdict/v1/0/1/run/fence-probe.json"
-
-
 @pytest.mark.parametrize(
     ("probe", "fence"),
     [
@@ -192,32 +189,33 @@ def test_fence_probe_passes_only_on_an_explicit_resource_policy_deny(monkeypatch
     code, out = ingest(tmp_path, capsys)
     assert f"fence={fence}" in out and (code == 0) == (fence == "pass")
     assert summary(out)["fence_probe"] == (probe if probe != "something_else" else "other")
-    assert s3.probes == [CANARY, newest]
+    assert s3.probes == [newest]
+    keys = list(summary(out))
+    assert keys[keys.index("fence_probe") + 1] == "unprobed_capture_era"
     assert "403" not in out and "explicit deny" not in out
 
 
-def test_fence_probe_ignores_the_canary_and_takes_the_newest_key_even_unparseable(monkeypatch, tmp_path, capsys) -> None:
+def test_fence_probe_takes_the_newest_listed_key_even_unparseable(monkeypatch, tmp_path, capsys) -> None:
     _, s3, _ = install(monkeypatch)
-    s3.canary = "readable"
     s3.add(403, "code_reviewer", hours_ago=2)
     s3.keys.append(("transcript-staging/persona-verdict/v1/junk", NOW - timedelta(minutes=5)))
     _, out = ingest(tmp_path, capsys)
-    assert "fence=pass" in out and summary(out)["fence_canary"] == "readable"
-    assert s3.probes[-1] == "transcript-staging/persona-verdict/v1/junk"
+    assert "fence=pass" in out
+    assert s3.probes == ["transcript-staging/persona-verdict/v1/junk"]
 
 
-def test_an_incomplete_listing_is_fence_error_and_probes_only_the_canary(monkeypatch, tmp_path, capsys) -> None:
+def test_an_incomplete_listing_is_fence_error_and_probes_nothing(monkeypatch, tmp_path, capsys) -> None:
     _, s3, _ = install(monkeypatch)
     s3.fail = BlobStoreUnavailableError("x")
     code, out = ingest(tmp_path, capsys)
-    assert "fence=error" in out and code == 1 and s3.probes == [CANARY]
+    assert "fence=error" in out and code == 1 and s3.probes == []
 
 
 def test_a_complete_empty_listing_is_unprobed_and_not_red(monkeypatch, tmp_path, capsys) -> None:
     _, s3, _ = install(monkeypatch)
     code, out = ingest(tmp_path, capsys)
     assert code == 0 and "fence=unprobed" in out and summary(out)["unprobed_capture_era"] == "0"
-    assert s3.probes == [CANARY]
+    assert s3.probes == []
 
 
 def test_an_unprobed_fence_reds_when_the_pass_accounts_a_capture_era_run(monkeypatch, tmp_path, capsys) -> None:

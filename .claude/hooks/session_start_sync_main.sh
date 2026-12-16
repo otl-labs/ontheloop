@@ -5,7 +5,7 @@
 # never land on the local main history via a fast-forward. A container that sat
 # through several squash-merges ends up with local main diverged from
 # origin/main with NO merge base -- consumers that diff against bare 'main'
-# (e.g. scripts/checks/misc/validate_scheduled_agent_logs.py) then hit
+# then hit
 # "fatal: no merge base" and silently skip. Force-updating (not pulling) local
 # main to exactly origin/main each session closes that gap. Safe by
 # construction: committing to local main is forbidden (CLAUDE.md hard rule +

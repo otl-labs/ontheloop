@@ -101,8 +101,8 @@ class TestPrunedEdgesRoster:
         assert roster[self._COMMON] == ("scripts.roadmap.plan_document",)
         targets = roster[self._REGISTRY]
         assert "scripts.checks._schema" in targets
-        assert len([t for t in targets if t.endswith("._manifest")]) == 17
-        assert len(targets) == 18
+        assert len([t for t in targets if t.endswith("._manifest")]) == 16
+        assert len(targets) == 17
 
     def test_row_count_is_exactly_the_reviewed_two_and_within_the_cap(self) -> None:
         """An EXACT pin, never an inequality or a range: the cap records the reviewed wave ceiling

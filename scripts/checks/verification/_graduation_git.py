@@ -14,7 +14,8 @@ import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
-_DEFAULT_ROOT = Path(__file__).resolve().parents[3]
+from scripts.checks import _common
+
 _CLEAN_STATUS_LINES = frozenset({"?? .venv", "!! .venv"})
 
 
@@ -61,7 +62,7 @@ def git_worktree(ref: str, repo_root: Path | None = None) -> Iterator[Path]:
 
     Raises GraduationError on any git failure (fail-loud, Decision 55).
     """
-    root = Path(repo_root) if repo_root is not None else _DEFAULT_ROOT
+    root = Path(repo_root) if repo_root is not None else _common.ROOT
     tmp_parent = tempfile.mkdtemp(prefix="verif-graduation-")
     wt_path = Path(tmp_parent) / "wt"
     add_result = run_git(["worktree", "add", "--detach", str(wt_path), ref], root)
@@ -167,7 +168,7 @@ class _SharedWorktrees:
 @contextlib.contextmanager
 def shared_worktrees(root: Path | None = None) -> Iterator[_SharedWorktrees]:
     """One real worktree per ref, added on first ``get(ref)``, restored on every later call, removed on exit."""
-    shared = _SharedWorktrees(Path(root) if root is not None else _DEFAULT_ROOT)
+    shared = _SharedWorktrees(Path(root) if root is not None else _common.ROOT)
     try:
         yield shared
     finally:
