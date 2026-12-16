@@ -230,14 +230,12 @@ data "aws_iam_policy_document" "github_ci_branch" {
   statement {
     # T2.43: the deploy-prod-lambdas.yml smoke job assumes this role to invoke each prod-class
     # function and assert observable output (mirrors the ducklake smoke job reusing this role's
-    # DuckLakeInvokeCI grant above -- these three functions have no Function URL, so plain
+    # DuckLakeInvokeCI grant above -- this function has no Function URL, so plain
     # lambda:InvokeFunction is sufficient; no InvokeFunctionUrl/GetFunctionUrlConfig needed).
     sid     = "ProdLambdaInvokeCI"
     effect  = "Allow"
     actions = ["lambda:InvokeFunction"]
     resources = [
-      "arn:aws:lambda:${var.aws_region}:${var.account_id}:function:${local.scheduled_agent_dispatcher_function}",
-      "arn:aws:lambda:${var.aws_region}:${var.account_id}:function:${local.findings_processor_function}",
       "arn:aws:lambda:${var.aws_region}:${var.account_id}:function:${local.workflow_dispatcher_function}",
     ]
   }
