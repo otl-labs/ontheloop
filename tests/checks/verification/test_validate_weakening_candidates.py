@@ -294,3 +294,36 @@ class TestEdgeCases:
             patch("scripts.checks.verification.validate_weakening_candidates._read_file_at_ref", return_value="x = 1\n"),
         ):
             assert main(["--base", "BASE", "--head", "HEAD2"]) == 0
+
+
+_PLAN_PATH = "docs/plans/PLAN-x.yaml"
+
+
+def _plan_text(*steps: dict) -> str:
+    import yaml  # noqa: PLC0415
+
+    return yaml.safe_dump({"verification_plan": list(steps)})
+
+
+def _plan_candidates(base: str, head: str, status: str = "M") -> list[Candidate]:
+    return _find([(status, _PLAN_PATH)], {_PLAN_PATH: (base, head)})
+
+
+def test_plan_amendment_marking_a_carried_step_after_merge_is_a_candidate() -> None:
+    cands = _plan_candidates(_plan_text({"step": 7}), _plan_text({"step": 7, "after_merge": True}))
+    assert [(c.category, c.path, c.node) for c in cands] == [("plan-step-loosened", _PLAN_PATH, "step-7")]
+    assert cands[0].key() == f"[plan-step-loosened] {_PLAN_PATH}::step-7"
+
+
+def test_plan_amendment_adding_a_step_with_after_merge_is_not_a_candidate() -> None:
+    assert _plan_candidates(_plan_text({"step": 1}), _plan_text({"step": 1}, {"step": 2, "after_merge": True})) == []
+
+
+def test_net_new_plan_marking_after_merge_is_not_a_candidate() -> None:
+    assert _plan_candidates(_plan_text({"step": 1}), _plan_text({"step": 1, "after_merge": True}), status="A") == []
+
+
+def test_plan_amendment_reason_only_edit_on_a_deferred_step_is_not_a_candidate() -> None:
+    base = _plan_text({"step": 1, "after_merge": True})
+    head = _plan_text({"step": 1, "after_merge": True, "after_merge_reason": "needs prod"})
+    assert _plan_candidates(base, head) == []

@@ -27,13 +27,22 @@ from typing import Callable
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.verification import _loosening_approval
 from scripts.checks.verification.validate_weakening_candidates import Candidate, find_candidates
 from scripts.paths import contract_rel, role_rel
+from scripts.roadmap import approved_text_provenance as prov
 
 _FILE_NAME_TOKEN_RE = re.compile(r"^(?P<file>.+\.py)::(?P<name>[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?)$")
 _PLANNED_CHANGE_RE = re.compile(r"^(?P<field>acceptance_criteria|test_obligations)\[(?P<idx>\d+)\]$")
 _REC_TOKEN_RE = re.compile(r"\brec-\d+\b")
 _ENV_PREFIX = "env: "
+_LOOSENED = "plan-step-loosened"
+_SIDECAR_REMEDY = (
+    "add an amendment sidecar docs/plans/approved/<plan-slug>-loosening-<n>-step-<S>[-<S>...].yaml quoting each "
+    "loosened step (it needs schema_version, slug, tldr and blocks), dispatch approved-text-approval.yml for it, have the "
+    "operator approve the run on its page, and record {disposition: planned-change, cite: docs/plans/approved/<sidecar "
+    "slug>.yaml} (Decision 235 cl.1)"
+)
 
 
 def _read_file(root: Path, rel: str) -> str | None:
@@ -155,6 +164,56 @@ def _planned_change_resolves(cite: str, root: Path, base: str, resolved_plans: l
     return False
 
 
+def _loosened_resolves(
+    disposition: str,
+    cite: str,
+    candidate: Candidate,
+    *,
+    root: Path,
+    head: str | None,
+    added: set[str],
+    in_push: bool,
+    deadline: prov.Deadline,
+) -> tuple[bool, str]:
+    if disposition != "planned-change":
+        return False, "only planned-change citing an approved amendment sidecar clears a plan-step-loosened candidate"
+    return _loosening_approval.loosening_cite_resolves(cite, candidate, root, head, added, in_push, deadline)
+
+
+def _no_entry_message(key: str, candidate: Candidate) -> str:
+    if candidate.category == _LOOSENED:
+        remedy = "fix the plan YAML" if candidate.node == "plan" else _SIDECAR_REMEDY
+        return f"weakening-dispositions: candidate {key!r} has no recorded disposition -- {remedy}"
+    return (
+        f"weakening-dispositions: candidate {key!r} has no recorded disposition -- copy code review's "
+        "filled-in stub into the plan's weakening_dispositions"
+    )
+
+
+def _resolve_cite(
+    disposition: str,
+    cite: str,
+    candidate: Candidate,
+    *,
+    root: Path,
+    base: str,
+    head: str | None,
+    plans: list[str],
+    deleted_paths: set[str],
+    added: set[str],
+    in_push: bool,
+    deadline: prov.Deadline,
+) -> tuple[bool, str]:
+    if candidate.category == _LOOSENED:
+        return _loosened_resolves(
+            disposition, cite, candidate, root=root, head=head, added=added, in_push=in_push, deadline=deadline
+        )
+    if disposition == "planned-change":
+        return _planned_change_resolves(cite, root, base, plans, head), ""
+    resolved = _cite_resolves(disposition, cite, candidate, root=root, base=base, deleted_paths=deleted_paths, head=head)
+    return resolved, ""
+
+
 def _entries(doc: dict | None) -> list[dict]:
     return [e for e in (doc or {}).get("weakening_dispositions") or [] if isinstance(e, dict)]
 
@@ -168,8 +227,13 @@ def run_check(
     read_base: Callable[[str], str | None],
     read_head: Callable[[str], str | None],
     head: str | None = None,
+    in_push: bool | None = None,
 ) -> tuple[int, int]:
     """Judge one diff; returns (candidate count, touched plan count)."""
+    if in_push is None:
+        in_push = _common.push_context_base(root) is not None
+    added = {p for s, p in status_changed if s in {"A", "??"}}
+    deadline = prov.Deadline(prov.DEADLINE_SECONDS)
     candidates = find_candidates(status_changed, read_base=read_base, read_head=read_head)
     deleted_paths = {p for s, p in status_changed if s == "D"}
     touched = _common.plan_paths_from_changed([p for s, p in status_changed if s in {"A", "M", "??"}])
@@ -207,6 +271,7 @@ def run_check(
         if len(entries) > 1 and (key in candidate_by_key or any_new):
             failed.append(
                 f"weakening-dispositions: candidate {key!r} has {len(entries)} recorded entries -- exactly one is permitted"
+                + (" (edit the existing entry)" if key.startswith(f"[{_LOOSENED}]") else "")
             )
         if any_new and key not in candidate_by_key and not plans_only:
             failed.append(
@@ -218,10 +283,7 @@ def run_check(
         key = candidate.key()
         matched_entries = recorded.get(key)
         if not matched_entries:
-            failed.append(
-                f"weakening-dispositions: candidate {key!r} has no recorded disposition -- copy code review's "
-                "filled-in stub into the plan's weakening_dispositions"
-            )
+            failed.append(_no_entry_message(key, candidate))
             continue
         disposition, cite, _ = matched_entries[0]
         if disposition not in review_dispositions:
@@ -233,15 +295,26 @@ def run_check(
                 "route it to a recommendation via the ops portal; never inline"
             )
             continue
-        resolves = (
-            _planned_change_resolves(cite, root, base, plans, head)
-            if disposition == "planned-change"
-            else _cite_resolves(disposition, cite, candidate, root=root, base=base, deleted_paths=deleted_paths, head=head)
+        resolves, note = _resolve_cite(
+            disposition,
+            cite,
+            candidate,
+            root=root,
+            base=base,
+            head=head,
+            plans=plans,
+            deleted_paths=deleted_paths,
+            added=added,
+            in_push=in_push,
+            deadline=deadline,
         )
         if not resolves:
             failed.append(
                 f"weakening-dispositions: candidate {key!r} disposition {disposition!r} cite {cite!r} does not resolve"
+                + (f" -- {note}" if note else "")
             )
+        elif note:
+            print(f"  {key}: {note}")
 
     print(f"  {len(candidates)} candidate(s), {len(plans)} touched plan(s) -- {len(failed)} issue(s).")
     return len(candidates), len(plans)
