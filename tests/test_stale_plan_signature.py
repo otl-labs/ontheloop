@@ -27,6 +27,7 @@ from scripts.ci.stale_plan_signature import PLAN_STALE_CONCURRENT_WRITER_MARKER,
             "because the source configuration or state has changed since the plan was generated."
         ),
         "Error: Saved plan is stale\n\nThe state was changed by another process after this plan was created.",
+        "Error: the state has been modified since this plan was created",
     ],
 )
 def test_classifies_known_stale_plan_signatures(stderr: str) -> None:
