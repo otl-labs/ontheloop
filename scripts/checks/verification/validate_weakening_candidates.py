@@ -3,7 +3,8 @@ Decision 181 point 2's narrowed CONTENT residual).
 
 Lists every syntactic shape a diff could use to quietly weaken test coverage: a removed or
 changed assertion, a removed or weaker-moved test, a deleted test file, a skip added to an
-EXISTING test file, a widened tolerance, or a changed numeric constant in scripts/ or src/. NEVER
+EXISTING test file, a widened tolerance, a changed numeric constant in scripts/ or src/, or a plan amendment that
+defers, re-dates or deletes a carried verification step (plan-step-loosened, rec-6252). NEVER
 appends to `failed` here -- making any category blocking is out of scope (Decision 163 point 1,
 Decision 187 reversal c1): telling a genuinely-corrected assertion/tolerance from a quietly
 loosened one is the test-oracle problem, which this module does not attempt to solve. It only
@@ -25,6 +26,7 @@ from typing import Callable
 
 from scripts.checks import _common, registry
 from scripts.checks import _weakening_ast as wa
+from scripts.checks.verification._plan_amendment_candidates import plan_step_candidates
 from scripts.paths import contract_rel
 
 ReadFn = Callable[[str], "str | None"]
@@ -255,6 +257,8 @@ def find_candidates(changed: list[tuple[str, str]], read_base: ReadFn, read_head
     _assertion_and_tolerance_candidates(test_m, base_tests, head_tests, rec)
     _moved_or_removed_candidates(test_m, test_d, base_tests, head_tests, base_src, head_src, newly_added_keys, rec)
     _constant_changed_candidates(source_m, read_base, read_head, rec)
+    for plan_path, node, detail in plan_step_candidates(changed, read_base, read_head):
+        rec.add("plan-step-loosened", plan_path, node, detail)
 
     return rec.result()
 
@@ -317,7 +321,7 @@ def validate_weakening_candidates(
         read_head=lambda rel: _read_file(root, rel),
     )
     _print_report(candidates)
-    examined_files = len({p for _s, p in changed if p.endswith(".py")})
+    examined_files = len({p for _s, p in changed if p.endswith(".py") or _common.PLAN_PATH_RE.match(p)})
     registry.examined(examined_files, unit="changed_files")
 
 
