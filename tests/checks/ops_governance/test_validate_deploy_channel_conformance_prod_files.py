@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import patch
 
 from scripts.checks.ops_governance.validate_deploy_channel_conformance import validate_deploy_channel_conformance
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 _DISP = "agent-platform-workflow-dispatcher"
 _DUCKLAKE_TF = (
@@ -54,23 +54,22 @@ def _tree(root: Path) -> Path:
 
 def _run(root: Path) -> list[str]:
     failed: list[str] = []
-    with patch("scripts.checks._common.ROOT", root):
-        validate_deploy_channel_conformance(failed)
+    validate_deploy_channel_conformance(failed)
     return failed
 
 
-def test_baseline_tree_passes(tmp_path: Path) -> None:
-    assert _run(_tree(tmp_path)) == []
+def test_baseline_tree_passes(fixture_project: Path) -> None:
+    assert _run(_tree(fixture_project)) == []
 
 
-def test_stray_coupled_prod_lambdas_tf_is_not_scanned(tmp_path: Path) -> None:
-    root = _tree(tmp_path)
+def test_stray_coupled_prod_lambdas_tf_is_not_scanned(fixture_project: Path) -> None:
+    root = _tree(fixture_project)
     (root / "terraform" / "personal" / "prod_lambdas.tf").write_text(_COUPLED_STRAY_TF, encoding="utf-8")
     assert _run(root) == []
 
 
-def test_absent_dispatcher_file_names_only_that_file(tmp_path: Path) -> None:
-    root = _tree(tmp_path)
+def test_absent_dispatcher_file_names_only_that_file(fixture_project: Path) -> None:
+    root = _tree(fixture_project)
     (root / "terraform" / "personal" / "scheduled_workflow_dispatch.tf").unlink()
     failed = _run(root)
     assert any("no aws_lambda_function resources found" in f for f in failed)

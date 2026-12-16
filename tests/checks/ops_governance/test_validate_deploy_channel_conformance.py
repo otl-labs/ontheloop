@@ -339,7 +339,8 @@ class TestValidateDeployChannelConformance:
 
     def test_dispatcher_tf_with_ignore_changes_passes_the_prod_class(self, tmp_path: Path) -> None:
         self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
-        tf = _DISPATCHER_TF_DECOUPLED.replace("{\n  lifecycle", f'{{\n  function_name = "{_DISP}"\n  lifecycle', 1)
+        named = _DISPATCHER_TF_DECOUPLED.replace('"workflow_dispatcher" {', f'"d" {{\n  function_name = "{_DISP}"', 1)
+        tf = named + _DISPATCHER_TF_DECOUPLED
         (tmp_path / "terraform" / "personal" / "scheduled_workflow_dispatch.tf").write_text(tf, encoding="utf-8")
         assert self._run(tmp_path) == []
 
