@@ -11,13 +11,14 @@ from __future__ import annotations
 import yaml
 
 from scripts.checks import _common, _precommit_scope, _scaffolding, registry
+from scripts.paths import contract_rel
 
 _CONTRACT_BASENAME = "presubmit-tool-pin-escalation.yaml"
 _CHECK_LABEL = "Presubmit tool-pin escalation contract"
 
 
 def _load_mechanism() -> dict:
-    contract_path = _common.ROOT / "docs" / "contracts" / _CONTRACT_BASENAME
+    contract_path = _common.ROOT / contract_rel(_CONTRACT_BASENAME)
     data = yaml.safe_load(contract_path.read_text(encoding="utf-8")) or {}
     mechanism = data.get("mechanism")
     if not isinstance(mechanism, dict):

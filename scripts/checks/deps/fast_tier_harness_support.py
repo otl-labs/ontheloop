@@ -11,6 +11,14 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from scripts.paths import role_rel
+
+REQUIREMENT_ROLES = ("requirements_fast", "requirements_dev")
+
+
+def requirement_rels() -> tuple[str, ...]:
+    return tuple(role_rel(role) for role in REQUIREMENT_ROLES)
+
 
 class HarnessError(RuntimeError):
     """A fail-loud corpus or execution error."""
@@ -46,7 +54,7 @@ def assert_pinned_objects_available(repo_root: Path, shas: tuple[str, ...], *, c
 
 def environment_fingerprint(repo_root: Path) -> str:
     digest = hashlib.sha256(f"{sys.version_info[:3]}\n".encode())
-    for name in ("requirements-fast.txt", "requirements-dev.txt"):
+    for name in requirement_rels():
         digest.update(name.encode())
         digest.update(b"\0")
         digest.update(_required_file(repo_root / name))
@@ -87,10 +95,7 @@ def ensure_fast_environment(repo_root: Path, cache_root: Path) -> tuple[Path, st
                 "-m",
                 "pip",
                 "install",
-                "-r",
-                str(repo_root / "requirements-fast.txt"),
-                "-r",
-                str(repo_root / "requirements-dev.txt"),
+                *(arg for name in requirement_rels() for arg in ("-r", str(repo_root / name))),
             ],
             repo_root,
         )

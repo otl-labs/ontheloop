@@ -19,10 +19,13 @@ import yaml
 
 from scripts.checks import _common
 from scripts.ops_portal import closure_gate, trailer_closure_gate
+from scripts.paths import role_rel
 from scripts.rec_trailer import parse_resolves_trailer
 from scripts.roadmap import approved_text
 
-_ENTRIES_PREFIX = "config/agent/verification_registry/entries/"
+
+def _entries_prefix() -> str:
+    return role_rel("verification_registry") + "entries/"
 
 
 class LateClosureError(Exception):
@@ -137,7 +140,7 @@ def _changed(root: Path, base: str, head: str | None) -> set[str] | None:
         out = _git(root, "diff", "--name-only", f"{base}..{head}")
         return None if out is None else set(out.split())
     out = _git(root, "diff", "--name-only", base)
-    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "--", _ENTRIES_PREFIX)
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "--", _entries_prefix())
     if out is None or untracked is None:
         return None
     return set(out.split()) | set(untracked.split())
@@ -163,7 +166,7 @@ def late_closure_route(plan_rel: str, root: Path, base: str, head: str | None = 
     if head is not None and _common._plan_declared_at_ref(plan_rel, root, base):
         return None
     changed = _changed(root, base, head)
-    allowed = {f"{_ENTRIES_PREFIX}{cid}.yaml" for cid in graduation_check_ids(base_plan)} | {plan_rel}
+    allowed = {f"{_entries_prefix()}{cid}.yaml" for cid in graduation_check_ids(base_plan)} | {plan_rel}
     if not changed or not changed <= allowed:
         return None
     trailers = _git(root, "log", "--format=%B%x00", f"{base}..{head or 'HEAD'}")
