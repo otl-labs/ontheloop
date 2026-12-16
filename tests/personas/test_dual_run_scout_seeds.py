@@ -422,3 +422,9 @@ def test_a_target_without_a_decision_hash_is_never_stale() -> None:
     seed = {"targets": [{"target_id": "r1", "target": "roadmap:T1.1", "decision_content_hash": None}]}
     reads = scorer.Reads([], [], [], {}, lambda _r, _p: None, lambda _h: None)
     assert scorer._stale(seed, HEAD, reads) == set()
+
+
+def test_the_decision_scout_row_states_the_seed_variance_rule() -> None:
+    note = " ".join(str(REG_DOC["personas"]["decision_scout"]["variance_note"]).split())
+    assert "Seed variance rule (rec-5808" in note
+    assert "at least two" in note and "x of n" in note and "unresolved" in note
