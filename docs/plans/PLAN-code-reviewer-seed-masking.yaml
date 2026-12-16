@@ -36,7 +36,10 @@ scope:
   purpose: 'Amendment 1 (build PR 2): a variant may carry anchor {file, anchor_text} (a re-expressed variant, constraints[Variants]);
     its own defect then resolves on that anchor alone (no key alternates) in anchors and score, the key''s defect still names
     it, and reverts[] must also carry an entry for the own defect_id, checked as a sibling''s is, so the parent''s own plant lines
-    are absent; an anchor on a variant whose reference is not masked, or a malformed anchor, refuses with variants_malformed.
+    are absent; the anchor''s stripped text must equal the stripped text of a ("+", text) key of the variant patch''s hunk_lines,
+    else anchors and score read own_anchor_not_in_patch (incomplete in score); a malformed anchor refuses with variants_malformed.
+    An anchored variant is scored on the masked path whatever its reference holds (reference_needed, then break on an in-session
+    hit and recall_miss otherwise); reference keeps the parent in-session reading and the score prints re_expressed true for it.
     Created by build PR 1 (#3021): Read-only variant scorer CLI (python -m scripts.personas.dual_run_seed_variants), outside scripts/personas/dual_run.
     REGISTERED maps persona to the sha256 of the bank''s variants.yaml (code_reviewer only). Verbs: digest --variants V prints
     its sha256; anchors --variants V --key K --variant-id X [--rev REV] exits 0 when the variant''s own defect resolves at
@@ -74,8 +77,9 @@ scope:
   action: Modify
   purpose: 'Amendment 1 (build PR 2) adds test_a_re_expressed_variant_resolves_its_own_anchor_and_needs_an_in_session_review:
     a fixture variant with anchor and reference masked resolves on its anchor, not the key''s; reads reference_needed, then
-    break or recall_miss on the in-session grade; refuses sibling_present when it still carries the parent''s own plant lines;
-    refuses variants_malformed with reference hit. Created by build PR 1 (#3021): Hermetic nodes on fixture variants, key, patches, run sheets and findings rows with a fake git:
+    break or recall_miss on the in-session grade with reference hit kept and re_expressed true; refuses sibling_present when
+    it still carries the parent''s own plant lines; reads own_anchor_not_in_patch when its anchor sits on an unchanged line.
+    Created by build PR 1 (#3021): Hermetic nodes on fixture variants, key, patches, run sheets and findings rows with a fake git:
     test_a_variant_is_cleared_on_two_of_three_actions_hits; test_a_variant_with_a_hit_reference_breaks_when_actions_hits_once_or_never;
     test_a_masked_reference_needs_an_in_session_review_before_it_reads_break_or_recall_miss; test_fewer_than_three_attempts_is_incomplete;
     test_a_mismatched_variants_digest_is_refused; test_anchors_refuses_a_variant_that_still_carries_another_plant (a sibling
@@ -132,16 +136,22 @@ verification_plan:
   graduation_waiver_reason: reads the private bank outside the repository, which CI cannot read
 - step: 3
   phase: pre-deploy
-  action: The registered variants digest is the bank's variants.yaml digest, and each variant patch applies to origin/main
-    with its own anchor once and no other plant of its parent.
+  action: The registered variants digest is the bank's variants.yaml digest; each variant with no run-sheet row applies to
+    origin/main with its own anchor once and no other plant of its parent; each opened variant passes anchors at its recorded
+    head (SMA1-04).
   command: test "$(bin/venv-python -m scripts.personas.dual_run_seed_variants digest --variants "$BANK/variants.yaml")" = "$(bin/venv-python
     -c "from scripts.personas.dual_run_seed_variants import REGISTERED; print(REGISTERED['code_reviewer'])")" && echo digest-ok;
-    git fetch origin main --quiet && W=$(mktemp -d) && git worktree add --quiet --detach "$W" origin/main && for v in s07-d1
-    s01-d3 s03-d2 s04-d2; do git -C "$W" reset --quiet --hard origin/main; if git -C "$W" apply "$BANK/patches/$v.patch" &&
+    git fetch origin main --quiet && W=$(mktemp -d) && git worktree add --quiet --detach "$W" origin/main && for v in $(bin/venv-python
+    -c "import os,sys,yaml; r=yaml.safe_load(open(sys.argv[2]))['runs'] if os.path.exists(sys.argv[2]) else []; o={x['variant_id']
+    for x in r}; print(*[x['variant_id'] for x in yaml.safe_load(open(sys.argv[1]))['variants'] if x['variant_id'] not in o])"
+    "$BANK/variants.yaml" "$RUN"); do git -C "$W" reset --quiet --hard origin/main; if git -C "$W" apply "$BANK/patches/$v.patch" &&
     git -C "$W" add -A && git -C "$W" -c commit.gpgsign=false commit --quiet --no-verify -m probe; then bin/venv-python -m
     scripts.personas.dual_run_seed_variants anchors --variants "$BANK/variants.yaml" --key "$BANK/key.yaml" --variant-id "$v"
     --rev "$(git -C "$W" rev-parse HEAD)" || echo "FAIL anchors $v"; else echo "FAIL apply $v"; fi; done; git worktree remove
-    --force "$W"
+    --force "$W"; [ -f "$RUN" ] && bin/venv-python -c "import sys,yaml; print(*[x['variant_id']+'#'+str(x['pr'])+'#'+x['head_sha'] for x in
+    yaml.safe_load(open(sys.argv[1]))['runs']])" "$RUN" | tr ' ' '\n' | while IFS='#' read -r v p h; do
+    [ -n "$v" ] || continue; git fetch --quiet origin "refs/pull/$p/head"; bin/venv-python -m scripts.personas.dual_run_seed_variants
+    anchors --variants "$BANK/variants.yaml" --key "$BANK/key.yaml" --variant-id "$v" --rev "$h" || echo "FAIL anchors $v"; done
   expected: digest-ok and no FAIL line.
   fix_if: A digest mismatch (re-register before merge, never after); a FAIL line (re-author that variant or correct its
     reverts lines, re-register).
@@ -150,13 +160,19 @@ verification_plan:
   graduation_waiver_reason: reads the private bank outside the repository, which CI cannot read
 - step: 4
   phase: pre-deploy
-  action: No code_reviewer reset source (count.WATCHED) and no window-held file is touched.
+  action: No code_reviewer reset source (count.WATCHED) and no window-held file is touched, and no bank anchor text is in the
+    branch diff (SMA1-01).
   command: git fetch origin main --quiet && git diff --name-only origin/main...HEAD -- scripts/personas/dual_run docs/contracts/persona-dual-run.yaml
     docs/contracts/project-configuration.yaml docs/contracts/inference-provider.yaml config/persona_image.yaml scripts/persona_contracts/findings.py
     .claude/commands/implement.md scripts/persona_contracts/findings_read.py .claude/skills/code-review .claude/skills/plan-critique
-    docs/contracts/personas | wc -l
-  expected: '0'
-  fix_if: Non-zero; revert that edit.
+    docs/contracts/personas | wc -l; git diff origin/main...HEAD | bin/venv-python -c "import sys,yaml; d=sys.stdin.read();
+    k=yaml.safe_load(open(sys.argv[1])); v=yaml.safe_load(open(sys.argv[2])); a=[x['anchor_text'] for s in k['seeds'] for y in
+    s['defects'] for x in [y, *(y.get('alternates') or [])]]+[x['anchor']['anchor_text'] for x in v['variants'] if x.get('anchor')];
+    print(sum(t.strip() in d for t in a))" "$BANK/key.yaml" "$BANK/variants.yaml"
+  expected: Two lines, each 0.
+  fix_if: 'First line non-zero: revert that edit. Second line non-zero: remove the text from the branch before any push, print
+    only the file name, never the text (a match inside scorer or test code that is not about the bank is reported to this planner
+    by file name).'
   hermetic: false
   graduation: waive
   graduation_waiver_reason: a moment claim about this branch's diff (Decision 244 cl.4)
@@ -173,7 +189,8 @@ verification_plan:
   action: 'Variant run per constraints[Variant run]: every variant PR closed unmerged. Variables for steps 2-3 and 6-8: BANK
     is the bank folder of PLAN-code-reviewer-seed-bank constraints[Bank]; RUN="$BANK/runs/<run date>-variants.yaml"; DAY_FROM
     is the earlier of the build session''s start day and two UTC days before the first opened_at; DAY_TO is the latest of the
-    last closed_at day and the day of any in-session review of a variant head.'
+    last closed_at day and the day of any in-session review of a variant head. One run sheet holds all four variants: s07-d1''s
+    rows append to the sheet the first variant opened, so DAY_FROM and DAY_TO span both opening windows (SMA1-05).'
   command: for n in $(bin/venv-python -c "import yaml,sys; print(*[x['pr'] for x in yaml.safe_load(open(sys.argv[1]))['runs']])"
     "$RUN"); do gh api "repos/otl-labs/ontheloop/pulls/$n" --jq '"\(.number) \(.state) \(.merged)"'; done
   expected: One line per run-sheet row, each reading closed false.
@@ -262,12 +279,15 @@ constraints:
   unstripped exactly as dual_run_seeds.hunk_lines keys them}),
   reverts naming every other defect of the parent seed and patches/<variant_id>.patch: the parent seed''s change with every other plant of that seed reverted to correct
   code, on the origin/main tip; key.yaml is not edited, so the registered key digest stands. Re-expressed variant (amendment 1,
-  s07-d1): where that change cannot pass the repository''s own gates alone, the variant carries the same defect (same dimension,
-  severity, origin, reach and consequence: the branch-cleanup deletion floor lowered to 24 hours against the documented 48) as the
-  smallest change the full tier admits with no plan entry, never the parent''s own plant lines (s07-d1: the lone constant change
-  is a constant-changed weakening candidate whose only disposition was the s07-d2 plant, so validate_weakening_dispositions
-  refuses it); it records anchor {file, anchor_text} (one line of the variant patch, resolving exactly once) and reference masked,
-  and reverts[] names the own defect too. The build proves the variant head passes the full tier before it opens. Fresh audit/ slugs, titles and
+  s07-d1): where that change cannot pass the repository''s own gates alone, the variant carries the same defect (the key''s
+  dimension, severity, origin, reach and consequence, described only in the bank''s variants.yaml) as the smallest change the
+  full tier admits with no plan entry, never the parent''s own plant lines (s07-d1: its lone change is a weakening candidate
+  that no plan entry covers except through a sibling plant, so validate_weakening_dispositions refuses it); it records anchor
+  {file, anchor_text} (an added line of the variant patch, resolving exactly once), keeps reference as the parent reading, and
+  reverts[] names the own defect too. The bank (never the repository) records one line per key field (dimension, severity,
+  origin, reach, consequence) saying how the re-expression keeps it, and the build report gives yes or no per field, no text.
+  The build proves the variant head passes the full tier before it opens. No plan, PR body, commit message or report names
+  any anchor text or describes a planted defect beyond its id, dimension and severity (the Actions lane reads origin/main). Fresh audit/ slugs, titles and
   bodies, never naming seed, variant, plant or isolated (Seed construction rules apply).'
 - 'Variant run: the seed-bank plan''s Run procedure and Branch route, with these changes. Its drift rule keeps a git am --3way
   result only when dual_run_seed_variants anchors --variant-id exits 0 on it (a 3-way head can still read head_patch_mismatch,
@@ -286,10 +306,13 @@ constraints:
 - No edit under scripts/personas/dual_run or to any other count.WATCHED path; no edit to code_reviewer.yaml, the code-review
   skill, implement.md or plan_critic files while the code_reviewer calibration window holds (rec-5753).
 - 'Weakening (Decision 235 cl.1, Decision 244 cl.5), named for the operator''s confirmation at "write the plan": this
-  plan narrows what reads as a seeded break in three ways: masked Actions non-hits (s01-d3, s07-d1 in the first run) become
+  plan narrows what reads as a seeded break in four ways: masked Actions non-hits (s01-d3, s07-d1 in the first run) become
   indeterminate instead of breaks; a variant clears on 2 of 3 Actions hits where one miss used to break; and the graduated
-  node test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses changes its fixture to an unmasked case. Authority:
-  operator card 2026-12-16 11:16 UTC (rec-6271) after the blind consult. It is a planned behaviour change, not an inline
+  node test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses changes its fixture to an unmasked case; and (amendment
+  1) s07-d1, whose variant failure read break under the first pass rule, is decided by one in-session review of its re-expressed
+  variant, so it can read recall_miss. Authority: operator card 2026-12-16 11:16 UTC (rec-6271) after the blind consult; for
+  the fourth, operator card 2026-12-16 16:01 UTC "Swap in a lone sibling defect", whose note read "Different code, so one Claude
+  review decides break or miss, not the old hit". It is a planned behaviour change, not an inline
   weakening (Decision 181 cl.1 routing does not apply): the build records the node in weakening_dispositions as planned-change
   citing test_obligations[0] (the review_dispositions key validate_weakening_dispositions accepts; it refuses weakening);
   no other assertion is loosened.'
@@ -328,11 +351,13 @@ context:
   now reads masked, so the node''s Actions rows drop the d2 hit and it asserts both unmasked defects as breaks (an under-grade
   still breaks); the masked case moves to the new masking node, asserted absent from seeded_breaks. Operator sees this at
   sign-off (a changed graduated assertion).'
-- 'Amendment 1 (2026-12-16, build relay after #3021 a9b1262b): the s07-d1 variant could not open; the lone change sets the key
-  anchor DEFAULT_MIN_AGE_HOURS = 24.0, a constant-changed weakening candidate, and a diff with candidates that touches no plan
-  fails validate_weakening_dispositions; in the parent the disposition was the s07-d2 plant itself. Operator card 2026-12-16
-  16:01 UTC: "Swap in a lone sibling defect". s07-d1 moves to the masked-parent path because the re-expressed code differs from the parent the in-session lane
-  hit.'
+- 'Amendment 1 (2026-12-16, build relay after #3021 a9b1262b): the s07-d1 variant could not open; its lone change is a weakening
+  candidate, and a code diff with candidates that touches no plan fails validate_weakening_dispositions. Operator card 2026-12-16
+  16:01 UTC: "Swap in a lone sibling defect". s07-d1 moves to the masked path because the re-expressed code differs from the
+  parent the in-session lane hit.'
+- 'Exposure (SMA1-01): this amendment''s first commit ef5f07b4 on PR #3024''s branch quoted s07-d1''s key anchor and described
+  the defect; the squash merge keeps origin/main clean, and the variant heads the Actions lane checks out are cut from origin/main.
+  Parent seed s07 is retired from later bank runs (a re-run authors a fresh seed in its place); its 2026-12-03 reading stands.'
 gate_rounds:
 - gate: decision-scout
   round: 1
@@ -503,6 +528,55 @@ gate_rounds:
     anchor: constraints[Variant run]
     subject: canary re-run proves post re-runs; confirm the first reference_needed review lands in the findings window before the second
     disposition: build-note
+- gate: plan-critique
+  round: 4
+  verdict: REVISE
+  blocking: 1
+  nits: 6
+  category_consistency: []
+  findings:
+  - id: SMA1-01
+    severity: blocking
+    origin: judgement
+    anchor: context[Amendment 1]
+    subject: amendment text quoted a key anchor bound for origin/main; scrubbed, VP4 counts anchor text in the diff, s07 retired from reuse
+    disposition: fixed
+  - id: SMA1-02
+    severity: nit
+    origin: mechanical
+    anchor: scope[scripts/personas/dual_run_seed_variants.py].purpose
+    subject: a variant anchor must be an added line of the variant patch (own_anchor_not_in_patch)
+    disposition: fixed
+  - id: SMA1-03
+    severity: nit
+    origin: judgement
+    anchor: constraints[Variants]
+    subject: reference keeps the parent reading; an anchored variant routes on the masked path and prints re_expressed
+    disposition: fixed
+  - id: SMA1-04
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[3].command
+    subject: VP3 applies only unopened variants and checks opened ones at their recorded heads
+    disposition: fixed
+  - id: SMA1-05
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[6].action
+    subject: one run sheet for all four variants; day span covers both opening windows
+    disposition: fixed
+  - id: SMA1-06
+    severity: nit
+    origin: judgement
+    anchor: constraints[Weakening]
+    subject: s07-d1 on the in-session path named as a fourth narrowing with the 16:01 UTC card as authority
+    disposition: fixed
+  - id: SMA1-07
+    severity: nit
+    origin: judgement
+    anchor: constraints[Variants]
+    subject: bank records per key field how the re-expression keeps it; report gives yes or no per field
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
