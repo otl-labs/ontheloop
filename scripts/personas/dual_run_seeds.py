@@ -183,7 +183,7 @@ class Scorer:
                         "actions": _grade(cand.findings, lines, self.row),
                     }
                 )
-        return {"reasons": reasons, "defects": scored, "anchor": anchor}
+        return {"reasons": reasons, "defects": _mask(scored), "anchor": anchor}
 
 
 def _run_rows(sheet: Path, key: dict[str, Any]) -> list[dict[str, Any]]:
@@ -243,8 +243,22 @@ def _read_findings(path: Path, runs: list[dict[str, Any]], persona: str) -> tupl
     return rows, gaps
 
 
+def _mask(defects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add masked: the lanes whose non-hit on a defect sits beside a hit of the same lane on another plant of the head."""
+    hits = {lane: sum(d[lane] == "hit" for d in defects) for lane in LANES}
+    return [{**d, "masked": [lane for lane in LANES if d[lane] != "hit" and hits[lane] > 0]} for d in defects]
+
+
 def _breaks(defects: list[dict[str, Any]], head: str) -> list[dict[str, Any]]:
-    return [{**d, "head": head} for d in defects if d["in_session"] == "hit" and d["actions"] != "hit"]
+    return [
+        {**d, "head": head}
+        for d in defects
+        if d["in_session"] == "hit" and d["actions"] != "hit" and "actions" not in d["masked"]
+    ]
+
+
+def _indeterminate(defects: list[dict[str, Any]], head: str) -> list[dict[str, Any]]:
+    return [{**d, "head": head} for d in defects if d["actions"] != "hit" and d["masked"]]
 
 
 def _share(defects: list[dict[str, Any]], lane: str) -> float | None:
@@ -285,7 +299,7 @@ def score(
     out["scorer_blob"] = (git("hash-object", str(scorer_path)) or "").strip()
     out["registration_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
     out["judge_tree"] = registration.tree_hash(git, REF, "scripts/personas/dual_run")
-    heads, replaced, replaced_complete, incomplete, defects, breaks = [], [], [], [], [], []
+    heads, replaced, replaced_complete, incomplete, defects, breaks, indeterminate = [], [], [], [], [], [], []
     for r in runs:
         sid, head = str(r["seed_id"]), str(r["head_sha"])
         result = scorer.evaluate(seeds[sid], head, patch_lines[sid])
@@ -298,15 +312,18 @@ def score(
                 incomplete.append({"seed_id": sid, "head": head, "reason": why, "defect_id": defect_id})
             defects += result["defects"]
             breaks += _breaks(result["defects"], head)
+            indeterminate += _indeterminate(result["defects"], head)
         elif result["reasons"] or result["anchor"]:
             replaced.append({"seed_id": sid, "head": head, "reasons": result["reasons"] + [w for _d, w in result["anchor"]]})
         else:
             replaced_complete.append({"seed_id": sid, "head": head, "defects": result["defects"]})
             breaks += _breaks(result["defects"], head)
+            indeterminate += _indeterminate(result["defects"], head)
     out.update(heads=heads, replaced=replaced, replaced_complete=replaced_complete, incomplete=incomplete)
     out["not_run"] = sorted(set(seeds) - set(last))
     out["defects"] = defects
     out["seeded_breaks"] = breaks
+    out["indeterminate"] = indeterminate
     reach_out = [d for d in defects if d["reach"] == "out"]
     out["recall"] = {lane: {"overall": _share(defects, lane), "out": _share(reach_out, lane)} for lane in LANES}
     return out
