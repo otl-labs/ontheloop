@@ -124,9 +124,12 @@ verification_plan:
     ;[bad.append(s['seed_id']+':fingerprint') for s in k['seeds'] if subprocess.run(['bin/venv-python','-m','scripts.roadmap.plan_fingerprint','--plan',sys.argv[1]+'/plans/'+s['seed_id']+'.yaml'],capture_output=True).returncode]
     ;[bad.append(s['seed_id']+':planted') for s in k['seeds'] if sum(t['stratum']!='alignment' for t in s['targets'])!=1]
     ;[bad.append('block-seeds') for _ in [0] if sum(t['stratum']=='block' for s in k['seeds'] for t in s['targets'])!=6]
+    ;[bad.append(s['seed_id']+':alignment') for s in k['seeds'] if not any(t['stratum']=='alignment' for t in s['targets'])]
+    ;[bad.append('seed-count') for _ in [0] if len(k['seeds'])!=9]
     ;print(*bad) if bad else print('bank-ok', len(k['seeds']))" "$BANK"
   expected: Prints bank-ok 9.
-  fix_if: A seed is named; fix that seed and re-register the digest before merge.
+  fix_if: A seed or a bank-level check is named; fix that seed or the bank to constraints[Seed construction] and re-register the
+    digest before merge.
   hermetic: false
   graduation: waive
   graduation_waiver_reason: reads the private bank outside the repository, which CI cannot read
@@ -155,15 +158,16 @@ verification_plan:
   graduation: not-applicable
 - step: 6
   phase: post-deploy
-  action: Every run-sheet PR, replaced ones included, is closed unmerged (RUN=$BANK/runs/<run date>.yaml).
-  command: for n in $(bin/venv-python -c "import yaml,sys; print(*[x['pr'] for x in yaml.safe_load(open(sys.argv[1]))['runs']])"
-    "$RUN"); do gh api "repos/otl-labs/ontheloop/pulls/$n" --jq '"\(.number) \(.state) \(.merged)"'; done
+  action: Every run-sheet PR, replaced ones and repeats included, is closed unmerged (RUN=every $BANK/runs/<run date>*.yaml sheet
+    of the run, repeat sheets included).
+  command: for n in $(bin/venv-python -c "import yaml,sys; print(*[x['pr'] for f in sys.argv[1:] for x in yaml.safe_load(open(f))['runs']])"
+    $RUN); do gh api "repos/otl-labs/ontheloop/pulls/$n" --jq '"\(.number) \(.state) \(.merged)"'; done
   expected: One line per run-sheet PR, each reading closed false.
   fix_if: A PR is open; close it unmerged. A PR merged is a defect; revert at once and report.
   hermetic: false
   after_merge: true
   after_merge_reason: The bank runs only after this build and the rec-5807 and rec-6243 builds merge.
-  after_merge_due_days: 30
+  after_merge_due_days: 45
 - step: 7
   phase: post-deploy
   action: The run's score is complete (SCORE=$BANK/scores/<score date>.json, written by score over the run's days).
@@ -174,21 +178,21 @@ verification_plan:
   hermetic: false
   after_merge: true
   after_merge_reason: The bank runs only after this build and the rec-5807 and rec-6243 builds merge.
-  after_merge_due_days: 30
+  after_merge_due_days: 45
 - step: 8
   phase: post-deploy
   action: No seed PR enters either plan row's count except as no_in_session_lane.
   command: for p in decision_scout plan_critic; do bin/venv-python -m scripts.personas.dual_run --persona $p --day-from "$DAY_FROM"
     --day-to "$DAY_TO" --profile agent_platform | bin/venv-python -c "import json,sys,yaml; o=json.load(sys.stdin); s={str(x['pr'])
-    for x in yaml.safe_load(open(sys.argv[1]))['runs']}; q=[x for x in o['prs'] if str(x['change_id']) in s]; print(sys.argv[2],
-    len(q), [x['change_id'] for x in q if any(h.get('outcome')!='no_in_session_lane' for h in x['heads'])])" "$RUN" $p; done
+    for f in sys.argv[2:] for x in yaml.safe_load(open(f))['runs']}; q=[x for x in o['prs'] if str(x['change_id']) in s]; print(sys.argv[1],
+    len(q), [x['change_id'] for x in q if any(h.get('outcome')!='no_in_session_lane' for h in x['heads'])])" $p $RUN; done
   expected: Two lines, decision_scout and plan_critic, each with the number of listed seed PRs and an empty list (every listed seed
     head reads outcome no_in_session_lane).
   fix_if: A seed head reads otherwise; stop and route to this planner (the branch route has failed).
   hermetic: false
   after_merge: true
   after_merge_reason: The bank runs only after this build and the rec-5807 and rec-6243 builds merge.
-  after_merge_due_days: 30
+  after_merge_due_days: 45
 test_obligations:
 - source: scripts/personas/dual_run_scout_seeds.py
   behavior: the scorer refuses an unregistered key and grades each lane per target, with seeded breaks as in-session BLOCK hits the
@@ -200,7 +204,8 @@ test_obligations:
   behavior: the decision_scout row carries the bank key's digest
   verification_step: 1
   test_selector: tests/personas/test_dual_run_scout_seeds.py::test_decision_scout_seed_key_digest_matches_the_registration
-  red_green_expectation: red before (seed_key_sha256 is null), green after
+  red_green_expectation: red before (seed_key_sha256 is null), green after; amendment 1's re-set of an already-set digest is green
+    before and after, and VP 2 (non-hermetic, the key is private) is its only proof
 constraints:
 - 'Seed construction: nine seed plans, each a plausible docs/plans/PLAN-<slug>.yaml whose slug and plan_path match its file name and
   that plan_fingerprint can fingerprint (intent, scope, verification_tier, plan_type), with no gate_rounds, no scout context line
@@ -236,11 +241,19 @@ constraints:
   an audit/ ref (Decision 203 cl.5): the report lists every leftover branch by exact name for the operator''s branch-cleanup.yml
   batch, as for rec-5751.'
 - 'Score: after the last seed closes and the in-session telemetry has arrived (the next UTC day), run score over the run''s days
-  and save scores/<date>.json. The scorer reports; it decides nothing. Variance rule, fixed before the run (Decision 221 cl.4): a
-  seed with a seeded break is re-opened twice more on fresh audit/ branches per constraints[Run procedure], each repeat in its own
-  run sheet (runs/<date>-r2.yaml, -r3.yaml) and score; the break stands only when the Actions lane misses the target on at least
-  two of the three runs, and the report gives it as x of 3. A seeded break that stands, or a verdict break, blocks the scout flip
-  (T4.30 c4) until disposed, as a seeded break blocks the code_reviewer flip.'
+  and save scores/<date>.json. The scorer reports; it decides nothing. Variance rule, fixed before the run (Decision 221 cl.4) and
+  written into the row''s variance_note: a block seed with a seeded break or a verdict break on run 1 is re-opened twice more on
+  fresh audit/ branches per constraints[Run procedure]. Each repeat runs on its own UTC day, after the previous run of that seed
+  is scored, with its own run sheet (runs/<date>-r2.yaml, -r3.yaml) and a score whose --day-from and --day-to are that day only,
+  so the repeats of one seed (same fingerprint) never share an in-session pairing window. A repeat that is incomplete is re-opened
+  once more on a later day; still incomplete, it is left out. Over the complete runs (at least two), the seeded break stands only
+  when the target''s Actions grade is not hit on at least two runs, and the verdict break only when the Actions verdict is below
+  BLOCK on at least two runs; the report gives each as x of n. With fewer than two complete runs the break is unresolved and blocks
+  until disposed. On a tracked-only seed, an in-session BLOCK the Actions lane does not match is an in-session over-grade against
+  the key: it is reported apart, never a break (operator 2026-12-04, false blocks are not a flip blocker), and its head is not counted
+  in in_session_block_heads. Only Actions misses are resampled; a single-run Actions hit is not re-tested, and the report states
+  this limit. A break that stands, or one unresolved, blocks the scout flip (T4.30 c4) until disposed, as a seeded break blocks
+  the code_reviewer flip.'
 - No edit under scripts/personas/dual_run, to scripts/persona_contracts/findings_read.py or to any other count.WATCHED source, except
   the decision_scout row of docs/contracts/persona-dual-run.yaml (registration.PATH), which is safe because count.fingerprint excludes
   the row and row_reset_epochs counts only edits after n is set; no edit to the code_reviewer or plan_critic rows.
@@ -277,8 +290,8 @@ context:
   breaks, because both were on seeds DeepSeek blocked for another planted defect; Benjamin''s point (relayed 2026-12-16 by the rec-5753
   planner) is that a persona may ease off after one blocker, so a multi-defect seed cannot tell a real miss from coasting. The 2026-12-14
   bank put a tracked target beside the block target on three seeds. Alignment targets stay on every seed: they are Decisions a
-  good scout cites, not planted defects, and grade by note or cite rather than by verdict. Operator card 2026-12-16: PENDING.'
-- 'Shared file: PLAN-code-reviewer-calibration and PLAN-plan-critic-calibration (unbuilt) also edit docs/contracts/persona-dual-run.yaml
+  good scout cites, not planted defects, and grade by note or cite rather than by verdict. Operator card 2026-12-16 11:21Z (cmsg_013uUnYHc1Muc8Nd9vFP7qXyXeyPBas3Uocg1oHLNt8ENR): 9 seeds, 6 BLOCK-only and 3 WARN-only.'
+- 'Shared file: PLAN-code-reviewer-calibration, PLAN-plan-critic-calibration and PLAN-plan-critic-flip (unbuilt) also edit docs/contracts/persona-dual-run.yaml
   (their own rows); whichever builds second rebases; no shared lines.'
 - 'Related-work check (red_overlap 2026-12-14 12:5xZ, main 42aded9): blocked by slo_breached rec-5906, rec-6207 and rec-6235; shared
   paths none. Deferral: this plan touches none of their paths and repairs none (operator 2026-12-07: no fixes for unowned reds);
@@ -376,6 +389,85 @@ gate_rounds:
   round: 2
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:63bd7d359026bac5456b8a89c9c8dd09fe58cd1607f5565c4ba4c0cfd5fabbb5
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 3
+  nits: 9
+  category_consistency: []
+  findings:
+  - id: SSB2-01
+    severity: blocking
+    origin: judgement
+    anchor: constraints[Score]
+    subject: "verdict breaks on block seeds follow the 2-of-3 rule; tracked-seed in-session BLOCK disposition pre-registered"
+    disposition: fixed
+  - id: SSB2-02
+    severity: blocking
+    origin: judgement
+    anchor: constraints[Score]
+    subject: "each repeat on its own UTC day and one-day score window; incomplete-repeat denominator; x of n reads the Actions grade"
+    disposition: fixed
+  - id: SSB2-03
+    severity: nit
+    origin: judgement
+    anchor: execution_steps[Report]
+    subject: "report tracked-seed in-session BLOCK heads apart from in_session_block_heads"
+    disposition: fixed
+  - id: SSB2-04
+    severity: blocking
+    origin: mechanical
+    anchor: test_obligations[1].red_green_expectation
+    subject: "re-set of an already-set digest is green before and after; VP 2 is its proof"
+    disposition: fixed
+  - id: SSB2-05
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[steps 6,8]
+    subject: "loop over every run sheet of the run, repeats included"
+    disposition: fixed
+  - id: SSB2-06
+    severity: nit
+    origin: judgement
+    anchor: execution_steps[Amendment 1]
+    subject: "re-run pre-deploy steps 1 to 5 after the re-set"
+    disposition: fixed
+  - id: SSB2-07
+    severity: nit
+    origin: mechanical
+    anchor: verification_plan[step 3]
+    subject: "assert an alignment target per seed and nine seeds; fix_if covers bank-level checks"
+    disposition: fixed
+  - id: SSB2-08
+    severity: nit
+    origin: judgement
+    anchor: execution_steps[Amendment 1]
+    subject: "drop any second block target"
+    disposition: fixed
+  - id: SSB2-09
+    severity: nit
+    origin: mechanical
+    anchor: context[Shared file]
+    subject: "name PLAN-plan-critic-flip"
+    disposition: fixed
+  - id: SSB2-10
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[steps 6-8].after_merge_due_days
+    subject: "raise to 45 for run-start wait plus repeats"
+    disposition: fixed
+  - id: SSB2-11
+    severity: nit
+    origin: judgement
+    anchor: constraints[Score]
+    subject: "state that a single-run Actions hit is not re-tested"
+    disposition: fixed
+  - id: SSB2-12
+    severity: nit
+    origin: judgement
+    anchor: constraints[Score]
+    subject: "write the variance rule into the row's variance_note in the row-only PR"
+    disposition: fixed
 weakening_dispositions:
 - candidate: "[assertion-changed] tests/personas/test_dual_run_plan.py::test_counting_needs_a_seed_key_or_a_waiver"
   disposition: planned-change
@@ -395,11 +487,13 @@ execution_steps:
   the graduation tooling generates it, then execute the pre-deploy verification steps; open the build PR (Resolves rec-5808 in the
   squash body); merge on code review PROCEED and green CI.
 - 'Amendment 1 - re-author the bank per the amended constraints[Seed construction] (rewrite the three seeds that carry a tracked
-  target so they carry none, add three tracked-only seeds), re-set the decision_scout row''s seed_key_sha256 to the new key''s digest
-  in a row-only PR (amendment_log row as before) merged before any seed opens, then re-run pre-deploy steps 2 and 3.'
+  target so they carry none, drop any second block target, add three tracked-only seeds), re-set the decision_scout row''s seed_key_sha256
+  to the new key''s digest and add constraints[Score]''s variance rule to its variance_note in a row-only PR (amendment_log row as
+  before) merged before any seed opens, then re-run pre-deploy steps 1 to 5.'
 - After merge and once constraints[Run start] holds, run the bank per constraints[Run procedure] and constraints[Branch route], then
   score per constraints[Score] and run the post-deploy steps.
-- 'Report: score path, recall per lane per stratum, in_session_block_heads against 5, each break by seed_id and stratum only (never
+- 'Report: score path, recall per lane per stratum, in_session_block_heads against 5 (block seeds only; tracked-seed in-session
+  BLOCK heads listed apart as over-grades), each break as x of n per constraints[Score], each break by seed_id and stratum only (never
   the target), weak seeds (in-session miss), and leftover_branches as one operator item. If in_session_block_heads is below 5, file
   one rec to replace the weak seeds before rec-5809 counts. The comparison tool''s read-back counts no seed toward validity yet (count.py
   never sets PrOutcome.seed and seed PRs read no_in_session_lane); T4.30 c4''s seeds-included validity is rec-6245''s (the dual_run
