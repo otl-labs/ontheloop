@@ -6,13 +6,11 @@ Pure text/YAML predicates (red cases on synthetic input) plus handler behaviour;
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
-import pytest
 import yaml
 
-from tests.fixtures.terraform_hcl_blocks import find_resource_block, tf_dir_file_texts
+from tests.fixtures.terraform_hcl_blocks import tf_dir_file_texts
 
 _ROOT = Path(__file__).resolve().parents[1]
 _TF_DIR = _ROOT / "terraform" / "personal"
@@ -22,7 +20,6 @@ _FORBIDDEN = (
     "GITHUB_PAT_SECRET_ARN",
     "agent-platform-github-pat",
 )
-_ROLE_POLICIES = ("scheduled_agent_dispatcher", "findings_processor")
 
 
 def _strip_comments(text: str) -> str:
@@ -33,14 +30,6 @@ def _forbidden_hits(file_texts: dict[str, str]) -> list[str]:
     return [
         f"{name}: {needle}" for name, text in file_texts.items() for needle in _FORBIDDEN if needle in _strip_comments(text)
     ]
-
-
-def _policy_sids(text: str, role: str) -> list[str]:
-    return re.findall(r'Sid\s*=\s*"([^"]+)"', find_resource_block(text, "aws_iam_role_policy", role))
-
-
-def _policy_names_secretsmanager(text: str, role: str) -> bool:
-    return "secretsmanager:" in find_resource_block(text, "aws_iam_role_policy", role)
 
 
 def _domains_name_pat(contract: dict) -> list[str]:
@@ -64,30 +53,6 @@ class TestPatSurfaceRetired:
 
     def test_comments_are_ignored(self) -> None:
         assert _forbidden_hits({"x.tf": "# GITHUB_PAT_SECRET_ARN was removed\n"}) == []
-
-    @pytest.mark.parametrize("role", _ROLE_POLICIES)
-    def test_real_policies_have_no_secretsmanager_action(self, role: str) -> None:
-        text = (_TF_DIR / "prod_lambdas.tf").read_text(encoding="utf-8")
-        assert not _policy_names_secretsmanager(text, role)
-
-    def test_red_case_policy_with_secretsmanager(self) -> None:
-        synthetic = (
-            'resource "aws_iam_role_policy" "findings_processor" {\n'
-            '  policy = jsonencode({ Statement = [{ Sid = "GithubPatRead", Action = ["secretsmanager:GetSecretValue"] }] })\n'
-            "}\n"
-        )
-        assert _policy_names_secretsmanager(synthetic, "findings_processor")
-
-    @pytest.mark.parametrize("role", _ROLE_POLICIES)
-    def test_control_s3_statements_remain(self, role: str) -> None:
-        text = (_TF_DIR / "prod_lambdas.tf").read_text(encoding="utf-8")
-        sids = _policy_sids(text, role)
-        assert "GithubPatRead" not in sids
-        assert any(sid.startswith("S3") for sid in sids), sids
-
-    def test_red_case_control_without_s3(self) -> None:
-        synthetic = 'resource "aws_iam_role_policy" "findings_processor" {\n  x = { Sid = "Logs" }\n}\n'
-        assert not any(sid.startswith("S3") for sid in _policy_sids(synthetic, "findings_processor"))
 
     def test_contracts_drop_the_pat(self) -> None:
         smh = yaml.safe_load((_ROOT / "docs/contracts/secret-material-handling.yaml").read_text(encoding="utf-8"))

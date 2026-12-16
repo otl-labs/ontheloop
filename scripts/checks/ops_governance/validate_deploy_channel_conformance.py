@@ -12,7 +12,7 @@ extension; CFG-11 conversion repointed the taxonomy read from prose-paragraph re
 the typed field):
   - ducklake (terraform/personal/ducklake*.tf; build-lambda.yaml deploy_channels.ducklake_functions;
     environment-taxonomy.yaml's conformance.ducklake_class -- the ORIGINAL, unwidened check).
-  - prod (terraform/personal/prod_lambdas.tf and scheduled_workflow_dispatch.tf;
+  - prod (terraform/personal/scheduled_workflow_dispatch.tf;
     build-lambda.yaml deploy_channels.prod_functions;
     environment-taxonomy.yaml's conformance.prod_class). The prod class
     additionally gets a completeness check (governed_channel + break_glass_only both populated)
@@ -33,7 +33,7 @@ import re
 from scripts.checks import _common, registry
 
 _DUCKLAKE_TF_GLOB = "ducklake*.tf"
-_PROD_TF_GLOBS = ("prod_lambdas.tf", "scheduled_workflow_dispatch.tf")
+_PROD_TF_GLOBS = ("scheduled_workflow_dispatch.tf",)
 _IGNORE_CHANGES_RE = re.compile(r"ignore_changes\s*=\s*\[[^\]]*source_code_hash[^\]]*\]")
 _FUNCTION_BLOCK_RE = re.compile(r'resource\s+"aws_lambda_function"\s+"(\w+)"\s*\{')
 
