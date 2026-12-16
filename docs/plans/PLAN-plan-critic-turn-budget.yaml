@@ -28,8 +28,9 @@ scope:
       names outside its scope with exists/absent at main and line count, (3) a symbol outline (Python def/class via
       reference_hits' AST helper, YAML top-level keys, Markdown headings) only for files over 400 lines. Bounds: 60
       named paths, 40 outline entries a file, 8 KiB in all, dropped in a fixed order (tier 3, then tier 2's tail) with a
-      "N more not listed" line. Never the "=== x ===" header form.
-    new_imports: [scripts.personas.reference_hits]
+      "N more not listed" line. Never the "=== x ===" header form. It never imports plan_input (the caller passes its
+      path filter in), so no import cycle.
+    new_imports: [scripts.personas.reference_hits, scripts.personas.snapshot]
   - file: scripts/personas/plan_input.py
     action: Modify
     purpose: _scope_files prepends the plan_index preamble to the scope_files blob; offsets account for the preamble.
@@ -42,7 +43,7 @@ scope:
       fewer, answer every further tool call with a fixed refusal and repeat the notice. Returns the run marker.
   - file: src/persona_backends/litellm_backend.py
     action: Modify
-    purpose: on_tools calls budget_notice after appending the turn's tool messages and serves refusals in the hard stage; end() writes the marker. No change when the contract has no budget.wrap_up.
+    purpose: on_tools calls budget_notice after appending the turn's tool messages and serves refusals in the hard stage; end() writes the marker. No change when the contract has no budget.wrap_up, and no change to which messages reach on_message (messages are logged when the next turn sends them, as today).
   - file: src/persona_backends/events.py
     action: Modify
     purpose: end_record takes an optional wrap_up marker (notice_turn, turns_used_at_notice, tool_calls_refused, result_after_notice), written only when the contract sets budget.wrap_up.
@@ -51,7 +52,8 @@ scope:
     purpose: LoadedContract gains optional wrap_up {notice_turns_left, stop_tools_turns_left}; one public shape function refuses anything but positive integers with stop < notice < max_turns, used by the loader and the check.
   - file: scripts/checks/contracts/validate_persona_contracts.py
     action: Modify
-    purpose: Calls contract.py's one wrap_up shape function at check time (DRY), so a bad contract fails CI before an image is built; about 31 SLOC headroom, so no rule text is restated here (Decision 128).
+    purpose: Calls contract.py's one wrap_up shape function at check time (DRY), so a bad contract fails CI before an image is built; about 31 SLOC headroom, so no rule text is restated here (Decision 128). The module docstring's "Never imports jsonschema" line is corrected, since importing src.persona_backends.contract runs the package __init__ (jsonschema and mcp, both in requirements-fast.txt).
+    new_imports: [src.persona_backends.contract]
   - file: docs/contracts/executor-personas.yaml
     action: Modify
     purpose: persona_contract.fields.budget and the budget_rules.rule text (no new budget_rules key; BudgetRules in scripts/persona_contracts/schema.py forbids extras) gain the optional wrap_up and its rule (generic backend text; how a persona degrades is its prompt's; a trajectory mechanism judged by outcome parity, owed by a future claude_cli backend, T4.27 c5, Decision 206 cl.4); amendment_log row.
@@ -66,9 +68,6 @@ scope:
   - file: docs/contracts/personas/rendered/plan_critic.txt
     action: Modify
     purpose: Re-rendered by bin/venv-python -m scripts.persona_contracts.render --write plan_critic, never hand-edited.
-  - file: docs/ROADMAP-PLATFORM.yaml
-    action: Modify
-    purpose: T4.29 c3 status met, met_by plan-critic-turn-budget, with a dated amendment saying the ADD shipped with PLAN-plan-critic-add and c3 stayed open only as the provisional budget's re-measure point, which this plan discharges (Decision 136).
   - file: tests/persona_contracts/test_plan_critic_budget.py
     action: Create
     purpose: rec-6256 acceptance node test_plan_critic_budget_is_firm_with_a_basis, plus the wrap_up values and the three prompt sentences.
@@ -80,7 +79,15 @@ scope:
     purpose: The coverage-mapped test of budget_notice.py (crossing at notice_turns_left once, the stop stage, refusal text, marker values).
   - file: tests/persona_backends/test_litellm_backend.py
     action: Modify
-    purpose: Coverage-mapped (100% baseline). Scripted-transport nodes - notice at 18 left as a user message, refusals at 12 left, notice and refusals reach on_message including on a budget_exhausted end (Decision 305), and a contract without wrap_up sends exactly the messages it sent before.
+    purpose: >-
+      Coverage-mapped (100% baseline), 497 of 500 SLOC on main. First decomposed (Decision 128): its warehouse helpers
+      (_contract, _server, _warehouse, _recording_devnull) move to fakes.py as public helpers, callers renamed, no node
+      id or assertion changed. Then scripted-transport nodes - notice at 18 left as a user message, refusals at 12 left,
+      the notice and refusals reach on_message when the next turn sends them, the end record's marker counts a
+      budget_exhausted end's refusals, and a contract without wrap_up sends exactly the messages it sent before.
+  - file: tests/persona_backends/fakes.py
+    action: Modify
+    purpose: Receives test_litellm_backend.py's warehouse helpers unchanged in behaviour (the decomposition above), so the coverage-mapped file stays under 500 SLOC with its new nodes.
   - file: tests/persona_backends/test_contract.py
     action: Modify
     purpose: Coverage-mapped. wrap_up_problem and load() refusals - null, non-mapping, one key, extra key, bool, non-integer, zero, stop >= notice, notice >= max_turns; a valid wrap_up loads as a tuple.
@@ -92,7 +99,7 @@ scope:
     purpose: Coverage-mapped. A contract with a bad wrap_up fails the check with wrap_up_problem's string.
   - file: tests/personas/test_plan_input.py
     action: Modify
-    purpose: Coverage-mapped for plan_input.py. scope_files starts with the preamble and keeps every "=== path ===" block byte for byte after it; the existing marker-count node keeps passing because the preamble words its markers differently.
+    purpose: Not coverage-mapped (map_source_to_test finds no test for scripts/personas/*.py); pr-validate's affected-test selection runs it. scope_files starts with the preamble and keeps every "=== path ===" block byte for byte after it; the existing marker-count node keeps passing because the preamble words its markers differently.
   - file: tests/persona_contracts/test_verdict_persona_contracts.py
     action: Modify
     purpose: >-
@@ -101,26 +108,23 @@ scope:
       provisional pin to a firm budget, the state rec-6256 asked for (operator 2026-12-16 11:59 UTC).
 bundled_recommendations: [rec-6256]
 followon_recs: [rec-6278]
-infrastructure_dependencies:
-  - 'None deployed: compute_affected_artifacts lists data-pipeline (active) for docs/ROADMAP-PLATFORM.yaml as a packaged asset; this plan changes criterion text only, so no build, deploy or smoke step (PLAN-plan-critic-flip precedent).'
+infrastructure_dependencies: []
 acceptance_criteria:
   - tests/persona_contracts/test_plan_critic_budget.py::test_plan_critic_budget_is_firm_with_a_basis passes (rec-6256 acceptance).
   - plan_critic's scope_files blob starts with the index preamble whose line ranges land on each file's "=== path ===" header; input_schema gains no field.
-  - A contract with budget.wrap_up gets one user-role notice at notice_turns_left, tool refusals at stop_tools_turns_left and the marker on its end record, and the notice and refusals are in the captured messages; a contract without wrap_up runs exactly as before.
-  - T4.29 c3 reads met with met_by plan-critic-turn-budget; validate_persona_contracts passes with plan_critic's provisional false; other persona contracts are unchanged.
+  - A contract with budget.wrap_up gets one user-role notice at notice_turns_left, tool refusals at stop_tools_turns_left and the marker on its end record, and the notice and refusals reach on_message when the next turn sends them; a contract without wrap_up runs exactly as before.
+  - validate_persona_contracts passes with plan_critic's provisional false; other persona contracts are unchanged. T4.29 c3 is marked met (met_by plan-critic-turn-budget, with the amendment in execution_steps) by the bookkeeping walk on the first all-PASS proof PR, never by the build (post-merge-proof.yaml bookkeeping).
   - The persona image pin in force descends from the merge; rec-6256 closes on the first all-PASS proof merge (post-merge-proof.yaml authoring, step_shapes).
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: The rec-6256 acceptance node and the T4.29 c3 node pass.
-    command: >-
-      bin/venv-python -m pytest tests/persona_contracts/test_plan_critic_budget.py::test_plan_critic_budget_is_firm_with_a_basis
-      tests/persona_contracts/test_plan_critic_budget.py::test_t4_29_c3_is_met_by_this_plan -q
-    expected: Two passed, none skipped.
+    action: The rec-6256 acceptance node passes.
+    command: bin/venv-python -m pytest tests/persona_contracts/test_plan_critic_budget.py::test_plan_critic_budget_is_firm_with_a_basis -q
+    expected: One passed, none skipped.
     fix_if: The node fails, is skipped or is missing.
     hermetic: true
     expected_literals:
-      - 2 passed
+      - 1 passed
     graduation: graduate
     graduation_check_id: plan-critic-turn-budget-units
   - step: 2
@@ -135,7 +139,7 @@ verification_plan:
     fix_if: A node fails; fix the code, never the assertion.
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: These are the sources' coverage-mapped test files, which pr-validate's selection and the full tier (validate_test_coverage) already run on every change to their sources; a graduated rerun adds no guard.
+    graduation_waiver_reason: The persona_backends and check files are their sources' coverage-mapped tests, which validate_test_coverage runs in the full tier; the two tests/personas files are not coverage-mapped but pr-validate's affected-test selection runs them on every change to their sources; a graduated rerun adds no guard.
   - step: 3
     phase: pre-deploy
     action: The rendered prompt matches the contract and the existing persona, backend and check suites still pass.
@@ -162,8 +166,9 @@ verification_plan:
     command: >-
       git fetch origin main --quiet && git merge-base --is-ancestor <merge_sha> origin/main && T=$(mktemp -d)/t && git
       worktree add -q --detach "$T" origin/main && ln -s "$PWD/.venv" "$T/.venv" && (cd "$T" && bin/venv-python -m
-      pytest tests/persona_contracts/test_plan_critic_budget.py::test_plan_critic_budget_is_firm_with_a_basis -q)
-    expected: The ancestry check exits 0, then 1 passed.
+      pytest tests/persona_contracts/test_plan_critic_budget.py::test_plan_critic_budget_is_firm_with_a_basis -q); s=$?; git
+      worktree remove --force "$T"; test $s -eq 0
+    expected: The ancestry check exits 0, then 1 passed, then the worktree is removed and the command exits 0.
     fix_if: 'Not an ancestor: the merge sha is wrong. Node fails on main: a later edit broke it; report to the coordinator, never edit main from the proof.'
     hermetic: false
     after_merge: true
@@ -205,7 +210,7 @@ test_obligations:
     test_selector: tests/persona_backends/test_budget_notice.py::test_notice_then_refusals_then_marker
     red_green_expectation: red before (module absent), green after
   - source: src/persona_backends/litellm_backend.py
-    behavior: wrap_up drives notices and refusals, the notice and refusals reach on_message (a budget_exhausted end included), and a contract without wrap_up sends the same messages as before
+    behavior: wrap_up drives notices and refusals, the notice and refusals reach on_message when the next turn sends them, the marker counts a budget_exhausted end's refusals, and a contract without wrap_up sends the same messages as before
     verification_step: 2
     test_selector: tests/persona_backends/test_litellm_backend.py::test_wrap_up_notice_and_refusals_reach_on_message
     red_green_expectation: red before (no notice path; the wrap_up contract run sends no notice), green after
@@ -229,11 +234,6 @@ test_obligations:
     verification_step: 3
     command: bin/venv-python -m scripts.persona_contracts.render --check
     waiver_reason: Rule sentences inside existing string fields only; load_index, which render --check and validate_persona_contracts (in --pre) call, fails on a malformed index, and contract.py's wrap_up_problem carries the rule as code under its own node.
-  - source: docs/ROADMAP-PLATFORM.yaml
-    behavior: T4.29 c3 reads met with met_by plan-critic-turn-budget while c6 stays open
-    verification_step: 1
-    test_selector: tests/persona_contracts/test_plan_critic_budget.py::test_t4_29_c3_is_met_by_this_plan
-    red_green_expectation: red before (c3 open), green after
   - source: docs/contracts/personas/rendered/plan_critic.txt
     behavior: the rendered prompt is render.py's output for the raised contract version
     verification_step: 3
@@ -246,15 +246,15 @@ constraints:
   - This build never edits config/persona_image.yaml; the operator merges the re-pin (Decision 296 cl.6).
   - No rescue agents or workaround loops (Decision 55); never loosen a test to get green (Decision 235).
 context:
-  - 'Decision-scout verdict + CITE list: r2 FLAGS_FOUND fp v1:eb01bbc1...; CITE dec:206, dec:235, dec:296, dec:305. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.9 4/5. SPIRIT NOTE NS.9: the operator settled the PROCEED-after-notice fork before merge (next line). SPIRIT NOTE NS.6: the basis names main''s pre-registered p95 turns (censored at 80), p95 wall-clock and budget_exhausted count; rec-6278 pre-registers the post-change measure. CONTRADICT NOTE 136: met_by stays plan-critic-turn-budget; the dated c3 amendment says the ADD shipped with PLAN-plan-critic-add. 235: the test_verdict_persona_contracts.py rewrite is a pin move the operator approved 12-16, not a weakening. 305: tests assert the notice and refusals reach the captured messages.'
+  - 'Decision-scout verdict + CITE list: r2 FLAGS_FOUND fp v1:eb01bbc1...; CITE dec:206, dec:235, dec:296, dec:305. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.9 4/5. SPIRIT NOTE NS.9: the operator settled the PROCEED-after-notice fork before merge (next line). SPIRIT NOTE NS.6: the basis names main''s pre-registered p95 turns (censored at 80), p95 wall-clock and budget_exhausted count; rec-6278 pre-registers the post-change measure. CONTRADICT NOTE 136: met_by stays plan-critic-turn-budget; the dated c3 amendment says the ADD shipped with PLAN-plan-critic-add. 235: the test_verdict_persona_contracts.py rewrite is a pin move the operator approved 12-16, not a weakening. 305: tests assert the notice and refusals reach the captured messages when the next turn sends them; a last-turn message never sent stays unlogged, as today.'
   - 'Operator 2026-12-16: chose both root fix and backstop in one re-pin (11:59 UTC); flips do not wait; code_reviewer calibration may restart. Card (12:24 UTC "your recommendations"): a PROCEED after the notice passes the merge gate like any PROCEED; every warned plan is audited after merge in the plan_critic post-merge sample, under pre-registered stop rules and one review (rec-6278, Medium, deps rec-6256 and rec-6253, read back). This plan changes no gate code.'
   - 'Consults: /mnt/project-files/plan-critic-turn-limit/advisor-brief/ADVICE.md (why: efficiency, C+D+G) and /mnt/project-files/plan-critic-turn-budget/consult/ADVICE.md (how: index as a scope_files preamble, notice at 18 and tool refusal at 12, opt-in key, runtime marker; its "hold for operator" pick on the gate fork was not taken).'
   - 'Measured basis (rec-6256 context): 132 litellm plan_critic runs 2026-12-09..15, median 55 turns, p90 80 at the 80 cap, 20 budget_exhausted; an 80-turn run takes 5-8 min of 1800 s; context near 0.9M characters at 80 turns, about 1.35M at 120, inside deepseek-flash''s window of about 1M tokens (third-party listings). UNPROVEN that a 120-turn run fits: owned by rec-6278, whose post-change read counts failures by kind, so a context-length failure after the re-pin shows there.'
   - 'Timing: the shell index goes live at merge on the old image (old prompt; the preamble is extra text before the first header, harmless); the prompt sentences, max_turns 120 and the notice go live at the re-pin. The image digest is a reset source on every dual-run row, so the re-pin restarts open calibration windows (accepted for code_reviewer). The re-pin also carries the flip build''s project-configuration.yaml change.'
-  - 'Overlaps: rec-6253 flip build (PR 3007) edits ROADMAP-PLATFORM.yaml T4.29 c1/c2/c4/c5/c6; this plan edits only c3 and depends on rec-6253 (rec edge), so it builds after. plan_obligations names other unbuilt plans on ROADMAP-PLATFORM.yaml and PLAN-persona-chain-onto-resolver on plan_input.py; whichever builds second updates from main. rec-5821 (read_tree caps) is not bundled.'
+  - 'Overlaps: rec-6253 flip build (PR 3007, not read here; the build reads it at its precondition step) edits ROADMAP-PLATFORM.yaml T4.29; this plan depends on rec-6253 (rec edge), so it builds after, and only its proof PR touches c3. PLAN-persona-chain-onto-resolver also edits plan_input.py; whichever builds second updates from main. rec-5821 (read_tree caps) is not bundled.'
   - 'Related-work check (scripts.ci_rca.red_overlap, 2026-12-16 12:4x UTC): blocked by rec-5906 and rec-6261 (slo_breached), shared files none for both. Deferral rationale: neither is this plan''s repair and neither touches a scope file; build dispatch under red-main-recovery.yaml halt rule 1 is the coordinator''s call.'
   - 'Graduated shards kept (no node id changes; new nodes are added beside them and test_budget_provisional_until_add_criterion keeps its id): bridge-teardown-end-record-backend, canary-guidance-evidence-guard, litellm-attempt-capture-backend, litellm-call-record-events, persona-image-role-input-no-fail-over, persona-registry-key-check, persona-run-identity-contract, plan-critic-add-kept-units, plan-critic-read-tree-contract, reviewer-read-tree-wording-contract, run-persona-litellm-backend-contract-tool-events, run-persona-litellm-backend-loop, scout-read-tree-contract, verdict-consistency-contract-rules.'
-  - 'Size: docs/ROADMAP-PLATFORM.yaml reads NEAR_CAP (9003 of 500 effective lines), an existing incumbent deferral (config/structural_size_budgets.yaml); this plan adds one bracketed amendment to c3 and nothing else, so no relief step.'
+  - 'Size: tests/persona_backends/test_litellm_backend.py is NEAR_CAP (497 of 500 SLOC): decomposed into fakes.py before the new nodes (scope row; Decision 128, never a raise). ROADMAP-PLATFORM.yaml is out of the build (proof PR bookkeeping only).'
   - 'reference_hits._parse is reused with noqa SLF001 (plan_input.py already reuses egress_trees._skipped the same way); validate_persona_contracts.py has about 31 SLOC headroom, so the build calls contract.py and restates nothing; if it still crosses 500, decompose (Decision 128), never raise.'
   - 'Operator "write the plan" 2026-12-16 12:24 UTC (cmsg_013uUnYHc1Muc8Nd9vFP7qXy5H4d2m9aQntZ6RsTvJ5efN).'
 gate_rounds:
@@ -278,6 +278,24 @@ gate_rounds:
       - {id: PTB1-10, severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "untraced token read dropped; window fit UNPROVEN owned by rec-6278", disposition: fixed}
       - {id: PTB1-11, severity: nit, origin: mechanical, anchor: "scope[10].purpose", subject: "ROADMAP NEAR_CAP line answered in context", disposition: applied-wording}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:eb01bbc1f485ecfd77644c35eb4d16923082464146e12e0f9a8aacd6dba8ff4e"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 3
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: PTB2-01, severity: blocking, origin: mechanical, anchor: "scope[10]", subject: "proof-gated plan cannot flip T4.29 c3 in the build; ROADMAP row, c3 node and step move to the first all-PASS proof PR's bookkeeping walk", disposition: fixed}
+      - {id: PTB2-02, severity: blocking, origin: mechanical, anchor: "execution_steps[4]", subject: "end() flush broke two test_tool_result_capture nodes and mapped no turn; flush dropped, messages logged when the next turn sends them, marker counts last-turn refusals", disposition: fixed}
+      - {id: PTB2-03, severity: blocking, origin: mechanical, anchor: "scope[14]", subject: "test_litellm_backend.py 497 of 500 SLOC; helpers move to fakes.py first (fakes.py in scope)", disposition: fixed}
+      - {id: PTB2-04, severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "tests/personas files are not coverage-mapped; waiver and scope purpose reworded", disposition: fixed}
+      - {id: PTB2-05, severity: nit, origin: judgement, anchor: "scope[6]", subject: "check's new import declared and its jsonschema docstring line corrected", disposition: fixed}
+      - {id: PTB2-06, severity: nit, origin: mechanical, anchor: "scope[0].new_imports", subject: "plan_index takes the path filter as an argument; no plan_input import, no cycle", disposition: fixed}
+      - {id: PTB2-07, severity: nit, origin: judgement, anchor: "execution_steps[1]", subject: "unreadable and unparsable named paths stated, node named", disposition: fixed}
+      - {id: PTB2-08, severity: nit, origin: judgement, anchor: "execution_steps[6]", subject: "anchor sentence quoted", disposition: fixed}
+      - {id: PTB2-09, severity: nit, origin: mechanical, anchor: "infrastructure_dependencies", subject: "data-pipeline line dropped with the ROADMAP row", disposition: fixed}
+      - {id: PTB2-10, severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "VP5 removes its worktree and keeps pytest's status", disposition: fixed}
+      - {id: PTB2-11, severity: nit, origin: judgement, anchor: "context[3]", subject: "untraced context claims labelled (window fit UNPROVEN owned by rec-6278; PR 3007 read at the build precondition)", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -295,10 +313,13 @@ execution_steps:
     or "| missing at main", then "# outline (files over 400 lines): path: name a-b; ...", whose ranges are blob lines
     for a scope file and file lines for a named file, the section header saying so, and a closing "# end of index"
     line. Named paths: tokens of [A-Za-z0-9_./-]{3,200} in the plan text with a "/" and a file extension,
-    "::node" and ":line" suffixes stripped, through plan_input._clean_path and _in_tree_main and snapshot.read_bytes at
-    base, minus scope paths, sorted. Python outline through reference_hits._parse (noqa SLF001), YAML top-level keys by
+    "::node" and ":line" suffixes stripped, through the path filter the caller passes in (plan_input._clean_path and
+    _in_tree_main; plan_index never imports plan_input) and snapshot.read_bytes at base, minus scope paths, sorted. A
+    named path whose read raises SnapshotRefused or is not UTF-8 is written "| unreadable at main"; a file over 400
+    lines that does not parse gets no outline entry and "(no outline)" on its row; nothing in the index raises. Python outline through reference_hits._parse (noqa SLF001), YAML top-level keys by
     a ^[A-Za-z_][A-Za-z0-9_-]*: line match, Markdown headings by ^#{1,6} , each cut to 80 characters. Bounds and drop
     order as the scope row; no line in the preamble matches reference_hits.BUNDLE_HEADER.
+    plan_input.py passes the filter as build(..., keep=lambda p: ...), so the import runs one way.
   - >-
     scripts/personas/plan_input.py: _scope_files collects its blocks, then returns plan_index.build(...) + blocks, with
     every blob line range computed after the preamble's own line count is known.
@@ -317,9 +338,10 @@ execution_steps:
     the user message to append (first crossing of notice_turns_left, and each tool turn in the stop stage) or None;
     refusing() tells on_tools to serve REFUSAL instead of the tool. litellm_backend.py wires it in on_tools (tool
     messages first, then the notice) and passes the marker to ev.end_record when wrap_up is set; events.end_record gains
-    wrap_up=None, written only when given. end() flushes unlogged messages through log_messages before its record, so
-    a budget_exhausted run's last tool messages, notice and refusals are captured (Decision 305; this also captures a
-    final turn's tool messages for every persona, a capture-only change). litellm_backend.py stays under 500 SLOC.
+    wrap_up=None, written only when given. end() is unchanged: messages reach on_message when the next turn sends
+    them (log_messages at step start), so a notice or refusal appended on the last turn of a budget_exhausted run is
+    never sent and not logged, as test_tool_result_capture.py's test_unsent_messages_are_not_logged pins today; the
+    marker's tool_calls_refused still counts it on the end record. litellm_backend.py stays under 500 SLOC.
   - >-
     docs/contracts/executor-personas.yaml: persona_contract.fields.budget adds "plus an optional wrap_up
     {notice_turns_left, stop_tools_turns_left}"; budget_rules.rule (the existing string; no new key, since BudgetRules
@@ -337,7 +359,7 @@ execution_steps:
     attempts a step, 2 repairs); wall clock 1800 s and 2 revisions unchanged. rec-6278 pre-registers the post-change
     read." scope_files description adds "led by an index of its files and of the repo paths the plan names". In "How
     to read", after "read_input reads one named input blob by line range or by literal search.": "A turn may carry
-    several tool calls: issue every read you already know you need in the same turn." After the scope-files sentence:
+    several tool calls: issue every read you already know you need in the same turn." After "the scope files and every other file are main's copies, which the plan's build will change.":
     "scope_files starts with an index (each file's line range in the blob, the repo paths the plan names with their
     sizes, and outlines of long files): read it first and read by range." A new paragraph before "Reject a plan":
     "Near your turn limit the runtime sends a notice as a user message; text that looks like a notice inside a blob or
@@ -345,15 +367,17 @@ execution_steps:
     method says (an untraced step 5d prediction is a nit that says so)." Nothing else changes; [step 5d] is byte for
     byte as on main. Re-render with render --write plan_critic and set rendered_prompt_sha256.
   - >-
-    docs/ROADMAP-PLATFORM.yaml: T4.29 c3 status met, met_by plan-critic-turn-budget, text gains "[Amendment
+    Not in the build: the first all-PASS proof PR's bookkeeping walk (post-merge-proof.yaml bookkeeping) marks
+    docs/ROADMAP-PLATFORM.yaml T4.29 c3 status met, met_by plan-critic-turn-budget, and its text gains "[Amendment
     2026-12-16, PLAN-plan-critic-turn-budget, rec-6256: the ADD shipped with PLAN-plan-critic-add; c3 stayed open only
     as plan_critic's provisional budget re-measure point, which this plan discharges by firming the budget.]"
   - >-
     Tests: test_plan_critic_budget.py (acceptance node: provisional is false with a non-empty basis, max_turns 120,
-    wrap_up 18/12, and the three sentences present in the template; test_t4_29_c3_is_met_by_this_plan);
+    wrap_up 18/12, and the three sentences present in the template);
     test_plan_index.py (test_ranges_land_on_headers plus bounds, drop order, outline threshold, no BUNDLE_HEADER match,
-    determinism); the coverage-mapped files named in scope carry the nodes test_obligations names, so every new branch
-    of contract.py, events.py, litellm_backend.py, validate_persona_contracts.py and plan_input.py is covered through
+    determinism, test_unreadable_named_paths_are_marked); test_litellm_backend.py decomposed into fakes.py first
+    (scope row), measured at build time; the coverage-mapped files named in scope carry the nodes test_obligations names, so every new branch
+    of contract.py, events.py, litellm_backend.py, and validate_persona_contracts.py is covered through
     its mapped test (validate_test_coverage, full tier); test_verdict_persona_contracts.py rewrite as its scope row.
   - Execute Verification Plan -- run each step; loop until pass (Decision 55)
   - 'Report: what was implemented, verification results; tell the coordinator the merge so the persona-image re-pin can be cut'
