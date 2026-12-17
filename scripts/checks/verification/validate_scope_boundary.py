@@ -41,6 +41,10 @@ base-to-working diff is decrease-only (every entry value <= base, every other by
 is inert when the plan declares the registry itself, and never appends to ``failed`` -- a diff it
 declines to sanction falls through to the ordinary out-of-scope STOP.
 
+The declared_directory_move kind sanctions the byte-identical file pairs of a folder move a plan declares (a Delete
+scope row carrying moved_to plus a Create row), through scripts.checks.verification.directory_moves, which reads the
+rule lists at the diff base and fails a file outside record_roots that still names the old folder.
+
 A malformed contract or plan is a reported finding, never a raise (Decision 55: fail loud via
 ``failed``, not an uncaught exception). A ``sanction_rows`` entry naming a ``trigger.kind`` this
 module does not implement is a loud failure, never a silently-skipped row.
@@ -56,6 +60,7 @@ from typing import cast
 import yaml
 
 from scripts.checks import _common, _marker_guard, registry
+from scripts.checks.verification import directory_moves
 from scripts.paths import contract_rel
 from scripts.preflight.prose_context import _resolve_s1_root_load_set
 from scripts.roadmap.plan_document import PlanDocument
@@ -213,6 +218,12 @@ def _row_derived_paths(
         return []
     if kind == "scope_file_is_prose_gated":
         return _prose_ratchet_sanction(row, plan_scope_files, root, base)
+    if kind == directory_moves.KIND:
+        paths, notes, findings = directory_moves.evaluate(root, base, doc.scope)
+        for note in notes:
+            print(f"  NOTE: {note}")
+        failed.extend(findings)
+        return paths
     return None
 
 
