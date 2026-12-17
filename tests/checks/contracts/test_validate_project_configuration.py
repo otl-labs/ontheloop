@@ -73,10 +73,7 @@ def root(tmp_path: Path) -> Path:
     instance = Path(files["project_file"]).parent
     for row in yaml.safe_load((_REPO / _ROLES).read_text(encoding="utf-8"))["roles"].values():
         rel = (instance / row["path"]).as_posix() if row["root"] == "instance" else row["path"]
-        if rel.endswith("/"):
-            (tmp_path / rel).mkdir(parents=True, exist_ok=True)
-        else:
-            _touch(tmp_path, rel)
+        (tmp_path / rel).mkdir(parents=True, exist_ok=True) if rel.endswith("/") else _touch(tmp_path, rel)
     return tmp_path
 
 
