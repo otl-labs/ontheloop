@@ -1,0 +1,288 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: closable-acceptance-rule
+intent: >-
+  A rec's acceptance command gets one closability rule, defined once and checkable at write time: either pure pytest
+  ::node_id targets in one pytest command (the closure's junit route, which runs nothing extra) or a probe registered on
+  the rec's source registry entry. This first child of rec-4001's split adds the rule as an opt-in keyword of the
+  existing acceptance linter, the per-source probe list with its shape check, registers the probes of the machine
+  filers already on the --assert idiom, and pins every conforming filer to the rule, so the later children can convert
+  the rest (rec-6321) and bind the rule at the writer (rec-6322).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-closable-acceptance-rule.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6320 (Medium, ws-release-prep), first child of rec-4001's split
+  (2026-12-17); bundles rec-4046 (Low, ws-release-prep). No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:117, dec:201]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ops_portal/acceptance_lint.py
+    action: Modify
+    purpose: >-
+      (a) One private helper strips a wrapping backtick pair; the require_decidable leg, the require_discrimination leg
+      (_classify_non_discriminating receives the stripped command: rec-4046, a backtick-wrapped lone grep is refused
+      like an unwrapped one) and the new leg all use it. (b) Public registered_probe_error(probe: object) -> str | None:
+      None when probe is a non-empty str that _control_segments splits into exactly one segment carrying a token that
+      matches _ASSERT_FLAG_RE; otherwise a one-line reason. (c) Public is_pure_node_id_command(cmd: str) -> bool:
+      scripts.backlog_health.probe.is_pytest_command(cmd) and
+      scripts.rec_trailer_acceptance_junit.classify_grammar(cmd).arm == GRAMMAR_SINGLE_NODE_CHAIN, the same pair the
+      trailer census uses to pick the junit route (scripts/rec_trailer_acceptance.py census), so the rule and the
+      closure never define a node-id command twice. (d) Private _registered_probes(source: str) -> tuple[str, ...]: the
+      acceptance_probes list of the entry whose canonical_id equals source, read through
+      scripts.ops_portal.rec_write_guidance.load_source_registry() (no new registry loader), keeping only probes for
+      which registered_probe_error returns None; an unknown source or an entry without the key gives (). (e)
+      lint_acceptance_command gains keyword closable_for_source: Optional[str] = None. None keeps every existing caller
+      byte-for-byte unchanged. Set, after the python -c ban: the stripped command passes this leg when
+      is_pure_node_id_command holds, or when it is exactly one control segment whose shlex tokens start with the tokens
+      of one of _registered_probes(source); otherwise it returns (False, msg) with msg starting "ERROR: acceptance is
+      not closable for source '<source>'", naming the two admitted shapes and that source's registered probes (or
+      "none registered"). The imports in (c) and (d) are function-local: scripts.rec_trailer_acceptance imports this
+      module at module scope, and the scripts.backlog_health package init loads modules that reach it. Stays under 500
+      SLOC (245 lines on main).
+    new_imports: [scripts.ops_portal.rec_write_guidance, scripts.backlog_health.probe, scripts.rec_trailer_acceptance_junit]
+  - file: config/agent/data_quality/source_registry.yaml
+    action: Modify
+    purpose: >-
+      Adds acceptance_probes (a list of command prefixes) to seven entries, each the exact prefix its filer writes:
+      code-smell ["bin/venv-python -m scripts.checks.hygiene.derived_list_scan --assert-dispositioned"],
+      decision_census ["bin/venv-python -m scripts.checks.decisions.append_only_census_recs --assert-ledger-clean"],
+      reversal_review ["bin/venv-python -m scripts.preflight.decision_conditions --assert-not-surfaced"],
+      actions_capacity ["bin/venv-python -m scripts.ci.actions_capacity_gauge --assert-clear"],
+      ci_rca ["bin/venv-python -m scripts.preflight.ci_rca_gauges --assert-dedup-clear"],
+      ci_rca_probe_health ["bin/venv-python -m scripts.ci_rca.probe_health --assert-clear"],
+      feedback_loop ["AWS_PROFILE=agent_platform bin/venv-python -m scripts.feedback_loop friction --assert-quiet"].
+      The header comment gains one line naming the key and its two readers (the closable leg of
+      scripts/ops_portal/acceptance_lint.py and the shape check in check_source_registry). No canonical_id is added,
+      renamed or removed, so the field_semantics accepted_values projection and the DuckLake content deploy are
+      untouched.
+    new_imports: []
+  - file: scripts/checks/ops_governance/check_source_registry.py
+    action: Modify
+    purpose: >-
+      After loading the registry, every entry that carries acceptance_probes must hold a list, and each element must
+      pass acceptance_lint.registered_probe_error; each miss appends one violation naming the canonical_id, the index
+      and the reason, and fails the check like an unregistered literal does. The check stays pre=True with
+      pre_globs=None (ungated), so a registry-only change still runs the shape check, which no diff-selected test would
+      (validate_test_count_coupling's history: a YAML-only change selects no test). The examined count and its unit
+      are unchanged; the pass line also prints the number of probes checked.
+    new_imports: [scripts.ops_portal.acceptance_lint]
+  - file: tests/ops_portal/test_acceptance_closable.py
+    action: Create
+    purpose: >-
+      test_registered_probe_or_node_ids_only (rec-6320's acceptance node), parametrized over a fixture registry
+      (load_source_registry patched in scripts.ops_portal.rec_write_guidance): admitted - one node id with -q; two node
+      ids in one pytest command; a backtick-wrapped node-id command; the source's own probe with trailing arguments.
+      refused - a lone grep; a grep chain; a leading ! negation; two pytest node commands joined by &&; a -k selector;
+      a grep whose argument looks like tests/x.py::y (not a pytest command); another source's probe; a probe-shaped
+      command for an unknown source. test_malformed_registered_probe_never_admits: a fixture entry whose probes are a
+      two-segment command and a command with no --assert token admits neither. test_closable_omitted_leaves_existing_verdicts_intact:
+      the existing verdicts for a lone grep, a node id and a negated grep are unchanged when the keyword is absent.
+      test_machine_filer_templates_are_closable, parametrized over the eight conforming filer sites, each sample taken
+      from the filer's own field builder or acceptance helper and checked against the real registry:
+      derived_list_recs (code-smell), the append_only_census_recs ledger constant (decision_census), reversal_reviews
+      (reversal_review), actions_capacity_alarm (actions_capacity), ci_rca_gauges._build_dedup_effectiveness_fields
+      (ci_rca), probe_health._build_rec_fields (ci_rca_probe_health), feedback_loop proposals._command
+      (feedback_loop) and drain_glue_orphan's removal acceptance (manual, a node id). PENDING_FILERS, a module-level
+      tuple of the sixteen non-conforming filer paths rec-6321 converts (listed in context), and
+      test_pending_filers_are_known_sites (each path exists). test_closable_rule_test_keeps_the_lint_leash: this file's
+      repository path is an entry of boundary_patterns as scripts.ops_portal.risk_scoring.load_capabilities() reads it.
+    new_imports: [scripts.ops_portal.acceptance_lint, scripts.ops_portal.risk_scoring]
+  - file: tests/ops_data_portal/test_acceptance_lint.py
+    action: Modify
+    purpose: >-
+      TestAcceptanceDiscrimination::test_backtick_wrapped_lone_grep_refused (rec-4046's acceptance node):
+      lint_acceptance_command on a backtick-wrapped lone grep with require_discrimination=True returns False with
+      "does not discriminate" in the message.
+    new_imports: []
+  - file: tests/checks/ops_governance/test_check_source_registry.py
+    action: Modify
+    purpose: >-
+      TestCheckSourceRegistry::test_malformed_acceptance_probe_fails (a fixture registry with a no---assert probe and a
+      two-segment probe fails the check and names both) and
+      TestCheckSourceRegistry::test_real_registry_acceptance_probes_are_well_formed (the repository registry passes the
+      probe shape check).
+    new_imports: []
+  - file: config/agent/executor/capabilities.yaml
+    action: Modify
+    purpose: >-
+      Appends one boundary_patterns entry after the last one, tests/ops_portal/test_acceptance_closable.py, with an
+      inline comment naming rec-6320: the closability rule's test keeps the Decision 117 leash that rec-5866 kept on
+      acceptance_lint.py and its tests. A pure append with no comment-only line is approval-routing.yaml's exempt
+      tightening (scripts/roadmap/approval_routing.py exempt), so no approval run.
+    new_imports: []
+  - file: scripts/checks/verification/_manifest.py
+    action: Modify
+    purpose: >-
+      Adds "scripts/backlog_health/probe.py" and "scripts/rec_trailer_acceptance_junit.py" to the pre_globs of the
+      Entries whose import closure reaches scripts/ops_portal/acceptance_lint.py (validate_differential_gate_baseline,
+      validate_graduated_rerun_plan_readers, validate_hermeticity_flags, validate_verification_registry), so a change
+      to either new import still runs them in the fast tier (plan_obligations companion finding).
+    new_imports: []
+  - file: scripts/checks/deps/_manifest.py
+    action: Modify
+    purpose: >-
+      The same two globs added to validate_presubmit_tool_pin_escalation's pre_globs, for the same reason.
+    new_imports: []
+bundled_recommendations: [rec-6320, rec-4046]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "lint_acceptance_command(cmd, closable_for_source=s) admits exactly a pure pytest node-id command or one segment starting with a probe registered on s; every other shape, and another source's probe, is refused with a message naming both admitted shapes."
+  - "Without closable_for_source every existing caller's verdict is unchanged except rec-4046's (a backtick-wrapped lone grep now fails discrimination); the writer and the literal lint do not use the keyword yet (rec-6322)."
+  - "Seven source registry entries carry acceptance_probes, and check_source_registry fails on a malformed probe in the fast tier."
+  - "The eight conforming machine filer sites pass the rule against the real registry; the sixteen others are listed for rec-6321."
+  - "tests/ops_portal/test_acceptance_closable.py is a boundary_patterns entry (Decision 117), appended without a gated change."
+  - "A backtick-wrapped lone grep is refused by the discrimination leg (rec-4046)."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The closability rule admits node-id commands and the source's own probes, and refuses everything else.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/ops_portal/test_acceptance_closable.py::test_registered_probe_or_node_ids_only"
+      "tests/ops_portal/test_acceptance_closable.py::test_malformed_registered_probe_never_admits"
+      "tests/ops_portal/test_acceptance_closable.py::test_closable_omitted_leaves_existing_verdicts_intact"
+      "tests/ops_portal/test_acceptance_closable.py::test_closable_rule_test_keeps_the_lint_leash" -q
+    expected: exit 0; red before (the test file is absent, lint_acceptance_command has no closable_for_source keyword and the path is no boundary_patterns entry)
+    fix_if: any node fails; fix the rule, never the parametrized table's expected verdict
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: closable-acceptance-rule
+  - step: 2
+    phase: pre-deploy
+    action: The eight conforming machine filer sites pass the rule against the real registry, and every pending path exists.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/ops_portal/test_acceptance_closable.py::test_machine_filer_templates_are_closable"
+      "tests/ops_portal/test_acceptance_closable.py::test_pending_filers_are_known_sites" -q
+    expected: exit 0; red before (the test file is absent)
+    fix_if: a filer sample fails - the registered prefix differs from what the filer writes; fix the registry entry to the filer's exact prefix, never the filer
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: machine-filer-acceptance-closable
+  - step: 3
+    phase: pre-deploy
+    action: rec-4046's node - a backtick-wrapped lone grep is refused by the discrimination leg.
+    command: bin/venv-python -m pytest "tests/ops_data_portal/test_acceptance_lint.py::TestAcceptanceDiscrimination::test_backtick_wrapped_lone_grep_refused" -q
+    expected: exit 0; red before (the node is absent, and on main the wrapped grep passes)
+    fix_if: the node fails
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: acceptance-discrimination-strips-backticks
+  - step: 4
+    phase: pre-deploy
+    action: The registry shape check fails a malformed probe and passes the repository registry.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_malformed_acceptance_probe_fails"
+      "tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_real_registry_acceptance_probes_are_well_formed" -q
+    expected: exit 0; red before (both nodes absent)
+    fix_if: a node fails
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: source-registry-probe-shape
+  - step: 5
+    phase: pre-deploy
+    action: A fresh interpreter imports the census module and the check before the linter and gets the new verdicts (no import cycle).
+    command: >-
+      bin/venv-python -c "import scripts.rec_trailer_acceptance, scripts.checks.ops_governance.check_source_registry;
+      from scripts.ops_portal.acceptance_lint import lint_acceptance_command as f;
+      print('node', f('bin/venv-python -m pytest tests/x.py::test_y -q', closable_for_source='manual')[0]);
+      print('grep', f('grep -q a b && grep -q c d', closable_for_source='manual')[0])"
+    expected: exit 0 and the two verdict lines; red before (TypeError on the unknown keyword)
+    fix_if: an ImportError or a wrong verdict - move the offending import inside the function that uses it
+    hermetic: true
+    expected_literals: ["node True", "grep False"]
+    graduation: graduate
+    graduation_check_id: closable-acceptance-import-order
+  - step: 6
+    phase: pre-deploy
+    action: The existing acceptance-lint, discrimination, decidable, source-registry and trailer-census suites are unchanged in behaviour.
+    command: >-
+      bin/venv-python -m pytest tests/ops_data_portal/test_acceptance_lint.py
+      tests/ops_data_portal/test_acceptance_discrimination.py tests/checks/ops_governance/test_check_source_registry.py
+      tests/test_rec_trailer_acceptance.py tests/test_rec_trailer_acceptance_junit.py -q
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never the pinned assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-5 graduate the new behaviour.
+  - step: 7
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/ops_portal/acceptance_lint.py
+    behavior: the closable leg admits only pure node-id commands and the source's registered probes; omitted, nothing changes; a wrapped lone grep fails discrimination
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_registered_probe_or_node_ids_only
+    red_green_expectation: red before (no closable_for_source keyword; file absent), green after
+  - source: config/agent/data_quality/source_registry.yaml
+    behavior: each registered probe is the exact prefix its filer writes, so the conforming filers pass the rule
+    verification_step: 2
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_machine_filer_templates_are_closable
+    red_green_expectation: red before (no acceptance_probes key; file absent), green after
+  - source: scripts/checks/ops_governance/check_source_registry.py
+    behavior: a malformed acceptance_probes element fails the fast-tier check
+    verification_step: 4
+    test_selector: tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_malformed_acceptance_probe_fails
+    red_green_expectation: red before (node absent; the check ignores the key), green after
+  - source: config/agent/executor/capabilities.yaml
+    behavior: the closability rule's test is a Decision 117 boundary path, like acceptance_lint.py and its tests
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_closable_rule_test_keeps_the_lint_leash
+    red_green_expectation: red before (the path is no boundary_patterns entry; file absent), green after
+constraints:
+  - "lint_acceptance_command's default behaviour does not change for any caller, except rec-4046's backtick strip in the require_discrimination leg (a wrapped lone grep is refused, like an unwrapped one; Decision 269 cl.3): write_validators.py, validate_acceptance_literals.py, plan_lint/acceptance.py and rec_trailer_acceptance.py are out of scope and keep their flags (rec-6322 binds the rule)."
+  - "The closure keeps the Decision 201 decidable grammar; this plan adds no closure behaviour and never narrows what closes."
+  - "No canonical_id is added, renamed or removed in source_registry.yaml (an id change is a DuckLake content deploy through field_semantics accepted_values)."
+  - "One registry loader: the rule reads through rec_write_guidance.load_source_registry (rec-6111 collapses the loaders; a new one would add to them)."
+  - "No filer changes here: a registered prefix is fitted to what its filer writes, never the reverse (filer changes are rec-6321's)."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Decision-scout round 2 FLAGS_FOUND (round 1 FLAGS_FOUND: SPIRIT NOTE Decision 117, resolved by the leash append). CITE: Decision 201 (cl.4 junit route reused; cl.5 bindings stay rec-4001's, here unbound; decidable grammar unchanged; reversal (b): rec-4001's residual must shrink by ~2026-12-25, inferred), Decision 117 (boundary_patterns append, inline comment keeps the approval-routing exemption). CONTRADICT WARN Decision 301 cl.4: deferral below. RELATED: 210, 269, 247, 66, 103, 187, 235, 281, 169, 170, 244, 189, 176, 132, 279, 128, 55, 181, 131. Decisions triaged: 255 of 255. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 3/5."
+  - "fork: Decision 117 scout NOTE, the new closability test sits outside the leash rec-5866 kept on acceptance_lint.py and its tests | chosen: append tests/ops_portal/test_acceptance_closable.py to capabilities.yaml boundary_patterns | class: consistency-only | precedent: Decision 117 | precedent_kind: decision | reversible: yes | persisted: config/agent/executor/capabilities.yaml boundary_patterns, beside rec-5866's rows; an append is approval-routing.yaml's exempt tightening"
+  - "fork: Decision 301 cl.4 (one list) WARN, each conforming filer keeps its probe prefix as a code literal beside the registry's copy | chosen: defer to rec-6321 (operator card open 2026-12-17), which converts every machine filer to read its probe from its registry entry; until then test_machine_filer_templates_are_closable holds the two equal | class: asked | precedent: none | precedent_kind: none | reversible: yes | persisted: rec-6321 context and acceptance"
+  - "red_overlap at plan write (2026-12-17T20:29Z): exit 1, blocked by the SLO-breached red rec-6261 (transcript ingest accounting, 50 h, no shared paths). Deferral: this plan neither touches nor worsens it; its repair stays with its owner."
+  - "Unbuilt plans scoping the same files (plan_obligations): PLAN-batched-main-validate-vehicle.yaml (source_registry.yaml, check_source_registry.py and its tests), PLAN-dispatched-loop-liveness-floor.yaml (source_registry.yaml), PLAN-bootstrap-trusted-pr-plan.yaml (scripts/checks/verification/_manifest.py), PLAN-settings-job-cap-and-transport.yaml (both _manifest.py files), PLAN-telemetry-content-edit-hook.yaml (capabilities.yaml); whichever builds second rebases."
+  - "Split (2026-12-17, Decision 247, first split): rec-4001 -> rec-6319 (rec write guidance from the contract; no order edge), rec-6320 (this plan), rec-6321 (remaining machine filer templates; depends on rec-6320), rec-6322 (writer and literal-lint binding; depends on rec-6321); follow-on rec-6323 (backlog census reads the one rule; depends on rec-6322). rec-4001 depends on the four children and closes on rec-6322's node."
+  - "Operator choice (Release Prep thread 'Give writers a source of truth', decision card answered 2026-12-17 20:15Z): recs closed by a merge use pytest ::node_id commands only; machine filers keep a declared probe, recorded once on their source registry entry. 'Write the plan' given 20:15Z. Blind consult (Fable) and approach: /mnt/project-files/writer-acceptance/."
+  - "Interface the later children build on: lint_acceptance_command(..., closable_for_source=s); acceptance_lint.is_pure_node_id_command and registered_probe_error; source_registry.yaml acceptance_probes; PENDING_FILERS in tests/ops_portal/test_acceptance_closable.py, which rec-6321 empties and then pins empty with test_no_machine_filer_is_pending (its acceptance node)."
+  - "PENDING_FILERS (sixteen paths, rec-6321): scripts/checks/_budget_recs.py and scripts/convergence_health/budget_ingest.py (scripts.validate --pre, Decision 73: exits 0 outside CI); scripts/convergence_health/sensor_liveness.py (--liveness-probe) and scripts/convergence_health/dispatch_integrity.py (--dispatch-integrity-probe), no --assert token; scripts/checks/decisions/append_only_census_recs.py (acceptance_for grep chain; its ledger probe conforms); scripts/backlog_health/escalate.py (dry-run piped to grep); scripts/ducklake_smoke/lambda_ops_gates.py and scripts/ops_portal/maintenance_ops.py (plain greps); scripts/ops_portal/ci_rca_runtime.py (warn-period audit greps the retired recs cache); scripts/ci_rca/fallback.py (gh run list branch; its node-id branch conforms); scripts/ci/security_detector_probe.py (network, no --assert); scripts/convergence_health/code_drift.py (aws s3 chain); scripts/cost_reconciliation.py and scripts/convergence_health/escalate.py (module CLI without --assert); scripts/telemetry_verify/alarms.py (caller-supplied acceptance_for)."
+  - "Shared sources: ci_rca (the gauge filer and the ci-rca agent) and code-smell (derived_list_recs and agents). A probe registered on a source is open to every writer of that source; accepted, since the card puts the record on the source entry."
+  - "Overlaps (rebase-level, whichever builds second rebases): rec-6111 collapses the canonical_id loaders and rec-6115/rec-6308/rec-6311 move and split source_registry.yaml; this plan reads only through load_source_registry and role('source_registry'). rec-6319 edits rec_write_guidance.py's guidance builder, not load_source_registry."
+  - "Graduated shards kept unchanged (their nodes keep passing; this plan only adds nodes beside them): acceptance-lint-decidable-and-quote-aware, acceptance-probe-discrimination-refused, actions-capacity-evaluator-and-steps, backlog-health-package-suite, source-registry-guard-producer-scan."
+  - "Notice-class file changed (approval-routing.yaml notice): config/agent/data_quality/source_registry.yaml. No gated file. No Lambda-packaged file (scripts.lambda_manifest --list-patterns lists none of the scope)."
+  - "rec-4046 repaired at planning (read back 2026-12-17): file scripts/executor/acceptance_lint.py -> scripts/ops_portal/acceptance_lint.py (moved by rec-5866, which made rec_relevance read stale_target), acceptance -> the step 3 node; tagged ws-release-prep."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0256a1184c0ad960b380bb48b05322ffab0b8ee58dd993a5a848a3deab2e2335"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:acaba77587a6e2c62d97cb7048e54d5835ef1e4638fe40f6f32f09e249e4d23b"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "scripts/ops_portal/acceptance_lint.py: add the backtick helper, registered_probe_error, is_pure_node_id_command, _registered_probes and the closable_for_source keyword per scope[0].purpose; tests/ops_data_portal/test_acceptance_lint.py gains rec-4046's node; run VP 3 and VP 5."
+  - "config/agent/data_quality/source_registry.yaml: add the seven acceptance_probes lists per scope[1].purpose, copying each prefix from the filer source line it matches."
+  - "scripts/checks/ops_governance/check_source_registry.py and its tests per scope[2] and scope[5]; run VP 4."
+  - "tests/ops_portal/test_acceptance_closable.py per scope[3].purpose, and its path appended to config/agent/executor/capabilities.yaml boundary_patterns per scope[6].purpose; run VP 1, VP 2 and VP 6."
+  - "Add graduated shards for VP 1-5 under config/agent/verification_registry/entries/, modelled on an existing test_selector and command_output_matches shard."
+  - "CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-6320, rec-4046; rebase on origin/main; VP 7; push; open the PR; code review on the final head; merge squash on code review PROCEED and green CI with Resolves: rec-6320, rec-4046 in the squash body."
+  - "Report: what was implemented, verification results"
+rollback: Revert the build PR; nothing reads the keyword or the registry key yet.
