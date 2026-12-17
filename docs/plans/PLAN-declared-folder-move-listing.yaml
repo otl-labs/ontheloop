@@ -21,18 +21,21 @@ scope:
   action: Create
   purpose: >-
     The listing fallback route.changed_files calls when the compare listing reaches COMPARE_LIMIT; projected about 180
-    SLOC. Its only GitHub client is resolve_pr.request; route.py passes its plan-text fetcher, plan path pattern, plan
+    SLOC. It defines MOVED_UNCHANGED = "moved_unchanged", the one status name. Its only GitHub client is
+    resolve_pr.request; route.py passes its plan-text fetcher, plan path pattern, plan
     parser, limit and root, so nothing imports route.py back. listing(repo, compare_files, merge_base, head_sha, token,
     root, limit, fetch_text, parse_plan, plan_path, patches) returns (files, unknown). Steps, each failing closed to
-    (compare_files, True), today's unknown listing: read the merge-base and head trees (GET
+    (compare_files, True), today's unknown listing, and any exception raised inside listing() returns the same: read the merge-base and head trees (GET
     /repos/{repo}/git/trees/{sha}?recursive=1; a non-200 answer, a body that is not a mapping with a tree list, or
-    truncated true is a refusal); keep blob entries only (type blob; a commit entry, a submodule, is never paired and
-    counts as changed when it differs) as path -> (mode, sha); changed = paths whose (mode, sha) differ or that exist on
+    truncated true is a refusal); tree-typed entries (directories) are ignored; keep blob entries (type blob; a commit entry, a submodule,
+    is never paired and counts as changed when it differs) as path -> (mode, sha), and a blob or commit entry whose
+    path, mode or sha is missing or not a string is a refusal; changed = paths whose (mode, sha) differ or that exist on
     one side only. Moves come from the changed paths that match the plan path pattern and exist at head: each is fetched
     at head_sha and parsed with route.parse_plan (None for that plan means it declares no move), and
     directory_moves.declared_moves reads its scope. Two declared moves whose folders are equal or nested in one another
-    are a refusal. The rule is directory_moves.load_rule over the contract and the executor capabilities file read from
-    root (the trusted main checkout the route job runs; paths from contract_rel and role_rel("executor_capabilities")),
+    are a refusal. The rule is directory_moves.load_rule over the contract (docs/contracts/implement-scope-boundary.yaml,
+    its declared_directory_move row) and the executor capabilities file read from root (the trusted main checkout the
+    route job runs; paths from contract_rel and role_rel("executor_capabilities")),
     never from the PR head; a None rule or no declared move is a refusal. paired = directory_moves.pairs(base, head,
     moves, rule), both sides of each pair. residual = changed minus paired; at or over limit it is a refusal. Entries,
     sorted by path: each compare entry whose filename and previous_filename (when present) are both residual, kept as
@@ -40,15 +43,19 @@ scope:
     names; and one entry per move with at least one pair {filename: to_dir, previous_filename: from_dir, status:
     moved_unchanged, count: number of pairs}. With patches true, a synthesized entry gets a patch built from its two
     blobs (GET /repos/{repo}/git/blobs/{sha} with the raw media type) by difflib.unified_diff, 3 lines of context, header
-    lines dropped; a blob over 1 MiB, not UTF-8 or answered non-200 gets no patch (review_context then prints its
+    lines dropped (an added path diffs its head blob against empty text, a removed path its base blob against empty
+    text); a blob over 1 MiB, not UTF-8 or answered non-200 gets no patch (review_context then prints its
     existing patch omitted line), and at most 100 synthesized entries get a patch (the rest print patch omitted), so one
-    run makes at most 200 blob reads under the workflow token's hourly limit. A move whose pairs are all of its files
+    run makes at most 200 blob reads under the workflow token's hourly limit; blob reads also stop once 120 seconds of
+    them have elapsed (every later entry prints patch omitted), so the patches never take more than 2 of the prepare
+    job's 10 minutes. A move whose pairs are all of its files
     still appears as one entry; a move with no pair adds no entry.
   new_imports: [scripts.checks.verification.directory_moves, scripts.paths]
 - file: scripts/personas/route.py
   action: Modify
   purpose: >-
-    MOVED_UNCHANGED = "moved_unchanged" (the one status name; move_listing and review_input read it from here).
+    Re-exports move_listing.MOVED_UNCHANGED as route.MOVED_UNCHANGED (review_input reads it from route; route imports
+    move_listing, never the reverse).
     changed_files(repo, base_ref, head_sha, token, patches=False) keeps its compare paging; when the list reaches
     COMPARE_LIMIT and a merge base was read it returns move_listing.listing(...)'s (files, unknown) with the merge base,
     else exactly today's result. route() is unchanged: a moved entry's two folder paths join path_set, so pr_class sees
@@ -70,8 +77,9 @@ scope:
 - file: tests/personas/test_route_move_pairs.py
   action: Create
   purpose: >-
-    Fake GitHub reads (resolve_pr.request and resolve_pr.get_json monkeypatched; a tmp root holding a contract with the
-    declared_directory_move row and a capabilities file), module-level functions:
+    Fake GitHub reads (resolve_pr.request and resolve_pr.get_json monkeypatched; a tmp root holding a contract whose
+    declared_directory_move row is copied at test time from main's docs/contracts/implement-scope-boundary.yaml, and a
+    capabilities file), module-level functions with no parametrize; projected about 350 SLOC:
     test_declared_move_pairs_do_not_count_to_compare_limit (300 compare entries, trees with 400 identical moved files
     and 5 edited files, a changed plan declaring the move: unknown false, 5 residual entries plus one moved_unchanged
     entry with count 400), test_residual_over_limit_stays_unknown, test_truncated_tree_stays_unknown,
@@ -79,7 +87,11 @@ scope:
     test_missing_rule_stays_unknown (no row at root), test_overlapping_moves_stay_unknown,
     test_unparseable_plan_declares_nothing, test_moved_entry_routes_code_class,
     test_patches_built_for_synthesized_entries, test_patch_budget_and_bad_blob_omit_patch,
-    test_short_listing_never_reads_trees.
+    test_short_listing_never_reads_trees. Inside them: test_patch_budget_and_bad_blob_omit_patch also covers a blob over
+    1 MiB, a non-UTF-8 blob, a non-200 blob answer and the 120-second stop; test_patches_built_for_synthesized_entries
+    covers an added and a removed path; test_tree_read_failure_stays_unknown also covers a malformed blob entry and a
+    raised exception; test_declared_move_pairs_do_not_count_to_compare_limit carries a commit entry and a directory
+    entry; test_short_listing_never_reads_trees also covers a 300-file listing with no merge base.
 - file: tests/personas/test_review_input.py
   action: Modify
   purpose: >-
@@ -190,20 +202,30 @@ test_obligations:
   test_selector: tests/personas/test_route_move_pairs.py::test_declared_move_pairs_do_not_count_to_compare_limit
   red_green_expectation: red before (the listing stays unknown), green after
 - source: scripts/personas/route.py
-  behavior: changed_files uses the fallback only on truncation, and the moved entry routes the code class
+  behavior: the moved entry routes the code class
   verification_step: 1
   test_selector: tests/personas/test_route_move_pairs.py::test_moved_entry_routes_code_class
   red_green_expectation: red before (no moved entry is produced), green after
+- source: scripts/personas/route.py
+  behavior: changed_files uses the fallback only on truncation; a short listing reads no tree
+  verification_step: 1
+  test_selector: tests/personas/test_route_move_pairs.py::test_short_listing_never_reads_trees
+  red_green_expectation: red before (the node imports move_listing, absent at the merge base), green after
 - source: scripts/personas/review_context.py
   behavior: a moved entry keeps its count and renders one diff line
   verification_step: 2
   test_selector: tests/personas/test_review_context.py::test_moved_entry_keeps_count_and_one_diff_line
   red_green_expectation: red before (count dropped, patch omitted line), green after
 - source: scripts/personas/review_input.py
-  behavior: a moved entry is one summary line and is never read as a file
+  behavior: a moved entry is one summary line
   verification_step: 2
   test_selector: tests/personas/test_review_input.py::test_moved_entry_is_one_summary_line
   red_green_expectation: red before (rendered as a bare status line), green after
+- source: scripts/personas/review_input.py
+  behavior: a moved entry's folders are never read as files (no scope entry, referenced read or weakening pair)
+  verification_step: 2
+  test_selector: tests/personas/test_review_input.py::test_moved_entry_is_not_read_as_a_file
+  red_green_expectation: red before (a folder path is read as a file), green after
 constraints:
 - One pair rule (scripts/checks/verification/directory_moves.py, rec-6324); move_listing.py and route.py never restate it.
 - The rule is read from the trusted main checkout the route job runs, never from the PR head; the PR supplies only the plan that declares the move (Decision 205 cl.2).
@@ -238,6 +260,24 @@ gate_rounds:
   - {id: "12n:scope[tests/personas/test_route_move_pairs.py]", severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_route_move_pairs.py]", subject: "measure SLOC at build time; at 500 split fixtures into a sibling helper keeping node ids", disposition: build-note}
   - {id: "10:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "re-measure selection at build time; on a fast-tier test-half breach record the figure and use the forced-suite path, never drop tests", disposition: build-note}
   - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "add a git grep over scripts/personas showing no refused_roots/record_roots/boundary_patterns logic outside directory_moves use", disposition: build-note}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 2
+  nits: 9
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/154748672670
+  findings:
+  - {id: "9:context[Depends on rec-6324 BUILD]", severity: blocking, origin: judgement, anchor: "context[Depends on rec-6324 BUILD]", subject: "rec-6324 build not on main; this head was pushed only after it merged and context names its merge", disposition: fixed}
+  - {id: "5d:scope[scripts/personas/move_listing.py]", severity: blocking, origin: mechanical, anchor: "scope[scripts/personas/move_listing.py]", subject: "predictions now trace to directory_moves and the declared_directory_move row on main; the fixture copies the live row at test time", disposition: fixed}
+  - {id: "5c:scope[scripts/personas/move_listing.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/move_listing.py]", subject: "tree entries ignored, malformed blob entry refuses, added or removed path diffs against empty text, contract file named", disposition: fixed}
+  - {id: "5d:scope[scripts/personas/route.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/route.py]", subject: "MOVED_UNCHANGED defined in move_listing and re-exported from route; no back-import", disposition: fixed}
+  - {id: "10:context[Selection breadth]", severity: nit, origin: mechanical, anchor: "context[Selection breadth]", subject: "selection re-measured on main after the rec-6324 build merged", disposition: fixed}
+  - {id: "10:scope[scripts/personas/move_listing.py]#blob-budget", severity: nit, origin: judgement, anchor: "scope[scripts/personas/move_listing.py]", subject: "blob reads stop after 120 seconds as well as at 100 patches; later entries print patch omitted", disposition: fixed}
+  - {id: "12c-1:test_obligations[scripts/personas/route.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/personas/route.py]", subject: "split into two rows, one node per half", disposition: fixed}
+  - {id: "12c-1:test_obligations[scripts/personas/review_input.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/personas/review_input.py]", subject: "split into two rows, one node per half", disposition: fixed}
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "kept empty as groundwork; phase already says rec-6113 flips c45", disposition: build-note}
+  - {id: "12n:scope[tests/personas/test_route_move_pairs.py]", severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_route_move_pairs.py]", subject: "projected about 350 SLOC stated; measure at build time, split helpers at 500 keeping node ids", disposition: fixed}
+  - {id: "5b:plan_obligations#unbuilt", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "re-run on a full checkout: only PLAN-persona-chain-onto-resolver is unbuilt and same-file, as context says", disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
