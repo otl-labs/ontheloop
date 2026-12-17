@@ -23,34 +23,33 @@ scope:
   - file: scripts/session/merge_shell.py
     action: Create
     purpose: >-
-      Pure reader (no I/O) of a Bash or Monitor command for merge intent. judge(command) returns None when the text
-      matches no merge marker (pulls/<x>/merge, auto_merge, mergePullRequest, enablePullRequestAutoMerge, or a gh
-      command with a pr word and a merge word);
-      otherwise it walks the command with scripts.session.protected_action_shell.walk (nested $(...), bash -c and
-      inline code included; leading assignments and WRAPPERS words skipped) and returns either a refusal reason or one
-      ShellMerge(owner, repo, number, sha, message, is_merge). Rules: a lexer error refuses; a gh command whose words
-      include pr and merge in any position (flags such as -R before the subcommand allowed, any spacing or line
-      continuation, since the walker splits words) refuses; gh api
-      graphql naming mergePullRequest or enablePullRequestAutoMerge refuses; curl, wget, http/https/xh words or inline
-      interpreter code naming a marker refuse; gh api on repos/<o>/<r>/pulls/<n>/merge (leading slash and
-      https://api.github.com/ prefix accepted) with method GET, and on .../ccr/auto_merge with GET or DELETE, are reads
-      and pass; any other method (-X/--method/-XPUT/--method=PUT; default GET, POST when a field or --input is given) is
-      a merge call. A gh api command whose endpoint word carries a marker but does not parse as one of those two
-      canonical paths refuses. Because judge runs only on a command that names a marker, any gh api call in it with a
-      write method (anything but the read forms above) whose endpoint word is missing or is not a literal canonical
-      path also refuses: no endpoint word (echo repos/o/r/pulls/3/merge | xargs gh api -X PUT ...), a wrapper
-      placeholder such as {} (printf ... | xargs -I{} gh api -X PUT {} ...), or another path while the marker sits
-      elsewhere in the command. More than one merge call refuses. In the one call: the endpoint word (owner, repo,
-      number, whole path) refuses when it holds $, a backtick or the walker's SUBSTX placeholder, so a variable or
-      substituted owner or repo can never fall through as another repository; {owner}/{repo} placeholders read GH_REPO
-      from the command env (GH_REPO holding $, a backtick or SUBSTX refuses), else None (the caller fills origin); a
-      non-numeric number refuses; --input or a -F value starting with @ refuses; sha is the sha field (None when
-      absent); commit_message is the commit_message field and refuses when it holds $, a backtick or SUBSTX; is_merge
-      is true for /merge. Every refusal text names the readable form: gh api -X PUT repos/OWNER/REPO/pulls/N/merge -f
-      sha=<the PR's 40-hex head sha> -f merge_method=squash [-f commit_message='literal']; the gate's own sha rule
-      (4-40 hex) judges it, so a symbolic sha such as HEAD is refused by the existing expectedHeadSha check. The
-      auto-merge path .../pulls/N/ccr/auto_merge is an assumption recorded in context (named outside main). The new
-      module is under scripts/, so the 100% per-file coverage floor applies: VP 1's table drives every branch.
+      Pure reader (no I/O) of a Bash or Monitor command for merge intent, allowlist-shaped and fail closed.
+      Trigger: judge(command) returns None when the command text, normalised as the shim does (line continuations
+      deleted, quotes and backslashes dropped), holds no merge in any letter case; otherwise it walks the command with
+      scripts.session.protected_action_shell.walk (nested $(...), bash -c and inline code included; leading
+      assignments and WRAPPERS words skipped) and returns either a refusal reason, None, or one ShellMerge(owner, repo,
+      number, sha, message, is_merge). Rules, in such a command: a lexer error refuses; a gh command whose words
+      include pr and merge in any position (any flags, spacing or line continuation) refuses; curl, wget,
+      http/https/xh words or inline interpreter code refuse. Every gh api call is classed by method (-X, --method,
+      -XPUT, --method=PUT; default GET, POST when a field or --input is given, so gh api graphql with a query field is
+      a write). A read (GET anywhere, DELETE on .../ccr/auto_merge) passes. A write is accepted only when its endpoint
+      word is exactly one of two literal canonical paths, repos/OWNER/REPO/pulls/N/merge or
+      repos/OWNER/REPO/pulls/N/ccr/auto_merge (a leading slash or https://api.github.com/ prefix allowed), where OWNER
+      and REPO each match [A-Za-z0-9_.-]+ or are together the exact contiguous pair {owner}/{repo}, and N is digits;
+      every other write refuses: no endpoint word (echo repos/o/r/pulls/3/merge | xargs gh api -X PUT ...), a wrapper
+      placeholder ({} under xargs -I{}), a lone {owner} or {repo} (repos/{owner}/ontheloop/...), any $, backtick or
+      SUBSTX in the endpoint (p=/merge; gh api -X PUT repos/o/r/pulls/3$p), any other path in a command that names
+      merge (a graphql mutation, a PATCH to an issue whose body says merge). So no write in a merge-naming command
+      can fall through as another repository or as no merge. The {owner}/{repo} pair reads GH_REPO from the command
+      env, which must itself be a literal OWNER/REPO (else refuse), else None (the caller fills origin). More than one
+      accepted write refuses. In the one call: --input or a -F value starting with @ refuses; sha is the sha field
+      (None when absent); commit_message is the commit_message field and refuses when it holds $, a backtick or
+      SUBSTX; is_merge is true for /merge. Every refusal text names the readable form: gh api -X PUT
+      repos/OWNER/REPO/pulls/N/merge -f sha=<the PR's 40-hex head sha> -f merge_method=squash [-f
+      commit_message='literal']; the gate's own sha rule (4-40 hex) judges the sha, so a symbolic sha such as HEAD is
+      refused by the existing expectedHeadSha check. The auto-merge path .../pulls/N/ccr/auto_merge is an assumption
+      recorded in context (named outside main). The new module is under scripts/, so the 100% per-file coverage
+      floor applies: VP 1's table drives every branch.
     new_imports: [scripts.session.protected_action_shell]
   - file: .claude/hooks/merge_gate.py
     action: Modify
@@ -101,7 +100,9 @@ scope:
       {owner}/{repo} placeholders) return the expected ShellMerge, including the exact form a refusal names with a
       literal 40-hex sha; each refusal rule returns a reason naming the readable form (gh pr merge, graphql mutation,
       gh pr  merge 3 (two spaces), gh pr -R o/r merge 3, gh pr mer''ge 3, echo repos/o/r/pulls/3/merge | xargs gh
-      api -X PUT -f sha=<40-hex>, printf 'repos/o/r/pulls/3/merge' | xargs -I{} gh api -X PUT {} -f sha=<40-hex>, curl PUT, python -c requests.put, two merges, $N number, $O or $(...) owner, $R repo, $P or $(...) whole path,
+      api -X PUT -f sha=<40-hex>, printf 'repos/o/r/pulls/3/merge' | xargs -I{} gh api -X PUT {} -f sha=<40-hex>, gh
+      api -X PUT repos/{owner}/ontheloop/pulls/3/merge, p=/merge then gh api -X PUT repos/o/r/pulls/3$p, gh api -X
+      PATCH repos/o/r/issues/3 -f body='ready to merge' (a pinned false refusal), curl PUT, python -c requests.put, two merges, $N number, $O or $(...) owner, $R repo, $P or $(...) whole path,
       GH_REPO=$X with {owner}/{repo}, a non-canonical marker path such as repos/o/r/pulls/3/merge/x, --input, -F
       @file, $(...) and $VAR commit messages); a test pins that walk() still renders a substitution as SUBSTX.
     new_imports: [scripts.session.merge_shell]
@@ -163,7 +164,9 @@ scope:
     new_imports: []
   - file: docs/plans/approved/gh-merge-gate.yaml
     action: Create
-    purpose: Approved-text sidecar binding the three Decision Update texts (Decisions 246, 279); lands in the plan PR.
+    purpose: >-
+      Approved-text sidecar binding the three Decision Update texts (Decisions 246, 279). Created by the plan PR, not
+      the build: the build leaves it untouched (validate_merge_step refuses a build PR that adds or changes it).
     new_imports: []
 bundled_recommendations: [rec-6287]
 followon_recs: []
@@ -325,13 +328,13 @@ context:
   - "Decision-scout round 1 FLAGS_FOUND. CITE: 264, 245, 288, 271, 203, 246, 279, 181, 282, 128 (plus 55). WARN 245 (cl.1/cl.6 and 288 cl.1 name only the MCP tools) resolved: the sidecar carries dated Updates under 245, 264 and 288. WARN 246 cl.4 (hooks are security code) resolved: the CLOSURE step waits for Benjamin's final-diff word. SPIRIT NOTE 279 ('a gate clause goes in its own entry'), decided-with-notice: dated Updates, not a new entry, because the authority to refuse an agent merge already stands in 245/264/288 and refusing an unreadable merge command is 264 cl.3's fail-closed rule applied to a second carrier of the same act. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.9 4/5. Round 2 (sidecar committed, fingerprint moved) FLAGS_FOUND: no CONTRADICT (both WARNs cured by the sidecar and the CLOSURE step); SPIRIT NOTE 279 stands with the disposition above. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.9 4/5. Round 3 (fixture scope row added after plan critique round 2) FLAGS_FOUND: no CONTRADICT; SPIRIT NOTE 279 stands with the disposition above. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.9 4/5."
   - "Decision 282: the new git-ops.yaml amendment_log row is terse (cl.4) and comes with the one amendment_compact compaction cl.1 requires (execution step 4); Decision 275 cl.4's line hold governs any compaction."
   - "Assumption (not in main): the auto-merge path .../pulls/N/ccr/auto_merge comes from this harness's gh proxy, which serves gh api -X PUT repos/{owner}/{repo}/pulls/{n}/ccr/auto_merge -f merge_method=squash as a GraphQL-backed operation (the session's GitHub integration notes), and the operator's 2026-11-30 project ruling sends a blocked thread to PUT /repos/{owner}/{repo}/pulls/{n}/ccr/auto_merge. It is not a GitHub REST route; if the harness renames it, the rule is dead but harmless and the prefilter still passes the command to the judge."
-  - "Known false refusals (fail closed, accepted): any gh command whose words carry both pr and merge is refused, so gh pr comment 3 --body 'ready to merge', gh pr create --title 'merge gate ...' or gh pr list --search merge print the readable form. Remedy: rephrase the argument, or post PR bodies and comments with the GitHub MCP tools or gh api on the issues/pulls endpoints."
+  - "Known false refusals (fail closed, accepted): a command whose text says merge anywhere refuses any gh pr command and any gh api write other than the readable merge form, so gh pr comment 3 --body 'ready to merge', gh pr create --title 'merge gate ...', gh pr list --search merge, or a gh api PATCH or POST whose body or another word says merge print the readable form. Remedy: rephrase the argument, send the write as its own Bash call, or post PR bodies and comments with the GitHub MCP tools."
   - "rec-6287 acceptance, read back from the warehouse 2026-12-17: bin/venv-python -m pytest tests/hooks/test_merge_gate.py::test_gh_rest_merge_is_gated_like_the_mcp_merge -q (the node this plan's scope and VP 2 name)."
   - "Prefilter probe (12-17): a bash case over json.dumps payloads, normalised as the shim scope row says (delete the JSON-escaped and raw continuations, drop quotes and backslashes, nocasematch *merge*), passed gh pr mer-continuation-ge 3, the pulls/3/mer-continuation-ge path, the quote-split merge and gh pr  merge 3 (two spaces), and skipped ls -la."
   - "closes_criteria is [] deliberately: rec-6287 is an ad_hoc_rec residual; T4.32 c5 is already met and T4.29's open criteria keep their own closers."
   - "Incident: PR 3024 (squash f9ab3202, head 9e20ddc3) merged 2026-12-16 17:17Z with persona-verdict/plan_critic failure (check run 153629862882) via gh REST; settings.json runs merge_gate.sh only for the mcp__github merge tools."
   - "Brainstorm and consults: thread cmsg_013uUnYHc1Muc8Nd9vFP7qXyE61kKAhvBav6x2m8YfBt5q, /mnt/project-files/merge-gate-binding/. A hook cannot bind an admin token (consult 1); the agents' token holds the ruleset bypass. Long term: rec-6292 (agent identity Decision, amends 217 cl.3). rec-6269 superseded as duplicate."
-  - "Residuals after this plan (rec-6292, rec-2827): GitHub UI merges; merges sent by a script file or code the walker cannot see, including a merge word that never appears in the command text (a GraphQL query read from a file, an encoded or computed word); the hook guards an agent's ordinary merge commands and cannot bind an admin token (consult 1); a push after auto-merge is enabled (Decision 264 cl.6, rec-4624); in_session personas (code_reviewer, decision_scout) leave no GitHub check to read."
+  - "Residuals after this plan (rec-6292, rec-2827): GitHub UI merges; merges sent by a script file or code the walker cannot see, including a command whose text never says merge in any case (a GraphQL query read from a file, an encoded word, a variable assigned in an earlier call); the hook guards an agent's ordinary merge commands and cannot bind an admin token (consult 1); a push after auto-merge is enabled (Decision 264 cl.6, rec-4624); in_session personas (code_reviewer, decision_scout) leave no GitHub check to read."
   - "Project threads load hooks from the synced plugin (.claude/hooks/hooks.json, rendered by plugin_hooks.py), not settings.json, so VP 7 proves the matcher in a fresh thread after merge."
   - "Registry shards kept, not edited: merge-gate-trailer-attribution, merge-overlap-gate-fails-closed and persona-verdict-main-rescout-units are kept: their tests/hooks/test_merge_gate.py nodes and commands are unchanged (new nodes only)."
   - "red_overlap at plan write (2026-12-17T13:4xZ): blocked by SLO-breached reds rec-5906 and rec-6261, neither sharing a path with this plan. Deferral: this plan neither touches nor worsens either red; their repair stays with their owners."
@@ -414,6 +417,17 @@ gate_rounds:
       - {id: "5c:scope[.claude/hooks/merge_gate.sh].purpose", severity: blocking, origin: judgement, anchor: "scope[.claude/hooks/merge_gate.sh].purpose", subject: "a continuation inside the word (mer, backslash-newline, ge) escaped the prefilter; continuations are now deleted first and the shim node covers both intra-word forms", disposition: fixed}
       - {id: "5c:scope[.claude/hooks/merge_gate.py].purpose", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/merge_gate.py].purpose", subject: "a malformed Bash or Monitor payload that reaches the adapter is denied, fail closed", disposition: fixed}
       - {id: "5d:execution_steps[3]", severity: nit, origin: judgement, anchor: "execution_steps[3]", subject: "byte figure stated as a scratch-copy measurement hypothesis; relief phrase is 56 B", disposition: fixed}
+  - gate: plan-critique
+    round: 6
+    verdict: REVISE
+    blocking: 1
+    nits: 2
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/154444318475
+    category_consistency: []
+    findings:
+      - {id: "5c:scope[scripts/session/merge_shell.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/session/merge_shell.py].purpose", subject: "a lone {owner} fell through as another repository; judge is now allowlist-shaped: a write in a merge-naming command passes only as a literal canonical path", disposition: fixed}
+      - {id: "5c:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "a merge path assembled from a variable now refuses under the allowlist rule; residual reworded", disposition: fixed}
+      - {id: "5d:scope[docs/plans/approved/gh-merge-gate.yaml].action", severity: nit, origin: judgement, anchor: "scope[docs/plans/approved/gh-merge-gate.yaml].action", subject: "row says the plan PR creates the sidecar and the build leaves it untouched", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
