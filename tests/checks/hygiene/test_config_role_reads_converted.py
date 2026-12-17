@@ -26,7 +26,7 @@ def test_converted_modules_hold_no_roled_literal() -> None:
     loaded = leg._load(_REPO, None)
     assert isinstance(loaded, leg.Loaded)
     held = {m: leg.module_sites((_REPO / m).read_text(encoding="utf-8"), loaded.head, loaded.roles) for m in CONVERTED}
-    assert {m: s for m, s in held.items() if s} == {}
+    assert held == {m: [] for m in CONVERTED}
 
 
 def test_converted_modules_are_shipping_scans() -> None:
