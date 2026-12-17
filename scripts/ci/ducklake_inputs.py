@@ -32,13 +32,11 @@ TOOLING_FILES: tuple[str, ...] = (
     "scripts/lambda_manifest.py",
 )
 
-_REPO = Path(__file__).resolve().parents[2]
-
 
 def layer_input() -> str:
-    from scripts.paths import resolve, role_rel
+    from scripts.paths import role_rel
 
-    return role_rel("ducklake_version", resolve(_REPO))
+    return role_rel("ducklake_version")
 
 
 _FUNCTION_MANIFEST_SLUG: dict[str, str] = {
