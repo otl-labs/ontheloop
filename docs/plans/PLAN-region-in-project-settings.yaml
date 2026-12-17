@@ -36,15 +36,20 @@ scope:
   purpose: 'Stdlib-only reader of one scalar setting from the settings file, run before any venv as `python3 -I scripts/settings/read_setting.py
     <dotted.key>` (CI step and CloudShell hand-runs) and importable as read_setting(text, key) -> str. Finds the file relative
     to its own location (parents[2] / "ontheloop/project.yaml"), never the working directory; that path is a Decision 301 cl.4
-    copy of project-configuration.yaml files.project_file, held equal by a test. Accepts block mappings (two-space indent, plain
+    copy of project-configuration.yaml files.project_file, allowed because this reader cannot read the registry (it runs under
+    python3 -I with no venv, and scripts.paths needs PyYAML); its docstring says so, and a test holds the copy equal. Accepts block mappings (two-space indent, plain
     keys), block sequences under keys off the requested path, blank and comment lines and trailing " # comment"; the leaf must
     be a plain scalar. Fails closed, exit 2, one stderr line SETTING_MISSING <key> or SETTING_UNREADABLE <file>:<line> <reason>
-    on a missing key, a mapping leaf, tabs, quotes, flow style, anchors, aliases, tags, block scalars, a second document or a
-    repeated key. Prints the value and exits 0 otherwise. No region literal in the file.'
+    on a missing key, a mapping leaf, tabs, quotes, flow style, anchors, aliases, tags, block scalars, a second document, a
+    repeated key, or a plain scalar that YAML 1.1 (PyYAML safe_load) resolves to a non-string (bool, null or empty, int, float,
+    timestamp; the resolver''s own patterns), so it only ever prints a value the loader reads as a string (asked by the rec-6303
+    plan, whose hook reads project.ref through it). Prints the value and exits 0 otherwise. No region literal in the file.'
 - file: tests/settings/test_read_setting.py
   action: Create
   purpose: 'Mirror tests: value read from a block file with comments and an unrelated block sequence; each rejected form above
-    fails closed with its token (one parametrised red case each); the CLI prints the value and exits 0, and exits 2 with the
+    fails closed with its token (one parametrised red case each), and for each non-string plain scalar (true, yes, off, ~, null,
+    empty, 123, 0x1f, 1.5, .inf, 2026-12-17) the reader exits 2 while yaml.safe_load gives a non-str, and a string-looking
+    value (eu-west-2, v1.2.3, 1.2.3) is printed and equals yaml.safe_load''s str; the CLI prints the value and exits 0, and exits 2 with the
     token on stderr; the reader and scripts.settings.load agree on clouds.aws.region for the tracked file; the reader''s file
     path equals project-configuration.yaml files.project_file.'
 - file: .github/actions/aws-region/resolve.sh
@@ -79,11 +84,17 @@ scope:
     and test_r1_reader_and_loader_disagree (a flow-style region the loader reads and the CI reader refuses).
 - file: scripts/checks/ci_guards/_manifest.py
   action: Modify
-  purpose: validate_project_region pre_globs replace "config/aws-region" with "ontheloop/project.yaml" and gain "scripts/settings/**"
-    and "docs/contracts/project-configuration.yaml" (the check now reads both).
+  purpose: 'validate_project_region pre_globs replace "config/aws-region" with "ontheloop/project.yaml" and gain "scripts/settings/**"
+    and "docs/contracts/project-configuration.yaml" (the check now reads both). NEAR_CAP relief: plan_obligations measured 498
+    of 500 SLOC on main 33fa5eed, so the hypothesis is 500 after the edit, at budget (validate_sloc_limits fails only above it).
+    The build measures after the edit and after rebasing on any earlier build that also edits this file (PLAN-bootstrap-trusted-pr-plan,
+    PLAN-persona-host-onto-resolver); over 500, it stops and takes a plan amendment that decomposes the manifest (Decision 128),
+    never a raise.'
 - file: tests/checks/ci_guards/test__manifest.py
   action: Modify
-  purpose: The mirror expectations for validate_project_region's pre_globs follow the manifest.
+  purpose: 'New node TestGatedEntryInputClosures::test_project_region_entry_wakes_on_the_settings_inputs: validate_project_region''s
+    pre_globs match ontheloop/project.yaml, scripts/settings/read_setting.py, scripts/settings/loader.py and docs/contracts/project-configuration.yaml,
+    and none is the literal "config/aws-region".'
 - file: scripts/checks/misc/_manifest.py
   action: Modify
   purpose: validate_persona_verdict_egress pre_globs gain "scripts/settings/**" (it imports validate_project_region at module
@@ -115,7 +126,8 @@ scope:
   purpose: REPLACED drops the aws_region entry.
 - file: scripts/smoke_test_inference_credentials.py
   action: Modify
-  purpose: _default_region reads scripts.settings.load().get("clouds.aws.region").value; --region help text names the setting.
+  purpose: _default_region reads scripts.settings.load().get("clouds.aws.region").value; the --region help text and run()'s docstring
+    (main line 61, "the profile and config/aws-region are never read") name the setting instead.
 - file: tests/test_smoke_test_inference_credentials.py
   action: Modify
   purpose: The expected default region comes from the loader, not the deleted file.
@@ -143,14 +155,17 @@ scope:
     file setting clouds.aws.region fails load with "exclude clone_file" (the row''s layers narrowing).'
 - file: docs/contracts/project-configuration.yaml
   action: Modify
-  purpose: 'Row clouds.aws.region: layers {use: [project_file], by: [otl-202#c4]} (one region; a clone file cannot override what
+  purpose: 'NEAR_CAP (477 of 500 effective lines, 40832 of 49152 B on main): the build measures effective lines and bytes after
+    the edit with plan_obligations; over either cap it compacts amendment_log rows with amendment_compact (lossless, Decision 275
+    cl.4) before anything else. Row clouds.aws.region: layers {use: [project_file], by: [otl-202#c4]} (one region; a clone file cannot override what
     CI reads), and its basis states that authority: Decision 202 cl.4 puts every regional resource, ARN and provider in one region,
     and its rationale keeps the repository "a tool whose users set exactly one region", so a flag, override variable or clone
     file would let a local tool (the smoke test, the dispatcher probe) read a region CI and Terraform do not (Decision 224 cl.3''s
     full precedence narrowed by layers.by); readers [.github/actions/aws-region/action.yml, scripts/settings/read_setting.py, scripts/checks/ci_guards/validate_project_region.py,
     scripts/smoke_test_inference_credentials.py, scripts/session/workflow_dispatcher_probe.py, terraform/bootstrap/CLAUDE.md,
     docs/contracts/terraform-cc-web-operations.yaml]; this_repository {current_home: ontheloop/project.yaml, status: resolved, owning_item: "T4.40:c30",
-    note naming the three Terraform defaults validate_project_region pins and the copies rec-4404 owns (config/config.personal.yaml
+    note naming the three Terraform defaults validate_project_region pins, the reader''s copy of the files.project_file path
+    (Decision 301 cl.4: the stdlib reader cannot read the registry), and the copies rec-4404 owns (config/config.personal.yaml
     aws.region, Python literal defaults)}. The files key (gated) is untouched. One amendment_log row.'
 - file: tests/checks/contracts/test_validate_project_configuration.py
   action: Modify
@@ -162,7 +177,9 @@ scope:
   purpose: _seed stops touching config/aws-region.
 - file: docs/contracts/release-classification.yaml
   action: Modify
-  purpose: destinations.paths.settings drops config/aws-region (moved). One amendment_log row.
+  purpose: 'destinations.paths.settings drops config/aws-region (moved). One terse amendment_log row. NEAR_CAP (481 of 500 effective
+    lines, 48468 of 49152 B on main): the build measures after the edit; over either cap it compacts amendment_log rows with amendment_compact
+    first.'
 - file: docs/contracts/terraform-cc-web-operations.yaml
   action: Modify
   purpose: backend_region and state_location give the init flag as -backend-config="region=$(python3 -I scripts/settings/read_setting.py
@@ -203,11 +220,16 @@ scope:
   action: Modify
   purpose: T4.40 c30 flips open -> met in /implement's bookkeeping walk on a verified VP pass (closes_criteria).
 bundled_recommendations:
+- rec-5587
 - rec-4432
 closes_criteria:
 - T4.40:c30
 followon_recs: []
-infrastructure_dependencies: []
+infrastructure_dependencies:
+- 'Lambda gating disposition (Decision 79 / CD.16): compute_affected_artifacts over this scope returns {''data-pipeline'':
+  [''docs/ROADMAP-PLATFORM.yaml'']} solely because src/lambdas/data-pipeline/manifest.yaml:81 packages the roadmap and no src/
+  module reads it (rec-2910''s known over-inclusion); the edit is the T4.40 c30 status flip, so no build, deploy or smoke-test
+  step is owed (same disposition as PLAN-dispatch-gated-apply-unlatch). No other infrastructure: no Terraform file changes.'
 acceptance_criteria:
 - 'rec-5587: test ! -e config/aws-region && bin/venv-python -m pytest tests/settings/test_loader.py::test_region_read_from_settings_file
   -q exits 0.'
@@ -314,11 +336,14 @@ verification_plan:
   phase: pre-deploy
   action: 'The build PR''s own CI ran the changed action: on its head commit, ci.yml''s pr-validate job concluded the "Run ./.github/actions/aws-region"
     step success, and terraform-validate concluded both that step and its AWS sign-in step success (the sign-in takes aws-region
-    from env.AWS_REGION, which only the action sets).'
+    from env.AWS_REGION, which only the action sets). Read with the session''s gh CLI over REST (actions:read on this repository;
+    gh api REST is the GitHub path this environment serves, as CI steps already use it); the command fails unless at least three
+    such steps are listed and every one concluded success.'
   command: 'H=$(git rev-parse HEAD) && RUN=$(gh api "repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs?head_sha=$H&event=pull_request&per_page=5"
     --jq ''.workflow_runs[0].id'') && test -n "$RUN" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs?per_page=100"
     --jq ''.jobs[] | select(.name | test("pr-validate|terraform-validate")) | .name as $j | .steps[] | select(.name | test("aws-region|Configure
-    AWS credentials")) | "\($j) \(.name) \(.conclusion)"'''
+    AWS credentials")) | "\($j) \(.name) \(.conclusion)"'' > /tmp/vp5-steps.txt && cat /tmp/vp5-steps.txt && test "$(wc -l < /tmp/vp5-steps.txt)"
+    -ge 3 && ! grep -v '' success$'' /tmp/vp5-steps.txt'
   expected: 'one line per job and step, each ending in success: pr-validate''s region step, terraform-validate''s region step and
     its credentials step'
   fix_if: no run for the head (push and wait for CI); a step not success - read its log, fix the reader or resolve.sh; never
@@ -350,8 +375,9 @@ test_obligations:
 - source: scripts/checks/ci_guards/_manifest.py
   behavior: validate_project_region wakes on the settings file and the settings package
   verification_step: 1
-  test_selector: tests/checks/ci_guards/test__manifest.py
-  waiver_reason: the existing mirror test reds on any pre_globs change, which is the change it forces
+  test_selector: tests/checks/ci_guards/test__manifest.py::TestGatedEntryInputClosures::test_project_region_entry_wakes_on_the_settings_inputs
+  red_green_expectation: red before (the base globs name config/aws-region and miss scripts/settings/** and the contract), green
+    after
 - source: scripts/smoke_test_inference_credentials.py
   behavior: the default region comes from the settings loader
   verification_step: 1
@@ -391,7 +417,8 @@ test_obligations:
   waiver_reason: the role's removal is the change; the REPLACED map entry leaves with it, and role_rel raises on a deleted role,
     so the node reds if either side moves alone
 - source: docs/contracts/project-configuration.yaml
-  behavior: the region row is resolved at ontheloop/project.yaml and a clone file cannot set it
+  behavior: the project file supplies the region and a clone file cannot set it (the resolved-row shape is held by validate_project_configuration
+    in VP 1 and VP 4)
   verification_step: 3
   test_selector: tests/settings/test_loader.py::test_region_read_from_settings_file
   red_green_expectation: red before (the row admits clone_file and is open at config/aws-region), green after
@@ -419,7 +446,8 @@ test_obligations:
   waiver_reason: a bookkeeping status flip made by /implement's walk on a verified VP pass; the roadmap schema checks hold its
     form
 constraints:
-- 'Graduated shards kept unchanged (their nodes keep their names and assertions): config-role-reads, dependabot-config-guard-is-pre-tier-on-config-edits,
+- 'Graduated shards keep their pinned node ids and assertion bodies (config-role-reads'' REPLACED map loses aws_region with the
+  role): config-role-reads, dependabot-config-guard-is-pre-tier-on-config-edits,
   github-mcp-server-neither-installed-nor-declared, github-session-readiness-capabilities, project-configuration-ambient-trigger,
   project-configuration-secret-never-tracked, python-version-one-file, settings-schema-and-loader, setup-cloud-env-proxy-template,
   setup-cloud-session-bootstrap-parity, telemetry-golden-replay-workflow-structure, telemetry-reader-url-masked-in-scheduled-workflows.'
@@ -429,7 +457,12 @@ constraints:
 - config/persona_verdict_egress.yaml is not edited (a persona egress input; its comment reads through the glossary row).
 - The gated blocks (DECISIONS.md, AGENTS.md, three CLAUDE.md files) take the sidecar's text verbatim; the approval run must be
   approved before the build merges (Decision 246).
-- The CODEOWNERS folder .github/actions/aws-region/ needs the operator's final-diff OK before the build merges.
+- 'Code-owned paths in scope (.github/CODEOWNERS): .github/actions/aws-region/, .github/workflows/terraform-bootstrap-apply.yml,
+  terraform/bootstrap/CLAUDE.md, terraform/github/CLAUDE.md and terraform/organization/CLAUDE.md; the operator''s final-diff OK
+  covers all five before the build merges (Decision 246 cl.4).'
+- 'Pre-venv exception to bin/venv-python: resolve.sh, the terraform CLAUDE.md hand-runs and VP 4 run `python3 -I scripts/settings/read_setting.py`
+  because they run before any venv exists; read_setting is stdlib-only, and the terraform-bootstrap-apply.yml screen step is
+  the precedent. resolve.sh''s header comment says so.'
 - The 'T4.24 c16' messages in validate_project_configuration.py and validate_inference_provider_registry.py and the other open
   rows' owning_item stay for rec-5590 (c33), which builds after this.
 - Python literal region defaults and config/config.personal.yaml aws.region stay for rec-4404 and rec-6117.
@@ -440,6 +473,10 @@ context:
   244 keep list and golden-replay comment, NS.3 reason comment). r2 flags, decided-with-notice: WARN 282 -> terse row plus
   amendment_compact --rows 1 on terraform-cc-web-operations.yaml; NOTE 224 -> basis quotes 202''s one-region rationale; NOTE
   257 -> the reader stays off the bootstrap push paths, reason in the workflow row.'
+- 'Breadth: selection_budget --plan selects 447 test modules (census 1516), cost-table point 764s, test half 463-1776s against
+  the 1110s allowance = breach. No split clears it: the gated text and roadmap alone (238 modules, 296-1140s) breach. Measured
+  2026-12-17 on the 446-module selection with CI''s flags (-n auto, --cov=src, -m "not integration"): 684s, inside the allowance.
+  Declared on measurement, one PR (the operator''s rec-6217 precedent); a real CI breach goes to the operator (Decision 208).'
 - 'red_overlap: verdict blocked (rec-5906, rec-6261 slo_breached, shared files none). Deferral: neither red touches this scope and
   this plan repairs neither; the build re-runs red_overlap before push.'
 - Approach, consult and approval - /mnt/project-files/config-layout/rec-5587/APPROACH.md and advisor-brief/ADVICE.md (blind consult,
@@ -465,6 +502,80 @@ gate_rounds:
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:d9385f0503d964f0d0b08b6403437f1956f5ee68b8e8bc8acf4f085dfe7441be  # pragma: allowlist secret
 - {gate: wording-check, round: 2, verdict: PASS, digest: de574d68f495bd4c2edc2b78a561b19462d6600bb466e95df255103ffe7c7dfd, base: 33fa5eed47808e7aa0b9ddd75d62cd9b0cd28979, selection: complete}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 5
+  nits: 6
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/154615688048
+  findings:
+  - id: 12k:bundled_recommendations
+    severity: blocking
+    origin: mechanical
+    anchor: bundled_recommendations
+    subject: rec-5587 added to bundled_recommendations beside rec-4432
+    disposition: fixed
+  - id: 12b:affected_artifacts.data-pipeline
+    severity: blocking
+    origin: mechanical
+    anchor: affected_artifacts.data-pipeline
+    subject: Lambda gating disposition recorded in infrastructure_dependencies (roadmap asset over-inclusion, rec-2910; no deploy owed)
+    disposition: fixed
+  - id: 12c-1:test_obligations[scripts/checks/ci_guards/_manifest.py]
+    severity: blocking
+    origin: mechanical
+    anchor: test_obligations[scripts/checks/ci_guards/_manifest.py]
+    subject: waiver replaced by a red/green node test_project_region_entry_wakes_on_the_settings_inputs in the ci_guards mirror test
+    disposition: fixed
+  - id: 12n:scope[scripts/checks/ci_guards/_manifest.py]
+    severity: blocking
+    origin: judgement
+    anchor: scope[scripts/checks/ci_guards/_manifest.py]
+    subject: measured-relief steps added for the manifest (500 at budget; over it, amend to decompose) and both NEAR_CAP contracts
+      (amendment_compact first)
+    disposition: fixed
+  - id: 5d:verification_plan[step=3]
+    severity: blocking
+    origin: judgement
+    anchor: verification_plan[step=3]
+    subject: the smoke test's run() docstring is named in its scope row
+    disposition: fixed
+  - id: 5c:verification_plan[step=5]
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=5]
+    subject: step 5 states its identity and fails unless three listed steps all concluded success
+    disposition: fixed
+  - id: 6:project_context.operating_contract
+    severity: nit
+    origin: judgement
+    anchor: context[Approach]
+    subject: pre-venv python3 -I exception stated as a constraint with the bootstrap screen-step precedent
+    disposition: fixed
+  - id: 6:constraints[3]
+    severity: nit
+    origin: judgement
+    anchor: constraints[3]
+    subject: every code-owned path in scope listed in the final-diff constraint
+    disposition: fixed
+  - id: 6:constraints[0]
+    severity: nit
+    origin: judgement
+    anchor: constraints[0]
+    subject: shard constraint reworded (pinned ids and assertion bodies kept; REPLACED loses aws_region)
+    disposition: fixed
+  - id: 6:scope[scripts/settings/read_setting.py]
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/settings/read_setting.py]
+    subject: the cannot-read-the-registry condition stated in the reader row and the contract row note
+    disposition: fixed
+  - id: 12c-1:test_obligations[docs/contracts/project-configuration.yaml]
+    severity: nit
+    origin: judgement
+    anchor: test_obligations[docs/contracts/project-configuration.yaml]
+    subject: behaviour narrowed to what the loader node asserts; row shape named as held by validate_project_configuration
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
