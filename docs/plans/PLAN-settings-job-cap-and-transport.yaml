@@ -58,7 +58,8 @@ scope:
     changes.
 - file: tests/checks/contracts/test__manifest.py
   action: Modify
-  purpose: The mirror asserts the three new validate_actions_capacity pre_globs.
+  purpose: _CLOSURE_INPUTS["validate_actions_capacity"] gains ontheloop/project.yaml, docs/contracts/project-configuration.yaml
+    and scripts/settings/loader.py, so TestPromotedGateClosures asserts the three new pre_globs (one parametrized node each).
 - file: scripts/checks/verification/_manifest.py
   action: Modify
   purpose: 'validate_differential_gate_baseline, validate_graduated_rerun_plan_readers, validate_hermeticity_flags and validate_verification_registry
@@ -223,17 +224,25 @@ verification_plan:
   graduation: not-applicable
 - step: 5
   phase: pre-deploy
-  action: The manifest mirror holds the new pre_globs and both check messages name T4.40 c33.
-  command: bin/venv-python -m pytest tests/checks/contracts/test__manifest.py -q && grep -l "T4.40 c33 moves the reader first"
-    scripts/checks/contracts/validate_project_configuration.py scripts/checks/contracts/validate_inference_provider_registry.py
-  expected: The mirror file passes and both check files are listed.
+  action: The contracts manifest mirror asserts the three new validate_actions_capacity pre_globs, the pre_glob closure check
+    passes with the settings loader reached through the reader client, and both check messages name T4.40 c33.
+  command: bin/venv-python -m pytest "tests/checks/contracts/test__manifest.py::TestPromotedGateClosures::test_a_diff_touching_only_this_closure_member_still_matches_the_gate[validate_actions_capacity-ontheloop/project.yaml]"
+    "tests/checks/contracts/test__manifest.py::TestPromotedGateClosures::test_a_diff_touching_only_this_closure_member_still_matches_the_gate[validate_actions_capacity-docs/contracts/project-configuration.yaml]"
+    "tests/checks/contracts/test__manifest.py::TestPromotedGateClosures::test_a_diff_touching_only_this_closure_member_still_matches_the_gate[validate_actions_capacity-scripts/settings/loader.py]"
+    -q && bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as v; f=[];
+    v(f); print('CLOSURE-OK' if not f else f)" && grep -l "T4.40 c33 moves the reader first" scripts/checks/contracts/validate_project_configuration.py
+    scripts/checks/contracts/validate_inference_provider_registry.py
+  expected: Three passed, the closure marker prints, and both check files are listed.
   hermetic: true
   expected_literals:
-  - validate_project_configuration.py
+  - 3 passed
+  - CLOSURE-OK
   - validate_inference_provider_registry.py
-  fix_if: The mirror fails or a file is missing from the list; align the manifest entry or the message.
+  fix_if: A node fails, the closure check names an uncovered path, or a file is missing from the list; align the manifest
+    entry, the pre_globs or the message.
   graduation: waive
-  graduation_waiver_reason: the mirror file is already a standing test; the message text is a moment claim
+  graduation_waiver_reason: the mirror nodes and validate_pre_glob_closure are already standing tests; the message text is
+    a moment claim
 - step: 6
   phase: post-deploy
   action: The governed data-pipeline channel deploys the merge (or a later main commit) and its per-function smoke passes.
@@ -246,6 +255,17 @@ verification_plan:
   after_merge: true
   after_merge_reason: The governed channel deploys only from main after the full tier passes (Decision 249).
   after_merge_due_days: 2
+- step: 7
+  phase: pre-deploy
+  action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off
+    (handoff_policy), started in the background from the top-level session with a 2 h limit.
+  command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result
+    --verify-head
+  expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+  fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is
+    blocked, never a warning.
+  hermetic: false
+  graduation: not-applicable
 test_obligations:
 - source: ontheloop/project.yaml
   behavior: holds the cap 20 at the setting id
@@ -275,8 +295,8 @@ test_obligations:
 - source: scripts/checks/contracts/_manifest.py
   behavior: validate_actions_capacity runs when the settings file or registry changes
   verification_step: 5
-  command: bin/venv-python -m pytest tests/checks/contracts/test__manifest.py -q
-  red_green_expectation: red before (mirror lists globs the manifest lacks), green after
+  red_green_expectation: red before (glob absent), green after
+  test_selector: tests/checks/contracts/test__manifest.py::TestPromotedGateClosures::test_a_diff_touching_only_this_closure_member_still_matches_the_gate[validate_actions_capacity-ontheloop/project.yaml]
 - source: src/common/ducklake_reader_client.py
   behavior: transport resolved through the loader; a bundle without the loader reads nothing
   verification_step: 1
@@ -302,6 +322,25 @@ test_obligations:
   verification_step: 5
   command: grep -l "T4.40 c33 moves the reader first" scripts/checks/contracts/validate_project_configuration.py scripts/checks/contracts/validate_inference_provider_registry.py
   waiver_reason: message text only; the check behaviour is unchanged and its existing tests run in step 3
+- source: src/common/ops_verbs_transport.py
+  behavior: api_transport reads the setting through the loader; a bundle without the loader reads nothing
+  verification_step: 1
+  test_selector: tests/common/ducklake_reader_client/test_transport_selection.py::test_a_bundle_without_the_loader_reads_no_settings
+  red_green_expectation: red before (module absent), green after
+- source: scripts/checks/verification/_manifest.py
+  behavior: pre_globs cover scripts/settings/** where the reader client now reaches the loader
+  verification_step: 5
+  command: bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as v; f=[];
+    v(f); print('CLOSURE-OK' if not f else f)"
+  waiver_reason: pre_globs only; the registered validate_pre_glob_closure check is the standing guard and fails the build
+    when they are missing
+- source: scripts/checks/deps/_manifest.py
+  behavior: pre_globs cover scripts/settings/** where the reader client now reaches the loader
+  verification_step: 5
+  command: bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as v; f=[];
+    v(f); print('CLOSURE-OK' if not f else f)"
+  waiver_reason: pre_globs only; the registered validate_pre_glob_closure check is the standing guard and fails the build
+    when they are missing
 constraints:
 - No rescue agents or workaround loops (Decision 55).
 - Builds after rec-5587's build merges (both edit the registry and ontheloop/project.yaml; Decision 224 cl.7 region first).
