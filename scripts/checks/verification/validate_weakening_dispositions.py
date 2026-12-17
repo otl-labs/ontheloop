@@ -11,6 +11,10 @@ the base are history and are never re-checked as stale. No marker, waiver or gra
 candidate received a recorded disposition whose cite resolves -- never that the disposition is RIGHT, nor who wrote
 it (Decision 165's existence-versus-authorization distinction).
 
+On a plan whose base carries implementation_declared true, a base entry no longer satisfies a later candidate (the
+diff that has the candidate adds or edits its own entry, rec-5463) and a docs/plans/**-only diff may not add an entry
+for a new key that names no candidate (rec-6291); see _implemented_plan_rules.
+
 In push context a multi-merge base..HEAD range is judged one first-parent commit at a time (Decision 254).
 """
 
@@ -27,7 +31,7 @@ from typing import Callable
 import yaml
 
 from scripts.checks import _common, registry
-from scripts.checks.verification import _loosening_approval
+from scripts.checks.verification import _implemented_plan_rules, _loosening_approval
 from scripts.checks.verification.validate_weakening_candidates import Candidate, find_candidates
 from scripts.paths import contract_rel, role_rel
 from scripts.roadmap import approved_text_provenance as prov
@@ -253,10 +257,18 @@ def run_check(
         return len(candidates), 0
 
     plans_only = all(p.startswith(role_rel("plans")) for p in changed_paths)
+    committed_plans_only = all(p.startswith(role_rel("plans")) for s, p in status_changed if s != "??")
     recorded: dict[str, list[tuple[str, str, bool]]] = {}
     for plan_rel in plans:
-        base_entries = _entries(_plan_doc_at(root, base, plan_rel))
-        for entry in _entries(_plan_doc_at(root, head, plan_rel)):
+        base_doc = _plan_doc_at(root, base, plan_rel)
+        base_entries = _entries(base_doc)
+        head_entries = _entries(_plan_doc_at(root, head, plan_rel))
+        failed.extend(
+            _implemented_plan_rules.failures(
+                plan_rel, base_doc, base_entries, head_entries, candidate_by_key, committed_plans_only
+            )
+        )
+        for entry in head_entries:
             key = entry.get("candidate")
             if key is None:
                 continue
