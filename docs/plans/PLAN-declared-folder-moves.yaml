@@ -22,13 +22,15 @@ scope:
   action: Create
   purpose: >-
     The one pair rule. Pure functions plus git readers, no GitHub client. Move(from_dir, to_dir, kept_in) and
-    declared_moves(scope_rows) read the scope rows that carry moved_to (raw mappings, so a parsed plan dict and a
-    PlanDocument dump both work). load_rule(contract, capabilities) reads refused_roots and record_roots from the
+    declared_moves(scope_rows) read the scope rows that carry moved_to; each row may be a mapping or a ScopeEntry
+    model (read by attribute or key), so validate_scope_boundary passes doc.scope as it is and rec-6325 passes parsed
+    plan dicts. load_rule(contract, capabilities) reads refused_roots and record_roots from the
     sanction row whose trigger.kind is declared_directory_move, and boundary_patterns from the executor capabilities
     file (Decision 117's list; absent row, absent list or bad shape: None, so no move is honoured); rule_at(root, ref)
     reads both files at a git ref (`git show <ref>:<path>`, paths from contract_rel and role_rel("executor_capabilities"))
     and calls load_rule. refusal(move, rule, base, head)
-    returns the reason a move is refused, or None: a folder under a refused root, one folder inside the other, a path
+    returns the reason a move is refused, or None: from_dir or to_dir under a refused root (each folder is tested on its
+    own, so a move into scripts/ or tests/ is refused like a move out of them), one folder inside the other, a path
     under to_dir present at base, or a path under from_dir present at head. pairs(base, head, moves, rule) takes two
     mappings path -> (mode, blob id) and returns, per move that is not refused, the paired paths: base path from_dir+rel
     with to_dir+rel present at head, from_dir+rel absent at head, to_dir+rel absent at base, equal (mode, blob id), and
@@ -37,8 +39,12 @@ scope:
     tree_entries(root, ref, dirs) reads `git ls-tree -r <ref> -- <dirs>`; worktree_entries(root, dirs) lists the files
     git does not ignore under dirs (`git ls-files -c -o --exclude-standard`, existing on disk), blob ids by one
     `git hash-object --stdin-paths` call and mode from lstat (120000 symlink, 100755 executable, else 100644).
-    stale_hits(root, move, rule) runs `git grep -l -F --untracked -e <from_dir without its trailing slash>` and returns
-    the hits outside record_roots (prefix for an entry ending in /, exact otherwise) and outside move.kept_in (exact).
+    stale_hits(root, move, rule) runs `git grep -l -E --untracked -e <pattern>`, the pattern being from_dir without its
+    trailing slash, ERE-escaped, followed by (/|[^A-Za-z0-9_.-]|$), so a constant naming the folder without a slash is
+    caught and a sibling sharing the prefix is not; it returns the hits outside record_roots (prefix for an entry ending
+    in /, exact otherwise) and outside move.kept_in (exact). Git read failure fails closed: tree_entries or
+    worktree_entries returning a non-zero git status raise DirectoryMoveReadError, and stale_hits raises it on a git grep
+    status above 1 (1 means no match); none of the readers returns an empty result for a failed read.
 - file: scripts/checks/verification/validate_scope_boundary.py
   action: Modify
   purpose: >-
@@ -47,7 +53,9 @@ scope:
     base entries from tree_entries(base), head entries from worktree_entries, both over the two folders; pairs() are the
     derived sanctioned paths. A refused move prints a NOTE naming the reason and sanctions nothing (its files fall through
     to the ordinary STOP); no rule at base prints a NOTE and honours no move. For each move that is not refused, every
-    stale_hits() path appends one finding naming the file and the old folder; this is the kind's only append to failed.
+    stale_hits() path appends one finding naming the file and the old folder. A DirectoryMoveReadError is caught here and
+    appends one finding naming the git command (the module docstring's promise: a malformed input is a reported
+    finding, never an uncaught exception); nothing is sanctioned for that move.
     Module docstring gains one paragraph on the kind.
   new_imports: [scripts.checks.verification.directory_moves]
 - file: docs/contracts/implement-scope-boundary.yaml
@@ -57,9 +65,12 @@ scope:
     [.claude/, .claude-plugin/, .github/, bin/, migrations/, packages/, scripts/, src/, terraform/, tests/]; trigger.record_roots [audits/, docs/audit-prompts/,
     docs/plans/, docs/DECISIONS.md, docs/DECISIONS_ARCHIVE.md, docs/ROADMAP-PLATFORM-ARCHIVE.yaml,
     docs/decisions-index.json]; purpose says how a plan declares a move, that the lists are read at the diff base, and
-    that the rule lives in directory_moves.py; sanctions.description names the pair). One new amendment_log entry; run
-    `bin/venv-python -m scripts.checks.contracts.amendment_compact --check` afterwards and apply any compaction it selects
-    (Decision 282). Only sanction_rows and amendment_log change: invariants and deviation_trigger (the gated keys,
+    that the rule lives in directory_moves.py; sanctions.description names the pair). sanction_row_eligibility.eligible
+    gains one clause: a path pair a plan declares as a folder move whose byte identity an independent rule checks. One new
+    amendment_log entry; then run `bin/venv-python -m scripts.checks.contracts.amendment_compact --check
+    docs/contracts/implement-scope-boundary.yaml` and, if it selects rows, `... amendment_compact --write --rows <N>
+    docs/contracts/implement-scope-boundary.yaml` (Decision 282). Only sanction_rows, sanction_row_eligibility and
+    amendment_log change: invariants and deviation_trigger (the gated keys,
     approval-routing.yaml) are untouched. The file stays at or under its 500-line cap (tests/test_scope_boundary_contract.py;
     446 effective lines and 37089 of 49152 bytes on main).
 - file: scripts/roadmap/plan_scope_entry.py
@@ -90,9 +101,13 @@ scope:
   purpose: >-
     Unit nodes for the pure rule (module-level functions): test_identical_pair_is_paired, test_changed_bytes_not_paired,
     test_changed_mode_not_paired, test_target_present_at_base_refuses_move, test_source_left_at_head_refuses_move,
-    test_refused_root_refuses_move, test_nested_folders_refuse_move, test_boundary_pattern_file_left_unpaired,
-    test_missing_rule_row_honours_no_move,
-    test_declared_moves_reads_only_moved_to_rows, test_stale_hits_skip_record_roots_and_kept_in.
+    test_refused_root_refuses_move, test_move_into_refused_root_refused, test_nested_folders_refuse_move,
+    test_boundary_pattern_file_left_unpaired, test_missing_rule_row_honours_no_move,
+    test_declared_moves_reads_only_moved_to_rows, test_stale_hits_skip_record_roots_and_kept_in; and nodes on a
+    temporary git repo for the readers, so this file alone covers the module at the 100% per-file threshold
+    validate_test_coverage applies: test_tree_entries_reads_mode_and_blob, test_worktree_entries_hash_untracked_and_modes,
+    test_rule_at_reads_both_files_at_ref, test_stale_hits_match_folder_not_prefix_sibling,
+    test_git_read_failure_raises.
 - file: tests/checks/verification/validate_scope_boundary/test_directory_move_row.py
   action: Create
   purpose: >-
@@ -157,15 +172,21 @@ verification_plan:
     tests/checks/verification/test_directory_moves.py::test_target_present_at_base_refuses_move
     tests/checks/verification/test_directory_moves.py::test_source_left_at_head_refuses_move
     tests/checks/verification/test_directory_moves.py::test_refused_root_refuses_move
+    tests/checks/verification/test_directory_moves.py::test_move_into_refused_root_refused
     tests/checks/verification/test_directory_moves.py::test_nested_folders_refuse_move
     tests/checks/verification/test_directory_moves.py::test_boundary_pattern_file_left_unpaired
     tests/checks/verification/test_directory_moves.py::test_missing_rule_row_honours_no_move
     tests/checks/verification/test_directory_moves.py::test_declared_moves_reads_only_moved_to_rows
     tests/checks/verification/test_directory_moves.py::test_stale_hits_skip_record_roots_and_kept_in
-  expected: exit 0, 11 passed, no skip
+    tests/checks/verification/test_directory_moves.py::test_tree_entries_reads_mode_and_blob
+    tests/checks/verification/test_directory_moves.py::test_worktree_entries_hash_untracked_and_modes
+    tests/checks/verification/test_directory_moves.py::test_rule_at_reads_both_files_at_ref
+    tests/checks/verification/test_directory_moves.py::test_stale_hits_match_folder_not_prefix_sibling
+    tests/checks/verification/test_directory_moves.py::test_git_read_failure_raises
+  expected: exit 0, 17 passed, no skip
   fix_if: a node fails; fix directory_moves.py, never the assertion
   hermetic: true
-  expected_literals: [11 passed]
+  expected_literals: [17 passed]
   graduation: graduate
   graduation_check_id: directory-move-pair-rule
 - step: 3
@@ -204,7 +225,8 @@ verification_plan:
   phase: pre-deploy
   action: Red-before - the new acceptance and schema nodes fail on the merge-base sources (the rule does not exist there).
   command: >-
-    git fetch origin main --quiet && R=$(pwd) && B=$(git merge-base HEAD origin/main) && W=$(mktemp -d)
+    R=$(pwd) ; (git fetch origin main --quiet || echo "fetch failed; using the local origin/main ref")
+    ; B=$(git merge-base HEAD origin/main) && W=$(mktemp -d) && rmdir "$W"
     && git worktree add --detach "$W" "$B" --quiet
     && mkdir -p "$W/tests/checks/verification/validate_scope_boundary"
     && cp tests/checks/verification/validate_scope_boundary/test_directory_move_row.py tests/checks/verification/validate_scope_boundary/conftest.py "$W/tests/checks/verification/validate_scope_boundary/"
@@ -212,10 +234,13 @@ verification_plan:
     && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -q -p no:cacheprovider
     tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_identical_pair_admitted
     tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_old_path_reference_outside_allow_list_fails
-    tests/test_plan_scope_entry.py::test_valid_move_rows_validate; echo "rc=$?")
-    ; git worktree remove --force "$W"
-  expected: the run prints rc=1 or rc=2 (failures or a collection error on the merge base), never rc=0
-  fix_if: rc=0 means a node passes without the change; make the node test the new behaviour
+    tests/test_plan_scope_entry.py::test_valid_move_rows_validate; echo "pytest rc=$?")
+    || echo "setup failed rc=$?"
+    ; if [ -n "$W" ] && [ -d "$W" ]; then git worktree remove --force "$W"; fi
+  expected: >-
+    the run prints pytest rc=1 or pytest rc=2 (failures or a collection error on the merge base), never pytest rc=0; a
+    setup failed line means the red run did not happen (the step has not run, not passed)
+  fix_if: pytest rc=0 means a node passes without the change; make the node test the new behaviour; on setup failed, fix the setup and re-run
   hermetic: false
   graduation: not-applicable
 - step: 6
@@ -264,13 +289,13 @@ constraints:
 - One pair rule (directory_moves.py); validate_scope_boundary.py never restates it, and rec-6325's persona listing imports it.
 - The root lists live once, on the contract row, read at the diff base; no reader keeps a copy.
 - Never change implement-scope-boundary.yaml invariants or deviation_trigger (gated keys); only sanction_rows and amendment_log.
-- 'Fail closed - a move that fails any clause, or a base with no rule row, sanctions nothing.'
+- 'Fail closed - a move that fails any clause, a base with no rule row, or a failed git read sanctions nothing; a failed read is a reported finding, never an uncaught exception or an empty result.'
 - Never weaken an assertion to pass (Decision 235); No rescue agents or workaround loops (Decision 55).
 context:
 - 'Decision-scout verdict + CITE list (verbatim decision ids) - round 3 FLAGS_FOUND. CITE dec:59, dec:117, dec:128, dec:235, dec:247, dec:282. r1 (combined rec-6316 draft) WARN dec:208 (breach is a split signal): fixed by the split. r1 SPIRIT NOTE dec:296 (rule read from the tree it judges): fixed, rule read at base. r2 WARN dec:131 (mirror test path): fixed, tests/test_plan_scope_entry.py. r2 SPIRIT NOTE dec:187 (enumerated roots miss boundary_patterns): fixed, boundary_patterns read at base and never paired. r3 SPIRIT NOTE dec:187 (roster omits packages/, .claude-plugin/, migrations/): fixed, added to refused_roots. RELATED (not cited) dec:181, 279, 301, 296, 292, 275, 208, 281, 131, 189, 176, 244, 168, 185, 295. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5.'
 - 'Approval - operator agreed 2026-12-17 in the project thread to a separate plan for byte-identical folder moves and the local old-path check (loosening a check that Decision 235 cl.5 keeps in the irreducible floor, so cl.1''s human gate applies and was given). Consult: /mnt/project-files/config-layout/rec-6113/advisor-brief-2/ADVICE.md (adopted; its contested clause, refusing tests/ and workflow roots, adopted as refused_roots).'
 - 'Split - rec-6316 as one PR predicted a fast-tier breach (Decision 208 cl.1 makes a breach a split signal; the combined scout''s WARN). Operator allowed further split layers in T4.40 on 2026-12-17. rec-6324 (this plan) goes first; rec-6325 (persona routing and review input, 300-file listing) depends on it; rec-6316 is the umbrella. Notes: /mnt/project-files/config-layout/rec-6316/SPLIT-NOTES.md.'
-- 'Consumer - rec-6113 plans on these fields: {file: config/agent/verification_registry/, action: Delete, moved_to: ontheloop/verification_registry/, old_path_kept_in: [...]} and {file: ontheloop/verification_registry/, action: Create}. Other likely users: rec-6115 children, rec-6259.'
+- 'Consumer - rec-6113 plans on these fields: {file: config/agent/verification_registry/, action: Delete, moved_to: ontheloop/verification_registry/, old_path_kept_in: [...]} and {file: ontheloop/verification_registry/, action: Create}. About twenty registry entries name the old folder in their own check_spec or guard_target (e.g. entries/registry-flat-path-no-live-refs.yaml); after the move they sit outside record_roots, so rec-6113 lists them in old_path_kept_in or rewrites them. Other likely users: rec-6115 children, rec-6259.'
 - 'Self-sanction - the check loads sanction_rows from the working tree (validate_scope_boundary.py:71-72; rec-3704 owns the general gap). This kind reads its own lists at the diff base (Decision 296 spirit), so the row must be on main before any move PR uses it; this build moves no folder.'
 - 'Contract re-ratification trigger (provisional_v0, days >= 90) already fired; the new row is the seventh, so the row-count trigger (>= 8) does not fire. Preflight reports it; nothing gates on it.'
 - 'Selection breadth (breadth_waived) - 10 paths select 282 test modules on main b83be4e5; predicted test half 281.3-1076.7s against 1110s. plan_document.py alone selects 255.'
@@ -297,6 +322,23 @@ gate_rounds:
   - {id: "10:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "red-before step: rmdir the mktemp dir before git worktree add and print rc for the whole chain so an early failure is visible", disposition: build-note}
   - {id: "10:context[Selection breadth]", severity: nit, origin: judgement, anchor: "context[Selection breadth]", subject: "record the measured fast-tier test half in the report; near budget, split the plan-schema half as a child rec rather than re-run", disposition: build-note}
   - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "keep closes_criteria empty: groundwork slice; rec-6113 flips c45", disposition: build-note}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 9
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/154669502030
+  findings:
+  - {id: "5c:scope[scripts/checks/verification/directory_moves.py]", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/verification/directory_moves.py]", subject: "refusal() must test to_dir as well as from_dir against refused_roots, with a node", disposition: fixed}
+  - {id: "5c:constraints[3]", severity: nit, origin: judgement, anchor: "constraints[3]", subject: "state the outcome of a git read failure in the new readers", disposition: fixed}
+  - {id: "5d:scope[tests/checks/verification/test_directory_moves.py]", severity: nit, origin: mechanical, anchor: "scope[tests/checks/verification/test_directory_moves.py]", subject: "unit nodes for the git readers so the mirror file covers the module at 100%", disposition: fixed}
+  - {id: "5d:execution_steps[1]", severity: nit, origin: mechanical, anchor: "execution_steps[1]", subject: "scope amendment_compact --check and --write to the contract file", disposition: fixed}
+  - {id: "5d:scope[scripts/roadmap/plan_scope_entry.py]", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_scope_entry.py]", subject: "declared_moves must accept ScopeEntry models as well as mappings", disposition: fixed}
+  - {id: "5d:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "red-before chain must show an early setup failure and only remove a worktree it added", disposition: fixed}
+  - {id: "6:sanction_row_eligibility", severity: nit, origin: judgement, anchor: "sanction_row_eligibility", subject: "sanction_row_eligibility.eligible gains a clause for a declared move pair", disposition: fixed}
+  - {id: "10:scope[scripts/checks/verification/directory_moves.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/directory_moves.py]", subject: "stale_hits matches the folder at a path boundary; registry entries naming the old folder noted for rec-6113", disposition: fixed}
+  - {id: "10:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "red-before falls back to the local origin/main ref when the fetch fails", disposition: fixed}
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "keep closes_criteria empty: groundwork slice; rec-6113 flips c45", disposition: build-note}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -305,7 +347,7 @@ pre_implementation_checklist:
 - Acceptance criteria understood and verifiable
 execution_steps:
 - 'Create scripts/checks/verification/directory_moves.py per its scope row; keep it free of GitHub and persona imports.'
-- 'Add the declared_directory_move row and amendment_log entry to docs/contracts/implement-scope-boundary.yaml; run amendment_compact --check and apply any selected compaction; confirm the effective line count stays at or under 500.'
+- 'Add the declared_directory_move row and amendment_log entry to docs/contracts/implement-scope-boundary.yaml; extend sanction_row_eligibility.eligible by one clause; run amendment_compact --check on that one file and --write --rows <N> on it if rows are selected; confirm the effective line count stays at or under 500.'
 - 'Wire the kind into validate_scope_boundary._row_derived_paths (rule from rule_at(root, base); pairs as derived paths; refused move or missing rule as NOTE; stale hits as findings).'
 - 'Move ScopeEntry to scripts/roadmap/plan_scope_entry.py, add moved_to, old_path_kept_in and scope_move_errors per scope, re-export it from plan_document.py and call scope_move_errors from _validate_document; class both fields excluded in plan_fingerprint.FIELD_CLASSES.'
 - 'Write the tests named in scope; add the row to the conftest row set.'
