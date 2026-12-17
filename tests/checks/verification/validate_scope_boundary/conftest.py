@@ -24,6 +24,9 @@ from scripts.checks.verification.validate_scope_boundary import (
     validate_scope_boundary,  # noqa: F401
 )
 
+_LIVE_CONTRACT = Path(__file__).resolve().parents[4] / "docs" / "contracts" / "implement-scope-boundary.yaml"
+_LIVE_MOVE_ROW = _yaml.safe_load(_LIVE_CONTRACT.read_text(encoding="utf-8"))["sanction_rows"]["declared_directory_move"]
+
 _DEFAULT_SANCTION_ROWS = {
     "graduated_registry_shard": {
         "trigger": {"kind": "graduation_check_id_per_step"},
@@ -57,6 +60,7 @@ _DEFAULT_SANCTION_ROWS = {
         "sanctions": {"path_template": "config/roadmap_liveness_baseline.yaml"},
         "prohibited_field_edits": [],
     },
+    "declared_directory_move": _LIVE_MOVE_ROW,
 }
 
 
@@ -108,6 +112,13 @@ def _write_contract(root: Path, sanction_rows: dict | None = None) -> None:
         "sanction_rows": _DEFAULT_SANCTION_ROWS if sanction_rows is None else sanction_rows,
     }
     (contracts_dir / "implement-scope-boundary.yaml").write_text(_yaml.dump(body), encoding="utf-8")
+
+
+def _write_capabilities(root: Path, patterns: list[str] | None = None) -> None:
+    """The executor capabilities file rule_at reads at the base commit (Decision 117's boundary_patterns)."""
+    path = root / "config" / "agent" / "executor" / "capabilities.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_yaml.dump({"boundary_patterns": patterns or ["risk_scoring"]}), encoding="utf-8")
 
 
 def _write_baseline(root: Path, results: dict[str, list], rel: str = ".secrets.baseline") -> None:

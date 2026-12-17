@@ -7,14 +7,15 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from scripts.contract_rules import parse_yaml
 from scripts.paths import role
 from scripts.roadmap.plan_gate_rounds import _GATE_VERDICTS, GateRound, version_errors
 from scripts.roadmap.plan_item_outcomes import ItemOutcomes
+from scripts.roadmap.plan_scope_entry import ScopeEntry, raise_scope_move_errors
 from scripts.roadmap.vp_literals import (
     _BACKTICK_LITERAL_RE,
     SELF_SATISFYING_VERDICT,
@@ -52,7 +53,6 @@ def _argument_selects(argument: str, evidence: str) -> bool:
 
 PlanType = Literal["IMPLEMENTATION", "REPORT-ONLY"]
 VerificationTier = Literal["V1", "V2", "V3"]
-ScopeAction = Literal["Create", "Modify", "Delete"]
 Complexity = Literal["XS", "S", "M", "L", "XL"]
 GraduationDisposition = Literal["graduate", "waive", "not-applicable"]
 FallbackVerdict = Literal["continue_on_current_substrate", "fallback_triggered", "obligation_lapsed"]
@@ -63,24 +63,6 @@ class HandoffPolicy(BaseModel):
 
     full_validation_required_before_commit: Literal[True]
     timeout_disposition: Literal["blocked"]
-
-
-class ScopeEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    file: str = Field(min_length=1)
-    action: ScopeAction
-    purpose: str = Field(min_length=1)
-    new_imports: list[Annotated[str, Field(pattern=r"^(scripts|src|tests)(\.[A-Za-z_][A-Za-z0-9_]*)+$")]] = Field(
-        default_factory=list
-    )
-
-    @model_serializer(mode="wrap")
-    def _omit_empty_new_imports(self, handler: Any) -> dict[str, Any]:
-        data = handler(self)
-        if not data.get("new_imports"):
-            data.pop("new_imports", None)
-        return data
 
 
 class VerificationStep(BaseModel):
@@ -485,6 +467,7 @@ class PlanDocument(BaseModel):
                 raise ValueError(
                     f"schema_version 2 verification_plan[].phase must be one of {sorted(_V2_PHASE_ENUM)}, got: {bad_phases}"
                 )
+        raise_scope_move_errors(self.scope)
         self._validate_handoff_policy()
         self._validate_test_obligation_links()
         self._validate_expected_literals()
