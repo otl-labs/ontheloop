@@ -22,19 +22,19 @@ def validate_dq_manifest_gate(failed: list[str]) -> None:
 
     print("\n=== DQ manifest gate ===")
 
-    ops_yaml_path = role("data_quality") / "ops.yaml"
+    ops_yaml_path = role("data_quality_ops")
     decisions_dir = role("data_quality") / "decisions"
 
     if not ops_yaml_path.exists():
         print("  ops.yaml not found -- skipping.")
-        registry.skipped(f"{role_rel('data_quality')}ops.yaml not found")
+        registry.skipped(f"{role_rel('data_quality_ops')} not found")
         return
 
     try:
         ops_data = _yaml.safe_load(ops_yaml_path.read_text(encoding="utf-8")) or {}
     except (OSError, _yaml.YAMLError) as exc:
         print(f"  WARN: could not parse ops.yaml: {exc}")
-        registry.skipped(f"{role_rel('data_quality')}ops.yaml unparseable: {exc}")
+        registry.skipped(f"{role_rel('data_quality_ops')} unparseable: {exc}")
         return
 
     manifests: dict[str, dict] = {}

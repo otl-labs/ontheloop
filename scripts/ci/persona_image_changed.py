@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Decide whether a pull request touches a persona image input, for pr-validate's conformance step.
 
-Usage: python3 -I scripts/ci/persona_image_changed.py --base <sha>
+Usage: python -m scripts.ci.persona_image_changed --base <sha>
 
-Stdlib only, with a minimal line parser for config/persona_image.yaml, so it runs before any install. Writes run=true|false
+Runs after pr-validate's fast-tier install and reads the pin through its persona_image role, with a minimal line
+parser for the pin file (its header names this module as a line-level reader). Writes run=true|false
 to GITHUB_OUTPUT and prints one "PERSONA-IMAGE-CONFORMANCE run=<v> reason=<r>" line. Any error fails closed (run=true).
 """
 
@@ -16,9 +17,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-PIN = "config/persona_image.yaml"
+from scripts.paths import PathRoleError, ProjectRootNotFound, resolve, role_rel
+
+_REPO = Path(__file__).resolve().parents[2]
 EXTRA = (
-    PIN,
     "scripts/ci/persona_image_changed.py",
     "src/persona_hosts/",
     "src/turn_capture/host_run.py",
@@ -28,6 +30,10 @@ EXTRA = (
 )
 _ITEM = re.compile(r"^\s+-\s+(\S+)\s*$")
 _SECTION = re.compile(r"^  (files|copy):\s*$")
+
+
+def pin_rel() -> str:
+    return role_rel("persona_image", resolve(_REPO))
 
 
 def parse_inputs(text: str) -> list[str]:
@@ -63,16 +69,17 @@ def touches(changed: list[str], inputs: list[str]) -> str | None:
 
 def decide(root: Path, base: str) -> tuple[bool, str]:
     try:
-        inputs = parse_inputs((root / PIN).read_text(encoding="utf-8"))
+        pin = pin_rel()
+        inputs = parse_inputs((root / pin).read_text(encoding="utf-8"))
         if not inputs:
             return True, "no inputs parsed from the pin"
         diff = subprocess.run(
             ["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"],
             cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
         )  # fmt: skip
-    except (OSError, subprocess.CalledProcessError) as exc:
+    except (OSError, subprocess.CalledProcessError, PathRoleError, ProjectRootNotFound) as exc:
         return True, f"error: {type(exc).__name__}"
-    hit = touches(diff.stdout.split(), [*inputs, *EXTRA])
+    hit = touches(diff.stdout.split(), [*inputs, pin, *EXTRA])
     return (True, f"changed {hit}") if hit else (False, "no persona image input changed")
 
 
