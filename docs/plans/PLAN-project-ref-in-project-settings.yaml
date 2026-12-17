@@ -34,7 +34,7 @@ scope:
       exit 0 on every path, nothing on stdout. Any --project-ref= argument is accepted and ignored (never echoed, never
       an error). The reader's stderr is discarded so no other line can start with the pin prefix. Header comment (lines
       4-9) rewritten to say where the ref comes from and that the python3/python fallback is the one pre-venv exception
-      to the bin/venv-python rule.
+      to the bin/venv-python rule, pending the operator's final-diff word (not settled policy).
   - file: .claude/settings.json
     action: Modify
     purpose: >-
@@ -50,15 +50,16 @@ scope:
       reads the settings file at files.project_file (taken from the registry through scripts.paths.roots._files(release_root()).project_file, the only accessor, never a literal),
       parses it with scripts.settings.schema.parse_text and validate_document(role project_file, with load_schema(release_root()) passed explicitly; its docstring notes that any validation failure turns the ref off), looks up project.ref
       and returns it only when it is a str and host_run.valid_project_ref holds; any read (switch.read_repo_file already
-      maps OSError and decode errors to None), parse or validation failure, or scripts.paths ProjectRootNotFound from the
-      registry read, returns None, as today, so main_ci_pass still exits 0 on every path but argparse usage. The settings.json flag parse and its PIN_FLAG, PIN_SCRIPT_STEM, hook_script and unquoted imports go.
+      maps OSError and decode errors to None), parse or validation failure, or scripts.paths ProjectRootNotFound or SettingsError
+      from the registry and schema reads, returns None, as today, so main_ci_pass still exits 0 on every path but argparse usage. The settings.json flag parse and its PIN_FLAG, PIN_SCRIPT_STEM, hook_script and unquoted imports go, and the
+      module docstring's Decision 224 line names the settings file as project.ref's home (no --project-ref mention).
   - file: scripts/personas/keyed_run.py
     action: Modify
     purpose: >-
       project_ref(root) returns scripts.settings.load(root, substrate="ci").get("project.ref").value when it passes
       host_run.valid_project_ref, else None; SettingsError, scripts.paths ProjectRootNotFound, OSError and ValueError
       (an undecodable file) are None. The
-      settings.json parse goes; scripts.settings is imported inside the function so persona-request's import cost is
+      settings.json parse goes and the docstring's --project-ref line names the settings file instead; scripts.settings is imported inside the function so persona-request's import cost is
       unchanged. NEAR_CAP (494 of 500 SLOC at planning): the new body must not be longer than the one it replaces;
       measure with validate_sloc_limits at build, and if it would cross, decompose per Decision 128, never raise.
   - file: docs/contracts/project-configuration.yaml
@@ -118,8 +119,8 @@ scope:
   - file: tests/telemetry_capture/test_ci_pass.py
     action: Modify
     purpose: >-
-      The repo() fixture writes ontheloop/project.yaml (and the registry the path resolver reads) instead of a flag in
-      settings.json; test_a_quoted_pin_flag_value_resolves_like_the_hook_side_reader is replaced by
+      The repo() fixture writes ontheloop/project.yaml (committed, with refs/remotes/origin/main set, for the
+      origin/main node; the path comes from the real repository's registry) instead of a flag in settings.json; test_a_quoted_pin_flag_value_resolves_like_the_hook_side_reader is replaced by
       test_project_ref_home_reads_the_settings_file_at_origin_main (origin/main value wins over a different working-tree
       value; missing key, invalid ref, non-string value and unparsable file -> None). In
       test_off_paths_print_one_fixed_line_and_exit_zero the "nopin" case becomes a project file with no project.ref and
@@ -203,7 +204,7 @@ verification_plan:
       loader.
     command: >-
       bin/venv-python -c "import json,os,subprocess;from scripts.settings import load;r=os.getcwd();h=json.load(open('.claude/hooks/hooks.json'))['hooks']['SessionStart'];c=[x['command'] for g in h for x in g['hooks'] if 'session_start_log_turn' in x['command']][0];e={k:v for k,v in os.environ.items() if k!='ONTHELOOP_PROJECT_SETTINGS'};e.update(CLAUDE_PLUGIN_ROOT=r+'/.claude',CLAUDE_PROJECT_DIR=r);p=subprocess.run(['bash','-c',c],env=e,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=60);print('PLUGIN',[l for l in p.stderr.splitlines() if 'project_ref=' in l]);print('LOADER',load(r).get('project.ref').value)"
-    expected: PLUGIN prints one line ending project_ref=ontheloop and LOADER prints ontheloop
+    expected: the PLUGIN list holds exactly one capture pin line whose value is ontheloop, and LOADER prints ontheloop
     fix_if: no line, two lines or a different value - fix the hook or the render
     hermetic: false
     graduation: not-applicable  # live probe needs the installed checkout, plugin root and rendered hooks.json; not a hermetic standing guard
@@ -291,6 +292,7 @@ gate_rounds:
   - {gate: plan-critique, round: 3, verdict: REVISE, blocking: 1, nits: 6, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/154635577118", findings: [{id: "6:scope[docs/contracts/project-configuration.yaml]", severity: blocking, origin: judgement, anchor: "scope[docs/contracts/project-configuration.yaml]", subject: "layers narrowing dropped with its refusal node; acceptance_criteria[1] restated; rec-6318 filed for a Decision", disposition: fixed}, {id: "5d:scope[scripts/telemetry_capture/ci_pass.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_capture/ci_pass.py]", subject: "ProjectRootNotFound returns None", disposition: applied-wording}, {id: "5d:scope[.claude/hooks/session_start_log_turn.sh]", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/session_start_log_turn.sh]", subject: "build re-reads the merged reader and records observed exit codes", disposition: build-note}, {id: "5d:tests/hooks/test_session_start_log_turn.py", severity: nit, origin: judgement, anchor: "scope[tests/hooks/test_session_start_log_turn.py]", subject: "assertion scoped to interpreter-invoking lines", disposition: applied-wording}, {id: "5d:scope[tests/hooks/test_capture_hook_registration.py]", severity: nit, origin: judgement, anchor: "scope[tests/hooks/test_capture_hook_registration.py]", subject: "two more nodes recorded as planned-change", disposition: applied-wording}, {id: "12l:phase", severity: nit, origin: mechanical, anchor: "phase", subject: "no change; closes_criteria stays empty by design", disposition: build-note}, {id: "12c-1:test_obligations[8]", severity: nit, origin: judgement, anchor: "test_obligations[8]", subject: "red before the re-render, green after, stated", disposition: applied-wording}]}
   - {gate: plan-critique, round: 4, verdict: REVISE, blocking: 1, nits: 6, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/154646136390", findings: [{id: "5d:context[Callers_of_ci_pass.project_ref_home]", severity: blocking, origin: judgement, anchor: "context[Callers of ci_pass.project_ref_home]", subject: "telemetry_send_fakes.py in scope; install_api monkeypatches project_ref_home; context corrected", disposition: fixed}, {id: "5d:scope[scripts/telemetry_capture/ci_pass.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_capture/ci_pass.py]", subject: "build re-reads the merged reader; records exit codes and duplicate-key behaviour", disposition: build-note}, {id: "9:context[Start_condition]", severity: nit, origin: judgement, anchor: "context[Start condition]", subject: "build starts after rec-5587's build merges", disposition: build-note}, {id: "10:scripts/personas/keyed_run.py", severity: nit, origin: judgement, anchor: "scope[scripts/personas/keyed_run.py]", subject: "fail-closed coupling and clone-file precedence kept as recorded", disposition: build-note}, {id: "12c:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "settings.json clause dropped from step 5's action", disposition: applied-wording}, {id: "12l:phase", severity: nit, origin: judgement, anchor: "phase", subject: "no change; closes_criteria stays empty by design", disposition: build-note}, {id: "12k:weakening_dispositions", severity: nit, origin: judgement, anchor: "weakening_dispositions", subject: "three retired flag nodes recorded as retirement", disposition: applied-wording}]}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:90a5e74828d24925880174afaeba9f6f63e70d07a22d2cbe3f4e033149cbca1e"}  # pragma: allowlist secret
+  - {gate: plan-critique, round: 5, verdict: PROCEED, blocking: 0, nits: 8, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/154658620620", findings: [{id: "5d:context[Start_condition]", severity: nit, origin: judgement, anchor: "context[Start condition]", subject: "build copies every file the merged reader reads into the throwaway checkout", disposition: build-note}, {id: "5d:verification_plan[5]", severity: nit, origin: mechanical, anchor: "verification_plan[5]", subject: "expected restated for the printed list form", disposition: applied-wording}, {id: "5d:scope[tests/telemetry_capture/test_ci_pass.py]", severity: nit, origin: mechanical, anchor: "scope[tests/telemetry_capture/test_ci_pass.py]", subject: "fixture writes only ontheloop/project.yaml", disposition: applied-wording}, {id: "5d:scope[scripts/telemetry_capture/ci_pass.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_capture/ci_pass.py]", subject: "SettingsError also returns None", disposition: applied-wording}, {id: "5d:verification_plan[2]", severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "docstring rewrites named in ci_pass and keyed_run scope", disposition: applied-wording}, {id: "6:scope[.claude/hooks/session_start_log_turn.sh]", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/session_start_log_turn.sh]", subject: "header says the exception is pending the operator's word", disposition: applied-wording}, {id: "9:context[Start_condition]", severity: nit, origin: judgement, anchor: "context[Start condition]", subject: "build starts after rec-5587's build merges; re-measure NEAR_CAP files", disposition: build-note}, {id: "5d:scope[scripts/personas/keyed_run.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/keyed_run.py]", subject: "clone-file residual kept as recorded", disposition: build-note}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
