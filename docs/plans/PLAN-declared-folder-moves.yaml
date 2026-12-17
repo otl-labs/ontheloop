@@ -27,10 +27,13 @@ scope:
     model (read by attribute or key), so validate_scope_boundary passes doc.scope as it is and rec-6325 passes parsed
     plan dicts. load_rule(contract, capabilities) reads refused_roots and record_roots from the
     sanction row whose trigger.kind is declared_directory_move (two or more such rows: None, fail closed, and the
-    caller's NOTE names the duplicates), and boundary_patterns from the executor capabilities
+    caller's NOTE names the duplicates; one row whose trigger.refused_roots or trigger.record_roots is absent, not a
+    list, empty or holding anything but non-empty strings: None, fail closed, with a NOTE naming the field), and
+    boundary_patterns from the executor capabilities
     file (Decision 117's list; absent row, absent list or bad shape: None, so no move is honoured); rule_at(root, ref)
     reads both files at a git ref (`git show <ref>:<path>`, paths from contract_rel and role_rel("executor_capabilities"))
-    and calls load_rule; a ref that does not resolve raises DirectoryMoveReadError, a file absent at a good ref gives None. refusal(move, rule, base, head)
+    and calls load_rule; a ref that does not resolve, or a file present at the ref that does not parse as YAML, raises
+    DirectoryMoveReadError (one finding through evaluate); a file absent at a good ref gives None. refusal(move, rule, base, head)
     returns the reason a move is refused, or None: from_dir or to_dir under a refused root (each folder is tested on its
     own, so a move into scripts/ or tests/ is refused like a move out of them), one folder inside the other, a path
     under to_dir present at base, or a path under from_dir present at head. pairs(base, head, moves, rule) takes two
@@ -48,8 +51,9 @@ scope:
     in /, exact otherwise) and outside move.kept_in (exact). Git read failure fails closed: tree_entries or
     worktree_entries returning a non-zero git status raise DirectoryMoveReadError, and stale_hits raises it on a git grep
     status above 1 (1 means no match); none of the readers returns an empty result for a failed read.
-    evaluate(root, base, scope_rows) is the one entry the scope check calls: it runs rule_at(root, base),
-    declared_moves, tree_entries(base), worktree_entries, refusal, pairs and stale_hits and returns
+    evaluate(root, base, scope_rows) is the one entry the scope check calls: it runs declared_moves first and, when no
+    row carries moved_to, returns ([], [], []) before any git read, so a plan without a move is checked exactly as
+    today; otherwise it runs rule_at(root, base), tree_entries(base), worktree_entries, refusal, pairs and stale_hits and returns
     (sanctioned paths, notes, findings); it catches DirectoryMoveReadError into one finding naming the git command and
     sanctions nothing for that move, so the git-failure branch lives here and test_directory_moves.py covers it.
 - file: scripts/checks/verification/validate_scope_boundary.py
@@ -77,7 +81,8 @@ scope:
     docs/contracts/implement-scope-boundary.yaml` (Decision 282). Only sanction_rows, sanction_row_eligibility and
     amendment_log change: invariants and deviation_trigger (the gated keys,
     approval-routing.yaml) are untouched. The file stays at or under its 500-line cap (tests/test_scope_boundary_contract.py;
-    446 effective lines and 37089 of 49152 bytes at this plan's base; main has since grown it by 4 lines, so the build re-measures).
+    446 effective lines and 37089 of 49152 bytes on this branch per plan_obligations, headroom 54; main's copy is 4 lines
+    longer since a9e7d10d; the new row, eligibility clause and log entry add about 28; the build re-measures on main).
 - file: scripts/roadmap/plan_scope_entry.py
   action: Create
   purpose: >-
@@ -117,7 +122,9 @@ scope:
     validate_test_coverage applies: test_tree_entries_reads_mode_and_blob, test_worktree_entries_hash_untracked_and_modes,
     test_rule_at_reads_both_files_at_ref, test_stale_hits_match_folder_not_prefix_sibling,
     test_git_read_failure_raises, test_evaluate_reports_git_read_failure (an unresolvable base ref gives one finding and
-    no sanctioned path), test_duplicate_rule_rows_honour_no_move.
+    no sanctioned path), test_duplicate_rule_rows_honour_no_move, test_rule_row_malformed_lists_honour_no_move (absent,
+    non-list, empty and non-string lists each give None; an unparseable base contract gives one finding),
+    test_evaluate_without_moves_reads_nothing.
 - file: tests/checks/verification/validate_scope_boundary/test_directory_move_row.py
   action: Create
   purpose: >-
@@ -140,8 +147,10 @@ scope:
     The mirror test of scripts/roadmap/plan_scope_entry.py (test_coverage_checker.map_source_to_test), driven through
     PlanDocument:
     test_valid_move_rows_validate, test_moved_to_needs_delete_folder_row, test_moved_to_needs_matching_create_row,
-    test_nested_or_equal_folders_refused, test_unsafe_folder_refused, test_kept_in_needs_moved_to,
-    test_unset_fields_are_omitted_from_dump.
+    test_nested_or_equal_folders_refused, test_unsafe_folder_refused (absolute, empty, .., glob characters and a
+    moved_to without its trailing /), test_kept_in_needs_moved_to, test_kept_in_entry_shape_refused (an entry ending
+    in / or holding a glob character), test_unset_fields_are_omitted_from_dump; together they execute every refusal
+    in scope_move_errors, as the 100% per-file floor needs.
 closes_criteria: []
 bundled_recommendations: [rec-6324]
 followon_recs: []
@@ -198,10 +207,12 @@ verification_plan:
     tests/checks/verification/test_directory_moves.py::test_git_read_failure_raises
     tests/checks/verification/test_directory_moves.py::test_evaluate_reports_git_read_failure
     tests/checks/verification/test_directory_moves.py::test_duplicate_rule_rows_honour_no_move
-  expected: exit 0, 19 passed, no skip
+    tests/checks/verification/test_directory_moves.py::test_rule_row_malformed_lists_honour_no_move
+    tests/checks/verification/test_directory_moves.py::test_evaluate_without_moves_reads_nothing
+  expected: exit 0, 21 passed, no skip
   fix_if: a node fails; fix directory_moves.py, never the assertion
   hermetic: true
-  expected_literals: [19 passed]
+  expected_literals: [21 passed]
   graduation: graduate
   graduation_check_id: directory-move-pair-rule
 - step: 3
@@ -215,11 +226,12 @@ verification_plan:
     tests/test_plan_scope_entry.py::test_nested_or_equal_folders_refused
     tests/test_plan_scope_entry.py::test_unsafe_folder_refused
     tests/test_plan_scope_entry.py::test_kept_in_needs_moved_to
+    tests/test_plan_scope_entry.py::test_kept_in_entry_shape_refused
     tests/test_plan_scope_entry.py::test_unset_fields_are_omitted_from_dump
-  expected: exit 0, 7 passed, no skip
+  expected: exit 0, 8 passed, no skip
   fix_if: a node fails; fix plan_scope_entry.py or plan_document.py, never the assertion
   hermetic: true
-  expected_literals: [7 passed]
+  expected_literals: [8 passed]
   graduation: graduate
   graduation_check_id: plan-scope-moved-to-shape
 - step: 4
@@ -382,6 +394,18 @@ gate_rounds:
   - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "obligation behaviour text narrowed to pairing", disposition: applied-wording}
   - {id: "5c:scope[scripts/roadmap/plan_scope_entry.py]", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_scope_entry.py]", subject: "declared_moves reads only Delete rows whose file ends in / and ignores any other moved_to", disposition: build-note}
   - {id: "10:context[Selection breadth]", severity: nit, origin: judgement, anchor: "context[Selection breadth]", subject: "re-measure selection breadth after the build; on a breach split the plan-schema half as a child rec", disposition: build-note}
+- gate: plan-critique
+  round: 5
+  verdict: REVISE
+  blocking: 1
+  nits: 4
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/154694425608
+  findings:
+  - {id: "5c:scope[scripts/checks/verification/directory_moves.py]", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/verification/directory_moves.py]", subject: "state the outcome of malformed rule-row lists and an unparseable base YAML, with a node", disposition: fixed}
+  - {id: "5d:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "evaluate returns before any git read when no row carries moved_to", disposition: fixed}
+  - {id: "5d:test_obligations[3]", severity: nit, origin: judgement, anchor: "test_obligations[3]", subject: "name the node for the kept_in entry-shape refusal so the mirror covers every refusal", disposition: fixed}
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "keep closes_criteria empty: groundwork slice; rec-6113 flips c45", disposition: build-note}
+  - {id: "12n:scope[docs/contracts/implement-scope-boundary.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/implement-scope-boundary.yaml]", subject: "line-count clause states the branch measurement, main's 4-line delta and the projected addition", disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
