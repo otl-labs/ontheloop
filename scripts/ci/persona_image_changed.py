@@ -17,9 +17,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from scripts.paths import PathRoleError, ProjectRootNotFound, resolve, role_rel
+from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
 
-_REPO = Path(__file__).resolve().parents[2]
 EXTRA = (
     "scripts/ci/persona_image_changed.py",
     "src/persona_hosts/",
@@ -33,7 +32,7 @@ _SECTION = re.compile(r"^  (files|copy):\s*$")
 
 
 def pin_rel() -> str:
-    return role_rel("persona_image", resolve(_REPO))
+    return role_rel("persona_image")
 
 
 def parse_inputs(text: str) -> list[str]:
