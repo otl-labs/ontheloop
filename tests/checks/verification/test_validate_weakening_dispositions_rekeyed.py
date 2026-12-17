@@ -41,7 +41,7 @@ def _judge(root: Path, base: str) -> list[str]:
 
 def _repo(tmp_path: Path, *, implemented: object, entries: list[dict] | None = None) -> tuple[Path, str]:
     root = tmp_path / "repo"
-    base = init_repo(root, {"tests/t.py": STRONG_TEST})
+    init_repo(root, {"tests/t.py": STRONG_TEST})
     extra = {"implementation_declared": implemented} if implemented is not None else {}
     write_plan(root, PLAN, entries or [], **extra)
     return root, commit_all(root, "plan")
