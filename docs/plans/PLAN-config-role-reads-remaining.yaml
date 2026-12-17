@@ -1,0 +1,326 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: config-role-reads-remaining
+intent: >-
+  The eight remaining modules that can read their config file through its path role today stop typing the path: the
+  five data-quality checks that join the data_quality folder role to a file name read the file's own role
+  (data_quality_ops, source_registry), and the deploy gate, the DuckLake input record and the persona-image CI step read
+  persona_image and ducklake_version through scripts.paths at call time. The persona-image CI step now runs after the
+  fast-tier install as a module, so it can import the resolver. Behaviour-neutral, no file moves, nothing under config/
+  or src/ changes (rec-6160, T4.40 c42; rec-6300 takes the rest of the tree to zero and flips c42).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-config-role-reads-remaining.yaml
+phase: T4.40 (c42 groundwork; closes no criterion, rec-6300 flips c42)
+cites: [dec:301]
+amends: []
+introduces: []
+scope:
+- file: scripts/checks/contracts/_ops_rule_bindings.py
+  action: Modify
+  purpose: >-
+    _ops_yaml_errors (line 94) reads root / role_rel("data_quality_ops") instead of joining role_rel("data_quality") to
+    "ops.yaml". Same file today, so behaviour is unchanged.
+  new_imports: []
+- file: scripts/checks/contracts/validate_persona_contracts.py
+  action: Modify
+  purpose: >-
+    _registry_ids (line 197) reads root / role_rel("source_registry"); the unreadable message (line 215) names
+    role_rel('source_registry'), giving byte-identical text. Net zero lines (469 of 500 SLOC today); rec-5706 (decompose
+    before a growing edit) is untouched.
+  new_imports: []
+- file: scripts/checks/contracts/validate_write_time_enforcement_conformance.py
+  action: Modify
+  purpose: >-
+    _load (line 330) reads root / role_rel("data_quality_ops"); the "names table" message (line 323) names
+    role_rel('data_quality_ops') instead of the typed path (byte-identical text, and it follows a later move).
+  new_imports: []
+- file: scripts/checks/ops_governance/validate_dq_manifest_gate.py
+  action: Modify
+  purpose: >-
+    ops_yaml_path (line 25) is role("data_quality_ops"); the two skip messages (lines 30, 37) name
+    role_rel('data_quality_ops') (byte-identical text). decisions_dir stays role("data_quality") / "decisions": that
+    folder has no role of its own and the guard does not count it.
+  new_imports: []
+- file: scripts/checks/ops_governance/validate_pydantic_yaml_drift.py
+  action: Modify
+  purpose: >-
+    yaml_path (line 98) is paths.role("data_quality_ops") and the not-found message (line 100) names
+    paths.role_rel('data_quality_ops') (byte-identical text).
+  new_imports: []
+- file: scripts/ci/deploy_gate.py
+  action: Modify
+  purpose: >-
+    _persona_required (lines 253-254) takes the pin's repository path from the persona_image role:
+    paths = importlib.import_module("scripts.paths"), then paths.role_rel("persona_image", paths.resolve(ROOT)), so the
+    role table comes from the gate's own checkout as _load_pin's ROOT does. The import stays inside the function (the
+    module top stays standard-library only; test_module_imports_only_stdlib is not edited). A PathRoleError or
+    ProjectRootNotFound becomes GateError("persona image pin role unreadable: ..."), the way _load_pin turns its errors
+    into GateError, so the persona channel fails closed with one attributed line. Only resolve reaches this function, and
+    every workflow that runs resolve installs pyyaml first (persona-image-publish.yml, deploy-gate.yml).
+  new_imports: [scripts.paths]
+- file: scripts/ci/ducklake_inputs.py
+  action: Modify
+  purpose: >-
+    The LAYER_INPUT constant (line 35) becomes layer_input() -> str, returning
+    role_rel("ducklake_version", resolve(_REPO)) through a function-local `from scripts.paths import resolve, role_rel`,
+    with _REPO = Path(__file__).resolve().parents[2]; the module stays importable without pyyaml and nothing resolves at
+    import. record_inputs (line 105) and _attribute_layer (lines 135, 137) each call it once into a local. A role error
+    propagates and fails the artifact step loudly (the composite action runs python3 -m scripts.ci.ducklake_artifacts
+    after pip install pyyaml, from a full checkout, so the resolver has its project file). The docstring is unchanged
+    (still pure, no network).
+  new_imports: [scripts.paths]
+- file: scripts/ci/persona_image_changed.py
+  action: Modify
+  purpose: >-
+    The PIN constant (line 19) goes. pin_rel() -> str returns role_rel("persona_image", resolve(_REPO)) with
+    _REPO = Path(__file__).resolve().parents[2] and a module-level `from scripts.paths import PathRoleError,
+    ProjectRootNotFound, resolve, role_rel` (the module now runs after the install, below). EXTRA keeps its other six
+    entries and loses PIN; decide() reads root / pin_rel() inside its existing try, adds PathRoleError and
+    ProjectRootNotFound to the caught errors (fail closed: run=true with reason "error: <type>"), and matches against
+    [*inputs, pin, *EXTRA]. The minimal line parser stays: config/persona_image.yaml's header names this module as one of
+    its line-level readers, and editing that file would rebuild the persona image. The docstring's usage line and its
+    stale "stdlib only ... runs before any install" sentence are rewritten: it runs as python -m after pr-validate's
+    fast-tier install (ci.yml installs requirements-fast first) and reads the pin through its role.
+  new_imports: [scripts.paths]
+- file: .github/workflows/ci.yml
+  action: Modify
+  purpose: >-
+    The "Persona image inputs changed?" step (line 88) runs
+    python -m scripts.ci.persona_image_changed --base ${{ github.event.pull_request.base.sha }} instead of
+    python3 -I scripts/ci/persona_image_changed.py (the script path form cannot import scripts.paths; -I adds no
+    isolation here, since the step already runs after this PR's own --pre run of its own code). Same step name, id,
+    position and outputs.
+- file: tests/checks/hygiene/test_config_role_reads_converted.py
+  action: Create
+  purpose: >-
+    rec-6160's acceptance module, on the precedent of tests/checks/hygiene/test_config_role_reads.py's CONVERTED test.
+    A CONVERTED tuple names the eight source modules above; test_converted_modules_hold_no_roled_literal loads the
+    guard's head tables with _config_role_reads._load(repo, None) and asserts module_sites(...) is empty for every
+    module (red before: each holds one site today). test_converted_modules_are_shipping_scans asserts each named module
+    exists, is under _repo_paths.TREES and is not Lambda-packaged, so the zero cannot come from the guard skipping it.
+- file: tests/ci/test_persona_image_changed.py
+  action: Modify
+  purpose: >-
+    test_conformance_suite_direct_inputs_trigger_the_step builds its inputs from the role (role("persona_image") for
+    the read, [script.pin_rel(), *script.EXTRA] for the match); test_line_parser_matches_yaml_safe_load_on_the_live_pin
+    reads role("persona_image"). test_ci_step_shape also asserts the decide step's run starts with
+    "python -m scripts.ci.persona_image_changed --base " and holds no "python3 -I". New nodes:
+    test_pin_follows_the_role (script.role_rel patched to name config/moved/persona_image.yaml; a tmp repo with the pin
+    there triggers on a change to that file and still skips an unrelated path) and test_pin_role_error_fails_closed
+    (parametrized over PathRoleError and ProjectRootNotFound, script.role_rel patched to raise; decide returns
+    (True, "error: <name>")). Every existing node id is kept (two graduated registry entries name nodes here).
+- file: tests/ci/test_deploy_gate_persona_role.py
+  action: Create
+  purpose: >-
+    New module beside test_deploy_gate.py (that file sits 9 SLOC under its cap and another unbuilt plan edits it).
+    test_persona_required_follows_the_role: scripts.paths.role_rel patched to return config/moved/persona_image.yaml;
+    _persona_required() holds that path and not config/persona_image.yaml. test_persona_required_role_error_is_gate_error
+    (parametrized over PathRoleError and ProjectRootNotFound, role_rel patched to raise): raises GateError naming the
+    role. _load_pin is patched to a stub carrying a dockerfile so neither node reads the pin file.
+- file: tests/test_ducklake_inputs.py
+  action: Modify
+  purpose: >-
+    The LAYER_INPUT import (line 14) goes; test_attribute_layer_input_moved expects role_rel("ducklake_version") from
+    scripts.paths (the role table, not the object under test). New node test_layer_input_follows_the_role: with
+    scripts.paths.role_rel patched to map ducklake_version to config/moved/version.yaml and a tmp repo tracking that
+    file, the layer artifact's recorded inputs are keyed by that path and a move of it attributes as moved.
+closes_criteria: []
+bundled_recommendations: [rec-6160]
+followon_recs: [rec-6298, rec-6299, rec-6300]
+infrastructure_dependencies: []
+acceptance_criteria:
+- rec-6160's acceptance holds - the eight converted modules carry no counted literal or folder-role join (tests/checks/hygiene/test_config_role_reads_converted.py, VP 3).
+- Each converted reader follows its role when the role row moves (the new follow-the-role nodes), and a role error fails closed (deploy gate GateError, persona-image step run=true) or fails loudly (DuckLake input record).
+- pr-validate's persona-image step runs as python -m after the fast-tier install, keeps its name, id, order and outputs, and on this build's own diff reports run=true (VP 4).
+- The guard's census drops by eight, to at most 37 (VP 4).
+- Every user-visible message the five data-quality checks print is byte-identical, and nothing under config/ or src/ changes, so nothing deploys and no persona image rebuilds (VP 4).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The new and changed nodes pass and the coverage checker finds no gap in the changed sources.
+  command: >-
+    bin/venv-python -m pytest -q tests/checks/hygiene/test_config_role_reads_converted.py tests/ci/test_persona_image_changed.py
+    tests/ci/test_deploy_gate_persona_role.py tests/test_ducklake_inputs.py && bin/venv-python -m scripts.test_coverage_checker
+    --check-tests --check-coverage --files scripts/ci/deploy_gate.py scripts/ci/ducklake_inputs.py
+    scripts/ci/persona_image_changed.py scripts/checks/contracts/_ops_rule_bindings.py
+    scripts/checks/contracts/validate_persona_contracts.py scripts/checks/contracts/validate_write_time_enforcement_conformance.py
+    scripts/checks/ops_governance/validate_dq_manifest_gate.py scripts/checks/ops_governance/validate_pydantic_yaml_drift.py
+  expected: >-
+    exit 0, no failure, error or skip, and the coverage checker reports no gap. It maps no test for the three
+    scripts/ci sources, so for those its clean report is not coverage evidence; the named nodes carry it
+  fix_if: a node fails or a changed line is uncovered; fix the source or add the case, never the assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: whole-file re-run of test files this plan creates or modifies; pr-validate already selects them
+- step: 2
+  phase: pre-deploy
+  action: >-
+    Red-before - the acceptance node and the two follow-the-role nodes fail against the merge-base sources, and no
+    merge-base node id of a modified test file is lost.
+  command: >-
+    git fetch origin main --quiet && R=$(pwd) && B=$(git merge-base HEAD origin/main) && W=$(mktemp -d)
+    && git worktree add --detach "$W" "$B" --quiet
+    && T="tests/ci/test_persona_image_changed.py tests/test_ducklake_inputs.py"
+    && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest --collect-only -q -p no:cacheprovider $T | grep '::' | sort > "$W.base")
+    && PYTHONDONTWRITEBYTECODE=1 bin/venv-python -m pytest --collect-only -q -p no:cacheprovider $T | grep '::' | sort > "$W.head"
+    && echo "lost=$(comm -23 "$W.base" "$W.head" | wc -l)"
+    && cp tests/checks/hygiene/test_config_role_reads_converted.py "$W/tests/checks/hygiene/"
+    && cp tests/ci/test_persona_image_changed.py "$W/tests/ci/" && cp tests/test_ducklake_inputs.py "$W/tests/"
+    && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -p no:cacheprovider -q
+    tests/checks/hygiene/test_config_role_reads_converted.py::test_converted_modules_hold_no_roled_literal; echo "accept_rc=$?")
+    ; (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -p no:cacheprovider -q
+    tests/ci/test_persona_image_changed.py::test_pin_follows_the_role; echo "pin_rc=$?")
+    ; (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -p no:cacheprovider -q
+    tests/test_ducklake_inputs.py::test_layer_input_follows_the_role; echo "layer_rc=$?")
+    ; git worktree remove --force "$W"; rm -f "$W.base" "$W.head"
+  expected: >-
+    lost=0 prints; the acceptance run reports 1 failed (eight modules with one site each); the pin and layer runs each
+    fail (no role attribute to patch, or the literal ignores the patched role) and accept_rc, pin_rc and layer_rc print
+    nonzero; the worktree is removed and the checkout is untouched
+  fix_if: >-
+    lost is above 0 (a node id was renamed or dropped: restore it), or a node passes on the merge base (it does not
+    discriminate: tighten it)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
+- step: 3
+  phase: pre-deploy
+  action: rec-6160's acceptance holds, node by node.
+  command: >-
+    bin/venv-python -m pytest -q
+    tests/checks/hygiene/test_config_role_reads_converted.py::test_converted_modules_hold_no_roled_literal
+    tests/checks/hygiene/test_config_role_reads_converted.py::test_converted_modules_are_shipping_scans
+    tests/ci/test_persona_image_changed.py::test_ci_step_shape
+  expected: exit 0, three nodes passed
+  fix_if: a literal or join remains, or the step shape differs; fix the source, never re-spell a path to dodge the scan
+  hermetic: true
+  graduation: waive
+  graduation_waiver_reason: >-
+    the nodes run in the full tier, and the guard's shrink-only leg already refuses any regrowth per module on every PR;
+    a registry row would duplicate both
+- step: 4
+  phase: pre-deploy
+  action: >-
+    Every touched suite passes whole, the real step module runs as CI runs it, the census dropped by eight, and nothing
+    under config/ or src/ changed.
+  command: >-
+    bin/venv-python -m pytest -q tests/checks/contracts/test__ops_rule_bindings.py
+    tests/checks/contracts/test_validate_persona_contracts.py tests/checks/contracts/test_validate_write_time_enforcement_conformance.py
+    tests/checks/contracts/test_contracts_domain_reads_through_resolver.py tests/checks/ops_governance/test_validate_dq_manifest_gate.py
+    tests/checks/ops_governance/test_validate_pydantic_yaml_drift.py tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py
+    tests/checks/contracts/test_persona_image_channel.py tests/ci/test_deploy_gate.py tests/test_ducklake_artifacts.py tests/test_ducklake_attribution.py
+    tests/checks/hygiene/test_config_role_reads.py
+    && git fetch origin main --quiet && B=$(git merge-base HEAD origin/main)
+    && bin/venv-python -m scripts.ci.persona_image_changed --base "$B" | tee /tmp/pic.txt
+    && grep -q '^PERSONA-IMAGE-CONFORMANCE run=true reason=changed ' /tmp/pic.txt
+    && N=$(bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots --census | sed -n 's/^config role reads: //p')
+    && test -n "$N" && test "$N" -le 37 && echo "reads=$N"
+    && git diff --quiet "$B" -- config src && echo unchanged
+  expected: >-
+    exit 0; the step module prints one PERSONA-IMAGE-CONFORMANCE run=true line naming a changed input (the module itself
+    changed); reads= prints at most 37; unchanged prints
+  fix_if: >-
+    a suite fails (fix the source, never the assertion); the module errors on import or role resolution (fix the read,
+    CI runs it this way); reads above 37 (a site was missed); a config/ or src/ file differs (revert it)
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: moment claim (the census count and the step's verdict depend on this PR's diff)
+- step: 5
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: >-
+    run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+    timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/checks/contracts/_ops_rule_bindings.py
+  behavior: reads ops.yaml through its own role, no folder join
+  verification_step: 3
+  test_selector: tests/checks/hygiene/test_config_role_reads_converted.py::test_converted_modules_hold_no_roled_literal
+  red_green_expectation: red before (one folder-role join), green after
+- source: scripts/checks/contracts/validate_persona_contracts.py
+  behavior: reads source_registry.yaml through its own role, no folder join
+  verification_step: 3
+  test_selector: tests/checks/hygiene/test_config_role_reads_converted.py::test_converted_modules_hold_no_roled_literal
+  red_green_expectation: red before (one folder-role join), green after
+- source: scripts/checks/contracts/validate_write_time_enforcement_conformance.py
+  behavior: reads ops.yaml through its own role, no folder join
+  verification_step: 3
+  test_selector: tests/checks/hygiene/test_config_role_reads_converted.py::test_converted_modules_hold_no_roled_literal
+  red_green_expectation: red before (one folder-role join), green after
+- source: scripts/checks/ops_governance/validate_dq_manifest_gate.py
+  behavior: reads ops.yaml through its own role, no folder join
+  verification_step: 3
+  test_selector: tests/checks/hygiene/test_config_role_reads_converted.py::test_converted_modules_hold_no_roled_literal
+  red_green_expectation: red before (one folder-role join), green after
+- source: scripts/checks/ops_governance/validate_pydantic_yaml_drift.py
+  behavior: reads ops.yaml through its own role, no folder join
+  verification_step: 3
+  test_selector: tests/checks/hygiene/test_config_role_reads_converted.py::test_converted_modules_hold_no_roled_literal
+  red_green_expectation: red before (one folder-role join), green after
+- source: scripts/ci/deploy_gate.py
+  behavior: the persona channel's required pin path follows the role; a role error is a GateError
+  verification_step: 1
+  test_selector: tests/ci/test_deploy_gate_persona_role.py::test_persona_required_follows_the_role
+  red_green_expectation: red before (the literal ignores the patched role), green after
+- source: scripts/ci/ducklake_inputs.py
+  behavior: the layer's recorded input follows the ducklake_version role
+  verification_step: 1
+  test_selector: tests/test_ducklake_inputs.py::test_layer_input_follows_the_role
+  red_green_expectation: red before (the LAYER_INPUT literal ignores the patched role), green after
+- source: scripts/ci/persona_image_changed.py
+  behavior: the pin is read and matched through its role; a role error fails closed
+  verification_step: 1
+  test_selector: tests/ci/test_persona_image_changed.py::test_pin_follows_the_role
+  red_green_expectation: red before (no role_rel attribute to patch), green after
+- source: .github/workflows/ci.yml
+  behavior: the persona-image step runs the module after the install, same name, id and order
+  verification_step: 3
+  test_selector: tests/ci/test_persona_image_changed.py::test_ci_step_shape
+  red_green_expectation: red before (the step runs python3 -I with the script path), green after
+constraints:
+- No file moves and no edit under config/ or src/, so nothing deploys and the persona image does not rebuild.
+- Nothing resolves a role at module import (AGENTS.md Safety); deploy_gate.py's module top stays standard-library only.
+- Every message text the five data-quality checks print stays byte-identical.
+- 'Every existing test node id is kept; graduated registry entries naming edited test files stay valid and are not edited (persona-image-twin-ci-step, conformance-suite-selection-trigger and any other plan_obligations names).'
+- validate_persona_contracts.py gains no line (rec-5706); a crossing in any file decomposes, never raises (Decision 128).
+- Each weakening candidate the build's diff raises is recorded in this plan's weakening_dispositions in the build PR (planned-change, citing an acceptance criterion); never weaken an assertion to pass (Decision 235).
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Approach and approval - /mnt/project-files/config-layout/rec-6160/APPROACH.md, consult advisor-brief/ADVICE.md; operator 2026-12-17 18:40Z "2, write the plan" (cmsg_019GBYnhojQGNk2utARyFZJhKuu2jB77iDG75CXpAq8N8M): all config paths go through path-roles.yaml, protection lists included once path-roles.yaml and scripts/paths/ are owner-protected (rec-6299). No gated wording in this plan.'
+- 'Census - main 33fa5eed: 45 sites in 38 modules (validate_file_location_roots --census). This plan removes 8 (one per module). Of the rest, 19 sit in modules merged-unbuilt plans rewrite (rec-6022, rec-6026, rec-5950, rec-5960, rec-6113) and the remainder go to the follow-ons below. List - /mnt/project-files/config-layout/rec-6160/CENSUS-main-7ed922cd.txt.'
+- 'Follow-ons (filed 2026-12-17, read back) - rec-6297 egress floor gets resolved config (offered to Agents in GitHub); rec-6298 Terraform trusted-plan overlay gets resolved config; rec-6299 owner protection for path-roles.yaml + scripts/paths/, then protection lists read through roles (needs rec-6026 base_role_rel); rec-6300 RegistrySpec users, revision reads, data_quality_models, SWEEP_PINS and the whole-tree zero test that flips c42.'
+- 'Left to other owners - both config/aws-region reads go to rec-5587, which deletes that file and its role (agreed with its planner 2026-12-15); context_docs.py read is in the rec-5953 plan (coordinator routed its amendment).'
+- 'Settled with notice - (1) persona_image_changed converts instead of keeping a held-equal copy: its "runs before any install" premise is stale (ci.yml installs requirements-fast before the step), and -I gives no isolation over code the same job already runs; the consult named -I as the only real constraint. (2) ducklake_inputs and deploy_gate resolve the role table from their own checkout (module-anchored root), as producer.py does in PLAN-ops-schema-remaining-readers-onto-roles; both run only after pyyaml is installed from a full checkout. (3) The persona line parser stays (the pin header names it as a reader; editing the pin rebuilds the image). (4) Scout spirit:281 - scripts/paths/ and path-roles.yaml are not added to persona_image_changed''s EXTRA: a row move of the pin puts both pin paths in the diff (--no-renames), which trigger; a broken resolver fails closed (run=true); adding them would run the 15-minute conformance suite on every role-row PR for no image input. rec-6299 puts path-roles.yaml under owner review. (5) The deploy gate reads the persona_image row before rec-6299 protects path-roles.yaml; the tuple only decides pre-channel skips (scout, low stakes).'
+- 'Selection breadth - selection_budget on this scope (2026-12-17, main 33fa5eed): n_selected 297, test half 263.1-1002.5s of 1002s, breadth_waived declared. ci.yml alone selects 43 tests; it stays in this plan because the step change is what lets persona_image_changed read the role.'
+- 'Red-overlap deferral - red_overlap exit 1 (2026-12-17), blocked by rec-5906 and rec-6261, each slo_breached with shared paths none. This plan repairs neither. Past the SLO they alarm rather than block (Decision 254 cl.6); the build hand-off waits for a green main full tier (Decision 163) or the operator override.'
+- 'Unbuilt plans scoping the same files (plan_obligations, 2026-12-17) - PLAN-batched-main-validate-vehicle and PLAN-main-validate-timeout-and-unbuffered-log (ci.yml), PLAN-plan-critic-turn-budget (validate_persona_contracts.py), PLAN-telemetry-content-edit-hook (deploy_gate.py): whichever builds second rebases; the edits here are single lines.'
+- Not Lambda-packaged - no scope file matches lambda_manifest --list-patterns; nothing under src/ or config/ is in scope.
+- 'Workflow edit - ci.yml is not under CODEOWNERS; it is a boundary_patterns path (executor self-modification list), which binds the retired executor loop, not a dispatched build.'
+- 'Decision-scout verdict + CITE list (verbatim decision ids) - round 1 FLAGS_FOUND (one NOTE, spirit:281, settled with notice (4) above). CITE dec:301. RELATED dec:295, 224, 292, 99, 296, 254, 226, 283, 249, 128, 130, 235, 181, 117, 162, 79, 65. Decisions triaged: 255 of 255. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.4 3/5.'
+- 'Note for rec-6299 and rec-6300 (scout) - Decision 301 cl.5 ends "Other files keep literal paths"; reading every config path through roles (the operator''s 2026-12-17 choice) needs an amending entry or a dated note when those plans are written.'
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:eddf3eebcb84ff1b0cb8a4f0fb4826eae4e6a501e130eba05a3d0a1b04126dfa
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- The five data-quality modules read their file roles (data_quality_ops, source_registry); messages unchanged.
+- deploy_gate._persona_required reads the persona_image role in-function, role errors become GateError.
+- ducklake_inputs.layer_input() replaces LAYER_INPUT; persona_image_changed.pin_rel() replaces PIN; ci.yml runs the module.
+- The new acceptance module, the new nodes and the test edits as scope says.
+- Execute Verification Plan - run each step; loop until pass (Decision 55).
+- 'Report: what was implemented, verification results'
