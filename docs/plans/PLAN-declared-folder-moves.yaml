@@ -1,0 +1,289 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: declared-folder-moves
+intent: >-
+  A plan can declare that a whole folder moves: a Delete scope row on the old folder carrying moved_to, plus a Create row
+  on the new folder. Each file that moves with the same relative path, bytes and mode is then admitted by the scope check
+  as a pair instead of two scope rows, and after the move the old folder path may stay only in record files and the
+  files the row names. The pair rule lives in one module, so the persona listing half (rec-6325) reuses it. This lets the
+  verification registry move (rec-6113, T4.40 c45, 2,035 files) declare its move in two rows (rec-6324, a split of
+  rec-6316).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-declared-folder-moves.yaml
+phase: T4.40 (c45 groundwork; closes no criterion, rec-6113 flips c45)
+cites: [dec:59, dec:117, dec:128, dec:235, dec:247, dec:282]
+amends: []
+introduces: []
+scope:
+- file: scripts/checks/verification/directory_moves.py
+  action: Create
+  purpose: >-
+    The one pair rule. Pure functions plus git readers, no GitHub client. Move(from_dir, to_dir, kept_in) and
+    declared_moves(scope_rows) read the scope rows that carry moved_to (raw mappings, so a parsed plan dict and a
+    PlanDocument dump both work). load_rule(contract, capabilities) reads refused_roots and record_roots from the
+    sanction row whose trigger.kind is declared_directory_move, and boundary_patterns from the executor capabilities
+    file (Decision 117's list; absent row, absent list or bad shape: None, so no move is honoured); rule_at(root, ref)
+    reads both files at a git ref (`git show <ref>:<path>`, paths from contract_rel and role_rel("executor_capabilities"))
+    and calls load_rule. refusal(move, rule, base, head)
+    returns the reason a move is refused, or None: a folder under a refused root, one folder inside the other, a path
+    under to_dir present at base, or a path under from_dir present at head. pairs(base, head, moves, rule) takes two
+    mappings path -> (mode, blob id) and returns, per move that is not refused, the paired paths: base path from_dir+rel
+    with to_dir+rel present at head, from_dir+rel absent at head, to_dir+rel absent at base, equal (mode, blob id), and
+    neither path containing a boundary_patterns entry (substring, as scripts/ops_portal/risk_scoring.py matches them);
+    such a file is left unpaired and needs its own two scope rows.
+    tree_entries(root, ref, dirs) reads `git ls-tree -r <ref> -- <dirs>`; worktree_entries(root, dirs) lists the files
+    git does not ignore under dirs (`git ls-files -c -o --exclude-standard`, existing on disk), blob ids by one
+    `git hash-object --stdin-paths` call and mode from lstat (120000 symlink, 100755 executable, else 100644).
+    stale_hits(root, move, rule) runs `git grep -l -F --untracked -e <from_dir without its trailing slash>` and returns
+    the hits outside record_roots (prefix for an entry ending in /, exact otherwise) and outside move.kept_in (exact).
+- file: scripts/checks/verification/validate_scope_boundary.py
+  action: Modify
+  purpose: >-
+    _row_derived_paths gains the declared_directory_move kind. The rule comes from rule_at(root, base), never from the
+    working tree, so a diff cannot widen record_roots or narrow refused_roots for itself. For each resolved plan's moves:
+    base entries from tree_entries(base), head entries from worktree_entries, both over the two folders; pairs() are the
+    derived sanctioned paths. A refused move prints a NOTE naming the reason and sanctions nothing (its files fall through
+    to the ordinary STOP); no rule at base prints a NOTE and honours no move. For each move that is not refused, every
+    stale_hits() path appends one finding naming the file and the old folder; this is the kind's only append to failed.
+    Module docstring gains one paragraph on the kind.
+  new_imports: [scripts.checks.verification.directory_moves]
+- file: docs/contracts/implement-scope-boundary.yaml
+  action: Modify
+  purpose: >-
+    New sanction_rows row declared_directory_move (trigger.kind declared_directory_move; trigger.refused_roots
+    [.claude/, .claude-plugin/, .github/, bin/, migrations/, packages/, scripts/, src/, terraform/, tests/]; trigger.record_roots [audits/, docs/audit-prompts/,
+    docs/plans/, docs/DECISIONS.md, docs/DECISIONS_ARCHIVE.md, docs/ROADMAP-PLATFORM-ARCHIVE.yaml,
+    docs/decisions-index.json]; purpose says how a plan declares a move, that the lists are read at the diff base, and
+    that the rule lives in directory_moves.py; sanctions.description names the pair). One new amendment_log entry; run
+    `bin/venv-python -m scripts.checks.contracts.amendment_compact --check` afterwards and apply any compaction it selects
+    (Decision 282). Only sanction_rows and amendment_log change: invariants and deviation_trigger (the gated keys,
+    approval-routing.yaml) are untouched. The file stays at or under its 500-line cap (tests/test_scope_boundary_contract.py;
+    446 effective lines and 37089 of 49152 bytes on main).
+- file: scripts/roadmap/plan_scope_entry.py
+  action: Create
+  purpose: >-
+    ScopeEntry moves here from plan_document.py (499 of 500 SLOC on main) and gains moved_to (str or None) and
+    old_path_kept_in (list of str, default empty); the serializer omits both when unset, as it does new_imports.
+    scope_move_errors(rows) returns one message per refusal: moved_to on a row whose action is not Delete or whose file
+    does not end in /; moved_to not ending in /; either folder absolute, empty, or containing .., *, ? or [; equal folders
+    or one inside the other; no Create row whose file equals moved_to; old_path_kept_in without moved_to; an
+    old_path_kept_in entry ending in / or containing a glob character. Optional fields, so every plan on main still
+    validates (no schema_version bump).
+- file: scripts/roadmap/plan_document.py
+  action: Modify
+  purpose: >-
+    Imports and re-exports ScopeEntry from plan_scope_entry (every `from scripts.roadmap.plan_document import ScopeEntry`
+    keeps working); _validate_document raises on any scope_move_errors(self.scope) message. Net SLOC falls.
+  new_imports: [scripts.roadmap.plan_scope_entry]
+- file: scripts/roadmap/plan_fingerprint.py
+  action: Modify
+  purpose: >-
+    FIELD_CLASSES gains ScopeEntry.moved_to and ScopeEntry.old_path_kept_in, both excluded: both folders are already
+    hashed as the two rows' file values, and tests/test_plan_fingerprint.py requires every ScopeEntry field classed.
+    No new import.
+- file: tests/checks/verification/test_directory_moves.py
+  action: Create
+  purpose: >-
+    Unit nodes for the pure rule (module-level functions): test_identical_pair_is_paired, test_changed_bytes_not_paired,
+    test_changed_mode_not_paired, test_target_present_at_base_refuses_move, test_source_left_at_head_refuses_move,
+    test_refused_root_refuses_move, test_nested_folders_refuse_move, test_boundary_pattern_file_left_unpaired,
+    test_missing_rule_row_honours_no_move,
+    test_declared_moves_reads_only_moved_to_rows, test_stale_hits_skip_record_roots_and_kept_in.
+- file: tests/checks/verification/validate_scope_boundary/test_directory_move_row.py
+  action: Create
+  purpose: >-
+    End-to-end on a temporary git repo (conftest helpers; the base commit's contract carries the new row), module-level
+    functions: test_identical_pair_admitted (a declared move of three identical files passes with only the two folder rows
+    and the plan row in scope), test_edited_file_in_move_stops (one edited file without its own rows is reported, the
+    other pairs pass), test_new_file_under_target_stops, test_undeclared_move_stops (folder rows without moved_to admit
+    nothing), test_refused_move_stops_every_file, test_rule_is_read_at_base (a row added or widened only in the working
+    tree honours nothing), test_old_path_reference_outside_allow_list_fails (a file outside record_roots naming the old
+    folder fails; a docs/plans/ file and a kept_in file do not).
+- file: tests/checks/verification/validate_scope_boundary/conftest.py
+  action: Modify
+  purpose: _DEFAULT_SANCTION_ROWS gains the declared_directory_move row so every sibling module runs with the live row set.
+- file: tests/test_plan_scope_entry.py
+  action: Create
+  purpose: >-
+    The mirror test of scripts/roadmap/plan_scope_entry.py (test_coverage_checker.map_source_to_test), driven through
+    PlanDocument:
+    test_valid_move_rows_validate, test_moved_to_needs_delete_folder_row, test_moved_to_needs_matching_create_row,
+    test_nested_or_equal_folders_refused, test_unsafe_folder_refused, test_kept_in_needs_moved_to,
+    test_unset_fields_are_omitted_from_dump.
+closes_criteria: []
+bundled_recommendations: [rec-6324]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- >-
+  rec-6324's acceptance command exits 0:
+  bin/venv-python -m pytest tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_identical_pair_admitted
+  tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_old_path_reference_outside_allow_list_fails -q
+- A declared move admits only same-path, same-bytes, same-mode pairs; any edited, new or unpaired file still needs its own exact scope row, and a refused move admits nothing.
+- The scope check reads the move rule at the diff base, so a diff cannot change the rule it is judged by.
+- After a declared move, a tracked or untracked file outside record_roots and the row's old_path_kept_in that names the old folder fails the scope check.
+- Every plan on main still validates, and a plan without moved_to is checked exactly as today.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The scope check admits identical pairs of a declared move, reads its rule at base and fails a stale old-folder reference.
+  command: >-
+    bin/venv-python -m pytest -q -p no:cacheprovider
+    tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_identical_pair_admitted
+    tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_edited_file_in_move_stops
+    tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_new_file_under_target_stops
+    tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_undeclared_move_stops
+    tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_refused_move_stops_every_file
+    tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_rule_is_read_at_base
+    tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_old_path_reference_outside_allow_list_fails
+  expected: exit 0, 7 passed, no skip
+  fix_if: a node fails; fix directory_moves.py or the scope check, never the assertion
+  hermetic: true
+  expected_literals: [7 passed]
+  graduation: graduate
+  graduation_check_id: scope-boundary-declared-folder-move
+- step: 2
+  phase: pre-deploy
+  action: The pure pair rule refuses every non-identical or unsafe case.
+  command: >-
+    bin/venv-python -m pytest -q -p no:cacheprovider
+    tests/checks/verification/test_directory_moves.py::test_identical_pair_is_paired
+    tests/checks/verification/test_directory_moves.py::test_changed_bytes_not_paired
+    tests/checks/verification/test_directory_moves.py::test_changed_mode_not_paired
+    tests/checks/verification/test_directory_moves.py::test_target_present_at_base_refuses_move
+    tests/checks/verification/test_directory_moves.py::test_source_left_at_head_refuses_move
+    tests/checks/verification/test_directory_moves.py::test_refused_root_refuses_move
+    tests/checks/verification/test_directory_moves.py::test_nested_folders_refuse_move
+    tests/checks/verification/test_directory_moves.py::test_boundary_pattern_file_left_unpaired
+    tests/checks/verification/test_directory_moves.py::test_missing_rule_row_honours_no_move
+    tests/checks/verification/test_directory_moves.py::test_declared_moves_reads_only_moved_to_rows
+    tests/checks/verification/test_directory_moves.py::test_stale_hits_skip_record_roots_and_kept_in
+  expected: exit 0, 11 passed, no skip
+  fix_if: a node fails; fix directory_moves.py, never the assertion
+  hermetic: true
+  expected_literals: [11 passed]
+  graduation: graduate
+  graduation_check_id: directory-move-pair-rule
+- step: 3
+  phase: pre-deploy
+  action: The plan schema accepts a well-formed move declaration and refuses every malformed one.
+  command: >-
+    bin/venv-python -m pytest -q -p no:cacheprovider
+    tests/test_plan_scope_entry.py::test_valid_move_rows_validate
+    tests/test_plan_scope_entry.py::test_moved_to_needs_delete_folder_row
+    tests/test_plan_scope_entry.py::test_moved_to_needs_matching_create_row
+    tests/test_plan_scope_entry.py::test_nested_or_equal_folders_refused
+    tests/test_plan_scope_entry.py::test_unsafe_folder_refused
+    tests/test_plan_scope_entry.py::test_kept_in_needs_moved_to
+    tests/test_plan_scope_entry.py::test_unset_fields_are_omitted_from_dump
+  expected: exit 0, 7 passed, no skip
+  fix_if: a node fails; fix plan_scope_entry.py or plan_document.py, never the assertion
+  hermetic: true
+  expected_literals: [7 passed]
+  graduation: graduate
+  graduation_check_id: plan-scope-moved-to-shape
+- step: 4
+  phase: pre-deploy
+  action: >-
+    No regression - every plan on main still validates, every field stays classed, the contract stays under its cap, and
+    the existing scope-check and plan-document suites pass.
+  command: >-
+    bin/venv-python -m scripts.roadmap.plan_document | grep '^FAIL' ; bin/venv-python -m scripts.roadmap.plan_document >/dev/null
+    && bin/venv-python -m pytest -q -p no:cacheprovider tests/test_plan_fingerprint.py tests/test_scope_boundary_contract.py
+    tests/checks/verification/validate_scope_boundary tests/roadmap/plan_document tests/test_plan_scope_entry.py
+  expected: no FAIL line, then exit 0 with no failure or error
+  fix_if: a FAIL line or a failing node; fix the change, never a plan on main or an assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: whole-directory re-run of suites this plan modifies plus every plan on main; pr-validate selects them
+- step: 5
+  phase: pre-deploy
+  action: Red-before - the new acceptance and schema nodes fail on the merge-base sources (the rule does not exist there).
+  command: >-
+    git fetch origin main --quiet && R=$(pwd) && B=$(git merge-base HEAD origin/main) && W=$(mktemp -d)
+    && git worktree add --detach "$W" "$B" --quiet
+    && mkdir -p "$W/tests/checks/verification/validate_scope_boundary"
+    && cp tests/checks/verification/validate_scope_boundary/test_directory_move_row.py tests/checks/verification/validate_scope_boundary/conftest.py "$W/tests/checks/verification/validate_scope_boundary/"
+    && cp tests/test_plan_scope_entry.py "$W/tests/"
+    && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -q -p no:cacheprovider
+    tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_identical_pair_admitted
+    tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_old_path_reference_outside_allow_list_fails
+    tests/test_plan_scope_entry.py::test_valid_move_rows_validate; echo "rc=$?")
+    ; git worktree remove --force "$W"
+  expected: the run prints rc=1 or rc=2 (failures or a collection error on the merge base), never rc=0
+  fix_if: rc=0 means a node passes without the change; make the node test the new behaviour
+  hermetic: false
+  graduation: not-applicable
+test_obligations:
+- source: scripts/checks/verification/directory_moves.py
+  behavior: only same-path, same-bytes, same-mode pairs of a move that is not refused are paired; stale hits skip record roots and kept_in files
+  verification_step: 2
+  test_selector: tests/checks/verification/test_directory_moves.py::test_identical_pair_is_paired
+  red_green_expectation: red before (module absent), green after
+- source: scripts/checks/verification/validate_scope_boundary.py
+  behavior: the declared_directory_move kind sanctions the pairs, reads its rule at base and fails a stale old-folder reference
+  verification_step: 1
+  test_selector: tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_old_path_reference_outside_allow_list_fails
+  red_green_expectation: red before (the kind is unimplemented, so the row fails loudly), green after
+- source: docs/contracts/implement-scope-boundary.yaml
+  behavior: the declared_directory_move row carries the trigger kind and the two root lists the rule loads
+  verification_step: 1
+  test_selector: tests/checks/verification/validate_scope_boundary/test_directory_move_row.py::test_identical_pair_admitted
+  red_green_expectation: red before (no row, no pairs), green after
+- source: scripts/roadmap/plan_scope_entry.py
+  behavior: moved_to and old_path_kept_in validate only in the declared shape
+  verification_step: 3
+  test_selector: tests/test_plan_scope_entry.py::test_nested_or_equal_folders_refused
+  red_green_expectation: red before (the extra field is refused, not the nesting the node asserts), green after
+- source: scripts/roadmap/plan_document.py
+  behavior: the document validator applies the move-shape errors across rows
+  verification_step: 3
+  test_selector: tests/test_plan_scope_entry.py::test_moved_to_needs_matching_create_row
+  red_green_expectation: red before (extra field refused), green after
+- source: scripts/roadmap/plan_fingerprint.py
+  behavior: every ScopeEntry field is classed
+  verification_step: 4
+  test_selector: tests/test_plan_fingerprint.py::test_digest_shape_and_every_input_key_classified
+  waiver_reason: existing node; it goes red only if ScopeEntry gains the fields without this classification, which step 4 runs
+constraints:
+- One pair rule (directory_moves.py); validate_scope_boundary.py never restates it, and rec-6325's persona listing imports it.
+- The root lists live once, on the contract row, read at the diff base; no reader keeps a copy.
+- Never change implement-scope-boundary.yaml invariants or deviation_trigger (gated keys); only sanction_rows and amendment_log.
+- 'Fail closed - a move that fails any clause, or a base with no rule row, sanctions nothing.'
+- Never weaken an assertion to pass (Decision 235); No rescue agents or workaround loops (Decision 55).
+context:
+- 'Decision-scout verdict + CITE list (verbatim decision ids) - round 3 FLAGS_FOUND. CITE dec:59, dec:117, dec:128, dec:235, dec:247, dec:282. r1 (combined rec-6316 draft) WARN dec:208 (breach is a split signal): fixed by the split. r1 SPIRIT NOTE dec:296 (rule read from the tree it judges): fixed, rule read at base. r2 WARN dec:131 (mirror test path): fixed, tests/test_plan_scope_entry.py. r2 SPIRIT NOTE dec:187 (enumerated roots miss boundary_patterns): fixed, boundary_patterns read at base and never paired. r3 SPIRIT NOTE dec:187 (roster omits packages/, .claude-plugin/, migrations/): fixed, added to refused_roots. RELATED (not cited) dec:181, 279, 301, 296, 292, 275, 208, 281, 131, 189, 176, 244, 168, 185, 295. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 3/5.'
+- 'Approval - operator agreed 2026-12-17 in the project thread to a separate plan for byte-identical folder moves and the local old-path check (loosening a check that Decision 235 cl.5 keeps in the irreducible floor, so cl.1''s human gate applies and was given). Consult: /mnt/project-files/config-layout/rec-6113/advisor-brief-2/ADVICE.md (adopted; its contested clause, refusing tests/ and workflow roots, adopted as refused_roots).'
+- 'Split - rec-6316 as one PR predicted a fast-tier breach (Decision 208 cl.1 makes a breach a split signal; the combined scout''s WARN). Operator allowed further split layers in T4.40 on 2026-12-17. rec-6324 (this plan) goes first; rec-6325 (persona routing and review input, 300-file listing) depends on it; rec-6316 is the umbrella. Notes: /mnt/project-files/config-layout/rec-6316/SPLIT-NOTES.md.'
+- 'Consumer - rec-6113 plans on these fields: {file: config/agent/verification_registry/, action: Delete, moved_to: ontheloop/verification_registry/, old_path_kept_in: [...]} and {file: ontheloop/verification_registry/, action: Create}. Other likely users: rec-6115 children, rec-6259.'
+- 'Self-sanction - the check loads sanction_rows from the working tree (validate_scope_boundary.py:67-68; rec-3704 owns the general gap). This kind reads its own lists at the diff base (Decision 296 spirit), so the row must be on main before any move PR uses it; this build moves no folder.'
+- 'Contract re-ratification trigger (provisional_v0, days >= 90) already fired; the eighth row also meets the row-count trigger. Preflight reports it; nothing gates on it.'
+- 'Selection breadth (breadth_waived) - 10 paths select 282 test modules on main b83be4e5; predicted test half 281.3-1076.7s against 1110s. plan_document.py alone selects 255.'
+- 'red_overlap (2026-12-17 ~21:05Z) - verdict blocked by rec-6261 only (slo_breached, product_regression, shared []). Deferral: rec-6261 is the transcript-ingest accounting red owned by ws-agents-in-github (scripts/personas/transcript_ingest_account.py); no file or node of it is in this scope.'
+- 'Executor boundary (Decision 187 spirit, scout r1 NOTE) - besides the policy list refused_roots, a file whose old or new path matches a Decision 117 boundary_patterns entry, read at base from its one home, is never paired. No file under config/agent/verification_registry/ matches one today (2,047 files checked on main).'
+- 'Same file, unbuilt plan - PLAN-weakening-entry-implemented-plan also scopes the contract; whichever builds second rebases.'
+- 'Out of scope - persona routing and review input (rec-6325); repo-wide zero literal paths (c42: rec-6160, rec-6300).'
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:7f1a6a4727bc6f2fea52ea02daf3a2d65912975761ac5a2fc96a7d5f9d23ee24"}
+- {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8316d8c6e920e72762370b46896f7e7729ac2550c79452df025b270c3b8b2cb9"}
+- {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6a988cc1561646a0aca9c58910737b5fa578801e2a48bd3ae4630035b9fd8275"}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- 'Create scripts/checks/verification/directory_moves.py per its scope row; keep it free of GitHub and persona imports.'
+- 'Add the declared_directory_move row and amendment_log entry to docs/contracts/implement-scope-boundary.yaml; run amendment_compact --check and apply any selected compaction; confirm the effective line count stays at or under 500.'
+- 'Wire the kind into validate_scope_boundary._row_derived_paths (rule from rule_at(root, base); pairs as derived paths; refused move or missing rule as NOTE; stale hits as findings).'
+- 'Move ScopeEntry to scripts/roadmap/plan_scope_entry.py, add moved_to, old_path_kept_in and scope_move_errors per scope, re-export it from plan_document.py and call scope_move_errors from _validate_document; class both fields excluded in plan_fingerprint.FIELD_CLASSES.'
+- 'Write the tests named in scope; add the row to the conftest row set.'
+- 'Relief check (plan_document.py was NEAR_CAP at 499 of 500 SLOC): plan_obligations --plan reports plan_document.py below 499 and plan_scope_entry.py under 500.'
+- Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results, and the field names for rec-6113 and rec-6325.'
+work_areas: []
+rollback: Revert the squash commit; no plan on main uses moved_to until rec-6113's plan merges after this build.
