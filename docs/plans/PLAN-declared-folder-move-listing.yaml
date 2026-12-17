@@ -1,0 +1,242 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: declared-folder-move-listing
+intent: >-
+  When GitHub's compare listing stops at 300 files, persona routing reads the two git trees instead, pairs the files of a
+  plan-declared byte-identical folder move with rec-6324's one pair rule, and counts only the other files toward the
+  limit. The code review input then shows each move as one summary line and never reads a folder as a file. This lets
+  the verification registry move (rec-6113, T4.40 c45, 2,035 identical files) get a code review verdict (rec-6325, a
+  split of rec-6316).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-declared-folder-move-listing.yaml
+phase: T4.40 (groundwork for rec-6113, which flips c45; this plan closes no criterion)
+cites: [dec:205]
+amends: []
+introduces: []
+scope:
+- file: scripts/personas/move_listing.py
+  action: Create
+  purpose: >-
+    The listing fallback route.changed_files calls when the compare listing reaches COMPARE_LIMIT; projected about 180
+    SLOC. Its only GitHub client is resolve_pr.request; route.py passes its plan-text fetcher, plan path pattern, plan
+    parser, limit and root, so nothing imports route.py back. listing(repo, compare_files, merge_base, head_sha, token,
+    root, limit, fetch_text, parse_plan, plan_path, patches) returns (files, unknown). Steps, each failing closed to
+    (compare_files, True), today's unknown listing: read the merge-base and head trees (GET
+    /repos/{repo}/git/trees/{sha}?recursive=1; a non-200 answer, a body that is not a mapping with a tree list, or
+    truncated true is a refusal); keep blob entries only (type blob; a commit entry, a submodule, is never paired and
+    counts as changed when it differs) as path -> (mode, sha); changed = paths whose (mode, sha) differ or that exist on
+    one side only. Moves come from the changed paths that match the plan path pattern and exist at head: each is fetched
+    at head_sha and parsed with route.parse_plan (None for that plan means it declares no move), and
+    directory_moves.declared_moves reads its scope. Two declared moves whose folders are equal or nested in one another
+    are a refusal. The rule is directory_moves.load_rule over the contract and the executor capabilities file read from
+    root (the trusted main checkout the route job runs; paths from contract_rel and role_rel("executor_capabilities")),
+    never from the PR head; a None rule or no declared move is a refusal. paired = directory_moves.pairs(base, head,
+    moves, rule), both sides of each pair. residual = changed minus paired; at or over limit it is a refusal. Entries,
+    sorted by path: each compare entry whose filename and previous_filename (when present) are both residual, kept as
+    GitHub sent it; one synthesized entry {filename, status added|removed|modified} for each residual path no kept entry
+    names; and one entry per move with at least one pair {filename: to_dir, previous_filename: from_dir, status:
+    moved_unchanged, count: number of pairs}. With patches true, a synthesized entry gets a patch built from its two
+    blobs (GET /repos/{repo}/git/blobs/{sha} with the raw media type) by difflib.unified_diff, 3 lines of context, header
+    lines dropped; a blob over 1 MiB, not UTF-8 or answered non-200 gets no patch (review_context then prints its
+    existing patch omitted line), and at most 100 synthesized entries get a patch (the rest print patch omitted), so one
+    run makes at most 200 blob reads under the workflow token's hourly limit. A move whose pairs are all of its files
+    still appears as one entry; a move with no pair adds no entry.
+  new_imports: [scripts.checks.verification.directory_moves, scripts.paths]
+- file: scripts/personas/route.py
+  action: Modify
+  purpose: >-
+    MOVED_UNCHANGED = "moved_unchanged" (the one status name; move_listing and review_input read it from here).
+    changed_files(repo, base_ref, head_sha, token, patches=False) keeps its compare paging; when the list reaches
+    COMPARE_LIMIT and a merge base was read it returns move_listing.listing(...)'s (files, unknown) with the merge base,
+    else exactly today's result. route() is unchanged: a moved entry's two folder paths join path_set, so pr_class sees
+    a code-class change, and plan_files, fixture_paths and fallback_drill ignore the new status.
+  new_imports: [scripts.personas.move_listing]
+- file: scripts/personas/review_context.py
+  action: Modify
+  purpose: >-
+    fetch() calls route_mod.changed_files with patches=True; the files projection also keeps count when present;
+    _compare_diff renders a moved_unchanged entry as one line "moved unchanged: <from> -> <to> (<count> files, no content
+    change)" instead of a patch or patch omitted. _base_paths already skips the status (not in KEEP_BASE).
+- file: scripts/personas/review_input.py
+  action: Modify
+  purpose: >-
+    _change_files renders a moved_unchanged entry as "moved_unchanged <from> -> <to> (<count> files)". build() passes the
+    files list without moved_unchanged entries to _scope_entries, _scope_files, reference reads and _changed_pairs (the
+    weakening pairs), so no folder path is read as a file; _load_context accepts the entry (it has filename and status).
+    The truncated refusal stays for every listing that is still unknown.
+- file: tests/personas/test_route_move_pairs.py
+  action: Create
+  purpose: >-
+    Fake GitHub reads (resolve_pr.request and resolve_pr.get_json monkeypatched; a tmp root holding a contract with the
+    declared_directory_move row and a capabilities file), module-level functions:
+    test_declared_move_pairs_do_not_count_to_compare_limit (300 compare entries, trees with 400 identical moved files
+    and 5 edited files, a changed plan declaring the move: unknown false, 5 residual entries plus one moved_unchanged
+    entry with count 400), test_residual_over_limit_stays_unknown, test_truncated_tree_stays_unknown,
+    test_tree_read_failure_stays_unknown, test_undeclared_move_stays_unknown, test_refused_root_move_stays_unknown,
+    test_missing_rule_stays_unknown (no row at root), test_overlapping_moves_stay_unknown,
+    test_unparseable_plan_declares_nothing, test_moved_entry_routes_code_class,
+    test_patches_built_for_synthesized_entries, test_patch_budget_and_bad_blob_omit_patch,
+    test_short_listing_never_reads_trees.
+- file: tests/personas/test_review_input.py
+  action: Modify
+  purpose: >-
+    New nodes test_moved_entry_is_one_summary_line and test_moved_entry_is_not_read_as_a_file (no scope entry,
+    referenced read or weakening pair for either folder). Existing nodes, including the graduated shards'
+    (code-reviewer-add-units, after-merge-review-rules-units), are kept unchanged.
+- file: tests/personas/test_review_context.py
+  action: Modify
+  purpose: >-
+    Fakes of route.changed_files accept the patches keyword; new node test_moved_entry_keeps_count_and_one_diff_line.
+    Existing nodes are kept unchanged.
+closes_criteria: []
+bundled_recommendations: [rec-6325]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- >-
+  rec-6325's acceptance command exits 0:
+  bin/venv-python -m pytest tests/personas/test_route_move_pairs.py::test_declared_move_pairs_do_not_count_to_compare_limit -q
+- A truncated compare listing becomes known only when every changed file outside a declared, unrefused move's identical pairs is under 300; every other case keeps today's unknown listing.
+- The pair rule is rec-6324's directory_moves module, with the rule read from the main checkout; no persona file restates it.
+- The code review input shows each move as one line with its file count and reads no folder as a file.
+- A compare listing under 300 files reads no tree and is handled exactly as today.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: Persona routing counts only unpaired files toward the limit and keeps every other truncation unknown.
+  command: >-
+    bin/venv-python -m pytest -q -p no:cacheprovider
+    tests/personas/test_route_move_pairs.py::test_declared_move_pairs_do_not_count_to_compare_limit
+    tests/personas/test_route_move_pairs.py::test_residual_over_limit_stays_unknown
+    tests/personas/test_route_move_pairs.py::test_truncated_tree_stays_unknown
+    tests/personas/test_route_move_pairs.py::test_tree_read_failure_stays_unknown
+    tests/personas/test_route_move_pairs.py::test_undeclared_move_stays_unknown
+    tests/personas/test_route_move_pairs.py::test_refused_root_move_stays_unknown
+    tests/personas/test_route_move_pairs.py::test_missing_rule_stays_unknown
+    tests/personas/test_route_move_pairs.py::test_overlapping_moves_stay_unknown
+    tests/personas/test_route_move_pairs.py::test_unparseable_plan_declares_nothing
+    tests/personas/test_route_move_pairs.py::test_moved_entry_routes_code_class
+    tests/personas/test_route_move_pairs.py::test_patches_built_for_synthesized_entries
+    tests/personas/test_route_move_pairs.py::test_patch_budget_and_bad_blob_omit_patch
+    tests/personas/test_route_move_pairs.py::test_short_listing_never_reads_trees
+  expected: exit 0, 13 passed, no skip
+  fix_if: a node fails; fix move_listing.py or route.py, never the assertion
+  hermetic: true
+  expected_literals: [13 passed]
+  graduation: graduate
+  graduation_check_id: persona-route-declared-move-pairs
+- step: 2
+  phase: pre-deploy
+  action: The code review input shows a move as one line and never reads a folder as a file.
+  command: >-
+    bin/venv-python -m pytest -q -p no:cacheprovider
+    tests/personas/test_review_input.py::test_moved_entry_is_one_summary_line
+    tests/personas/test_review_input.py::test_moved_entry_is_not_read_as_a_file
+    tests/personas/test_review_context.py::test_moved_entry_keeps_count_and_one_diff_line
+  expected: exit 0, 3 passed, no skip
+  fix_if: a node fails; fix review_input.py or review_context.py, never the assertion
+  hermetic: true
+  expected_literals: [3 passed]
+  graduation: graduate
+  graduation_check_id: review-input-moved-entry-summary
+- step: 3
+  phase: pre-deploy
+  action: No regression - the existing route, review input and review context suites pass.
+  command: >-
+    bin/venv-python -m pytest -q -p no:cacheprovider tests/personas/test_route.py tests/personas/test_route_plan_critic.py
+    tests/personas/test_route_trigger.py tests/personas/test_review_input.py tests/personas/test_review_context.py
+    tests/personas/test_route_move_pairs.py
+  expected: exit 0 with no failure or error
+  fix_if: a failing node; fix the change, never an assertion
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: a whole-file regression sweep that pr-validate already selects, so no single graduated check can represent it
+- step: 4
+  phase: pre-deploy
+  action: Red-before - the acceptance node fails on the merge-base sources (no fallback exists there).
+  command: >-
+    R=$(pwd) ; (git fetch origin main --quiet || echo "fetch failed; using the local origin/main ref")
+    ; B=$(git merge-base HEAD origin/main) && W=$(mktemp -d) && rmdir "$W"
+    && git worktree add --detach "$W" "$B" --quiet
+    && cp tests/personas/test_route_move_pairs.py "$W/tests/personas/"
+    && (cd "$W" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest -q -p no:cacheprovider
+    tests/personas/test_route_move_pairs.py::test_declared_move_pairs_do_not_count_to_compare_limit; echo "pytest rc=$?")
+    || echo "setup failed rc=$?"
+    ; if [ -n "$W" ] && [ -d "$W" ]; then git worktree remove --force "$W"; fi
+  expected: >-
+    the run prints pytest rc=1 or pytest rc=2 (a failure or a collection error on the merge base), never pytest rc=0; a
+    setup failed line means the red run did not happen (the step has not run, not passed)
+  fix_if: pytest rc=0 means the node passes without the change; make it test the new behaviour; on setup failed, fix the setup and re-run
+  hermetic: false
+  graduation: not-applicable
+- step: 5
+  phase: pre-deploy
+  action: Full presubmit tier, per handoff_policy, before the hand-off commit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: >-
+    run on the committed clean tree as a background task with a 7200000 ms timeout per AGENTS.md's two-tier rule (a
+    timeout is a block, never a pass); exit 0, then --verify-head attests HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
+test_obligations:
+- source: scripts/personas/move_listing.py
+  behavior: a truncated compare listing becomes known only when the unpaired files are under the limit
+  verification_step: 1
+  test_selector: tests/personas/test_route_move_pairs.py::test_declared_move_pairs_do_not_count_to_compare_limit
+  red_green_expectation: red before (the listing stays unknown), green after
+- source: scripts/personas/route.py
+  behavior: changed_files uses the fallback only on truncation, and the moved entry routes the code class
+  verification_step: 1
+  test_selector: tests/personas/test_route_move_pairs.py::test_moved_entry_routes_code_class
+  red_green_expectation: red before (no moved entry is produced), green after
+- source: scripts/personas/review_context.py
+  behavior: a moved entry keeps its count and renders one diff line
+  verification_step: 2
+  test_selector: tests/personas/test_review_context.py::test_moved_entry_keeps_count_and_one_diff_line
+  red_green_expectation: red before (count dropped, patch omitted line), green after
+- source: scripts/personas/review_input.py
+  behavior: a moved entry is one summary line and is never read as a file
+  verification_step: 2
+  test_selector: tests/personas/test_review_input.py::test_moved_entry_is_one_summary_line
+  red_green_expectation: red before (rendered as a bare status line), green after
+constraints:
+- One pair rule (scripts/checks/verification/directory_moves.py, rec-6324); move_listing.py and route.py never restate it.
+- The rule is read from the trusted main checkout the route job runs, never from the PR head; the PR supplies only the plan that declares the move (Decision 205 cl.2).
+- No GitHub call outside resolve_pr.request; nothing under docs/contracts/personas/ changes.
+- 'Fail closed - any tree, plan or rule failure, a refused or overlapping move, or 300 or more unpaired files keeps the listing unknown, as today; a blob failure only drops that patch.'
+- Never weaken an assertion to pass (Decision 235); No rescue agents or workaround loops (Decision 55).
+context:
+- 'Decision-scout verdict + CITE list (verbatim decision ids) - round 1 FLAGS_FOUND. CITE dec:205 (cl.2 verdict integrity: default-branch code reads the PR as API data; the rule comes from the main checkout, the PR supplies only its plan). WARN dec:100 (use the native PR files listing): accepted with reason, next line. RELATED (not cited) dec:117, 185, 187, 235, 181, 264, 229, 280, 245, 176, 301, 212, 233, 128, 55. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 3/5.'
+- 'Why not the PR files listing (Decision 100, scout r1 WARN) - GET /pulls/{n}/files stops at 3,000 entries sorted by path and carries no file mode; if GitHub does not rename-pair the registry move it is 2,035 removals plus 2,035 additions, so the edited readers under scripts/ and tests/ fall past the cap with no listing or patch. The git trees and blobs endpoints are GitHub''s own primitives for a complete listing with modes and for file contents; difflib only renders the patch text. Rename detection behaviour at this size is unverified, so the plan does not rely on it.'
+- 'Approval - operator agreed 2026-12-17 in the project thread to bundle the 300-file listing fix with the byte-identical folder move work (rec-6316, split into rec-6324 then this rec). Notes: /mnt/project-files/config-layout/rec-6316/SPLIT-NOTES.md.'
+- 'Depends on rec-6324 BUILD (plan merged #3044, 6999bf95): directory_moves.declared_moves, load_rule, pairs and the contract row must be on main before this build starts.'
+- 'GitHub''s compare endpoint lists at most 300 files (route.COMPARE_LIMIT); the fallback reads the two recursive trees instead (6,950 tracked files on main, far under the tree endpoint''s 100,000-entry limit) and never relies on rename detection.'
+- 'The merge gate (.claude/hooks/merge_gate.py) classes a PR from a local git diff with no file cap, so it needs no change.'
+- 'Selection breadth (breadth_waived) - 8 paths select 78 test modules on main 6999bf95; predicted test half 94.0-358.4s against 358s.'
+- 'red_overlap (2026-12-17 ~22:15Z) - verdict blocked by rec-6261 only (slo_breached, product_regression, shared []). Deferral: rec-6261 is the transcript-ingest accounting red owned by ws-agents-in-github (scripts/personas/transcript_ingest_account.py); no file or node of it is in this scope.'
+- 'Same files, unbuilt plan - PLAN-persona-chain-onto-resolver (rec-5960) also scopes route.py and review_input.py; whichever builds second rebases.'
+- 'Out of scope - the scope check side (rec-6324); repo-wide zero literal paths (c42: rec-6160, rec-6300).'
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:010b7be36ed5ab1c8e2d390e040e583dfaf71c5c093ca17f8385fd8c36aac389"}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+- rec-6324's build merged (directory_moves.py on main)
+execution_steps:
+- 'Create scripts/personas/move_listing.py per its scope row.'
+- 'Add MOVED_UNCHANGED and the truncation fallback to route.changed_files (patches keyword, default false).'
+- 'Thread patches=True through review_context.fetch, keep count in its files projection and render moved entries in _compare_diff.'
+- 'Render moved entries in review_input._change_files and filter them out of every file read and the weakening pairs.'
+- 'Write the tests named in scope; update the review_context fakes for the patches keyword.'
+- Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented and the verification results; tell the rec-6113 planner the listing is live.'
+work_areas: []
+rollback: Revert the squash commit; a truncated listing is unknown again, as before.
