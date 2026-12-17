@@ -32,7 +32,14 @@ TOOLING_FILES: tuple[str, ...] = (
     "scripts/lambda_manifest.py",
 )
 
-LAYER_INPUT = "config/lambda/ducklake/version.yaml"
+_REPO = Path(__file__).resolve().parents[2]
+
+
+def layer_input() -> str:
+    from scripts.paths import resolve, role_rel
+
+    return role_rel("ducklake_version", resolve(_REPO))
+
 
 _FUNCTION_MANIFEST_SLUG: dict[str, str] = {
     "ducklake-writer.zip": "ducklake_writer",
@@ -102,7 +109,8 @@ def record_inputs(packages_dir: str | Path, names: list[str], root: str | Path) 
         entries = {entry_name: hashlib.sha256(entry_bytes).hexdigest() for entry_name, entry_bytes in raw_entries.items()}
 
         if name.endswith("-layer.zip"):
-            inputs = {LAYER_INPUT: tracked[LAYER_INPUT]} if LAYER_INPUT in tracked else {}
+            layer = layer_input()
+            inputs = {layer: tracked[layer]} if layer in tracked else {}
             artifacts[name] = {
                 "md5": hashlib.md5(data).hexdigest(),
                 "kind": "layer",
@@ -132,9 +140,10 @@ def record_inputs(packages_dir: str | Path, names: list[str], root: str | Path) 
 
 
 def _attribute_layer(reference: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
-    ref_blob, cur_blob = reference["inputs"].get(LAYER_INPUT), current["inputs"].get(LAYER_INPUT)
+    layer = layer_input()
+    ref_blob, cur_blob = reference["inputs"].get(layer), current["inputs"].get(layer)
     if cur_blob is not None and cur_blob != ref_blob:
-        return {"verdict": "moved", "inputs": [LAYER_INPUT], "reason": f"{LAYER_INPUT} moved"}
+        return {"verdict": "moved", "inputs": [layer], "reason": f"{layer} moved"}
     return {
         "verdict": "unattributed",
         "inputs": [],
