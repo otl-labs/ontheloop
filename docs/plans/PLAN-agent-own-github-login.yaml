@@ -90,8 +90,8 @@ scope:
       (parametrized): id match with role read, none, 403 or an error, and a different id under the same login, and a
       None row, each give allowlisted false. test_agent_user_id_reads_the_row_and_fails_closed: a tmp config with an
       integer row returns it; null, a missing row, a duplicate row, a string and a missing file each return None. The
-      existing ("write", False) case stays: it holds with a configured agent id different from the author's id 9, and
-      with the row absent or null.
+      existing ("write", False) case stays and monkeypatches agent_user_id to a value other than the author's id 9, so
+      it never depends on the committed row.
   - file: tests/test_session_merge_checks.py
     action: Modify
     purpose: >-
@@ -112,7 +112,7 @@ scope:
 bundled_recommendations: [rec-6293]
 followon_recs: [rec-6352, rec-6353]
 infrastructure_dependencies:
-  - "LAMBDA-DEPLOY DEFERRED (Decision 79): data-pipeline (active) is reached only through docs/ROADMAP-PLATFORM.yaml, a data-only asset (scripts.lambda_manifest compute_affected_artifacts over the scope); the edit is one criterion's dated annotation with no packaged code change, PROD_SOURCE_PATHSPECS (code_drift.py) and deploy-prod-lambdas.yml's path triggers do not watch it, so no build, deploy or smoke step is owed; the deployed copy of the asset lags until the next prod-source deploy, accepted because the annotation is prose only."
+  - "LAMBDA-DEPLOY DEFERRED (Decision 79): data-pipeline (active) is reached only through docs/ROADMAP-PLATFORM.yaml, a data-only asset (scripts.lambda_manifest compute_affected_artifacts over the scope); the edit is one criterion's dated annotation with no packaged code change, the deploy gate's watched paths (PROD_SOURCE_PATHSPECS, code_drift.py) do not include it and deploy-prod-lambdas.yml has no path trigger of its own, so no build, deploy or smoke step is owed; the deployed copy of the asset lags until the next prod-source deploy, accepted because the annotation is prose only."
 acceptance_criteria:
   - tests/personas/test_resolve_pr.py::test_configured_agent_login_author_is_allowlisted passes (rec-6293's acceptance)
   - An author whose numeric id differs from gates.agent_user.id, or whose role is below write, is not allowlisted; admin and maintain authors still are
@@ -151,18 +151,21 @@ verification_plan:
     action: >-
       The agent account exists, accepted its invitation with the Write role, and its numeric id is the row's value (an
       operator account step before the build PR merges; read with the operator's admin login, which may read a
-      collaborator's permission and the ruleset's bypass list); the bypass list holds only the Repository Admin role
+      collaborator's permission and the ruleset's bypass list); the bypass list holds only the Repository Admin role.
+      The harness proxy serves only repository-scoped GitHub paths (users/... and user/<id> are refused), so the agent's
+      id and role come from the collaborator permission read for AGENT_LOGIN, the login the operator named
     command: >-
-      ID=$(bin/venv-python -c 'from pathlib import Path; from scripts.session import merge_checks as m;
+      echo "row_id=$(bin/venv-python -c 'from pathlib import Path; from scripts.session import merge_checks as m;
       print(m.positive_int_row(Path("docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"),
-      m.AGENT_USER_ROW))') && L=$(gh api "user/$ID" --jq .login) && echo "login=$L" &&
-      gh api "repos/otl-labs/ontheloop/collaborators/$L/permission" --jq '"role=" + .role_name' &&
+      m.AGENT_USER_ROW))')" &&
+      gh api "repos/otl-labs/ontheloop/collaborators/$AGENT_LOGIN/permission" --jq '"id=\(.user.id) login=\(.user.login) role=\(.role_name)"' &&
       gh api repos/otl-labs/ontheloop/rulesets/17117072 --jq '"bypass_actors=" + ([.bypass_actors[] | "\(.actor_type):\(.actor_id)"] | join(","))'
-    expected: an integer id that resolves to the agent login the operator named, role=write and bypass_actors=RepositoryRole:5 (admin only)
+    expected: row_id equals id, login is AGENT_LOGIN, role=write and bypass_actors=RepositoryRole:5 (admin only)
     fix_if: >-
-      None or a lookup 404: the row is unset or wrong; role other than write: the operator re-invites with Write
-      (never Maintain or Admin, Decision 307 cl.1); hold the merge until it reads write. Any other bypass actor: stop and
-      ask the operator, since step 5's fallback reads bypass from the role alone
+      row_id=None: the row is unset; row_id differs from id: the row holds the wrong id; a 404 on the permission read:
+      AGENT_LOGIN is not a collaborator yet (the invitation is not accepted) or is misspelt; role other than write: the
+      operator re-invites with Write (never Maintain or Admin, Decision 307 cl.1); hold the merge until all hold. Any
+      other bypass actor: stop and ask the operator, since step 5's fallback reads bypass from the role alone
     hermetic: false
     graduation: not-applicable
   - step: 4
@@ -311,6 +314,20 @@ gate_rounds:
       - {id: "5d:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "two same-titled runs share the head; the loop stops at the first log with the line", disposition: build-note}
       - {id: "6:scope[docs/contracts/project-configuration.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[docs/contracts/project-configuration.yaml].purpose", subject: "row note says the reader reads the registry default until T4.40 c33 homes the gates family", disposition: build-note}
       - {id: "5d:scope[scripts/personas/resolve_pr.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/resolve_pr.py].purpose", subject: "monkeypatch agent_user_id in the existing write-role refusal case so it does not depend on the committed row", disposition: build-note}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155256601980
+    findings:
+      - {id: "5c:verification_plan[step=3].command", severity: blocking, origin: judgement, anchor: "verification_plan[step=3].command", subject: "user/<id> lookup replaced: the proxy serves only repository paths, so id, login and role come from the collaborator permission read", disposition: fixed}
+      - {id: "5d:verification_plan[step=3]", severity: blocking, origin: judgement, anchor: "verification_plan[step=3]", subject: "expected now compares the row id with the permission read's user id; fix_if splits unset, wrong id, not a collaborator", disposition: fixed}
+      - {id: "5d:infrastructure_dependencies", severity: nit, origin: judgement, anchor: "infrastructure_dependencies", subject: "the deploy gate's watched paths skip it; the workflow has no path trigger", disposition: fixed}
+      - {id: "5d:scope[tests/personas/test_resolve_pr.py]", severity: nit, origin: judgement, anchor: "scope[tests/personas/test_resolve_pr.py]", subject: "the existing write-role case monkeypatches agent_user_id", disposition: fixed}
+      - {id: "12n:scope[tests/checks/contracts/test_validate_project_configuration.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/checks/contracts/test_validate_project_configuration.py].purpose", subject: "fold first and measure SLOC, then parametrize", disposition: fixed}
+      - {id: "6:cites", severity: nit, origin: mechanical, anchor: "cites", subject: "dec:144 stays as the scout's printed cites= line; context[1] explains it (as round 2)", disposition: disputed}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "the build thread re-measures the open-PR count and the proxy refusal at switch time", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -318,12 +335,12 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - "Precondition (operator): he has created the agent machine account (2FA on, bio naming it an automated agent he runs), invited it to otl-labs/ontheloop as an outside collaborator with Write, accepted the invitation as the agent, and named its login in the build thread. Read its id with gh api users/<login> --jq .id. Until then the build holds: it never lands a null row, since a null row ships nothing the switch can use."
+  - "Precondition (operator): he has created the agent machine account (2FA on, bio naming it an automated agent he runs), invited it to otl-labs/ontheloop as an outside collaborator with Write, accepted the invitation as the agent, and named its login in the build thread. Read its id with gh api repos/otl-labs/ontheloop/collaborators/<login>/permission --jq .user.id (the harness proxy refuses users/ paths). Until then the build holds: it never lands a null row, since a null row ships nothing the switch can use."
   - "merge_checks.py: positive_int_row and AGENT_USER_ROW as scoped; verdict_app_id delegates; existing tests unchanged and green"
   - "resolve_pr.py: agent_user_id, AGENT_ROLES and the is_allowlisted branch as scoped; post_verdict.py summary text"
   - "project-configuration.yaml: the row with the id from step 1, the header sentence and the amendment_log entry; validate_project_configuration.py: rule (m) over both rows"
   - "Tests as scoped; confirm each new node is red on origin/main's sources and green after. VP step 1's graduation writes the registry shard config/agent/verification_registry/entries/agent-login-author-allowlisted.yaml in the same build"
-  - "test_validate_project_configuration.py relief: fold _drop_app_row into a lambda entry of the existing mutation table and assert both rows in one loop in test_real_contract_passes_rule_m; measure SLOC before and after. If it still passes 500, stop and send the plan back to its planner (moving the rule (m) nodes to a sibling file is a scope change); never a budget raise"
+  - "test_validate_project_configuration.py relief: first fold _drop_app_row into a lambda entry of the existing mutation table and measure SLOC (non-blank, non-comment lines), then add the row-id parametrize and assert both rows in one loop in test_real_contract_passes_rule_m; measure again. If it still passes 500, stop and send the plan back to its planner (moving the rule (m) nodes to a sibling file is a scope change); never a budget raise"
   - "ROADMAP T4.2 c9 annotation as scoped"
   - Execute Verification Plan steps 1-4 -- loop until pass; on unrecoverable failure stop and RCA (Decision 55). Merge needs the operator's final-diff word; no Resolves trailer on the build PR (proof-gated plan)
   - "After merge (operator, at a quiet moment the coordinator picks): reconnect Claude's GitHub connection to the agent login (claude.ai/connect-github while signed in to GitHub as the agent), then revoke Claude's authorisation on his own GitHub account and confirm Claude no longer appears in his GitHub account's authorised apps. Rollback: reconnect his own login."
