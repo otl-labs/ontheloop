@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from scripts.checks import registry
+from scripts.paths import role_rel
 
 _VALID_CI_RCA_VALUES = ("watched", "excluded")
 
@@ -16,7 +17,9 @@ def _check_workflow_coverage(workflows_map: dict[str, object], actual_names: set
     declared_names = set(workflows_map)
 
     for n in sorted(actual_names - declared_names):
-        failures.append(f"CI-RCA adjudication: workflow {n!r} is absent from workflows in config/ci_rca_taxonomy.yaml")
+        failures.append(
+            f"CI-RCA adjudication: workflow {n!r} is absent from workflows in {role_rel('ci_rca_taxonomy_instance')}"
+        )
     for n in sorted(declared_names - actual_names):
         failures.append(f"CI-RCA adjudication: taxonomy entry {n!r} names no .github/workflows/*.yml file (stale entry)")
     return failures
@@ -121,7 +124,7 @@ def _check_agent_loop_caps(workflows_map: dict[str, object], root: Path) -> tupl
 def validate_ci_rca_adjudication(failed: list[str]) -> None:
     """Fail unless every workflow is adjudicated and the ci-rca.yml filter matches the watched set.
 
-    Four assertion groups, all against config/ci_rca_taxonomy.yaml's `workflows:` map:
+    Four assertion groups, all against the instance taxonomy part's `workflows:` map:
     (a) the map's key set equals .github/workflows/*.yml display names, in both directions;
     (b) .github/workflows/ci-rca.yml's on.workflow_run.workflows list equals exactly the entries
         marked ci_rca: watched, in both directions;

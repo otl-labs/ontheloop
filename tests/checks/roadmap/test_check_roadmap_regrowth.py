@@ -1,7 +1,7 @@
 """Tests for check_roadmap_regrowth(). Mirror of
 scripts/checks/roadmap/check_roadmap_regrowth.py, and the behavioural home for its two companion
 registration surfaces -- the scripts/checks/roadmap/_manifest.py Entry and the
-config/ci_rca_taxonomy.yaml row.
+CI-RCA taxonomy row.
 
 Every case drives synthetic in-memory or tmp_path roadmaps; the one live-document case asserts
 the LINE GRAMMAR, never today's integers. TestCompletionCompactionContract is the exception --
@@ -32,6 +32,7 @@ from scripts.checks.roadmap.check_roadmap_regrowth import (
     terminal_item_ids,
     unusable_reason,
 )
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 _GROWTH_GRAMMAR = re.compile(
     r"^\s*GROWTH lines=\d+ baseline=\d+ growth=-?\d+ headroom=-?\d+ escalate=(?:true|false) threshold=\d+$"
@@ -508,7 +509,7 @@ class TestGuardAccountingDeclaration:
         assert "check_roadmap_regrowth" in {step.name for step in registry.full_sequence()}
 
     def test_the_taxonomy_assigns_a_declared_failure_category(self) -> None:
-        taxonomy = yaml.safe_load((_common.ROOT / "config" / "ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+        taxonomy = load_taxonomy()
 
         assert taxonomy["function_to_category"]["check_roadmap_regrowth"] == "schema_drift"
         assert taxonomy["function_to_category"]["check_roadmap_regrowth"] in taxonomy["failure_categories"]

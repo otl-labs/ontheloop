@@ -18,7 +18,7 @@ def _base_scope() -> dict:
         "scope": [
             {"file": "scripts/checks/roadmap/validate_x.py", "action": "Create", "purpose": "p"},
             {"file": "scripts/checks/roadmap/_manifest.py", "action": "Modify", "purpose": "p"},
-            {"file": "config/ci_rca_taxonomy.yaml", "action": "Modify", "purpose": "p"},
+            {"file": "config/ci_rca/taxonomy.yaml", "action": "Modify", "purpose": "p"},
             {"file": "tests/checks/roadmap/test_validate_x.py", "action": "Create", "purpose": "p"},
         ],
     }
@@ -38,10 +38,10 @@ class TestBuildReport:
 
     def test_incomplete_plan_reports_each_finding(self, tmp_path: Path) -> None:
         data = _base_scope()
-        data["scope"] = [r for r in data["scope"] if r["file"] != "config/ci_rca_taxonomy.yaml"]
+        data["scope"] = [r for r in data["scope"] if r["file"] != "config/ci_rca/taxonomy.yaml"]
         path = _write(tmp_path, data)
         report = plan_obligations.build_report(path)
-        assert "config/ci_rca_taxonomy.yaml" in report
+        assert "config/ci_rca/taxonomy.yaml" in report
 
 
 _DRAFT = (

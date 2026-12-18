@@ -25,12 +25,12 @@ import scripts.checks.hygiene.validate_raises_discrimination as guard
 from scripts.checks import registry
 from scripts.checks.hygiene._declaring_coverage import measure_check
 from scripts.checks.hygiene._manifest import ENTRIES
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 _ROOT = Path(__file__).resolve().parents[3]
 _CHECK = "validate_raises_discrimination"
 _SHARD = "raises-discrimination-advisory-declares-examined"
 _SHARD_PATH = _ROOT / "config/agent/verification_registry/entries" / f"{_SHARD}.yaml"
-_TAXONOMY_PATH = _ROOT / "config/ci_rca_taxonomy.yaml"
 _BASELINE_PATH = _ROOT / "config/check_accounting_baseline.yaml"
 _MODULE_PATH = _ROOT / "scripts/checks/hygiene/validate_raises_discrimination.py"
 
@@ -137,7 +137,7 @@ class TestRegistrationSurfaces:
         assert dispatched.count(_CHECK) >= 2
 
     def test_taxonomy_row_exists(self) -> None:
-        taxonomy = yaml.safe_load(_TAXONOMY_PATH.read_text(encoding="utf-8"))
+        taxonomy = load_taxonomy()
         assert taxonomy["function_to_category"][_CHECK] == "code_regression"
 
     def test_absent_from_the_shrink_only_accounting_baseline(self) -> None:

@@ -2,7 +2,7 @@
 
 A step's direct inputs are read from the workflow itself (run bodies, with/env/if values, local actions
 and the shell scripts they name); its closure is the static import closure of every module it runs. The
-table (config/agent/ci_rca/coverage.yaml) holds one row per step: how the step is proven, plus only the
+table (ontheloop/ci_rca/coverage.yaml) holds one row per step: how the step is proven, plus only the
 declared inputs no derivation can see. An unresolved reference is an error, never a skip.
 """
 
