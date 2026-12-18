@@ -131,6 +131,7 @@ def end_record(
     revisions_used: int,
     ended_at_ms: int,
     error: str | None = None,
+    wrap_up: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     record: dict[str, Any] = {
         "outcome": outcome,
@@ -141,6 +142,8 @@ def end_record(
     }
     if error is not None:
         record["error"] = error
+    if wrap_up is not None:
+        record["wrap_up"] = wrap_up
     return record
 
 
