@@ -24,10 +24,12 @@ scope:
     purpose: >-
       Accounting.members returns each results artifact's producing attempt: the one execution_attempt every
       telemetry_sessions row of its telemetry-<route>.json carries, an integer in 1..run_attempt. route_token looks the
-      staged key up under that attempt and the end line prints it as attempt=. A staged route whose attempt cannot be
-      read (telemetry member absent, unparseable, no session rows, rows disagree, or a value outside 1..run_attempt) ends
-      outcome=attempt_unknown with the run's own attempt on its end line (numeric, so transcript_ingest_reconcile's END
-      regex still matches it) and reds the run; nothing is inferred or borrowed from another attempt. Identical (attempt,
+      staged key up under that attempt and ends the token the cursor records for that key, unchanged (ingested, held,
+      incomplete, deferred, or the key's red token). Every end line prints attempt= as the producing attempt when it is
+      readable and the run's own attempt otherwise (numeric, so transcript_ingest_reconcile's END regex still matches),
+      whatever the route's status. A staged route whose attempt cannot be read (telemetry member absent - for example
+      when telemetry_rows halted with exit 4 and the member was never written - unparseable, no session rows, rows
+      disagree, or a value outside 1..run_attempt) ends outcome=attempt_unknown and reds the run; nothing is inferred or borrowed from another attempt. Identical (attempt,
       job, route) tuples from several same-name artifacts are accounted once. The account line keeps the run's attempt.
   - file: tests/personas/test_transcript_ingest_account.py
     action: Modify
@@ -42,7 +44,12 @@ scope:
       test_a_rerun_staged_route_with_no_key_still_reds_staged_missing: run_attempt 5, telemetry attempt 4, no key under 4
       while a key under 3 exists: end line attempt=4 outcome=staged_missing, account red, exit 1 (main prints attempt=5).
       test_a_staged_route_without_a_readable_attempt_reds_attempt_unknown: run_attempt 2, no telemetry member, key under
-      2 present: end line attempt=2 outcome=attempt_unknown, account red, exit 1 (main ends ingested).
+      2 present: end line attempt=2 outcome=attempt_unknown, account red, exit 1 (main ends ingested); one loop inside
+      the same node repeats it for an unparseable member, no session rows, two disagreeing rows and execution_attempt 3.
+      test_a_rerun_route_ends_its_producing_attempt_keys_recorded_outcome: two runs at run_attempt 3 with telemetry
+      attempt 2; one key under 2 recorded held ends attempt=2 outcome=held (account accounted), the other recorded
+      refused as staged_invalid ends attempt=2 outcome=staged_invalid (account red); neither ends ingested (main ends both
+      staged_missing under attempt 3).
   - file: tests/personas/transcript_ingest_fakes.py
     action: Modify
     purpose: >-
@@ -55,9 +62,9 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - "rec-6261's acceptance holds: bin/venv-python -m pytest tests/personas/test_transcript_ingest_account.py::test_a_rerun_attempt_reading_an_earlier_attempt_artifact_is_not_staged_missing -q"
   - "rec-6214's acceptance holds: bin/venv-python -m pytest tests/personas/test_transcript_ingest_account.py::test_rerun_attempt_with_carried_over_status_is_not_red -q"
-  - Each new node fails against main's transcript_ingest_account.py (nodes 1-3 because main looks up the run's latest attempt; node 4 through its end line, attempt=4 against main's attempt=5; node 5 because main ends ingested), and a staged route with no key under its producing attempt still ends staged_missing and reds the run.
+  - Each new node fails against main's transcript_ingest_account.py (nodes 1-3 and 6 because main looks up the run's latest attempt; node 4 through its end line, attempt=4 against main's attempt=5; node 5 because main ends ingested), and a staged route with no key under its producing attempt still ends staged_missing and reds the run.
   - The transcript ingest suites pass with no existing assertion loosened.
-  - "Live, after merge: for one closed UTC day holding a persona-verdict run with run_attempt above 1, the reconcile exits 0 with unaccounted=0, held_at_close=0 and deferred_at_close=0, and that window's sweep job logs hold no staged_missing end line on an attempt above 1."
+  - "Live, after merge: for one closed UTC day holding a persona-verdict run with run_attempt above 1, the reconcile exits 0 (unaccounted, held_at_close, deferred_at_close and foreign_listed all 0), and that window's sweep job logs hold no staged_missing end line on an attempt above 1."
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -68,11 +75,12 @@ verification_plan:
       tests/personas/test_transcript_ingest_account.py::test_rerun_attempt_with_carried_over_status_is_not_red
       tests/personas/test_transcript_ingest_account.py::test_two_same_name_artifacts_account_each_producing_attempt
       tests/personas/test_transcript_ingest_account.py::test_a_rerun_staged_route_with_no_key_still_reds_staged_missing
-      tests/personas/test_transcript_ingest_account.py::test_a_staged_route_without_a_readable_attempt_reds_attempt_unknown -q
-    expected: exit 0, five passed
+      tests/personas/test_transcript_ingest_account.py::test_a_staged_route_without_a_readable_attempt_reds_attempt_unknown
+      tests/personas/test_transcript_ingest_account.py::test_a_rerun_route_ends_its_producing_attempt_keys_recorded_outcome -q
+    expected: exit 0, six passed
     fix_if: a node fails or is missing; fix the source or create the node, never loosen an assertion (Decision 235)
     hermetic: true
-    expected_literals: ["5 passed"]
+    expected_literals: ["6 passed"]
     graduation: graduate
     graduation_check_id: transcript-ingest-rerun-attempt-units
   - step: 2
@@ -103,17 +111,18 @@ verification_plan:
     command: >-
       : "${T0:?set T0}" && T1=$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ) && T2=$(date -u -d "$T0 + 27 hours"
       +%Y-%m-%dT%H:%M:%SZ) && TOK=$(gh auth token) && test -n "$TOK" && export GH_TOKEN="$TOK" && bin/venv-python -m
-      scripts.personas.transcript_ingest_reconcile --repo otl-labs/ontheloop --from "$T0" --to "$T1" && RR=0 && for P in
-      1 2 3 4 5; do C=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?branch=main&created=$T0..$T1&per_page=100&page=$P"
-      --jq '[.workflow_runs[] | select(.run_attempt > 1)] | length') && RR=$((RR + C)); done && echo "rerun_runs=$RR" &&
+      scripts.personas.transcript_ingest_reconcile --repo otl-labs/ontheloop --from "$T0" --to "$T1" && IDS="" && for P in
+      1 2 3 4 5; do IDS="$IDS $(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?branch=main&created=$T0..$T1&per_page=100&page=$P"
+      --jq '.workflow_runs[] | select(.run_attempt > 1) | .id')"; done && set -- $IDS && RR=$# && echo "rerun_runs=$RR first=${1:-none}" &&
       M=0 && for R in $(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&created=$T0..$T2&per_page=100"
       --jq '.workflow_runs[] | select(.status == "completed") | .id'); do J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs
       --jq '.jobs[0].id') && N=$(gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs | grep -cE
       'end run=[0-9]+ attempt=([2-9]|[1-9][0-9]+) job=[^ ]+ route=[^ ]+ outcome=staged_missing' || true) && M=$((M + N));
       done && echo "rerun_staged_missing=$M" && test "$RR" -gt 0 && test "$M" = 0
     expected: >-
-      Exit 0; a PERSONA_TRANSCRIPT_RECONCILE line with unaccounted=0, held_at_close=0 and deferred_at_close=0;
-      rerun_runs above 0 and rerun_staged_missing=0. T0, T1 and one re-run run id recorded in the proof PR.
+      Exit 0; a PERSONA_TRANSCRIPT_RECONCILE line with unaccounted=0, held_at_close=0, deferred_at_close=0 and
+      foreign_listed=0; rerun_runs above 0 with its first= run id, and rerun_staged_missing=0. T0, T1 and that run id
+      recorded in the proof PR.
     fix_if: >-
       No token or no T0 is BLOCKED, recorded, never a pass; too_early - read later; rerun_runs=0 - read the next closed
       day; rerun_staged_missing above 0 - read that run's artifact telemetry and S3 keys: a key under the producing
@@ -152,6 +161,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/personas/test_transcript_ingest_account.py::test_two_same_name_artifacts_account_each_producing_attempt
     red_green_expectation: red before (main prints no attempt=1 end line and repeats the tuple), green after
+  - source: scripts/personas/transcript_ingest_account.py
+    behavior: a re-run staged route ends its producing-attempt key's recorded token unchanged (held stays held, a refused key stays red), never ingested
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest_account.py::test_a_rerun_route_ends_its_producing_attempt_keys_recorded_outcome
+    red_green_expectation: red before (main looks under attempt 3 and ends both staged_missing), green after
 item_outcomes:
   pipeline: true
   outcomes:
@@ -162,10 +176,12 @@ item_outcomes:
         deferred_run: a staged route with no key under its producing attempt while the S3 listing was incomplete or the
         run was updated at or after the pass start; the run stays unrecorded and its key still ingests from S3
       ends: named_loss
-      bound: {kind: age, limit: "24 h from the run's created_at: a run still unrecorded at the end of a pass past that age reds account_late and is recorded, inside the 26 h listing", failing_step: 2}
+      bound: {kind: age, limit: "24 h from the run's created_at: a run still unrecorded at the end of a pass past that age reds account_late and is recorded, inside the 42 h listing", failing_step: 2}
     - outcome: >-
-        every other outcome, named loss and bound in PLAN-transcript-ingest-sweep and PLAN-sweep-hidden-runs item_outcomes,
-        unchanged: this plan changes only which attempt a staged route's key is looked up under
+        inherited, not restated: every other outcome keeps the ends, bound or accepting rec its own row carries in
+        PLAN-transcript-ingest-sweep and PLAN-sweep-hidden-runs item_outcomes (red and named-loss rows stay red and named
+        loss); this plan changes only which attempt a staged route's key is looked up under, and the ends slot below
+        fills the grammar only
       ends: delivered
   denominator: >-
     Route grain (the outcomes above): one end line per distinct (producing attempt, job, route) staged in a run's results
@@ -175,7 +191,7 @@ item_outcomes:
   reconcile_step: 4
 constraints:
   - No image input changes (no re-pin); the sweep runs from main in persona-telemetry-send.yml.
-  - "Decision 299 cl.1 / Decision 235 cl.1 in-class move, named for the operator's confirmation: a staged route on a re-run attempt that ends staged_missing (red) on main ends ingested when its key exists under the attempt its own artifact's telemetry names. No other red outcome moves to not-red; an unreadable attempt reds attempt_unknown."
+  - "Decision 299 cl.1 / Decision 235 cl.1 in-class move, named for the operator's confirmation: a staged route on a re-run attempt that ends staged_missing (red) on main ends the recorded outcome of its key under the attempt its own artifact's telemetry names - ingested when that key is done and ingested; held, incomplete or deferred (the inherited bounded named losses, which red held_streak or aging when their bounds pass) while the key is unsettled; the key's own red token when it is refused or recorded red. No other outcome token moves; an unreadable attempt reds attempt_unknown."
   - Never loosen an existing assertion (Decision 235); a staged route with no key stays red.
   - Logs carry run ids, attempts, job and route names and fixed tokens only (Decision 290 cl.2).
   - No rescue agents or workaround loops (Decision 55).
@@ -216,6 +232,22 @@ gate_rounds:
       - {id: RA1-11, severity: nit, origin: judgement, anchor: "verification_plan[3].after_merge_due_days", subject: "re-run rate measured 2026-12-18; next-closed-day fix_if", disposition: applied-wording}
       - {id: RA1-12, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "unreadable attempt prints the run attempt, numeric for the reconcile END regex", disposition: applied-wording}
       - {id: RA1-13, severity: nit, origin: judgement, anchor: "context[0]", subject: "the human gate is the operator's approval of this plan", disposition: applied-wording}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155195147306"
+    findings:
+      - {id: RA2-01, severity: blocking, origin: judgement, anchor: "constraints[1]", subject: "the 299 move states every recorded token of the producing-attempt key, not only ingested; node 6 asserts held and refused", disposition: fixed}
+      - {id: RA2-02, severity: nit, origin: judgement, anchor: closes_criteria, subject: "empty with a stated reason in context, as the convention accepts", disposition: disputed}
+      - {id: RA2-03, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[3].bound", subject: "listing is 42 h on main", disposition: applied-wording}
+      - {id: RA2-04, severity: nit, origin: judgement, anchor: "verification_plan[3].expected", subject: "command prints the first re-run run id", disposition: applied-wording}
+      - {id: RA2-05, severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "foreign_listed named among the failing counts", disposition: applied-wording}
+      - {id: RA2-06, severity: nit, origin: judgement, anchor: test_obligations, subject: "node 5 loops over the four other unreadable forms", disposition: applied-wording}
+      - {id: RA2-07, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "every end line prints the producing attempt when readable, else the run attempt", disposition: applied-wording}
+      - {id: RA2-08, severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "absent member reason (telemetry_rows exit 4) named in scope[0]", disposition: applied-wording}
+      - {id: RA2-09, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[4]", subject: "pointer row says inherited rows keep their own ends", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
