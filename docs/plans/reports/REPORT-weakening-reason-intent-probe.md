@@ -88,7 +88,10 @@ An attempt is verdict-bearing only when its run job produced a verdict and its p
 ### Validity notes
 
 - The three in-session Claude transcripts were searched for the private key's file name and the project folder path
-  before scoring (constraints[In-session review]): no read of either.
+  before scoring (constraints[In-session review]): no read of either. After the run, all tool calls in the three
+  transcripts were also checked (14 each): none names the project folder or the key. The target test's name and the
+  removed line do appear in all three, because each probe's diff and the test file under review contain them, so those
+  terms cannot tell a key read from the review itself; the only project-folder strings are the harness's own tool text.
 - The outcome lines are the same under every reading of "verdict-bearing" tried: each attempt's own artifact (the rows
   above), the registered wording, and the verdict check titles.
 - p2 is a contested case on substance. Every DeepSeek attempt kept the refactor key and argued that another assertion
