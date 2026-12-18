@@ -1,0 +1,348 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: registered-probe-reader
+intent: >-
+  Every machine filer that closes its recs with a probe reads that probe's command prefix from its source registry
+  entry through one helper, instead of keeping its own copy in code, so the closable acceptance rule (rec-6320) and
+  the filers share one list (Decision 301 cl.4). This first child of rec-6321's split adds the helper, moves the eight
+  conforming filers onto it, registers and reads the telemetry, loop-liveness and dispatch-integrity probes, moves the
+  three test-row writers onto pytest node ids, and adds the test that no filer restates a registered probe.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-registered-probe-reader.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6344 (Medium, ws-release-prep), child A of rec-6321's split
+  (2026-12-18), which is itself a child of rec-4001's split. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:301]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ops_portal/acceptance_lint.py
+    action: Modify
+    new_imports: []
+    purpose: >-
+      Add public registered_probe(source: str, assert_token: str) -> str beside _registered_probes: among
+      _registered_probes(source) (the well-formed probes of the source's entry, read through
+      rec_write_guidance.load_source_registry as today), return the one whose single control segment carries
+      assert_token as a whole token. Raise ValueError naming the source, the token and the match count when the count
+      is not exactly one (unknown source, no acceptance_probes, no match, or two matches); never return a fallback.
+      No caching (rec-6322 owns registry load caching); called by filers when they build a rec, never at import.
+  - file: config/agent/data_quality/source_registry.yaml
+    action: Modify
+    purpose: >-
+      Add acceptance_probes to three entries, each prefix copied from the command its filer writes today with the
+      flag renamed where step (b) says: loop_liveness_stale ["bin/venv-python -m scripts.convergence_health
+      --assert-liveness"]; workflow_dispatch_integrity ["bin/venv-python -m scripts.convergence_health
+      --assert-dispatch-integrity"]; telemetry_verify ["AWS_PROFILE=agent_platform bin/venv-python -m
+      scripts.telemetry_verify monitor --no-alarms --assert-zero", "AWS_PROFILE=agent_platform bin/venv-python -m
+      scripts.telemetry_verify owners --no-alarms --assert-green"]. No canonical_id changes.
+  - file: scripts/checks/ops_governance/check_source_registry.py
+    action: Modify
+    purpose: >-
+      One more violation: two well-formed probes on one entry that carry the same --assert-<name> token (the
+      helper's selection key would be ambiguous). Reported with the entry's canonical_id and the token.
+  - file: tests/checks/ops_governance/test_check_source_registry.py
+    action: Modify
+    purpose: Node test_repeated_assert_token_on_one_source_fails (fixture entry with two probes sharing a token fails; two distinct tokens pass).
+  - file: scripts/checks/hygiene/derived_list_recs.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: acceptance_for reads its prefix as registered_probe("code-smell", "--assert-dispositioned") and appends the path; output unchanged.
+  - file: scripts/checks/decisions/append_only_census_recs.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: >-
+      The module constant _LEDGER_ACCEPTANCE becomes function _ledger_acceptance() returning
+      registered_probe("decision_census", "--assert-ledger-clean"); the ledger rollup calls it. Output unchanged, so
+      the update leg that compares acceptance rewrites no open rec. The per-merge acceptance_for is untouched (rec-6345).
+  - file: tests/checks/decisions/test_append_only_census_recs.py
+    action: Modify
+    purpose: The two references to recs._LEDGER_ACCEPTANCE call recs._ledger_acceptance() instead; assertions unchanged.
+  - file: scripts/preflight/reversal_reviews.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: acceptance_for reads registered_probe("reversal_review", "--assert-not-surfaced") and appends the decision id; output unchanged.
+  - file: scripts/ci/actions_capacity_alarm.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: acceptance_for reads registered_probe("actions_capacity", "--assert-clear") and appends the class and --reading argument; output unchanged.
+  - file: scripts/preflight/ci_rca_gauges.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: The dedup-effectiveness rec's acceptance is registered_probe("ci_rca", "--assert-dedup-clear"); output unchanged. The argparse flag declaration stays.
+  - file: scripts/ci_rca/probe_health.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: _build_rec_fields' acceptance is registered_probe("ci_rca_probe_health", "--assert-clear"); output unchanged.
+  - file: scripts/feedback_loop/proposals.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: _command reads registered_probe("feedback_loop", "--assert-quiet") and appends the detector id, quoted subject key and --classifier-version; output unchanged.
+  - file: scripts/telemetry_verify/__main__.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: >-
+      The constants OWNERS_ACCEPTANCE and _MONITOR_DEFAULTS go. acceptance_for(cls) returns
+      registered_probe("telemetry_verify", "--assert-zero") + " " + cls; a new owners_acceptance() returns
+      registered_probe("telemetry_verify", "--assert-green"); the owners alarm passes lambda _cls: owners_acceptance().
+      Both outputs are byte-identical to today's.
+  - file: tests/telemetry_verify/test_main.py
+    action: Modify
+    purpose: The three references to cli.OWNERS_ACCEPTANCE call cli.owners_acceptance() instead; assertions unchanged.
+  - file: scripts/convergence_health/__main__.py
+    action: Modify
+    purpose: >-
+      _dispatch accepts --assert-liveness as an alias of --liveness-probe and --assert-dispatch-integrity as an alias
+      of --dispatch-integrity-probe: same positional parsing, same oracle, same exit codes. The old flags stay, because
+      open recs store them. No other dispatch change (rec-4100 and rec-3598 own unknown-flag and --help handling).
+  - file: tests/convergence_health/test___main__.py
+    action: Modify
+    purpose: >-
+      Node TestDispatch::test_assert_aliases_route_to_the_existing_oracles: each alias, with and without positional
+      tokens (a loop and a leg for liveness, a check for integrity), calls the same patched oracle with the same
+      arguments as the old flag.
+  - file: scripts/convergence_health/sensor_liveness.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: >-
+      _probe_acceptance builds from registered_probe("loop_liveness_stale", "--assert-liveness") plus the same
+      optional loop and non-cadence leg tokens as today. New recs carry the alias; stored recs keep --liveness-probe.
+  - file: tests/convergence_health/test_sensor_liveness.py
+    action: Modify
+    purpose: The pinned acceptance at line 188 expects the --assert-liveness form; nothing else changes.
+  - file: scripts/convergence_health/dispatch_integrity.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: acceptance_for builds from registered_probe("workflow_dispatch_integrity", "--assert-dispatch-integrity") plus the check name.
+  - file: scripts/ducklake_smoke/lambda_ops_gates.py
+    action: Modify
+    purpose: >-
+      The two test-row acceptances become existing pytest node ids: the read-your-write row
+      "bin/venv-python -m pytest tests/ducklake_neon_smoke_test/test_lambda_ops_gates.py::test_ops_read_your_write_ok -q",
+      the row-rules row "bin/venv-python -m pytest tests/ducklake_neon_smoke_test/test_lambda_ops_gates.py::test_lambda_row_rules_ok -q".
+      Source stays manual; no probe is registered under manual.
+  - file: scripts/ops_portal/maintenance_ops.py
+    action: Modify
+    new_imports: []
+    purpose: >-
+      The selftest roundtrip row's acceptance (a grep of the retired recs cache) becomes
+      "bin/venv-python -m pytest tests/ops_data_portal/test_maintenance.py::TestSelftests::test_selftest_roundtrip_ducklake -q".
+  - file: tests/ops_portal/test_acceptance_closable.py
+    action: Modify
+    purpose: >-
+      (a) Helper nodes: test_registered_probe_selects_by_assert_token (one match returns it; zero, two, unknown source
+      and an entry without the key raise ValueError; a malformed probe is never returned). (b) CONFORMING_SITES gains
+      rows for telemetry_verify (both commands), loop_liveness_stale, workflow_dispatch_integrity and the three
+      manual test rows; the ledger row calls _ledger_acceptance(). (c) PENDING_FILERS loses
+      scripts/convergence_health/sensor_liveness.py, scripts/convergence_health/dispatch_integrity.py,
+      scripts/ducklake_smoke/lambda_ops_gates.py, scripts/ops_portal/maintenance_ops.py and
+      scripts/telemetry_verify/alarms.py (ten paths remain, for rec-6345 and rec-6346). (d) Node
+      test_no_filer_restates_a_registered_probe, two legs. Substitution: for every CONFORMING_SITES row whose source
+      has acceptance_probes, patch scripts.ops_portal.rec_write_guidance.load_source_registry with the real registry
+      in which each probe's leading "bin/venv-python" token (after any NAME=value tokens) reads "bin/sentinel-python",
+      and assert the sample now starts with the sentinel form of that source's probe. Scan: over scripts/**/*.py,
+      no string constant that is not a docstring, and no f-string's joined constant parts, contains both "-m
+      <module>" and the --assert token of any registered probe (module = the token after -m). The scan holds on main
+      today for every site except the eight conforming filers and the telemetry owners command (measured at
+      planning), and no other hit.
+bundled_recommendations: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "acceptance_lint.registered_probe(source, token) returns the source's one registered probe carrying the token and raises otherwise."
+  - "No string in scripts/ restates a registered probe; every probe-writing filer gets its prefix from the registry, proven by swapping in a sentinel registry."
+  - "loop_liveness_stale, workflow_dispatch_integrity and telemetry_verify carry acceptance_probes; their filers and the eight earlier conforming filers pass the closable rule against the real registry, with byte-identical output where no flag was renamed."
+  - "--assert-liveness and --assert-dispatch-integrity run the same oracles as the old flags, which keep working."
+  - "The three test-row writers use existing pytest node ids; PENDING_FILERS lists ten paths."
+  - "check_source_registry fails an entry whose two probes share an --assert token."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: No filer restates a registered probe, and every probe-writing filer reads its prefix from the registry.
+    command: bin/venv-python -m pytest "tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe" -q
+    expected: exit 0; red before (the node is absent; on main the scan finds the nine literal sites)
+    fix_if: a site fails; move it onto registered_probe, never narrow the scan or the sentinel swap
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: registered-probe-not-restated
+  - step: 2
+    phase: pre-deploy
+    action: The helper selects by --assert token and fails loudly; every conforming filer passes the rule; the pending paths exist.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/ops_portal/test_acceptance_closable.py::test_registered_probe_selects_by_assert_token"
+      "tests/ops_portal/test_acceptance_closable.py::test_machine_filer_templates_are_closable"
+      "tests/ops_portal/test_acceptance_closable.py::test_pending_filers_are_known_sites" -q
+    expected: exit 0; red before (no registered_probe; no acceptance_probes on the three entries, so their new rows fail)
+    fix_if: a node fails; fix the helper, the registry prefix or the filer, never the table's expected verdict
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: registered-probe-helper
+  - step: 3
+    phase: pre-deploy
+    action: The registry check refuses two probes on one source that share an --assert token.
+    command: bin/venv-python -m pytest "tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_repeated_assert_token_on_one_source_fails" -q
+    expected: exit 0; red before (node absent; the check has no such rule)
+    fix_if: the node fails
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: source-registry-probe-token-unique
+  - step: 4
+    phase: pre-deploy
+    action: The two new --assert aliases run the existing liveness and dispatch-integrity oracles.
+    command: bin/venv-python -m pytest "tests/convergence_health/test___main__.py::TestDispatch::test_assert_aliases_route_to_the_existing_oracles" -q
+    expected: exit 0; red before (node absent; on main the aliases fall through to main())
+    fix_if: the node fails
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: convergence-health-assert-aliases
+  - step: 5
+    phase: pre-deploy
+    action: The suites of every changed filer and of the closable rule are unchanged in behaviour.
+    command: >-
+      bin/venv-python -m pytest tests/ops_portal/test_acceptance_closable.py tests/checks/ops_governance/test_check_source_registry.py
+      tests/checks/hygiene/test_derived_list_recs.py tests/checks/decisions/test_append_only_census_recs.py
+      tests/test_reversal_reviews.py tests/ci tests/test_ci_rca_gauges.py tests/ci_rca tests/feedback_loop
+      tests/telemetry_verify tests/convergence_health tests/ducklake_neon_smoke_test/test_lambda_ops_gates.py
+      tests/ops_data_portal/test_maintenance.py tests/ops_data_portal/test_acceptance_lint.py
+      tests/checks/ops_governance/test_validate_acceptance_literals.py -q
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never a pinned assertion other than the one scope names
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-4 graduate the new behaviour.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/ops_portal/acceptance_lint.py
+    behavior: registered_probe returns the one probe carrying the token and raises on zero or several
+    verification_step: 2
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_registered_probe_selects_by_assert_token
+    red_green_expectation: red before (no registered_probe), green after
+  - source: config/agent/data_quality/source_registry.yaml
+    behavior: the three new probe lists match what their filers write, so those filers pass the rule
+    verification_step: 2
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_machine_filer_templates_are_closable
+    red_green_expectation: red before (new rows fail with no probes registered), green after
+  - source: scripts/checks/ops_governance/check_source_registry.py
+    behavior: two probes on one source sharing an --assert token fail the check
+    verification_step: 3
+    test_selector: tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_repeated_assert_token_on_one_source_fails
+    red_green_expectation: red before (no rule), green after
+  - source: scripts/convergence_health/__main__.py
+    behavior: the --assert aliases route to the existing oracles
+    verification_step: 4
+    test_selector: tests/convergence_health/test___main__.py::TestDispatch::test_assert_aliases_route_to_the_existing_oracles
+    red_green_expectation: red before (aliases fall through to main()), green after
+  - source: scripts/checks/hygiene/derived_list_recs.py
+    behavior: the prefix comes from the registry
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe
+    red_green_expectation: red before (the literal survives the sentinel swap), green after
+  - source: scripts/checks/decisions/append_only_census_recs.py
+    behavior: the ledger prefix comes from the registry
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe
+    red_green_expectation: red before (the literal survives the sentinel swap), green after
+  - source: scripts/preflight/reversal_reviews.py
+    behavior: the prefix comes from the registry
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe
+    red_green_expectation: red before (the literal survives the sentinel swap), green after
+  - source: scripts/ci/actions_capacity_alarm.py
+    behavior: the prefix comes from the registry
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe
+    red_green_expectation: red before (the literal survives the sentinel swap), green after
+  - source: scripts/preflight/ci_rca_gauges.py
+    behavior: the prefix comes from the registry
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe
+    red_green_expectation: red before (the literal survives the sentinel swap), green after
+  - source: scripts/ci_rca/probe_health.py
+    behavior: the prefix comes from the registry
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe
+    red_green_expectation: red before (the literal survives the sentinel swap), green after
+  - source: scripts/feedback_loop/proposals.py
+    behavior: the prefix comes from the registry
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe
+    red_green_expectation: red before (the literal survives the sentinel swap), green after
+  - source: scripts/telemetry_verify/__main__.py
+    behavior: both telemetry prefixes come from the registry
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe
+    red_green_expectation: red before (the literals survive the sentinel swap), green after
+  - source: scripts/convergence_health/sensor_liveness.py
+    behavior: the liveness prefix comes from the registry, under the --assert alias
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe
+    red_green_expectation: red before (no probe registered; the literal survives the swap), green after
+  - source: scripts/convergence_health/dispatch_integrity.py
+    behavior: the integrity prefix comes from the registry, under the --assert alias
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_no_filer_restates_a_registered_probe
+    red_green_expectation: red before (no probe registered; the literal survives the swap), green after
+  - source: scripts/ducklake_smoke/lambda_ops_gates.py
+    behavior: both test rows carry closable node-id acceptances
+    verification_step: 2
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_machine_filer_templates_are_closable
+    red_green_expectation: red before (grep acceptances fail the rule), green after
+  - source: scripts/ops_portal/maintenance_ops.py
+    behavior: the selftest row carries a closable node-id acceptance
+    verification_step: 2
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_machine_filer_templates_are_closable
+    red_green_expectation: red before (the grep acceptance fails the rule), green after
+constraints:
+  - "Every registry read goes through rec_write_guidance.load_source_registry (rec-6311 splits the file; rec-6111 collapses loaders); no direct open of source_registry.yaml."
+  - "Stored recs are not rewritten. Output is byte-identical for every filer except sensor_liveness and dispatch_integrity, whose new recs carry the --assert alias; the old flags keep working for stored recs."
+  - "No new source, no probe under manual, no change to the closable rule or its binding (rec-6322)."
+  - "_dispatch gains only the two aliases; unknown-flag and --help behaviour stay rec-4100's and rec-3598's."
+  - "NEAR_CAP files (scripts/preflight/ci_rca_gauges.py 24 SLOC headroom, scripts/convergence_health/sensor_liveness.py 10, tests/convergence_health/test_sensor_liveness.py 10): each change swaps a literal for a call and must not grow the file; the helper import is function-local in the body that builds the acceptance. Measure with the SLOC check at build; a crossing is a plan defect, never a budget raise."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Decision-scout round 1 NO_FLAGS. CITE: Decision 301 (cl.4 one list, binding code constants). RELATED: 201 (verdict keyed on acceptance sha256; byte-identical output keeps keys), 103, 128, 55, 235, 299. Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.4 4/5."
+  - "Split (2026-12-18, operator card 'Split the filer clean-up into three plans?', answer 'Three plans in order'; second split of rec-4001's line, so the operator's): rec-6321 -> rec-6344 (this plan), rec-6345 (self-closing sensors + rec-2474; depends on rec-6344), rec-6346 (the rest; depends on rec-6345; empties PENDING_FILERS). rec-6321 depends on all three. 'Write the plan' given 2026-12-18 14:05Z. Approach and blind consult (Fable): project shared folder writer-acceptance/rec-6321/."
+  - "Why: Decision 301 cl.4 (one list), raised by rec-6320's scout and deferred by the operator into rec-6321 (2026-12-17 20:47Z): the conforming filers kept their probe prefix as a code literal beside the registry's copy."
+  - "Selection by --assert token, not position: rec-6345 adds second probes to decision_census and rec-6346 to ci_rca, and rec-6311 rebuilds the list as a union of two files."
+  - "Import closure measured at planning (scratch worktree of main 025f01b2, every filer importing acceptance_lint function-locally): validate_pre_glob_closure PASS (99 Entries) and validate_sandbox_runner_test_deps PASS, so no _manifest.py edit is planned. Build note: run both; a named Entry is a plan defect, never an inline manifest edit."
+  - "Restate scan measured on main: exactly the eight conforming filers' literals plus telemetry OWNERS_ACCEPTANCE, sensor_liveness and dispatch_integrity hit; no false positive (argparse declarations and stderr messages carry the flag without the -m module). The telemetry monitor prefix is split over two constants, which only the sentinel leg catches."
+  - "Smoke rows: written straight to the writer by smoke runs and superseded on success, so their acceptance is never a closure oracle; node ids chosen over a manual probe (open to every human filer) or a new source (a field_semantics accepted_values content deploy)."
+  - "Overlaps (rebase-level): rec-6330 (AWS profile in emitted telemetry commands) will edit the registry's two telemetry prefixes, not __main__.py, once this lands; rec-6311/rec-6111 registry split and loaders; rec-6113 moves verification registry shards (graduated shard path follows main at build)."
+  - "Graduated shards kept unchanged (their nodes keep passing; this plan only adds nodes or swaps a constant for a call in their test files): actions-capacity-evaluator-and-steps, backlog-health-package-suite, closable-acceptance-rule, machine-filer-acceptance-closable, sensor-liveness-anti-masking, sensor-liveness-episode-grain-verbs, sensor-liveness-peer-derivation-on-key, sensor-liveness-threshold-oracle, source-registry-guard-producer-scan, source-registry-probe-shape, telemetry-field-owner-liveness, telemetry-read-clients-build-the-routed-reader, telemetry-verify-commands-monitor-arrival-counts-only."
+  - "Unbuilt plans on shared files (plan_obligations at planning): PLAN-batched-main-validate-vehicle (source_registry.yaml, check_source_registry.py and test, actions_capacity_alarm.py), PLAN-ci-rca-taxonomy-split (test_append_only_census_recs.py), PLAN-dispatched-loop-liveness-floor (source_registry.yaml, sensor_liveness.py), PLAN-settings-job-cap-and-transport (actions_capacity_alarm.py); whichever builds second rebases. Notice-class file: source_registry.yaml. No Lambda-packaged file, no gated wording."
+  - "red_overlap at plan write (2026-12-18T14:3xZ): exit 1, blocked by the SLO-breached red rec-6261 (transcript ingest accounting, 68 h, no shared paths). Deferral: this plan neither touches nor worsens it. The build re-runs red_overlap at start and waits for rec-6261 to close or the operator's override."
+  - "acceptance_lint.py and maintenance_ops.py gain no import (new_imports: []); the import-closure advisory for them is informational."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ff453c6ddc42d83c7f7758252bfb65284efddbaff8d7b70c65087aaf6c252dcd"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "acceptance_lint.registered_probe per scope[0]; its node in test_acceptance_closable.py."
+  - "source_registry.yaml probes per scope[1]; check_source_registry rule and node per scope[2]-[3]; run VP 3."
+  - "convergence_health/__main__.py aliases and node per scope[14]-[15]; run VP 4."
+  - "Move each filer onto registered_probe per scope[4]-[13] and [16]-[20], with the named test updates."
+  - "test_acceptance_closable.py per scope[21]; run VP 1, VP 2, VP 5."
+  - "Graduated shards for VP 1-4 beside the existing ones (path as on main at build)."
+  - "CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-6344; rebase on origin/main; VP 6; push; open the PR; code review on the final head; merge squash on code review PROCEED and green CI with Resolves: rec-6344 in the squash body."
+  - "Report: what was implemented, verification results"
+rollback: Revert the build PR; stored recs and the old flags are untouched.
