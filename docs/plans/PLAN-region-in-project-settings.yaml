@@ -85,11 +85,14 @@ scope:
     never an error) and then through scripts.settings.read_setting on the text of the file the loader resolved it from (the Resolved
     value''s source, so no path literal is added); a
     difference between the two is an R1 finding (the CI reader and the loader must agree). R3 pins the Terraform defaults to that
-    value as before. The aws_region role read goes; docstring and messages name the settings file.'
+    value as before. R1 keeps its validity leg: the loader value, and read_setting''s value before the parity comparison, must
+    match _VALID_REGION_RE (one AWS region id such as eu-west-2, never an AZ such as eu-west-2a); a present string that does not
+    match is an R1 finding, as on main. The aws_region role read goes; docstring and messages name the settings file.'
 - file: tests/checks/ci_guards/test_validate_project_region.py
   action: Modify
   purpose: Fixtures write ontheloop/project.yaml instead of config/aws-region; new red cases test_r1_settings_file_without_region
-    and test_r1_reader_and_loader_disagree (a flow-style region the loader reads and the CI reader refuses).
+    and test_r1_reader_and_loader_disagree (a flow-style region the loader reads and the CI reader refuses); test_r1_invalid_region_file
+    is rewritten to put a non-region string (and an AZ id) at clouds.aws.region and still expects an R1 finding.
 - file: scripts/checks/ci_guards/_manifest.py
   action: Modify
   purpose: 'validate_project_region pre_globs replace "config/aws-region" with "ontheloop/project.yaml" and "docs/contracts/project-configuration.yaml"
@@ -105,8 +108,8 @@ scope:
   action: Modify
   purpose: 'New nodes in TestGatedEntryInputClosures: test_project_region_entry_wakes_on_the_settings_inputs (validate_project_region''s
     pre_globs match ontheloop/project.yaml, scripts/settings/read_setting.py, scripts/settings/loader.py and docs/contracts/project-configuration.yaml,
-    and none is the literal "config/aws-region") and test_persona_verdict_chain_entry_wakes_on_the_settings_package (its pre_globs
-    match scripts/settings/read_setting.py and scripts/settings/loader.py; it asserts nothing about ontheloop/project.yaml,
+    and none ends in "aws-region"; the node never spells the old path whole, so VP 3''s sweep stays clean) and
+    test_persona_verdict_chain_entry_wakes_on_the_settings_package (its pre_globs match scripts/settings/read_setting.py and scripts/settings/loader.py; it asserts nothing about ontheloop/project.yaml,
     which that entry does not read).'
 - file: scripts/checks/_schema.py
   action: Modify
@@ -114,7 +117,7 @@ scope:
     "scripts/paths/**", "scripts/settings/**"); no new constant. A module constant naming the settings file or its contract
     is a gated repository-path literal in a shipping module (validate_file_location_roots), and a structural-assumptions row
     may excuse only EXTERNAL_PATHS entries; a code glob is not gated. The settings package is the second resolver-tier package
-    beside scripts/paths (scripts/paths/files.py project_file reads the same file), so every entry that wakes on scripts/paths/**
+    beside scripts/paths (scripts/paths/roots.py _files resolves the same file as project_file), so every entry that wakes on scripts/paths/**
     now also wakes on scripts/settings/**: about 21 more entries run on an edit to scripts/settings/ only, a tightening (Decision
     187). The build adds no other glob here.'
 - file: tests/checks/test__schema.py
@@ -199,7 +202,8 @@ scope:
   action: Modify
   purpose: 'At 499 of 500 SLOC: _TOUCHED keeps only paths that are not a row''s reader, and the fixture touches every row''s
     readers by reading the contract (as test_validate_project_configuration_settings_file.py''s _seed does), so the readers
-    list lives once and the file shrinks; config/aws-region leaves the list.'
+    list lives once and the file shrinks; config/aws-region leaves the list. The build measures SLOC after the edit and after
+    any rebase; over 500, it stops for a plan amendment (Decision 128), never a raise.'
 - file: tests/checks/contracts/test_validate_project_configuration_settings_file.py
   action: Modify
   purpose: _seed stops touching config/aws-region.
@@ -371,14 +375,15 @@ verification_plan:
     step success, and terraform-validate concluded both that step and its AWS sign-in step success (the sign-in takes aws-region
     from env.AWS_REGION, which only the action sets). Read with the session''s gh CLI over REST (actions:read on this repository;
     gh api REST is the GitHub path this environment serves, as CI steps already use it); the command fails unless at least three
-    such steps are listed and every one concluded success.'
+    such steps are listed and every one shows conclusion and outcome success (the credentials step is continue-on-error, so its
+    conclusion alone reads success after a failed sign-in).'
   command: 'gh api rate_limit --jq ''.resources.core.remaining'' && H=$(git rev-parse HEAD) && RUN=$(gh api "repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs?head_sha=$H&event=pull_request&per_page=5"
     --jq ''.workflow_runs[0].id'') && case "$RUN" in ''''|null) exit 1;; esac && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs?per_page=100"
     --jq ''.jobs[] | select(.name | test("pr-validate|terraform-validate")) | .name as $j | .steps[] | select(.name | test("aws-region|Configure
-    AWS credentials")) | "\($j) \(.name) \(.conclusion)"'' > /tmp/vp5-steps.txt && cat /tmp/vp5-steps.txt && test "$(wc -l < /tmp/vp5-steps.txt)"
-    -ge 3 && ! grep -v '' success$'' /tmp/vp5-steps.txt'
-  expected: 'one line per job and step, each ending in success: pr-validate''s region step, terraform-validate''s region step and
-    its credentials step'
+    AWS credentials")) | "\($j) \(.name) \(.conclusion) \(.outcome)"'' > /tmp/vp5-steps.txt && cat /tmp/vp5-steps.txt && test "$(wc -l < /tmp/vp5-steps.txt)"
+    -ge 3 && ! grep -v '' success success$'' /tmp/vp5-steps.txt'
+  expected: 'one line per job and step, each ending in success success (conclusion, outcome): pr-validate''s region step, terraform-validate''s
+    region step and its credentials step'
   fix_if: no run for the head (push and wait for CI); a step not success - read its log, fix the reader or resolve.sh; never
     rerun to pass a real failure
   hermetic: false
@@ -507,8 +512,8 @@ constraints:
 - The gated blocks (DECISIONS.md, AGENTS.md, three CLAUDE.md files) take the sidecar's text verbatim; the approval run must be
   approved before the build merges (Decision 246).
 - 'Code-owned paths in scope (.github/CODEOWNERS): .github/actions/aws-region/, .github/workflows/terraform-bootstrap-apply.yml,
-  terraform/bootstrap/CLAUDE.md, terraform/github/CLAUDE.md and terraform/organization/CLAUDE.md; the operator''s final-diff OK
-  covers all five before the build merges (Decision 246 cl.4).'
+  terraform/bootstrap/CLAUDE.md, terraform/github/CLAUDE.md, terraform/organization/CLAUDE.md and scripts/checks/ci_guards/validate_bootstrap_apply.py;
+  the operator''s final-diff OK covers all six before the build merges (Decision 246 cl.4).'
 - 'Pre-venv exception to bin/venv-python: resolve.sh, the terraform CLAUDE.md hand-runs and VP 4 run `python3 -I scripts/settings/read_setting.py`
   because they run before any venv exists; read_setting is stdlib-only, and the terraform-bootstrap-apply.yml screen step is
   the precedent. resolve.sh''s header comment says so.'
@@ -517,7 +522,7 @@ constraints:
 - Python literal region defaults and config/config.personal.yaml aws.region stay for rec-4404 and rec-6117.
 - 'config/prose_budgets.yaml is lowered, not raised, under implement-scope-boundary.yaml''s prose_budgets_ratchet_down sanction:
   each shrinking surface''s entry is set to the bytes validate_prose_limits reports after the gated copy. Expected deltas, hypotheses
-  for that check to measure: AGENTS.md -21 (S1), terraform/bootstrap/CLAUDE.md -10, terraform/github/CLAUDE.md -4, terraform/organization/CLAUDE.md
+  for that check to measure: AGENTS.md -21 (S1), terraform/bootstrap/CLAUDE.md -9, terraform/github/CLAUDE.md -4, terraform/organization/CLAUDE.md
   -10 (S2).'
 - Never weaken an assertion to pass (Decision 235); No rescue agents or workaround loops (Decision 55).
 context:
@@ -913,6 +918,55 @@ gate_rounds:
     anchor: scope[docs/contracts/project-configuration.yaml]
     subject: keep the basis naming 202 cl.4 as Terraform-scoped (as round 6)
     disposition: build-note
+- gate: plan-critique
+  round: 8
+  verdict: REVISE
+  blocking: 2
+  nits: 5
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/155332553157
+  findings:
+  - id: 5c:scope[scripts/checks/ci_guards/validate_project_region.py]
+    severity: blocking
+    origin: judgement
+    anchor: scope[scripts/checks/ci_guards/validate_project_region.py]
+    subject: R1 keeps its _VALID_REGION_RE validity leg on both reads; test_r1_invalid_region_file rewritten onto the settings file
+    disposition: fixed
+  - id: 5d:verification_plan[step=5]
+    severity: blocking
+    origin: mechanical
+    anchor: verification_plan[step=5]
+    subject: VP 5 projects .conclusion and .outcome and requires success success on every line
+    disposition: fixed
+  - id: 6:constraints[4]
+    severity: nit
+    origin: mechanical
+    anchor: constraints[4]
+    subject: the code-owned constraint names six paths, validate_bootstrap_apply.py included
+    disposition: fixed
+  - id: 5d:scope[tests/checks/ci_guards/test__manifest.py]
+    severity: nit
+    origin: mechanical
+    anchor: scope[tests/checks/ci_guards/test__manifest.py]
+    subject: the absence assertion checks no glob ends in aws-region and never spells the old path whole
+    disposition: fixed
+  - id: 5d:scope[scripts/checks/_schema.py]
+    severity: nit
+    origin: mechanical
+    anchor: scope[scripts/checks/_schema.py]
+    subject: the locator names scripts/paths/roots.py _files
+    disposition: fixed
+  - id: 5d:constraints[8]
+    severity: nit
+    origin: mechanical
+    anchor: constraints[8]
+    subject: the terraform/bootstrap/CLAUDE.md hypothesis is -9
+    disposition: fixed
+  - id: 12n:scope[tests/checks/contracts/test_validate_project_configuration.py]
+    severity: nit
+    origin: judgement
+    anchor: scope[tests/checks/contracts/test_validate_project_configuration.py]
+    subject: the row measures SLOC after the edit and rebase and stops for an amendment over 500
+    disposition: fixed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
