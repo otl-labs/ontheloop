@@ -57,3 +57,9 @@ def test_shared_globs_carry_resolver() -> None:
     assert _schema.COMMON_GLOBS == ("scripts/checks/_common.py", "scripts/paths/**")
     assert _schema.CHECKS_TOP_GLOBS == ("scripts/checks/*.py", "scripts/paths/**")
     assert _schema.CHECKS_TREE_GLOBS == ("scripts/checks/**", "scripts/paths/**")
+
+
+def test_settings_globs_name_the_settings_inputs() -> None:
+    from scripts.checks._schema import SETTINGS_GLOBS
+
+    assert SETTINGS_GLOBS == ("scripts/settings/**", "docs/contracts/project-configuration.yaml", "ontheloop/project.yaml")

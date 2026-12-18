@@ -48,3 +48,8 @@ class Entry:
 COMMON_GLOBS: tuple[str, ...] = ("scripts/checks/_common.py", "scripts/paths/**")
 CHECKS_TOP_GLOBS: tuple[str, ...] = ("scripts/checks/*.py", "scripts/paths/**")
 CHECKS_TREE_GLOBS: tuple[str, ...] = ("scripts/checks/**", "scripts/paths/**")
+SETTINGS_GLOBS: tuple[str, ...] = (
+    "scripts/settings/**",
+    "docs/contracts/project-configuration.yaml",
+    "ontheloop/project.yaml",
+)
