@@ -251,7 +251,12 @@ def _load_pin() -> Any:
 
 
 def _persona_required() -> tuple[str, ...]:
-    return ("config/persona_image.yaml", _load_pin().dockerfile, "scripts/ci/persona_image_publish.py")
+    try:
+        paths = importlib.import_module("scripts.paths")
+        pin_rel = paths.role_rel("persona_image")
+    except (ImportError, ValueError, RuntimeError, OSError) as exc:
+        raise GateError(f"persona image pin role unreadable: {exc}") from exc
+    return (pin_rel, _load_pin().dockerfile, "scripts/ci/persona_image_publish.py")
 
 
 def persona_image_reader(first_publish: bool = False) -> Callable[[str, str], Optional[str]]:
