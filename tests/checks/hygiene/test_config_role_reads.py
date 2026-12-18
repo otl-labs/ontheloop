@@ -208,7 +208,7 @@ REPLACED = {
     "ops_execution_plans": "config/agent/data_quality/decisions/ops_execution_plans.yaml",
     "ops_recommendations": "config/agent/data_quality/decisions/ops_recommendations.yaml",
     "orphan_baseline": "config/agent/data_quality/decisions/orphan_baseline.yaml",
-    "parser_versions": "config/telemetry/parser_versions.yaml",
+    "parser_versions": "config/session_capture/parser_versions.yaml",
     "persona_image": "config/persona_image.yaml",
     "persona_verdict_egress": "config/persona_verdict_egress.yaml",
     "read_sets": "ontheloop/roadmap/read_sets.yaml",
