@@ -258,3 +258,28 @@ def test_main_dispatches_covering(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(tr, "GithubApi", lambda: FakeApi({shas[0]: "started"}))
     assert tr.main(["covering", "--sha", shas[0]]) == 0
     assert capsys.readouterr().out.strip() == f"COVERING {shas[0]}"
+
+
+def _record(tmp_path: Path, prev: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "full-tier-range.json"
+    path.write_text(f'{{"prev": "{prev}"}}', encoding="utf-8")
+    monkeypatch.setenv(tr.batch_range.RECORD_ENV, str(path))
+
+
+def test_range_merges_reads_the_recorded_range_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    shas, api = _chain(
+        tmp_path / "r", ["started", "started", "skipped", "skipped"], ["", "Resolves: rec-11", "Resolves: rec-12", ""]
+    )
+    assert tr.range_merges(api, tr.Git(str(tmp_path / "r")), shas[-1], parse_trailer=parse_resolves_trailer)["prev"] == shas[1]
+    _record(tmp_path, shas[0], monkeypatch)
+    found = tr.range_merges(api, tr.Git(str(tmp_path / "r")), shas[-1], parse_trailer=parse_resolves_trailer)
+    assert found["prev"] == shas[0] and found["range_status"] == "recorded"
+
+
+def test_recorded_range_skips_started_merges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    shas, api = _chain(
+        tmp_path / "r", ["started", "started", "skipped", "skipped"], ["", "Resolves: rec-11", "Resolves: rec-12", ""]
+    )
+    _record(tmp_path, shas[0], monkeypatch)
+    found = tr.range_merges(api, tr.Git(str(tmp_path / "r")), shas[-1], parse_trailer=parse_resolves_trailer)
+    assert [m["sha"] for m in found["merges"]] == [shas[2]]

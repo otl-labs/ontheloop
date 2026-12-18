@@ -63,7 +63,7 @@ def _context(cls: str, hours: list[str], table: list[HourRow], contract: Contrac
 
 def _fields(cls: str, context: str) -> dict[str, Any]:
     title = {
-        "capacity_breach": "Actions capacity trigger fired: slot demand or main-validate queue over the contract threshold",
+        "capacity_breach": "Actions capacity trigger fired: slot demand or queue p90 over the contract threshold",
         "gauge_blind": "Actions capacity gauge cannot see enough hours: too few evaluated hours in the trailing 24",
     }[cls]
     return {

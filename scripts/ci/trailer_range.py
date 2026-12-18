@@ -14,6 +14,7 @@ import os
 import sys
 from typing import Any, Callable, Optional
 
+from scripts.ci import batch_range
 from scripts.ci import last_green as lg
 from scripts.ci.deploy_gate import GateError, Git, GithubApi
 from scripts.ci_rca import range_context
@@ -33,13 +34,15 @@ def run_covers(api: Any, head: str) -> Optional[bool]:
 
 
 def range_merges(api: Any, git: Git, head: str, *, parse_trailer: Callable[[str], list[str]]) -> dict[str, Any]:
-    rng = range_context.compute_range(api, git, head, range_context.CI_SLUG)
+    rng = range_context.compute_range(
+        api, git, head, range_context.CI_SLUG, recorded_range=os.environ.get(batch_range.RECORD_ENV)
+    )
     prev, status = rng["prev"], rng["range_status"]
     merges: list[dict[str, Any]] = []
     if status != "unresolved":
         try:
             for sha in [c for c in reversed(rng["commits"]) if c != head]:
-                if status == "widened" and lg.full_tier_state(api, sha) == _STARTED:
+                if status in ("recorded", "widened") and lg.full_tier_state(api, sha) == _STARTED:
                     continue
                 ids = parse_trailer(git.out("log", "-1", "--format=%B", sha))
                 if ids:
