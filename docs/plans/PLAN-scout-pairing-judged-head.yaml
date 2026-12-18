@@ -30,10 +30,11 @@ scope:
       directory; the dirty flag is true when `git status --porcelain --untracked-files=no` there prints anything or
       `git status --porcelain -- <the --plan file>` does (an untracked or modified plan file is dirty, so a scout of an
       uncommitted plan never reads clean).
-      When git is absent, fails or the directory is outside a work tree, the lines read scout_subject_sha=none and
-      scout_subject_dirty=true (never an error, never a FINGERPRINT-ERROR). subprocess.run gets encoding='utf-8',
-      errors='replace', text=True, check=False and a timeout; the digest, the payload, --json output and the two
-      existing lines are unchanged byte for byte.
+      When git is absent (OSError), fails (non-zero exit), times out (subprocess.TimeoutExpired) or the directory is
+      outside a work tree, the lines read scout_subject_sha=none and scout_subject_dirty=true (never an error, never a
+      FINGERPRINT-ERROR). subprocess.run gets encoding='utf-8', errors='replace', text=True, check=False and
+      timeout=10 (seconds, per git call); the digest, the payload, --json output and the two existing lines are
+      unchanged byte for byte.
   - file: scripts/persona_contracts/findings_read.py
     action: Modify
     purpose: >-
@@ -41,8 +42,11 @@ scope:
       (^scout_subject_dirty=(true|false)$) and a pure printed_subject(text) -> tuple[str, bool] | None taking the last
       match of each, None unless both are present. read_in_session_subjects applies it to each run's final text and,
       when it returns a value, sets subject_sha and subject_dirty on that run's projected rows with dataclasses.replace;
-      otherwise the rows are unchanged. The return shape (rows, printed-fingerprint map) and printed_fingerprint are
-      unchanged, so scripts/personas/dual_run_scout_seeds.py and scripts/personas/disposition/packets.py need no edit.
+      otherwise the rows are unchanged. The replace applies to any persona's run whose final text prints both lines;
+      only the decision_scout procedure runs the plan_fingerprint CLI (.claude/commands/plan.md and the planning
+      skill), and plan_critic's in-session lane is closed, so in practice only scout rows change. The return shape
+      (rows, printed-fingerprint map) and printed_fingerprint are unchanged, so scripts/personas/dual_run_scout_seeds.py
+      and scripts/personas/disposition/packets.py need no edit.
   - file: scripts/personas/dual_run/plan_pairing.py
     action: Modify
     purpose: >-
@@ -50,28 +54,26 @@ scope:
       skips): fp_main = recomputed_fingerprint over trees(head.base_sha) and fp_own = recomputed_fingerprint over
       trees(head.sha) (the head's own tree, the one the in-session scout read), both with the head plan's own cites and
       sidecar; stale_scout when either is None or they differ; otherwise subject_key = fp_main and in_session =
-      rounds.get(head.sha, []) (rounds are keyed by the commit the round judged). The plan's gate rows no longer select
-      the round; gate_row_fingerprint is deleted if nothing else calls it (grep first). The module docstring is
-      restated to match. plan_blob rows are unchanged.
-  - file: scripts/personas/dual_run/pairing.py
-    action: Modify
-    purpose: >-
-      Today require_clean (line 42) returns False only for the scout_fingerprint plan row. It now returns True for that
-      row too, so a scout round without subject lines (dirty None) or a dirty round reads no_pair; since it is then True
-      for every row, the build either keeps it as a one-line True with a restated docstring or deletes it and lets its
-      two callers (lines 153, 171) use in_session_side's default, whichever is the smaller diff. in_session_side's
-      docstring sentence on plan scout results projecting subject_dirty None is restated.
+      [r for r in rounds.get(head.sha, []) if r.dirty is False] (rounds are keyed by the commit the round judged, and
+      only a round that printed a clean checkout is kept, so a dirty or unattributed round leaves the head with no
+      in-session round and pairing reads no_pair). The clean test lives here, not in pairing.py: require_clean and its
+      callers (pairing.py, scripts/personas/disposition/packets.py) are untouched, so a scout Review built directly
+      with dirty None still pairs in tests that bypass enrich. The plan's gate rows no longer select the round;
+      gate_row_fingerprint is deleted if nothing else calls it (grep first). The module docstring is restated to
+      match. The plan_blob branch is unchanged (findings_read's replace above can set a plan_blob row's subject
+      fields only if its run printed the subject lines).
   - file: scripts/personas/dual_run/__main__.py
     action: Modify
     purpose: >-
       In window_facts' plan_pr branch, the rounds passed to plan_pairing.enrich are keyed by each in-session row's
       subject_sha (plan_pairing.reviews with lambda r: r.subject_sha), not by the printed fingerprint; the printed map
-      is no longer read here. No other change (60 SLOC headroom).
+      is no longer read here, so the unpack at line 446 becomes `in_rows, _ = findings_read.read_in_session_subjects(...)`
+      (ruff F841). No other change (60 SLOC headroom).
   - file: docs/contracts/persona-dual-run.yaml
     action: Modify
     purpose: >-
-      decision_scout row: pairing restated (the Actions check run on a plan PR head and the clean in-session round that
-      judged that same head, named by the scout_subject_sha and scout_subject_dirty lines its final text prints; the
+      decision_scout row: pairing restated, containing the phrase "judged that same head" (the Actions check run on a
+      plan PR head and the clean in-session round that judged that same head, named by the scout_subject_sha and scout_subject_dirty lines its final text prints; the
       head's fingerprint over main at the Actions run's base sha must equal its fingerprint over its own tree, else
       stale_scout; heads sharing a fingerprint stay one judged input; the "a round whose fingerprint no PR head's last
       gate row carries never pairs" limit is removed); skip_reason_meaning.stale_scout restated to the main-moved test;
@@ -89,10 +91,13 @@ scope:
     action: Modify
     purpose: >-
       test_cli_prints_fingerprint_and_cites_lines reads four lines (lines 0-1 asserted as today, lines 2-3 matched by
-      the subject regexes; planned change). New node test_cli_prints_the_judged_commit_and_its_clean_state: in a git
-      work tree made in tmp_path (git init, commit the plan) the lines equal `git rev-parse HEAD` and dirty false; after
-      editing the committed plan dirty is true; outside a work tree they read none and true; the fingerprint line is
-      identical in all three.
+      the subject regexes; planned change) and test_scout_dropped_cite_does_not_force_rescout unpacks the first two of
+      the four lines (`fp_line, cites_line = out.splitlines()[:2]`; its assertions unchanged; planned change). New node
+      test_cli_prints_the_judged_commit_and_its_clean_state: in a git work tree made in tmp_path (git init, commit the
+      plan) the lines equal `git rev-parse HEAD` and dirty false; after editing the committed plan dirty is true;
+      outside a work tree they read none and true; with plan_fingerprint's subprocess.run monkeypatched to raise
+      subprocess.TimeoutExpired (and subprocess.Popen patched too, per tests/CLAUDE.md) they read none and true; the
+      fingerprint line is identical in all four.
   - file: tests/persona_contracts/test_findings_read.py
     action: Modify
     purpose: >-
@@ -110,7 +115,19 @@ scope:
       test_a_scout_round_pairs_with_the_actions_run_on_the_clean_head_it_judged (rec-6350 acceptance: a round judging h1
       pairs with h1's Actions run even when the plan at h1 has no gate row, and a round judging h2 does not pair with
       h1), test_a_dirty_or_unattributed_scout_round_reads_no_pair, and test_window_facts_keys_scout_rounds_by_the_judged_commit
-      (monkeypatched readers, as tests/personas/test_dual_run_plan_critic.py:257 does).
+      (monkeypatched readers, as tests/personas/test_dual_run_plan_critic.py:257 does), and
+      test_the_scout_row_and_roadmap_state_the_judged_commit_pair (AC4: the committed decision_scout row's pairing text
+      contains "judged that same head", its skip_reason_meaning.stale_scout names main moving the inputs, status stays
+      calibrating with n None, and T4.30 c4 contains "[Amendment 2026-12-18, PLAN-scout-pairing-judged-head").
+  - file: tests/personas/test_dual_run_scout_alignment.py
+    action: Modify
+    purpose: >-
+      test_enrich_sets_plan_cites_and_final_plan_text (line 198) drives h2's stale_scout with its gate row's
+      "v1:000..." fingerprint, which the new test no longer reads; its trees callable becomes one returning, for the
+      sha "h2", a copy of TREE without one of REAL_PLAN's cited Decision files, and TREE otherwise, so h2's own-tree
+      fingerprint differs from its main fingerprint. Every assertion in the node is kept as written, including
+      skip_reason == "stale_scout" (planned change of the fixture only). No other node in the file changes: they build
+      HeadFacts directly and never call enrich, and pairing.py is untouched.
 bundled_recommendations: [rec-6350]
 followon_recs: []
 infrastructure_dependencies: []
@@ -130,17 +147,22 @@ verification_plan:
     fix_if: fails or is not collected
     hermetic: true
     expected_literals: [1 passed]
+    graduation: graduate
+    graduation_check_id: scout-pairing-judged-head-pairs-by-judged-commit
   - step: 2
     phase: pre-deploy
-    action: The CLI subject-line node and the findings_read node.
+    action: The CLI subject-line node, the findings_read node and the AC4 contract and roadmap node.
     command: >-
       bin/venv-python -m pytest
       tests/test_plan_fingerprint.py::test_cli_prints_the_judged_commit_and_its_clean_state
-      tests/persona_contracts/test_findings_read.py::test_in_session_subject_lines_set_the_rows_judged_commit -q
-    expected: 2 passed
-    fix_if: either fails or is not collected
+      tests/persona_contracts/test_findings_read.py::test_in_session_subject_lines_set_the_rows_judged_commit
+      tests/personas/test_dual_run_plan.py::test_the_scout_row_and_roadmap_state_the_judged_commit_pair -q
+    expected: 3 passed
+    fix_if: any fails or is not collected
     hermetic: true
-    expected_literals: [2 passed]
+    expected_literals: [3 passed]
+    graduation: graduate
+    graduation_check_id: scout-pairing-judged-head-subject-lines
   - step: 3
     phase: pre-deploy
     action: >-
@@ -149,11 +171,16 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest tests/test_plan_fingerprint.py tests/persona_contracts/test_findings_read.py
       tests/personas/test_dual_run_plan.py tests/personas/test_dual_run_plan_critic.py
+      tests/personas/test_dual_run.py tests/personas/test_dual_run_scout_alignment.py
       tests/personas/test_dual_run_scout_seeds.py tests/personas/test_dual_run_live_keys.py
       tests/roadmap/test_verdict_persona_criteria.py -q
     expected: all pass
     fix_if: any failure
     hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      A suite-wide regression read, not one behaviour: its nodes already run in --pre's affected set and the full
+      tier, the kept nodes already sit in decision-scout-dual-run-units, and steps 1-2 graduate the new nodes.
   - step: 4
     phase: pre-deploy
     action: >-
@@ -167,6 +194,10 @@ verification_plan:
       scout_subject_dirty=false when the status count is 0
     fix_if: the sha differs from HEAD, or dirty disagrees with the status count
     hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Reads the build checkout's own HEAD, which changes every commit; step 2's CLI node graduates the same behaviour
+      hermetically in a tmp_path work tree.
   - step: 5
     phase: pre-deploy
     action: Fast tier.
@@ -174,6 +205,8 @@ verification_plan:
     expected: exit 0
     fix_if: any failing check
     hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The fast tier itself; it is already the PR gate.
 test_obligations:
   - source: scripts/roadmap/plan_fingerprint.py
     behavior: the CLI prints the judged commit and its clean state; the digest lines are unchanged
@@ -190,8 +223,8 @@ test_obligations:
     verification_step: 1
     test_selector: tests/personas/test_dual_run_plan.py::test_a_scout_round_pairs_with_the_actions_run_on_the_clean_head_it_judged
     red_green_expectation: red before, green after
-  - source: scripts/personas/dual_run/pairing.py
-    behavior: a dirty or unattributed scout round reads no_pair
+  - source: scripts/personas/dual_run/plan_pairing.py
+    behavior: enrich keeps only a clean round, so a dirty or unattributed scout round reads no_pair
     verification_step: 3
     test_selector: tests/personas/test_dual_run_plan.py::test_a_dirty_or_unattributed_scout_round_reads_no_pair
     red_green_expectation: red before, green after
@@ -199,6 +232,11 @@ test_obligations:
     behavior: window_facts keys scout rounds by the judged commit
     verification_step: 3
     test_selector: tests/personas/test_dual_run_plan.py::test_window_facts_keys_scout_rounds_by_the_judged_commit
+    red_green_expectation: red before, green after
+  - source: docs/contracts/persona-dual-run.yaml
+    behavior: the scout row and roadmap T4.30 c4 state the judged-commit pair; the row stays calibrating with n unset
+    verification_step: 2
+    test_selector: tests/personas/test_dual_run_plan.py::test_the_scout_row_and_roadmap_state_the_judged_commit_pair
     red_green_expectation: red before, green after
 constraints:
   - >-
@@ -210,11 +248,16 @@ constraints:
     stays byte-identical; it is not edited and its suite must stay green (VP step 3).
   - No persona image input changes; the decision_scout PERSONA_RESULT schema and skill are untouched.
   - >-
-    Weakening (Decision 235): the build records three changed nodes in weakening_dispositions as planned-change citing
-    the matching test_obligations row: test_cli_prints_fingerprint_and_cites_lines (two lines -> four),
+    Weakening (Decision 235): the build records five changed nodes in weakening_dispositions as planned-change citing
+    the matching test_obligations row. Three change what they assert (operator-approved 2026-12-18):
+    test_cli_prints_fingerprint_and_cites_lines (two lines -> four),
     test_a_plan_pr_pairs_the_actions_run_with_the_gate_row_round_of_the_same_input and
-    test_a_head_whose_recomputed_fingerprint_differs_from_its_gate_row_is_stale_scout (pairing by judged head). No other
-    assertion is loosened.
+    test_a_head_whose_recomputed_fingerprint_differs_from_its_gate_row_is_stale_scout (pairing by judged head). Two
+    keep every assertion and change only the fixture the new behaviour needs:
+    tests/test_plan_fingerprint.py::test_scout_dropped_cite_does_not_force_rescout (unpacks two of four lines) and
+    tests/personas/test_dual_run_scout_alignment.py::test_enrich_sets_plan_cites_and_final_plan_text (h2's stale
+    driver). No other assertion changes; tests/personas/test_dual_run.py and tests/personas/test_dual_run_plan_critic.py
+    stay as they are because the clean test lives in enrich, not in pairing.require_clean.
   - No rescue agents or workaround loops (Decision 55).
 context:
   - "Decision-scout r1 NO_FLAGS; CITE dec:229 dec:235; Decisions triaged: 256 of 256; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.8 4/5. Note folded: an untracked or modified --plan file counts as dirty (scope[plan_fingerprint.py]). Joint rec-6243 draft scouted NO_FLAGS earlier (CITE 229 246 279; 246/279 belong to rec-6351's gated plan.md)."
@@ -222,7 +265,7 @@ context:
   - "Operator 2026-12-18: card 14:23 UTC two plans, tool first; 'please write the plan' 14:24 UTC (covers constraints[Weakening])"
   - "Selection budget: breadth_waived at the joint rec-6243 scope (148 of 1524 selected); declared here"
   - "Size: __main__.py 440 of 500 SLOC (the edit is one lambda). ROADMAP-PLATFORM.yaml NEAR_CAP is the roadmaps class's standing over-budget state; the bracket extends c4's text block by a few lines, so no relief step. plan_obligations' new_imports advisory for plan_fingerprint.py is noise: it gains only the standard-library subprocess import."
-  - "Unbuilt overlaps (whichever builds second rebases): persona-dual-run.yaml (code-reviewer-calibration, plan-critic-calibration, scout-seed-bank), __main__.py (dual-run-repository-only), pairing.py (persona-host-onto-resolver), findings_read.py and its test (persona-chain-onto-resolver; persona-telemetry-send for the test), ROADMAP-PLATFORM.yaml (approved-text-resolver, code-reviewer-calibration, ops-schema-prose-onto-roles, persona-entry-egress-onto-resolver, persona-telemetry-send, rec-guidance-from-contract, verification-registry-home)."
+  - "Unbuilt overlaps (whichever builds second rebases): persona-dual-run.yaml (code-reviewer-calibration, plan-critic-calibration, scout-seed-bank), __main__.py (dual-run-repository-only), findings_read.py and its test (persona-chain-onto-resolver; persona-telemetry-send for the test), ROADMAP-PLATFORM.yaml (approved-text-resolver, code-reviewer-calibration, ops-schema-prose-onto-roles, persona-entry-egress-onto-resolver, persona-telemetry-send, rec-guidance-from-contract, verification-registry-home)."
   - "Related-work check (red_overlap 2026-12-18 ~14:4xZ, main abc02ecb): blocked by slo_breached rec-6261 (transcript ingest re-run attempts), shared paths none. Deferral rationale: rec-6261 is not this plan's repair and touches no scope file; its own plan is in flight (draft PR #3067). The build re-runs red_overlap before merge."
   - "Graduated checks kept (same node ids): decision-scout-dual-run-units, scout-input-fingerprint-completeness, code-reviewer-dual-run-units, dual-run-calibration-reads-units, dual-run-read-bounds-units, persona-findings-actions-lane-units"
   - "Draft plan PR #3071 opened 2026-12-18; first head 203aa552 routed the scout (re-scout required by design); this bookkeeping head carries it."
@@ -237,7 +280,7 @@ pre_implementation_checklist:
 execution_steps:
   - scripts/roadmap/plan_fingerprint.py, then tests/test_plan_fingerprint.py (scope rows 1 and 8).
   - scripts/persona_contracts/findings_read.py, then tests/persona_contracts/test_findings_read.py.
-  - scripts/personas/dual_run/plan_pairing.py, pairing.py and __main__.py, then tests/personas/test_dual_run_plan.py.
+  - scripts/personas/dual_run/plan_pairing.py and __main__.py, then tests/personas/test_dual_run_plan.py and tests/personas/test_dual_run_scout_alignment.py.
   - docs/contracts/persona-dual-run.yaml and docs/ROADMAP-PLATFORM.yaml text.
   - Execute Verification Plan -- run each step; loop until pass.
   - 'Report: what was implemented, verification results'
