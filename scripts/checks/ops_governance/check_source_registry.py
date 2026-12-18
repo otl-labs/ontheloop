@@ -92,6 +92,23 @@ def check_source_registry(failed: list[str]) -> None:
 
     registry.examined(literal_count, unit="source_literals")
 
+    from scripts.ops_portal.acceptance_lint import registered_probe_error
+
+    probe_count = 0
+    for entry in registry_data.get("entries", []):
+        if "acceptance_probes" not in entry:
+            continue
+        probes = entry["acceptance_probes"]
+        cid = entry.get("canonical_id")
+        if not isinstance(probes, list):
+            violations.append(f"{cid} acceptance_probes[-]: value is not a list")
+            continue
+        for index, probe in enumerate(probes):
+            probe_count += 1
+            reason = registered_probe_error(probe)
+            if reason:
+                violations.append(f"{cid} acceptance_probes[{index}]: {reason}")
+
     if violations:
         for v in violations:
             print(f"  FAIL: {v}")
@@ -99,5 +116,5 @@ def check_source_registry(failed: list[str]) -> None:
     else:
         print(
             f"  PASS: {literal_count} hardcoded source value(s) registered "
-            f"({len(valid_ids)} entries, {len(scanned_files)} files scanned)"
+            f"({len(valid_ids)} entries, {len(scanned_files)} files scanned, {probe_count} acceptance probe(s) checked)"
         )

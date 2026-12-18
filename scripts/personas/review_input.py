@@ -16,6 +16,7 @@ from typing import Any
 
 import yaml
 
+from scripts.checks.verification import directory_moves
 from scripts.checks.verification import validate_weakening_candidates as weakening
 from scripts.personas import materialise, reference_hits, route, snapshot
 from scripts.personas.materialise import Unusable
@@ -136,10 +137,12 @@ def _plan(root: Path, plan_paths: list[str], head_ref: str) -> tuple[str | None,
 def _plan_scope(plan_text: str) -> list[str]:
     doc = route.parse_plan(plan_text)
     rows = doc.get("scope") if isinstance(doc, dict) else None
+    rows = rows if isinstance(rows, list) else []
+    folders = {f.rstrip("/") for m in directory_moves.declared_moves(rows) for f in (m.from_dir, m.to_dir)}
     out: list[str] = []
-    for row in rows if isinstance(rows, list) else []:
+    for row in rows:
         name = row.get("file") if isinstance(row, dict) else None
-        if isinstance(name, str) and _clean(name) and name not in out:
+        if isinstance(name, str) and name.rstrip("/") not in folders and _clean(name) and name not in out:
             out.append(name)
     return out
 
@@ -224,7 +227,9 @@ def _change_files(files: list[dict[str, Any]]) -> str:
     lines = []
     for item in files:
         name = str(item["filename"])
-        if item["status"] == "renamed" and item.get("previous_filename"):
+        if item["status"] == route.MOVED_UNCHANGED:
+            lines.append(f"{item['status']} {item.get('previous_filename')} -> {name} ({item.get('count')} files)")
+        elif item["status"] == "renamed" and item.get("previous_filename"):
             lines.append(f"renamed {item['previous_filename']} -> {name}")
         else:
             lines.append(f"{item['status']} {name}")
@@ -337,7 +342,7 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
     base = ctx.get("base_root") or materialise.execute.ROOT
     resolution = ctx["resolution"]
     review = _load_context()
-    files = review["files"]
+    files = [f for f in review["files"] if f["status"] != route.MOVED_UNCHANGED]
     plan_rel, plan_text = _plan(root, list(ctx.get("plan_paths") or []), review["head_ref"])
     entries = _scope_entries(root, files, plan_rel, plan_text)
     context_doc = _base_read(base, PROJECT_CONTEXT)
@@ -346,7 +351,7 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
     scope_files = _scope_files(root, entries, files)
     return {
         "plan": plan_text,
-        "change_files": _change_files(files),
+        "change_files": _change_files(review["files"]),
         "diff": review["diff"],
         "review_scope": json.dumps({"files": entries, "plan": plan_rel}, sort_keys=True),
         "review_scope_files": scope_files,
@@ -354,7 +359,7 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
         "project_context": context_doc,
         "review_exemptions": _section(_base_read(base, ARCHIVE), EXEMPTIONS_HEADER),
         "review_dispositions": _dispositions(base),
-        "weakening_candidates": _weakening(root, review),
+        "weakening_candidates": _weakening(root, {**review, "files": files}),
         "ci_results": _ci_results(base, review["check_runs"]),
         "change_evidence": _evidence(resolution, review),
         "review_guidance": _guidance(base),
