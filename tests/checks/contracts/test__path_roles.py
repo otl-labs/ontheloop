@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from scripts.checks.contracts._path_roles import check_path_roles
-from tests.fixtures.project_root import make_fixture_project
+from tests.fixtures.project_root import make_fixture_project, project_file_rel
 
 _REPO = Path(__file__).resolve().parents[3]
 _ROLES = "docs/contracts/path-roles.yaml"
@@ -23,7 +23,8 @@ def _tree(tmp_path: Path) -> Path:
         shutil.copy(_REPO / rel, root / rel)
     body = yaml.safe_load((root / _ROLES).read_text(encoding="utf-8"))
     for row in body["roles"].values():
-        target = root / row["path"]
+        base = root / Path(project_file_rel()).parent if row["root"] == "instance" else root
+        target = base / row["path"]
         if row["path"].endswith("/"):
             target.mkdir(parents=True, exist_ok=True)
         else:
