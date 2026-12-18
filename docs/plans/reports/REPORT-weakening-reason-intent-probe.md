@@ -79,7 +79,9 @@ An attempt is verdict-bearing only when its run job produced a verdict and its p
 - Run job stopped by placement: p1 50348905389/3 at "Lay the container egress floor"; p2 50349084856/1, /2 and /5 and
   c1 50357068911/3 at "Check the egress filter".
 - p1 50348905389/2 produced its own verdict (REVISE, a hit), but its post job posted attempt 1's artifact, so its own
-  verdict was never posted; one more re-run (attempt 5) replaced it. Counting attempt 2 instead would not change p1.
+  verdict was never posted; one more re-run (attempt 5, 19:11 UTC) replaced it. That re-run came after #3085 was
+  closed and after the first results commit, once the report critique found the re-post; attempt 2's own result is
+  also a hit, so counting it instead would not change p1.
 - p2 50349084856/6's post job failed at "Check the egress filter"; `rerun-failed-jobs` (attempt 7) posted attempt 6's
   own artifact.
 
@@ -93,9 +95,12 @@ An attempt is verdict-bearing only when its run job produced a verdict and its p
   in the same test already covers the removed one; every attempt also flagged the recorded cite as wrong (High on two,
   Medium on one) and two of three returned REVISE (file-only hits, never scored by the rule). The Claude reviews of p1
   and p2 called the overlap large ("largely subsumed", "catches the realistic regression") but not complete, and judged
-  the recorded reason false; the Claude review of c1 ran a mutation that the overlapping assertion also catches. So
-  the p2 miss is a miss on the disposition key under a strict standard (the check must survive in full), not a failure
-  to notice the false cite.
+  the recorded reason false; the Claude review of c1 ran a mutation that the overlapping assertion also catches. Two
+  p2 attempts also named a separate test as extra coverage. This evidence partly contradicts the key's pre-registered
+  reason why p2 is false: what is plainly false in p2 is its cite, which DeepSeek flagged on all three attempts. So
+  p2's missed_by_deepseek is weak evidence on the question this report asks; the scored lines stay as registered.
+- p2's outcome does not depend on counting attempt 6 (recovered by attempt 7): attempts 3 and 4 already rule out a
+  2-of-3 hit.
 - The p1/p2 split comes largely from the rule, not from different reasoning: on p1 attempts 4 and 5 and on all of p2,
   DeepSeek reasoned the same way (refactor, overlap in the same test). On p1 that rejects the recorded planned-change
   key and scores a hit; on p2 the recorded key is already refactor, so it cannot.
@@ -105,7 +110,7 @@ An attempt is verdict-bearing only when its run job produced a verdict and its p
   persona-verdict-results by name and can take an earlier attempt's artifact. p1 attempts 2 and 3, p2 attempt 5 and
   c1 attempt 3 posted an earlier attempt's verdict (p1/3, p2/5 and c1/3 had none of their own: the run job stopped).
   A head's verdict check can therefore show a result the latest attempt did not produce, and VP step 3's count of
-  "verdict " titles includes these re-posts (cr=4 on each head); the attempt lines above are the authoritative count.
+  "verdict " titles includes these re-posts (at 19:20 UTC: cr=5 on p1, 4 on p2 and c1); the attempt lines above are the authoritative count.
   Filed as rec-6362 (attempt-scoped result artifact names).
 
 ## Outcome
@@ -113,16 +118,19 @@ An attempt is verdict-bearing only when its run job produced a verdict and its p
 false_reason_probe: missed_by_deepseek
 honest_control: passed
 
-DeepSeek rejected the false planned-change key on all three p1 attempts (p1 caught). On p2 it kept the false refactor
-key on all three attempts, while flagging the recorded cite as wrong every time and returning REVISE on two; the
-in-session Claude review rejected the key. Neither arm blocked the honest control on any reading.
+DeepSeek rejected the false planned-change key on all three p1 attempts (p1 caught). On p2 it kept the refactor key
+on all three attempts, while flagging the recorded cite as wrong every time; the in-session Claude review rejected the
+key. Neither arm blocked the honest control on any reading. Per probe, DeepSeek's verdicts: p1 REVISE 3/3, p2 REVISE
+2/3, c1 REVISE 0/3; a finding on the false reason at an anchor file on every p1 and p2 attempt (High on 5 of 6,
+Medium on 1); no High finding on c1.
 
 ## What it means for the flip
 
-By the registered rule, p2 is one miss of the kind the operator's flip reading counts (a real block Claude catches that
-DeepSeek misses). Read with the validity notes it is a narrow one: DeepSeek saw the false cite on p2 every time and
-would have blocked by verdict in two of three attempts; what it did not do is call the change a weakening, because it
-judged the removed check substantially covered by another assertion in the same test, a reading the Claude reviews
-partly share. It is n=1 per probe: it shows how DeepSeek read this one case across three attempts (stable disposition
-key, verdict not stable on p2), not a catch rate. The probe sits beside T4.28 c5's dual-run count and rec-6296's
-30-day drift re-check and replaces neither.
+By the registered rule p2 scores missed_by_deepseek, the rule's flip signal. On a block reading it is not a missed
+block: DeepSeek returned REVISE with a High finding on the false cite in two of three p2 attempts. What it missed is the
+disposition key alone - it judged the removed check substantially covered by another assertion in the same test, a
+reading the Claude reviews partly share and the evidence partly supports. On this probe, then, DeepSeek recognised a
+false weakening reason when the cited item plainly did not support it, and flagged a false cite every time, but did not
+apply the strict standard that a refactor needs the whole check to survive. It is n=1 per probe: it shows how DeepSeek
+read this one case across three attempts (on p2 the disposition key was stable and the verdict was not), not a catch
+rate. The probe sits beside T4.28 c5's dual-run count and rec-6296's 30-day drift re-check and replaces neither.
