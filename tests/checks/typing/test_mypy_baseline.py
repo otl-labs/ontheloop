@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.checks import registry
 from scripts.checks.typing import mypy_baseline
 from scripts.checks.typing.mypy_baseline import _SPEC
 
@@ -229,7 +230,7 @@ class TestValidateMypyBaselineEdits:
         assert "mypy baseline tamper guard" in failed[0]
 
     def test_passes_raise_with_valid_marker(self, tmp_path: Path) -> None:
-        self._write_current(tmp_path, "entries:\n  scripts/x.py: 10  # baseline-raised: dec-161 regression, tracked\n")
+        self._write_current(tmp_path, "entries:\n  scripts/x.py: 10  # raise-approved: dec-161 regression, tracked\n")
         self._write_decisions(tmp_path, [161], mentions={161: "scripts/x.py"})
         base_reader = lambda rel: "entries:\n  scripts/x.py: 5\n"  # noqa: E731
 
@@ -240,7 +241,7 @@ class TestValidateMypyBaselineEdits:
         assert failed == []
 
     def test_fails_marker_citing_nonexistent_decision(self, tmp_path: Path) -> None:
-        self._write_current(tmp_path, "entries:\n  scripts/x.py: 10  # baseline-raised: dec-999 bogus\n")
+        self._write_current(tmp_path, "entries:\n  scripts/x.py: 10  # raise-approved: dec-999 bogus\n")
         self._write_decisions(tmp_path, [161])
         base_reader = lambda rel: "entries:\n  scripts/x.py: 5\n"  # noqa: E731
 
@@ -266,7 +267,7 @@ class TestValidateMypyBaselineEdits:
         scripts/old.py is present in the BASE map and absent from the current one -- no separate
         body-mention is needed since the moved_from_relief path bypasses ordinary authorization
         entirely (mypy is the only spec with this relief enabled)."""
-        self._write_current(tmp_path, "entries:\n  scripts/new.py: 3  # baseline-raised: dec-161 moved from scripts/old.py\n")
+        self._write_current(tmp_path, "entries:\n  scripts/new.py: 3  # raise-approved: dec-161 moved from scripts/old.py\n")
         self._write_decisions(tmp_path, [161])
         base_reader = lambda rel: "entries:\n  scripts/old.py: 3\n"  # noqa: E731
 
@@ -331,9 +332,33 @@ class TestValidateMypyBaselineEdits:
         assert failed == []
 
     def test_spec_token_and_moved_from_relief(self) -> None:
-        assert _SPEC.token == "baseline-raised"
+        assert _SPEC.token == "raise-approved"
         assert _SPEC.gated_direction == "up"
         assert _SPEC.moved_from_relief is True
+
+
+class TestAccountingDeclaration:
+    def test_edits_guard_declares_entry_count(self, tmp_path: Path) -> None:
+        (tmp_path / "config").mkdir()
+        (tmp_path / "config" / "mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 5\n  scripts/y.py: 2\n", encoding="utf-8")
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "DECISIONS.md").write_text("", encoding="utf-8")
+        registry.pop_declaration()
+        with patch("scripts.checks._common.ROOT", tmp_path):
+            mypy_baseline.validate_mypy_baseline_edits([], base_reader=lambda rel: None)
+        declaration = registry.pop_declaration()
+        assert declaration is not None
+        assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 2, "baseline_entries")
+
+    def test_ratchet_declares_union_count(self, tmp_path: Path) -> None:
+        (tmp_path / "config").mkdir()
+        (tmp_path / "config" / "mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 5\n", encoding="utf-8")
+        registry.pop_declaration()
+        with patch("scripts.checks._common.ROOT", tmp_path):
+            mypy_baseline.validate_mypy_ratchet([], measured={"scripts/x.py": 5, "scripts/z.py": 0})
+        declaration = registry.pop_declaration()
+        assert declaration is not None
+        assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 2, "python_files")
 
 
 class TestSeed:
