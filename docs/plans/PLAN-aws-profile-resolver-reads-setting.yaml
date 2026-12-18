@@ -62,6 +62,11 @@ scope:
   purpose: 'Lines 147 and 500 drop default="agent_platform" (the setting is the default now); the module docstring (line 13)
     names the configured profile (clouds.aws.profile) instead of the literal. The two lazy imports of resolve_aws_profile
     stay lazy.'
+- file: tests/common/ducklake_reader_client/test_transport_selection.py
+  action: Modify
+  purpose: 'test_api_route_url_resolves_a_profile_when_none_is_given runs on a fixture project (use_project) whose setting is
+    from_setting and asserts seen == ["from_setting", "someone", None], so the first call proves the reader client takes the
+    setting and the test no longer depends on the checkout''s own project file.'
 - file: tests/test_aws_profile.py
   action: Modify
   purpose: 'New nodes, rec-6327''s acceptance first, each on a fixture project (tests/fixtures/project_root.py use_project) whose
@@ -124,7 +129,7 @@ verification_plan:
   phase: pre-deploy
   action: The resolver, capture-pin and setting test modules pass, rec-6327's acceptance node included.
   command: bin/venv-python -m pytest tests/test_aws_profile.py tests/telemetry_capture/test_capture_profile.py tests/settings/test_aws_profile_setting.py
-    -q && bin/venv-python -m pytest tests/test_aws_profile.py::test_profile_name_comes_from_the_setting -q && echo UNITS-OK
+    tests/common/ducklake_reader_client/test_transport_selection.py -q && bin/venv-python -m pytest tests/test_aws_profile.py::test_profile_name_comes_from_the_setting -q && echo UNITS-OK
   expected: Both runs pass and the marker prints last.
   hermetic: true
   expected_literals:
@@ -239,6 +244,18 @@ test_obligations:
   command: bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as v; f=[];
     v(f); print('CLOSURE-OK' if not f else f)"
   red_green_expectation: red before when the base lacks the glob (the closure auditor names the Entry), green after
+- source: src/common/ducklake_reader_client.py
+  behavior: with no profile given and no AWS_PROFILE, the reader client signs under the configured profile
+  verification_step: 1
+  test_selector: tests/common/ducklake_reader_client/test_transport_selection.py::test_api_route_url_resolves_a_profile_when_none_is_given
+  red_green_expectation: red before (the literal default answers agent_platform, never from_setting), green after
+- source: scripts/checks/deps/_manifest.py
+  behavior: validate_presubmit_tool_pin_escalation globs scripts/settings/**, so a settings change still runs it in the fast
+    tier
+  verification_step: 2
+  command: bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as v; f=[];
+    v(f); print('CLOSURE-OK' if not f else f)"
+  red_green_expectation: red before when the base lacks the glob (the closure auditor names the Entry), green after
 constraints:
 - No rescue agents or workaround loops (Decision 55).
 - Builds after rec-6326's build merges (the row is kind project and ontheloop/project.yaml holds clouds.aws.profile) and
@@ -258,8 +275,6 @@ context:
 - 'Deploy channels (verified with scripts.ci.deploy_gate pathspecs): prod names scripts/aws_profile.py; ducklake names src/common/ducklake_*.py;
   telemetry-content names neither, so the content reader ships through a dispatched, operator-approved run (VP step 6), as
   rec-6327''s context expected.'
-- 'Gate facts: .claude/hooks/protected_action_gate.py and scripts/session/protected_action_match.py read AWS_PROFILE; admin_profiles
-  lives in docs/contracts/protected-actions.yaml gate.'
 - 'Kept: graduated shard aws-profile-test-ignores-host-shared-config (tests/test_aws_profile.py; its node is untouched).'
 - 'NEAR_CAP: src/common/ducklake_reader_client.py is 497 of 500 SLOC; this plan only removes two keyword arguments and edits
   a docstring, so its SLOC does not grow. PLAN-settings-job-cap-and-transport and PLAN-telemetry-planning-cost-reads also
@@ -269,10 +284,15 @@ context:
   plan" covers every rec-6317 child.'
 - 'rec-6326''s Decision (number assigned at its build) amends Decision 224 cl.3 so AWS_PROFILE may win; it is not in DECISIONS.md
   yet, so this plan cites 224 and the build reads the amended text after rebasing.'
-- 'Decision scout r2 FLAGS_FOUND (fp v1:71f60669): Decision 79 WARN, the content reader bundles scripts/aws_profile.py and
+- 'Decision scout r3 FLAGS_FOUND (fp v1:b26dfc23): Decision 224 NOTE (as amended by rec-6326''s Decision), pinned_profile()
+  departs from the amended order -> the carve-out line below. r2 (fp v1:71f60669): Decision 79 WARN, the content reader bundles scripts/aws_profile.py and
   Decision 272''s Coverage keeps its deploy step owed while rec-5333 is open -> VP step 6. r1 (fp v1:954c91af) Decision 292
   NOTE, a module-location root on a shipping path -> load() uses the resolver''s order. CITE 79, 224, 235, 254, 256, 272,
   283, 295, 301. Decisions triaged: 256 of 256. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.3 3/5.'
+- 'Carve-out: pinned_profile() is the one setting reader outside the amended order (AWS_PROFILE over the setting). Capture
+  keeps today''s rule, the ambient AWS_PROFILE is not honoured (test_capture_profile.py::TestCaptureSignsAsPlatformDev::test_admin_ambient_profile_is_not_honoured),
+  because capture signs under the shared name whatever profile a session chose, and it is no protected action, the only
+  reason the amendment gives for AWS_PROFILE to win. resolve_aws_profile() follows the amended order.'
 - 'red_overlap (main 771ccccc): verdict blocked by SLO-breached red rec-6261 (transcript ingest attempt accounting), which
   shares no scope file. Deferral: this plan repairs no red; the build re-runs red_overlap and follows red-main-recovery.yaml
   halt rules at merge time.'
@@ -284,8 +304,7 @@ context:
   (525 selected, 624-2405 s against 1110 s), measured at 1430 s with CI flags (-n auto --cov=src), all of it from the two
   manifest rows. rec-6302 now precedes rec-6327 (dependency recorded) and its build adds the same globs, so this build edits
   neither manifest: its selection (336, predicted 476-1843 s) measured at 779 s, under the allowance. If rec-6302 has not
-  added a glob, the build adds it and the breach is real: stop and tell the coordinator. Two order-dependent failures on
-  unchanged main (each passes alone) were seen in the runs.'
+  added a glob, the build adds it and the breach is real: stop and tell the coordinator.'
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -316,3 +335,7 @@ gate_rounds:
   round: 2
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:71f60669d8cad568d452dcd98deeed0a064729bd6e7606849b0ad436249bacc2
+- gate: decision-scout
+  round: 3
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:b26dfc2365b3b19512f1a573ec1e70f6ae6a5815e7bbd141c91c612f6f2cd0c8
