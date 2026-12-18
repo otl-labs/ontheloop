@@ -9,6 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks.ci_guards.validate_project_region import validate_project_region
 
 _ROOT_PATCH_TARGET = "scripts.checks._common.ROOT"
@@ -95,11 +97,12 @@ def test_r1_settings_file_without_region(tmp_path: Path) -> None:
     assert any("R1" in f and "ontheloop/project.yaml" in f for f in failed)
 
 
-def test_r1_invalid_region_file(tmp_path: Path) -> None:
+@pytest.mark.parametrize("value", ["not-a-region", "eu-west-2a"])
+def test_r1_invalid_region_file(tmp_path: Path, value: str) -> None:
     _base_tree(tmp_path)
-    _region(tmp_path, "not-a-region")
+    _region(tmp_path, value)
     failed = _run(tmp_path)
-    assert any("R1" in f for f in failed)
+    assert any("R1" in f and "ontheloop/project.yaml" in f for f in failed)
 
 
 def test_r1_reader_and_loader_disagree(tmp_path: Path) -> None:

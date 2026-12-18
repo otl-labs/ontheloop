@@ -71,7 +71,7 @@ class TestGatedEntryInputClosures:
 
     def test_persona_verdict_chain_entry_wakes_on_the_settings_package(self) -> None:
         globs = self._globs("validate_persona_verdict_chain")
-        for path in ("scripts/settings/loader.py", "scripts/settings/read_setting.py", "ontheloop/project.yaml"):
+        for path in ("scripts/settings/loader.py", "scripts/settings/read_setting.py"):
             assert any(fnmatch(path, glob) for glob in globs), path
 
     def test_ci_rca_trigger_is_gated_on_its_full_closure(self) -> None:

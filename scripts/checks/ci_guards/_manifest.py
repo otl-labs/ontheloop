@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import CHECKS_TOP_GLOBS, COMMON_GLOBS, SETTINGS_GLOBS, Entry
+from scripts.checks._schema import CHECKS_TOP_GLOBS, COMMON_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -156,7 +156,6 @@ ENTRIES: tuple[Entry, ...] = (
             ".github/workflows/persona-verdict*.yml",
             "docs/contracts/github-actions-evidence.yaml",
             "scripts/checks/ci_guards/validate_persona_verdict_chain.py",
-            *SETTINGS_GLOBS,
             *CHECKS_TOP_GLOBS,
         ),
         full_segment="full_after_lint",
@@ -496,7 +495,8 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             ".github/**",
             "terraform/**",
-            *SETTINGS_GLOBS,
+            "ontheloop/project.yaml",
+            "docs/contracts/project-configuration.yaml",
             "scripts/checks/ci_guards/validate_project_region.py",
             *CHECKS_TOP_GLOBS,
         ),
