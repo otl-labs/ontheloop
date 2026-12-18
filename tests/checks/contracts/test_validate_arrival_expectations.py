@@ -131,11 +131,11 @@ def test_missing_required_field_and_non_mapping_entry_fail(tmp_path: Path) -> No
         ),
         ({"workflow": "- a\n- b\n"}, "is not a mapping"),
         ({"workflow": "a: [unclosed\n"}, "does not parse"),
-        ({"taxonomy": {"workflows": {}}}, f"is not a {check.taxonomy_rel()} workflows key"),
+        ({"taxonomy": {"workflows": {}}}, "is not a ontheloop/ci_rca/taxonomy.yaml workflows key"),
         ({"taxonomy": {"workflows": {"arrive": {"ci_rca": "excluded"}}}}, "must be ci_rca: watched"),
         ({"ci_rca": {True: {"workflow_run": {"workflows": ["CI"]}}}}, "is not in .github/workflows/ci-rca.yml"),
         ({"ci_rca": "a: [unclosed\n"}, "ci-rca.yml is unreadable"),
-        ({"taxonomy": "a: [unclosed\n"}, f"{check.taxonomy_rel()} is unreadable"),
+        ({"taxonomy": "a: [unclosed\n"}, "ontheloop/ci_rca/taxonomy.yaml is unreadable"),
     ],
 )
 def test_enforced_wiring_failures(tmp_path: Path, over: dict, expected: str) -> None:
