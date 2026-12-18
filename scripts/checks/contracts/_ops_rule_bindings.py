@@ -91,7 +91,7 @@ def _never_stricter(where: str, name: str, params: dict[str, Any], intent: dict[
 
 def _ops_yaml_errors(root: Path, intents: dict[str, dict[str, Any]]) -> list[str]:
     """ops.yaml has no write-time role and, on ops_recommendations, no DQ-enforced test stricter than the contract."""
-    doc = yaml.safe_load((root / role_rel("data_quality") / "ops.yaml").read_text(encoding="utf-8")) or {}
+    doc = yaml.safe_load((root / role_rel("data_quality_ops")).read_text(encoding="utf-8")) or {}
     errors = (
         ["ops.yaml: a `write_time` key remains; the portal reads no rule from this file"] if _has_write_time_key(doc) else []
     )

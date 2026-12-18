@@ -2,6 +2,95 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 307: Agents act on GitHub under an identity of their own, never a human's or an admin's -- server-side rules are the guarantee, hooks only warn, and the human keeps admin bypass (amends Decision 217 clause 3 and Decision 83) (Decided)
+
+```yaml
+number: 307
+status: Decided
+decided_date: "2026-12-17"
+kind:
+  value: direction
+  justification: >-
+    Yes: clauses 1 and 3 take the operator's admin identity away from every agent, which narrows Decision 83's
+    convention-plus-tooling gate for agent merges; undone, agents act as the operator again and no required check
+    binds their merges.
+amends: [217, 83]
+plan: agent-own-github-identity
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it changes Decision 217 cl.3, a ratified clause that changes only by an entry; a dated note on 217
+    (amendment_forms, considered) cannot change a clause's meaning, and project-configuration.yaml's token row
+    (considered) records a setting's home, not who an agent acts as.
+```
+
+**Status:** Decided
+**Date:** 2026-12-17
+**Warehouse ID:** dec-307 (per Decision 84 backfill)
+
+**Problem:** Agents here act through the operator's GitHub login, a repository admin and the main-protection
+ruleset's bypass actor, so no required check binds them: PR 3024 merged with persona-verdict/plan_critic failed
+(rec-6287). A client hook can warn but not bind, since any shell reaches the same API with the same credential.
+
+**Intent:** An agent cannot do what the gate it answers to forbids, because it does not hold the human's authority;
+the human keeps that authority for bootstrapping and break-glass.
+
+**Decision:**
+1. **No agent holds an admin's credential or, outside clause 2's labelled fallback, a human's.** Every agent runtime
+   (interactive threads, the executor, verdict jobs, adopters' agents) acts on GitHub under an identity of its own
+   that is not a repository admin, is on no ruleset bypass list, and cannot edit rulesets, Environments or secrets.
+2. **An agent App wherever the runtime can use one.** The agent GitHub App holds contents, pull requests and issues
+   write and no administration, workflows or checks write, and is never the verdict App (Decision 271). A broker
+   outside the agent sandbox, on the adopter's own machine or runner, holds its key and mints short-lived tokens for
+   one repository. App-run agents author no workflow files: those edits come from a clause 3 login or the operator,
+   and Decision 273 cl.5's residual is unchanged. otl init creates both Apps through GitHub's App manifest flow and
+   applies the rulesets once with the human's own login, outside any agent. The fallback is a fine-grained token from
+   the adopter's account, one repository, no administration, labelled weaker because the gate does not bind it where
+   its owner is a bypass actor. A vendor-run App stays a paid-tier adapter (Decision 233). Decision 217 cl.3's one
+   non-bypass executor App stands; this replaces its free-tier token sentence.
+3. **A login of its own where a harness takes only a user login.** Where a hosted harness accepts only a user login
+   (Claude Code cloud threads today), agents sign in as their own user with write role; an admin login is never
+   connected to an agent harness. This replaces Decision 217 cl.3's "interactive sessions keep the operator's
+   identity".
+4. **The server side is the guarantee.** Rulesets, required checks pinned to the App that posts them, Environment
+   approvals and IAM bind agents; hooks, prompts and any MCP projection of the port verbs warn and help, never the
+   only barrier (Decision 143). The fail-closed merge and push gates (Decisions 203, 245, 264, 288) stay in force
+   with no agent override until a server-side rule binds the same thing; relaxing one needs Decision 235's gate.
+5. **The human keeps admin bypass.** The operator keeps admin and a ruleset bypass for bootstrapping and
+   break-glass. Because agents are not bypass actors, a required check binds them while the human's bypass stays;
+   each bypass stays visible in GitHub's rule-suite record.
+6. **Plan limits are said.** Where GitHub offers no rulesets (Free private repositories), otl init says the merge
+   gate is advisory there.
+7. **Coverage (Decision 181 cl.2).** Nothing enforces this yet. Owners: rec-6293 (threads switch to their own
+   write-role login, an operator account step), rec-6294 (the existing ruleset requires one persona-verdict gate
+   check), rec-6295 (otl init's two Apps, T4.24), T4.21 c3 with rec-2827 (executor App), rec-6288 (required checks
+   pinned to their source). Until rec-6293 lands, this repository's threads keep the operator's login, a named
+   residual, with rec-6287's merge-gate hook as the interim warning.
+
+**Options considered:** A client hook or one MCP server as the barrier -- rejected: it binds nothing while the
+session's credential reaches GitHub directly. A second no-bypass ruleset plus a bypass alarm -- rejected: once
+agents are not bypass actors, the existing ruleset's required checks bind them. A machine user for adopters --
+rejected: it counts as a person and can fill approval seats. The adopter's own gh login -- rejected: it is this
+incident.
+
+```yaml reversal-conditions
+decision: 307
+review_by: 2027-06-30
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: harness-login-refused
+    kind: manual
+    description: "The hosted harness cannot run threads under a second, write-role login (rec-6293's probe): clause 3."
+  - id: app-approves
+    kind: manual
+    description: "GitHub lets an App's approval satisfy a rule this repository relies on to need a human: clauses 2 and 4."
+```
+
+**Related:** Decisions 83, 143, 181, 184, 185, 203, 205, 217 (amended), 233, 235, 245, 256, 262, 264, 271, 273, 288;
+rec-6287, rec-6288, rec-6292, rec-6293, rec-6294, rec-6295, rec-2827.
+
+---
+
 ## Decision 306: Capturing less is weakening -- moving a config/agents.yaml row out of captured, or a pending row's review-by date later, needs Decision 235's human gate (amends Decision 235 clause 1) (Decided)
 
 ```yaml
@@ -5798,6 +5887,8 @@ conditions:
 
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
 
+> **Update (2026-12-17, PLAN-agent-own-github-identity):** Clause 4's "free-tier write token (Decision 217 clause 3)" now reads through Decision 307 cl.2: an agent GitHub App on the adopter's own account is the default and that token the labelled weaker fallback; the Apps are GitHub identities, so the free tier still has no identity system of its own.
+
 ---
 
 ## Decision 232: User archetypes and one human surface -- a persona is an AI role and a user archetype a human target user, the Signaller is served first, and one web UI supervises the loop over the named verbs and GitHub, CLI plus localhost first (Decided)
@@ -6964,6 +7055,8 @@ CD.37.
 > **Amended by Decision 226 (2026-10-18):** Clause 1's overlap block is pulled forward to executor concurrency 1 by the red-window-growth condition (Decision 226 cl.3: rec-4427's 11.7-hour red window at about 11 merges a day), so the concurrency-raised trigger no longer gates clause 1, and past the repair SLO Decision 226 cl.4 restores the global plan and dispatch block; clauses 2-8 are unchanged.
 
 > **Amended by Decision 229 (2026-10-19):** Clause 8's T4.25 c1 pointer and its Coverage home (cl.8 T4.25) are now T4.30's flip (T4.25 is reserved); its pre-merge scout means every plan PR head SHA is covered by a scout verdict over an identical scout-input fingerprint (T4.32 c4); never sampled.
+
+> **Amended by Decision 307 (2026-12-17):** Clause 3's "interactive sessions keep the operator's identity" and its free-tier token sentence no longer hold: every agent acts on GitHub under its own non-admin identity, an agent App where the runtime can use one and its own write-role login where a harness takes only a user login; the one non-bypass executor App stands (Decision 307 cl.1-3).
 
 ---
 
@@ -14609,6 +14702,8 @@ conditions:
 > **Update (2026-11-19, PLAN-actions-sha-pin-native-policy):** the ghas-probe's Actions-permissions control also checks sha_pinning_required, GitHub's required SHA pinning (rec-5290, Decision 100), so the three controls named in the reversal conditions include it. The first live read-back run is appended to rec-5290's resolution.
 
 > **Update (2026-11-26, PLAN-persona-verdict-main-rescout):** Decision 288 narrows it again for agent merges of plans whose decision-scout inputs main changed since the PR's base: the merge gate refuses them, and an operator merge in the GitHub UI stays the release valve.
+
+> **Update (2026-12-17, PLAN-agent-own-github-identity):** Decision 307 narrows it for agent merges: once agents are not bypass actors (Decision 307 cl.1, rec-6293), the ruleset's required checks bind them. The ruleset configuration above and the operator's bypass are unchanged.
 
 ---
 

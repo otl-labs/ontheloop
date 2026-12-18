@@ -1,0 +1,354 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: project-ref-in-project-settings
+intent: >-
+  The project ref that stamps every captured session's telemetry lives once, as project.ref in ontheloop/project.yaml,
+  instead of as a --project-ref flag in the SessionStart hook registration. The capture pin hook reads it through the
+  shared stdlib settings reader and both Python readers read it from the settings file, so an adopter sets its project
+  identity in its one settings file and the registry row is resolved (T4.40 c33, child 2 of rec-5590).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-project-ref-in-project-settings.yaml
+phase: >-
+  T4.40 c33 (rec-6303, split-of-rec-5590; c33 stays open until every rec-5590 child closes, so closes_criteria is
+  empty by design). No Lambda-packaged file, no Terraform, no deploy: V2.
+cites: [dec:200, dec:224, dec:235, dec:295, dec:301]
+scope:
+  - file: ontheloop/project.yaml
+    action: Modify
+    purpose: >-
+      Add a top-level project block holding ref ontheloop (two-space indent, plain scalar), the form rec-5587's reader
+      accepts.
+  - file: .claude/hooks/session_start_log_turn.sh
+    action: Modify
+    purpose: >-
+      The ref line's value comes from the project file, never from an argument: run
+      `<candidate> -I "$repo/scripts/settings/read_setting.py" "$repo/ontheloop/project.yaml" project.ref` under the
+      existing `bounded` wrapper (the path literal is a Decision 301 cl.4 copy of files.project_file, held equal by a
+      test), trying
+      in order "$repo/bin/venv-python" (the repository's interpreter rule, Windows .venv included), then python3, then
+      python found by `command -v` (SessionStart can run before the venv exists, when bin/venv-python exits 1). Exit 0
+      takes the value; exit 2 (the reader's definitive missing or unreadable answer) stops with no value; any other
+      exit or a missing candidate tries the next. Keep the ref_re check on the value read; print the unchanged
+      '[session_start_log_turn] capture pin project_ref=<ref>' line only for a value matching ref_re, else no ref line;
+      exit 0 on every path, nothing on stdout. Any --project-ref= argument is accepted and ignored (never echoed, never
+      an error). The reader's stderr is discarded so no other line can start with the pin prefix. Header comment (lines
+      4-9) rewritten to say where the ref comes from and that the python3/python fallback is the one pre-venv exception
+      to the bin/venv-python rule, pending the operator's final-diff word (not settled policy).
+  - file: .claude/settings.json
+    action: Modify
+    purpose: >-
+      The SessionStart pin registration drops ` --project-ref=ontheloop` from its command and its statusMessage
+      (statusMessage becomes `session_start_log_turn.sh`, which keeps the script stem the parser matches).
+  - file: .claude/hooks/hooks.json
+    action: Modify
+    purpose: Re-rendered with `bin/venv-python .claude/hooks/plugin_hooks.py render`, never hand-edited.
+  - file: scripts/telemetry_capture/ci_pass.py
+    action: Modify
+    purpose: >-
+      project_ref_home(repo_root) keeps rule SW-3 (switch.read_repo_file: origin/main, then main, then working tree) but
+      reads the settings file at files.project_file (taken from the registry through scripts.paths.roots._files(release_root()).project_file, the only accessor, never a literal),
+      parses it with scripts.settings.schema.parse_text and validate_document(role project_file, with load_schema(release_root()) passed explicitly; its docstring notes that any validation failure turns the ref off), looks up project.ref
+      and returns it only when it is a str and host_run.valid_project_ref holds; any read (switch.read_repo_file already
+      maps OSError and decode errors to None), parse or validation failure, or scripts.paths ProjectRootNotFound or SettingsError
+      from the registry and schema reads, returns None, as today, so main_ci_pass still exits 0 on every path but argparse usage. The settings.json flag parse and its PIN_FLAG, PIN_SCRIPT_STEM, hook_script and unquoted imports go, and the
+      module docstring's Decision 224 line names the settings file as project.ref's home (no --project-ref mention).
+  - file: scripts/personas/keyed_run.py
+    action: Modify
+    purpose: >-
+      project_ref(root) returns scripts.settings.load(root, substrate="ci").get("project.ref").value when it passes
+      host_run.valid_project_ref, else None; SettingsError, scripts.paths ProjectRootNotFound, OSError and ValueError
+      (an undecodable file) are None. The
+      settings.json parse goes and the docstring's --project-ref line names the settings file instead; scripts.settings is imported inside the function so persona-request's import cost is
+      unchanged. NEAR_CAP (494 of 500 SLOC at planning): the new body must not be longer than the one it replaces;
+      measure with validate_sloc_limits at build, and if it would cross, decompose per Decision 128, never raise.
+  - file: docs/contracts/project-configuration.yaml
+    action: Modify
+    purpose: >-
+      Row project.ref: no layers key - Decision 224 cl.3's default precedence stays, since no Decision clause
+      authorises narrowing it (rec-6318 asks for one; see context); this_repository becomes
+      {current_home: ontheloop/project.yaml, note: "read by the capture pin hook through scripts/settings/read_setting.py
+      and echoed on its 'capture pin project_ref=' stderr line; ci_pass reads it at origin/main (rule SW-3)", status:
+      resolved, owning_item: "T4.40:c33"}; readers keep the five paths. One terse amendment_log row
+      (PLAN-project-ref-in-project-settings, rec-6303). NEAR_CAP (477 of 500 effective lines at planning, +2 here):
+      measure with plan_obligations at build after rebasing on the sibling plans; on a crossing use the contract's relief
+      valves in order (compact older amendment_log rows to terse rows, defer detail to the citing plan), never a raise.
+  - file: tests/hooks/test_project_ref_from_settings.py
+    action: Create
+    purpose: >-
+      rec-6303's acceptance file. Each node builds a throwaway checkout in tmp_path holding a copy of the hook at
+      .claude/hooks/, of scripts/settings/read_setting.py, and an ontheloop/project.yaml, and runs the hook with bash.
+      test_pin_reads_project_ref_from_project_file (no argument, file ref example/project -> the ref line with that
+      value); test_a_passed_flag_is_ignored (flag other/ref, file example/project -> example/project; flag only, no key
+      -> no ref line); test_no_ref_line_when_the_read_fails (parametrized: missing key, file absent, malformed file,
+      a value YAML reads as a non-string (true, 123, null), a sequence, a block scalar, a value failing ref_re (space, leading '-'),
+      no bin/venv-python, python3 or python that can run the reader -> exit 0, empty stdout, exactly the checkout facts
+      line); test_project_ref_row_is_resolved_at_the_project_file (no hook run: the registry's project.ref row reads
+      status resolved, current_home ontheloop/project.yaml, owning_item T4.40:c33 and carries no layers key, and
+      scripts.settings.load on a tmp root holding only that project file returns the value from layer project_file);
+      test_hook_settings_path_equals_the_registry_project_file (no hook run: the settings-file path the hook passes the
+      reader, after "$repo/", equals files.project_file as scripts.paths.roots._files(release_root()) reads it).
+  - file: tests/hooks/test_session_start_log_turn.py
+    action: Modify
+    purpose: >-
+      The hook now reads the repository's own project file wherever HOOK runs, so every node that runs HOOK directly
+      asserts the checkout facts line then the ref line equal to the loader's value:
+      test_every_source_prints_one_pin_line_and_writes_nothing (keeps its empty-tree check; drops the flag argument)
+      and test_closed_stdin_and_no_arguments_still_exit_zero (two lines, not one). test_one_valid_ref_flag_prints_the_ref_line
+      and test_no_two_or_malformed_ref_flags_print_no_ref_line are replaced by the new file's file-driven nodes (a
+      passed flag no longer decides the line). test_the_hook_reads_no_stdin_and_runs_no_pass keeps every check and
+      replaces "no command line contains python" with "every non-comment line that invokes python3, python or
+      bin/venv-python invokes it as `-I "$repo/scripts/settings/read_setting.py" "$repo/ontheloop/project.yaml" project.ref`" (a candidate list or a
+      command -v probe that names an interpreter without running it is allowed), still refusing record_turn, cat, read
+      and heredocs.
+  - file: tests/hooks/test_capture_hook_registration.py
+    action: Modify
+    purpose: >-
+      PIN_CMD and STATUS_MESSAGES["SessionStart"] lose the flag; test_capture_hooks_carry_their_status_message asserts no
+      registered or rendered pin command or label carries --project-ref=; test_status_message_ref_matches_the_hook_ref_line
+      keeps its name (graduated shard turn-capture-hook-labels names it) and now asserts that no capture label carries a
+      ref and that the real hook, run in the repository, prints exactly the ref
+      scripts.settings.load(ROOT).get("project.ref").value returns (hook held equal to the loader);
+      test_the_recorded_status_message_satisfies_the_parser_rules keeps its parser checks with the new label (the ref then
+      comes only from the stderr line); test_pin_parity_with_the_registered_session_start_command builds its attachment
+      with the hook's checkout facts and ref stderr lines (command PIN_CMD no longer carries a ref) and still asserts
+      'ontheloop'.
+  - file: tests/hooks/test_plugin_hooks.py
+    action: Modify
+    purpose: >-
+      test_gating_keeps_what_the_capture_parser_reads selects the pin command by script stem and feeds the ref line as
+      stderr.
+  - file: tests/telemetry_capture/test_ci_pass.py
+    action: Modify
+    purpose: >-
+      The repo() fixture writes ontheloop/project.yaml (committed, with refs/remotes/origin/main set, for the
+      origin/main node; the path comes from the real repository's registry) instead of a flag in settings.json; test_a_quoted_pin_flag_value_resolves_like_the_hook_side_reader is replaced by
+      test_project_ref_home_reads_the_settings_file_at_origin_main (origin/main value wins over a different working-tree
+      value; missing key, invalid ref, non-string value and unparsable file -> None). In
+      test_off_paths_print_one_fixed_line_and_exit_zero the "nopin" case becomes a project file with no project.ref and
+      the "two" case (two conflicting flags, which has no file analogue) becomes a project file whose project.ref fails
+      valid_project_ref; both still expect no_project_ref.
+  - file: tests/personas/test_keyed_run.py
+    action: Modify
+    purpose: >-
+      Adds test_project_ref_reads_the_settings_file (a root with ontheloop/project.yaml -> its ref; a settings.json flag
+      alone -> None; an invalid file -> None).
+  - file: tests/personas/telemetry_send_fakes.py
+    action: Modify
+    purpose: >-
+      install_api also monkeypatches ts.project_ref_home to lambda root: "project", as transcript_ingest_fakes.py does
+      for transcript_ingest. Without it test_telemetry_send.py and test_telemetry_send_streak.py read project.ref at the
+      real repo root, where origin/main's ontheloop/project.yaml lacks it until this PR merges (rule SW-3), so every run
+      is unsent. No node's assertion changes; body["project_ref"] is still asserted present.
+bundled_recommendations: [rec-6303]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6303's acceptance holds - no --project-ref= in .claude/settings.json and tests/hooks/test_project_ref_from_settings.py::test_pin_reads_project_ref_from_project_file passes (it fails before).
+  - The hook prints the ref line read from ontheloop/project.yaml, ignores a passed flag, and prints no ref line, still exiting 0 with empty stdout, when the key, the file, a valid string value or a working interpreter is missing.
+  - ci_pass.project_ref_home and keyed_run.project_ref return the settings file's project.ref and None on a missing, invalid, non-string or unreadable value or file.
+  - The project.ref registry row reads resolved, current_home ontheloop/project.yaml, owning_item T4.40:c33, and validate_project_configuration passes.
+  - The rendered plugin hooks.json equals plugin_hooks render output, and its gated pin command yields the ref line in a located checkout.
+  - The transcript parser, PARSER_VERSION and every golden fixture are unchanged, and every existing capture suite passes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new acceptance and behaviour nodes (red before - the file does not exist).
+    command: bin/venv-python -m pytest tests/hooks/test_project_ref_from_settings.py::test_pin_reads_project_ref_from_project_file tests/hooks/test_project_ref_from_settings.py::test_a_passed_flag_is_ignored tests/hooks/test_project_ref_from_settings.py::test_no_ref_line_when_the_read_fails tests/hooks/test_project_ref_from_settings.py::test_project_ref_row_is_resolved_at_the_project_file tests/hooks/test_project_ref_from_settings.py::test_hook_settings_path_equals_the_registry_project_file tests/personas/test_keyed_run.py::test_project_ref_reads_the_settings_file tests/telemetry_capture/test_ci_pass.py::test_project_ref_home_reads_the_settings_file_at_origin_main -q
+    expected: exit 0, every node passed, none failed or skipped
+    fix_if: a node fails - fix the hook or reader per scope, never the assertion
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: project-ref-in-project-settings
+  - step: 2
+    phase: pre-deploy
+    action: Stale-reference sweep - no file reader or registration still carries the flag.
+    command: >-
+      ! grep -q -- '--project-ref=' .claude/settings.json && ! grep -q -- '--project-ref=' .claude/hooks/hooks.json &&
+      ! grep -nE 'PIN_FLAG|--project-ref' scripts/telemetry_capture/ci_pass.py scripts/personas/keyed_run.py && echo SWEEP-CLEAN
+    expected: SWEEP-CLEAN printed; exit 0
+    fix_if: any grep hit - remove the flag or the flag parse it names
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The step-1 acceptance file and test_capture_hooks_carry_their_status_message hold the same absence as standing tests.
+  - step: 3
+    phase: pre-deploy
+    action: Existing capture, hook, persona and settings suites, unchanged except the rows named in scope.
+    command: >-
+      bin/venv-python -m pytest tests/hooks/test_session_start_log_turn.py tests/hooks/test_capture_hook_registration.py
+      tests/hooks/test_plugin_hooks.py tests/hooks/test_stop_log_turn.py tests/hooks/test_session_end_log_turn.py
+      tests/telemetry/test_session_start_log_turn_base.py tests/telemetry_capture tests/turn_capture tests/personas
+      tests/settings tests/checks/contracts -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails - fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Re-run of standing suites already guarded by registered checks; adds no new guard.
+  - step: 4
+    phase: pre-deploy
+    action: The registry row and its check.
+    command: >-
+      bin/venv-python -c "import yaml;r=[s for s in yaml.safe_load(open('docs/contracts/project-configuration.yaml'))['settings'] if s['id']=='project.ref'][0];print(r['this_repository']['status'],r['this_repository']['current_home'],r['this_repository']['owning_item'],'layers' in r)"
+      && bin/venv-python -m pytest tests/checks/contracts/test_validate_project_configuration.py -q
+    expected: first line reads resolved ontheloop/project.yaml T4.40:c33 False; pytest exit 0
+    fix_if: a field differs or the check fails - fix the row
+    hermetic: true
+    expected_literals: ["resolved ontheloop/project.yaml T4.40:c33 False"]
+    graduation: waive
+    graduation_waiver_reason: validate_project_configuration already guards the row's shape on every run; the literal values are a moment claim.
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      Live plugin path - run the rendered hooks.json SessionStart pin command exactly as claude.ai runs it (GATE with
+      CLAUDE_PLUGIN_ROOT=.claude and CLAUDE_PROJECT_DIR set to the checkout), and show it prints the same ref line as the
+      loader.
+    command: >-
+      bin/venv-python -c "import json,os,subprocess;from scripts.settings import load;r=os.getcwd();h=json.load(open('.claude/hooks/hooks.json'))['hooks']['SessionStart'];c=[x['command'] for g in h for x in g['hooks'] if 'session_start_log_turn' in x['command']][0];e={k:v for k,v in os.environ.items() if k!='ONTHELOOP_PROJECT_SETTINGS'};e.update(CLAUDE_PLUGIN_ROOT=r+'/.claude',CLAUDE_PROJECT_DIR=r);p=subprocess.run(['bash','-c',c],env=e,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=60);print('PLUGIN',[l for l in p.stderr.splitlines() if 'project_ref=' in l]);print('LOADER',load(r).get('project.ref').value)"
+    expected: the PLUGIN list holds exactly one capture pin line whose value is ontheloop, and LOADER prints ontheloop
+    fix_if: no line, two lines or a different value - fix the hook or the render
+    hermetic: false
+    graduation: not-applicable  # live probe needs the installed checkout, plugin root and rendered hooks.json; not a hermetic standing guard
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before each commit and push (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure - fix forward and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion), and step 1 carries the durable regression.
+test_obligations:
+  - source: .claude/hooks/session_start_log_turn.sh
+    behavior: The ref line comes from the project file.
+    verification_step: 1
+    test_selector: tests/hooks/test_project_ref_from_settings.py::test_pin_reads_project_ref_from_project_file
+    red_green_expectation: red before (file absent; the old hook reads only the flag), green after
+  - source: .claude/hooks/session_start_log_turn.sh
+    behavior: A passed --project-ref flag is ignored.
+    verification_step: 1
+    test_selector: tests/hooks/test_project_ref_from_settings.py::test_a_passed_flag_is_ignored
+    red_green_expectation: red before (file absent; the old hook echoes the flag), green after
+  - source: .claude/hooks/session_start_log_turn.sh
+    behavior: Any read failure or non-string value prints no ref line and exits 0 with empty stdout.
+    verification_step: 1
+    test_selector: tests/hooks/test_project_ref_from_settings.py::test_no_ref_line_when_the_read_fails
+    red_green_expectation: red before (file absent), green after
+  - source: .claude/hooks/session_start_log_turn.sh
+    behavior: The settings-file path the hook passes the reader equals the files.project_file registry entry (Decision 301 cl.4 copy).
+    verification_step: 1
+    test_selector: tests/hooks/test_project_ref_from_settings.py::test_hook_settings_path_equals_the_registry_project_file
+    red_green_expectation: red before (file absent; the old hook passes no settings path), green after
+  - source: scripts/telemetry_capture/ci_pass.py
+    behavior: project_ref_home reads project.ref from the settings file at origin/main and returns None on any failure.
+    verification_step: 1
+    test_selector: tests/telemetry_capture/test_ci_pass.py::test_project_ref_home_reads_the_settings_file_at_origin_main
+    red_green_expectation: red before (node absent; old code reads settings.json), green after
+  - source: scripts/personas/keyed_run.py
+    behavior: project_ref reads project.ref through the settings loader and returns None on any failure.
+    verification_step: 1
+    test_selector: tests/personas/test_keyed_run.py::test_project_ref_reads_the_settings_file
+    red_green_expectation: red before (node absent), green after
+  - source: .claude/settings.json
+    behavior: The pin registration and its label carry no project ref.
+    verification_step: 2
+    command: "! grep -q -- '--project-ref=' .claude/settings.json"
+    red_green_expectation: red before (the flag is registered), green after
+  - source: ontheloop/project.yaml
+    behavior: The tracked settings file carries project.ref, and the real hook prints exactly the loader's value for it.
+    verification_step: 3
+    test_selector: tests/hooks/test_capture_hook_registration.py::test_status_message_ref_matches_the_hook_ref_line
+    red_green_expectation: red before (the loader finds no project.ref in the file), green after
+  - source: docs/contracts/project-configuration.yaml
+    behavior: The project.ref row reads resolved at ontheloop/project.yaml, owned by T4.40:c33, with no layers narrowing.
+    verification_step: 1
+    test_selector: tests/hooks/test_project_ref_from_settings.py::test_project_ref_row_is_resolved_at_the_project_file
+    red_green_expectation: red before (node absent; the row is open and the file has no project.ref), green after
+  - source: .claude/hooks/hooks.json
+    behavior: The rendered plugin hooks equal the render of settings.json.
+    verification_step: 3
+    test_selector: tests/hooks/test_plugin_hooks.py::test_the_committed_hooks_file_is_the_render_of_the_settings
+    red_green_expectation: red before the re-render (the committed hooks.json still carries the flag), green after bin/venv-python .claude/hooks/plugin_hooks.py render
+constraints:
+  - No parser change, no PARSER_VERSION bump, no golden fixture edit; transcript.py's legacy command form stays for old transcripts.
+  - The hook still writes nothing, reads no stdin, starts no capture pass and prints nothing on stdout; exit 0 on every path.
+  - The hook never parses YAML itself; it calls rec-5587's scripts/settings/read_setting.py (one stdlib parser for no-venv callers); Python readers use scripts.settings.
+  - No assertion is loosened to obtain green (Decision 235); every changed test node is listed in weakening_dispositions by the build.
+  - No new CI job, workflow step or dependency.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout verdict FLAGS_FOUND (2 NOTE, round 3), CITE 200, 224, 235, 295, 301. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.3 4/5."
+  - "Scout NOTE contradict:224 (resolved by critique r3): the plan no longer narrows project.ref's layers, because otl-200#c1 does not authorise narrowing Decision 224 cl.3 (Decision 200 cl.1 calls project_ref caller-sent; project-id.yaml names no derivation). rec-6318 (filed 2026-12-17, depends on rec-6303) asks for a Decision on whether project_ref is repository-level. Until then a clone file or flag project.ref reaches loader readers (keyed_run) but not the hook or ci_pass, which read only ontheloop/project.yaml; keyed_run runs on Actions with neither, and a developer clone file setting project.ref would make test_status_message_ref_matches_the_hook_ref_line differ locally."
+  - "Scout NOTE contradict:244 + Decision 235 (scout r1 and r2; accepted, named with Decision 244 cl.5 for the operator's final-diff word; the shard files stay, their claims for these nodes change, and the three flag-only nodes of test_session_start_log_turn.py and test_ci_pass.py retire with their claims carried by the new file): two existing claims change, recorded in weakening_dispositions as planned-change - the hook's 'runs no python' check now allows exactly the stdlib settings reader (it still refuses stdin reads, cat, heredocs and record_turn), and test_status_message_ref_matches_the_hook_ref_line (graduated shard turn-capture-hook-labels) swaps 'the label's ref equals the hook's ref line' for 'no label carries a ref and the hook's ref line equals the loader's value', since the label ref no longer exists."
+  - "red_overlap (2026-12-17, main 33fa5eed): blocked only by slo_breached reds rec-5906 (364h) and rec-6261 (49h), shared files none. Deferral: this plan neither touches nor repairs either; the build re-runs red_overlap and follows the coordinator's red-main ruling."
+  - "Start condition: rec-5587's build merged (plan PR 3038, slug region-in-project-settings). Its reader scripts/settings/read_setting.py, as its planner states it (2026-12-17 21:21Z, after its final-head critique): `python3 -I read_setting.py <settings-file> <dotted.key>`, stdlib only, the caller passes the file (a missing or unreadable file exits 2 SETTING_UNREADABLE; a sequence or mapping leaf is refused), prints a plain-scalar value that PyYAML reads as a string and exits 0; exits 2 with one stderr line (SETTING_MISSING or SETTING_UNREADABLE) on a missing key, an unsupported form or a scalar YAML resolves to a non-string. Before building, re-read its merged plan and code; a changed path, CLI or exit contract is a plan defect (routing.plan_defect), not an inline fix."
+  - "Interpreter rule: the hook tries bin/venv-python first; its python3/python fallback exists only because SessionStart can run before the venv (bin/venv-python exits 1 then). This narrow exception to AGENTS.md's bin/venv-python rule is named for the operator's final-diff word with the other hook items, not written into AGENTS.md (gated)."
+  - "Operator approval: Benjamin's 'write the plan' for the rec-5590 approach (2026-12-17) covers this child; hook code and .claude/settings.json need his word on the final diff at build."
+  - "Consult (blind, adopted): /mnt/project-files/project-settings-move/rec-6303/advisor-brief/ADVICE.md."
+  - "Version skew (decided with notice): one PR removes the flag. A session started on a checkout older than this merge whose installed plugin already lacks the flag gets no pin and defers (deferred_no_pin is surfaced); a stale plugin passing the flag to the new hook is harmless (ignored; the stderr line wins)."
+  - "ci_pass keeps rule SW-3 with a small text-at-ref read; rec-6304's shared trusted-ref reader absorbs it later."
+  - "Callers of ci_pass.project_ref_home (scripts/personas/transcript_ingest.py, telemetry_send.py) keep the signature. transcript_ingest_fakes.py already monkeypatches it; telemetry_send_fakes.py did not (its suites read the real repo at origin/main), so install_api gains the same monkeypatch (critique r4)."
+  - "project-configuration.yaml is edited by sibling plans (rec-5587 region row, rec-6302) and unbuilt plans agent-own-github-identity, human-approval-port, persona-entry-egress-onto-resolver (NEAR_CAP 477 of 500; this plan adds 2 lines): build in coordinator order, rebase; keyed_run.py is also scoped by persona-chain-onto-resolver; hooks.json and settings.json by telemetry-content-edit-hook."
+  - "Graduated shards kept unchanged (their nodes keep names and stay green): capture-hooks-status-message-parser-parity, capture-hooks-status-message, turn-capture-hook-labels, telemetry-capture-ci-pass, plugin-gate-runs-hooks-from-the-located-checkout, keyed-run-registry-key, persona-findings-actions-lane-units, persona-transcript-stage, plan-critic-add-sequence."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4964df03e2e5b059fbed37b9abf0adb515bc9ded222a2af7f7ac9c20f120218b"}  # pragma: allowlist secret
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 8, nits: 6, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/154609764721", findings: [{id: "12k:bundled_recommendations", severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: "rec-6303 bundled", disposition: fixed}, {id: "5d:scope[tests/telemetry_capture/test_ci_pass.py]", severity: blocking, origin: mechanical, anchor: "scope[tests/telemetry_capture/test_ci_pass.py]", subject: "off-path nopin and two cases moved to file forms; disposition recorded", disposition: fixed}, {id: "5d:scope[tests/hooks/test_session_start_log_turn.py]", severity: blocking, origin: mechanical, anchor: "scope[tests/hooks/test_session_start_log_turn.py]", subject: "nodes running HOOK in the repo assert the ref line too; dispositions recorded", disposition: fixed}, {id: "5d:scope[tests/hooks/test_capture_hook_registration.py]", severity: blocking, origin: mechanical, anchor: "scope[tests/hooks/test_capture_hook_registration.py]", subject: "pin parity node fed the ref stderr line; disposition recorded", disposition: fixed}, {id: "9:context[Start_condition]", severity: blocking, origin: judgement, anchor: "context[Start condition]", subject: "rec-5587 plan PR 3038 and reader contract cited; build re-checks before any edit", disposition: fixed}, {id: "5c:scope[.claude/hooks/session_start_log_turn.sh]", severity: blocking, origin: judgement, anchor: "scope[.claude/hooks/session_start_log_turn.sh]", subject: "rec-5587 reader now refuses non-string scalars; no-ref node covers true, 123, null, block scalar", disposition: fixed}, {id: "6:scope[.claude/hooks/session_start_log_turn.sh]", severity: blocking, origin: judgement, anchor: "scope[.claude/hooks/session_start_log_turn.sh]", subject: "bin/venv-python tried first; python3/python only pre-venv, named for the operator's word", disposition: fixed}, {id: "12c-1:test_obligations", severity: blocking, origin: judgement, anchor: test_obligations, subject: "loader node proves clone file and flag refused; project.yaml linked to hook-equals-loader node", disposition: fixed}, {id: "12c-1:test_obligations[0]", severity: nit, origin: mechanical, anchor: "test_obligations[0]", subject: "selector names the whole acceptance file", disposition: applied-wording}, {id: "12l:phase", severity: nit, origin: judgement, anchor: phase, subject: "phase says closes_criteria empty by design", disposition: applied-wording}, {id: "12n:scope[docs/contracts/project-configuration.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/project-configuration.yaml]", subject: "build-time measure and relief valves named", disposition: applied-wording}, {id: "5d:scope[scripts/personas/keyed_run.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/keyed_run.py]", subject: "OSError and ValueError also return None; criterion narrowed to named failures", disposition: applied-wording}, {id: "5d:scope[docs/contracts/structural-assumptions.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/structural-assumptions.yaml]", subject: "SA-02 at its 3523 B ceiling; edit dropped, assumption stated in the hook header", disposition: applied-wording}, {id: "6:scope[docs/contracts/project-configuration.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/project-configuration.yaml]", subject: "fallback (drop layers) kept; operator's word recorded at build", disposition: applied-wording}]}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:2b22a356098e587266acca23bf487a4f98e3dfaa9f61a01d92caa92aa8b4216b"}  # pragma: allowlist secret
+  - {gate: plan-critique, round: 2, verdict: PROCEED, blocking: 0, nits: 10, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/154627098627", findings: [{id: "9:context[Start_condition]", severity: nit, origin: judgement, anchor: "context[Start condition]", subject: "build starts only after rec-5587's build merges; step 1 re-reads its plan and reader CLI", disposition: build-note}, {id: "5d:scope[.claude/hooks/session_start_log_turn.sh]", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/session_start_log_turn.sh]", subject: "build confirms read_setting.py exit codes before relying on exit-2-stops", disposition: build-note}, {id: "5c:scope[scripts/telemetry_capture/ci_pass.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_capture/ci_pass.py]", subject: "path read through roots._files(release_root()).project_file", disposition: applied-wording}, {id: "6:scope[.claude/hooks/session_start_log_turn.sh]", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/session_start_log_turn.sh]", subject: "fallback rides the operator's final-diff word; if refused, drop it and note no pin line pre-venv", disposition: build-note}, {id: "6:scope[docs/contracts/project-configuration.yaml]", severity: nit, origin: judgement, anchor: "scope[docs/contracts/project-configuration.yaml]", subject: "rejected layers inference is a plan amendment dropping the refusal node and restating acceptance_criteria[1]", disposition: applied-wording}, {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "acceptance node named", disposition: applied-wording}, {id: "10:scope[scripts/telemetry_capture/ci_pass.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_capture/ci_pass.py]", subject: "load_schema passed explicitly; docstring notes fail-closed coupling", disposition: applied-wording}, {id: "12o:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "not-applicable reason stated", disposition: applied-wording}, {id: "12c-1:test_obligations[8]", severity: nit, origin: judgement, anchor: "test_obligations[8]", subject: "waiver kept; build may state red before render, green after", disposition: build-note}, {id: "12l:phase", severity: nit, origin: judgement, anchor: "phase", subject: "no change; closes_criteria stays empty by design", disposition: build-note}]}
+  - {gate: plan-critique, round: 3, verdict: REVISE, blocking: 1, nits: 6, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/154635577118", findings: [{id: "6:scope[docs/contracts/project-configuration.yaml]", severity: blocking, origin: judgement, anchor: "scope[docs/contracts/project-configuration.yaml]", subject: "layers narrowing dropped with its refusal node; acceptance_criteria[1] restated; rec-6318 filed for a Decision", disposition: fixed}, {id: "5d:scope[scripts/telemetry_capture/ci_pass.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_capture/ci_pass.py]", subject: "ProjectRootNotFound returns None", disposition: applied-wording}, {id: "5d:scope[.claude/hooks/session_start_log_turn.sh]", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/session_start_log_turn.sh]", subject: "build re-reads the merged reader and records observed exit codes", disposition: build-note}, {id: "5d:tests/hooks/test_session_start_log_turn.py", severity: nit, origin: judgement, anchor: "scope[tests/hooks/test_session_start_log_turn.py]", subject: "assertion scoped to interpreter-invoking lines", disposition: applied-wording}, {id: "5d:scope[tests/hooks/test_capture_hook_registration.py]", severity: nit, origin: judgement, anchor: "scope[tests/hooks/test_capture_hook_registration.py]", subject: "two more nodes recorded as planned-change", disposition: applied-wording}, {id: "12l:phase", severity: nit, origin: mechanical, anchor: "phase", subject: "no change; closes_criteria stays empty by design", disposition: build-note}, {id: "12c-1:test_obligations[8]", severity: nit, origin: judgement, anchor: "test_obligations[8]", subject: "red before the re-render, green after, stated", disposition: applied-wording}]}
+  - {gate: plan-critique, round: 4, verdict: REVISE, blocking: 1, nits: 6, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/154646136390", findings: [{id: "5d:context[Callers_of_ci_pass.project_ref_home]", severity: blocking, origin: judgement, anchor: "context[Callers of ci_pass.project_ref_home]", subject: "telemetry_send_fakes.py in scope; install_api monkeypatches project_ref_home; context corrected", disposition: fixed}, {id: "5d:scope[scripts/telemetry_capture/ci_pass.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_capture/ci_pass.py]", subject: "build re-reads the merged reader; records exit codes and duplicate-key behaviour", disposition: build-note}, {id: "9:context[Start_condition]", severity: nit, origin: judgement, anchor: "context[Start condition]", subject: "build starts after rec-5587's build merges", disposition: build-note}, {id: "10:scripts/personas/keyed_run.py", severity: nit, origin: judgement, anchor: "scope[scripts/personas/keyed_run.py]", subject: "fail-closed coupling and clone-file precedence kept as recorded", disposition: build-note}, {id: "12c:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "settings.json clause dropped from step 5's action", disposition: applied-wording}, {id: "12l:phase", severity: nit, origin: judgement, anchor: "phase", subject: "no change; closes_criteria stays empty by design", disposition: build-note}, {id: "12k:weakening_dispositions", severity: nit, origin: judgement, anchor: "weakening_dispositions", subject: "three retired flag nodes recorded as retirement", disposition: applied-wording}]}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:90a5e74828d24925880174afaeba9f6f63e70d07a22d2cbe3f4e033149cbca1e"}  # pragma: allowlist secret
+  - {gate: plan-critique, round: 5, verdict: PROCEED, blocking: 0, nits: 8, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/154658620620", findings: [{id: "5d:context[Start_condition]", severity: nit, origin: judgement, anchor: "context[Start condition]", subject: "build copies every file the merged reader reads into the throwaway checkout", disposition: build-note}, {id: "5d:verification_plan[5]", severity: nit, origin: mechanical, anchor: "verification_plan[5]", subject: "expected restated for the printed list form", disposition: applied-wording}, {id: "5d:scope[tests/telemetry_capture/test_ci_pass.py]", severity: nit, origin: mechanical, anchor: "scope[tests/telemetry_capture/test_ci_pass.py]", subject: "fixture writes only ontheloop/project.yaml", disposition: applied-wording}, {id: "5d:scope[scripts/telemetry_capture/ci_pass.py]", severity: nit, origin: judgement, anchor: "scope[scripts/telemetry_capture/ci_pass.py]", subject: "SettingsError also returns None", disposition: applied-wording}, {id: "5d:verification_plan[2]", severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "docstring rewrites named in ci_pass and keyed_run scope", disposition: applied-wording}, {id: "6:scope[.claude/hooks/session_start_log_turn.sh]", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/session_start_log_turn.sh]", subject: "header says the exception is pending the operator's word", disposition: applied-wording}, {id: "9:context[Start_condition]", severity: nit, origin: judgement, anchor: "context[Start condition]", subject: "build starts after rec-5587's build merges; re-measure NEAR_CAP files", disposition: build-note}, {id: "5d:scope[scripts/personas/keyed_run.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/keyed_run.py]", subject: "clone-file residual kept as recorded", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - rec-5587's build merged and scripts/settings/read_setting.py's CLI matches context
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Confirm rec-5587's merge and read_setting.py contract; stop on a mismatch (plan defect).
+  - Write tests/hooks/test_project_ref_from_settings.py and the new ci_pass and keyed_run nodes; run step 1 and see them fail.
+  - Add project.ref to ontheloop/project.yaml; change the hook; drop the flag from .claude/settings.json; re-render hooks.json.
+  - Move ci_pass.project_ref_home and keyed_run.project_ref onto the settings file; update the scope tests.
+  - Resolve the registry row per scope; record any further changed or retired test node in weakening_dispositions (planned-change or retirement, citing acceptance criteria; the replaced flag nodes test_one_valid_ref_flag_prints_the_ref_line, test_no_two_or_malformed_ref_flags_print_no_ref_line and test_a_quoted_pin_flag_value_resolves_like_the_hook_side_reader are retirements whose claims the new file's nodes carry).
+  - Execute the Verification Plan - run each step; loop until pass.
+  - 'Report: what was implemented, verification results, the final diff for the operator''s word'
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/hooks/test_session_start_log_turn.py::test_the_hook_reads_no_stdin_and_runs_no_pass"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/hooks/test_capture_hook_registration.py::test_status_message_ref_matches_the_hook_ref_line"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+  - candidate: "[assertion-changed] tests/hooks/test_capture_hook_registration.py::test_pin_parity_with_the_registered_session_start_command"
+    disposition: planned-change
+    cite: "acceptance_criteria[5]"
+  - candidate: "[assertion-changed] tests/hooks/test_session_start_log_turn.py::test_closed_stdin_and_no_arguments_still_exit_zero"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/hooks/test_session_start_log_turn.py::test_every_source_prints_one_pin_line_and_writes_nothing"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/telemetry_capture/test_ci_pass.py::test_off_paths_print_one_fixed_line_and_exit_zero"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+  - candidate: "[assertion-changed] tests/hooks/test_capture_hook_registration.py::test_the_recorded_status_message_satisfies_the_parser_rules"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+  - candidate: "[assertion-changed] tests/hooks/test_plugin_hooks.py::test_gating_keeps_what_the_capture_parser_reads"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+  - candidate: "[test-removed] tests/hooks/test_session_start_log_turn.py::test_one_valid_ref_flag_prints_the_ref_line"
+    disposition: retirement
+    cite: "acceptance_criteria[1]"
+  - candidate: "[test-removed] tests/hooks/test_session_start_log_turn.py::test_no_two_or_malformed_ref_flags_print_no_ref_line"
+    disposition: retirement
+    cite: "acceptance_criteria[1]"
+  - candidate: "[test-removed] tests/telemetry_capture/test_ci_pass.py::test_a_quoted_pin_flag_value_resolves_like_the_hook_side_reader"
+    disposition: retirement
+    cite: "acceptance_criteria[2]"
+rollback: Revert the build PR; the flag registration and the old readers return together.

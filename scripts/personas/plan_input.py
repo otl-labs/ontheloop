@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from scripts.personas import egress_trees, materialise, route, snapshot
+from scripts.personas import egress_trees, materialise, plan_index, route, snapshot
 from scripts.personas.materialise import Unusable
 from scripts.personas.rescout import SLUG_RE
 from scripts.roadmap import approved_words, plan_obligations, review_page, scope_projection
@@ -93,29 +93,32 @@ def _in_tree_main(rel: str) -> bool:
     return not any(skipped(part, stat.S_IFREG) for part in PurePosixPath(rel).parts)
 
 
-def _scope_files(base: Path, plan: dict[str, Any]) -> str:
-    parts: list[str] = []
+def _scope_files(base: Path, plan: dict[str, Any], plan_text: str) -> str:
+    entries: list[plan_index.ScopeEntry] = []
     for token in _scope_paths(plan):
         rel = _clean_path(token)
         if rel is None:
             continue
         header = f"=== {rel} ==="
         if not _in_tree_main(rel):
-            parts.append(f"{header}\n(not in tree main)")
+            entries.append(plan_index.ScopeEntry(rel, f"{header}\n(not in tree main)", None))
             continue
         try:
             data = snapshot.read_bytes(base, rel)
         except snapshot.SnapshotRefused:
-            parts.append(f"{header}\n(not a regular file at main)")
+            entries.append(plan_index.ScopeEntry(rel, f"{header}\n(not a regular file at main)", None))
             continue
         if data is None:
-            parts.append(f"{header}\n(absent at main)")
+            entries.append(plan_index.ScopeEntry(rel, f"{header}\n(absent at main)", None))
             continue
         try:
-            parts.append(f"{header}\n{data.decode('utf-8')}")
+            text = data.decode("utf-8")
         except UnicodeDecodeError:
-            parts.append(f"{header}\n(not UTF-8 at main)")
-    return "\n".join(parts)
+            entries.append(plan_index.ScopeEntry(rel, f"{header}\n(not UTF-8 at main)", None))
+            continue
+        entries.append(plan_index.ScopeEntry(rel, f"{header}\n{text}", text))
+    preamble = plan_index.build(entries, plan_text, base, _clean_path, _in_tree_main)
+    return preamble + "\n".join(e.block for e in entries)
 
 
 def _record(sidecar_text: str | None) -> str:
@@ -213,7 +216,7 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
     return {
         "approved_text": sidecar or "",
         "approved_text_record": _record(sidecar),
-        "scope_files": _scope_files(base, plan),
+        "scope_files": _scope_files(base, plan, plan_text),
         "project_context": _base_read(base, PROJECT_CONTEXT),
         "north_star": _base_read(base, NORTH_STAR),
         "decisions": _base_read(base, DECISIONS),

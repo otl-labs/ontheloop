@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from src.persona_backends.contract import BUILT, RunRefused, load
+from src.persona_backends.contract import BUILT, RunRefused, load, wrap_up_problem
 from tests.persona_backends.fakes import FIXTURE
 from tests.persona_contracts.fixture_tree import MALFORMED_RULES
 
@@ -157,3 +157,33 @@ def test_read_tree_names_only_head_or_main(tmp_path):
     for bad in ("read_tree:other", "read_tree:", "read_tree"):
         with pytest.raises(RunRefused, match="names no tree"):
             load(_tree_contract(tmp_path / bad.replace(":", "_"), caps=(bad,)))
+
+
+def _wrap(value):
+    return lambda data: data["budget"].__setitem__("wrap_up", value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "x",
+        {"notice_turns_left": 3},
+        {"notice_turns_left": 3, "stop_tools_turns_left": 1, "extra": 1},
+        {"notice_turns_left": True, "stop_tools_turns_left": 1},
+        {"notice_turns_left": 3.0, "stop_tools_turns_left": 1},
+        {"notice_turns_left": 3, "stop_tools_turns_left": 0},
+        {"notice_turns_left": 2, "stop_tools_turns_left": 2},
+        {"notice_turns_left": 6, "stop_tools_turns_left": 1},
+    ],
+)
+def test_bad_wrap_up_shapes_are_refused(tmp_path, value):
+    with pytest.raises(RunRefused, match="wrap_up"):
+        load(_copy(tmp_path, _wrap(value)))
+    assert wrap_up_problem({"wrap_up": value}, 6)
+
+
+def test_valid_wrap_up_loads_as_a_tuple_and_absent_is_none(tmp_path):
+    assert load(_copy(tmp_path, _wrap({"notice_turns_left": 3, "stop_tools_turns_left": 1}))).wrap_up == (3, 1)
+    assert load(FIXTURE).wrap_up is None
+    assert wrap_up_problem({}, 6) is None

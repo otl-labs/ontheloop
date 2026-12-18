@@ -54,7 +54,7 @@ def _seed(tmp_path: Path) -> Path:
                 _touch(tmp_path, reader)
     roles = yaml.safe_load((_REPO / "docs/contracts/path-roles.yaml").read_text(encoding="utf-8"))["roles"]
     for role in roles.values():
-        _touch(tmp_path, role["path"])
+        _touch(tmp_path, f"ontheloop/{role['path']}" if role["root"] == "instance" else role["path"])
     for rel in (".claude/settings.json", "config/aws-region", "scripts/aws_profile.py"):
         _touch(tmp_path, rel)
     (tmp_path / _SETTINGS).parent.mkdir(parents=True, exist_ok=True)

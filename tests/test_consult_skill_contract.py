@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from scripts.paths import role_rel
+
 REPO = Path(__file__).resolve().parents[1]
 SKILL = REPO / ".claude/skills/consult/SKILL.md"
 POINTER = ".claude/skills/consult/SKILL.md"
@@ -17,7 +19,7 @@ SURFACES = [
     ".claude/skills/implement/SKILL.md",
     "docs/contracts/data-modeling-standard.yaml",
     "docs/contracts/implement-scope-boundary.yaml",
-    "config/agent/read_sets.yaml",
+    role_rel("read_sets"),
     "docs/contracts/file-router.yaml",
 ]
 
@@ -76,7 +78,7 @@ def test_live_surfaces_point_at_the_consult_skill() -> None:
         "docs/contracts/implement-scope-boundary.yaml",
     ):
         assert POINTER.casefold() in _norm(path), path
-    runs = yaml.safe_load((REPO / "config/agent/read_sets.yaml").read_text(encoding="utf-8"))["runs"]
+    runs = yaml.safe_load((REPO / role_rel("read_sets")).read_text(encoding="utf-8"))["runs"]
     for name in ("planning", "implementing"):
         assert POINTER in [row["path"] for row in runs[name]["files"]], name
 

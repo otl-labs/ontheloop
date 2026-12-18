@@ -8,8 +8,8 @@ read_input, never a head-filled field), a verdict_consistency rule
 "verdict V when any element of array A [with field F in S]", then otherwise; checked against output_schema and the
 prose verdict_rule), a row's required registry_key (a
 registered, unique source_registry.yaml canonical_id equal to the contract's skill_tether.skill; the registry is read
-whenever the index has a row), and the leash's own paths being executor boundary paths. Never imports jsonschema (fast
-tier).
+whenever the index has a row), and the leash's own paths being executor boundary paths. Imports jsonschema only through
+src.persona_backends.contract, lazily, for a contract carrying budget.wrap_up (fast tier otherwise).
 """
 
 from __future__ import annotations
@@ -184,6 +184,13 @@ def _budget_failures(persona: str, budget: dict[str, Any], index: PersonaIndex, 
             )
 
     walk(budget, "")
+    max_turns = budget.get("max_turns")
+    if "wrap_up" in budget and isinstance(max_turns, int) and not isinstance(max_turns, bool):
+        from src.persona_backends.contract import wrap_up_problem  # noqa: PLC0415 - lazy: only a wrap_up contract loads jsonschema
+
+        problem = wrap_up_problem(budget, max_turns)
+        if problem is not None:
+            out.append(f"{_LABEL}: {persona}: {problem}")
     prov = budget.get("provisional")
     if isinstance(prov, dict):
         if str(prov.get("until")) not in open_criteria(root):
@@ -194,7 +201,7 @@ def _budget_failures(persona: str, budget: dict[str, Any], index: PersonaIndex, 
 
 
 def _registry_ids(root: Path) -> set[str] | None:
-    raw = _load_raw(root / role_rel("data_quality") / "source_registry.yaml")
+    raw = _load_raw(root / role_rel("source_registry"))
     entries = raw.get("entries") if raw else None
     if not isinstance(entries, list):
         return None
@@ -212,7 +219,7 @@ def _registry_key_failures(index: PersonaIndex, root: Path) -> list[str]:
         return []
     ids = _registry_ids(root)
     if ids is None:
-        return [f"{_LABEL}: {role_rel('data_quality')}source_registry.yaml is unreadable"]
+        return [f"{_LABEL}: {role_rel('source_registry')} is unreadable"]
     out = [
         f"{_LABEL}: {r.persona}: registry_key '{r.registry_key}' is not a registered canonical_id"
         for r in keyed

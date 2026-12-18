@@ -380,3 +380,32 @@ def test_code_reviewer_input_carries_reference_hits(tmp_path: Path, monkeypatch:
     assert own["line"] == 1
     schema = execute.schema_for(tmp_path / "base", PERSONA, "input")
     assert "reference_hits" in schema["required"]
+
+
+MOVED = {"filename": "data/new/", "status": "moved_unchanged", "previous_filename": "data/old/", "count": 4}
+MOVE_PLAN = {
+    "scope": [
+        {"file": "src/sample/planned.py", "action": "Modify"},
+        {"file": "data/old/", "action": "Delete", "moved_to": "data/new"},
+        {"file": "data/new", "action": "Create"},
+    ]
+}
+
+
+def test_moved_entry_is_one_summary_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = [{"filename": "src/sample/mod.py", "status": "modified"}, MOVED]
+    body = _build(tmp_path, monkeypatch, _context(files=files), plan_paths=[PLAN_REL])
+    assert "moved_unchanged data/old/ -> data/new/ (4 files)" in body["change_files"].split("\n")
+    assert "src/sample/mod.py" in body["change_files"]
+
+
+def test_moved_entry_is_not_read_as_a_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = [{"filename": "src/sample/mod.py", "status": "modified"}, MOVED]
+    snap_extra = {PLAN_REL: yaml.safe_dump(MOVE_PLAN), "data/new/a.txt": "see src/sample/helper.py\n"}
+    body = _build(tmp_path, monkeypatch, _context(files=files), snap_extra, plan_paths=[PLAN_REL])
+    scope_paths = [row["path"] for row in json.loads(body["review_scope"])["files"]]
+    assert not any(p.rstrip("/") in ("data/new", "data/old") for p in scope_paths)
+    assert "src/sample/planned.py" in scope_paths
+    assert "=== data/" not in body["review_scope_files"]
+    assert "data/old" not in body["weakening_candidates"] and "data/new" not in body["weakening_candidates"]
+    assert "data/new" not in body["reference_hits"] and "data/old" not in body["reference_hits"]

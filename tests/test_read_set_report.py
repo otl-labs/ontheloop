@@ -75,7 +75,7 @@ def repo(tmp_path: Path) -> Path:
     _write(root, "logs/x.json", "{}")
     _write(root, "scripts/mod.py", "pass")
     _write(root, ".claude/skills/demo/SKILL.md", "d" * 3)
-    _write(root, "config/agent/read_sets.yaml", yaml.safe_dump(_CONFIG))
+    _write(root, rsr.default_config(), yaml.safe_dump(_CONFIG))
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "one")
     _write(root, "big.yaml", "x" * 200)
@@ -164,7 +164,7 @@ def test_unknown_ref_and_empty_ref_print_and_return_zero(
 ) -> None:
     assert rsr.main(["--root", str(repo), "--ref", "no-such-ref"]) == 0
     assert "git error" in capsys.readouterr().out
-    assert rsr.main(["--root", str(tmp_path), "--config", str(repo / "config/agent/read_sets.yaml")]) == 0
+    assert rsr.main(["--root", str(tmp_path), "--config", str(repo / rsr.default_config())]) == 0
     assert "git error" in capsys.readouterr().out
     _git(repo, "checkout", "-q", "--orphan", "empty")
     _git(repo, "rm", "-rfq", ".")

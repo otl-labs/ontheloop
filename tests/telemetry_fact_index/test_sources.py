@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.paths import role_rel
 from scripts.telemetry_fact_index import project
 from scripts.telemetry_fact_index.verb_outputs import VerbOutput
 from tests.telemetry_fact_index import make_root
@@ -44,9 +45,9 @@ def _write_golden(root: Path) -> None:
     ]
     (corpus / "case.json").write_text(json.dumps({"expected_rows": rows}), encoding="utf-8")
     (corpus / "index.json").write_text(json.dumps({"cases": ["case.json"]}), encoding="utf-8")
-    config = root / "config" / "telemetry"
-    config.mkdir(parents=True)
-    (config / "parser_versions.yaml").write_text(
+    registry = root / role_rel("parser_versions")
+    registry.parent.mkdir(parents=True)
+    registry.write_text(
         yaml.safe_dump({"producers": {"claude_code": {"golden_index": "golden/index.json"}}}), encoding="utf-8"
     )
     (root / "docs" / "contracts" / "_joins.yaml").write_text(yaml.safe_dump({"joins": {}, "ref_links": {}}), encoding="utf-8")
