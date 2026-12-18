@@ -8,8 +8,8 @@ read_input, never a head-filled field), a verdict_consistency rule
 "verdict V when any element of array A [with field F in S]", then otherwise; checked against output_schema and the
 prose verdict_rule), a row's required registry_key (a
 registered, unique source_registry.yaml canonical_id equal to the contract's skill_tether.skill; the registry is read
-whenever the index has a row), and the leash's own paths being executor boundary paths. Never imports jsonschema (fast
-tier).
+whenever the index has a row), and the leash's own paths being executor boundary paths. Imports jsonschema only through
+src.persona_backends.contract, lazily, for a contract carrying budget.wrap_up (fast tier otherwise).
 """
 
 from __future__ import annotations
@@ -184,6 +184,13 @@ def _budget_failures(persona: str, budget: dict[str, Any], index: PersonaIndex, 
             )
 
     walk(budget, "")
+    max_turns = budget.get("max_turns")
+    if "wrap_up" in budget and isinstance(max_turns, int) and not isinstance(max_turns, bool):
+        from src.persona_backends.contract import wrap_up_problem  # noqa: PLC0415 - lazy: only a wrap_up contract loads jsonschema
+
+        problem = wrap_up_problem(budget, max_turns)
+        if problem is not None:
+            out.append(f"{_LABEL}: {persona}: {problem}")
     prov = budget.get("provisional")
     if isinstance(prov, dict):
         if str(prov.get("until")) not in open_criteria(root):
