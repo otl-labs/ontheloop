@@ -397,6 +397,29 @@ scope:
     sweep_pins(): the two registry records were literal SWEEP_PINS keys, which validate_file_location_roots now counts as
     roled-config literals (2 sites against 0 at the base), so the pins are joined from the verification_registry role
     instead (REGISTRY_PINS + sweep_pins()).
+- file: scripts/checks/deps/affected_channels.py
+  action: Modify
+  purpose: >-
+    scan_reference_channels gains an optional quoted_needles argument (one literal per quoted pattern); each quoted
+    regex runs only when its needle is in the test text, the same C-level pre-filter the mention channel has. The
+    folder move puts 2,073 changed non-.py files in the data-edge channel, and 2,073 regexes per test file made the
+    selection scan cost 280s (22s with the pre-filter; found by PR 3065's pr-validate, non-test half 624s of 270s,
+    unwaivable).
+- file: scripts/checks/deps/affected_tests.py
+  action: Modify
+  purpose: >-
+    _data_edge_channel passes quoted_needles (each candidate's basename, then each deleted .py file's dotted name from
+    the new _deleted_py_dotted_needles, in the order of the patterns). Selection results are unchanged.
+- file: tests/checks/deps/affected_tests/test_channels.py
+  action: Modify
+  purpose: New node test_deleted_py_dotted_needles_align_with_patterns (each deleted .py dotted name pairs with its pattern by position).
+- file: tests/checks/deps/test_affected_channels.py
+  action: Modify
+  purpose: >-
+    New nodes test_quoted_needles_match_the_unfiltered_scan (same hits with and without needles) and
+    test_quoted_pattern_is_not_run_when_its_needle_is_absent (red on the base: the argument does not exist). The needle
+    list pairs with the pattern list by position (zip strict=True, so a short or long list raises instead of shrinking
+    selection); tests/checks/deps/affected_tests/test_channels.py gains test_deleted_py_dotted_needles_align_with_patterns.
 bundled_recommendations:
 - rec-6113
 closes_criteria: [T4.40:c45]
@@ -422,11 +445,12 @@ verification_plan:
     tests/checks/hygiene/test_validate_raises_reporting.py tests/test_project_alignment_contract.py tests/validate/test_driver_seam.py
     tests/roadmap/plan_lint tests/test_plan_obligations.py tests/test_session_merge_step.py tests/test_session_merge_step_landed.py
     tests/checks/roadmap/test_check_roadmap_regrowth.py tests/checks/contracts/validate_contract_drift/test_real_population.py
-    tests/checks/deps/validate_pre_glob_closure tests/checks/registry tests/test_reconcile_reachability.py -q
+    tests/checks/deps/validate_pre_glob_closure tests/checks/registry tests/test_reconcile_reachability.py
+    tests/checks/deps/test_affected_channels.py tests/checks/deps/affected_tests -q
     && bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage --files scripts/paths/at_ref.py
     scripts/checks/verification/_role_at_ref.py scripts/verification_graduation.py
     scripts/checks/verification/validate_verification_registry.py scripts/checks/verification/validate_known_red_shrinks.py
-    scripts/ops_portal/closure_gate.py
+    scripts/ops_portal/closure_gate.py scripts/checks/deps/affected_channels.py scripts/checks/deps/affected_tests.py
   expected: exit 0; every selected case passed with no failure, error or skip, and the coverage checker reports no gap
   fix_if: a node fails or a changed line is uncovered; fix the source or the fixture path, never the assertion (Decision 235)
   hermetic: false
@@ -545,6 +569,16 @@ verification_plan:
   graduation: waive
   graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
 test_obligations:
+- source: scripts/checks/deps/affected_channels.py
+  behavior: a quoted pattern runs only when its needle is in the test text, with the same hits as before
+  verification_step: 1
+  test_selector: tests/checks/deps/test_affected_channels.py::TestScanReferenceChannels::test_quoted_pattern_is_not_run_when_its_needle_is_absent
+  red_green_expectation: red with the base scan (no quoted_needles argument), green after
+- source: scripts/checks/deps/affected_tests.py
+  behavior: the data-edge channel passes one needle per quoted pattern, so its selection is unchanged
+  verification_step: 1
+  test_selector: tests/checks/deps/affected_tests/test_channels.py::TestDeletedModuleStructuralRecall::test_deleted_py_dotted_needles_align_with_patterns
+  red_green_expectation: red with the base module (no _deleted_py_dotted_needles), green after
 - source: scripts/paths/at_ref.py
   behavior: the ref's row wins; without it the former path comes before head's
   verification_step: 1
@@ -730,6 +764,11 @@ context:
   the allowance (2 failures are scratch-worktree .venv artifacts; the file passes in the checkout). Declared on
   measurement, as rec-6217 and rec-5587 were.
 - >-
+  Amendment 2026-12-18 (after PR 3065's pr-validate): the fast tier's non-test half breached (624s of 270s, unwaivable); 476s was
+  the affected-test selection's data-edge scan, 280s measured locally for 2,073 candidates and 22s with a per-pattern
+  needle pre-filter. The three scope rows above carry the fix; selection output is unchanged (VP 1 nodes).
+  Decision-scout r3 FLAGS_FOUND: one NOTE, Decision 281 cl.2 (needles pair with patterns by position); addressed by zip strict=True and the dotted-alignment node; no new cite.
+- >-
   red_overlap (2026-12-18) blocked, rule 1 slo_breached on rec-6261 (track "product_regression", shared paths none).
   Deferral: this plan repairs no red; the plan PR may merge on green, and the build re-runs red_overlap before starting
   and waits for the red to clear or for the operator's override.
@@ -744,6 +783,7 @@ context:
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8f44714cf1f60e500fe2f09f29d9d89990790a04fb31762489aa9dc9dca6f7e0"}
 - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:abe10a81e10cc42f6b8f4bd1b631502c3be1129bf3ce1b08bfefd984532dfb35"}
+- {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:05384152222f2f68b904a6f97717f1e1340b1318507ec2df31d4417cdb3e5cb6"}
 - gate: plan-critique
   round: 1
   verdict: REVISE
