@@ -36,7 +36,8 @@ scope:
     are a refusal. The rule is directory_moves.load_rule over the contract (docs/contracts/implement-scope-boundary.yaml,
     its declared_directory_move row) and the executor capabilities file read from root (the trusted main checkout the
     route job runs; paths from contract_rel and role_rel("executor_capabilities")),
-    never from the PR head; a None rule or no declared move is a refusal. paired = directory_moves.pairs(base, head,
+    never from the PR head; a None rule or no declared move is a refusal, and so is any declared move for which
+    directory_moves.refusal(move, rule, base, head) returns a reason. paired = directory_moves.pairs(base, head,
     moves, rule), both sides of each pair. residual = changed minus paired; at or over limit it is a refusal. Entries,
     sorted by path: each compare entry whose filename and previous_filename (when present) are both residual, kept as
     GitHub sent it; one synthesized entry {filename, status added|removed|modified} for each residual path no kept entry
@@ -47,8 +48,8 @@ scope:
     text); a blob over 1 MiB, not UTF-8 or answered non-200 gets no patch (review_context then prints its
     existing patch omitted line), and at most 100 synthesized entries get a patch (the rest print patch omitted), so one
     run makes at most 200 blob reads under the workflow token's hourly limit; blob reads also stop once 120 seconds of
-    them have elapsed (every later entry prints patch omitted), so the patches never take more than 2 of the prepare
-    job's 10 minutes. A move whose pairs are all of its files
+    them have elapsed, checked before each read (every later entry prints patch omitted); with one in-flight read of up
+    to 60 s (resolve_pr.request's timeout) the patches take at most 3 of the prepare job's 10 minutes. A move whose pairs are all of its files
     still appears as one entry; a move with no pair adds no entry.
   new_imports: [scripts.checks.verification.directory_moves, scripts.paths]
 - file: scripts/personas/route.py
@@ -72,8 +73,12 @@ scope:
   purpose: >-
     _change_files renders a moved_unchanged entry as "moved_unchanged <from> -> <to> (<count> files)". build() passes the
     files list without moved_unchanged entries to _scope_entries, _scope_files, reference reads and _changed_pairs (the
-    weakening pairs), so no folder path is read as a file; _load_context accepts the entry (it has filename and status).
+    weakening pairs). _plan_scope also drops the folders of the plan's own declared moves: directory_moves.declared_moves
+    over that plan's scope rows gives each move's from_dir and to_dir, and a scope row whose file equals either (trailing
+    slash normalised) never becomes a scope entry or a _scope_files read; other scope rows, folder-shaped or not, are
+    handled as today. So no folder path is read as a file; _load_context accepts the entry (it has filename and status).
     The truncated refusal stays for every listing that is still unknown.
+  new_imports: [scripts.checks.verification.directory_moves]
 - file: tests/personas/test_route_move_pairs.py
   action: Create
   purpose: >-
@@ -83,7 +88,8 @@ scope:
     test_declared_move_pairs_do_not_count_to_compare_limit (300 compare entries, trees with 400 identical moved files
     and 5 edited files, a changed plan declaring the move: unknown false, 5 residual entries plus one moved_unchanged
     entry with count 400), test_residual_over_limit_stays_unknown, test_truncated_tree_stays_unknown,
-    test_tree_read_failure_stays_unknown, test_undeclared_move_stays_unknown, test_refused_root_move_stays_unknown,
+    test_tree_read_failure_stays_unknown, test_undeclared_move_stays_unknown, test_refused_root_move_stays_unknown (a small move under a refused
+    root, well under 300 files, still keeps the listing unknown),
     test_missing_rule_stays_unknown (no row at root), test_overlapping_moves_stay_unknown,
     test_unparseable_plan_declares_nothing, test_moved_entry_routes_code_class,
     test_patches_built_for_synthesized_entries, test_patch_budget_and_bad_blob_omit_patch,
@@ -95,8 +101,10 @@ scope:
 - file: tests/personas/test_review_input.py
   action: Modify
   purpose: >-
-    New nodes test_moved_entry_is_one_summary_line and test_moved_entry_is_not_read_as_a_file (no scope entry,
-    referenced read or weakening pair for either folder). Existing nodes, including the graduated shards'
+    New nodes test_moved_entry_is_one_summary_line and test_moved_entry_is_not_read_as_a_file. The second builds its
+    snapshot with the changed plan declaring the move (a Delete row on the old folder with moved_to plus a Create row on
+    the new folder, one written without its trailing slash) and asserts neither folder path is in review_scope or
+    review_scope_files, and there is no referenced read or weakening pair for either folder. Existing nodes, including the graduated shards'
     (code-reviewer-add-units, after-merge-review-rules-units), are kept unchanged.
 - file: tests/personas/test_review_context.py
   action: Modify
@@ -197,10 +205,15 @@ verification_plan:
   graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
 test_obligations:
 - source: scripts/personas/move_listing.py
-  behavior: a truncated compare listing becomes known only when the unpaired files are under the limit
+  behavior: a truncated compare listing becomes known when the unpaired files are under the limit
   verification_step: 1
   test_selector: tests/personas/test_route_move_pairs.py::test_declared_move_pairs_do_not_count_to_compare_limit
   red_green_expectation: red before (the listing stays unknown), green after
+- source: scripts/personas/move_listing.py
+  behavior: the listing stays unknown when the unpaired files reach the limit
+  verification_step: 1
+  test_selector: tests/personas/test_route_move_pairs.py::test_residual_over_limit_stays_unknown
+  red_green_expectation: red before (the node imports move_listing, absent at the merge base), green after
 - source: scripts/personas/route.py
   behavior: the moved entry routes the code class
   verification_step: 1
@@ -222,7 +235,7 @@ test_obligations:
   test_selector: tests/personas/test_review_input.py::test_moved_entry_is_one_summary_line
   red_green_expectation: red before (rendered as a bare status line), green after
 - source: scripts/personas/review_input.py
-  behavior: a moved entry's folders are never read as files (no scope entry, referenced read or weakening pair)
+  behavior: a moved entry's folders, and the declaring plan's own folder scope rows, are never read as files (no scope entry, scope file block, referenced read or weakening pair)
   verification_step: 2
   test_selector: tests/personas/test_review_input.py::test_moved_entry_is_not_read_as_a_file
   red_green_expectation: red before (a folder path is read as a file), green after
@@ -292,6 +305,25 @@ gate_rounds:
   - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "record in the build report that git grep -nE refused_roots|record_roots|boundary_patterns -- scripts/personas prints nothing", disposition: build-note}
   - {id: "12n:scope[tests/personas/test_route_move_pairs.py]", severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_route_move_pairs.py]", subject: "measure SLOC at build; at 500 split helpers keeping node ids, never raise the budget", disposition: build-note}
   - {id: "10:context[Selection breadth]", severity: nit, origin: judgement, anchor: "context[Selection breadth]", subject: "re-measure selection at build and record it; a breach takes the forced-suite path, never dropped tests", disposition: build-note}
+- gate: plan-critique
+  round: 4
+  verdict: REVISE
+  blocking: 1
+  nits: 8
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/154781523356
+  escalated: true
+  escalation_choice: one more round
+  escalation_decider: consult
+  findings:
+  - {id: "5d:scope[scripts/personas/review_input.py]", severity: blocking, origin: judgement, anchor: "scope[scripts/personas/review_input.py]", subject: "_plan_scope drops the declaring plan's own move folders (declared_moves from_dir/to_dir, slash normalised); test_moved_entry_is_not_read_as_a_file builds its snapshot with the declaring plan and asserts both folders absent from review_scope and review_scope_files (consult: holds; line cites corrected; the old folder reads absent at head)", disposition: fixed}
+  - {id: "5d:scope[scripts/personas/move_listing.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/move_listing.py]", subject: "deadline checked before each read; bound stated as at most 3 minutes including one 60 s in-flight read", disposition: fixed}
+  - {id: "10:scope[scripts/personas/move_listing.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/move_listing.py]", subject: "any declared move with a directory_moves.refusal reason refuses the listing; the refused-root node uses a small move", disposition: fixed}
+  - {id: "5b:execution_steps[0]", severity: nit, origin: judgement, anchor: "execution_steps", subject: "graduation walk step names the two registry shards", disposition: fixed}
+  - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "record in the build report that git grep -nE refused_roots|record_roots|boundary_patterns -- scripts/personas prints nothing", disposition: build-note}
+  - {id: "12c-1:test_obligations[scripts/personas/move_listing.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/personas/move_listing.py]", subject: "split into two rows, one node per half", disposition: fixed}
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "kept empty, correct as groundwork", disposition: build-note}
+  - {id: "12n:scope[tests/personas/test_route_move_pairs.py]", severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_route_move_pairs.py]", subject: "measure SLOC of both new files at build; split helpers at 500 keeping node ids, never raise", disposition: build-note}
+  - {id: "10:context[Selection breadth]", severity: nit, origin: judgement, anchor: "context[Selection breadth]", subject: "re-measure selection at build and record it", disposition: build-note}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -303,8 +335,9 @@ execution_steps:
 - 'Create scripts/personas/move_listing.py per its scope row.'
 - 'Add MOVED_UNCHANGED and the truncation fallback to route.changed_files (patches keyword, default false).'
 - 'Thread patches=True through review_context.fetch, keep count in its files projection and render moved entries in _compare_diff.'
-- 'Render moved entries in review_input._change_files and filter them out of every file read and the weakening pairs.'
+- 'Render moved entries in review_input._change_files, filter them out of every file read and the weakening pairs, and drop the declaring plan''s own move folders in _plan_scope.'
 - 'Write the tests named in scope; update the review_context fakes for the patches keyword.'
+- 'Graduation walk for steps 1 and 2: write config/agent/verification_registry/entries/persona-route-declared-move-pairs.yaml and config/agent/verification_registry/entries/review-input-moved-entry-summary.yaml (sanctioned graduated_registry_shard rows; no scope row).'
 - Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
 - 'Report: what was implemented and the verification results; tell the rec-6113 planner the listing is live.'
 work_areas: []
