@@ -13,6 +13,7 @@ BUILT = frozenset({"read_input", "warehouse_read", "read_tree"})
 TREE_NAMES = ("head", "main")
 _READ_TREE_KEYS = ("max_calls", "max_read_bytes", "max_search_results", "max_total_bytes")
 _BUDGET_KEYS = ("max_turns", "max_wall_clock_seconds", "max_revisions")
+_WRAP_UP_KEYS = ("notice_turns_left", "stop_tools_turns_left")
 
 
 class RunRefused(Exception):
@@ -37,6 +38,26 @@ class LoadedContract:
     verdict_consistency: dict[str, Any] | None = None
     trees: tuple[str, ...] = ()
     read_tree_budget: dict[str, int] | None = None
+    wrap_up: tuple[int, int] | None = None
+
+
+def _positive_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def wrap_up_problem(budget: dict[str, Any], max_turns: int) -> str | None:
+    """None when budget carries no wrap_up key or a well-formed one; else the refusal text (loader and check share it)."""
+    if "wrap_up" not in budget:
+        return None
+    raw = budget["wrap_up"]
+    if not isinstance(raw, dict) or set(raw) != set(_WRAP_UP_KEYS):
+        return "budget.wrap_up must be a mapping of exactly notice_turns_left and stop_tools_turns_left"
+    notice, stop = raw["notice_turns_left"], raw["stop_tools_turns_left"]
+    if not (_positive_int(notice) and _positive_int(stop)):
+        return "budget.wrap_up values must be positive integers"
+    if not stop < notice < max_turns:
+        return "budget.wrap_up needs stop_tools_turns_left < notice_turns_left < max_turns"
+    return None
 
 
 def _integer(budget: dict[str, Any], key: str) -> int:
@@ -138,6 +159,12 @@ def load(contract_path: Path) -> LoadedContract:
     values = {key: _integer(budget, key) for key in _BUDGET_KEYS}
     failure_ids = tuple(str(row["id"]) for row in data.get("failure_outputs") or [] if isinstance(row, dict) and "id" in row)
     read_tree_budget = _read_tree_budget(data, trees, failure_ids)
+    problem = wrap_up_problem(budget, values["max_turns"])
+    if problem is not None:
+        raise RunRefused(problem)
+    wrap_up = (
+        (budget["wrap_up"]["notice_turns_left"], budget["wrap_up"]["stop_tools_turns_left"]) if "wrap_up" in budget else None
+    )
     rule = data.get("verdict_consistency")
     if rule is not None and _rule_malformed(rule):
         raise RunRefused("verdict_consistency is malformed")
@@ -158,4 +185,5 @@ def load(contract_path: Path) -> LoadedContract:
         verdict_consistency=rule,
         trees=tuple(trees),
         read_tree_budget=read_tree_budget,
+        wrap_up=wrap_up,
     )
