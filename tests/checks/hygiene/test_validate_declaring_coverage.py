@@ -28,6 +28,7 @@ from scripts.checks.hygiene.validate_declaring_coverage import (
     report_grammar,
     validate_declaring_coverage,
 )
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 _CONTRACT_REL = "docs/contracts/check-accounting.yaml"
 _KEY = "path_aware_declaring_coverage"
@@ -442,7 +443,7 @@ class TestRegisteredSurfaces:
         assert "validate_declaring_coverage" not in {step.name for step in registry.pre_sequence()}
 
     def test_the_taxonomy_row_names_a_declared_failure_category(self) -> None:
-        taxonomy = yaml.safe_load((_common.ROOT / "config/ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+        taxonomy = load_taxonomy()
         category = taxonomy["function_to_category"]["validate_declaring_coverage"]
         assert category == "code_regression"
         assert category in taxonomy["failure_categories"]

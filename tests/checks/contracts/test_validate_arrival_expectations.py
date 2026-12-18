@@ -131,11 +131,11 @@ def test_missing_required_field_and_non_mapping_entry_fail(tmp_path: Path) -> No
         ),
         ({"workflow": "- a\n- b\n"}, "is not a mapping"),
         ({"workflow": "a: [unclosed\n"}, "does not parse"),
-        ({"taxonomy": {"workflows": {}}}, "is not a config/ci_rca_taxonomy.yaml workflows key"),
+        ({"taxonomy": {"workflows": {}}}, f"is not a {check.taxonomy_rel()} workflows key"),
         ({"taxonomy": {"workflows": {"arrive": {"ci_rca": "excluded"}}}}, "must be ci_rca: watched"),
         ({"ci_rca": {True: {"workflow_run": {"workflows": ["CI"]}}}}, "is not in .github/workflows/ci-rca.yml"),
         ({"ci_rca": "a: [unclosed\n"}, "ci-rca.yml is unreadable"),
-        ({"taxonomy": "a: [unclosed\n"}, "ci_rca_taxonomy.yaml is unreadable"),
+        ({"taxonomy": "a: [unclosed\n"}, f"{check.taxonomy_rel()} is unreadable"),
     ],
 )
 def test_enforced_wiring_failures(tmp_path: Path, over: dict, expected: str) -> None:
@@ -250,3 +250,9 @@ def test_a_kind_in_the_grammar_without_a_handler_fails_instead_of_crashing(tmp_p
     }
     failures, _ = check.judge(_tree(tmp_path, standard=standard), known_tables={"t"})
     assert failures == ["t: unknown kind 'novel'"]
+
+
+def test_real_tree_is_green() -> None:
+    failures: list[str] = []
+    check.validate_arrival_expectations(failures)
+    assert failures == []

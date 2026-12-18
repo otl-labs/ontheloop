@@ -166,11 +166,13 @@ def _derive_findings(scope: list[dict[str, str]], rules: list[dict[str, Any]]) -
                     continue
                 try:
                     required_path = template.format(**groups)
-                except (KeyError, IndexError):
+                    options = [required_path, *(t.format(**groups) for t in requirement.get("alternatives") or [])]
+                except (KeyError, IndexError, AttributeError):
                     continue
-                if required_path not in scope_files:
+                if not scope_files.intersection(options):
                     label = requirement.get("label", required_path)
-                    findings.append(f"missing {label} ({required_path}) -- required because {row['file']} is {reason}")
+                    named = " or ".join(options)
+                    findings.append(f"missing {label} ({named}) -- required because {row['file']} is {reason}")
     return findings
 
 
@@ -203,6 +205,13 @@ def _requires_grammar_findings(rule_name: str, rule: dict[str, Any]) -> list[str
             findings.append(
                 f"{rule_name}: requires entry {label!r} carries no path_template "
                 "(G1: a requires row must name a derivable companion path)"
+            )
+        alternatives = requirement.get("alternatives")
+        if alternatives is not None and not (
+            isinstance(alternatives, list) and alternatives and all(isinstance(a, str) and a for a in alternatives)
+        ):
+            findings.append(
+                f"{rule_name}: requires entry {label!r} alternatives must be a non-empty list of non-empty strings"
             )
     return findings
 

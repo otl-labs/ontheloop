@@ -25,7 +25,7 @@ def _base_scope() -> dict:
         "scope": [
             {"file": "scripts/checks/roadmap/validate_x.py", "action": "Create", "purpose": "p"},
             {"file": "scripts/checks/roadmap/_manifest.py", "action": "Modify", "purpose": "p"},
-            {"file": "config/ci_rca_taxonomy.yaml", "action": "Modify", "purpose": "p"},
+            {"file": "config/ci_rca/taxonomy.yaml", "action": "Modify", "purpose": "p"},
             {"file": "tests/checks/roadmap/test_validate_x.py", "action": "Create", "purpose": "p"},
         ],
     }
@@ -85,10 +85,10 @@ class TestEvaluatePlan:
 
     def test_missing_taxonomy_row_named_by_path(self, tmp_path: Path) -> None:
         data = _base_scope()
-        data["scope"] = [r for r in data["scope"] if r["file"] != "config/ci_rca_taxonomy.yaml"]
+        data["scope"] = [r for r in data["scope"] if r["file"] != "config/ci_rca/taxonomy.yaml"]
         path = _write(tmp_path, data)
         findings = plan_obligations.evaluate_plan(path)
-        assert any("config/ci_rca_taxonomy.yaml" in f for f in findings)
+        assert any("config/ci_rca/taxonomy.yaml" in f for f in findings)
 
     def test_missing_mirror_test_named_by_path(self, tmp_path: Path) -> None:
         data = _base_scope()
@@ -440,7 +440,7 @@ class TestWorkflowRule:
         }
         path = _write(tmp_path, data)
         findings = plan_obligations.evaluate_plan(path)
-        assert any("config/ci_rca_taxonomy.yaml" in f for f in findings)
+        assert any("ontheloop/ci_rca/taxonomy.yaml" in f for f in findings)
         assert any(".github/workflows/new-thing.yml" in f for f in findings)
 
     def test_nested_or_yaml_extension_workflow_not_matched(self, tmp_path: Path) -> None:
@@ -463,7 +463,7 @@ class TestWorkflowRule:
 class TestMainCli:
     def test_cli_always_exits_zero_on_unmet_obligations(self, tmp_path: Path) -> None:
         data = _base_scope()
-        data["scope"] = [r for r in data["scope"] if r["file"] != "config/ci_rca_taxonomy.yaml"]
+        data["scope"] = [r for r in data["scope"] if r["file"] != "config/ci_rca/taxonomy.yaml"]
         path = _write(tmp_path, data)
         assert plan_obligations.main(["--plan", str(path)]) == 0
 

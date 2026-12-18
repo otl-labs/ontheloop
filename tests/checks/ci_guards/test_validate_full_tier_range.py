@@ -10,10 +10,12 @@ import pytest
 import scripts.checks._common as _common
 from scripts.checks import registry
 from scripts.checks.ci_guards import validate_full_tier_range as v
+from scripts.checks.ci_guards._manifest import ENTRIES
+from scripts.paths import role_rel
 
 REAL_ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = Path("docs/contracts/full-tier-range.yaml")
-TAXONOMY = Path("config/ci_rca_taxonomy.yaml")
+TAXONOMY = Path(role_rel("ci_rca_taxonomy_instance"))
 LABEL = "Full-tier range contract"
 
 
@@ -103,3 +105,9 @@ def test_missing_trailer_census_fails(tmp_path: Path) -> None:
     text = (root / CONTRACT).read_text(encoding="utf-8")
     (root / CONTRACT).write_text(text.replace("trailer_census:", "trailer_census_removed:"), encoding="utf-8")
     assert _run(root) == [LABEL]
+
+
+def test_pre_globs_name_the_instance_role() -> None:
+    entry = next(e for e in ENTRIES if e.name == "validate_full_tier_range")
+    assert role_rel("ci_rca_taxonomy_instance") in entry.pre_globs
+    assert not any("ci_rca_taxonomy" in g for g in entry.pre_globs)

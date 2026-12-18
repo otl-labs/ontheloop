@@ -17,6 +17,7 @@ import yaml
 from scripts.backlog_health import census as bh_census
 from scripts.checks.decisions import append_only_census as census_mod
 from scripts.checks.decisions import append_only_census_recs as recs
+from scripts.ci_rca.taxonomy import load_taxonomy
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -421,7 +422,7 @@ class TestRegistration:
         assert "decision_census" in ids and len(ids) == len(set(ids))
 
     def test_taxonomy_rationale_names_its_own_recs(self) -> None:
-        tax = yaml.safe_load((_ROOT / "config/ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+        tax = load_taxonomy()
         row = tax["workflows"]["decision-census"]
         assert row["tier"] == "not_a_gate" and row["ci_rca"] == "excluded"
         assert "decision_census recs" in row["rationale"]

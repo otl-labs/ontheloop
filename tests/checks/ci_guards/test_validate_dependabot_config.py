@@ -3,15 +3,13 @@
 from pathlib import Path
 from unittest.mock import patch
 
-import yaml
-
 from scripts.checks import registry
 from scripts.checks.ci_guards.validate_dependabot_config import validate_dependabot_config
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 _MODULE = "scripts.checks.ci_guards.validate_dependabot_config"
 _ROOT = Path(__file__).resolve().parents[3]
 _CHECK = "validate_dependabot_config"
-_TAXONOMY_PATH = _ROOT / "config/ci_rca_taxonomy.yaml"
 
 _VALID_SCRIPT = '_DENIED_DEPENDENCIES="duckdb ducklake"\n'
 
@@ -200,5 +198,5 @@ class TestAccountingDeclaration:
 
 class TestTaxonomyRegistration:
     def test_taxonomy_row_exists(self) -> None:
-        taxonomy = yaml.safe_load(_TAXONOMY_PATH.read_text(encoding="utf-8"))
+        taxonomy = load_taxonomy()
         assert taxonomy["function_to_category"][_CHECK] == "code_regression"
