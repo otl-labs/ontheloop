@@ -9,6 +9,7 @@ import pytest
 
 from scripts.checks import registry
 from scripts.checks.verification.validate_weakening_dispositions import validate_weakening_dispositions
+from scripts.paths import role_rel
 from tests.fixtures.weakening_dispositions_repo import (
     ASSERT_KEY,
     PLAN,
@@ -47,7 +48,7 @@ def test_late_closure_with_registry_shard_passes(tmp_path: Path) -> None:
     write_plan(root, PLAN, [planned_entry()], intent="a")
     base = commit_all(root, "build")
     write_plan(root, PLAN, [planned_entry()], intent="a", implementation_declared=True)
-    write(root, "config/agent/verification_registry/entries/x-check.yaml", "check_id: x-check\n")
+    write(root, role_rel("verification_registry") + "entries/x-check.yaml", "check_id: x-check\n")
     assert _judge(root, base) == []
 
 

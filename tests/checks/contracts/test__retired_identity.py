@@ -214,3 +214,17 @@ def test_live_tree_passes() -> None:
     contract = load_contract(_REAL_ROOT)
     assert isinstance(contract, dict)
     assert _evaluate(copy.deepcopy(contract), _REAL_ROOT) == []
+
+
+def test_registry_records_are_pinned_under_the_role_folder(tmp_path: Path) -> None:
+    from scripts.paths import role_rel
+
+    entries = role_rel("verification_registry") + "entries/"
+    name = next(iter(ri.REGISTRY_PINS))
+    assert not any(path.startswith(entries) for path in ri.sweep_pins(tmp_path))
+    (tmp_path / entries).mkdir(parents=True)
+    (tmp_path / entries / name).write_text("x\n", encoding="utf-8")
+    pins = ri.sweep_pins(tmp_path)
+    assert pins[entries + name] == ri.REGISTRY_PINS[name]
+    assert {path for path in pins if path.startswith(entries)} == {entries + name}
+    assert {p for p in ri.sweep_pins() if p.startswith(entries)} == {entries + n for n in ri.REGISTRY_PINS}

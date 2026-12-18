@@ -2,7 +2,7 @@
 TestDeprecatedSubtreeExcluded, TestLoaderOrdering, TestConcurrentGraduationsMergeClean.
 
 Covers scripts.verification_graduation.load_entries / entries_at_ref -- the sole read path for
-the sharded config/agent/verification_registry/entries/<check_id>.yaml registry.
+the sharded <verification_registry role>/entries/<check_id>.yaml registry.
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ import pytest
 
 from scripts import verification_graduation as vg
 from scripts.checks.verification import _graduation_git as _gg
+from scripts.paths import role_rel
+from scripts.paths.roles import ROLES_REL
 
 from .conftest import _commit_all, _git, _init_repo
 
@@ -27,7 +29,7 @@ class TestBaselineReaderSpansLayouts:
     def test_shard_directory_layout(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
         _init_repo(repo)
-        entries_dir = repo / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = repo / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "a-check.yaml").write_text("check_id: a-check\nprimitive_slot: command_exit_zero\n", encoding="utf-8")
         (entries_dir / "b-check.yaml").write_text("check_id: b-check\nprimitive_slot: command_exit_zero\n", encoding="utf-8")
@@ -92,7 +94,7 @@ class TestDeprecatedSubtreeExcluded:
     `git mv` actually retires, for both the live-tree and at-a-ref readers."""
 
     def test_load_entries_excludes_deprecated(self, tmp_path: Path) -> None:
-        entries_dir = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "live-check.yaml").write_text("check_id: live-check\n", encoding="utf-8")
         deprecated = entries_dir / "deprecated"
@@ -104,7 +106,7 @@ class TestDeprecatedSubtreeExcluded:
     def test_entries_at_ref_excludes_deprecated(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
         _init_repo(repo)
-        entries_dir = repo / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = repo / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "live-check.yaml").write_text("check_id: live-check\n", encoding="utf-8")
         deprecated = entries_dir / "deprecated"
@@ -121,7 +123,7 @@ class TestLoaderOrdering:
     calls -- no consumer may depend on directory-listing order instead."""
 
     def test_returns_sorted_by_filename(self, tmp_path: Path) -> None:
-        entries_dir = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         for cid in ["zebra-check", "alpha-check", "mid-check"]:
             (entries_dir / f"{cid}.yaml").write_text(f"check_id: {cid}\n", encoding="utf-8")
@@ -129,7 +131,7 @@ class TestLoaderOrdering:
         assert [r["check_id"] for r in rows] == ["alpha-check", "mid-check", "zebra-check"]
 
     def test_ordering_stable_across_repeated_calls(self, tmp_path: Path) -> None:
-        entries_dir = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         for cid in ["c-check", "a-check", "b-check"]:
             (entries_dir / f"{cid}.yaml").write_text(f"check_id: {cid}\n", encoding="utf-8")
@@ -148,8 +150,8 @@ class TestConcurrentGraduationsMergeClean:
         repo = tmp_path / "repo"
         _init_repo(repo)
         if sharded:
-            (repo / "config" / "agent" / "verification_registry" / "entries").mkdir(parents=True)
-            (repo / "config" / "agent" / "verification_registry" / "entries" / ".gitkeep").write_text("", encoding="utf-8")
+            (repo / role_rel("verification_registry") / "entries").mkdir(parents=True)
+            (repo / role_rel("verification_registry") / "entries" / ".gitkeep").write_text("", encoding="utf-8")
         else:
             flat = repo / vg.REGISTRY_DIR_REL / vg.LEGACY_FLAT_BASENAME
             flat.parent.mkdir(parents=True)
@@ -160,7 +162,7 @@ class TestConcurrentGraduationsMergeClean:
 
     def test_sharded_layout_merges_clean(self, tmp_path: Path) -> None:
         repo = self._base_repo(tmp_path, sharded=True)
-        entries_dir = repo / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = repo / role_rel("verification_registry") / "entries"
 
         _git(repo, ["checkout", "-q", "-b", "branch-a"])
         (entries_dir / "check-a.yaml").write_text("check_id: check-a\nprimitive_slot: command_exit_zero\n", encoding="utf-8")
@@ -213,7 +215,7 @@ class TestConcurrentGraduationsMergeClean:
 
     def test_same_check_id_is_a_legitimate_add_add_conflict(self, tmp_path: Path) -> None:
         repo = self._base_repo(tmp_path, sharded=True)
-        entries_dir = repo / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = repo / role_rel("verification_registry") / "entries"
 
         _git(repo, ["checkout", "-q", "-b", "branch-a"])
         (entries_dir / "same-check.yaml").write_text(
@@ -249,24 +251,24 @@ class TestLoaderEdgeCases:
 
     def test_shard_path_for_default_root(self) -> None:
         path = vg.shard_path_for("some-check")
-        assert path == vg.ROOT / "config" / "agent" / "verification_registry" / "entries" / "some-check.yaml"
+        assert path == vg.ROOT / role_rel("verification_registry") / "entries" / "some-check.yaml"
 
     def test_shard_path_for_explicit_root(self, tmp_path: Path) -> None:
         path = vg.shard_path_for("some-check", repo_root=tmp_path)
-        assert path == tmp_path / "config" / "agent" / "verification_registry" / "entries" / "some-check.yaml"
+        assert path == tmp_path / role_rel("verification_registry") / "entries" / "some-check.yaml"
 
     def test_load_entries_missing_directory_is_empty(self, tmp_path: Path) -> None:
         assert vg.load_entries(repo_root=tmp_path) == []
 
     def test_load_entries_malformed_shard_raises(self, tmp_path: Path) -> None:
-        entries_dir = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "bad.yaml").write_text("{broken: [", encoding="utf-8")
         with pytest.raises(vg.GraduationError, match="malformed shard"):
             vg.load_entries(repo_root=tmp_path)
 
     def test_load_entries_non_mapping_shard_raises(self, tmp_path: Path) -> None:
-        entries_dir = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "bad.yaml").write_text("just-a-string\n", encoding="utf-8")
         with pytest.raises(vg.GraduationError, match="is not a mapping"):
@@ -278,7 +280,7 @@ class TestLoaderEdgeCases:
         not occur in practice, but the reader must not assume it can't)."""
         repo = tmp_path / "repo"
         _init_repo(repo)
-        entries_dir = repo / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = repo / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "a-check.yaml").write_text("check_id: a-check\n", encoding="utf-8")
         (entries_dir / "b-check.yaml").write_text("check_id: b-check\n", encoding="utf-8")
@@ -298,7 +300,7 @@ class TestLoaderEdgeCases:
     def test_entries_at_ref_shard_branch_tolerates_malformed_yaml(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
         _init_repo(repo)
-        entries_dir = repo / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = repo / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "good-check.yaml").write_text("check_id: good-check\n", encoding="utf-8")
         (entries_dir / "bad-check.yaml").write_text("{broken: [", encoding="utf-8")
@@ -335,7 +337,7 @@ class TestLoadersParseThroughFastLoader:
     def test_both_loaders_use_parse_yaml(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
         _init_repo(repo)
-        entries_dir = repo / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = repo / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "a-check.yaml").write_text("check_id: a-check\n", encoding="utf-8")
         sha = _commit_all(repo, "one shard")
@@ -343,3 +345,44 @@ class TestLoadersParseThroughFastLoader:
             assert [r["check_id"] for r in vg.load_entries(repo_root=repo)] == ["a-check"]
             assert [r["check_id"] for r in vg.entries_at_ref(sha, repo_root=repo) or []] == ["a-check"]
         assert spy.call_count == 2
+
+
+_TABLE = (
+    "roots: {{project: project_root, instance: instance_root}}\nroles:\n"
+    "  verification_registry: {{root: {root}, path: {path}, required: true}}\n"
+)
+_OLD_TABLE = _TABLE.format(root="project", path="config/agent/verification_registry/")
+_NEW_TABLE = _TABLE.format(root="instance", path="verification_registry/")
+_RECORD = "check_id: {cid}\nprimitive_slot: command_exit_zero\n"
+
+
+class TestLoaderRole:
+    def test_load_entries_reads_the_role_folder(self, tmp_path: Path) -> None:
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
+        entries_dir.mkdir(parents=True)
+        (entries_dir / "r-check.yaml").write_text(_RECORD.format(cid="r-check"), encoding="utf-8")
+        assert [r["check_id"] for r in vg.load_entries(repo_root=tmp_path)] == ["r-check"]
+        assert vg.REGISTRY_ENTRIES_REL == Path(role_rel("verification_registry")) / "entries"
+
+    def test_unknown_module_attribute_raises(self) -> None:
+        with pytest.raises(AttributeError):
+            vg.NOT_A_THING  # noqa: B018
+
+    def test_entries_at_ref_reads_the_ref_own_folder(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        _init_repo(repo)
+        old_dir = repo / "config" / "agent" / "verification_registry" / "entries"
+        old_dir.mkdir(parents=True)
+        (old_dir / "old-check.yaml").write_text(_RECORD.format(cid="old-check"), encoding="utf-8")
+        table = repo / ROLES_REL
+        table.parent.mkdir(parents=True, exist_ok=True)
+        table.write_text(_OLD_TABLE, encoding="utf-8")
+        base = _commit_all(repo, "old folder")
+        _git(repo, ["rm", "-rq", "config/agent/verification_registry"])
+        new_dir = repo / role_rel("verification_registry") / "entries"
+        new_dir.mkdir(parents=True)
+        (new_dir / "new-check.yaml").write_text(_RECORD.format(cid="new-check"), encoding="utf-8")
+        table.write_text(_NEW_TABLE, encoding="utf-8")
+        head = _commit_all(repo, "moved")
+        assert [r["check_id"] for r in vg.entries_at_ref(base, repo_root=repo) or []] == ["old-check"]
+        assert [r["check_id"] for r in vg.entries_at_ref(head, repo_root=repo) or []] == ["new-check"]

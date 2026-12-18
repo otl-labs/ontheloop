@@ -46,6 +46,11 @@ _GRADUATION_DEPS = (
         "scripts/checks/iam_tf/validate_terraform_try.py",
         "scripts/paths/__init__.py",
         "scripts/paths/roots.py",
+        "scripts/paths/roles.py",
+        "scripts/paths/contracts.py",
+        "scripts/paths/at_ref.py",
+        "scripts/checks/verification/_role_at_ref.py",
+        "docs/contracts/path-roles.yaml",
         "docs/contracts/project-configuration.yaml",
     )
     # registry.py imports every domain's _manifest.py (Decision 169) -- a synthetic tree missing

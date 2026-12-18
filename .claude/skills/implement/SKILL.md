@@ -240,7 +240,7 @@ the legacy best-effort walk in step 1 below.
    `origin/main` and runs it there (must FAIL). This is a genuine `git worktree add`/`remove` --
    never a simulated revert.
 4. **Admitted rows** (`outcome.admitted`) get written to their own
-   `config/agent/verification_registry/entries/<check_id>.yaml` shard -- never appended to a
+   `ontheloop/verification_registry/entries/<check_id>.yaml` shard -- never appended to a
    shared file.
 5. **A declared-`graduate` candidate that is REJECTED (tautological, or fails on HEAD/live) is
    un-graduatable, not silently dropped.** Flip that VP step's disposition from `graduate` to

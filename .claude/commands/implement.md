@@ -66,7 +66,7 @@ Medium and Low findings should be filed as recommendations using `bin/venv-pytho
 
 ## Step 6: Bookkeeping Re-check (fast tier)
 Step 5's tier_item bookkeeping, verification-graduation, and CD-ratification walks write tracked
-files (`docs/ROADMAP-PLATFORM.yaml`, `config/agent/verification_registry/entries/*.yaml`,
+files (`docs/ROADMAP-PLATFORM.yaml`, `ontheloop/verification_registry/entries/*.yaml`,
 `docs/DECISIONS.md`, the plan YAML). If any of them wrote, re-check those writes with the
 diff-aware fast tier -- they are in the diff, so their guards (`validate_plan_documents`,
 `validate_plan_scope_closure`, `validate_candidate_decision_ratification`,

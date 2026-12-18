@@ -220,7 +220,7 @@ class TestEnforcingLeg:
                 }
             ],
         )
-        shard = "config/agent/verification_registry/entries/sb-my-check.yaml"
+        shard = "ontheloop/verification_registry/entries/sb-my-check.yaml"
         failed: list[str] = []
         validate_scope_boundary(failed, changed_files=[rel, "scripts/foo.py", shard], root=repo)
         assert failed == []
