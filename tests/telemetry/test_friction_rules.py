@@ -16,6 +16,7 @@ from typing import Any, Mapping
 import yaml
 
 from scripts.checks.registry import full_sequence, pre_sequence
+from scripts.paths import role_rel
 from src.common.ducklake_event_read_verbs import FRICTION_RULES
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -39,7 +40,7 @@ def live_registries() -> dict[str, set[str]]:
 
 
 def _declared_prefix_sources() -> set[str]:
-    versions = yaml.safe_load((_ROOT / "config" / "telemetry" / "parser_versions.yaml").read_text(encoding="utf-8"))
+    versions = yaml.safe_load((_ROOT / role_rel("parser_versions")).read_text(encoding="utf-8"))
     return {
         source
         for producer in versions["producers"].values()
