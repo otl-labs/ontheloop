@@ -194,7 +194,7 @@ def _budget_failures(persona: str, budget: dict[str, Any], index: PersonaIndex, 
 
 
 def _registry_ids(root: Path) -> set[str] | None:
-    raw = _load_raw(root / role_rel("data_quality") / "source_registry.yaml")
+    raw = _load_raw(root / role_rel("source_registry"))
     entries = raw.get("entries") if raw else None
     if not isinstance(entries, list):
         return None
@@ -212,7 +212,7 @@ def _registry_key_failures(index: PersonaIndex, root: Path) -> list[str]:
         return []
     ids = _registry_ids(root)
     if ids is None:
-        return [f"{_LABEL}: {role_rel('data_quality')}source_registry.yaml is unreadable"]
+        return [f"{_LABEL}: {role_rel('source_registry')} is unreadable"]
     out = [
         f"{_LABEL}: {r.persona}: registry_key '{r.registry_key}' is not a registered canonical_id"
         for r in keyed

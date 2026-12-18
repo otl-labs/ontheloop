@@ -32,6 +32,11 @@ from tests.fixtures.ducklake_artifact_fakes import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _project_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OTL_PROJECT_ROOT", str(Path(__file__).resolve().parents[1]))
+
+
 def _write_writer_fixture(repo: Path, foo_content: str) -> None:
     manifest_dir = repo / "src" / "lambdas" / "ducklake_writer"
     manifest_dir.mkdir(parents=True, exist_ok=True)

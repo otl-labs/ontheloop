@@ -320,14 +320,14 @@ def conformance_errors(
             disposition = ((static.get("contract_table_ops") or {}).get(table) or {}).get("row_rule_source")
             errors.extend(_contractless_errors(table, entry, disposition, roadmap_text))
     errors.extend(
-        f"config/agent/data_quality/ops.yaml names table {name!r}, which the writer registry lacks"
+        f"{role_rel('data_quality_ops')} names table {name!r}, which the writer registry lacks"
         for name in sorted(ops_yaml_tables - set(ops_tables) - set(control_names))
     )
     return errors, examined
 
 
 def _load(root: Path) -> dict[str, Any]:
-    ops = contract_rules.parse_yaml((root / role_rel("data_quality") / "ops.yaml").read_text(encoding="utf-8")) or {}
+    ops = contract_rules.parse_yaml((root / role_rel("data_quality_ops")).read_text(encoding="utf-8")) or {}
     return {
         "fs": contract_rules.parse_yaml((root / role_rel("field_semantics")).read_text(encoding="utf-8")) or {},
         "static": contract_rules.parse_yaml((root / role_rel("field_semantics_static")).read_text(encoding="utf-8")) or {},

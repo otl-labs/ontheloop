@@ -49,6 +49,7 @@ def test_portal_and_sync_resolve_under_fixture_project(
     paths = [
         rec_write_guidance._default_registry(),
         rec_write_guidance._default_ops_yaml(),
+        rec_write_guidance._default_rec_contract(),
         rec_write_guidance._default_glossary(),
         write_validators._glossary_path(),
         decisions._fidelity_baseline_path(),

@@ -1,0 +1,198 @@
+"""The closability rule of acceptance_lint (rec-6320): pure pytest node ids, or a probe registered on the source."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from scripts.ops_portal import acceptance_lint
+from scripts.ops_portal.acceptance_lint import (
+    is_pure_node_id_command,
+    lint_acceptance_command,
+    registered_probe_error,
+)
+from scripts.ops_portal.rec_write_guidance import load_source_registry
+from scripts.ops_portal.risk_scoring import load_capabilities
+
+ROOT = Path(__file__).resolve().parents[2]
+PROBE = "bin/venv-python -m scripts.x.gauge --assert-clear"
+NODE = "bin/venv-python -m pytest tests/x.py::test_y -q"
+
+
+def _registry(**probes: object) -> list[dict]:
+    return [
+        {"canonical_id": "alpha", "acceptance_probes": [PROBE]},
+        {"canonical_id": "manual"},
+        {"canonical_id": "beta", "acceptance_probes": ["bin/venv-python -m scripts.y.other --assert-ok"]},
+        *({"canonical_id": k, "acceptance_probes": v} for k, v in probes.items()),
+    ]
+
+
+def _lint(cmd: str, source: str) -> bool:
+    with patch("scripts.ops_portal.rec_write_guidance.load_source_registry", return_value=_registry()):
+        return lint_acceptance_command(cmd, closable_for_source=source)[0]
+
+
+ADMITTED = [
+    (NODE, "manual"),
+    ("bin/venv-python -m pytest tests/x.py::test_y tests/x.py::test_z -q", "manual"),
+    (f"{PROBE} extra-arg --flag", "alpha"),
+    ("pytest tests/x.py::test_y", "manual"),
+]
+REFUSED = [
+    (f"`{NODE}`", "manual"),
+    (f"`{PROBE}`", "alpha"),
+    ("grep -q foo bar.py", "manual"),
+    ("grep -q foo bar.py && grep -q baz bar.py", "manual"),
+    (f"! {NODE}", "manual"),
+    (f"{NODE} && bin/venv-python -m pytest tests/x.py::test_z -q", "manual"),
+    ("bin/venv-python -m pytest tests/x.py -k foo -q", "manual"),
+    ("grep -q tests/x.py::y bar.py", "manual"),
+    ("grep -q pytest tests/x.py::test_y", "manual"),
+    ("echo pytest tests/x.py::test_y", "manual"),
+    ("grep -q tests/x.py::test_y pytest.log", "manual"),
+    (f"FOO=1 {NODE}", "manual"),
+    (PROBE, "beta"),
+    (PROBE, "no-such-source"),
+    (f"{PROBE} && {PROBE}", "alpha"),
+    (f"echo hi && {PROBE}", "alpha"),
+]
+
+
+@pytest.mark.parametrize(("cmd", "source"), ADMITTED)
+def test_registered_probe_or_node_ids_only_admits(cmd: str, source: str) -> None:
+    assert _lint(cmd, source)
+
+
+@pytest.mark.parametrize(("cmd", "source"), REFUSED)
+def test_registered_probe_or_node_ids_only_refuses(cmd: str, source: str) -> None:
+    with patch("scripts.ops_portal.rec_write_guidance.load_source_registry", return_value=_registry()):
+        ok, msg = lint_acceptance_command(cmd, closable_for_source=source)
+    assert not ok
+    assert msg is not None and msg.startswith(f"ERROR: acceptance is not closable for source '{source}'")
+    assert "node_id" in msg and "registered" in msg or "backticks" in msg
+
+
+def test_registered_probe_or_node_ids_only() -> None:
+    assert all(_lint(c, s) for c, s in ADMITTED)
+    assert not any(_lint(c, s) for c, s in REFUSED)
+
+
+def test_refusal_names_registered_probes_or_none() -> None:
+    with patch("scripts.ops_portal.rec_write_guidance.load_source_registry", return_value=_registry()):
+        assert PROBE in (lint_acceptance_command("grep -q a b", closable_for_source="alpha")[1] or "")
+        assert "none registered" in (lint_acceptance_command("grep -q a b", closable_for_source="manual")[1] or "")
+
+
+def test_empty_acceptance_keeps_its_verdict() -> None:
+    assert _lint("", "alpha")
+    assert _lint("   ", "alpha")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["bin/venv-python -m a --assert-x && bin/venv-python -m b --assert-y", "bin/venv-python -m a --check", 7, {"a": 1}, ""],
+)
+def test_malformed_registered_probe_never_admits(bad: object) -> None:
+    registry = [{"canonical_id": "gamma", "acceptance_probes": [bad]}]
+    with patch("scripts.ops_portal.rec_write_guidance.load_source_registry", return_value=registry):
+        cmd = bad if isinstance(bad, str) and bad else "bin/venv-python -m a --check"
+        assert not lint_acceptance_command(cmd, closable_for_source="gamma")[0]
+
+
+@pytest.mark.parametrize("value", ["not-a-list", None])
+def test_malformed_probe_list_is_ignored(value: object) -> None:
+    registry = [{"canonical_id": "gamma", "acceptance_probes": value}]
+    with patch("scripts.ops_portal.rec_write_guidance.load_source_registry", return_value=registry):
+        assert not lint_acceptance_command(PROBE, closable_for_source="gamma")[0]
+
+
+@pytest.mark.parametrize(("probe", "ok"), [(PROBE, True), (7, False), ({}, False), ("", False), ("a --x", False)])
+def test_registered_probe_error(probe: object, ok: bool) -> None:
+    assert (registered_probe_error(probe) is None) is ok
+
+
+def test_closable_omitted_leaves_existing_verdicts_intact() -> None:
+    assert lint_acceptance_command("grep -q foo bar.py") == (True, None)
+    assert lint_acceptance_command(NODE) == (True, None)
+    assert lint_acceptance_command("! grep -q foo bar.py") == (True, None)
+    assert lint_acceptance_command("grep -q foo bar.py", require_discrimination=True)[0] is False
+
+
+def test_pure_node_id_command_rejects_unparseable() -> None:
+    assert not is_pure_node_id_command("pytest tests/x.py::y '")
+    assert not acceptance_lint._pytest_in_command_position("")
+
+
+def test_python_interpreter_forms_are_command_position() -> None:
+    assert is_pure_node_id_command("python3 -m pytest tests/x.py::y")
+    assert not is_pure_node_id_command("python3 script.py pytest tests/x.py::y")
+
+
+def test_closable_rule_test_keeps_the_lint_leash() -> None:
+    assert "tests/ops_portal/test_acceptance_closable.py" in load_capabilities()["boundary_patterns"]
+
+
+CONFORMING_SITES = [
+    ("code-smell", lambda: __import__("scripts.checks.hygiene.derived_list_recs", fromlist=["x"]).acceptance_for("a/b.py")),
+    (
+        "decision_census",
+        lambda: __import__("scripts.checks.decisions.append_only_census_recs", fromlist=["x"])._LEDGER_ACCEPTANCE,
+    ),
+    ("reversal_review", lambda: __import__("scripts.preflight.reversal_reviews", fromlist=["x"]).acceptance_for(5)),
+    ("actions_capacity", lambda: __import__("scripts.ci.actions_capacity_alarm", fromlist=["x"]).acceptance_for("cls")),
+    ("ci_rca", lambda: _dedup_acceptance()),
+    (
+        "ci_rca_probe_health",
+        lambda: __import__("scripts.ci_rca.probe_health", fromlist=["x"])._build_rec_fields(1, 2, 0.5, 7)["acceptance"],
+    ),
+    ("feedback_loop", lambda: _feedback_acceptance()),
+    ("manual", lambda: __import__("scripts.ops.drain_glue_orphan._phases", fromlist=["x"])._REMOVAL_REC_ACCEPTANCE),
+]
+
+
+def _dedup_acceptance() -> str:
+    from scripts.preflight import ci_rca_gauges
+
+    with patch.object(ci_rca_gauges, "_build_dedup_effectiveness_context", return_value="ctx"):
+        return ci_rca_gauges._build_dedup_effectiveness_fields({})["acceptance"]
+
+
+def _feedback_acceptance() -> str:
+    from scripts.feedback_loop import proposals
+
+    return proposals._command(SimpleNamespace(detector_id="d1", subject_key="s k"), 3)
+
+
+@pytest.mark.parametrize(("source", "sample"), CONFORMING_SITES, ids=[s for s, _ in CONFORMING_SITES])
+def test_machine_filer_templates_are_closable(source: str, sample) -> None:
+    assert source in {e["canonical_id"] for e in load_source_registry()}
+    ok, msg = lint_acceptance_command(sample(), closable_for_source=source)
+    assert ok, msg
+
+
+PENDING_FILERS: tuple[str, ...] = (
+    "scripts/checks/_budget_recs.py",
+    "scripts/convergence_health/budget_ingest.py",
+    "scripts/convergence_health/sensor_liveness.py",
+    "scripts/convergence_health/dispatch_integrity.py",
+    "scripts/checks/decisions/append_only_census_recs.py",
+    "scripts/backlog_health/escalate.py",
+    "scripts/ducklake_smoke/lambda_ops_gates.py",
+    "scripts/ops_portal/maintenance_ops.py",
+    "scripts/ops_portal/ci_rca_runtime.py",
+    "scripts/ci_rca/fallback.py",
+    "scripts/ci/security_detector_probe.py",
+    "scripts/convergence_health/code_drift.py",
+    "scripts/cost_reconciliation.py",
+    "scripts/convergence_health/escalate.py",
+    "scripts/telemetry_verify/alarms.py",
+)
+
+
+@pytest.mark.parametrize("path", PENDING_FILERS)
+def test_pending_filers_are_known_sites(path: str) -> None:
+    assert (ROOT / path).is_file()

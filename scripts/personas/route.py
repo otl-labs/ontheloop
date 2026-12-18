@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from scripts.personas import critique_coupling, execute, rescout, resolve_pr
+from scripts.personas import critique_coupling, execute, move_listing, rescout, resolve_pr
 from scripts.session import merge_checks
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +25,7 @@ DRILL_PATH = FIXTURE_DIR + "fallback_drill.txt"
 PLAN_PATH = re.compile(r"docs/plans/PLAN-[^/]+\.yaml")
 PLAN_SIZE_CAP = 512 * 1024
 COMPARE_LIMIT = 300
+MOVED_UNCHANGED = move_listing.MOVED_UNCHANGED
 SCOPE_CONTRACT = "docs/contracts/implement-scope-boundary.yaml"
 PERSONAS_CONTRACT = "docs/contracts/executor-personas.yaml"
 ROUTES = Path("prepared") / "routes.json"
@@ -38,8 +39,12 @@ ADVISORY_STATES = ("enabled", "disabled")
 VERDICT_TITLE = "verdict "
 
 
-def changed_files(repo: str, base_ref: str, head_sha: str, token: str | None) -> tuple[list[dict[str, Any]], bool, str]:
-    """Return (files, unknown, merge_base_sha). Unknown means the list may be truncated."""
+def changed_files(
+    repo: str, base_ref: str, head_sha: str, token: str | None, patches: bool = False
+) -> tuple[list[dict[str, Any]], bool, str]:
+    """Return (files, unknown, merge_base_sha). Unknown means the list may be truncated.
+
+    A list that reaches COMPARE_LIMIT is re-read from the git trees when a merge base is known (move_listing)."""
     spec = f"{urllib.parse.quote(base_ref, safe='/')}...{head_sha}"
     files: list[dict[str, Any]] = []
     merge_base = ""
@@ -54,6 +59,11 @@ def changed_files(repo: str, base_ref: str, head_sha: str, token: str | None) ->
         if len(batch) < 100 or len(files) >= COMPARE_LIMIT:
             break
         page += 1
+    if len(files) >= COMPARE_LIMIT and merge_base:
+        known, unknown = move_listing.listing(
+            repo, files, merge_base, head_sha, token, ROOT, COMPARE_LIMIT, _fetch_text, parse_plan, PLAN_PATH, patches
+        )
+        return known, unknown, merge_base
     return files, len(files) >= COMPARE_LIMIT, merge_base
 
 

@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 import tests.persona_hosts.conformance_suite  # noqa: F401  (a suite edit selects this guard)
+from scripts.paths import PathRoleError, ProjectRootNotFound, role
 
 ROOT = Path(__file__).resolve().parents[2]
 _SPEC = importlib.util.spec_from_file_location("persona_image_changed", ROOT / "scripts/ci/persona_image_changed.py")
@@ -51,14 +52,18 @@ def _repo(tmp_path: Path, pin: str | None = _PIN, files: dict[str, str] | None =
     return tmp_path, git("rev-parse", "HEAD")
 
 
-def _change(root: Path, rel: str) -> None:
-    path = root / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("changed\n", encoding="utf-8")
+def _commit(root: Path) -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(
         ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-qm", "c"], cwd=root, check=True
     )
+
+
+def _change(root: Path, rel: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("changed\n", encoding="utf-8")
+    _commit(root)
 
 
 @pytest.mark.parametrize(
@@ -119,7 +124,7 @@ def _suite_direct_inputs() -> list[str]:
 
 
 def test_conformance_suite_direct_inputs_trigger_the_step() -> None:
-    inputs = script.parse_inputs((ROOT / script.PIN).read_text(encoding="utf-8")) + list(script.EXTRA)
+    inputs = script.parse_inputs(role("persona_image").read_text(encoding="utf-8")) + [script.pin_rel(), *script.EXTRA]
     found = _suite_direct_inputs()
     assert found
     uncovered = [p for p in found if script.touches([p], inputs) is None]
@@ -143,9 +148,33 @@ def test_git_failure_fails_closed(tmp_path: Path) -> None:
 
 
 def test_line_parser_matches_yaml_safe_load_on_the_live_pin() -> None:
-    text = (ROOT / "config/persona_image.yaml").read_text(encoding="utf-8")
+    text = role("persona_image").read_text(encoding="utf-8")
     build = yaml.safe_load(text)["build"]
     assert script.parse_inputs(text) == build["files"] + build["copy"]
+
+
+def test_pin_follows_the_role(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, base = _repo(tmp_path, pin=None, files={"config/moved/persona_image.yaml": _PIN})
+    monkeypatch.setattr(script, "role_rel", lambda name, paths=None: "config/moved/persona_image.yaml")
+    assert script.pin_rel() == "config/moved/persona_image.yaml"
+    (root / "config/moved/persona_image.yaml").write_text(_PIN + "# edit\n", encoding="utf-8")
+    _commit(root)
+    assert script.decide(root, base) == (True, "changed config/moved/persona_image.yaml")
+    (tmp_path / "other").mkdir()
+    root, base = _repo(tmp_path / "other", pin=None, files={"config/moved/persona_image.yaml": _PIN})
+    _change(root, "docs/other.md")
+    assert script.decide(root, base) == (False, "no persona image input changed")
+
+
+@pytest.mark.parametrize("error", [PathRoleError, ProjectRootNotFound])
+def test_pin_role_error_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[Exception]) -> None:
+    root, base = _repo(tmp_path)
+
+    def boom(name: str, paths: object = None) -> str:
+        raise error("x")
+
+    monkeypatch.setattr(script, "role_rel", boom)
+    assert script.decide(root, base) == (True, f"error: {error.__name__}")
 
 
 def test_main_writes_github_output(
@@ -175,4 +204,6 @@ def test_ci_step_shape() -> None:
     assert "no:randomly" not in suite["run"]
     assert "run_persona" not in suite["run"] and "persona_compute_host" not in suite["run"]
     assert "env" not in suite
+    assert steps[decide_i]["run"].startswith("python -m scripts.ci.persona_image_changed --base ")
+    assert "python3 -I" not in steps[decide_i]["run"]
     assert job["timeout-minutes"] == 50
