@@ -32,8 +32,9 @@ scope:
     new_imports: [scripts.session.merge_checks]
     purpose: >-
       AGENT_ROLES = {write, maintain, admin}. agent_user_id() reads the gates.agent_user.id row from the checked-out
-      main's docs/contracts/project-configuration.yaml (path from this file, Path(__file__).resolve().parents[2], never
-      the cwd or the PR head) through merge_checks.positive_int_row, imported inside the function so the module's
+      main's docs/contracts/project-configuration.yaml (module constant CONFIG_PATH = Path(__file__).resolve().parents[2]
+      / "docs/contracts/project-configuration.yaml", never the cwd or the PR head; the tests monkeypatch CONFIG_PATH to a
+      tmp file) through merge_checks.positive_int_row, imported inside the function so the module's
       import surface stays stdlib; a missing file, a reason string or null returns None. is_allowlisted gains an
       author_id argument and admits role_name in ALLOWED_ROLES (unchanged: admin, maintain) or, when role_name is in
       AGENT_ROLES, author_id > 0 and author_id equal to agent_user_id(); any error still fails closed. _resolved_row
@@ -60,8 +61,8 @@ scope:
   - file: docs/contracts/project-configuration.yaml
     action: Modify
     purpose: >-
-      (a) New row after gates.verdict_app.app_id: id gates.agent_user.id, kind project, type integer, layers {use: [project_file, built_in_default], by: [otl-205#c2,
-      otl-307#c3]}, basis "Decision 307 clause 3 (threads act under their own write-role login; the persona-verdict author allowlist admits it by
+      (a) New row after gates.verdict_app.app_id: id gates.agent_user.id, kind project, type integer, layers {use: [project_file, built_in_default], by:
+      [otl-205#c2]}, basis "Decision 307 clause 3 (threads act under their own write-role login; the persona-verdict author allowlist admits it by
       numeric user id, which a renamed or reclaimed login cannot match); a GitHub numeric user id is published by the
       public users API, not the AWS account id class Decision 290 keeps private, so the kind is project",
       applies_when always, homes {local, ci, cloud: project_file}, variable null, exports [], readers
@@ -105,8 +106,9 @@ scope:
     purpose: >-
       test_rule_m_rejects_a_bad_verdict_app_row becomes test_rule_m_rejects_a_bad_id_row, parametrized over both row
       ids with the same eight mutations (the missing case's needle is "<row id> row is missing"); test_real_contract_passes_rule_m
-      also asserts the agent row's defaults are equal. The file is at 498 of 500 SLOC: the rewrite replaces
-      _drop_app_row and the hard-coded row with a row-id parameter, so it must not grow (relief in execution step 6).
+      asserts both rows in one loop over the two ids. The file is at 498 of 500 SLOC and the parametrize adds lines, so
+      the relief is concrete (execution step 6): _drop_app_row folds into a lambda entry of the existing mutation table
+      and both rows are asserted in one loop; measure SLOC before and after and land at 500 or under.
 bundled_recommendations: [rec-6293]
 followon_recs: [rec-6352, rec-6353]
 infrastructure_dependencies:
@@ -148,17 +150,19 @@ verification_plan:
     phase: pre-deploy
     action: >-
       The agent account exists, accepted its invitation with the Write role, and its numeric id is the row's value (an
-      operator account step before the build PR merges; read with the operator's login, which may read a
-      collaborator's permission)
+      operator account step before the build PR merges; read with the operator's admin login, which may read a
+      collaborator's permission and the ruleset's bypass list); the bypass list holds only the Repository Admin role
     command: >-
       ID=$(bin/venv-python -c 'from pathlib import Path; from scripts.session import merge_checks as m;
       print(m.positive_int_row(Path("docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"),
       m.AGENT_USER_ROW))') && L=$(gh api "user/$ID" --jq .login) && echo "login=$L" &&
-      gh api "repos/otl-labs/ontheloop/collaborators/$L/permission" --jq '"role=" + .role_name'
-    expected: an integer id that resolves to the agent login the operator named, and role=write
+      gh api "repos/otl-labs/ontheloop/collaborators/$L/permission" --jq '"role=" + .role_name' &&
+      gh api repos/otl-labs/ontheloop/rulesets/17117072 --jq '"bypass_actors=" + ([.bypass_actors[] | "\(.actor_type):\(.actor_id)"] | join(","))'
+    expected: an integer id that resolves to the agent login the operator named, role=write and bypass_actors=RepositoryRole:5 (admin only)
     fix_if: >-
       None or a lookup 404: the row is unset or wrong; role other than write: the operator re-invites with Write
-      (never Maintain or Admin, Decision 307 cl.1); hold the merge until it reads write
+      (never Maintain or Admin, Decision 307 cl.1); hold the merge until it reads write. Any other bypass actor: stop and
+      ask the operator, since step 5's fallback reads bypass from the role alone
     hermetic: false
     graduation: not-applicable
   - step: 4
@@ -174,16 +178,22 @@ verification_plan:
   - step: 5
     phase: post-deploy
     action: >-
-      After the operator's switch (execution step 9), a fresh thread reads its own identity, role and bypass status;
-      the output is posted as a comment on the proof PR, whose URL is the row's evidence
+      After the operator's switch (execution step 9), a fresh thread reads its own identity, repository permissions and
+      bypass status; the output is posted as a comment on the proof PR, whose URL is the row's evidence. Identity and
+      limits: the thread runs under the agent login (write role, not admin, no ruleset bypass, no Actions secrets, since the
+      harness proxy refuses those paths); it reads its own user, its own permissions from the repository object, the
+      ruleset if GitHub lets a write-role user read it, and public Actions data
     command: >-
       gh api user --jq '"id=" + (.id|tostring) + " login=" + .login' &&
-      gh api "repos/otl-labs/ontheloop/collaborators/$(gh api user --jq .login)/permission" --jq '"role=" + .role_name' &&
-      gh api repos/otl-labs/ontheloop/rulesets/17117072 --jq '"bypass=" + .current_user_can_bypass'
-    expected: id equals gates.agent_user.id on main, role=write, bypass=never
+      gh api repos/otl-labs/ontheloop --jq '"admin=" + (.permissions.admin|tostring) + " maintain=" + (.permissions.maintain|tostring) + " push=" + (.permissions.push|tostring)' &&
+      (gh api repos/otl-labs/ontheloop/rulesets/17117072 --jq '"bypass=" + .current_user_can_bypass' || echo "bypass=unreadable")
+    expected: >-
+      id equals gates.agent_user.id on main, admin=false maintain=false push=true, and bypass=never (or bypass=unreadable,
+      where admin=false with step 3's admin-only bypass list shows the login cannot bypass)
     fix_if: >-
-      the operator's login or bypass=always: the switch did not take; the operator reconnects the agent login. Any
-      other role: re-invite with Write. Rollback at any point: the operator reconnects his own login.
+      the operator's id, admin=true or bypass=always: the switch did not take; the operator reconnects the agent login.
+      maintain=true or push=false: the operator re-invites with Write. bypass=unreadable is no failure (GitHub documents
+      no read rule for a write-role user). Rollback at any point: the operator reconnects his own login.
     hermetic: false
     after_merge: true
     after_merge_reason: the switch is the operator's account step, taken after the allowlist change is on main so no agent PR wedges
@@ -192,16 +202,18 @@ verification_plan:
     phase: post-deploy
     action: >-
       The proof PR, opened under the agent login, gets a persona-verdict resolution that admits it; the persona-verdict
-      run on its head is the evidence
+      run on its head is the evidence. Same identity and limits as step 5; the run is found by its title, since a
+      workflow_run run carries main's sha as head_sha and the PR head only in its display title
     command: >-
-      RUN=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?head_sha=$(git rev-parse HEAD)&per_page=1"
-      --jq '.workflow_runs[0].id') && echo "run=$RUN" && gh run watch "$RUN" --repo otl-labs/ontheloop --interval 30 > /dev/null;
-      gh run view "$RUN" --repo otl-labs/ontheloop --log | grep -m1 "PERSONA-VERDICT head_sha="
+      SHA=$(git rev-parse HEAD) && for RUN in $(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs
+      -f per_page=100 --jq ".workflow_runs[] | select(.display_title == \"persona-verdict pull_request $SHA\") | .id"); do
+      echo "run=$RUN"; gh run watch "$RUN" --repo otl-labs/ontheloop --interval 30 > /dev/null;
+      gh run view "$RUN" --repo otl-labs/ontheloop --log | grep -m1 "PERSONA-VERDICT head_sha=$SHA" && break; done
     expected: the PERSONA-VERDICT line names the proof PR's change id with allowlisted=true
     fix_if: >-
       allowlisted=false: the row's id does not match the PR author's or the role read failed; read the resolve step's
-      reason in prepared/resolution.json and fix the row or the invitation, never widen the allowlist. An empty RUN or
-      no PERSONA-VERDICT line: the run has not started or finished; re-run the step once it has, never read another run
+      reason in prepared/resolution.json and fix the row or the invitation, never widen the allowlist. No run= line: no
+      run with this head in its title yet; re-run the step once one starts, never read a run for another head
     hermetic: false
     after_merge: true
     after_merge_reason: only a pull request authored by the agent login after the switch can show the agent admitted
@@ -231,7 +243,7 @@ test_obligations:
     behavior: the gates.agent_user.id row exists with the rule (m) shape
     verification_step: 2
     test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_real_contract_passes_rule_m
-    red_green_expectation: red before (rule (m) for the agent row finds it missing once the check lands), green after
+    red_green_expectation: green before (the check does not yet read the agent row); the row's absence is red in test_rule_m_rejects_a_bad_id_row's missing mutation, and the added assertion fails without the row
   - source: docs/ROADMAP-PLATFORM.yaml
     behavior: T4.2 c9 records the widened allowlist
     verification_step: 4
@@ -244,12 +256,13 @@ constraints:
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Operator sign-off: Benjamin approved the approach ('write the plan') 2026-12-18 14:20Z on /mnt/project-files/agent-identity-followons/rec-6293/PRESENTATION.md. Blind consult: rec-6293/advisor-brief/ADVICE.md beside it (numeric id, keep the role check, reject Maintain because it can manage secrets, cut-over order and probes)."
-  - "Decision-scout r2 (final scope) FLAGS_FOUND; Decisions triaged: 256 of 256; Roadmap items intersected: 6; CONFLICT: 0; RELATED: 5; Serves: NS.9 5/5. CITE: 307, 271, 264, 224, 217, 205, 83. WARN 205 cl.1 (r1 and r2: the dispatch gate admits any User; once agents are write-role users that disagrees with 'a maintainer's own identity'): deferred to rec-6352 (filed before the switch); r1 critique (blocking) showed the gate would admit an agent dispatch 205 cl.1 does not, so from the switch until rec-6352 lands threads dispatch none of the gate's four workflows and the operator dispatches them (execution steps). WARN 224 cl.2/cl.7 (r2: this repository's value belongs in ontheloop/project.yaml, which exists): deferred to T4.40 c33, which moves the remaining open rows. The row follows the gates family (the three verdict_source rows and verdict_app keep this repository's value as the registry default, current_home null), because validate_project_configuration rule (l) refuses any gates key in ontheloop/project.yaml while those rows are unread there, so the family moves together. 224 cl.3: the row declares layers by otl-205#c2 and otl-307#c3, as the verdict_app row does. Decision 264 cl.3's native-gate-available condition fires at the switch (agents then merge under an identity without bypass); the merge gate stays in force under Decision 307 cl.4, and relaxing it needs Decision 235's gate, out of scope here. Decision 144 (superseded by 285) stays in cites only because the scout's printed cites= line carries it; it governs nothing here (307 cl.4 reads through Decision 143). r1 SPIRIT NOTE 271 (an 'operator merges any change to the row' claim would be unenforced): the claim is not made; residual: an agent could change the row, but it admits only an id that is already a write collaborator, which only the operator can add."
+  - "Decision-scout r2 (final scope) FLAGS_FOUND; Decisions triaged: 256 of 256; Roadmap items intersected: 6; CONFLICT: 0; RELATED: 5; Serves: NS.9 5/5. CITE: 307, 271, 264, 224, 217, 205, 83. WARN 205 cl.1 (r1 and r2: the dispatch gate admits any User; once agents are write-role users that disagrees with 'a maintainer's own identity'): deferred to rec-6352 (filed before the switch); r1 critique (blocking) showed the gate would admit an agent dispatch 205 cl.1 does not, so from the switch until rec-6352 lands threads dispatch none of the gate's four workflows and the operator dispatches them (execution steps). WARN 224 cl.2/cl.7 (r2: this repository's value belongs in ontheloop/project.yaml, which exists): deferred to T4.40 c33, which moves the remaining open rows. The row follows the gates family (the three verdict_source rows and verdict_app keep this repository's value as the registry default, current_home null), because validate_project_configuration rule (l) refuses any gates key in ontheloop/project.yaml while those rows are unread there, so the family moves together. 224 cl.3: the row declares layers by otl-205#c2 (the verdict job reads main's definition and code, failing off the author allowlist), as the verdict_app row cites 271's read-from-main clauses. Decision 264 cl.3's native-gate-available condition fires at the switch (agents then merge under an identity without bypass); the merge gate stays in force under Decision 307 cl.4, and relaxing it needs Decision 235's gate, out of scope here. Decision 144 (superseded by 285) stays in cites only because the scout's printed cites= line carries it; it governs nothing here (307 cl.4 reads through Decision 143). r1 SPIRIT NOTE 271 (an 'operator merges any change to the row' claim would be unenforced): the claim is not made; residual: an agent could change the row, but it admits only an id that is already a write collaborator, which only the operator can add."
   - "Live facts 2026-12-18: thread gh token is the operator's (admin; ruleset 17117072 current_user_can_bypass always); it is a GitHub App user token (empty X-OAuth-Scopes), so workflow-file pushes ride the harness App's permissions and do not change with the login; the harness proxy refuses Actions secrets paths (HTTP 403), so a thread cannot write secrets under either login. persona-verdict.yml installs pyyaml before the resolve step, so the lazy merge_checks import works there."
   - "Residual (named, shrinks to zero): pull requests the operator's login opened before the switch (20 open on 2026-12-18) stay code-owner-satisfied by their author; an agent push to one touching a CODEOWNERS path could merge without his GitHub approval. Threads finish those as today (his chat word for CODEOWNERS paths); every PR opened after the switch is agent-authored, so CODEOWNERS binds it (the hard block rec-2827 asked for)."
   - "red_overlap at plan write (2026-12-18T14:5xZ): exit 1, blocked by SLO-breached red rec-6261 (transcript ingest accounting), no shared paths. Deferral: this plan neither touches nor worsens it; its repair stays with its owner (a separate thread, plan PR 3067)."
+  - "closes_criteria is empty: T4.2 c9 stays open (its verdict-identity and credential clauses are not this plan's) and T4.40 c33 moves the row to ontheloop/project.yaml later."
   - "Follow-ons filed 2026-12-18: rec-6352 (dispatch gate vs Decision 205 cl.1), rec-6353 (Environments prevent_self_review once agents dispatch). rec-6294 (one persona gate check required by the ruleset) binds only after this switch."
-  - "plan_obligations 2026-12-18: project-configuration.yaml NEAR_CAP (478 of 500 effective lines; the row adds about 14). Relief measured at build: compact amendment_log rows to terse rows first (contract-population.yaml amendment_log_retention), never a raise. test_validate_project_configuration.py 498 of 500 SLOC (see execution step 6). Unbuilt plans also scoping project-configuration.yaml, post_verdict.py or the roadmap (PLAN-human-approval-port, PLAN-persona-entry-egress-onto-resolver, PLAN-settings-job-cap-and-transport, PLAN-persona-chain-onto-resolver and others): whichever builds second rebases. Graduated shards naming the changed test files stay unchanged (kept): persona-verdict-scout-carry-units, persona-findings-actions-lane-units, persona-verdict-fallback-run-units, persona-verdict-fixture-run-units, project-configuration-ambient-trigger, project-configuration-secret-never-tracked, decision-scout-add-route-units, merge-checks-persona-functions, merge-checks-verdict-app-pin, merge-checks-verdicts, plan-critic-draft-route-units."
+  - "plan_obligations 2026-12-18: project-configuration.yaml NEAR_CAP (478 of 500 effective lines; the row adds about 14). Relief measured at build: compact amendment_log rows to terse rows first (contract-population.yaml amendment_log_retention), never a raise. test_validate_project_configuration.py 498 of 500 SLOC (see execution step 6). docs/ROADMAP-PLATFORM.yaml is NEAR_CAP only against the 500-line class default: its ceiling is validate_platform_roadmap's 10,000 lines (Decision 114), it stands near 9,000 effective lines and the annotation adds one or two. Unbuilt plans also scoping project-configuration.yaml, post_verdict.py or the roadmap (PLAN-human-approval-port, PLAN-persona-entry-egress-onto-resolver, PLAN-settings-job-cap-and-transport, PLAN-persona-chain-onto-resolver and others): whichever builds second rebases. Graduated shards naming the changed test files stay unchanged (kept): persona-verdict-scout-carry-units, persona-findings-actions-lane-units, persona-verdict-fallback-run-units, persona-verdict-fixture-run-units, project-configuration-ambient-trigger, project-configuration-secret-never-tracked, decision-scout-add-route-units, merge-checks-persona-functions, merge-checks-verdict-app-pin, merge-checks-verdicts, plan-critic-draft-route-units."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5edd3b8bc3c73bd9796132e7c2bbf4843e5cabd549c0b7af9e047df0e64f264c"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9bb307a211df6a1b6ac551c78144d8a683a7568b57ed1674ce1d307ea768defd"}
@@ -268,6 +281,22 @@ gate_rounds:
       - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "drop 'duplicated' from the criterion; the generic duplicate-id test covers it", disposition: fixed}
       - {id: "12c:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "wait for the run to finish before reading its log; fix_if for a pending run", disposition: fixed}
       - {id: "12k:execution_steps[9]", severity: nit, origin: judgement, anchor: "execution_steps[9]", subject: "the operator confirms Claude is gone from his authorised apps", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155230182370
+    findings:
+      - {id: "5d:verification_plan[step=6].command", severity: blocking, origin: judgement, anchor: "verification_plan[step=6].command", subject: "select the persona-verdict run by its display title (workflow_run runs carry main's sha); fix_if for no run yet", disposition: fixed}
+      - {id: "5c:verification_plan[step=6]", severity: blocking, origin: judgement, anchor: "verification_plan[step=6]", subject: "steps 5-6 state the agent login's limits; step 5 reads repo permissions and tells an unreadable ruleset from a failed switch (step 3 reads the admin-only bypass list)", disposition: fixed}
+      - {id: "12n:context[5]", severity: nit, origin: mechanical, anchor: "context[5]", subject: "answer the roadmap NEAR_CAP row: its ceiling is 10,000 lines (Decision 114)", disposition: fixed}
+      - {id: "12n:scope[tests/checks/contracts/test_validate_project_configuration.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/checks/contracts/test_validate_project_configuration.py].purpose", subject: "concrete SLOC relief; past 500 the plan goes back to its planner, never a raise", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "state why closes_criteria is empty", disposition: fixed}
+      - {id: "6:scope[docs/contracts/project-configuration.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[docs/contracts/project-configuration.yaml].purpose", subject: "layers.by cites only otl-205#c2", disposition: fixed}
+      - {id: "5d:scope[scripts/personas/resolve_pr.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/resolve_pr.py].purpose", subject: "name the CONFIG_PATH seam the tests monkeypatch", disposition: fixed}
+      - {id: "6:cites", severity: nit, origin: mechanical, anchor: "cites", subject: "cites is the scout's printed cites= line (plan.md Step 5); dropping 144 moves the fingerprint for an awareness-only cite; context says it governs nothing", disposition: disputed}
+      - {id: "5d:test_obligations[source=docs/contracts/project-configuration.yaml].red_green_expectation", severity: nit, origin: judgement, anchor: "test_obligations[source=docs/contracts/project-configuration.yaml].red_green_expectation", subject: "reword: green before; the missing mutation is the red discriminator", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -280,7 +309,7 @@ execution_steps:
   - "resolve_pr.py: agent_user_id, AGENT_ROLES and the is_allowlisted branch as scoped; post_verdict.py summary text"
   - "project-configuration.yaml: the row with the id from step 1, the header sentence and the amendment_log entry; validate_project_configuration.py: rule (m) over both rows"
   - "Tests as scoped; confirm each new node is red on origin/main's sources and green after. VP step 1's graduation writes the registry shard config/agent/verification_registry/entries/agent-login-author-allowlisted.yaml in the same build"
-  - "test_validate_project_configuration.py relief: if the rewrite would pass 500 SLOC, fold the eight mutation lambdas into one table of (mutation, needle) applied through a row-id parameter; never a budget raise"
+  - "test_validate_project_configuration.py relief: fold _drop_app_row into a lambda entry of the existing mutation table and assert both rows in one loop in test_real_contract_passes_rule_m; measure SLOC before and after. If it still passes 500, stop and send the plan back to its planner (moving the rule (m) nodes to a sibling file is a scope change); never a budget raise"
   - "ROADMAP T4.2 c9 annotation as scoped"
   - Execute Verification Plan steps 1-4 -- loop until pass; on unrecoverable failure stop and RCA (Decision 55). Merge needs the operator's final-diff word; no Resolves trailer on the build PR (proof-gated plan)
   - "After merge (operator, at a quiet moment the coordinator picks): reconnect Claude's GitHub connection to the agent login (claude.ai/connect-github while signed in to GitHub as the agent), then revoke Claude's authorisation on his own GitHub account and confirm Claude no longer appears in his GitHub account's authorised apps. Rollback: reconnect his own login."
