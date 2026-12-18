@@ -4,11 +4,15 @@ handoff_policy:
   timeout_disposition: blocked
 slug: gh-merge-gate
 intent: >-
-  An agent merge sent as a shell command (gh api PUT .../pulls/N/merge or .../pulls/N/ccr/auto_merge) gets the same
-  merge gate as the GitHub MCP merge tools: overlap, attribution, scout inputs, required checks and the persona leg,
-  failing closed. A merge command the gate cannot read is refused with the one plain form it can read. This is the
-  cheap guardrail the operator asked for (rec-6287, PR 3024 merged past a failed persona-verdict/plan_critic); the
-  binding fix, an agent identity without the admin bypass, is rec-6292.
+  Agents merge from a shell with one sanctioned command, bin/venv-python -m scripts.session.merge_pr, which runs the
+  unchanged merge gate (overlap, attribution, scout inputs, required checks, persona leg; fail closed, no override) on
+  the same inputs as the GitHub MCP merge tools and sends the REST merge or auto-merge call only when the gate allows
+  it. A coarse tripwire hook on Bash and Monitor refuses a command whose text names a plain merge from a finite marker
+  list (gh pr merge, a pulls/.../merge or auto-merge path, the GraphQL mergePullRequest and
+  enablePullRequestAutoMerge mutations) and points at merge_pr. It is a tripwire, not a reader: a merge whose command
+  text hides those words is not stopped, and Decision 307's agent identity without the admin bypass binds it. This is
+  the cheap stop-gap the operator asked for (rec-6287: PR 3024 merged by gh REST past a failed
+  persona-verdict/plan_critic), temporary until that identity lands.
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-gh-merge-gate.yaml
@@ -16,163 +20,99 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6287 (High, ws-agents-in-github), a residual of T4.32 c5 (met) and
   Decision 264 cl.6 now that T4.29 c5 has flipped plan_critic to actions. No exit criterion closes.
 closes_criteria: []
-cites: [dec:55, dec:128, dec:181, dec:203, dec:245, dec:246, dec:264, dec:271, dec:279, dec:282, dec:288]
+cites: [dec:55, dec:128, dec:181, dec:203, dec:245, dec:246, dec:264, dec:271, dec:279, dec:288, dec:307]
 amends: []
 introduces: []
 scope:
-  - file: scripts/session/merge_shell.py
+  - file: scripts/session/merge_pr.py
     action: Create
     purpose: >-
-      Pure reader (no I/O) of a Bash or Monitor command for merge intent, allowlist-shaped and fail closed.
-      Trigger: judge(command) returns None when the command text, normalised as the shim does (line continuations
-      deleted, quotes and backslashes dropped), holds no merge in any letter case; otherwise it walks the command with
-      scripts.session.protected_action_shell.walk (nested $(...), bash -c and inline code included; leading
-      assignments and WRAPPERS words skipped) and returns either a refusal reason, None, or one ShellMerge(owner, repo,
-      number, sha, message, is_merge). Rules, in such a command: a lexer error refuses; a gh command whose words
-      include pr and merge in any position (any flags, spacing or line continuation) refuses; curl, wget,
-      http/https/xh words or inline interpreter code refuse; an unreadable carrier refuses: a shell word (sh, bash,
-      zsh, dash, ksh) run without -c (reading stdin, -s or a script file, as in echo '...merge...' | sh), eval,
-      source or ., and xargs running any of these, since the walker reads only -c strings and the text they run is
-      out of its sight; a command word (the first word after leading assignments and WRAPPERS words) that is not a
-      literal refuses ($G, $CMD, a backtick, SUBSTX as in $(echo gh), or {} under xargs -I{}), since the command it
-      names is out of sight too; an interpreter whose code the walker does not capture (ruby, php, lua, tclsh,
-      Rscript, pwsh, deno, bun, awk, gawk, mawk) refuses. gh is recognised by the basename of its command word, so
-      /usr/bin/gh api ... is judged like gh api .... Every gh api call is classed by method (-X, --method,
-      -XPUT, --method=PUT; default GET, POST when a field or --input is given, so gh api graphql with a query field is
-      a write; an unrecognised, empty or substituted method word such as -X $M is classed a write, never a read). A
-      read (GET anywhere, DELETE on .../ccr/auto_merge) passes. A write is accepted only when its endpoint
-      word is exactly one of two literal canonical paths, repos/OWNER/REPO/pulls/N/merge or
-      repos/OWNER/REPO/pulls/N/ccr/auto_merge (a leading slash or https://api.github.com/ prefix allowed), where OWNER
-      and REPO each match [A-Za-z0-9_.-]+ or are together the exact contiguous pair {owner}/{repo}, and N is digits;
-      every other write refuses: no endpoint word (echo repos/o/r/pulls/3/merge | xargs gh api -X PUT ...), a wrapper
-      placeholder ({} under xargs -I{}), a lone {owner} or {repo} (repos/{owner}/ontheloop/...), any $, backtick or
-      SUBSTX in the endpoint (p=/merge; gh api -X PUT repos/o/r/pulls/3$p), any other path in a command that names
-      merge (a graphql mutation, a PATCH to an issue whose body says merge). So no write in a merge-naming command
-      can fall through as another repository or as no merge. The {owner}/{repo} pair reads GH_REPO from the command
-      env, which must itself be a literal OWNER/REPO (else refuse), else None (the caller fills origin). More than one
-      accepted write refuses. In the one call: --input or a -F value starting with @ refuses; sha is the sha field
-      (None when absent); commit_message is the commit_message field and refuses when it holds $, a backtick or
-      SUBSTX; is_merge is true for /merge. Every refusal text names the readable form: gh api -X PUT
-      repos/OWNER/REPO/pulls/N/merge -f sha=<the PR's 40-hex head sha> -f merge_method=squash [-f
-      commit_message='literal']; the gate's own sha rule (4-40 hex) judges the sha, so a symbolic sha such as HEAD is
-      refused by the existing expectedHeadSha check. The auto-merge path .../pulls/N/ccr/auto_merge is an assumption
-      recorded in context (named outside main). The new module is under scripts/, so the 100% per-file coverage
-      floor applies: VP 1's table drives every branch.
-    new_imports: [scripts.session.protected_action_shell]
-  - file: .claude/hooks/merge_gate.py
-    action: Modify
+      CLI bin/venv-python -m scripts.session.merge_pr --pr N --sha <40-hex PR head> [--message TEXT | --message-file
+      PATH] [--auto]. Exit 2 with a usage line on a bad argument (N not a positive integer, sha not 40 hex, both
+      message options, an unreadable message file). Root is CLAUDE_PROJECT_DIR, else the repository holding the
+      module; owner and repo come from git -C <root> config --get remote.origin.url (last two path segments, .git
+      stripped; unparseable exits 2). It builds the payload the MCP merge tools send: tool_name
+      mcp__github__merge_pull_request (or mcp__github__enable_pr_auto_merge with --auto) and tool_input {owner, repo,
+      pullNumber, expectedHeadSha: sha, commit_message (merge only, when given), merge_method: squash}, and pipes its
+      JSON to bash <root>/.claude/hooks/merge_gate.sh with the caller's environment (an argv list, never a shell
+      string, timeout 120 s). Any exit other than 0, a timeout or a missing shim prints the gate's stderr and exits 2
+      with nothing sent. On 0 it runs, as an argv list through an injectable runner, gh api -X PUT
+      repos/OWNER/REPO/pulls/N/merge -f sha=SHA -f merge_method=squash [-f commit_message=TEXT], or with --auto gh api
+      -X PUT repos/OWNER/REPO/pulls/N/ccr/auto_merge -f merge_method=squash; prints gh's stdout and stderr and exits
+      with gh's code. No gate logic is copied: merge_gate.sh and merge_gate.py are unchanged. Under scripts/, so the
+      100% per-file coverage floor applies (VP 1); well under 500 SLOC.
+    new_imports: []
+  - file: tests/test_session_merge_pr.py
+    action: Create
     purpose: >-
-      run(): a tool_name of Bash or Monitor imports merge_shell lazily inside that branch (the MCP path imports
-      nothing new) and reads tool_input.command through merge_shell.judge; a Bash or Monitor payload whose tool_input
-      is not a mapping or whose command is missing or not a string is denied, fail closed like the MCP branch's
-      non-mapping tool_input (the shim passes only payloads naming merge); None exits 0; a reason
-      denies (exit 2, "merge-gate: shell: REFUSE: <reason>"); a ShellMerge is mapped to the MCP tool_input keys (owner,
-      repo, pullNumber, expectedHeadSha=sha, commit_message) with None owner/repo filled from origin, then follows the
-      existing path unchanged (other-repository allow, expectedHeadSha required for a merge, overlap, trailer, scout
-      inputs, persona leg, checks). The MCP path is unchanged. Docstring names the shell route and the residual: a
-      merge whose words never appear in the command text (a GraphQL query read from a file, an encoded or computed
-      word, code in a script file) names no marker and is neither judged nor refused (rec-6292, rec-2827). Stays
-      under 500 SLOC (417 on main at plan time).
-    new_imports: [scripts.session.merge_shell]
-  - file: .claude/hooks/merge_gate.sh
-    action: Modify
+      Unit nodes with a stub shim (a fixture project whose .claude/hooks/merge_gate.sh records its stdin and exits a
+      chosen code) and a fake gh runner: test_gate_refusal_sends_nothing (exit 2 from the stub, also exit 1, a timeout
+      and a missing shim: merge_pr exits 2, prints the stub's stderr, the runner is never called);
+      test_gate_allow_sends_exact_rest_call (exit 0: the stub received the MCP merge payload with the parsed owner,
+      repo, pullNumber, expectedHeadSha and commit_message, and the runner got the exact merge argv, from --message and
+      from --message-file; gh's exit code is returned); test_auto_sends_auto_merge_call (tool_name
+      enable_pr_auto_merge and the exact auto_merge argv); test_bad_arguments_refused (non-numeric or zero --pr, a
+      short or non-hex sha, both message options, a missing message file, an unparseable origin: exit 2 and neither
+      the stub nor the runner runs).
+    new_imports: [scripts.session.merge_pr]
+  - file: .claude/hooks/merge_tripwire.sh
+    action: Create
     purpose: >-
-      The prefilter normalises the payload with bash parameter expansion (no subprocess), in this order: delete every
-      line continuation, both its JSON-escaped form (the four characters backslash backslash backslash n, which is how
-      the harness's JSON carries a backslash then a newline) and a raw backslash-newline pair; then drop every double
-      quote, single quote and backslash. The normalised text is a separate copy used only for the match: when it
-      contains merge in any letter case, the untouched $PAYLOAD (still valid JSON) is piped to the adapter. One word covers every marker (pulls/N/merge, ccr/auto_merge, mergePullRequest,
-      enablePullRequestAutoMerge, gh pr merge) whatever the spacing, flag order, quote-splitting (mer''ge) or line
-      continuation, including one inside the word (mer, backslash-newline, ge); a payload without it starts no
-      Python. The word is a cheap prefilter, not the judge: git merge, git merge-base or a path like
-      merge_gate.py start Python, and merge_gate.py runs merge_shell.judge before any git or network read, so such a
-      command exits 0 at once. Every other behaviour unchanged.
+      Pure bash PreToolUse hook (no Python, no subprocess), a tripwire and never a reader. It reads the payload and
+      matches a separate normalised copy: delete every line continuation, both the JSON-escaped form (backslash
+      backslash backslash n) and a raw backslash-newline, then drop every double quote, single quote and backslash.
+      With nocasematch it refuses (exit 2) when that copy holds any of four markers: (1) a gh word (gh preceded by the
+      start, a space or a slash) followed, within one simple command (no ; | & or newline between), by a pr word and
+      then a merge word, whole words (so gh pr view --json mergeable passes); (2) pulls/ followed by non-space
+      characters up to merge (pulls/3/merge, pulls/{n}/ccr/auto_merge); (3) mergePullRequest; (4)
+      enablePullRequestAutoMerge. Every other payload, a non-Bash/Monitor tool included, exits 0 with no output. The
+      refusal names the sanctioned form bin/venv-python -m scripts.session.merge_pr --pr N --sha <40-hex head>
+      [--message-file PATH] [--auto], says text naming these words goes through Read, Grep, Edit or Write or a file,
+      and ends with the line HOOK-BLOCK v1 hook=merge_tripwire (rule HB-1). The sanctioned command holds no marker.
+    new_imports: []
+  - file: tests/hooks/test_merge_tripwire.py
+    action: Create
+    purpose: >-
+      Runs the real script on json.dumps payloads: test_plain_merge_commands_refused (gh pr merge 3, gh pr  merge 3
+      with two spaces, gh pr -R o/r merge 3 --squash, /usr/bin/gh pr merge 3, gh pr mer''ge 3, gh pr mer then
+      backslash-newline then ge 3, gh api -X PUT repos/o/r/pulls/3/merge -f sha=X, gh api -X PUT
+      repos/{owner}/{repo}/pulls/3/ccr/auto_merge, gh api graphql -f query='mutation { mergePullRequest ... }', the
+      same with enablePullRequestAutoMerge, curl -X PUT https://api.github.com/repos/o/r/pulls/3/merge, a Monitor
+      payload holding gh pr merge 3: each exits 2 and stderr ends with the marker line and names merge_pr);
+      test_other_commands_pass (the sanctioned merge_pr command, git merge origin/main, git merge-base a b, gh pr view
+      3 --json mergeable, gh api repos/o/r/pulls/3 --jq .mergeable, gh pr view 3; git merge main, ls, a Read tool
+      payload: each exits 0 with empty stdout and stderr); test_registered_in_bash_monitor_group (settings.json and
+      hooks.json list .claude/hooks/merge_tripwire.sh in the ^(Bash|Monitor)$ group).
     new_imports: []
   - file: .claude/settings.json
     action: Modify
     purpose: >-
-      The merge group's matcher becomes ^(mcp__github(-full)?__(merge_pull_request|enable_pr_auto_merge)|Bash|Monitor)$,
-      same command and timeout 60.
+      The ^(Bash|Monitor)$ PreToolUse group gains a third hook, bash "$CLAUDE_PROJECT_DIR/.claude/hooks/merge_tripwire.sh"
+      (the form its neighbours use), timeout 10. The merge_gate group's matcher is unchanged.
     new_imports: []
   - file: .claude/hooks/hooks.json
     action: Modify
     purpose: Re-rendered from settings.json (bin/venv-python .claude/hooks/plugin_hooks.py render); never hand-edited.
     new_imports: []
-  - file: tests/test_session_merge_shell.py
-    action: Create
-    purpose: >-
-      Unit table over judge() in four parametrized nodes (test_non_merge_commands_pass, test_readable_forms_parse,
-      test_unreadable_merges_refused, test_walker_renders_substitution_as_substx): non-merge commands (git merge, grep
-      -rn auto_merge, gh api -X GET repos/o/r/pulls/3/merge, gh api -X DELETE .../ccr/auto_merge) return None; the readable merge
-      and auto-merge forms (also behind env, timeout, $(...) and bash -c, with /repos/ and full-URL paths and
-      {owner}/{repo} placeholders) return the expected ShellMerge, including the exact form a refusal names with a
-      literal 40-hex sha; each refusal rule returns a reason naming the readable form (gh pr merge, graphql mutation,
-      gh pr  merge 3 (two spaces), gh pr -R o/r merge 3, gh pr mer''ge 3, echo repos/o/r/pulls/3/merge | xargs gh
-      api -X PUT -f sha=<40-hex>, printf 'repos/o/r/pulls/3/merge' | xargs -I{} gh api -X PUT {} -f sha=<40-hex>, gh
-      api -X PUT repos/{owner}/ontheloop/pulls/3/merge, p=/merge then gh api -X PUT repos/o/r/pulls/3$p, gh api -X
-      PATCH repos/o/r/issues/3 -f body='ready to merge' (a pinned false refusal), echo 'gh api -X PUT
-      repos/o/r/pulls/3/merge -f sha=<40-hex>' | sh, the same printf ... | bash -s, eval "$(cat <<'EOF' ... gh api -X PUT
-      repos/o/r/pulls/3/merge ... EOF)", source a file in a merge-naming command, G=gh; $G api -X PUT
-      repos/o/r/pulls/3/merge, CMD='gh api -X PUT ...merge...'; $CMD, $(echo gh) api -X PUT ...merge, xargs -I{} {}
-      api -X PUT ...merge, ruby -e naming merge, curl PUT, python -c requests.put, two merges, $N number, $O or $(...) owner, $R repo, $P or $(...) whole path,
-      GH_REPO=$X with {owner}/{repo}, a non-canonical marker path such as repos/o/r/pulls/3/merge/x, --input, -F
-      @file, $(...) and $VAR commit messages); a test pins that walk() still renders a substitution as SUBSTX.
-    new_imports: [scripts.session.merge_shell]
   - file: tests/hooks/test_merge_gate.py
     action: Modify
     purpose: >-
-      rec-6287's acceptance node test_gh_rest_merge_is_gated_like_the_mcp_merge: on a fresh fixture with
-      gates.plan_critic.verdict_source actions, a plan PR whose persona-verdict/plan_critic check from the verdict App
-      concluded failure is refused through the shim for the MCP merge and for the Bash gh api PUT merge and ccr
-      auto_merge forms, with the same REFUSE reason; with success all three exit 0. Plus test_shell_merge_runs_the_other_legs
-      (overlap deny on PR 1, missing sha deny, foreign Claude-Session trailer deny, another repository allowed) and
-      test_shell_unreadable_merge_refused (a $(...) commit message, a $O owner, gh pr  merge 3 with two spaces and gh
-      pr -R otl-labs/ontheloop merge 3 each exit 2 naming the readable form), on the fixture project that
-      tests/fixtures/merge_overlap_repos.py now builds with the judge's modules.
-    new_imports: [scripts.session.merge_shell]
-  - file: tests/fixtures/merge_overlap_repos.py
-    action: Modify
-    purpose: >-
-      install_project also copies scripts/session/merge_shell.py, protected_action_shell.py and handoff_push_parse.py
-      (the walker's one import) into the fixture project, so the project's merge_gate.py can import the judge.
-    new_imports: []
-  - file: tests/hooks/test_merge_gate_shim.py
-    action: Modify
-    purpose: >-
-      _MATCHER follows settings.json; test_settings_registers_the_merge_group also asserts Bash and Monitor match and
-      Read does not; new test_bash_payload_without_merge_skips_python (a Bash payload with no merge word exits 0 with
-      the adapter replaced by raise SystemExit(1)) and test_bash_merge_payload_runs_adapter (one node; the same broken adapter
-      exits 2 for each of: gh pr merge 3, gh pr  merge 3 with two spaces, gh pr -R o/r merge 3, a backslash-newline
-      before merge, gh pr mer, backslash-newline, ge 3 (continuation inside the word), gh api -X PUT
-      repos/o/r/pulls/3/mer, backslash-newline, ge, gh pr mer''ge 3, and a mergePullRequest mutation; each payload is
-      built with json.dumps so the escapes are the harness's).
-    new_imports: []
-  - file: docs/contracts/git-ops.yaml
-    action: Modify
-    purpose: >-
-      Notice class (approval-routing.yaml notice). The file sits 80 B under its byte budget (54462 of 54542,
-      config/structural_size_budgets.yaml, enforced by validate_structural_size_limits) and amendment_compact finds
-      nothing compactable, so the build makes exactly these byte-bounded replacements (net +53 B measured on main at
-      plan time): (1) handoff_sequence "server-side merge on red" note -> "agent MCP and plain gh api merges are
-      refused by the merge gate (Decision 264); UI and scripted merges remain"; (2) merge_step_coverage "matcher
-      ^mcp__github(-full)?__(merge_pull_request|enable_pr_auto_merge)$, timeout 60;" -> "matcher
-      ^(mcp__github(-full)?__(merge_pull_request|enable_pr_auto_merge)|Bash|Monitor)$, timeout 60;", with
-      scripts/session/merge_shell.py added as a referenced_repo_paths entry after merge_scout_inputs.py; (3) merge_step_coverage residual "a checkout predating the gate under
-      an updated plugin (the missing shim exits 127, which does not block; rec-4085), and a merge from a session whose
-      project checkout is not this repository or from a surface that loads neither settings.json nor the plugin
-      (rec-4085)" cut to the citation "a checkout predating the gate, a foreign checkout and a surface loading no hooks
-      (rec-4085), and merges the shell reader cannot see (rec-6292)"; (4) one terse amendment_log row {date, semantic_break:
-      false, change_class: prose_improvement, summary: "PLAN-gh-merge-gate (rec-6287)."} (validate_contract_drift
-      needs a new row for any parsed change). contract_version unchanged. No raise.
-    new_imports: []
+      rec-6287's acceptance node test_gh_rest_merge_is_gated_like_the_mcp_merge: on a fresh fixture
+      (tests/fixtures/merge_overlap_repos.py, unchanged) with gates.plan_critic.verdict_source actions and a plan PR
+      whose persona-verdict/plan_critic check from the verdict App concluded failure: the MCP merge payload through
+      run_shim exits 2; merge_pr.main run in process with run_shim's environment and a fake gh runner exits 2 with the
+      same merge-gate reason and the runner is never called; and the real merge_tripwire.sh refuses a Bash gh api -X
+      PUT repos/otl-labs/ontheloop/pulls/N/merge payload. With the check flipped to success, the MCP payload exits 0
+      and merge_pr calls the runner once with the exact REST merge argv.
+    new_imports: [scripts.session.merge_pr]
   - file: docs/DECISIONS.md
     action: Modify
     purpose: >-
-      Three dated Updates, placed byte for byte from docs/plans/approved/gh-merge-gate.yaml (Decision 181 cl.2 coverage
-      kept true): Decision 245 cl.1 and cl.6, Decision 264 cl.1-6 and Decision 288 cl.1 also cover a Bash or Monitor
-      command with one plain gh api merge or auto-merge call; a command naming a merge the gate cannot read is refused
-      (264 cl.3); the shell residual narrows to merges the hook cannot see (script files, other code, the GitHub UI;
-      rec-6292, rec-2827). docs/decisions-index.json is regenerated.
+      Three dated Updates, placed byte for byte from docs/plans/approved/gh-merge-gate.yaml (Decision 181 cl.2
+      coverage kept true): Decisions 245 cl.1, 264 cl.1-5 and 288 cl.1 also cover a merge sent with
+      scripts.session.merge_pr; a shell command naming a plain merge is refused and pointed at it; clause 6's shell
+      residual narrows to commands whose text hides those words, which Decision 307 binds. docs/decisions-index.json
+      is regenerated.
     new_imports: []
   - file: docs/plans/approved/gh-merge-gate.yaml
     action: Create
@@ -184,57 +124,56 @@ bundled_recommendations: [rec-6287]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - "A Bash or Monitor gh api PUT merge or ccr auto_merge call on this repository is refused when the MCP merge would be (failed or missing persona check, red required check, overlap, foreign trailer, missing sha), with the same reason, and allowed when it would be."
-  - "A command whose normalised text says merge is refused with the readable form when it holds any of these: a gh command with pr and merge words in any spacing, flag order, quoting or line continuation; a gh api write other than the literal canonical merge or auto-merge path (a graphql mutation included); curl, wget, http/https/xh or inline python, perl or node code; an interpreter whose code the walker does not capture (ruby, php, lua, tclsh, Rscript, pwsh, deno, bun, awk); an unreadable carrier (a shell run without -c, eval, source, or xargs running one); a command word that is not a literal; a variable or substituted owner, repo, path, number, method or commit message; two merges. A path-qualified gh (/usr/bin/gh) is judged like gh. A command whose text holds no merge word in any case (line continuations deleted, then quotes and backslashes dropped) starts no Python, and one that reaches the adapter naming no merge exits 0 before any git or network read."
-  - "A fresh project thread after merge has the new matcher in its synced plugin hooks, and its gh api PUT merge of PR 3024 naming a 40-hex sha that is not the PR head is blocked by the PreToolUse hook with a merge-gate expectedHeadSha refusal."
+  - "scripts.session.merge_pr sends the REST merge or auto-merge call only when the unchanged merge gate, given the payload the MCP merge tools send, exits 0; on any other exit it sends nothing and exits 2 with the gate's reason."
+  - "A Bash or Monitor command whose text, with line continuations deleted and quotes and backslashes dropped, holds gh ... pr ... merge, pulls/...merge, mergePullRequest or enablePullRequestAutoMerge in any letter case is refused by merge_tripwire.sh with the merge_pr form; the merge_pr command, git merge, git merge-base and read-only gh pr view or gh api reads are not."
+  - "A fresh project thread after merge has merge_tripwire.sh in its synced plugin hooks; its gh api PUT merge of PR 3024 is blocked by the tripwire, and merge_pr --pr 3024 with a 40-hex sha that is not the PR head exits 2 with a merge-gate expectedHeadSha refusal and sends nothing."
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: judge() rules table.
+    action: merge_pr unit nodes.
     command: >-
-      bin/venv-python -m pytest "tests/test_session_merge_shell.py::test_non_merge_commands_pass" "tests/test_session_merge_shell.py::test_readable_forms_parse" "tests/test_session_merge_shell.py::test_unreadable_merges_refused" "tests/test_session_merge_shell.py::test_walker_renders_substitution_as_substx" -q
+      bin/venv-python -m pytest "tests/test_session_merge_pr.py::test_gate_refusal_sends_nothing"
+      "tests/test_session_merge_pr.py::test_gate_allow_sends_exact_rest_call"
+      "tests/test_session_merge_pr.py::test_auto_sends_auto_merge_call"
+      "tests/test_session_merge_pr.py::test_bad_arguments_refused" -q
     expected: exit 0; red before (module absent)
-    fix_if: a rule misclassifies; fix merge_shell, never the table
-    hermetic: true
-    expected_literals: ["passed"]
-    graduation: graduate
-    graduation_check_id: merge-shell-judge
-  - step: 2
-    phase: pre-deploy
-    action: rec-6287 acceptance and the other legs through the shim.
-    command: >-
-      bin/venv-python -m pytest "tests/hooks/test_merge_gate.py::test_gh_rest_merge_is_gated_like_the_mcp_merge"
-      "tests/hooks/test_merge_gate.py::test_shell_merge_runs_the_other_legs"
-      "tests/hooks/test_merge_gate.py::test_shell_unreadable_merge_refused" -q
-    expected: exit 0; red before (the Bash payload exits 0 on a failed plan_critic check)
-    fix_if: a node fails
-    hermetic: true
-    expected_literals: ["3 passed"]
-    graduation: graduate
-    graduation_check_id: merge-gate-shell-route
-  - step: 3
-    phase: pre-deploy
-    action: Registration and shim prefilter.
-    command: >-
-      bin/venv-python -m pytest "tests/hooks/test_merge_gate_shim.py::test_settings_registers_the_merge_group"
-      "tests/hooks/test_merge_gate_shim.py::test_hooks_json_carries_the_same_matcher_and_timeout"
-      "tests/hooks/test_merge_gate_shim.py::test_bash_payload_without_merge_skips_python"
-      "tests/hooks/test_merge_gate_shim.py::test_bash_merge_payload_runs_adapter" -q
-    expected: exit 0; red before (Bash does not match the group)
-    fix_if: a node fails; re-render hooks.json rather than hand-edit it
+    fix_if: a node fails; fix merge_pr, never the node
     hermetic: true
     expected_literals: ["4 passed"]
     graduation: graduate
-    graduation_check_id: merge-gate-shell-registration
+    graduation_check_id: merge-pr-gated-command
+  - step: 2
+    phase: pre-deploy
+    action: Tripwire markers and registration.
+    command: >-
+      bin/venv-python -m pytest "tests/hooks/test_merge_tripwire.py::test_plain_merge_commands_refused"
+      "tests/hooks/test_merge_tripwire.py::test_other_commands_pass"
+      "tests/hooks/test_merge_tripwire.py::test_registered_in_bash_monitor_group" -q
+    expected: exit 0; red before (script absent)
+    fix_if: a node fails; fix the script or re-render hooks.json, never the table
+    hermetic: true
+    expected_literals: ["3 passed"]
+    graduation: graduate
+    graduation_check_id: merge-tripwire-markers
+  - step: 3
+    phase: pre-deploy
+    action: rec-6287 acceptance through the real gate.
+    command: bin/venv-python -m pytest "tests/hooks/test_merge_gate.py::test_gh_rest_merge_is_gated_like_the_mcp_merge" -q
+    expected: exit 0; red before (merge_pr absent)
+    fix_if: the node fails
+    hermetic: true
+    expected_literals: ["1 passed"]
+    graduation: graduate
+    graduation_check_id: merge-pr-acceptance
   - step: 4
     phase: pre-deploy
-    action: Existing merge-gate suites unchanged in behaviour.
-    command: bin/venv-python -m pytest tests/hooks/test_merge_gate.py tests/hooks/test_merge_gate_deadline.py tests/hooks/test_merge_gate_persona_leg.py tests/hooks/test_merge_gate_persona_check_origin.py tests/hooks/test_merge_gate_shim.py tests/hooks/test_merge_requires_green_checks.py tests/checks/contracts/test_validate_git_ops_contract.py -q
+    action: Existing merge-gate and hook-marker suites unchanged in behaviour.
+    command: bin/venv-python -m pytest tests/hooks/test_merge_gate.py tests/hooks/test_merge_gate_deadline.py tests/hooks/test_merge_gate_persona_leg.py tests/hooks/test_merge_gate_persona_check_origin.py tests/hooks/test_merge_gate_shim.py tests/hooks/test_merge_requires_green_checks.py tests/hooks/test_hook_block_marker.py -q
     expected: exit 0
     fix_if: an existing node fails; fix the code, never the pinned assertion
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-3 graduate the new behaviour; the git-ops contract suite guards the notice-class edit.
+    graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-3 graduate the new behaviour.
   - step: 5
     phase: pre-deploy
     action: Approved text placed byte for byte.
@@ -257,10 +196,9 @@ verification_plan:
     phase: post-deploy
     action: >-
       Live, in a fresh project thread started after the merge (the plugin's hooks.json is synced at session start),
-      as its own Bash call: the synced matcher includes Bash.
-    command: >-
-      grep -l 'merge_pull_request|enable_pr_auto_merge)|Bash|Monitor' ~/.claude/plugins/synced/*/ontheloop/hooks/hooks.json
-    expected: the grep prints at least one path (one per synced plugin revision)
+      as its own Bash call: the synced hooks register the tripwire.
+    command: grep -l 'merge_tripwire.sh' ~/.claude/plugins/synced/*/ontheloop/hooks/hooks.json
+    expected: the grep prints at least one path
     fix_if: no path - the plugin has not synced; start another fresh thread and record which sync it needed
     hermetic: false
     after_merge: true
@@ -270,90 +208,100 @@ verification_plan:
   - step: 8
     phase: post-deploy
     action: >-
-      Live, in the same fresh thread, as a separate Bash call after step 7: a gh api merge of already-merged PR 3024
-      naming its base sha c41fbfb1 (40-hex, not the PR head 9e20ddc3) is refused by the hook's expectedHeadSha leg,
-      which runs before overlap, scout inputs or checks. If the hook did not fire, GitHub answers 405 or 409 for a
-      merged PR, so the probe changes nothing.
+      Live, in the same thread, as its own Bash call: a plain gh api merge of already-merged PR 3024 is blocked by
+      the tripwire. If the hook did not fire, GitHub answers 405 or 409 for a merged PR, so the probe changes nothing.
     command: >-
       gh api -X PUT repos/otl-labs/ontheloop/pulls/3024/merge -f sha=c41fbfb17b0f6d20e7c2953d5b111a3ce9332863
       -f merge_method=squash
-    expected: >-
-      the call is blocked by the PreToolUse hook: stderr has a merge-gate line naming expectedHeadSha
-      c41fbfb17b0f6d20e7c2953d5b111a3ce9332863 and the word differs (normally "differs from the fetched PR head
-      9e20ddc3bc527641e6b75439930c5d0e7f327bd9"); a merge-gate "fetch failed" denial also proves the hook fired"
+    expected: the call is blocked by the PreToolUse hook; stderr names merge_pr and ends with HOOK-BLOCK v1 hook=merge_tripwire
     fix_if: >-
-      no merge-gate line and an answer from GitHub - the hook did not fire; RCA the plugin registration (never retry
-      by another route)
+      an answer from GitHub - the hook did not fire; RCA the plugin registration (never retry by another route)
     hermetic: false
     after_merge: true
     after_merge_reason: The plugin hooks a project thread loads come from main at session start.
     after_merge_due_days: 2
     graduation: not-applicable
+  - step: 9
+    phase: post-deploy
+    action: >-
+      Live, in the same thread, as its own Bash call: merge_pr on PR 3024 naming its base sha c41fbfb1 (40 hex, not
+      the PR head 9e20ddc3) is refused by the real gate's expectedHeadSha leg, which runs before overlap, scout inputs
+      or checks, and sends nothing.
+    command: bin/venv-python -m scripts.session.merge_pr --pr 3024 --sha c41fbfb17b0f6d20e7c2953d5b111a3ce9332863
+    expected: >-
+      exit 2; stderr has a merge-gate line naming expectedHeadSha c41fbfb17b0f6d20e7c2953d5b111a3ce9332863 and the
+      word differs, or a merge-gate fetch failed denial; no gh output follows
+    fix_if: exit 0 or gh output - the gate did not run first; revert the build PR and RCA
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Proves merge_pr against the live repository and the gate as deployed on main.
+    after_merge_due_days: 2
+    graduation: not-applicable
 test_obligations:
-  - source: scripts/session/merge_shell.py
-    behavior: unreadable merges refused with the readable form
+  - source: scripts/session/merge_pr.py
+    behavior: a gate refusal, error, timeout or missing shim sends nothing and exits 2
     verification_step: 1
-    test_selector: tests/test_session_merge_shell.py::test_unreadable_merges_refused
+    test_selector: tests/test_session_merge_pr.py::test_gate_refusal_sends_nothing
     red_green_expectation: red before (module absent), green after
-  - source: scripts/session/merge_shell.py
-    behavior: readable merge and auto-merge forms parse to one ShellMerge
+  - source: scripts/session/merge_pr.py
+    behavior: a gate allow sends the exact REST merge call with the MCP-shaped payload judged
     verification_step: 1
-    test_selector: tests/test_session_merge_shell.py::test_readable_forms_parse
+    test_selector: tests/test_session_merge_pr.py::test_gate_allow_sends_exact_rest_call
     red_green_expectation: red before (module absent), green after
-  - source: scripts/session/merge_shell.py
-    behavior: commands naming no merge return None
+  - source: scripts/session/merge_pr.py
+    behavior: --auto judges the auto-merge tool payload and sends the auto_merge call
     verification_step: 1
-    test_selector: tests/test_session_merge_shell.py::test_non_merge_commands_pass
+    test_selector: tests/test_session_merge_pr.py::test_auto_sends_auto_merge_call
     red_green_expectation: red before (module absent), green after
-  - source: .claude/hooks/merge_gate.py
-    behavior: a Bash gh api merge runs every merge-gate leg like the MCP tool
+  - source: scripts/session/merge_pr.py
+    behavior: bad arguments and an unparseable origin exit 2 before the gate
+    verification_step: 1
+    test_selector: tests/test_session_merge_pr.py::test_bad_arguments_refused
+    red_green_expectation: red before (module absent), green after
+  - source: .claude/hooks/merge_tripwire.sh
+    behavior: a command naming a plain merge marker is refused with merge_pr and the marker line
     verification_step: 2
-    test_selector: tests/hooks/test_merge_gate.py::test_gh_rest_merge_is_gated_like_the_mcp_merge
-    red_green_expectation: red before (Bash payload allowed), green after
-  - source: .claude/hooks/merge_gate.sh
-    behavior: a merge-naming Bash payload reaches the adapter; others skip it
-    verification_step: 3
-    test_selector: tests/hooks/test_merge_gate_shim.py::test_bash_merge_payload_runs_adapter
-    red_green_expectation: red before (prefilter exits 0), green after
+    test_selector: tests/hooks/test_merge_tripwire.py::test_plain_merge_commands_refused
+    red_green_expectation: red before (script absent), green after
+  - source: .claude/hooks/merge_tripwire.sh
+    behavior: merge_pr, git merge and read-only gh commands pass silently
+    verification_step: 2
+    test_selector: tests/hooks/test_merge_tripwire.py::test_other_commands_pass
+    red_green_expectation: red before (script absent), green after
   - source: .claude/settings.json
-    behavior: the merge group's matcher covers Bash and Monitor with the same command and timeout
-    verification_step: 3
-    test_selector: tests/hooks/test_merge_gate_shim.py::test_settings_registers_the_merge_group
-    red_green_expectation: red before (Bash does not match the merge group), green after
+    behavior: the Bash and Monitor group runs the tripwire
+    verification_step: 2
+    test_selector: tests/hooks/test_merge_tripwire.py::test_registered_in_bash_monitor_group
+    red_green_expectation: red before (not registered), green after
   - source: .claude/hooks/hooks.json
-    behavior: the rendered plugin hooks carry the same matcher and timeout
-    verification_step: 3
-    test_selector: tests/hooks/test_merge_gate_shim.py::test_hooks_json_carries_the_same_matcher_and_timeout
-    red_green_expectation: red before (the old matcher), green after
-  - source: docs/contracts/git-ops.yaml
-    behavior: three notes reworded within the byte budget and one amendment_log row; no rule a check reads changes
-    verification_step: 4
-    test_selector: tests/checks/contracts/test_validate_git_ops_contract.py
-    waiver_reason: Notice-class prose in handoff_sequence and merge_step_coverage notes; no check parses these strings, and validate_git_ops_contract and validate_contract_drift check the file in both tiers.
+    behavior: the rendered plugin hooks run the tripwire
+    verification_step: 2
+    test_selector: tests/hooks/test_merge_tripwire.py::test_registered_in_bash_monitor_group
+    red_green_expectation: red before (not registered), green after
 constraints:
-  - "Quick fix only (Benjamin 2026-12-17 13:28Z): no ruleset change, no new identity, no new check; rec-6292 owns the binding fix."
-  - "The MCP merge path's behaviour and messages are unchanged; the shell route reuses _judge, never a copy of it (Decision 245, 264)."
-  - "Fail closed (Decision 264 cl.3): a merge-naming command the gate cannot read is refused, never allowed; no override."
-  - ".claude/hooks/merge_gate.py stays under 500 SLOC (Decision 128); parsing lives in scripts/session/merge_shell.py."
-  - "No change to docs/contracts/protected-actions.yaml or the protected-action gate's modules; merge_shell only imports protected_action_shell."
+  - "Quick fix only (Benjamin 2026-12-17 13:28Z; 2026-12-18 14:32Z 'temporary until we have the app'): no ruleset change, no new identity, no new check; Decision 307's owners hold the binding fix."
+  - "merge_gate.sh, merge_gate.py and the merge_gate settings group are unchanged; merge_pr runs the gate, never a copy of its rules (Decisions 245, 264)."
+  - "Fail closed (Decision 264 cl.3): merge_pr sends nothing unless the gate exits 0; no override flag."
+  - "The tripwire is a finite marker list, not a parser (consult 2026-12-18): no claim that it stops every shell merge; its misses are the named residual."
+  - "No change to docs/contracts/protected-actions.yaml, the protected-action gate or docs/contracts/git-ops.yaml."
   - "No rescue agents or workaround loops (Decision 55)."
 context:
-  - "Decision-scout round 1 FLAGS_FOUND. CITE: 264, 245, 288, 271, 203, 246, 279, 181, 282, 128 (plus 55). WARN 245 (cl.1/cl.6 and 288 cl.1 name only the MCP tools) resolved: the sidecar carries dated Updates under 245, 264 and 288. WARN 246 cl.4 (hooks are security code) resolved: the CLOSURE step waits for Benjamin's final-diff word. SPIRIT NOTE 279 ('a gate clause goes in its own entry'), decided-with-notice: dated Updates, not a new entry, because the authority to refuse an agent merge already stands in 245/264/288 and refusing an unreadable merge command is 264 cl.3's fail-closed rule applied to a second carrier of the same act. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.9 4/5. Round 2 (sidecar committed, fingerprint moved) FLAGS_FOUND: no CONTRADICT (both WARNs cured by the sidecar and the CLOSURE step); SPIRIT NOTE 279 stands with the disposition above. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.9 4/5. Round 3 (fixture scope row added after plan critique round 2) FLAGS_FOUND: no CONTRADICT; SPIRIT NOTE 279 stands with the disposition above. Decisions triaged: 255 of 255. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 7. Serves: NS.9 4/5."
-  - "Decision 282: the new git-ops.yaml amendment_log row is terse (cl.4); cl.1 imposes no decay because amendment_compact --check selects no row (see the NEAR_CAP line), so execution step 4 runs no compaction."
-  - "Assumption (not in main): the auto-merge path .../pulls/N/ccr/auto_merge comes from this harness's gh proxy, which serves gh api -X PUT repos/{owner}/{repo}/pulls/{n}/ccr/auto_merge -f merge_method=squash as a GraphQL-backed operation (the session's GitHub integration notes), and the operator's 2026-11-30 project ruling sends a blocked thread to PUT /repos/{owner}/{repo}/pulls/{n}/ccr/auto_merge. It is not a GitHub REST route; if the harness renames it, the rule is dead but harmless and the prefilter still passes the command to the judge."
-  - "Known false refusals (fail closed, accepted): a command whose text says merge anywhere refuses any gh pr command and any gh api write other than the readable merge form, so gh pr comment 3 --body 'ready to merge', gh pr create --title 'merge gate ...', gh pr list --search merge, or a gh api PATCH or POST whose body or another word says merge print the readable form; so does inline interpreter code that says merge (a python -c one-liner that prints merge) and a shell, eval or source in a command that says merge (bash scripts/x.sh --merge). Remedy: rephrase the argument, send the write as its own Bash call, put a probe in a script file, name the command literally instead of through a variable, or post PR bodies and comments with the GitHub MCP tools."
-  - "rec-6287 acceptance, read back from the warehouse 2026-12-17: bin/venv-python -m pytest tests/hooks/test_merge_gate.py::test_gh_rest_merge_is_gated_like_the_mcp_merge -q (the node this plan's scope and VP 2 name)."
-  - "Prefilter probe (12-17): a bash case over json.dumps payloads, normalised as the shim scope row says (delete the JSON-escaped and raw continuations, drop quotes and backslashes, nocasematch *merge*), passed gh pr mer-continuation-ge 3, the pulls/3/mer-continuation-ge path, the quote-split merge and gh pr  merge 3 (two spaces), and skipped ls -la."
-  - "Decision 307 (2026-12-17, amends 217 cl.3 and 83) is live at main: cl.4 keeps the fail-closed merge gates with no agent override until a server-side rule binds the same thing, and cl.7 names this rec-6287 hook as the interim measure until rec-6293, rec-6294, rec-6295, T4.21 c3/rec-2827 and rec-6288 land. Where this plan and its approved Updates say rec-6292 for the binding fix, read Decision 307 cl.7's owners; the Updates' wording is unchanged because it is consistent with cl.4-5."
-  - "closes_criteria is [] deliberately: rec-6287 is an ad_hoc_rec residual; T4.32 c5 is already met and T4.29's open criteria keep their own closers."
+  - "RE-SCOPE (2026-12-18): plan-critique rounds 1-10 below judged the predecessor design, a shell reader inside merge_gate.py claiming 'a merge command the gate cannot read is refused'; each round found another unreadable shell form ($VAR owner, xargs, eval, echo|sh, $G command word). Benjamin judged it frame-locked (14:27Z) and asked for a blind Fable consult (/mnt/project-files/gh-merge-gate/consult-framelock/ADVICE.md): the universal claim was unbounded; it recommended a self-gating merge command plus a coarse marker tripwire whose misses are a stated residual. Benjamin chose that re-scope on a decision card (14:31Z) and added 'agreed, this is temporary until we have the app anyway' (14:32Z). That answer is the round-6 escalation's resolution; the Actions critique on predecessor head ab9e08f1 was superseded unread; this plan's critique continues from round 11 and escalates again on a third blocking finding on one row or at round 16."
+  - "Decision-scout round 4 (re-scoped plan) FLAGS_FOUND. CITE: 245, 264, 288, 307, 203, 271, 246, 279, 181 (plus 55, 128). NOTE 181 cl.2 (the 245 Update named only hidden-text merges as residual) fixed: both Updates now name hidden-text merges and code outside the hooks' sight, and point at Decision 307 clause 7's owners. NOTE 100 (a client-side stand-in for the native required checks and rulesets) decided-with-notice: deferred, as Decision 264 cl.3 already accepts the stand-in until agents stop being bypass actors, and Decision 307 cl.4 and cl.7 name this hook as the interim warning; rulesets bind once rec-6293 and rec-6294 land. No SPIRIT flags. Decisions triaged: 256 of 256. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.9 4/5. Round 5 (sidecar residual wording changed, fingerprint moved) FLAGS_FOUND: CITE unchanged; Decision 100 rated WARN (skill step 6 flags a managed-primitive stand-in even when a ruling accepted it), resolved by the deferral above; it retires when rec-6293 and rec-6294 land. No SPIRIT flags. Decisions triaged: 256 of 256. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.9 4/5."
+  - "Residuals (Decision 307 binds them: rec-6293, rec-6294, rec-6295, T4.21 c3/rec-2827, rec-6288): a shell merge whose command text hides the markers (a variable or computed path, a query read from a file, a script file, inline code built at run time); a GitHub UI merge; an agent editing merge_pr or calling the REST API from its own code; a push after auto-merge is enabled (Decision 264 cl.6, rec-4624); in_session personas leave no GitHub check to read. The hook cannot bind an admin token (consult 1)."
+  - "Known false refusals (accepted): any Bash or Monitor command whose text holds a marker, such as grep -rn 'gh pr merge' scripts/, a heredoc commit message or file body naming pulls/N/merge or mergePullRequest, or gh pr comment --body 'run gh pr merge'. Remedy: the Grep, Read, Edit and Write tools, git commit -F with a file written by Write, or merge_pr --message-file."
+  - "Project instructions: the operator's 2026-11-30 ruling tells threads to merge with gh REST squash and, if a hook blocks, to enable auto-merge with PUT .../ccr/auto_merge. After this build both commands are refused by the tripwire; the planner tells Benjamin to change that ruling to merge_pr (he edits the project instructions himself). Until he does, a thread that follows the ruling meets the tripwire's refusal, which names merge_pr."
+  - "Assumption (not in main): the auto-merge path .../pulls/N/ccr/auto_merge comes from this harness's gh proxy, which serves gh api -X PUT repos/{owner}/{repo}/pulls/{n}/ccr/auto_merge -f merge_method=squash as a GraphQL-backed operation (the session's GitHub integration notes and the 2026-11-30 ruling). It is not a GitHub REST route; if the harness renames it, merge_pr --auto fails at gh (nothing merges) and the tripwire's pulls/...merge marker still matches the old path."
+  - "rec-6287 acceptance, read back from the warehouse 2026-12-17: bin/venv-python -m pytest tests/hooks/test_merge_gate.py::test_gh_rest_merge_is_gated_like_the_mcp_merge -q (VP 3's node)."
+  - "Decision 307 (2026-12-17, amends 217 cl.3 and 83) is live at main: cl.4 keeps the fail-closed merge gates with no agent override until a server-side rule binds the same thing, and cl.7 names this rec-6287 hook as the interim measure."
+  - "Hook pattern: rec_writer_tripwire.py is the precedent for a tripwire that is never a control; validate_launch_guard.sh for a bash hook in the ^(Bash|Monitor)$ group printing HOOK-BLOCK v1 on exit 2. tests/hooks/test_hook_block_marker.py derives registered hooks from settings.json and hooks.json, so the new hook's marker is checked there too (VP 4)."
   - "Incident: PR 3024 (squash f9ab3202, head 9e20ddc3) merged 2026-12-16 17:17Z with persona-verdict/plan_critic failure (check run 153629862882) via gh REST; settings.json runs merge_gate.sh only for the mcp__github merge tools."
-  - "Brainstorm and consults: thread cmsg_013uUnYHc1Muc8Nd9vFP7qXyE61kKAhvBav6x2m8YfBt5q, /mnt/project-files/merge-gate-binding/. A hook cannot bind an admin token (consult 1); the agents' token holds the ruleset bypass. Long term: rec-6292 (agent identity Decision, amends 217 cl.3). rec-6269 superseded as duplicate."
-  - "Residuals after this plan (rec-6292, rec-2827): GitHub UI merges; merges sent by a script file or code the walker cannot see when the command text never says merge in any case (a GraphQL query read from a file, an encoded word, a command word or alias defined in an earlier call); the hook guards an agent's ordinary merge commands and cannot bind an admin token (consult 1); a push after auto-merge is enabled (Decision 264 cl.6, rec-4624); in_session personas (code_reviewer, decision_scout) leave no GitHub check to read."
-  - "Project threads load hooks from the synced plugin (.claude/hooks/hooks.json, rendered by plugin_hooks.py), not settings.json, so VP 7 proves the matcher in a fresh thread after merge."
-  - "Registry shards kept, not edited: merge-gate-trailer-attribution, merge-overlap-gate-fails-closed and persona-verdict-main-rescout-units are kept: their tests/hooks/test_merge_gate.py nodes and commands are unchanged (new nodes only)."
-  - "red_overlap at plan write (2026-12-17T13:4xZ): blocked by SLO-breached reds rec-5906 and rec-6261, neither sharing a path with this plan. Deferral: this plan neither touches nor worsens either red; their repair stays with their owners."
-  - "NEAR_CAP: docs/contracts/git-ops.yaml 488 of 500 effective lines and 54462 of 54542 B (the byte cap binds first); amendment_compact --check reports compactable=0, so the scope row's byte-bounded replacements (net +53 B at plan time) are the whole relief; never a raise. Unbuilt PLAN-telemetry-hook-block-markers also scopes merge_gate.sh and PLAN-telemetry-content-edit-hook settings.json, hooks.json and DECISIONS.md: whichever builds second rebases."
-  - "Walker probe (12-17): protected_action_shell.walk returns gh api words with quotes stripped, renders $(...) and backticks as SUBSTX, keeps $VAR text, and puts env/wrapper words first (env gh ...)."
+  - "Brainstorm and consults: thread cmsg_013uUnYHc1Muc8Nd9vFP7qXyE61kKAhvBav6x2m8YfBt5q, /mnt/project-files/merge-gate-binding/. rec-6269 superseded as duplicate."
+  - "closes_criteria is [] deliberately: rec-6287 is an ad_hoc_rec residual; T4.32 c5 is already met and T4.29's open criteria keep their own closers."
+  - "Project threads load hooks from the synced plugin (.claude/hooks/hooks.json, rendered by plugin_hooks.py), not settings.json, so VP 7 proves registration in a fresh thread after merge."
+  - "Registry shards kept, not edited: merge-gate-trailer-attribution, merge-overlap-gate-fails-closed and persona-verdict-main-rescout-units keep their tests/hooks/test_merge_gate.py nodes and commands (one new node only)."
+  - "red_overlap at plan write (2026-12-17T13:4xZ): blocked by SLO-breached reds rec-5906 and rec-6261, neither sharing a path with this plan. Deferral: this plan neither touches nor worsens either red; their repair stays with their owners. Re-run 2026-12-18 for the re-scope: blocked by rec-6261 only (slo_breached, shared paths none); the same deferral applies."
+  - "Unbuilt plans sharing files (plan_obligations): PLAN-telemetry-content-edit-hook and PLAN-project-ref-in-project-settings scope settings.json and hooks.json; those two and PLAN-batched-main-validate-vehicle, PLAN-bootstrap-trusted-pr-plan, PLAN-history-rewrite-cutover, PLAN-human-approval-port and PLAN-pypi-and-gated-apply-environments scope DECISIONS.md: whichever builds second rebases."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d6594528eb3e1a0dd4e898beafe62a63e56bf07cdc86ff3b6d0e3e8c38cd31dd"}  # pragma: allowlist secret
   - {gate: wording-check, round: 1, verdict: FAIL, digest: 5f86542275c0f6adb6fe947124abe4bc9da24d126be812f27d91a8e73cc1e160, base: 816f961c77a6a8c1695412f7377da7739cba1d4b, selection: complete}  # pragma: allowlist secret
@@ -495,6 +443,9 @@ gate_rounds:
       - {id: "12n:scope[scripts/session/merge_shell.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/session/merge_shell.py].purpose", subject: "500-SLOC cap and split point named in execution step 1", disposition: applied-wording}
       - {id: "5c:scope[.claude/hooks/merge_gate.sh].purpose", severity: nit, origin: mechanical, anchor: "scope[.claude/hooks/merge_gate.sh].purpose", subject: "normalised copy is match-only; the untouched payload reaches Python", disposition: applied-wording}
       - {id: "5d:verification_plan[7].command", severity: nit, origin: judgement, anchor: "verification_plan[7].command", subject: "no change; fix_if already records the sync", disposition: build-note}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e033a7c9a88ddb0131c4fb0eb401c5a5f6ec27bf65c4dc98281fb8f5789d35a1"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fc96b121883f56589108d2649fbb83157593dec273a50f33380e35f3539a2c5b"}  # pragma: allowlist secret
+  - {gate: wording-check, round: 3, verdict: PASS, digest: 05c0d3607aadd90e05f829995a84e3f7a4155577cc9fcdbf6f7485856f93de86, base: e9f35cc1bed550bed9f88562d652d543dc76a4c4, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -502,12 +453,11 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - "scripts/session/merge_shell.py and tests/test_session_merge_shell.py per scope; the new module is capped at 500 SLOC (validate_sloc_limits, config/sloc_budgets.yaml has no entry for it): measure it and, if it nears the cap, split the endpoint and field parser into its own module rather than register a raise; run VP 1, then bin/venv-python -m pytest tests/test_session_merge_shell.py --cov=scripts/session/merge_shell --cov-branch --cov-report=term-missing and add table rows until no line or branch is unhit (scripts/ 100% per-file coverage floor)."
-  - ".claude/hooks/merge_gate.py and merge_gate.sh per scope; tests/hooks/test_merge_gate.py nodes; run VP 2."
-  - ".claude/settings.json matcher; bin/venv-python .claude/hooks/plugin_hooks.py render; tests/hooks/test_merge_gate_shim.py; run VP 3 and VP 4."
-  - "docs/contracts/git-ops.yaml: the four replacements its scope row names, verbatim; then measure both caps with bin/venv-python -c \"from pathlib import Path; from scripts.checks.structural._classify import effective_lines; t=Path('docs/contracts/git-ops.yaml').read_text(); print(len(t.encode()), effective_lines(t))\" (bytes must be <= 54542, lines <= 500). Hypothesis, measured by applying the four replacements to a scratch copy of main's file at plan time: 54515 490 (net +53 B). If main moved and the measured bytes exceed 54542, drop the referenced_repo_paths entry (35 B) and then shorten replacement 3's last clause; never a raise. Place the sidecar's three blocks in docs/DECISIONS.md filling the date; regenerate docs/decisions-index.json; run VP 5."
+  - "scripts/session/merge_pr.py and tests/test_session_merge_pr.py per scope; run VP 1, then bin/venv-python -m pytest tests/test_session_merge_pr.py --cov=scripts/session/merge_pr --cov-branch --cov-report=term-missing until no line or branch is unhit (scripts/ 100% per-file coverage floor)."
+  - ".claude/hooks/merge_tripwire.sh (chmod +x like its neighbours) and tests/hooks/test_merge_tripwire.py, written with the Write tool; register it in .claude/settings.json; bin/venv-python .claude/hooks/plugin_hooks.py render; run VP 2."
+  - "The acceptance node in tests/hooks/test_merge_gate.py; run VP 3 and VP 4."
+  - "Place the sidecar's three blocks in docs/DECISIONS.md filling the date; regenerate docs/decisions-index.json; run VP 5."
   - "Add graduated shards for VP 1-3 under config/agent/verification_registry/entries/."
-  - "CLOSURE (implement skill Commit Flows): set implementation_declared: true; commit with Resolves: rec-6287; VP 6; push; PR; code review; merge on green and code review PROCEED after Benjamin's final-diff word on the hook and security files (Decision 246 cl.4), with every merge-gate condition also checked by hand."
-  - "Build notes (plan-critique round 8): carry ShellMerge.is_merge into _Call so a shell merge with no sha is refused exactly as the MCP merge is (Decision 264 cl.2); add a node asserting a malformed Bash/Monitor payload exits 2 and a judge refusal carries the merge-gate: shell: REFUSE: prefix; test the no-Python property on json.dumps payloads."
+  - "CLOSURE (implement skill Commit Flows): set implementation_declared: true; commit with Resolves: rec-6287; VP 6; push; PR; code review; merge on green and code review PROCEED after Benjamin's final-diff word on the hook and security files (Decision 246 cl.4), with every merge-gate condition also checked by hand. Once merged, the build merges its own later PRs with merge_pr."
   - "Report: what was implemented, verification results"
 rollback: Revert the build PR; shell merges are again outside the hook and rest on the hand check.
