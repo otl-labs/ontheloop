@@ -1,0 +1,259 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: agent-own-github-login
+intent: >-
+  Let this repository's cloud threads act under their own write-role GitHub login instead of the operator's admin
+  login (Decision 307 cl.3, rec-6293), so the main ruleset's required checks bind agent merges while the operator keeps
+  admin bypass: the persona-verdict author allowlist admits the configured agent account by numeric user id, then the
+  operator switches the harness login and a fresh thread proves the switch live.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-agent-own-github-login.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6293 (Medium, ws-agents-in-github, merge-gate-binding), the owner
+  Decision 307 cl.7 names. Related, not closed: T4.2 c9 (author allowlist; dated annotation only), rec-2827, rec-6294.
+closes_criteria: []
+cites: [dec:144, dec:205, dec:217, dec:224, dec:264, dec:271, dec:307, dec:83]
+amends: []
+introduces: [gates.agent_user.id]
+scope:
+  - file: scripts/personas/resolve_pr.py
+    action: Modify
+    new_imports: [scripts.session.merge_checks]
+    purpose: >-
+      AGENT_ROLES = {write, maintain, admin}. agent_user_id() reads the gates.agent_user.id row from the checked-out
+      main's docs/contracts/project-configuration.yaml (path from this file, Path(__file__).resolve().parents[2], never
+      the cwd or the PR head) through merge_checks.positive_int_row, imported inside the function so the module's
+      import surface stays stdlib; a missing file, a reason string or null returns None. is_allowlisted gains an
+      author_id argument and admits role_name in ALLOWED_ROLES (unchanged: admin, maintain) or, when role_name is in
+      AGENT_ROLES, author_id > 0 and author_id equal to agent_user_id(); any error still fails closed. _resolved_row
+      passes the author's numeric id; the off-allowlist reason names the agent account.
+  - file: scripts/session/merge_checks.py
+    action: Modify
+    purpose: >-
+      AGENT_USER_ROW = "gates.agent_user.id". The body of verdict_app_id moves into positive_int_row(config_text,
+      row_id) with the same rules and reasons, naming row_id; verdict_app_id(text) returns positive_int_row(text,
+      VERDICT_APP_ROW), so every current caller and reason string is unchanged.
+  - file: scripts/personas/post_verdict.py
+    action: Modify
+    purpose: >-
+      The off-allowlist summary in judge() reads "No persona ran: the pull request author is not an admin, a
+      maintainer or the configured agent account (gates.agent_user.id)."; the title "author not on allowlist" is
+      unchanged.
+  - file: scripts/checks/contracts/validate_project_configuration.py
+    action: Modify
+    new_imports: []
+    purpose: >-
+      Rule (m) covers both id rows: _check_verdict_app_row becomes _check_id_rows over ("gates.verdict_app.app_id",
+      "gates.agent_user.id"), each exactly one row, kind project with a null variable, equal defaults, each null or a
+      positive integer (never a bool); the module docstring's (m) names both rows.
+  - file: docs/contracts/project-configuration.yaml
+    action: Modify
+    purpose: >-
+      (a) New row after gates.verdict_app.app_id: id gates.agent_user.id, kind project, type integer, layers {use: [project_file, built_in_default], by: [otl-205#c2,
+      otl-307#c3]}, basis "Decision 307 clause 3 (threads act under their own write-role login; the persona-verdict author allowlist admits it by
+      numeric user id, which a renamed or reclaimed login cannot match); a user id is public, so the kind is project",
+      applies_when always, homes {local, ci, cloud: project_file}, variable null, exports [], readers
+      [scripts/personas/resolve_pr.py], set_by user, defaults {local: ID, cloud: ID} where ID is the agent account's
+      numeric id (execution step 1), this_repository {current_home: null, note: "no project_file home: this
+      repository's value is this row's default, which the persona-verdict resolve step reads from main; null admits
+      no agent account; it moves to ontheloop/project.yaml with the other gates rows", status: open, owning_item:
+      "T4.40:c33"}, enforcement validate_project_configuration. (b) The
+      header sentence listing the rows whose defaults are values adds gates.agent_user.id beside
+      gates.verdict_app.app_id. (c) amendment_log gains as its first entry {date: "<build date>", semantic_break:
+      false, change_class: field_add, summary: "PLAN-agent-own-github-login (rec-6293, Decision 307 cl.3):
+      gates.agent_user.id row; rule (m) covers it."}. The gated files key is untouched (notice class, Decision 279).
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: >-
+      T4.2 c9's text gains a dated annotation at its end: "[Amendment <build date>, PLAN-agent-own-github-login,
+      rec-6293 (Decision 307 cl.3): the author allowlist also admits the agent account gates.agent_user.id names, by
+      numeric user id and a write, maintain or admin role; the workflow_dispatch half (T4.2 c10, Decision 205 cl.1) is
+      rec-6352's]". Status unchanged.
+  - file: tests/personas/test_resolve_pr.py
+    action: Modify
+    purpose: >-
+      test_configured_agent_login_author_is_allowlisted (rec-6293's acceptance node): agent_user_id patched to the
+      PR author's id 9 and role write gives allowlisted true. test_agent_admission_needs_the_id_and_a_write_role
+      (parametrized): id match with role read, none, 403 or an error, and a different id under the same login, and a
+      None row, each give allowlisted false. test_agent_user_id_reads_the_row_and_fails_closed: a tmp config with an
+      integer row returns it; null, a missing row, a duplicate row, a string and a missing file each return None. The
+      existing ("write", False) case stays and holds with no agent id configured.
+  - file: tests/test_session_merge_checks.py
+    action: Modify
+    purpose: >-
+      test_positive_int_row_reads_the_agent_user_row: positive_int_row reads gates.agent_user.id (null None, 42 to
+      42, a duplicate a reason naming the row) and ignores a gates.verdict_app.app_id row beside it; the existing
+      verdict_app_id tests stay unchanged.
+  - file: tests/personas/test_post_verdict.py
+    action: Modify
+    purpose: The off-allowlist judge() case also asserts the summary names "the configured agent account".
+  - file: tests/checks/contracts/test_validate_project_configuration.py
+    action: Modify
+    purpose: >-
+      test_rule_m_rejects_a_bad_verdict_app_row becomes test_rule_m_rejects_a_bad_id_row, parametrized over both row
+      ids with the same eight mutations (the missing case's needle is "<row id> row is missing"); test_real_contract_passes_rule_m
+      also asserts the agent row's defaults are equal. The file is at 498 of 500 SLOC: the rewrite replaces
+      _drop_app_row and the hard-coded row with a row-id parameter, so it must not grow (relief in execution step 6).
+bundled_recommendations: [rec-6293]
+followon_recs: [rec-6352, rec-6353]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - tests/personas/test_resolve_pr.py::test_configured_agent_login_author_is_allowlisted passes (rec-6293's acceptance)
+  - An author whose numeric id differs from gates.agent_user.id, or whose role is below write, is not allowlisted; admin and maintain authors still are
+  - validate_project_configuration refuses a missing, duplicated, split, non-integer, bool, zero or negative gates.agent_user.id row and passes the real contract
+  - After the operator's switch, a fresh thread's GitHub identity is the configured agent account, its role is write and the main-protection ruleset reports current_user_can_bypass never
+  - An agent-authored pull request after the switch gets a persona-verdict resolution with allowlisted=true
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6293's acceptance node
+    command: bin/venv-python -m pytest "tests/personas/test_resolve_pr.py::test_configured_agent_login_author_is_allowlisted" -q
+    expected: one test passes; red before, since the node does not exist and resolve_pr admits only admin or maintain
+    expected_literals: ["1 passed"]
+    fix_if: the agent author is refused; fix agent_user_id or the is_allowlisted branch, never the test
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: agent-login-author-allowlisted
+  - step: 2
+    phase: pre-deploy
+    action: the allowlist refusals, the shared row reader, the summary text and rule (m)
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_resolve_pr.py tests/test_session_merge_checks.py
+      tests/personas/test_post_verdict.py tests/checks/contracts/test_validate_project_configuration.py -q
+    expected: every test passes, the new refusal, reader, summary and rule (m) cases included
+    expected_literals: [" passed"]
+    fix_if: a refusal admits, the reader accepts a bad row, or a verdict_app_id reason changed; fix the source
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: these four files are the standing mirror suites of the changed sources and run in every tier already; a registry copy would duplicate them
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The agent account exists, accepted its invitation with the Write role, and its numeric id is the row's value (an
+      operator account step before the build PR merges; read with the operator's login, which may read a
+      collaborator's permission)
+    command: >-
+      ID=$(bin/venv-python -c 'from pathlib import Path; from scripts.session import merge_checks as m;
+      print(m.positive_int_row(Path("docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"),
+      m.AGENT_USER_ROW))') && L=$(gh api "user/$ID" --jq .login) && echo "login=$L" &&
+      gh api "repos/otl-labs/ontheloop/collaborators/$L/permission" --jq '"role=" + .role_name'
+    expected: an integer id that resolves to the agent login the operator named, and role=write
+    fix_if: >-
+      None or a lookup 404: the row is unset or wrong; role other than write: the operator re-invites with Write
+      (never Maintain or Admin, Decision 307 cl.1); hold the merge until it reads write
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before
+      hand-off (handoff_policy), started in the background from the top-level session with a 2 h limit
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      After the operator's switch (execution step 9), a fresh thread reads its own identity, role and bypass status;
+      the output is posted as a comment on the proof PR, whose URL is the row's evidence
+    command: >-
+      gh api user --jq '"id=" + (.id|tostring) + " login=" + .login' &&
+      gh api "repos/otl-labs/ontheloop/collaborators/$(gh api user --jq .login)/permission" --jq '"role=" + .role_name' &&
+      gh api repos/otl-labs/ontheloop/rulesets/17117072 --jq '"bypass=" + .current_user_can_bypass'
+    expected: id equals gates.agent_user.id on main, role=write, bypass=never
+    fix_if: >-
+      the operator's login or bypass=always: the switch did not take; the operator reconnects the agent login. Any
+      other role: re-invite with Write. Rollback at any point: the operator reconnects his own login.
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the switch is the operator's account step, taken after the allowlist change is on main so no agent PR wedges
+    after_merge_due_days: 14
+  - step: 6
+    phase: post-deploy
+    action: >-
+      The proof PR, opened under the agent login, gets a persona-verdict resolution that admits it; the persona-verdict
+      run on its head is the evidence
+    command: >-
+      RUN=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?head_sha=$(git rev-parse HEAD)&per_page=1"
+      --jq '.workflow_runs[0].id') && echo "run=$RUN" && gh run view "$RUN" --repo otl-labs/ontheloop --log | grep -m1 "PERSONA-VERDICT head_sha="
+    expected: the PERSONA-VERDICT line names the proof PR's change id with allowlisted=true
+    fix_if: >-
+      allowlisted=false: the row's id does not match the PR author's or the role read failed; read the resolve step's
+      reason in prepared/resolution.json and fix the row or the invitation, never widen the allowlist
+    hermetic: false
+    after_merge: true
+    after_merge_reason: only a pull request authored by the agent login after the switch can show the agent admitted
+    after_merge_due_days: 14
+test_obligations:
+  - source: scripts/personas/resolve_pr.py
+    behavior: the configured agent account is admitted only by numeric id with a write or higher role; everything else fails closed
+    verification_step: 1
+    test_selector: tests/personas/test_resolve_pr.py::test_configured_agent_login_author_is_allowlisted
+    red_green_expectation: red before (no such node; a write-role author is refused), green after
+  - source: scripts/session/merge_checks.py
+    behavior: one positive-integer row reader serves the verdict App id and the agent user id with unchanged reasons
+    verification_step: 2
+    test_selector: tests/test_session_merge_checks.py::test_positive_int_row_reads_the_agent_user_row
+    red_green_expectation: red before (no positive_int_row), green after
+  - source: scripts/personas/post_verdict.py
+    behavior: the off-allowlist summary names the configured agent account
+    verification_step: 2
+    test_selector: tests/personas/test_post_verdict.py
+    red_green_expectation: red before (the summary names only admin or maintainer), green after
+  - source: scripts/checks/contracts/validate_project_configuration.py
+    behavior: rule (m) refuses a bad or missing gates.agent_user.id row as it does the verdict App row
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_rule_m_rejects_a_bad_id_row
+    red_green_expectation: red before (no such node; no rule for the agent row), green after
+  - source: docs/contracts/project-configuration.yaml
+    behavior: the gates.agent_user.id row exists with the rule (m) shape
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_real_contract_passes_rule_m
+    red_green_expectation: red before (rule (m) for the agent row finds it missing once the check lands), green after
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: T4.2 c9 records the widened allowlist
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: a dated prose annotation on a criterion; the roadmap schema checks in the validation tiers cover its shape
+constraints:
+  - No ruleset, Environment, workflow, hook, IAM or credential change; the allowlist widens only to one configured account id with a write or higher role
+  - admin and maintain stay admitted, so rollback is the operator reconnecting his own login, with no code change
+  - The build merge needs the operator's final-diff word (persona-verdict allowlist and merge-gate code, Decision 246 cl.4)
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator sign-off: Benjamin approved the approach ('write the plan') 2026-12-18 14:20Z on /mnt/project-files/agent-identity-followons/rec-6293/PRESENTATION.md. Blind consult: rec-6293/advisor-brief/ADVICE.md beside it (numeric id, keep the role check, reject Maintain because it can manage secrets, cut-over order and probes)."
+  - "Decision-scout r2 (final scope) FLAGS_FOUND; Decisions triaged: 256 of 256; Roadmap items intersected: 6; CONFLICT: 0; RELATED: 5; Serves: NS.9 5/5. CITE: 307, 271, 264, 224, 217, 205, 83. WARN 205 cl.1 (r1 and r2: the dispatch gate admits any User; once agents are write-role users that disagrees with 'a maintainer's own identity'): deferred, since the switch adds no agent power (agents dispatch as the admin operator today); rec-6352 owns it and is filed before the switch. WARN 224 cl.2/cl.7 (r2: this repository's value belongs in ontheloop/project.yaml, which exists): deferred to T4.40 c33, which moves the remaining open rows. The row follows the gates family (the three verdict_source rows and verdict_app keep this repository's value as the registry default, current_home null), because validate_project_configuration rule (l) refuses any gates key in ontheloop/project.yaml while those rows are unread there, so the family moves together. 224 cl.3: the row declares layers by otl-205#c2 and otl-307#c3, as the verdict_app row does. Decision 264 cl.3's native-gate-available condition fires at the switch (agents then merge under an identity without bypass); the merge gate stays in force under Decision 307 cl.4, and relaxing it needs Decision 235's gate, out of scope here. Decision 144 (superseded by 285) stays in cites only because the scout's printed cites= line carries it; it governs nothing here (307 cl.4 reads through Decision 143). r1 SPIRIT NOTE 271 (an 'operator merges any change to the row' claim would be unenforced): the claim is not made; residual: an agent could change the row, but it admits only an id that is already a write collaborator, which only the operator can add."
+  - "Live facts 2026-12-18: thread gh token is the operator's (admin; ruleset 17117072 current_user_can_bypass always); it is a GitHub App user token (empty X-OAuth-Scopes), so workflow-file pushes ride the harness App's permissions and do not change with the login; the harness proxy refuses Actions secrets paths (HTTP 403), so a thread cannot write secrets under either login. persona-verdict.yml installs pyyaml before the resolve step, so the lazy merge_checks import works there."
+  - "Residual (named, shrinks to zero): pull requests the operator's login opened before the switch (20 open on 2026-12-18) stay code-owner-satisfied by their author; an agent push to one touching a CODEOWNERS path could merge without his GitHub approval. Threads finish those as today (his chat word for CODEOWNERS paths); every PR opened after the switch is agent-authored, so CODEOWNERS binds it (the hard block rec-2827 asked for)."
+  - "red_overlap at plan write (2026-12-18T14:5xZ): exit 1, blocked by SLO-breached red rec-6261 (transcript ingest accounting), no shared paths. Deferral: this plan neither touches nor worsens it; its repair stays with its owner (a separate thread, plan PR 3067)."
+  - "Follow-ons filed 2026-12-18: rec-6352 (dispatch gate vs Decision 205 cl.1), rec-6353 (Environments prevent_self_review once agents dispatch). rec-6294 (one persona gate check required by the ruleset) binds only after this switch."
+  - "plan_obligations 2026-12-18: project-configuration.yaml NEAR_CAP (478 of 500 effective lines; the row adds about 14). Relief measured at build: compact amendment_log rows to terse rows first (contract-population.yaml amendment_log_retention), never a raise. test_validate_project_configuration.py 498 of 500 SLOC (see execution step 6). Unbuilt plans also scoping project-configuration.yaml, post_verdict.py or the roadmap (PLAN-human-approval-port, PLAN-persona-entry-egress-onto-resolver, PLAN-settings-job-cap-and-transport, PLAN-persona-chain-onto-resolver and others): whichever builds second rebases. Graduated shards naming the changed test files stay unchanged (kept): persona-verdict-scout-carry-units, persona-findings-actions-lane-units, persona-verdict-fallback-run-units, persona-verdict-fixture-run-units, project-configuration-ambient-trigger, project-configuration-secret-never-tracked, decision-scout-add-route-units, merge-checks-persona-functions, merge-checks-verdict-app-pin, merge-checks-verdicts, plan-critic-draft-route-units."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5edd3b8bc3c73bd9796132e7c2bbf4843e5cabd549c0b7af9e047df0e64f264c"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9bb307a211df6a1b6ac551c78144d8a683a7568b57ed1674ce1d307ea768defd"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Precondition (operator): he has created the agent machine account (2FA on, bio naming it an automated agent he runs), invited it to otl-labs/ontheloop as an outside collaborator with Write, accepted the invitation as the agent, and named its login in the build thread. Read its id with gh api users/<login> --jq .id. Until then the build holds: it never lands a null row, since a null row ships nothing the switch can use."
+  - "merge_checks.py: positive_int_row and AGENT_USER_ROW as scoped; verdict_app_id delegates; existing tests unchanged and green"
+  - "resolve_pr.py: agent_user_id, AGENT_ROLES and the is_allowlisted branch as scoped; post_verdict.py summary text"
+  - "project-configuration.yaml: the row with the id from step 1, the header sentence and the amendment_log entry; validate_project_configuration.py: rule (m) over both rows"
+  - "Tests as scoped; confirm each new node is red on origin/main's sources and green after"
+  - "test_validate_project_configuration.py relief: if the rewrite would pass 500 SLOC, fold the eight mutation lambdas into one table of (mutation, needle) applied through a row-id parameter; never a budget raise"
+  - "ROADMAP T4.2 c9 annotation as scoped"
+  - Execute Verification Plan steps 1-4 -- loop until pass; on unrecoverable failure stop and RCA (Decision 55). Merge needs the operator's final-diff word; no Resolves trailer on the build PR (proof-gated plan)
+  - "After merge (operator, at a quiet moment the coordinator picks): reconnect Claude's GitHub connection to the agent login (claude.ai/connect-github while signed in to GitHub as the agent), then revoke Claude's authorisation on his own GitHub account. Rollback: reconnect his own login."
+  - "A fresh thread runs steps 5 and 6 and opens the proof PR (docs/plans/proof/agent-own-github-login.yaml) under the agent login; its all-PASS merge carries Resolves: rec-6293"
+  - 'Report: what was implemented, verification results, the switch time'
+rollback: >-
+  Before the switch: revert the build PR (admin and maintain stay admitted). After it: the operator reconnects his own
+  login in Claude's GitHub settings; the row and code can stay, since they admit only the agent account.
