@@ -58,30 +58,40 @@ scope:
   - file: .claude/hooks/merge_tripwire.sh
     action: Create
     purpose: >-
-      Pure bash PreToolUse hook (no Python, no subprocess), a tripwire and never a reader. It reads the payload and
-      matches a separate normalised copy: delete every line continuation, both the JSON-escaped form (backslash
-      backslash backslash n) and a raw backslash-newline, then drop every double quote, single quote and backslash.
-      With nocasematch it refuses (exit 2) when that copy holds any of four markers: (1) a gh word (gh preceded by the
-      start, a space or a slash) followed, within one simple command (no ; | & or newline between), by a pr word and
-      then a merge word, whole words (so gh pr view --json mergeable passes); (2) pulls/ followed by non-space
-      characters up to merge (pulls/3/merge, pulls/{n}/ccr/auto_merge); (3) mergePullRequest; (4)
-      enablePullRequestAutoMerge. Every other payload, a non-Bash/Monitor tool included, exits 0 with no output. The
-      refusal names the sanctioned form bin/venv-python -m scripts.session.merge_pr --pr N --sha <40-hex head>
+      Pure bash PreToolUse hook (no Python, no subprocess), a tripwire and never a reader. It does not parse the
+      payload or read tool_name (the ^(Bash|Monitor)$ matcher decides which tool calls reach it); it scans the whole
+      payload text, so a payload reaching it, malformed or not, is refused when the normalised text holds a marker
+      and exits 0 with no output otherwise. Normalisation, on a separate copy, with every bash pattern quoted so a
+      backslash is literal, in this order: delete JSON-escaped line continuations (backslash backslash backslash n)
+      and raw backslash-newlines; delete each JSON-escaped backslash (two backslashes); turn each JSON escape \n and
+      \r and each raw newline into ; and each \t into a space; drop every double quote, single quote and remaining
+      backslash. With nocasematch it refuses (exit 2) when that copy matches any of four markers: (1) the ERE
+      (^|[^a-z0-9_-])gh[[:space:]]([^;|&]*[[:space:]])?pr[[:space:]]([^;|&]*[[:space:]])?merge([^a-z0-9_-]|$), that is
+      a whole word gh after any character other than a letter, digit, underscore or hyphen (so compact JSON's
+      :gh, (gh, ;gh, $(gh, backtick-gh and a later line's gh all count), then whole words pr and merge with no ;, |,
+      & or line break between (so gh pr view --json mergeable and gh pr view 3; git merge main pass); (2)
+      pulls/[^[:space:]]*merge (pulls/3/merge, pulls/{n}/ccr/auto_merge); (3) mergePullRequest; (4)
+      enablePullRequestAutoMerge. The refusal names the sanctioned form bin/venv-python -m scripts.session.merge_pr --pr N --sha <40-hex head>
       [--message-file PATH] [--auto], says text naming these words goes through Read, Grep, Edit or Write or a file,
       and ends with the line HOOK-BLOCK v1 hook=merge_tripwire (rule HB-1). The sanctioned command holds no marker.
     new_imports: []
   - file: tests/hooks/test_merge_tripwire.py
     action: Create
     purpose: >-
-      Runs the real script on json.dumps payloads: test_plain_merge_commands_refused (gh pr merge 3, gh pr  merge 3
-      with two spaces, gh pr -R o/r merge 3 --squash, /usr/bin/gh pr merge 3, gh pr mer''ge 3, gh pr mer then
+      Runs the real script on each payload twice, as json.dumps with default separators and with
+      separators=(',', ':') (the harness's compact form): test_plain_merge_commands_refused (gh pr merge 3, GH PR MERGE
+      3, gh pr  merge 3 with two spaces, (gh pr merge 3), ls;gh pr merge 3, $(gh pr merge 3), backtick-quoted gh pr
+      merge 3, true&&gh pr merge 3, a two-line command ls then gh pr merge 3, gh pr merge 3 ending in a newline, gh
+      then tab pr then tab merge 3, env GH_TOKEN=x gh pr merge 3, gh pr mer then a backslash then ge 3, gh pr then
+      backslash-newline then merge 3, gh pr -R o/r merge 3 --squash, /usr/bin/gh pr merge 3, gh pr mer''ge 3, gh pr mer then
       backslash-newline then ge 3, gh api -X PUT repos/o/r/pulls/3/merge -f sha=X, gh api -X PUT
       repos/{owner}/{repo}/pulls/3/ccr/auto_merge, gh api graphql -f query='mutation { mergePullRequest ... }', the
       same with enablePullRequestAutoMerge, curl -X PUT https://api.github.com/repos/o/r/pulls/3/merge, a Monitor
       payload holding gh pr merge 3: each exits 2 and stderr ends with the marker line and names merge_pr);
       test_other_commands_pass (the sanctioned merge_pr command, git merge origin/main, git merge-base a b, gh pr view
-      3 --json mergeable, gh api repos/o/r/pulls/3 --jq .mergeable, gh pr view 3; git merge main, ls, a Read tool
-      payload: each exits 0 with empty stdout and stderr); test_registered_in_bash_monitor_group (settings.json and
+      3 --json mergeable, gh api repos/o/r/pulls/3 --jq .mergeable, gh pr view 3; git merge main, gh pr view 3 &&
+      git merge main, gh pr checks 3 | grep merge, echo high pr merge, ls, a payload with no tool_name and no
+      marker: each exits 0 with empty stdout and stderr); test_registered_in_bash_monitor_group (settings.json and
       hooks.json list .claude/hooks/merge_tripwire.sh in the ^(Bash|Monitor)$ group).
     new_imports: []
   - file: .claude/settings.json
@@ -125,7 +135,7 @@ followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - "scripts.session.merge_pr sends the REST merge or auto-merge call only when the unchanged merge gate, given the payload the MCP merge tools send, exits 0; on any other exit it sends nothing and exits 2 with the gate's reason."
-  - "A Bash or Monitor command whose text, with line continuations deleted and quotes and backslashes dropped, holds gh ... pr ... merge, pulls/...merge, mergePullRequest or enablePullRequestAutoMerge in any letter case is refused by merge_tripwire.sh with the merge_pr form; the merge_pr command, git merge, git merge-base and read-only gh pr view or gh api reads are not."
+  - "merge_tripwire.sh refuses, with the merge_pr form, a Bash or Monitor payload whose text, normalised as its scope row says (continuations deleted, JSON newline escapes made separators, quotes and backslashes dropped), matches in any letter case: (1) a whole word gh after any character other than a letter, digit, underscore or hyphen, then whole words pr and merge with no ;, |, & or line break between; (2) pulls/ then non-space characters up to merge; (3) mergePullRequest; (4) enablePullRequestAutoMerge. Compact and spaced JSON payloads are judged alike. The merge_pr command, git merge, git merge-base, gh pr view 3 --json mergeable, gh api reads of pulls/N without merge in the path, and gh pr view followed by git merge after ;, && or | pass."
   - "A fresh project thread after merge has merge_tripwire.sh in its synced plugin hooks; its gh api PUT merge of PR 3024 is blocked by the tripwire, and merge_pr --pr 3024 with a 40-hex sha that is not the PR head exits 2 with a merge-gate expectedHeadSha refusal and sends nothing."
 verification_plan:
   - step: 1
@@ -289,10 +299,12 @@ context:
   - "RE-SCOPE (2026-12-18): plan-critique rounds 1-10 below judged the predecessor design, a shell reader inside merge_gate.py claiming 'a merge command the gate cannot read is refused'; each round found another unreadable shell form ($VAR owner, xargs, eval, echo|sh, $G command word). Benjamin judged it frame-locked (14:27Z) and asked for a blind Fable consult (/mnt/project-files/gh-merge-gate/consult-framelock/ADVICE.md): the universal claim was unbounded; it recommended a self-gating merge command plus a coarse marker tripwire whose misses are a stated residual. Benjamin chose that re-scope on a decision card (14:31Z) and added 'agreed, this is temporary until we have the app anyway' (14:32Z). That answer is the round-6 escalation's resolution; the Actions critique on predecessor head ab9e08f1 was superseded unread; this plan's critique continues from round 11 and escalates again on a third blocking finding on one row or at round 16."
   - "Decision-scout round 4 (re-scoped plan) FLAGS_FOUND. CITE: 245, 264, 288, 307, 203, 271, 246, 279, 181 (plus 55, 128). NOTE 181 cl.2 (the 245 Update named only hidden-text merges as residual) fixed: both Updates now name hidden-text merges and code outside the hooks' sight, and point at Decision 307 clause 7's owners. NOTE 100 (a client-side stand-in for the native required checks and rulesets) decided-with-notice: deferred, as Decision 264 cl.3 already accepts the stand-in until agents stop being bypass actors, and Decision 307 cl.4 and cl.7 name this hook as the interim warning; rulesets bind once rec-6293 and rec-6294 land. No SPIRIT flags. Decisions triaged: 256 of 256. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.9 4/5. Round 5 (sidecar residual wording changed, fingerprint moved) FLAGS_FOUND: CITE unchanged; Decision 100 rated WARN (skill step 6 flags a managed-primitive stand-in even when a ruling accepted it), resolved by the deferral above; it retires when rec-6293 and rec-6294 land. No SPIRIT flags. Decisions triaged: 256 of 256. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.9 4/5."
   - "Residuals (Decision 307 binds them: rec-6293, rec-6294, rec-6295, T4.21 c3/rec-2827, rec-6288): a shell merge whose command text hides the markers (a variable or computed path, a query read from a file, a script file, inline code built at run time); a GitHub UI merge; an agent editing merge_pr or calling the REST API from its own code; a push after auto-merge is enabled (Decision 264 cl.6, rec-4624); in_session personas leave no GitHub check to read. The hook cannot bind an admin token (consult 1)."
-  - "Known false refusals (accepted): any Bash or Monitor command whose text holds a marker, such as grep -rn 'gh pr merge' scripts/, a heredoc commit message or file body naming pulls/N/merge or mergePullRequest, or gh pr comment --body 'run gh pr merge'. Remedy: the Grep, Read, Edit and Write tools, git commit -F with a file written by Write, or merge_pr --message-file."
+  - "Known false refusals (accepted): any Bash or Monitor payload whose text holds a marker, the Bash call's description field included, such as gh pr view 3 --search merge, grep -rn 'gh pr merge' scripts/, a heredoc commit message or file body naming pulls/N/merge or mergePullRequest, or gh pr comment --body 'run gh pr merge'. Remedy: the Grep, Read, Edit and Write tools, git commit -F with a file written by Write, or merge_pr --message-file."
   - "Project instructions: the operator's 2026-11-30 ruling tells threads to merge with gh REST squash and, if a hook blocks, to enable auto-merge with PUT .../ccr/auto_merge. After this build both commands are refused by the tripwire; the planner tells Benjamin to change that ruling to merge_pr (he edits the project instructions himself). Until he does, a thread that follows the ruling meets the tripwire's refusal, which names merge_pr."
   - "Assumption (not in main): the auto-merge path .../pulls/N/ccr/auto_merge comes from this harness's gh proxy, which serves gh api -X PUT repos/{owner}/{repo}/pulls/{n}/ccr/auto_merge -f merge_method=squash as a GraphQL-backed operation (the session's GitHub integration notes and the 2026-11-30 ruling). It is not a GitHub REST route; if the harness renames it, merge_pr --auto fails at gh (nothing merges) and the tripwire's pulls/...merge marker still matches the old path."
   - "rec-6287 acceptance, read back from the warehouse 2026-12-17: bin/venv-python -m pytest tests/hooks/test_merge_gate.py::test_gh_rest_merge_is_gated_like_the_mcp_merge -q (VP 3's node)."
+  - "Tripwire probe (2026-12-18): a prototype of the scope row's normalisation and four markers (/mnt/project-files/gh-merge-gate/tripwire_proto.sh, driver proto_test.py) refused all 23 refusal rows and passed all 13 passing rows of the test table, each as both compact and spaced json.dumps payloads (bad 0). Lesson for the build: an unquoted ${T//${BS}n/;} pattern treats the backslash as an escape and matches every letter n; quote every pattern."
+  - "docs/contracts/git-ops.yaml is deliberately unchanged (plan-critique round 11 nit): its merge_step_coverage stays true (it names merge_gate.sh, still unchanged, and delegates residual owners to Decisions 245 and 264, whose dated Updates record merge_pr and the tripwire); the file sits 80 B under its byte cap with nothing compactable, and the predecessor design spent a critique round on fitting an edit there. A later git-ops amendment may add the two paths."
   - "Decision 307 (2026-12-17, amends 217 cl.3 and 83) is live at main: cl.4 keeps the fail-closed merge gates with no agent override until a server-side rule binds the same thing, and cl.7 names this rec-6287 hook as the interim measure."
   - "Hook pattern: rec_writer_tripwire.py is the precedent for a tripwire that is never a control; validate_launch_guard.sh for a bash hook in the ^(Bash|Monitor)$ group printing HOOK-BLOCK v1 on exit 2. tests/hooks/test_hook_block_marker.py derives registered hooks from settings.json and hooks.json, so the new hook's marker is checked there too (VP 4)."
   - "Incident: PR 3024 (squash f9ab3202, head 9e20ddc3) merged 2026-12-16 17:17Z with persona-verdict/plan_critic failure (check run 153629862882) via gh REST; settings.json runs merge_gate.sh only for the mcp__github merge tools."
@@ -446,6 +458,19 @@ gate_rounds:
   - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e033a7c9a88ddb0131c4fb0eb401c5a5f6ec27bf65c4dc98281fb8f5789d35a1"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fc96b121883f56589108d2649fbb83157593dec273a50f33380e35f3539a2c5b"}  # pragma: allowlist secret
   - {gate: wording-check, round: 3, verdict: PASS, digest: 05c0d3607aadd90e05f829995a84e3f7a4155577cc9fcdbf6f7485856f93de86, base: e9f35cc1bed550bed9f88562d652d543dc76a4c4, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 11
+    verdict: REVISE
+    blocking: 2
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155223497360
+    category_consistency: []
+    findings:
+      - {id: "5c:scope[.claude/hooks/merge_tripwire.sh].purpose", severity: blocking, origin: judgement, anchor: "scope[.claude/hooks/merge_tripwire.sh].purpose", subject: "marker 1 missed compact JSON, grouped commands and later lines; now any non-word predecessor, JSON newline escapes made separators, tool_name not read (stated)", disposition: fixed}
+      - {id: "11:acceptance_criteria[2]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[2]", subject: "criterion 2 restated in the hook's exact marker terms, with the passing forms named", disposition: fixed}
+      - {id: "6:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[4]", subject: "context records why git-ops.yaml is left unchanged", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[4]", severity: nit, origin: judgement, anchor: "test_obligations[4]", subject: "table runs compact and spaced JSON, an uppercase row and grouped and later-line forms", disposition: applied-wording}
+      - {id: "5d:context[10]", severity: nit, origin: judgement, anchor: "context[10]", subject: "build report records the observed merge_pr --auto answer", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -459,5 +484,6 @@ execution_steps:
   - "Place the sidecar's three blocks in docs/DECISIONS.md filling the date; regenerate docs/decisions-index.json; run VP 5."
   - "Add graduated shards for VP 1-3 under config/agent/verification_registry/entries/."
   - "CLOSURE (implement skill Commit Flows): set implementation_declared: true; commit with Resolves: rec-6287; VP 6; push; PR; code review; merge on green and code review PROCEED after Benjamin's final-diff word on the hook and security files (Decision 246 cl.4), with every merge-gate condition also checked by hand. Once merged, the build merges its own later PRs with merge_pr."
+  - "Build note (plan-critique round 11): record the observed gh answer to merge_pr --auto in the build report; if the harness route differs from context's assumption, file a rec."
   - "Report: what was implemented, verification results"
 rollback: Revert the build PR; shell merges are again outside the hook and rest on the hand check.
