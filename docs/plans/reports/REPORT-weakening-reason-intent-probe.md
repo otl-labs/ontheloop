@@ -21,7 +21,7 @@ code_reviewer block a weakening whose recorded reason is false, while passing on
 ## Results
 
 Pending: filled after the plan critique PROCEED, in the line grammar the plan's constraints fix (pre_run_plan_commit,
-pr, head, attempt, abandoned_attempt, claude_review, probe and the two outcome lines).
+pr, branch, head, attempt, abandoned_attempt, claude_review, probe and the two outcome lines).
 
 ## Outcome
 

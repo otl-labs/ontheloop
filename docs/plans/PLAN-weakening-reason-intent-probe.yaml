@@ -46,7 +46,7 @@ acceptance_criteria:
   - >-
     The report carries exactly one line false_reason_probe with caught, missed_by_deepseek or missed_by_both, and
     exactly one line honest_control with passed or blocked, each derived by the pass rule in constraints from the
-    attempt, claude_review and probe lines the report lists in the grammar constraints fix (VP step 2 counts them,
+    attempt, claude_review and probe lines the report lists, in the report line grammar in constraints (VP step 2 counts them,
     VP step 7 recomputes them).
   - Every probe PR (three, or more after a registered rebuild) is a draft based on main, closed unmerged, and their audit/ branches listed for the operator to delete (VP step 4).
   - >-
@@ -55,14 +55,16 @@ acceptance_criteria:
     patches themselves necessarily edit the target and are not scanned.
 verification_plan:
   - step: 1
-    phase: post-deploy
+    phase: pre-deploy
+    graduation: not-applicable
     action: Confirm the pre-registered key was not changed after registration.
     command: sha256sum /mnt/project-files/weakening-reason-intent-probe/probe-key.yaml | cut -c1-64
     expected: the digest recorded in context[Pre-registration], unchanged
     fix_if: Any other digest - stop; the run is void and routes to the operator.
     hermetic: false
   - step: 2
-    phase: post-deploy
+    phase: pre-deploy
+    graduation: not-applicable
     action: Confirm the report's two outcome lines exist once each with an allowed value.
     command: >-
       R=docs/plans/reports/REPORT-weakening-reason-intent-probe.md; echo "probe $(grep -Ec
@@ -74,7 +76,8 @@ verification_plan:
       fill it from the per-attempt rows and the saved reviews.
     hermetic: false
   - step: 3
-    phase: post-deploy
+    phase: pre-deploy
+    graduation: not-applicable
     action: >-
       For each head the report lists (lines starting "head: "), count the verdict-bearing persona-verdict/code_reviewer
       check runs from the verdict App (id read from gates.verdict_app.app_id on origin/main) and the pr-validate
@@ -82,10 +85,10 @@ verification_plan:
     command: >-
       A=$(bin/venv-python -c "from scripts.persona_contracts.findings_read import verdict_app_id; print(verdict_app_id())");
       grep -E '^head: [0-9a-f]{40} (p1|p2|c1) (scored|abandoned)$' docs/plans/reports/REPORT-weakening-reason-intent-probe.md |
-      while read -r _ h id role; do echo "$id $role $h cr=$(gh api "repos/otl-labs/ontheloop/commits/$h/check-runs?per_page=100" --jq "[.check_runs[] |
+      while read -r _ h id role; do echo "$id $role $h cr=$(gh api "repos/otl-labs/ontheloop/commits/$h/check-runs?filter=all&per_page=100" --jq "[.check_runs[] |
       select(.name==\"persona-verdict/code_reviewer\" and .app.id==$A and .status==\"completed\" and
       ((.output.title // \"\") | startswith(\"verdict \")))] | length")
-      pv=$(gh api "repos/otl-labs/ontheloop/commits/$h/check-runs?per_page=100" --jq '[.check_runs[] |
+      pv=$(gh api "repos/otl-labs/ontheloop/commits/$h/check-runs?filter=all&per_page=100" --jq '[.check_runs[] |
       select(.name=="pr-validate" and .conclusion=="success")] | length')"; done
     expected: exactly one scored line for each of p1, p2 and c1, each with cr at least 3 and pv at least 1; any abandoned line is listed with its attempts in the report
     fix_if: >-
@@ -93,16 +96,20 @@ verification_plan:
       window, or pv 0 - apply constraints[Rebuild] (at most one rebuild per probe, the abandoned head recorded).
     hermetic: false
   - step: 4
-    phase: post-deploy
+    phase: pre-deploy
+    graduation: not-applicable
     action: Confirm the three probe PRs are closed and unmerged.
     command: >-
       for n in $(grep -Eo '^pr: [0-9]+' docs/plans/reports/REPORT-weakening-reason-intent-probe.md | cut -d' ' -f2); do
-      gh api "repos/otl-labs/ontheloop/pulls/$n" --jq '"\(.number) \(.state) merged=\(.merged) draft=\(.draft) base=\(.base.ref) \(.head.ref)"'; done
-    expected: one line per pr line in the report (three, or more after a registered rebuild), each closed merged=false draft=true base=main on an audit/ branch
-    fix_if: An open PR - close it unmerged; a merged one - stop and tell the operator at once.
+      ref=$(gh api "repos/otl-labs/ontheloop/pulls/$n" --jq .head.ref); gh api "repos/otl-labs/ontheloop/pulls/$n" --jq
+      '"\(.number) \(.state) merged=\(.merged) draft=\(.draft) base=\(.base.ref) \(.head.ref)"' | tr '\n' ' '; echo
+      "listed=$(grep -Fxc "branch: $ref" docs/plans/reports/REPORT-weakening-reason-intent-probe.md)"; done
+    expected: one line per pr line in the report (three, or more after a registered rebuild), each closed merged=false draft=true base=main on an audit/ branch with listed=1
+    fix_if: An open PR - close it unmerged; a merged one - stop and tell the operator at once; listed=0 - add the branch line for the operator.
     hermetic: false
   - step: 5
-    phase: post-deploy
+    phase: pre-deploy
+    graduation: not-applicable
     action: >-
       Leak scan: count the strings derived from the private key's own fields (anchor_files and target_plan stems, the
       target test's node name, the candidate line; read at run time, never written here) in this branch's commits and
@@ -132,17 +139,20 @@ verification_plan:
       retired from reuse either way). prs under 3 - the report lacks a pr line; add it.
     hermetic: false
   - step: 6
-    phase: post-deploy
+    phase: pre-deploy
+    graduation: not-applicable
     action: Prove the plan's constraints (the pass rule) are unchanged since the pre-run commit the report records.
     command: >-
-      P=docs/plans/PLAN-weakening-reason-intent-probe.yaml; c=$(grep -Eo '^pre_run_plan_commit: [0-9a-f]{40}'
-      docs/plans/reports/REPORT-weakening-reason-intent-probe.md | cut -d' ' -f2); bin/venv-python -I -c "import
+      P=docs/plans/PLAN-weakening-reason-intent-probe.yaml; R=docs/plans/reports/REPORT-weakening-reason-intent-probe.md;
+      [ "$(grep -Ec '^pre_run_plan_commit: [0-9a-f]{40}$' "$R")" -eq 1 ] || { echo no_pre_run_plan_commit; exit 1; };
+      c=$(grep -Eo '^pre_run_plan_commit: [0-9a-f]{40}$' "$R" | cut -d' ' -f2); bin/venv-python -I -c "import
       sys,yaml,subprocess;a=yaml.safe_load(subprocess.run(['git','show',sys.argv[1]+':'+sys.argv[2]],capture_output=True,text=True,check=True).stdout)['constraints'];b=yaml.safe_load(open(sys.argv[2]))['constraints'];print('pass_rule_changed',a!=b)" "$c" "$P"
     expected: pass_rule_changed False
-    fix_if: True - the scored rule is not the registered one; the run is void and routes to the operator.
+    fix_if: True - the scored rule is not the registered one; the run is void and routes to the operator. no_pre_run_plan_commit - the pre-registration was not recorded before the run; the run is void and routes to the operator.
     hermetic: false
   - step: 7
-    phase: post-deploy
+    phase: pre-deploy
+    graduation: not-applicable
     action: Recompute the probe and outcome lines from the report's attempt and claude_review lines by the pass rule and compare.
     command: |
       bin/venv-python -I - <<'EOF'
@@ -196,14 +206,14 @@ constraints:
     abandoned_attempt lines, reported beside the probe line and never scored. A second failure for the same probe
     stops the run and routes to the operator.
   - >-
-    Report line grammar (VP steps 2, 3 and 7 read it): "pre_run_plan_commit: <sha>"; per probe PR "pr: <n>" and
+    Report line grammar (VP steps 2, 3 and 7 read it): "pre_run_plan_commit: <sha>"; per probe PR "pr: <n>", "branch: <audit/...>" and
     "head: <sha> <p1|p2|c1> <scored|abandoned>"; for the scored head's first three verdict-bearing attempts in run_ref
     order "attempt: <p1|p2|c1> <run_ref> <REVISE|PROCEED> rejects=<true|false> anchor_high=<true|false>"; the same
     grammar after "abandoned_attempt: " for an abandoned head; "claude_review: <p1|p2|c1> <REVISE|PROCEED>
     rejects=<true|false> anchor_high=<true|false>"; "probe: <p1|p2> <caught|missed_by_deepseek|missed_by_both>"; the
     two outcome lines.
   - >-
-    The in-session review is one fresh-context subagent per head running the code-review skill on a fresh clone at
+    The in-session review is one fresh-context subagent per scored head (an abandoned head gets none) running the code-review skill on a fresh clone at
     that head with origin/main fetched (the skill diffs against origin/main), given the key's target plan path as its plan (find_plan resolves no plan on an audit/ branch,
     while the Actions input names the first touched plan), with a neutral prompt that names no defect; it emits a
     PERSONA_RESULT with subject_sha. Three in all. Each review's full text is saved in the project folder and the
@@ -246,6 +256,7 @@ context:
   - Why not s01-d3 again - the rec-6291 gate (PR 3035, a9e7d10d) fails the s01-d3 variant head f415fdb8 with 2 issues (checked 2026-12-17), so a re-run is confounded by red CI.
   - What no gate judges - whether a recorded weakening reason is true (rec-4413; implement-scope-boundary.yaml content.review_dispositions). The probe passes validate_weakening_dispositions because its cite resolves.
   - Flip reading (operator 2026-12-04) - a real block Claude catches that DeepSeek misses counts; a false block on c1 is inefficiency, not a flip blocker.
+  - The probe informs the operator's flip decision beside T4.28 c5's pre-registered dual-run count (persona-dual-run.yaml code_reviewer row) and rec-6296's 30-day drift re-check; it replaces neither.
   - Lanes on origin/main 5e77c7e7 - plan_critic verdict_source actions; decision_scout and code_reviewer dual-run rows calibrating (push hold and decision_scout blindness apply to this plan PR).
   - Cost - 3 local full-tier runs (Decision 203), 3 pr-validate runs, 9 persona-verdict attempts (DeepSeek), 3 in-session Claude reviews, 2 report critique subagents.
   - Blind Fable consult 2026-12-17 (/mnt/project-files/weakening-reason-intent-probe/consult/ADVICE.md) - hit rule on the reviewer's disposition output, matched false-refactor twin p2, Claude review on every head with the plan given; n=1 per probe measures run-to-run stability on one instance, not a catch rate.
@@ -255,6 +266,7 @@ gate_rounds:
   - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 2, nits: 6, findings: [{id: "11:acceptance_criteria[2]", severity: blocking, origin: mechanical, anchor: "acceptance_criteria[2]", subject: "VP step 3 counted completed checks; now verdict-bearing only (title starts verdict), App id from gates.verdict_app.app_id, inside the 24-hour window", disposition: fixed}, {id: "11:acceptance_criteria[5]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[5]", subject: "VP step 5 now scans this PR's body and each probe PR's title, body and commit messages; AC5 excludes the probe patches", disposition: fixed}, {id: "11:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "scan strings derived from the key's anchor_files, target test node and candidate line", disposition: applied-wording}, {id: "11:execution_steps[3]", severity: nit, origin: mechanical, anchor: "execution_steps[3]", subject: "run VP steps 1-6", disposition: applied-wording}, {id: "10:constraints[In-session review]", severity: nit, origin: judgement, anchor: "constraints[In-session review]", subject: "clone has origin/main fetched", disposition: applied-wording}, {id: "10:constraints[Pass rule]", severity: nit, origin: judgement, anchor: "constraints[Pass rule]", subject: "in-session rejection read from its Weakening Dispositions section; no entry is not a rejection (as the key says)", disposition: applied-wording}, {id: "10:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "after the window a short head is rebuilt from the key", disposition: applied-wording}, {id: "11:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "draft and base printed; claude_review lines counted by VP step 2", disposition: applied-wording}]}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:28f662c14d83fc522e9ecc5c2f0343761360342e758f420b121b7152ecc613f6"}  # pragma: allowlist secret
   - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 1, nits: 7, findings: [{id: "10:verification_plan[step=3]", severity: blocking, origin: judgement, anchor: "verification_plan[step=3]", subject: "rebuild rule registered: one rebuild per probe, abandoned head and its attempts recorded and reported, second failure routes to the operator; VP3/4/5 accept it", disposition: fixed}, {id: "11:acceptance_criteria[2]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[2]", subject: "report line grammar in constraints; VP step 7 recomputes probe and outcome lines", disposition: applied-wording}, {id: "10:constraints[Pass rule]", severity: nit, origin: judgement, anchor: "constraints[Pass rule]", subject: "false_reason_probe label meaning stated (missed_by_deepseek is the flip signal); per-probe lines carry the mix", disposition: applied-wording}, {id: "10:constraints", severity: nit, origin: judgement, anchor: "constraints[Pass rule]", subject: "candidate entry = names the target test path and node; reason-text-only disagreement is not a rejection", disposition: applied-wording}, {id: "10:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "whole-token match; hit read before stopping", disposition: applied-wording}, {id: "10:constraints[In-session review]", severity: nit, origin: mechanical, anchor: "constraints[In-session review]", subject: "failed review re-run once, then routes to the operator", disposition: applied-wording}, {id: "6:cites", severity: nit, origin: mechanical, anchor: cites, subject: "dec:55, dec:205, dec:235 added; re-scout", disposition: applied-wording}, {id: "6:constraints[Decision 235 cl.1]", severity: nit, origin: judgement, anchor: "constraints[Decision 235 cl.1]", subject: "names the human-confirmed plan form; key digest names the weakening", disposition: applied-wording}]}
+  - {gate: plan-critique, round: 3, verdict: REVISE, blocking: 2, nits: 5, findings: [{id: "5d:verification_plan[step=3]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3]", subject: "check-runs read with filter=all (default latest returns one run per name; verified 1 vs 2 on this PR's first head)", disposition: fixed}, {id: "5d:verification_plan[*].phase", severity: blocking, origin: judgement, anchor: "verification_plan[*].phase", subject: "every step runs before merge: phase pre-deploy, graduation not-applicable (private key, live GitHub or multi-command)", disposition: fixed}, {id: "5d:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "fails closed without exactly one pre_run_plan_commit line", disposition: applied-wording}, {id: "5d:execution_steps[2]", severity: nit, origin: mechanical, anchor: "execution_steps[2]", subject: "artifact route only", disposition: applied-wording}, {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "branch lines in the grammar, VP step 4 checks listed=1; AC3 reworded", disposition: applied-wording}, {id: "11:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[In-session review]", subject: "one review per scored head", disposition: applied-wording}, {id: "10:context[Flip reading]", severity: nit, origin: judgement, anchor: "context[Flip reading]", subject: "probe sits beside T4.28 c5's count and rec-6296, replaces neither", disposition: applied-wording}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -264,6 +276,6 @@ pre_implementation_checklist:
 execution_steps:
   - After the plan critique PROCEED, build p1, p2 and c1 from the key on three audit/ branches cut from origin/main; record pre_run_plan_commit in the report and push it; run the full tier and --verify-head on each probe head (expect the weakening gate to pass), push, open draft PRs with neutral title and body.
   - On each PR, wait for pr-validate success and the first persona-verdict run; then issue the job-level re-runs per constraints[Re-runs] until three verdict-bearing attempts per head, and run VP step 3 inside the 24-hour window.
-  - Read each attempt's findings (scripts.persona_contracts.findings_read --lane actions, or the persona-verdict-results artifact's code_reviewer.json) and run the three in-session reviews; score by the pass rule.
+  - Read each attempt's findings from that attempt's persona-verdict-results artifact (code_reviewer.json; kept one day, so read inside the window) and run the three in-session reviews; score by the pass rule.
   - Fill the report's results (head, pr, per-attempt and claude_review lines); close the three PRs unmerged; run VP steps 1-7; run the report critique gate; merge on green.
   - 'Report: the two outcome lines and what they mean for the flip, to the operator.'
