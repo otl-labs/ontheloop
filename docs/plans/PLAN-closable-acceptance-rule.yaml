@@ -12,6 +12,7 @@ intent: >-
   the rest (rec-6321) and bind the rule at the writer (rec-6322).
 plan_type: IMPLEMENTATION
 verification_tier: V2
+implementation_declared: true
 plan_path: docs/plans/PLAN-closable-acceptance-rule.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6320 (Medium, ws-release-prep), first child of rec-4001's split
@@ -26,33 +27,39 @@ scope:
     purpose: >-
       (a) One private helper strips a wrapping backtick pair; the require_decidable leg, the require_discrimination leg
       (_classify_non_discriminating receives the stripped command: rec-4046, a backtick-wrapped lone grep is refused
-      like an unwrapped one) and the new leg all use it. (b) Public registered_probe_error(probe: object) -> str | None:
+      like an unwrapped one) use it; the new leg does not (see (e)). (b) Public registered_probe_error(probe: object) -> str | None:
       None when probe is a non-empty str that _control_segments splits into exactly one segment carrying a token that
-      matches _ASSERT_FLAG_RE; otherwise a one-line reason. (c) Public is_pure_node_id_command(cmd: str) -> bool, three
-      conditions on the stripped command: scripts.backlog_health.probe.is_pytest_command(cmd);
-      scripts.rec_trailer_acceptance_junit.classify_grammar(cmd).arm == GRAMMAR_SINGLE_NODE_CHAIN (the pair the trailer
-      census uses to pick the junit route, scripts/rec_trailer_acceptance.py census, so the node-id grammar is not
-      defined twice); and pytest is the invocation in command position, from a private helper over the shlex tokens:
+      matches _ASSERT_FLAG_RE; otherwise a one-line reason. (c) Public is_pure_node_id_command(cmd: str) -> bool, two
+      conditions on the command as given (never stripped): scripts.rec_trailer_acceptance_junit.classify_grammar(cmd).arm ==
+      GRAMMAR_SINGLE_NODE_CHAIN (the census's junit-route grammar, scripts/rec_trailer_acceptance.py census, so the
+      node-id grammar is not defined twice); and pytest is the invocation in command position, from a private helper over the shlex tokens:
       token 0's basename is pytest, or token 0's basename is a Python interpreter (python, python3, python3.N or
-      venv-python) and tokens 1-2 are -m pytest; a leading NAME=value assignment fails it. The third condition is
-      needed because the pair alone also admits a non-pytest command that mentions pytest and a node id (grep -q pytest
+      venv-python) and tokens 1-2 are -m pytest; a leading NAME=value assignment fails it. The command-position condition
+      implies the census's other predicate (scripts.backlog_health.probe.is_pytest_command, a bare pytest word search),
+      so that predicate is not imported: the sandbox-runner-test-deps guard follows imports transitively, and reaching
+      scripts.backlog_health from acceptance_lint arms two workflows that install no test requirements (plan amendment
+      2026-12-17, build defect report). The command-position condition is needed because the census pair alone also
+      admits a non-pytest command that mentions pytest and a node id (grep -q pytest
       tests/x.py::test_y, echo pytest tests/x.py::test_y, grep -q tests/x.py::test_y pytest.log all classify
       single_node_chain on main); the rule therefore admits a strict subset of the census junit route's shapes. The
-      imports use the leaf form (from scripts.backlog_health.probe import is_pytest_command; from
-      scripts.rec_trailer_acceptance_junit import GRAMMAR_SINGLE_NODE_CHAIN, classify_grammar): importing the
-      scripts.backlog_health package would pull its whole closure into validate_pre_glob_closure. (d) Private _registered_probes(source: str) -> tuple[str, ...]: the
+      import is from scripts.rec_trailer_acceptance_junit import GRAMMAR_SINGLE_NODE_CHAIN, classify_grammar. (d) Private _registered_probes(source: str) -> tuple[str, ...]: the
       acceptance_probes list of the entry whose canonical_id equals source, read through
       scripts.ops_portal.rec_write_guidance.load_source_registry() (no new registry loader), keeping only probes for
-      which registered_probe_error returns None; an unknown source or an entry without the key gives (). (e)
+      which registered_probe_error returns None; an unknown source, an entry without the key, or a key whose value
+      is null or not a list gives (). (e)
       lint_acceptance_command gains keyword closable_for_source: Optional[str] = None. None keeps every existing caller
-      byte-for-byte unchanged. Set, after the python -c ban: the stripped command passes this leg when
+      byte-for-byte unchanged. Set, after the python -c ban, the leg reads the command as given, never stripped: a command wrapped in a backtick pair
+      is refused with a message to drop the backticks, because the closure reads the raw text, where the wrapping
+      decides the verdict by token position (the census runs classify_grammar on the raw acceptance: a node id that
+      ends the command carries the closing backtick and resolves absent, then unmeasurable; one followed by another
+      token stays clean and can hold; a wrapped probe is shell command substitution). Otherwise the command passes this leg when
       is_pure_node_id_command holds, or when it is exactly one control segment whose shlex tokens start with the tokens
       of one of _registered_probes(source); otherwise it returns (False, msg) with msg starting "ERROR: acceptance is
       not closable for source '<source>'", naming the two admitted shapes and that source's registered probes (or
-      "none registered"). The imports in (c) and (d) are function-local: scripts.rec_trailer_acceptance imports this
-      module at module scope, and the scripts.backlog_health package init loads modules that reach it. Stays under 500
+      "none registered"). The imports in (c) and (d) are function-local, keeping the module's import surface light and
+      load_source_registry patchable in tests. Stays under 500
       SLOC (207 SLOC on main, headroom 293).
-    new_imports: [scripts.ops_portal.rec_write_guidance, scripts.backlog_health.probe, scripts.rec_trailer_acceptance_junit]
+    new_imports: [scripts.ops_portal.rec_write_guidance, scripts.rec_trailer_acceptance_junit]
   - file: config/agent/data_quality/source_registry.yaml
     action: Modify
     purpose: >-
@@ -72,9 +79,11 @@ scope:
   - file: scripts/checks/ops_governance/check_source_registry.py
     action: Modify
     purpose: >-
-      After loading the registry, every entry that carries acceptance_probes must hold a list, and each element must
-      pass acceptance_lint.registered_probe_error; each miss appends one violation naming the canonical_id, the index
-      and the reason, and fails the check like an unregistered literal does. The check stays pre=True with
+      After loading the registry, every entry that has the acceptance_probes key (tested as 'acceptance_probes' in
+      entry, so a null value is examined) must hold a list: a null or non-list value is one violation naming the
+      canonical_id, index '-' and the reason; otherwise each element must pass acceptance_lint.registered_probe_error.
+      Each miss appends one violation naming the canonical_id, the index and the reason, and fails the check like an
+      unregistered literal does. The check stays pre=True with
       pre_globs=None (ungated), so a registry-only change still runs the shape check, which no diff-selected test would
       (validate_test_count_coupling's history: a YAML-only change selects no test). The examined count and its unit
       are unchanged; the pass line also prints the number of probes checked.
@@ -84,14 +93,15 @@ scope:
     purpose: >-
       test_registered_probe_or_node_ids_only (rec-6320's acceptance node), parametrized over a fixture registry
       (load_source_registry patched in scripts.ops_portal.rec_write_guidance): admitted - one node id with -q; two node
-      ids in one pytest command; a backtick-wrapped node-id command; the source's own probe with trailing arguments.
-      refused - a lone grep; a grep chain; a leading ! negation; two pytest node commands joined by &&; a -k selector;
+      ids in one pytest command; the source's own probe with trailing arguments.
+      refused - a backtick-wrapped node-id command; a backtick-wrapped registered probe; a lone grep; a grep chain; a leading ! negation; two pytest node commands joined by &&; a -k selector;
       a grep whose argument looks like tests/x.py::y (not a pytest command); grep -q pytest tests/x.py::test_y; echo
       pytest tests/x.py::test_y; grep -q tests/x.py::test_y pytest.log; a NAME=value-prefixed pytest node command;
       another source's probe; a probe-shaped command for an unknown source. test_malformed_registered_probe_never_admits: a fixture entry whose probes are a
-      two-segment command and a command with no --assert token admits neither. test_closable_omitted_leaves_existing_verdicts_intact:
+      two-segment command and a command with no --assert token admits neither, and entries whose acceptance_probes is
+      null or a string admit nothing. test_closable_omitted_leaves_existing_verdicts_intact:
       the existing verdicts for a lone grep, a node id and a negated grep are unchanged when the keyword is absent.
-      test_machine_filer_templates_are_closable, parametrized over the eight conforming filer sites, each sample taken
+      test_machine_filer_templates_are_closable, parametrized over the eight shape-conforming filer sites, each sample taken
       from the filer's own field builder or acceptance helper and checked against the real registry:
       derived_list_recs (code-smell), the append_only_census_recs ledger constant (decision_census), reversal_reviews
       (reversal_review), actions_capacity_alarm (actions_capacity), ci_rca_gauges._build_dedup_effectiveness_fields
@@ -111,8 +121,9 @@ scope:
   - file: tests/checks/ops_governance/test_check_source_registry.py
     action: Modify
     purpose: >-
-      TestCheckSourceRegistry::test_malformed_acceptance_probe_fails (a fixture registry with a no---assert probe and a
-      two-segment probe fails the check and names both) and
+      TestCheckSourceRegistry::test_malformed_acceptance_probe_fails (a fixture registry with a no---assert probe, a
+      two-segment probe, an acceptance_probes: null entry and a string-valued entry fails the check and names all four,
+      the last two with index '-') and
       TestCheckSourceRegistry::test_real_registry_acceptance_probes_are_well_formed (the repository registry passes the
       probe shape check).
     new_imports: []
@@ -127,33 +138,34 @@ scope:
   - file: scripts/checks/verification/_manifest.py
     action: Modify
     purpose: >-
-      Adds "scripts/backlog_health/probe.py" and "scripts/rec_trailer_acceptance_junit.py" to the pre_globs of the
-      Entries whose import closure reaches scripts/ops_portal/acceptance_lint.py (validate_differential_gate_baseline,
-      validate_graduated_rerun_plan_readers, validate_hermeticity_flags, validate_verification_registry), so a change
-      to either new import still runs them in the fast tier (validate_pre_glob_closure requires it).
+      Adds "scripts/rec_trailer_acceptance_junit.py" to the pre_globs of the Entries whose import closure reaches
+      scripts/ops_portal/acceptance_lint.py, so a change to the new import still runs them in the fast tier.
+      validate_pre_glob_closure is the oracle for the set: the Entries it names today are
+      validate_differential_gate_baseline, validate_graduated_rerun_plan_readers, validate_hermeticity_flags and
+      validate_verification_registry, and the build adds the glob to whatever Entries it names at build time.
     new_imports: []
   - file: tests/checks/verification/test__manifest.py
     action: Modify
     purpose: >-
-      TestGatedEntryInputClosures::test_acceptance_lint_importers_cover_its_closure_imports, parametrized over the four
-      Entries above: both new globs are in the Entry's pre_globs.
+      TestGatedEntryInputClosures::test_acceptance_lint_importers_cover_its_closure_imports, parametrized over the
+      Entries scope[7] adds the glob to: the new glob is in the Entry's pre_globs.
     new_imports: []
   - file: scripts/checks/deps/_manifest.py
     action: Modify
     purpose: >-
-      The same two globs added to validate_presubmit_tool_pin_escalation's pre_globs, for the same reason.
+      The same glob added to validate_presubmit_tool_pin_escalation's pre_globs, for the same reason.
     new_imports: []
   - file: tests/checks/deps/test__manifest.py
     action: Modify
     purpose: >-
-      TestGatedEntryInputClosures::test_presubmit_tool_pin_escalation_covers_the_acceptance_lint_imports: both new globs
-      are in validate_presubmit_tool_pin_escalation's pre_globs.
+      TestGatedEntryInputClosures::test_presubmit_tool_pin_escalation_covers_the_acceptance_lint_imports: the new glob is
+      in validate_presubmit_tool_pin_escalation's pre_globs.
     new_imports: []
 bundled_recommendations: [rec-6320, rec-4046]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - "lint_acceptance_command(cmd, closable_for_source=s) admits exactly a pure pytest node-id command or one segment starting with a probe registered on s; every other shape, and another source's probe, is refused with a message naming both admitted shapes."
+  - "lint_acceptance_command(cmd, closable_for_source=s) admits exactly an unwrapped pure pytest node-id command or one unwrapped segment starting with a probe registered on s; every other shape, a command wrapped in a backtick pair and another source's probe are refused with a message naming both admitted shapes."
   - "Without closable_for_source every existing caller's verdict is unchanged except rec-4046's (a backtick-wrapped lone grep now fails discrimination); the writer and the literal lint do not use the keyword yet (rec-6322)."
   - "Seven source registry entries carry acceptance_probes, and check_source_registry fails on a malformed probe in the fast tier."
   - "The eight conforming machine filer sites pass the rule against the real registry; the fifteen other filer paths are listed for rec-6321."
@@ -237,7 +249,7 @@ verification_plan:
     fix_if: an existing node fails; fix the code, never the pinned assertion
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-5 graduate the new behaviour.
+    graduation_waiver_reason: The five suites named in the command already run in the fast and full tiers; steps 1-5 graduate the new behaviour.
   - step: 7
     phase: pre-deploy
     action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
@@ -249,12 +261,12 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
   - step: 8
     phase: pre-deploy
-    action: The fast-tier Entries whose import closure reaches acceptance_lint.py are gated on its two new imports.
+    action: The fast-tier Entries whose import closure reaches acceptance_lint.py are gated on its new scripts/ import.
     command: >-
       bin/venv-python -m pytest
       "tests/checks/verification/test__manifest.py::TestGatedEntryInputClosures::test_acceptance_lint_importers_cover_its_closure_imports"
       "tests/checks/deps/test__manifest.py::TestGatedEntryInputClosures::test_presubmit_tool_pin_escalation_covers_the_acceptance_lint_imports" -q
-    expected: exit 0; red before (both nodes absent, and on main neither glob is in those pre_globs)
+    expected: exit 0; red before (both nodes absent, and on main the glob is in none of those pre_globs)
     fix_if: a node fails; add the glob to the Entry, never drop the assertion
     hermetic: true
     expected_literals: []
@@ -277,12 +289,12 @@ test_obligations:
     test_selector: tests/checks/ops_governance/test_check_source_registry.py::TestCheckSourceRegistry::test_malformed_acceptance_probe_fails
     red_green_expectation: red before (node absent; the check ignores the key), green after
   - source: scripts/checks/verification/_manifest.py
-    behavior: the four Entries reaching acceptance_lint.py run when either new import changes
+    behavior: the four Entries reaching acceptance_lint.py run when the new import changes
     verification_step: 8
     test_selector: "tests/checks/verification/test__manifest.py::TestGatedEntryInputClosures::test_acceptance_lint_importers_cover_its_closure_imports"
     red_green_expectation: red before (node absent; globs absent), green after
   - source: scripts/checks/deps/_manifest.py
-    behavior: validate_presubmit_tool_pin_escalation runs when either new import changes
+    behavior: validate_presubmit_tool_pin_escalation runs when the new import changes
     verification_step: 8
     test_selector: "tests/checks/deps/test__manifest.py::TestGatedEntryInputClosures::test_presubmit_tool_pin_escalation_covers_the_acceptance_lint_imports"
     red_green_expectation: red before (node absent; globs absent), green after
@@ -304,7 +316,7 @@ context:
   - "fork: Decision 117 scout NOTE, the new closability test sits outside the leash rec-5866 kept on acceptance_lint.py and its tests | chosen: append tests/ops_portal/test_acceptance_closable.py to capabilities.yaml boundary_patterns | class: consistency-only | precedent: Decision 117 | precedent_kind: decision | reversible: yes | persisted: config/agent/executor/capabilities.yaml boundary_patterns, beside rec-5866's rows; an append is approval-routing.yaml's exempt tightening"
   - "fork: Decision 301 cl.4 (one list) WARN, each conforming filer keeps its probe prefix as a code literal beside the registry's copy | chosen: defer to rec-6321, widened to make every machine filer read its probe from its registry entry; until then test_machine_filer_templates_are_closable holds the two equal | class: asked | precedent: none | precedent_kind: none | reversible: yes | persisted: rec-6321 context and acceptance (operator answer, Release Prep thread, 2026-12-17 20:47Z: please defer)"
   - "Decision 185 SPIRIT NOTE (deferred to rec-6322, written into its context 2026-12-17): acceptance_probes widens what the rule admits but source_registry.yaml is no boundary_patterns path, so once rec-6322 binds the rule an executor edit to the registry could admit a new probe. No effect here (the rule is unbound); rec-6322 decides how the probe list is leashed before binding."
-  - "red_overlap at plan write (2026-12-17T20:29Z): exit 1, blocked by the SLO-breached red rec-6261 (transcript ingest accounting, 50 h, no shared paths). Deferral: this plan neither touches nor worsens it; its repair stays with its owner."
+  - "red_overlap at plan write (2026-12-17T20:29Z): exit 1, blocked by the SLO-breached red rec-6261 (transcript ingest accounting, 50 h, no shared paths). Deferral: this plan neither touches nor worsens it; its repair stays with its owner. The build re-runs red_overlap at start and is dispatched only once rec-6261 closes or the operator dispenses the Decision 226 cl.4 halt."
   - "Unbuilt plans scoping the same files (found at planning): PLAN-batched-main-validate-vehicle.yaml (source_registry.yaml, check_source_registry.py and its tests), PLAN-dispatched-loop-liveness-floor.yaml (source_registry.yaml), PLAN-bootstrap-trusted-pr-plan.yaml (scripts/checks/verification/_manifest.py), PLAN-settings-job-cap-and-transport.yaml (both _manifest.py files), PLAN-telemetry-content-edit-hook.yaml (capabilities.yaml); whichever builds second rebases."
   - "Split (2026-12-17, Decision 247, first split): rec-4001 -> rec-6319 (rec write guidance from the contract; no order edge), rec-6320 (this plan), rec-6321 (remaining machine filer templates; depends on rec-6320), rec-6322 (writer and literal-lint binding; depends on rec-6321); follow-on rec-6323 (backlog census reads the one rule; depends on rec-6322). rec-4001 depends on the four children and closes on rec-6322's node."
   - "Operator choice (Release Prep thread 'Give writers a source of truth', decision card answered 2026-12-17 20:15Z): recs closed by a merge use pytest ::node_id commands only; machine filers keep a declared probe, recorded once on their source registry entry. 'Write the plan' given 20:15Z. Blind consult (Fable) and approach: /mnt/project-files/writer-acceptance/."
@@ -313,7 +325,7 @@ context:
   - "Shared sources: ci_rca (the gauge filer and the ci-rca agent) and code-smell (derived_list_recs and agents). A probe registered on a source is open to every writer of that source; accepted, since the card puts the record on the source entry."
   - "Overlaps (rebase-level, whichever builds second rebases): rec-6111 collapses the canonical_id loaders and rec-6115/rec-6308/rec-6311 move and split source_registry.yaml; this plan reads only through load_source_registry and role('source_registry'). rec-6319 edits rec_write_guidance.py's guidance builder, not load_source_registry."
   - "Graduated shards kept unchanged (their nodes keep passing; this plan only adds nodes beside them): acceptance-lint-decidable-and-quote-aware, acceptance-probe-discrimination-refused, actions-capacity-evaluator-and-steps, backlog-health-package-suite, source-registry-guard-producer-scan, vp-replay-registered-in-both-tiers."
-  - "Notice-class file changed (approval-routing.yaml notice): config/agent/data_quality/source_registry.yaml. No gated file. No Lambda-packaged file (scripts.lambda_manifest --list-patterns lists none of the scope)."
+  - "Notice-class file changed (approval-routing.yaml notice): config/agent/data_quality/source_registry.yaml. One gated key touched: capabilities.yaml boundary_patterns, by approval-routing.yaml's exempt pure append (the rec-6320 comment stays inline on the appended line). No Lambda-packaged file (scripts.lambda_manifest --list-patterns lists none of the scope)."
   - "rec-4046 repaired at planning (read back 2026-12-17): file scripts/executor/acceptance_lint.py -> scripts/ops_portal/acceptance_lint.py (moved by rec-5866, which made rec_relevance read stale_target), acceptance -> the step 3 node; tagged ws-release-prep."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0256a1184c0ad960b380bb48b05322ffab0b8ee58dd993a5a848a3deab2e2335"}
@@ -342,6 +354,51 @@ gate_rounds:
       - {id: "5d:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "build keeps an empty or whitespace-only acceptance at its existing (True, None) verdict with the keyword set, and adds a test row pinning it", disposition: build-note}
       - {id: "5b:scope[7].purpose", severity: nit, origin: mechanical, anchor: "scope[7].purpose", subject: "globs attributed to validate_pre_glob_closure; overlap attributed to planning", disposition: applied-wording}
       - {id: "12c-1:scope[3].purpose", severity: nit, origin: mechanical, anchor: "scope[3].purpose", subject: "build adds a non-str element and an empty string to the malformed-probe fixtures in both test files (registered_probe_error's non-str and empty branches)", disposition: build-note}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/154743286147
+    findings:
+      - {id: "5d:verification_plan[8].command", severity: nit, origin: judgement, anchor: "verification_plan[8].command", subject: "build runs validate --pre before VP 8 and adds the junit glob to any further Entry validate_pre_glob_closure names, in the same manifest and test files", disposition: build-note}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "function-local import rationale is import surface and patchability, not a cycle", disposition: applied-wording}
+      - {id: "10:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "probe-list leash and trailing-token tolerance already written into rec-6322's context (items 1-3, 2026-12-17); the build re-checks it is there", disposition: build-note}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/154754135771
+    findings:
+      - {id: "5d:scope[0].purpose", severity: blocking, origin: judgement, anchor: "scope[0].purpose", subject: "closable leg reads the raw command and refuses a backtick-wrapped one (the census reads raw text); wrapped node-id and probe rows refused; new defect, not round 1's", disposition: fixed}
+      - {id: "6:context[16]", severity: nit, origin: mechanical, anchor: "context[16]", subject: "names the exempt gated-key append on capabilities.yaml", disposition: fixed}
+      - {id: "10:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "build dispatch waits rec-6261 close or operator halt dispensation; red_overlap re-run at start", disposition: fixed}
+      - {id: "5d:scope[7].purpose", severity: nit, origin: judgement, anchor: "scope[7].purpose", subject: "build runs validate_pre_glob_closure before VP 8 and extends both the Entry pre_globs and the parametrized mirror names to whatever it reports", disposition: build-note}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 2
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/154762877951
+    findings:
+      - {id: "5d:scope[0].purpose", severity: blocking, origin: judgement, anchor: "scope[0].purpose", subject: "backtick refusal reason restated: the wrapping decides the census verdict by token position (node id last: absent; trailing token: can hold); refusal kept", disposition: fixed}
+      - {id: "5c:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "a present acceptance_probes key that is null or not a list is a violation at index '-'; fixtures in scope[3] and scope[5]", disposition: fixed}
+      - {id: "5d:scope[7].purpose", severity: nit, origin: judgement, anchor: "scope[7].purpose", subject: "validate_pre_glob_closure is the oracle for the Entry set; the four are the ones it names today", disposition: fixed}
+  - gate: plan-critique
+    round: 6
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/154773679368
+    findings:
+      - {id: "5d:acceptance_criteria[0]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[0]", subject: "criterion names a command wrapped in a backtick pair; a node-id token carrying a backtick or $(...) is recorded in rec-6322's context item (4)", disposition: applied-wording}
+      - {id: "5d:scope[3].purpose", severity: nit, origin: mechanical, anchor: "scope[3].purpose", subject: "the eight samples are shape-conforming; drain_glue_orphan's node id names the test its removal fix adds, absent at main", disposition: applied-wording}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "no code change; a registered probe ending in a single & or carrying $(...) is recorded in rec-6322's context item (4)", disposition: build-note}
+      - {id: "10:scope[7].purpose", severity: nit, origin: judgement, anchor: "scope[7].purpose", subject: "if validate_pre_glob_closure names an Entry in a manifest other than the two in scope, park for a plan amendment; never edit it", disposition: build-note}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "the build report never reads a 'not evaluated (data-only root)' obligation leg as a pass", disposition: build-note}
+      - {id: "12o:verification_plan[6].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[6].graduation_waiver_reason", subject: "waiver names the five suites in the command", disposition: applied-wording}
+      - {id: "12c-1:scope[0].purpose", severity: nit, origin: mechanical, anchor: "scope[0].purpose", subject: "keep the empty-acceptance short-circuit and add one keyword-set table row pinning (True, None)", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read

@@ -141,8 +141,79 @@ def _segment_is_decidable(tokens: list[str]) -> bool:
     return any(_ASSERT_FLAG_RE.match(t) for t in tokens)
 
 
+def _strip_backticks(cmd: str) -> str:
+    """The command with one wrapping backtick pair removed (a backtick-wrapped command is the same command)."""
+    return cmd[1:-1].strip() if len(cmd) >= 2 and cmd.startswith("`") and cmd.endswith("`") else cmd
+
+
+def registered_probe_error(probe: object) -> Optional[str]:
+    """None when `probe` is a registrable closable probe (a non-empty str that is exactly one control segment
+    carrying an --assert-<name> token); else a one-line reason."""
+    if not isinstance(probe, str):
+        return f"probe is not a string ({type(probe).__name__})"
+    if not probe.strip():
+        return "probe is empty"
+    segments = _control_segments(probe)
+    if len(segments) != 1:
+        return "probe must be exactly one command segment"
+    if not any(_ASSERT_FLAG_RE.match(t) for t in segments[0]):
+        return "probe carries no --assert-<name> token"
+    return None
+
+
+_PYTHON_RE = re.compile(r"^(?:python|python3(?:\.\d+)?|venv-python)$")
+
+
+def _pytest_in_command_position(cmd: str) -> bool:
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+    head = tokens[0].rsplit("/", 1)[-1]
+    if head == "pytest":
+        return True
+    return bool(_PYTHON_RE.match(head)) and tokens[1:3] == ["-m", "pytest"]
+
+
+def is_pure_node_id_command(cmd: str) -> bool:
+    """True when `cmd`, as given, is a pytest invocation (in command position) of node ids that the trailer census
+    routes through the junit closure (single_node_chain), so the node-id grammar is defined once."""
+    from scripts.rec_trailer_acceptance_junit import GRAMMAR_SINGLE_NODE_CHAIN, classify_grammar
+
+    return classify_grammar(cmd).arm == GRAMMAR_SINGLE_NODE_CHAIN and _pytest_in_command_position(cmd)
+
+
+def _registered_probes(source: str) -> tuple[str, ...]:
+    from scripts.ops_portal.rec_write_guidance import load_source_registry
+
+    for entry in load_source_registry():
+        if entry.get("canonical_id") == source:
+            probes = entry.get("acceptance_probes")
+            if not isinstance(probes, list):
+                return ()
+            return tuple(p for p in probes if registered_probe_error(p) is None)
+    return ()
+
+
+def _starts_with_registered_probe(cmd: str, source: str) -> bool:
+    segments = _control_segments(cmd)
+    if len(segments) != 1:
+        return False
+    for probe in _registered_probes(source):
+        probe_tokens = _control_segments(probe)[0]
+        if segments[0][: len(probe_tokens)] == probe_tokens:
+            return True
+    return False
+
+
 def lint_acceptance_command(
-    acceptance: object, *, require_discrimination: bool = False, require_decidable: bool = False
+    acceptance: object,
+    *,
+    require_discrimination: bool = False,
+    require_decidable: bool = False,
+    closable_for_source: Optional[str] = None,
 ) -> tuple[bool, Optional[str]]:
     """Validate acceptance command for banned patterns and bash syntax.
 
@@ -159,6 +230,9 @@ def lint_acceptance_command(
             grammar shape only, never node existence, since the test may not exist yet when the
             rec is filed. Default False keeps every existing caller's behaviour byte-for-byte
             unchanged.
+        closable_for_source: keyword-only, default None (rec-6320). When set to a source registry canonical_id,
+            additionally refuses a command that is neither a pure pytest node-id command nor one control segment
+            starting with a probe registered under that source's acceptance_probes. None changes nothing.
 
     Returns:
         (True, None) if valid, (False, error_msg) if invalid.
@@ -180,8 +254,7 @@ def lint_acceptance_command(
         return False, error_msg
 
     if require_decidable:
-        decidable_cmd = cmd[1:-1].strip() if cmd.startswith("`") and cmd.endswith("`") else cmd
-        segments = _control_segments(decidable_cmd)
+        segments = _control_segments(_strip_backticks(cmd))
         if not segments or not any(_segment_is_decidable(seg) for seg in segments):
             error_msg = (
                 "ERROR: acceptance probe carries no decidable assertion in any segment.\n"
@@ -192,7 +265,7 @@ def lint_acceptance_command(
             return False, error_msg
 
     if require_discrimination:
-        non_discriminating, reason = _classify_non_discriminating(cmd)
+        non_discriminating, reason = _classify_non_discriminating(_strip_backticks(cmd))
         if non_discriminating:
             error_msg = (
                 "ERROR: acceptance probe does not discriminate the fixed tree from the unfixed one.\n"
@@ -200,6 +273,25 @@ def lint_acceptance_command(
                 f"  Reason: {reason}\n"
                 "  FIX: add a ::node_id to a pytest path, assert a negation or count, or chain a "
                 "second assertion (e.g. 'grep -q old_string file && grep -q new_string file').\n"
+            )
+            return False, error_msg
+
+    if closable_for_source is not None:
+        if cmd.startswith("`") and cmd.endswith("`") and len(cmd) >= 2:
+            error_msg = (
+                f"ERROR: acceptance is not closable for source '{closable_for_source}': the command is wrapped in "
+                "backticks.\n"
+                f"  Command: {cmd}\n"
+                "  FIX: drop the backticks; the closure reads the raw text, where the wrapping changes the verdict.\n"
+            )
+            return False, error_msg
+        if not is_pure_node_id_command(cmd) and not _starts_with_registered_probe(cmd, closable_for_source):
+            registered = _registered_probes(closable_for_source)
+            error_msg = (
+                f"ERROR: acceptance is not closable for source '{closable_for_source}'.\n"
+                f"  Command: {cmd}\n"
+                "  Admitted shapes: (1) one pytest command of ::node_id targets; (2) one command segment starting "
+                f"with a probe registered for the source ({', '.join(registered) if registered else 'none registered'}).\n"
             )
             return False, error_msg
 

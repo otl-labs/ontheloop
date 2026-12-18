@@ -63,6 +63,9 @@ class TestGatedEntryInputClosures:
             "scripts/checks/_precommit_scope.py",
         } <= self._globs("validate_presubmit_tool_pin_escalation")
 
+    def test_presubmit_tool_pin_escalation_covers_the_acceptance_lint_imports(self) -> None:
+        assert "scripts/rec_trailer_acceptance_junit.py" in self._globs("validate_presubmit_tool_pin_escalation")
+
     def test_pre_glob_closure_is_gated_on_the_full_py_union(self) -> None:
         """LSA-06 flip (PLAN-loop-spec-audit-tail): the closure auditor is now BLOCKING, so its
         own Entry must stay at or above the ('**/*.py', 'scripts/checks/**') union --
