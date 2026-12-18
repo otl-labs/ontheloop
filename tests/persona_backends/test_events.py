@@ -107,3 +107,9 @@ def test_content_log_close_survives_a_broken_handle(tmp_path):
     log._handle = Broken()
     log.close()
     assert log._handle is None
+
+
+def test_end_record_carries_wrap_up_only_when_given():
+    assert "wrap_up" not in ev.end_record("success", None, 1, 0, 2)
+    marker = {"notice_turn": 3, "turns_used_at_notice": 3, "tool_calls_refused": 0, "result_after_notice": True}
+    assert ev.end_record("success", None, 1, 0, 2, wrap_up=marker)["wrap_up"] == marker

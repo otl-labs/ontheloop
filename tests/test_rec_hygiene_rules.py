@@ -1,7 +1,6 @@
 """Rec hygiene rules (PLAN-silent-failure-prevention): authored in the contracts, served through get_rec_write_guidance.
 
-T2.29 c7: when get_rec_write_guidance moves to reading the contract, the c7 implementer carries these sentences into what it
-reads. Write-time refusal of either rule is rec-4603's.
+Write-time refusal of either rule is rec-4603's.
 """
 
 from __future__ import annotations
@@ -39,12 +38,12 @@ def _contract_field(name: str) -> dict:
 
 def test_file_rule_is_authored_and_served() -> None:
     assert FILE_RULE in _norm(_contract_field("file")["governance_notes"])
-    assert FILE_RULE in _norm(get_rec_write_guidance()["file"]["semantics"])
+    assert FILE_RULE in _norm(get_rec_write_guidance()["file"]["governance_notes"])
 
 
 def test_context_rule_is_authored_and_served() -> None:
     assert CONTEXT_RULE in _norm(_contract_field("context")["governance_notes"])
-    assert CONTEXT_RULE in _norm(get_rec_write_guidance()["context"]["semantics"])
+    assert CONTEXT_RULE in _norm(get_rec_write_guidance()["context"]["governance_notes"])
 
 
 def test_ledger_rule_is_authored() -> None:
