@@ -54,7 +54,8 @@ scope:
     action: Modify
     purpose: >-
       results_zip writes telemetry-<route>.json with telemetry_sessions rows carrying execution_attempt 1 by default, so
-      every existing staged node still ends ingested under attempt 1; a caller may pass another producing attempt or no
+      every existing node keeps its current token (those ending ingested still do, the two deferred-listing nodes still
+      end deferred_run) and none ends attempt_unknown; a caller may pass another producing attempt or no
       telemetry member at all. FakeS3.add takes an attempt (key() already does).
 bundled_recommendations: [rec-6261, rec-6214]
 followon_recs: []
@@ -62,9 +63,9 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - "rec-6261's acceptance holds: bin/venv-python -m pytest tests/personas/test_transcript_ingest_account.py::test_a_rerun_attempt_reading_an_earlier_attempt_artifact_is_not_staged_missing -q"
   - "rec-6214's acceptance holds: bin/venv-python -m pytest tests/personas/test_transcript_ingest_account.py::test_rerun_attempt_with_carried_over_status_is_not_red -q"
-  - Each new node fails against main's transcript_ingest_account.py (nodes 1-3 and 6 because main looks up the run's latest attempt; node 4 through its end line, attempt=4 against main's attempt=5; node 5 because main ends ingested), and a staged route with no key under its producing attempt still ends staged_missing and reds the run.
+  - Each new node fails against main's transcript_ingest_account.py (test_a_rerun_attempt_reading_an_earlier_attempt_artifact_is_not_staged_missing, test_rerun_attempt_with_carried_over_status_is_not_red, test_two_same_name_artifacts_account_each_producing_attempt and test_a_rerun_route_ends_its_producing_attempt_keys_recorded_outcome because main looks up the run's latest attempt; test_a_rerun_staged_route_with_no_key_still_reds_staged_missing through its end line, attempt=4 against main's attempt=5; test_a_staged_route_without_a_readable_attempt_reds_attempt_unknown because main ends ingested), and a staged route with no key under its producing attempt still ends staged_missing and reds the run.
   - The transcript ingest suites pass with no existing assertion loosened.
-  - "Live, after merge: for one closed UTC day holding a persona-verdict run with run_attempt above 1, the reconcile exits 0 (unaccounted, held_at_close, deferred_at_close and foreign_listed all 0), and that window's sweep job logs hold no staged_missing end line on an attempt above 1."
+  - "Live, after merge: for one closed UTC day holding a persona-verdict run with run_attempt above 1, the reconcile exits 0 (unaccounted, held_at_close, deferred_at_close and foreign_listed all 0), and that window's sweep job logs, all read, hold no staged_missing or attempt_unknown end line on an attempt above 1."
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -85,7 +86,9 @@ verification_plan:
     graduation_check_id: transcript-ingest-rerun-attempt-units
   - step: 2
     phase: pre-deploy
-    action: The suites that run the sweep pass.
+    action: >-
+      The suites that run the sweep pass, including the account_late nodes test_accounting_is_capped_defers_runs_and_reds_late_ones
+      and test_an_unfinished_run_is_skipped_then_reds_late that prove the deferred_run bound.
     command: >-
       bin/venv-python -m pytest tests/personas/test_transcript_ingest.py tests/personas/test_transcript_ingest_account.py
       tests/personas/test_transcript_ingest_reconcile.py tests/ci/test_github_transient_statuses.py -q
@@ -107,25 +110,29 @@ verification_plan:
     action: >-
       Reconcile the first closed UTC day after the merge (T0 its 00:00Z, read at least 3 h after T1), then read that
       day's re-run persona-verdict runs and the sweep job logs of the persona-telemetry-send runs created from T0 to T1 +
-      3 h: at least one run with run_attempt above 1, and no staged_missing end line on an attempt above 1.
+      3 h: at least one run with run_attempt above 1, and no staged_missing or attempt_unknown end line on an attempt
+      above 1; a failed jobs or log read fails the step rather than counting as zero.
     command: >-
       : "${T0:?set T0}" && T1=$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ) && T2=$(date -u -d "$T0 + 27 hours"
       +%Y-%m-%dT%H:%M:%SZ) && TOK=$(gh auth token) && test -n "$TOK" && export GH_TOKEN="$TOK" && bin/venv-python -m
       scripts.personas.transcript_ingest_reconcile --repo otl-labs/ontheloop --from "$T0" --to "$T1" && IDS="" && for P in
       1 2 3 4 5; do IDS="$IDS $(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?branch=main&created=$T0..$T1&per_page=100&page=$P"
       --jq '.workflow_runs[] | select(.run_attempt > 1) | .id')"; done && set -- $IDS && RR=$# && echo "rerun_runs=$RR first=${1:-none}" &&
-      M=0 && for R in $(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&created=$T0..$T2&per_page=100"
+      M=0 && F=0 && for R in $(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-telemetry-send.yml/runs?branch=main&created=$T0..$T2&per_page=100"
       --jq '.workflow_runs[] | select(.status == "completed") | .id'); do J=$(gh api repos/otl-labs/ontheloop/actions/runs/$R/jobs
-      --jq '.jobs[0].id') && N=$(gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs | grep -cE
-      'end run=[0-9]+ attempt=([2-9]|[1-9][0-9]+) job=[^ ]+ route=[^ ]+ outcome=staged_missing' || true) && M=$((M + N));
-      done && echo "rerun_staged_missing=$M" && test "$RR" -gt 0 && test "$M" = 0
+      --jq '.jobs[0].id') && test -n "$J" && LOG=$(gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs) || { F=1; echo "log_read_failed run=$R"; };
+      N=$(printf '%s\n' "$LOG" | grep -cE 'end run=[0-9]+ attempt=([2-9]|[1-9][0-9]+) job=[^ ]+ route=[^ ]+ outcome=(staged_missing|attempt_unknown)'
+      || true); M=$((M + N)); LOG=""; done && echo "rerun_missing_or_unknown=$M log_read_failed=$F" && test "$RR" -gt 0 &&
+      test "$F" = 0 && test "$M" = 0
     expected: >-
       Exit 0; a PERSONA_TRANSCRIPT_RECONCILE line with unaccounted=0, held_at_close=0, deferred_at_close=0 and
-      foreign_listed=0; rerun_runs above 0 with its first= run id, and rerun_staged_missing=0. T0, T1 and that run id
+      foreign_listed=0; rerun_runs above 0 with its first= run id, rerun_missing_or_unknown=0 and log_read_failed=0. T0, T1 and that run id
       recorded in the proof PR.
     fix_if: >-
       No token or no T0 is BLOCKED, recorded, never a pass; too_early - read later; rerun_runs=0 - read the next closed
-      day; rerun_staged_missing above 0 - read that run's artifact telemetry and S3 keys: a key under the producing
+      day; log_read_failed=1 - re-read later, never a pass; rerun_missing_or_unknown above 0 - read that run's artifact
+      telemetry and S3 keys: an attempt_unknown on an artifact whose telemetry carries a readable execution_attempt, or a
+      key under the producing
       attempt is a defect of this plan, fix forward; a key absent under every attempt is a real red, recorded with the
       run id in the proof PR; unaccounted or held/deferred at close - fix forward.
     hermetic: false
@@ -166,6 +173,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/personas/test_transcript_ingest_account.py::test_a_rerun_route_ends_its_producing_attempt_keys_recorded_outcome
     red_green_expectation: red before (main looks under attempt 3 and ends both staged_missing), green after
+  - source: scripts/personas/transcript_ingest_account.py
+    behavior: a carried-over status whose key under the producing attempt was ingested on an earlier pass ends ingested and the run accounted (rec-6214)
+    verification_step: 1
+    test_selector: tests/personas/test_transcript_ingest_account.py::test_rerun_attempt_with_carried_over_status_is_not_red
+    red_green_expectation: red before (main looks under attempt 2 and ends staged_missing), green after
 item_outcomes:
   pipeline: true
   outcomes:
@@ -176,12 +188,12 @@ item_outcomes:
         deferred_run: a staged route with no key under its producing attempt while the S3 listing was incomplete or the
         run was updated at or after the pass start; the run stays unrecorded and its key still ingests from S3
       ends: named_loss
-      bound: {kind: age, limit: "24 h from the run's created_at: a run still unrecorded at the end of a pass past that age reds account_late and is recorded, inside the 42 h listing", failing_step: 2}
+      bound: {kind: age, limit: "24 h from the run's created_at: a run still unrecorded at the end of a pass past that age reds account_late and is recorded, inside the 42 h listing (step 2's account_late nodes)", failing_step: 2}
     - outcome: >-
         inherited, not restated: every other outcome keeps the ends, bound or accepting rec its own row carries in
         PLAN-transcript-ingest-sweep and PLAN-sweep-hidden-runs item_outcomes (red and named-loss rows stay red and named
-        loss); this plan changes only which attempt a staged route's key is looked up under, and the ends slot below
-        fills the grammar only
+        loss); this plan changes only which attempt a staged route's key is looked up under. The ends: delivered below is
+        grammar-only and claims nothing about the inherited rows
       ends: delivered
   denominator: >-
     Route grain (the outcomes above): one end line per distinct (producing attempt, job, route) staged in a run's results
@@ -206,6 +218,7 @@ context:
   - "closes_criteria empty: T4.32 c1 (foundation/credential) and c4 (scout-input fingerprint) are untouched by this accounting repair."
   - "Re-run rate measured 2026-12-18 (main persona-verdict.yml runs created per day, with run_attempt above 1): 12-11 69/11, 12-12 42/3, 12-13 7/1, 12-14 117/25, 12-15 128/23, 12-16 125/15, 12-17 258/60; step 4 reads the next closed day if one holds none."
   - "Step 4's GitHub reads dry-run 2026-12-18 on the pre-fix day 12-17: rerun_runs=60, and the first completed sweep run of that day alone printed 3 staged_missing end lines on attempts above 1, so the read detects the defect."
+  - "After merge, a run with two live results artifacts accounts each producing attempt's key, so a red on an earlier attempt's key (for example staged_invalid) reds the run even when a later attempt ingested; that is the parent ledger's red row surfacing, which main hid by reading only the latest attempt, not a regression."
   - "Sibling plan PLAN-remove-transcript-fence-canary edits transcript_ingest.py and the fakes (built, implementation_declared)."
 gate_rounds:
   - gate: decision-scout
@@ -248,6 +261,21 @@ gate_rounds:
       - {id: RA2-07, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "every end line prints the producing attempt when readable, else the run attempt", disposition: applied-wording}
       - {id: RA2-08, severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "absent member reason (telemetry_rows exit 4) named in scope[0]", disposition: applied-wording}
       - {id: RA2-09, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[4]", subject: "pointer row says inherited rows keep their own ends", disposition: applied-wording}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155202918633"
+    findings:
+      - {id: RA3-01, severity: nit, origin: judgement, anchor: "verification_plan[3].expected", subject: "step 4 also counts attempt_unknown on attempts above 1", disposition: applied-wording}
+      - {id: RA3-02, severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "existing nodes keep their token; two deferred-listing nodes stay deferred_run", disposition: applied-wording}
+      - {id: RA3-03, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[4]", subject: "pointer row's ends slot stated grammar-only", disposition: applied-wording}
+      - {id: RA3-04, severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[3].bound", subject: "step 2 names the account_late nodes proving the bound", disposition: applied-wording}
+      - {id: RA3-05, severity: nit, origin: judgement, anchor: test_obligations, subject: "obligation row for rec-6214's acceptance node", disposition: applied-wording}
+      - {id: RA3-06, severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "context line: an earlier attempt's red surfacing is the parent ledger's red row", disposition: applied-wording}
+      - {id: RA3-07, severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "a failed jobs or log read fails the step", disposition: applied-wording}
+      - {id: RA3-08, severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "nodes named instead of numbered", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
