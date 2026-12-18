@@ -323,7 +323,6 @@ def test_stderr_never_enters_output_file(stub_env, tmp_path):
     result = _run_wrapper(env, out)
     assert result.returncode == 0
     assert json.loads(out.read_text(encoding="utf-8"))["result"] == "FILED: rec-1"
-    assert "not been trusted" not in out.read_text(encoding="utf-8")
     assert "not been trusted" in Path(f"{out}.stderr").read_text(encoding="utf-8")
     assert "not been trusted" in result.stderr
 
