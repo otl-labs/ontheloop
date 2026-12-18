@@ -326,7 +326,7 @@ class TestBranchCoverage:
         (tmp_path / "terraform" / "personal").mkdir(parents=True)
         (tmp_path / "terraform" / "personal" / "providers.tf").write_text(_GOOD_PERSONAL_VARIABLES, encoding="utf-8")
         failed = _run(tmp_path)
-        assert any("R1" in f and "missing" in f for f in failed)
+        assert any("R1" in f and "ontheloop/project.yaml" in f for f in failed)
 
     def test_pinned_file_with_no_aws_region_variable_block(self, tmp_path: Path) -> None:
         _region(tmp_path, "eu-west-2")
