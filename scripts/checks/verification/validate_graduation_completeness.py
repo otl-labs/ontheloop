@@ -4,7 +4,7 @@ resolution -- see the amendment on Decision 132/148 in docs/DECISIONS.md).
 VF-05 (T3.18) shipped the graduation PRODUCER (the tier-item bookkeeping walk,
 docs/contracts/tier-item-lifecycle.yaml#bookkeeping_walk, graduates a plan's own
 kernel-expressible VP steps into a new
-config/agent/verification_registry/entries/<check_id>.yaml shard) and VF-06 (validate_verification_registry's
+the verification_registry role folder's entries/<check_id>.yaml shard) and VF-06 (validate_verification_registry's
 real differential admission gate). Neither one is an OBLIGATION: nothing forces a fix PR to
 actually add the registry row it owes, so a skip is invisible to CI (a plan-PR incident, PR
 #586, shipped 4 orphaned checks -- no new registry entries, so "correctly graduated nothing"

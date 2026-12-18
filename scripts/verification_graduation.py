@@ -34,8 +34,10 @@ from scripts.checks.verification._graduation_git import (  # noqa: F401 -- re-ex
     git_worktree,
 )
 from scripts.checks.verification._graduation_git import run_git as _run_git
+from scripts.checks.verification._role_at_ref import role_rel_at_ref
 from scripts.checks.verification.validate_verifier_hermeticity import _verifier_is_non_hermetic
 from scripts.contract_rules import parse_yaml
+from scripts.paths import role_rel
 from scripts.verification_checks import (
     CANONICAL_SLOTS,
     BaseCheck,
@@ -55,7 +57,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 # ---------------------------------------------------------------------------
-# Registry loader: config/agent/verification_registry/entries/<check_id>.yaml (VF-01 re-grain)
+# Registry loader: <verification_registry role>/entries/<check_id>.yaml (VF-01 re-grain)
 # ---------------------------------------------------------------------------
 #
 # The registry is a directory of one YAML mapping per check_id, keyed by filename -- never a
@@ -69,14 +71,29 @@ ROOT = Path(__file__).resolve().parent.parent
 ENTRIES_DIRNAME = "entries"
 DEPRECATED_DIRNAME = "deprecated"
 LEGACY_FLAT_BASENAME = "registry.yaml"
-REGISTRY_DIR_REL = Path("config") / "agent" / "verification_registry"
-REGISTRY_ENTRIES_REL = REGISTRY_DIR_REL / ENTRIES_DIRNAME
+
+
+def registry_dir_rel() -> Path:
+    """The registry folder's project-relative path from the verification_registry role, read on use."""
+    return Path(role_rel("verification_registry"))
+
+
+def entries_rel() -> Path:
+    return registry_dir_rel() / ENTRIES_DIRNAME
+
+
+def __getattr__(name: str) -> Path:
+    if name == "REGISTRY_DIR_REL":
+        return registry_dir_rel()
+    if name == "REGISTRY_ENTRIES_REL":
+        return entries_rel()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def shard_path_for(check_id: str, repo_root: str | Path | None = None) -> Path:
     """The on-disk path a graduated record for `check_id` lives (or would be written) at."""
     root = Path(repo_root) if repo_root is not None else ROOT
-    return root / REGISTRY_ENTRIES_REL / f"{check_id}.yaml"
+    return root / entries_rel() / f"{check_id}.yaml"
 
 
 def load_entries(repo_root: str | Path | None = None) -> list[dict]:
@@ -90,7 +107,7 @@ def load_entries(repo_root: str | Path | None = None) -> list[dict]:
     silent skip would make a live record invisible to the differential gate without a trace.
     """
     root = Path(repo_root) if repo_root is not None else ROOT
-    entries_dir = root / REGISTRY_ENTRIES_REL
+    entries_dir = root / entries_rel()
     if not entries_dir.is_dir():
         return []
 
@@ -111,11 +128,11 @@ def _ref_resolves(ref: str, root: Path) -> bool:
     return result.returncode == 0
 
 
-def _shard_paths_at_ref(ref: str, root: Path) -> list[str]:
+def _shard_paths_at_ref(ref: str, root: Path, folder_rel: str) -> list[str]:
     """Repo-relative shard file paths at `ref`, excluding entries/deprecated/. Empty when the
     entries/ directory does not exist at `ref` (git ls-tree on an absent path prints nothing,
     exit 0 -- distinguished from a genuine git failure by the caller checking `ref` resolved)."""
-    rel_dir = REGISTRY_ENTRIES_REL.as_posix()
+    rel_dir = (Path(folder_rel) / ENTRIES_DIRNAME).as_posix()
     result = _run_git(["ls-tree", "-r", "--name-only", ref, "--", rel_dir], root)
     if result.returncode != 0:
         return []
@@ -148,7 +165,8 @@ def entries_at_ref(ref: str, repo_root: str | Path | None = None) -> list[dict] 
     if not _ref_resolves(ref, root):
         return None  # (iv)
 
-    shard_paths = _shard_paths_at_ref(ref, root)
+    folder_rel = role_rel_at_ref(root, ref, "verification_registry")
+    shard_paths = _shard_paths_at_ref(ref, root, folder_rel)
     if shard_paths:  # (i)
         rows: list[dict] = []
         blobs = _graduation_git.read_blobs_at_ref(ref, shard_paths, root)
@@ -163,7 +181,7 @@ def entries_at_ref(ref: str, repo_root: str | Path | None = None) -> list[dict] 
                 rows.append(data)
         return rows
 
-    flat_rel = (REGISTRY_DIR_REL / LEGACY_FLAT_BASENAME).as_posix()
+    flat_rel = (Path(folder_rel) / LEGACY_FLAT_BASENAME).as_posix()
     flat_shown = _run_git(["show", f"{ref}:{flat_rel}"], root)
     if flat_shown.returncode == 0:  # (ii) legacy pre-migration layout
         try:
@@ -177,7 +195,7 @@ def entries_at_ref(ref: str, repo_root: str | Path | None = None) -> list[dict] 
 
     # (iii) ref resolves but neither layout exists there -- fail loud, never an empty baseline.
     raise GraduationError(
-        f"entries_at_ref: ref {ref!r} resolves but neither {REGISTRY_ENTRIES_REL.as_posix()}/ nor "
+        f"entries_at_ref: ref {ref!r} resolves but neither {(Path(folder_rel) / ENTRIES_DIRNAME).as_posix()}/ nor "
         f"{flat_rel} exists there -- refusing to return an empty baseline (would misread every live "
         "record as newly added)"
     )

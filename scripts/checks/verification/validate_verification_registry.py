@@ -1,5 +1,5 @@
 """Verification registry schema validation (T3.1, Decision 104; re-grained to
-config/agent/verification_registry/entries/<check_id>.yaml shards, Decision 176).
+<verification_registry role>/entries/<check_id>.yaml shards, Decision 176).
 
 Reads exclusively through scripts.verification_graduation's loader (load_entries/entries_at_ref)
 -- never a hand-rolled path join to the pre-migration flat file, which is now a rejected shape
@@ -8,6 +8,7 @@ Reads exclusively through scripts.verification_graduation's loader (load_entries
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 from scripts import verification_graduation
@@ -16,6 +17,7 @@ from scripts.checks.verification import _graduation_git
 from scripts.checks.verification import _implementation_merge as _im
 from scripts.checks.verification import _registry_command_portability as _portability
 from scripts.contract_rules import parse_yaml
+from scripts.paths.at_ref import FORMER
 
 
 def _added_entries(current_entries: list[dict], root: Path | None = None, baseline: list[dict] | None = None) -> list[dict]:
@@ -173,9 +175,23 @@ def _placement_errors(shard_files: list, entries_by_path: dict) -> list[str]:
     return errors
 
 
+def _tracked_under(root: Path, folder: str) -> list[str]:
+    """Tracked paths under `folder` (index, so a staged or committed stray shard counts) from git; none outside git."""
+    done = subprocess.run(
+        ["git", "ls-files", "--", folder.rstrip("/")],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    return [line for line in done.stdout.splitlines() if line] if done.returncode == 0 else []
+
+
 @registry.register("validate_verification_registry", owner="platform")
 def validate_verification_registry(failed: list[str], root: Path | None = None) -> None:
-    """Validate config/agent/verification_registry/entries/*.yaml against the CD.29 contract
+    """Validate the verification_registry role folder's entries/*.yaml against the CD.29 contract
     (--pre, T3.1).
 
     Checks:
@@ -199,8 +215,15 @@ def validate_verification_registry(failed: list[str], root: Path | None = None) 
             "records belong one-per-file under entries/<check_id>.yaml, never a flat monolith"
         )
 
+    former = FORMER["verification_registry"]
+    stray = [former.rstrip("/")] if (root / former.rstrip("/")).exists() else []
+    stray += _tracked_under(root, former)
+    new_home = verification_graduation.registry_dir_rel().as_posix()
+    for item in dict.fromkeys(stray):
+        failed.append(f"verification-registry: {item} exists, but the registry lives at {new_home}/; git mv it there")
+
     if not entries_dir.is_dir():
-        failed.append("verification-registry: config/agent/verification_registry/entries/ not found")
+        failed.append(f"verification-registry: {entries_dir.relative_to(root).as_posix()}/ not found")
         registry.skipped("entries directory missing")
         return
 

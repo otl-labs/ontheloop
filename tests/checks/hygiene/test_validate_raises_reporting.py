@@ -26,11 +26,12 @@ from scripts.checks import registry
 from scripts.checks.hygiene._declaring_coverage import measure_check
 from scripts.checks.hygiene._manifest import ENTRIES
 from scripts.ci_rca.taxonomy import load_taxonomy
+from scripts.paths import role_rel
 
 _ROOT = Path(__file__).resolve().parents[3]
 _CHECK = "validate_raises_discrimination"
 _SHARD = "raises-discrimination-advisory-declares-examined"
-_SHARD_PATH = _ROOT / "config/agent/verification_registry/entries" / f"{_SHARD}.yaml"
+_SHARD_PATH = _ROOT / role_rel("verification_registry") / "entries" / f"{_SHARD}.yaml"
 _BASELINE_PATH = _ROOT / "config/check_accounting_baseline.yaml"
 _MODULE_PATH = _ROOT / "scripts/checks/hygiene/validate_raises_discrimination.py"
 

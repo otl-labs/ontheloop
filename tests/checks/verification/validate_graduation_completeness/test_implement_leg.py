@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from scripts.checks import _common, registry
+from scripts.paths import role_rel
 from scripts.verification_graduation import GraduationError
 
 from .conftest import (
@@ -284,10 +285,10 @@ class TestShardedRegistryReaders:
         )
         rows = _current_registry_entries(tmp_path)
         assert [r["check_id"] for r in rows] == ["shard-check"]
-        assert (tmp_path / "config" / "agent" / "verification_registry" / "entries" / "shard-check.yaml").exists()
+        assert (tmp_path / role_rel("verification_registry") / "entries" / "shard-check.yaml").exists()
 
     def test_current_reader_raises_loud_on_malformed_shard(self, tmp_path: Path) -> None:
-        entries_dir = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "bad-check.yaml").write_text("{broken yaml: [", encoding="utf-8")
         with pytest.raises(GraduationError):
@@ -334,7 +335,7 @@ class TestShardedRegistryReaders:
         failed: list[str] = []
         validate_graduation_completeness(failed, changed_files=[rel], root=repo, baseline_registry_reader=lambda r: [])
         assert failed == []
-        assert (repo / "config" / "agent" / "verification_registry" / "entries" / f"{cid}.yaml").exists()
+        assert (repo / role_rel("verification_registry") / "entries" / f"{cid}.yaml").exists()
 
 
 class TestContentKeyedResolution:

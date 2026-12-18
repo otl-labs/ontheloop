@@ -35,6 +35,7 @@ from typing import Optional
 import yaml
 
 from scripts.paths import ProjectRootNotFound, UnknownRole, contract, current, role_rel
+from scripts.paths.at_ref import FORMER
 
 # Declared strength ordering (contract: docs/contracts/ci-rca-lifecycle.yaml::closure_obligation.
 # kind_strength) -- strongest first. Only "shard:" carries the audit's still-red-on-reintroduction
@@ -145,7 +146,7 @@ def _check_kind_fact(name: str, root: Path) -> tuple[bool, list[str]]:
 
 
 def _shard_kind_fact(shard_id: str, root: Path) -> tuple[bool, list[str]]:
-    """shard:<id> -- config/agent/verification_registry/entries/<id>.yaml exists."""
+    """shard:<id> -- the verification_registry role folder's entries/<id>.yaml exists."""
     rel = f"{role_rel('verification_registry')}entries/{shard_id}.yaml"
     if not (root / rel).exists():
         return False, []
@@ -218,9 +219,12 @@ def changed_files(sha: Optional[str], root: Path) -> Optional[set[str]]:
 _TEST_PATH_PREFIX = "tests/"
 
 
-def bookkeeping_prefixes() -> tuple[str, str]:
-    """The plan and verification-registry-entry prefixes a fix commit may touch without changing product code."""
-    return (role_rel("plans"), role_rel("verification_registry") + "entries/")
+def bookkeeping_prefixes() -> tuple[str, ...]:
+    """The plan and verification-registry-entry prefixes a fix commit may touch without changing product code.
+
+    The third is the registry's former folder: a fix commit older than its move touched shards there.
+    """
+    return (role_rel("plans"), role_rel("verification_registry") + "entries/", FORMER["verification_registry"] + "entries/")
 
 
 def _default_root() -> Optional[Path]:

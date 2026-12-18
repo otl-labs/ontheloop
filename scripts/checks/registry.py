@@ -18,7 +18,7 @@ prior coverage) requires a ``# tier-demotion-approved: dec-NNN <reason>`` marker
 ``validate_tier_demotion_markers`` (scripts/checks/verification/validate_tier_demotion_markers.py,
 Decision 187, audit finding LSA-01 leg a) against the git base ref, never a committed roster; (4) a
 config/ci_rca_taxonomy.yaml ``function_to_category`` row; (5) a
-config/agent/verification_registry/entries/<check_id>.yaml shard per GRADUATED verification_plan
+the verification_registry role folder's entries/<check_id>.yaml shard per GRADUATED verification_plan
 step (not per check); (6) the mirror test at tests/<mirrored>/test_<module>.py -- which must ALSO
 exercise at least one FAILING path, enforced by ``validate_red_case_floor``
 (scripts/checks/verification/validate_red_case_floor.py, audit finding LSA-03), which proves

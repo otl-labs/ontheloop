@@ -84,10 +84,12 @@ class TestGatedEntryInputClosures:
 
     def test_verification_registry_is_gated_on_its_full_closure(self) -> None:
         """Reads the entries/ shards and the retired flat file under
-        config/agent/verification_registry/, the loader/differential engine in
+        ontheloop/verification_registry/ (and a stray old-folder file under config/agent/verification_registry/),
+        the loader/differential engine in
         scripts/verification_graduation.py, CANONICAL_SLOTS in scripts/verification_checks.py, and
         _common/_scaffolding helpers."""
         assert {
+            "ontheloop/verification_registry/**",
             "config/agent/verification_registry/**",
             "scripts/verification_graduation.py",
             "scripts/verification_checks.py",
