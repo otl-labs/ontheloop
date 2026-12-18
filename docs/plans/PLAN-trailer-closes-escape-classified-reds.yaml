@@ -29,7 +29,8 @@ scope:
       artifact_resolves_in(token, touched: Optional[set[str]], root: Optional[Path] = None) -> bool: the existing
       grammar parse and _KIND_FACT_RESOLVERS kind fact, then defining files intersecting touched (None never
       intersects); resolve_closure_artifact(token, fix_sha, root) becomes artifact_resolves_in(token,
-      changed_files(fix_sha, root), root) with unchanged behaviour. (b) Public obligation_met(ctx: dict, touched,
+      changed_files(fix_sha, resolved), resolved) where resolved = root if root is not None else _default_root() is
+      computed once first (returning False when it is None, as today), so the None-root path is byte-identical. (b) Public obligation_met(ctx: dict, touched,
       root) -> bool: True when not is_escape_classified(ctx), when artifact_resolves_in(ctx closure_artifact, touched,
       root), or when is_valid_waiver(category, reason). assert_closure_obligation keeps its own body and single call
       site (Decision 186 pt 2); only its artifact leg goes through (a). No rule of Decision 186 changes: predicate,
@@ -43,19 +44,21 @@ scope:
       scripts.checks.verification.proof_file.fix_sha(head, changed, root); when fix differs from head (a proof
       merge, which close_recs_from_trailer also binds to its build merge), closure_gate.changed_files(fix, root);
       otherwise changed. A git failure returns None, which never resolves. Public premerge_closure_refusals(rows, touched, root) -> list[str]:
-      for each row whose parsed context_v2_json is escape-classified and fails closure_gate.obligation_met, one line
+      for each row whose status is not already in the bound set (a public closure_gate.bound_statuses() wrapping the private _bound_statuses(); an already-closed
+      rec is never retro-checked, Decision 186 pt 6) and whose parsed context_v2_json is escape-classified and fails
+      closure_gate.obligation_met, one line
       "PREMERGE CLOSURE-ARTIFACT <rec> escape-classified: no stamped closure_artifact or waiver resolves against
       this merge's fix diff" followed by "  remedy: bin/venv-python -m scripts.ops_data_portal --update-rec <rec>
-      --closure-artifact pytest:<node id this fix adds or changes>" (a status-preserving stamp, the fast lane's step 5
-      shape) and a second remedy line naming --closure-waiver-category/--closure-waiver-reason with the four
+      --closure-artifact pytest:<node id this fix adds or changes>" (a status-preserving stamp, the posture of
+      red-main-recovery.yaml fast_lane_repair step 5, which stamps through correct_rec_context) and a second remedy line naming --closure-waiver-category/--closure-waiver-reason with the four
       categories read from closure_gate.WAIVER_CATEGORIES. Rows not escape-classified produce nothing.
     new_imports: [scripts.ops_portal.closure_gate, scripts.checks.verification.proof_file]
   - file: scripts/session/merge_step.py
     action: Modify
     purpose: >-
       cmd_premerge runs the new leg on the trailer's live expected recs (not on a LATE CLOSURE route, which carries no
-      trailer): rows fetched once through the existing _fetch_rows and shared with _preview, so the reader is read
-      once; a reader failure prints the existing PREVIEW unavailable line and the new leg prints "PREMERGE
+      trailer): the new leg shares the rows _preview fetches through the existing _fetch_rows (one fetch for the preview
+      and the closure leg; merge_step_proof and the late-closure route keep their own reads); a reader failure prints the existing PREVIEW unavailable line and the new leg prints "PREMERGE
       CLOSURE-ARTIFACT unavailable" and does not refuse (same posture as _preview). Each refusal line is printed and
       makes premerge exit 1. Net growth stays a few lines (the leg's body lives in merge_step_closure.py).
     new_imports: [scripts.session.merge_step_closure]
@@ -88,25 +91,33 @@ scope:
   - file: docs/contracts/git-ops.yaml
     action: Modify
     purpose: >-
-      resolves_trailer gains an ESCAPE-CLASSIFIED clause: an escape-classified ci_rca rec (Decision 186 point 1)
-      closes from its trailer only with a closure_artifact or waiver stamped on the rec before the merge; merge_step
-      premerge checks it against the fix diff (a proof merge's build merge). After a Decision 186 refusal whose
-      acceptance verdict holds, ci-rca-lifecycle.yaml closure_dependency.manual_route is sanctioned, using the command
-      the trailer-closure job prints; after any other refusal the existing routes apply. The FALLBACK IS CONDITIONAL
-      sentence names this third sanctioned case. The clause calls the premerge leg a merge-time preview of Decision
-      186 cl.2's gate that never refuses update_rec, and names its differences from the gate (stored context only,
-      fix diff from the merge base or a proof merge's build merge; a reader failure previews nothing) and its enforcing
-      check (merge_step_closure.premerge_closure_refusals). trailer_acceptance_gate residual (i) gains one clause: the
-      hand close after a Decision 186 refusal supplies no verdict record, owned by rec-3999 like the other
-      non-trailer update_rec callers. contract_version 20 -> 21 with an amendment_log row. approved_text_binding
-      is not touched (no gated key changes). NEAR_CAP (488 of 500 effective lines at planning): if the clause and row
-      cross the cap, compact the oldest amendment_log rows to terse rows first (contract-population.yaml
-      amendment_log_retention), measured at build; never a raise.
+      resolves_trailer gains a short ESCAPE-CLASSIFIED clause: an escape-classified ci_rca rec (Decision 186 point 1)
+      closes from its trailer only with a closure_artifact or waiver stamped before the merge, which merge_step premerge
+      previews (merge_step_closure.premerge_closure_refusals); the preview's differences from the gate, the refusal
+      output and the sanctioned cases live in ci-rca-lifecycle.yaml (closure_obligation.refusal_contract,
+      closure_dependency.manual_route) and are cited, not restated. The clause keeps the words escape-classified and
+      manual_route (VP 4, rec-4088's acceptance). FALLBACK IS CONDITIONAL keeps its sentence and its existing "never a
+      PROOF-GATED refusal" and "never for a TRAILER-RANGE rec" exclusions, and points at manual_route for the list of
+      sanctioned cases instead of naming them inline (the list moves to ci-rca-lifecycle.yaml, gaining the Decision 186
+      case there). trailer_acceptance_gate residual (i) gains one short clause: the hand close after a Decision 186
+      refusal supplies no verdict record, owned by rec-3999. contract_version 20 -> 21 with a terse one-line
+      amendment_log row (Decision 282). approved_text_binding is not touched (no gated key changes; both keys edited are
+      notice-class, Decision 279). NEAR_CAP in two units: 488 of 500 effective lines and 54,462 of 54,542 bytes
+      (config/structural_size_budgets.yaml byte_budgets, Decision 275; 80 B headroom; amendment_compact --check frees
+      0 B). The build measures both before and after (scripts.checks.structural._classify.effective_lines and raw
+      bytes) and keeps net growth inside both headrooms by moving existing resolves_trailer detail out by citation
+      (Decision 275 cl.3): the inline FALLBACK case list goes to manual_route, and the "After an acceptance-verdict
+      refusal ... any manual close is FORBIDDEN; the route is a fix-forward PR ..." passage (about 650 B, which
+      ci-rca-lifecycle.yaml manual_route today cites back to resolves_trailer) moves whole into manual_route, leaving
+      one citing sentence. If that still does not fit, stop and send the plan-defect report; never a raise and never a
+      new Decision.
   - file: docs/contracts/ci-rca-lifecycle.yaml
     action: Modify
     purpose: >-
-      closure_dependency.manual_route names the three sanctioned cases (transport failure, merge-leg refusal, a
-      Decision 186 refusal whose verdict holds) and points at git-ops.yaml resolves_trailer; closure_obligation.refusal_contract
+      closure_dependency.manual_route becomes the one home of the sanctioned fallback cases (transport failure,
+      merge-leg refusal, and new: a Decision 186 refusal whose verdict holds), with the exclusions git-ops.yaml keeps
+      (never a PROOF-GATED refusal, never a TRAILER-RANGE rec), and receives git-ops.yaml's acceptance-verdict-refusal
+      route passage verbatim in place of its pointer back to resolves_trailer (one home, Decision 275 cl.3 relief); closure_obligation.refusal_contract
       adds the annotation, the fixed_by_sha stamp and the printed next step, and names the premerge leg as a
       merge-time preview of the gate (never a second gate on update_rec). amendment_log row; stamp_precondition.call_sites unchanged. NEAR_CAP (477 of 500 at planning):
       same relief order as git-ops.yaml if crossed.
@@ -115,16 +126,27 @@ scope:
     purpose: >-
       Commit Flow: before item 4's premerge, a bundled escape-classified ci_rca rec gets its closure artifact stamped
       with --update-rec <rec> --closure-artifact pytest:<node the fix adds or changes> (or a waiver pair), the fast
-      lane's step 5 shape; item 5's "a Decision 186 refusal stays open and is reported" becomes "a Decision 186 refusal
+      lane's step 5 posture; item 5's "a Decision 186 refusal stays open and is reported" becomes "a Decision 186 refusal
       takes the printed next step when the verdict holds (resolves_trailer ESCAPE-CLASSIFIED), else is reported".
       NEAR_CAP: the prose ratchet pins the file at its measured size (0 B headroom at planning), so the edit is
       byte-neutral or shrinking: compact neighbouring Commit Flow wording to pay for the new sentence, and lower the
       ratchet entry if it shrinks; never a raise.
-  - file: tests/session/test_merge_step_closure_artifact.py
+  - file: .claude/commands/implement.md
+    action: Modify
+    purpose: >-
+      The post-merge closeout paragraph's clause that a rec named in a Decision 186 refusal marker is never closed by a
+      direct --update-rec ... --status closed call and "stays open and is reported to the operator (rec-4088)" is
+      rewritten to the new route: after a Decision 186 refusal whose verdict holds, run the command the job printed
+      with the artifact the fix added or changed (git-ops.yaml resolves_trailer ESCAPE-CLASSIFIED); otherwise report
+      it. The Decision 201 half of the clause is unchanged. Not in config/prose_budgets.yaml.
+  - file: tests/test_session_merge_step_closure.py
     action: Create
     purpose: >-
-      Real tmp git repo fixtures (no mocks of git). Nodes: test_premerge_refuses_an_escape_classified_rec_with_no_stamp
-      (line plus remedy naming --closure-artifact), test_stamped_artifact_the_fix_diff_touches_passes,
+      The mapped test home of scripts/session/merge_step_closure.py (scripts.test_coverage_checker), beside
+      tests/test_session_merge_step.py. Real tmp git repo fixtures (no mocks of git); the new module is held to the
+      full tier's 100% per-file coverage. Nodes: test_premerge_refuses_an_escape_classified_rec_with_no_stamp
+      (drives cmd_premerge end to end with a patched _fetch_rows and asserts exit 1, the refusal line and the remedy
+      naming --closure-artifact), test_already_closed_rec_is_never_retro_checked, test_fix_touched_git_failure_resolves_nothing, test_stamped_artifact_the_fix_diff_touches_passes,
       test_stamped_artifact_outside_the_fix_diff_is_refused, test_valid_waiver_passes,
       test_rec_that_is_not_escape_classified_is_never_checked, test_proof_merge_reads_its_build_merge_diff,
       test_reader_failure_does_not_refuse; and test_artifact_resolves_in_agrees_with_resolve_closure_artifact (the
@@ -150,14 +172,16 @@ verification_plan:
     action: Premerge refuses an unstamped escape-classified rec and admits a stamp that resolves against the fix diff.
     command: >-
       bin/venv-python -m pytest
-      "tests/session/test_merge_step_closure_artifact.py::test_premerge_refuses_an_escape_classified_rec_with_no_stamp"
-      "tests/session/test_merge_step_closure_artifact.py::test_stamped_artifact_the_fix_diff_touches_passes"
-      "tests/session/test_merge_step_closure_artifact.py::test_stamped_artifact_outside_the_fix_diff_is_refused"
-      "tests/session/test_merge_step_closure_artifact.py::test_valid_waiver_passes"
-      "tests/session/test_merge_step_closure_artifact.py::test_rec_that_is_not_escape_classified_is_never_checked"
-      "tests/session/test_merge_step_closure_artifact.py::test_proof_merge_reads_its_build_merge_diff"
-      "tests/session/test_merge_step_closure_artifact.py::test_reader_failure_does_not_refuse"
-      "tests/session/test_merge_step_closure_artifact.py::test_artifact_resolves_in_agrees_with_resolve_closure_artifact" -q
+      "tests/test_session_merge_step_closure.py::test_premerge_refuses_an_escape_classified_rec_with_no_stamp"
+      "tests/test_session_merge_step_closure.py::test_already_closed_rec_is_never_retro_checked"
+      "tests/test_session_merge_step_closure.py::test_fix_touched_git_failure_resolves_nothing"
+      "tests/test_session_merge_step_closure.py::test_stamped_artifact_the_fix_diff_touches_passes"
+      "tests/test_session_merge_step_closure.py::test_stamped_artifact_outside_the_fix_diff_is_refused"
+      "tests/test_session_merge_step_closure.py::test_valid_waiver_passes"
+      "tests/test_session_merge_step_closure.py::test_rec_that_is_not_escape_classified_is_never_checked"
+      "tests/test_session_merge_step_closure.py::test_proof_merge_reads_its_build_merge_diff"
+      "tests/test_session_merge_step_closure.py::test_reader_failure_does_not_refuse"
+      "tests/test_session_merge_step_closure.py::test_artifact_resolves_in_agrees_with_resolve_closure_artifact" -q
     expected: exit 0; red before (the test file and merge_step_closure.py are absent)
     fix_if: a node fails; fix the leg or closure_gate, never the test's expected verdict
     hermetic: true
@@ -216,17 +240,17 @@ test_obligations:
   - source: scripts/ops_portal/closure_gate.py
     behavior: artifact_resolves_in and obligation_met agree with the gate and resolve against a touched set
     verification_step: 1
-    test_selector: tests/session/test_merge_step_closure_artifact.py::test_artifact_resolves_in_agrees_with_resolve_closure_artifact
+    test_selector: tests/test_session_merge_step_closure.py::test_artifact_resolves_in_agrees_with_resolve_closure_artifact
     red_green_expectation: red before (function and file absent), green after
   - source: scripts/session/merge_step_closure.py
-    behavior: an unstamped escape-classified rec is refused with the stamp remedy; a proof merge reads its build merge diff
+    behavior: a stamp outside the fix diff is refused; a proof merge reads its build merge diff
     verification_step: 1
-    test_selector: tests/session/test_merge_step_closure_artifact.py::test_premerge_refuses_an_escape_classified_rec_with_no_stamp
+    test_selector: tests/test_session_merge_step_closure.py::test_stamped_artifact_outside_the_fix_diff_is_refused
     red_green_expectation: red before (module and file absent), green after
   - source: scripts/session/merge_step.py
-    behavior: cmd_premerge runs the closure leg once on the live trailer recs and a reader failure does not refuse
+    behavior: cmd_premerge exits 1 on a closure leg refusal line; a reader failure does not refuse
     verification_step: 1
-    test_selector: tests/session/test_merge_step_closure_artifact.py::test_reader_failure_does_not_refuse
+    test_selector: tests/test_session_merge_step_closure.py::test_premerge_refuses_an_escape_classified_rec_with_no_stamp
     red_green_expectation: red before (file absent), green after
   - source: scripts/ops_portal/closure_refusal.py
     behavior: the refusal prints the annotation and, only on a holds verdict, the manual_route command
@@ -259,17 +283,37 @@ constraints:
   - "No rescue agents or workaround loops (Decision 55)."
 context:
   - "Decision-scout round 1 FLAGS_FOUND. CITE: Decision 186 (cl.1-4, 7-9), Decision 201 (cl.1-3; FALLBACK IS CONDITIONAL widened by one case), Decision 226 (cl.2/cl.4 fast lane pre-stamp precedent; cl.3 red_overlap unchanged). CONTRADICT NOTE Decision 186 cl.2: decided-with-notice below. SPIRIT NOTE Decision 201 (residual grows by one hand-close case): decided-with-notice below. RELATED: 163, 181, 55, 72, 103, 84, 215, 88, 254, 245, 264, 288, 275, 282, 124, 128, 166, 279, 235, 299, 86, 127, 168. Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
+  - "Decision-scout round 2 FLAGS_FOUND (after critique r1 fixes). CITE unchanged: 186, 201, 226. Carried over: CONTRADICT NOTE 186 cl.2 and SPIRIT NOTE 201, both decided-with-notice below (the ESCAPE-CLASSIFIED clause keeps the TRAILER-RANGE exclusion). New CONTRADICT NOTE Decision 275 (git-ops.yaml has 80 B of byte headroom; scope[5] now measures bytes and pays by moving detail out by citation, never a raise). New SPIRIT NOTE Decision 254 (red_overlap deferral set a merge condition; reworded to a build-start check only, citing 254 cl.6 and rec-5108). Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
   - "fork: Decision 186 cl.2 NOTE, premerge refuses on the closure obligation | chosen: call it a merge-time preview that never refuses update_rec and name its differences in resolves_trailer and refusal_contract; assert_closure_obligation stays the only closure-time caller | class: consistency-only | precedent: git-ops.yaml resolves_trailer TRANSPORT: premerge previews each rec's acceptance at the PR head and a red line blocks the merge | precedent_kind: contract | reversible: yes | persisted: git-ops.yaml resolves_trailer, ci-rca-lifecycle.yaml refusal_contract"
   - "fork: Decision 201 SPIRIT NOTE, the sanctioned hand close after a Decision 186 refusal carries no verdict record | chosen: print the command only when the verdict holds, and name the case under rec-3999 in git-ops.yaml trailer_acceptance_gate residual (i); rec-3999 + rec-3096 are the next plan (verdict-bound hand closes) | class: consistency-only | precedent: Decision 181 cl.2 (a declared residual names its owning rec) | precedent_kind: decision | reversible: yes | persisted: git-ops.yaml trailer_acceptance_gate; the operator saw the printed-command step in the approach before 'write the plan'"
-  - "red_overlap at plan write (2026-12-18T14:02Z): verdict blocked, only by the SLO-breached red rec-6261 (transcript ingest accounting, 67 h, shared: none). Deferral: this plan neither touches nor worsens it; its repair is Agents in GitHub's (plan being written 12-18). The build re-runs red_overlap at start and merges only once rec-6261 closes or the operator dispenses the Decision 226 cl.4 halt."
+  - "red_overlap at plan write (2026-12-18T14:02Z): verdict blocked, only by the SLO-breached red rec-6261 (transcript ingest accounting, 67 h, shared: none). Deferral: this plan neither touches nor worsens it; its repair is Agents in GitHub's (plan being written 12-18). The build re-runs red_overlap at start as its build-start check only; per Decision 254 cl.6 (amending Decision 226 cl.4) a red never blocks a merge, and red_overlap's slo_breached output is the pre-254 behaviour whose alarm replacement is rec-5108, so this plan sets no merge condition on rec-6261."
   - "Approach and blind consult: /mnt/project-files/ci-red-closure/APPROACH.md, advisor-brief/ADVICE.md. Operator: card 2026-12-18 13:56Z 'Builds name it, no fallback'; 'write the plan' 13:57Z (Release Prep thread 'Let CI close fixed reds itself'). rec-4315 closed superseded the same minute (its Decision 186 half is this plan's closure_refusal.py)."
   - "Precedent: red-main-recovery.yaml fast_lane_repair step 5 already pre-stamps closure_artifact with a status-preserving write before merge; this plan gives planned repairs the same step plus a premerge check."
   - "Evidence: rec-6033 and rec-6207 were refused by the trailer closer (Decision 186, no closure_artifact) and closed by hand 2026-12-17 with --closure-artifact pytest:<acceptance node> --closure-fix-sha <fix>; a refused rec skips stamp_fixed_by_sha today (ci_rca_lifecycle.py close_recs_from_trailer)."
   - "Adjacent, not bundled: rec-3096 + rec-3999 (hand-close verdict rule, next plan, after this build), rec-4770 (fallback verdict-bound; not concurrent with this build, same function), rec-5998 (ws-ci-reform, cmd_close), rec-6340 (junit over-admission; not needed since nothing derives from acceptance), rec-5475, rec-6347."
   - "Unbuilt plans scoping the same files (plan_obligations at planning): PLAN-verification-registry-home.yaml (rec-6113: implement SKILL.md, ci-rca-lifecycle.yaml, closure_gate.py) and PLAN-ci-rca-taxonomy-split.yaml (rec-6310: ci-rca-lifecycle.yaml); whichever builds second rebases. scripts/session/merge_step*.py sit in no check's import closure; closure_refusal.py is covered by the scripts/ops_portal/** pre_globs."
+  - "rec-4088 is not escape-classified (source planning, no context_v2_json, read 2026-12-18), so this build's own premerge leg passes it with no stamp; VP 4 is the contract-text check only, VP 1-2 carry the behaviour."
   - "rec-4088's acceptance is a grep pair on git-ops.yaml; left unchanged (behaviour is guarded by VP 1-2 and their shards)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b5d228c0f18ef536ba63b9906408fce1ce587b12f3d2b6ea2a5a76cab1aab9d8"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155213464346
+    findings:
+      - {id: "5d:scope[8]", severity: blocking, origin: mechanical, anchor: "scope[8]", subject: "premerge test file renamed to the mapped home tests/test_session_merge_step_closure.py; 100% coverage floor and a fix_touched git-failure node added", disposition: fixed}
+      - {id: "8:scope", severity: blocking, origin: judgement, anchor: "scope", subject: ".claude/commands/implement.md added to scope; its Decision 186 never-hand-close clause rewritten to the new route", disposition: fixed}
+      - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "the refusal node drives cmd_premerge and asserts exit 1; merge_step.py's obligation maps to it", disposition: fixed}
+      - {id: "12n:scope[5]", severity: nit, origin: mechanical, anchor: "scope[5]", subject: "git-ops.yaml relief is tighter wrapping and citation, measured with effective_lines; amendment_log compaction frees nothing", disposition: fixed}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0]", subject: "root resolved once before changed_files, so the None-root path is byte-identical", disposition: fixed}
+      - {id: "5d:scope[2]", severity: nit, origin: mechanical, anchor: "scope[2]", subject: "the new leg shares _preview's fetch; other premerge reads unchanged", disposition: fixed}
+      - {id: "5d:scope[1]", severity: nit, origin: mechanical, anchor: "scope[1]", subject: "fast lane posture, not the same command (it stamps through correct_rec_context)", disposition: fixed}
+      - {id: "6:scope[1]", severity: nit, origin: judgement, anchor: "scope[1]", subject: "rows already in the bound set are skipped (Decision 186 pt 6) with a node pinning it", disposition: fixed}
+      - {id: "12c:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "VP 4 named as the contract-text check only; VP 1-2 carry behaviour", disposition: fixed}
+      - {id: "10:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "rec-4088 is not escape-classified; stated in context", disposition: fixed}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6e09c280a2b3c59d6043e0ff2a2a42dd835661de9a119825c1988faaa0013dfe"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -278,9 +322,9 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - "scripts/ops_portal/closure_gate.py per scope[0]; run VP 3."
-  - "scripts/session/merge_step_closure.py and the cmd_premerge call per scope[1]-scope[2]; tests per scope[8]; run VP 1."
-  - "scripts/ops_portal/closure_refusal.py and the ci_rca_lifecycle.py branch per scope[3]-scope[4]; tests per scope[9]; run VP 2 and VP 3."
-  - "Contracts and implement skill per scope[5]-scope[7]; run VP 4."
+  - "scripts/session/merge_step_closure.py and the cmd_premerge call per scope[1]-scope[2]; tests per scope[9]; run VP 1."
+  - "scripts/ops_portal/closure_refusal.py and the ci_rca_lifecycle.py branch per scope[3]-scope[4]; tests per scope[10]; run VP 2 and VP 3."
+  - "Contracts, implement skill and implement command per scope[5]-scope[8]; run VP 4."
   - "Add graduated shards for VP 1 and VP 2 under the verification registry entries, modelled on an existing test_selector shard."
   - "CLOSURE (implement skill Commit Flows; git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-4088; full gate; push; PR; code review on the final head; premerge; squash merge with Resolves: rec-4088."
   - "Report: what was implemented, verification results"
