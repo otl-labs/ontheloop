@@ -10,7 +10,6 @@ import pytest
 import scripts.checks._common as _common
 from scripts.checks import registry
 from scripts.checks.ci_guards import validate_full_tier_range as v
-from scripts.checks.ci_guards._manifest import ENTRIES
 from scripts.paths import role_rel
 
 REAL_ROOT = Path(__file__).resolve().parents[3]
@@ -108,6 +107,6 @@ def test_missing_trailer_census_fails(tmp_path: Path) -> None:
 
 
 def test_pre_globs_name_the_instance_role() -> None:
-    entry = next(e for e in ENTRIES if e.name == "validate_full_tier_range")
+    entry = registry._ALL_ENTRIES["validate_full_tier_range"]
     assert role_rel("ci_rca_taxonomy_instance") in entry.pre_globs
     assert not any("ci_rca_taxonomy" in g for g in entry.pre_globs)

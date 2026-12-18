@@ -378,11 +378,12 @@ class TestObligationGrammar:
     def test_requires_entry_missing_path_template_rejected(self, tmp_path: Path) -> None:
         rule = {
             "trigger": {"file_pattern": r"^fixture/(?P<n>.+)\.py$", "action": "Create"},
-            "requires": [{"label": "some companion", "path_template": ""}],
+            "requires": [{"label": "some companion", "path_template": "", "alternatives": []}],
         }
         path = self._contract(tmp_path, {"fixture_rule": rule})
         findings = plan_obligations.validate_obligation_grammar(path)
         assert any("some companion" in f and "G1" in f for f in findings)
+        assert any("some companion" in f and "alternatives must be a non-empty list" in f for f in findings)
 
     def test_requires_non_list_skipped_without_finding(self, tmp_path: Path) -> None:
         rule = {"trigger": {"file_pattern": r"^fixture/(?P<n>.+)\.py$", "action": "Create"}, "requires": "not-a-list"}

@@ -120,6 +120,17 @@ def _is_grandfathered(data: dict[str, Any]) -> bool:
     return not (meets_floor and data.get("plan_type") == _IMPLEMENTATION)
 
 
+def _requirement_options(requirement: dict[str, Any], groups: dict[str, str]) -> list[str]:
+    """The path_template and its alternatives formatted with `groups`; empty when the entry cannot be derived."""
+    template = requirement.get("path_template")
+    if not isinstance(template, str) or not template:
+        return []
+    try:
+        return [template.format(**groups), *(t.format(**groups) for t in requirement.get("alternatives") or [])]
+    except (KeyError, IndexError, AttributeError):
+        return []
+
+
 def _derive_findings(scope: list[dict[str, str]], rules: list[dict[str, Any]]) -> list[str]:
     """Pure derivation: which rule-declared companion paths are absent from `scope`.
 
@@ -161,16 +172,9 @@ def _derive_findings(scope: list[dict[str, str]], rules: list[dict[str, Any]]) -
             for requirement in requirements:
                 if not isinstance(requirement, dict):
                     continue
-                template = requirement.get("path_template")
-                if not isinstance(template, str) or not template:
-                    continue
-                try:
-                    required_path = template.format(**groups)
-                    options = [required_path, *(t.format(**groups) for t in requirement.get("alternatives") or [])]
-                except (KeyError, IndexError, AttributeError):
-                    continue
-                if not scope_files.intersection(options):
-                    label = requirement.get("label", required_path)
+                options = _requirement_options(requirement, groups)
+                if options and not scope_files.intersection(options):
+                    label = requirement.get("label", options[0])
                     named = " or ".join(options)
                     findings.append(f"missing {label} ({named}) -- required because {row['file']} is {reason}")
     return findings

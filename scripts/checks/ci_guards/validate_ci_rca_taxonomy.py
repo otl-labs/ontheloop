@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scripts.checks import _common, registry
+from scripts.checks import registry
 from scripts.checks.contracts import release_table
 from scripts.paths import release_root, role, role_rel
 
@@ -15,10 +15,7 @@ def _part_names() -> tuple[str, str]:
 
 def _belongs_in_shipped(name: str, table: release_table.Table) -> bool:
     module = registry.resolve(name).__module__
-    rel = module.replace(".", "/") + ".py"
-    if not (_common.ROOT / rel).exists():
-        rel = module.replace(".", "/") + "/__init__.py"
-    row = table.resolve(rel)
+    row = table.resolve(module.replace(".", "/") + ".py")
     return row is not None and row.kind == "bucket" and row.bucket in _SHIPPING_BUCKETS
 
 

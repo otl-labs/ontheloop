@@ -81,3 +81,10 @@ def test_real_parts_combine_to_the_classifier_view() -> None:
     assert validate[0] == "sloc_violation" and validate[1] == "validate_sloc_limits"
     assert ci_guard[1] == "validate_ci_rca_taxonomy"
     assert tier == "CI"
+
+
+def test_a_non_mapping_map_key_is_refused(tmp_path: Path) -> None:
+    shipped = _write(tmp_path / "s.yaml", _SHIPPED)
+    instance = _write(tmp_path / "i.yaml", {"step_name_to_category": ["not", "a", "mapping"]})
+    with pytest.raises(ValueError, match="must be a mapping in both parts"):
+        tx.load_taxonomy(shipped, instance_path=instance)

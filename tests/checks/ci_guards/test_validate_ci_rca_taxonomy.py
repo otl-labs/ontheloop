@@ -219,6 +219,41 @@ class TestValidateCiRcaTaxonomy:
         findings, rows = _partition_findings()
         assert rows == 0 and "unreadable" in findings[0]
 
+    def test_unreadable_release_table_is_a_finding_not_a_raise(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import scripts.checks.ci_guards.validate_ci_rca_taxonomy as subject
+
+        def _bad(*args: object, **kwargs: object) -> None:
+            raise ValueError("bad table")
+
+        monkeypatch.setattr(subject.release_table, "load", _bad)
+        findings, rows = subject._partition_findings()
+        assert rows == 0 and "release-classification.yaml is unreadable" in findings[0]
+
+    def test_unresolvable_check_module_is_a_finding_not_a_raise(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import scripts.checks.ci_guards.validate_ci_rca_taxonomy as subject
+
+        def _boom(name: str) -> None:
+            raise ImportError("no module")
+
+        monkeypatch.setattr(subject.registry, "resolve", _boom)
+        monkeypatch.setattr(
+            "scripts.ci_rca.taxonomy.load_parts", lambda *a, **k: ({"function_to_category": {"validate_sloc_limits": "x"}}, {})
+        )
+        findings, _ = subject._partition_findings()
+        assert len(findings) == 1 and "cannot be resolved: ImportError" in findings[0]
+
+    def test_a_misplaced_row_fails_the_whole_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from scripts.ci_rca.taxonomy import load_parts
+
+        shipped, instance = load_parts()
+        moved = "validate_sloc_limits"
+        instance = {**instance, "function_to_category": {**instance["function_to_category"], moved: "sloc_violation"}}
+        shipped = {**shipped, "function_to_category": {k: v for k, v in shipped["function_to_category"].items() if k != moved}}
+        monkeypatch.setattr("scripts.ci_rca.taxonomy.load_parts", lambda *a, **k: (shipped, instance))
+        failed: list[str] = []
+        validate_ci_rca_taxonomy(failed)
+        assert any(moved in f and "belongs in" in f for f in failed), failed
+
     def test_success_exit_declares_examined_taxonomy_subjects(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Decision 170: the success exit declares workflows + registered checks + declared
         failure_categories examined, so the run records enforced rather than undeclared."""
