@@ -27,7 +27,8 @@ scope:
     root, limit, fetch_text, parse_plan, plan_path, patches) returns (files, unknown). Steps, each failing closed to
     (compare_files, True), today's unknown listing, and any exception raised inside listing() returns the same: read the merge-base and head trees (GET
     /repos/{repo}/git/trees/{sha}?recursive=1; a non-200 answer, a body that is not a mapping with a tree list, or
-    truncated true is a refusal); tree-typed entries (directories) are ignored; keep blob entries (type blob; a commit entry, a submodule,
+    truncated anything but exactly the JSON boolean false is a refusal, and so is any entry whose type is not blob, tree
+    or commit, or is absent); tree-typed entries (directories) are ignored; keep blob entries (type blob; a commit entry, a submodule,
     is never paired and counts as changed when it differs) as path -> (mode, sha), and a blob or commit entry whose
     path, mode or sha is missing or not a string is a refusal; changed = paths whose (mode, sha) differ or that exist on
     one side only. Moves come from the changed paths that match the plan path pattern and exist at head: each is fetched
@@ -35,7 +36,8 @@ scope:
     directory_moves.declared_moves reads its scope. Two declared moves whose folders are equal or nested in one another
     are a refusal. The rule is directory_moves.load_rule over the contract (docs/contracts/implement-scope-boundary.yaml,
     its declared_directory_move row) and the executor capabilities file read from root (the trusted main checkout the
-    route job runs; paths from contract_rel and role_rel("executor_capabilities")),
+    route job runs: the root route.changed_files passes is route.ROOT; paths from contract_rel and
+    role_rel("executor_capabilities")),
     never from the PR head; a None rule or no declared move is a refusal, and so is any declared move for which
     directory_moves.refusal(move, rule, base, head) returns a reason. paired = directory_moves.pairs(base, head,
     moves, rule), both sides of each pair. residual = changed minus paired; at or over limit it is a refusal. Entries,
@@ -96,7 +98,8 @@ scope:
     test_short_listing_never_reads_trees. Inside them: test_patch_budget_and_bad_blob_omit_patch also covers a blob over
     1 MiB, a non-UTF-8 blob, a non-200 blob answer and the 120-second stop; test_patches_built_for_synthesized_entries
     covers an added and a removed path; test_tree_read_failure_stays_unknown also covers a malformed blob entry and a
-    raised exception; test_declared_move_pairs_do_not_count_to_compare_limit carries a commit entry and a directory
+    raised exception, an entry of an unknown type and a truncated value that is not the boolean false (a string, 1);
+    test_declared_move_pairs_do_not_count_to_compare_limit carries a commit entry and a directory
     entry; test_short_listing_never_reads_trees also covers a 300-file listing with no merge base.
 - file: tests/personas/test_review_input.py
   action: Modify
@@ -254,7 +257,7 @@ context:
 - 'The merge gate (.claude/hooks/merge_gate.py) classes a PR from a local git diff with no file cap, so it needs no change.'
 - 'Selection breadth (breadth_waived) - 8 paths select 78 test modules on main e4f86d03; predicted test half 94.0-358.4s against 358s (the 0.4s overrun is the rec-5397 rounding artefact; re-measure at build).'
 - 'red_overlap (2026-12-17 23:45Z, main e4f86d03) - verdict blocked by rec-6261 only (slo_breached, product_regression, shared []). Deferral: rec-6261 is the transcript-ingest accounting red owned by ws-agents-in-github (scripts/personas/transcript_ingest_account.py); no file or node of it is in this scope.'
-- 'Same files, unbuilt plan - PLAN-persona-chain-onto-resolver (rec-5960) also scopes route.py and review_input.py; whichever builds second rebases.'
+- 'Same files, unbuilt plan - PLAN-persona-chain-onto-resolver (rec-5960) also scopes route.py and review_input.py; whichever builds second rebases. That plan deletes route.ROOT, so its rebase re-points listing()''s root at the trusted project root.'
 - 'Out of scope - the scope check side (rec-6324); repo-wide zero literal paths (c42: rec-6160, rec-6300).'
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:010b7be36ed5ab1c8e2d390e040e583dfaf71c5c093ca17f8385fd8c36aac389"}
@@ -324,6 +327,20 @@ gate_rounds:
   - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "kept empty, correct as groundwork", disposition: build-note}
   - {id: "12n:scope[tests/personas/test_route_move_pairs.py]", severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_route_move_pairs.py]", subject: "measure SLOC of both new files at build; split helpers at 500 keeping node ids, never raise", disposition: build-note}
   - {id: "10:context[Selection breadth]", severity: nit, origin: judgement, anchor: "context[Selection breadth]", subject: "re-measure selection at build and record it", disposition: build-note}
+- gate: plan-critique
+  round: 5
+  verdict: REVISE
+  blocking: 1
+  nits: 6
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/154793160586
+  findings:
+  - {id: "5c:scope[scripts/personas/move_listing.py]", severity: blocking, origin: judgement, anchor: "scope[scripts/personas/move_listing.py]", subject: "an entry of a type other than blob, tree or commit (or none) refuses; only truncated exactly false proceeds; tree-read-failure node covers both", disposition: fixed}
+  - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "kept empty, correct as groundwork", disposition: build-note}
+  - {id: "5d:scope[scripts/personas/route.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/route.py]", subject: "listing() root is route.ROOT; context notes the persona-chain rebase re-points it at the trusted project root", disposition: fixed}
+  - {id: "5d:verification_plan[step 3]", severity: nit, origin: judgement, anchor: "verification_plan[step 3]", subject: "keep listing()'s blanket except Exception around every tree, plan, rule and blob read", disposition: build-note}
+  - {id: "10:scope[scripts/personas/move_listing.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/move_listing.py]", subject: "time review-context on a simulated 2,035-file move; record margin against the 10-minute prepare timeout; lower the 120 s stop if thin", disposition: build-note}
+  - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "record the git grep over scripts/personas in the build report (only directory_moves use sites)", disposition: build-note}
+  - {id: "12n:scope[tests/personas/test_route_move_pairs.py]", severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_route_move_pairs.py]", subject: "measure SLOC of both new files at build; split helpers at 500 keeping node ids, never raise", disposition: build-note}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
