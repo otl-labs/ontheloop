@@ -323,9 +323,17 @@ def test_stderr_never_enters_output_file(stub_env, tmp_path):
     result = _run_wrapper(env, out)
     assert result.returncode == 0
     assert json.loads(out.read_text(encoding="utf-8"))["result"] == "FILED: rec-1"
-    assert "not been trusted" not in out.read_text(encoding="utf-8")
     assert "not been trusted" in Path(f"{out}.stderr").read_text(encoding="utf-8")
     assert "not been trusted" in result.stderr
+
+
+def test_output_file_holds_no_stderr_text(stub_env, tmp_path):
+    env, _ = stub_env
+    env["CLAUDE_STUB_BEHAVIOR"] = "stderr_warning_json"
+    out = tmp_path / "out.json"
+    result = _run_wrapper(env, out)
+    assert result.returncode == 0
+    assert "not been trusted" not in out.read_text(encoding="utf-8")
 
 
 def test_transient_signature_on_stderr_still_retries(stub_env, tmp_path):
