@@ -607,23 +607,3 @@ def test_recover_does_not_refuse_as_late_on_competing_anchors(tmp_path, monkeypa
         assert ms.main(["recover", "--slug", lc.SLUG, "--root", str(repo), "--sha", closure]) == 2
     out = capsys.readouterr().out
     assert "RECOVER refused: late closure" not in out and "rec reader unavailable" in out
-
-
-class TestPremergeClosureLeg:
-    def test_refusal_line_is_printed_and_fails_premerge(self, tmp_path, monkeypatch, capsys):
-        repo = fx.make_pr_branch(tmp_path, monkeypatch, SLUG, BUNDLED)
-        rows = [{"id": i, "status": "open", "context_v2_json": '{"escape_class": "tier_misplaced"}'} for i in BUNDLED]
-        monkeypatch.setattr(ms, "_fetch_rows", lambda ids: rows)
-        monkeypatch.setattr(ms, "_preview", lambda *a, **k: True)
-        assert _premerge(repo, tmp_path) == 1
-        assert "PREMERGE CLOSURE-ARTIFACT rec-1 escape-classified" in capsys.readouterr().out
-
-    def test_reader_failure_prints_unavailable_and_does_not_refuse(self, tmp_path, monkeypatch, capsys):
-        repo = fx.make_pr_branch(tmp_path, monkeypatch, SLUG, BUNDLED)
-
-        def boom(ids):
-            raise RuntimeError("no creds")
-
-        monkeypatch.setattr(ms, "_fetch_rows", boom)
-        assert _premerge(repo, tmp_path) == 0
-        assert "PREMERGE CLOSURE-ARTIFACT unavailable" in capsys.readouterr().out

@@ -61,3 +61,14 @@ def premerge_closure_refusals(rows: list[dict[str, Any]], touched: Optional[set[
         )
         lines.append(f'  remedy: or --closure-waiver-category <{categories}> --closure-waiver-reason "<proof>"')
     return lines
+
+
+def premerge_leg(rows: Optional[list[dict[str, Any]]], root: Path, base: str, head: str) -> bool:
+    """Print the refusal lines for the expected recs' rows (None = reader failure, never a refusal); False refuses."""
+    if rows is None:
+        print("PREMERGE CLOSURE-ARTIFACT unavailable")
+        return True
+    lines = premerge_closure_refusals(rows, fix_touched(root, base, head), root)
+    for line in lines:
+        print(line)
+    return not lines

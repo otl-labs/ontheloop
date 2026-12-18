@@ -116,18 +116,6 @@ def _fetch_once(expected: list[str]) -> tuple[list[dict[str, Any]] | None, str |
         return None, str(exc)
 
 
-def _closure_leg(rows: list[dict[str, Any]] | None, root: Path, base: str, head: str) -> bool:
-    from scripts.session import merge_step_closure  # noqa: PLC0415
-
-    if rows is None:
-        print("PREMERGE CLOSURE-ARTIFACT unavailable")
-        return True
-    lines = merge_step_closure.premerge_closure_refusals(rows, merge_step_closure.fix_touched(root, base, head), root)
-    for line in lines:
-        print(line)
-    return not lines
-
-
 def _preview(expected: list[str], root: Path, head: str, rows: list[dict[str, Any]] | None, error: str | None) -> bool:
     if not expected:
         return True
@@ -266,10 +254,12 @@ def cmd_premerge(args: argparse.Namespace) -> int:
     from scripts.session import session_trailer  # noqa: PLC0415
 
     ok = session_trailer.premerge_attribution(root=root, base=base, message=message_text) and ok
+    from scripts.session import merge_step_closure  # noqa: PLC0415
+
     rows, error = _fetch_once(expected)
     ok = _preview(expected, root, head, rows, error) and ok
     if late is None:
-        ok = _closure_leg(rows, root, base, "HEAD") and ok
+        ok = merge_step_closure.premerge_leg(rows, root, base, "HEAD") and ok
     ok = _approved_text(args.slug, root, args.expect) and ok
     ok = _decision_collisions(root) and ok
     return 0 if ok else 1

@@ -112,3 +112,11 @@ def test_artifact_resolves_in_agrees_with_resolve_closure_artifact(tmp_path, mon
     assert closure_gate.artifact_resolves_in("rec-3132", touched, repo) is False
     assert closure_gate.obligation_met({}, None, repo) is True
     assert closure_gate.holds_record_for(None, "rec-1", "a") is False
+
+
+def test_premerge_leg_reports_unavailable_and_passes_clean_rows(tmp_path, monkeypatch, capsys) -> None:
+    repo, base = _repo(tmp_path, monkeypatch)
+    assert msc.premerge_leg(None, repo, base, "HEAD") is True
+    assert "unavailable" in capsys.readouterr().out
+    assert msc.premerge_leg([_row({"x": 1})], repo, base, "HEAD") is True
+    assert msc.premerge_leg([_row(ESC)], repo, base, "HEAD") is False
