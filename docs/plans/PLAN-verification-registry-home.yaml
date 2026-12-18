@@ -397,6 +397,32 @@ scope:
     sweep_pins(): the two registry records were literal SWEEP_PINS keys, which validate_file_location_roots now counts as
     roled-config literals (2 sites against 0 at the base), so the pins are joined from the verification_registry role
     instead (REGISTRY_PINS + sweep_pins()).
+- file: scripts/checks/deps/affected_channels.py
+  action: Modify
+  purpose: >-
+    scan_reference_channels gains an optional quoted_needles argument (one literal per quoted pattern); each quoted
+    regex runs only when its needle is in the test text, the same C-level pre-filter the mention channel has. The
+    folder move puts 2,073 changed non-.py files in the data-edge channel, and 2,073 regexes per test file made the
+    selection scan cost 280s (22s with the pre-filter; found by PR 3065's pr-validate, non-test half 624s of 270s,
+    unwaivable).
+- file: scripts/checks/deps/affected_tests.py
+  action: Modify
+  purpose: >-
+    _data_edge_channel passes quoted_needles (each candidate's basename, then each deleted .py file's dotted name from
+    the new _deleted_py_dotted_needles, in the order of the patterns). Selection results are unchanged.
+- file: tests/checks/deps/affected_tests/test_channels.py
+  action: Modify
+  purpose: New node test_deleted_py_dotted_needles_align_with_patterns (each deleted .py dotted name pairs with its pattern by position); no existing node is edited (shard conformance-suite-selection-derive names TestDataEdgeChannel and stays green).
+- file: tests/checks/deps/test_affected_channels.py
+  action: Modify
+  purpose: >-
+    New nodes test_quoted_needles_match_the_unfiltered_scan (same hits with and without needles) and
+    test_quoted_pattern_is_not_run_when_its_needle_is_absent (red on the base: the argument does not exist). The needle
+    list pairs with the pattern list by position (zip strict=True, so a short or long list raises instead of shrinking
+    selection); tests/checks/deps/affected_tests/test_channels.py gains test_deleted_py_dotted_needles_align_with_patterns.
+    Graduated shards conformance-suite-selection-scan and conformance-suite-selection-derive name nodes in this file and
+    in test_channels.py (guard_target affected_channels.py); no existing node is edited, nodes are only added, so both shards
+    stay green (VP 1 runs both files) and need no edit.
 bundled_recommendations:
 - rec-6113
 closes_criteria: [T4.40:c45]
@@ -422,11 +448,12 @@ verification_plan:
     tests/checks/hygiene/test_validate_raises_reporting.py tests/test_project_alignment_contract.py tests/validate/test_driver_seam.py
     tests/roadmap/plan_lint tests/test_plan_obligations.py tests/test_session_merge_step.py tests/test_session_merge_step_landed.py
     tests/checks/roadmap/test_check_roadmap_regrowth.py tests/checks/contracts/validate_contract_drift/test_real_population.py
-    tests/checks/deps/validate_pre_glob_closure tests/checks/registry tests/test_reconcile_reachability.py -q
+    tests/checks/deps/validate_pre_glob_closure tests/checks/registry tests/test_reconcile_reachability.py
+    tests/checks/deps/test_affected_channels.py tests/checks/deps/affected_tests -q
     && bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage --files scripts/paths/at_ref.py
     scripts/checks/verification/_role_at_ref.py scripts/verification_graduation.py
     scripts/checks/verification/validate_verification_registry.py scripts/checks/verification/validate_known_red_shrinks.py
-    scripts/ops_portal/closure_gate.py
+    scripts/ops_portal/closure_gate.py scripts/checks/deps/affected_channels.py scripts/checks/deps/affected_tests.py
   expected: exit 0; every selected case passed with no failure, error or skip, and the coverage checker reports no gap
   fix_if: a node fails or a changed line is uncovered; fix the source or the fixture path, never the assertion (Decision 235)
   hermetic: false
@@ -448,15 +475,19 @@ verification_plan:
     scripts/verification_graduation.py@tests/verification_graduation/test_loader.py::TestLoaderRole::test_entries_at_ref_reads_the_ref_own_folder
     scripts/checks/verification/validate_known_red_shrinks.py@tests/checks/verification/test_validate_known_red_shrinks.py::test_base_list_read_at_the_base_role_path
     scripts/checks/verification/validate_verification_registry.py@tests/checks/verification/test_validate_verification_registry.py::test_old_folder_reappearance_fails
-    scripts/ops_portal/closure_gate.py@tests/ops_data_portal/test_closure_gate.py::TestConfirmedRepairTrack::test_former_folder_shard_is_bookkeeping;
+    scripts/ops_portal/closure_gate.py@tests/ops_data_portal/test_closure_gate.py::TestConfirmedRepairTrack::test_former_folder_shard_is_bookkeeping
+    scripts/checks/deps/affected_channels.py@tests/checks/deps/test_affected_channels.py::TestScanReferenceChannels::test_quoted_pattern_is_not_run_when_its_needle_is_absent
+    scripts/checks/deps/affected_tests.py@tests/checks/deps/affected_tests/test_channels.py::TestDeletedModuleStructuralRecall::test_deleted_py_dotted_needles_align_with_patterns;
     do f=${pair%%@*}; n=${pair#*@}; git -C "$W1" checkout --quiet "$B" -- "$f"; (cd "$W1" && PYTHONDONTWRITEBYTECODE=1
     "$R/bin/venv-python" -m pytest -q -o addopts= "$n" > /dev/null 2>&1; echo "red $f rc=$?"); git -C "$W1" checkout --quiet HEAD -- "$f"; done;
     git worktree remove --force "$W0"; git worktree remove --force "$W1"; rm -f "$W0.ids" "$W1.ids"
   expected: >-
-    lost=0 prints; five red lines print, each rc=1 (an assertion failure, never 2): the loader reverted (records at the
+    lost=0 prints; seven red lines print, each rc=1 (a failing test, never 2): the loader reverted (records at the
     role folder unseen; a base commit at the old folder read at head's folder), known_red_shrinks reverted (the base
     list read at head's path, so the grown list skips), validate_verification_registry reverted (no reappearance leg),
-    closure_gate reverted (old-folder shard counted as non-test code); both worktrees are removed.
+    closure_gate reverted (old-folder shard counted as non-test code), affected_channels reverted (no quoted_needles
+    argument: TypeError), affected_tests reverted (no _deleted_py_dotted_needles: AttributeError); both worktrees are
+    removed.
   fix_if: >-
     test -s fails (fix the collect flags); lost above 0 (restore the id); an rc of 0 (the node does not discriminate:
     tighten it); an rc of 2 (a collection error: move the import into the test). The class names in the node ids are
@@ -545,6 +576,16 @@ verification_plan:
   graduation: waive
   graduation_waiver_reason: invokes scripts.validate, which the graduate partition refuses (recursion)
 test_obligations:
+- source: scripts/checks/deps/affected_channels.py
+  behavior: a quoted pattern runs only when its needle is in the test text, with the same hits as before
+  verification_step: 1
+  test_selector: tests/checks/deps/test_affected_channels.py::TestScanReferenceChannels::test_quoted_pattern_is_not_run_when_its_needle_is_absent
+  red_green_expectation: red with the base scan (no quoted_needles argument), green after
+- source: scripts/checks/deps/affected_tests.py
+  behavior: the data-edge channel passes one needle per quoted pattern, so its selection is unchanged
+  verification_step: 1
+  test_selector: tests/checks/deps/affected_tests/test_channels.py::TestDeletedModuleStructuralRecall::test_deleted_py_dotted_needles_align_with_patterns
+  red_green_expectation: red with the base module (no _deleted_py_dotted_needles), green after
 - source: scripts/paths/at_ref.py
   behavior: the ref's row wins; without it the former path comes before head's
   verification_step: 1
@@ -703,18 +744,16 @@ constraints:
 - Never weaken an assertion to pass (Decision 235); No rescue agents or workaround loops (Decision 55).
 context:
 - >-
-  Decision-scout r2 (amendment) FLAGS_FOUND: one NOTE, Decision 301 cl.4 (old-path literals beside FORMER; pinned by the mirror and policy tests), dec:275 and dec:282 added to cites. Verdict r1 FLAGS_FOUND: WARN Decision 282 cl.1/cl.4 (terse rows; a new row decays one full row) ->
-  fixed by the amendment_compact constraint. CITE: dec:59, dec:176, dec:211, dec:226, dec:235, dec:244, dec:281,
-  dec:301. Decisions triaged: 255 of 255. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.7 3/5.
+  Decision-scout verdict r1 FLAGS_FOUND: WARN Decision 282 cl.1/cl.4 -> amendment_compact constraint; r2 NOTE Decision
+  301 cl.4 (old-path literals beside FORMER) -> cites dec:275, dec:282. CITE: dec:59, dec:176, dec:211, dec:226,
+  dec:235, dec:244, dec:281, dec:301. Decisions triaged: 255 of 255. Roadmap items intersected: 6; CONFLICT: 0;
+  RELATED: 6. Serves: NS.7 3/5.
 - >-
-  Approach and approvals - /mnt/project-files/config-layout/rec-6113/APPROACH.md (consult 1 advisor-brief/ADVICE.md,
-  consult 2 advisor-brief-2/ADVICE.md, both adopted); operator "write the plan" 2026-12-17 19:03Z
-  (cmsg_019GBYnhojQGNk2utARyFZJhByzszZbMg5onmJ6TpUQChj); separate folder-move sanction agreed 20:05-20:08Z, split
-  rec-6316 -> rec-6324 (merged e4f86d03, #3059) + rec-6325.
+  Approach - /mnt/project-files/config-layout/rec-6113/APPROACH.md (two consults adopted); operator "write the plan"
+  2026-12-17 19:03Z; folder-move split rec-6316 -> rec-6324 (#3059) + rec-6325 (#3062).
 - >-
-  Prototype on e4f86d03 (never pushed): the move + role flip left 104 of 3,499 nodes red in 29 files, each covered by a
-  scope row. Of the 22 records naming the registry, 7 go red: the 4 known-red ids in VP 4 and the 3 edited records.
-  Structural size, project configuration and release classification (after the ledger row) pass on the moved tree.
+  Prototype on e4f86d03: 104 of 3,499 nodes red in 29 files after the move, each covered by a scope row; of 22 records
+  naming the registry, 7 go red (4 known-red, 3 edited).
 - >-
   At-ref reads - entries_at_ref (registry differential baseline, graduation completeness) and the known-red base read
   go through _role_at_ref; head reads (_implementation_merge, plan_lint companions, consolidation inventory,
@@ -726,9 +765,14 @@ context:
 - >-
   Selection breadth (declared) - selection_budget --plan: 586 of 1,521 test modules, cost 986s, predicted test half
   597-2293s against 1110s (breach). Any one reader file alone selects 225-245 modules, so no split clears it (consult
-  2). Measured 2026-12-18 on main e4f86d03, 4 cores, -n auto --cov=src over the 584 that exist on main: 938s, under
-  the allowance (2 failures are scratch-worktree .venv artifacts; the file passes in the checkout). Declared on
+  2). Measured 2026-12-18 on e4f86d03, 4 cores, -n auto --cov=src: 938s, under the allowance; declared on
   measurement, as rec-6217 and rec-5587 were.
+- >-
+  Amendment 2 (build defect, planner-owned): the build PR's fast-tier non-test half breached (624s of 270s,
+  unwaivable); 476s was the data-edge selection scan over 2,073 changed files. Each needle is a substring every match
+  of its regex contains (re.escape'd basename or dotted name), so selection cannot shrink. Planner re-check on the
+  build commit 87b6b406 plus the fix: 591 modules with and without needles, identical set, 72s vs 936s. Scout r3/r4
+  FLAGS_FOUND: NOTE Decision 281 cl.2 (pairing by position) -> zip strict=True plus the alignment node.
 - >-
   red_overlap (2026-12-18) blocked, rule 1 slo_breached on rec-6261 (track "product_regression", shared paths none).
   Deferral: this plan repairs no red; the plan PR may merge on green, and the build re-runs red_overlap before starting
@@ -744,6 +788,8 @@ context:
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8f44714cf1f60e500fe2f09f29d9d89990790a04fb31762489aa9dc9dca6f7e0"}
 - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:abe10a81e10cc42f6b8f4bd1b631502c3be1129bf3ce1b08bfefd984532dfb35"}
+- {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:05384152222f2f68b904a6f97717f1e1340b1318507ec2df31d4417cdb3e5cb6"}
+- {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:05384152222f2f68b904a6f97717f1e1340b1318507ec2df31d4417cdb3e5cb6"}
 - gate: plan-critique
   round: 1
   verdict: REVISE
