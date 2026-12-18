@@ -10,8 +10,10 @@ from pathlib import Path
 
 import pytest
 
+from scripts.ci import ducklake_inputs
 from scripts.ci.ducklake_artifacts import DUCKLAKE_ARTIFACT_NAMES
-from scripts.ci.ducklake_inputs import LAYER_INPUT, SCHEMA, attribute, record_inputs
+from scripts.ci.ducklake_inputs import SCHEMA, attribute, record_inputs
+from scripts.paths import PathRoleError, role_rel
 from tests.fixtures.ducklake_artifact_fakes import _git_commit_all, _git_init, _zip_bytes
 
 _LIVE_PROOF_FIXTURE = Path(__file__).parent / "fixtures" / "ducklake_zip_inputs_live_proof.json"
@@ -264,7 +266,39 @@ def test_attribute_layer_input_moved(tmp_path: Path) -> None:
     current = _layer_record(tmp_path / "merge", b"v2")
 
     verdict = attribute(reference, current)["ducklake-deps-layer.zip"]
-    assert verdict == {"verdict": "moved", "inputs": [LAYER_INPUT], "reason": f"{LAYER_INPUT} moved"}
+    layer = role_rel("ducklake_version")
+    assert verdict == {"verdict": "moved", "inputs": [layer], "reason": f"{layer} moved"}
+
+
+def test_layer_input_follows_the_role(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    moved = "config/moved/version.yaml"
+    monkeypatch.setattr("scripts.paths.role_rel", lambda name, paths=None: moved)
+    repo = tmp_path / "repo"
+    _git_init(repo)
+    (repo / "config" / "moved").mkdir(parents=True)
+    (repo / moved).write_text("duckdb_version: 1.0\n")
+    _git_commit_all(repo, "init")
+
+    def _layer_record(packages_dir: Path, content: bytes) -> dict:
+        packages_dir.mkdir(parents=True, exist_ok=True)
+        packages_dir.joinpath("ducklake-deps-layer.zip").write_bytes(_zip_bytes({"site-packages/x.py": content}))
+        return record_inputs(packages_dir, ["ducklake-deps-layer.zip"], repo)
+
+    reference = _layer_record(tmp_path / "pr", b"v1")
+    assert list(reference["artifacts"]["ducklake-deps-layer.zip"]["inputs"]) == [moved]
+    (repo / moved).write_text("duckdb_version: 2.0\n")
+    _git_commit_all(repo, "bump")
+    verdict = attribute(reference, _layer_record(tmp_path / "merge", b"v2"))["ducklake-deps-layer.zip"]
+    assert verdict == {"verdict": "moved", "inputs": [moved], "reason": f"{moved} moved"}
+
+
+def test_layer_input_role_error_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(name: str, paths: object = None) -> str:
+        raise PathRoleError("x")
+
+    monkeypatch.setattr("scripts.paths.role_rel", boom)
+    with pytest.raises(PathRoleError):
+        ducklake_inputs.layer_input()
 
 
 def test_attribute_layer_unmoved_input_is_unattributed(tmp_path: Path) -> None:

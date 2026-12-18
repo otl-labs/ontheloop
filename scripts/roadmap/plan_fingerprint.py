@@ -81,6 +81,8 @@ FIELD_CLASSES: dict[str, str] = {
     "ScopeEntry.action": "excluded",
     "ScopeEntry.purpose": "excluded",
     "ScopeEntry.new_imports": "excluded",
+    "ScopeEntry.moved_to": "excluded",
+    "ScopeEntry.old_path_kept_in": "excluded",
 }
 _SLUG_RE = re.compile(r"[A-Za-z0-9._-]+")
 

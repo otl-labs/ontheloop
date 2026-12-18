@@ -17,7 +17,11 @@ from typing import Any
 
 import yaml
 
+from scripts.contract_rules import load_yaml, split_ref
 from scripts.paths import contract, role
+
+_PROSE_KEYS = ("description", "semantics", "populated_by", "write_time_validation", "governance_notes")
+_REC_TABLE = "ops_recommendations"
 
 
 def _default_registry() -> Path:
@@ -26,6 +30,29 @@ def _default_registry() -> Path:
 
 def _default_ops_yaml() -> Path:
     return role("data_quality_ops")
+
+
+def _default_rec_contract() -> Path:
+    return contract("ops_recommendations.yaml")
+
+
+def _contract_entries(contract_path: Path) -> dict[str, dict[str, Any]]:
+    """Each ops_recommendations field's prose from the Class A contract, one $ref hop resolved (Decision 65, 210 cl.3)."""
+    fields = load_yaml(contract_path).get("fields") or {}
+    entries: dict[str, dict[str, Any]] = {}
+    for name, spec in fields.items():
+        base = spec
+        ref = spec.get("$ref")
+        if ref:
+            target_file, target_field = split_ref(ref)
+            base = dict(((load_yaml(contract_path.parent / target_file).get("fields")) or {})[target_field])
+            if spec.get("governance_notes_local") is not None:
+                base["governance_notes"] = spec["governance_notes_local"]
+        entry: dict[str, Any] = {key: base[key] for key in _PROSE_KEYS if base.get(key) is not None}
+        entry.setdefault("description", "")
+        entry.setdefault("semantics", "")
+        entries[name] = entry
+    return entries
 
 
 def _default_glossary() -> Path:
@@ -67,8 +94,9 @@ def get_rec_write_guidance(
     registry_path: Path | None = None,
     source: str | None = None,
     glossary_path: Path | None = None,
+    contract_path: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Return field semantics from ops.yaml augmented with registry data for source.
+    """Return field prose for ops_recommendations from its Class A contract (other tables from ops.yaml).
 
     Agents MUST call this before file_rec() so that field semantics are in context
     at composition time (Decision 66 -- Precision Context Injection).
@@ -84,6 +112,7 @@ def get_rec_write_guidance(
         source: Optional source identifier. Pass 'ci_rca' to return the structured
             context schema fields alongside the standard column semantics.
         glossary_path: Override path for docs/contracts/glossary.yaml (used in tests).
+        contract_path: Override path for the ops_recommendations contract (used in tests).
 
     Returns:
         Dict keyed by column name. Each value has at minimum:
@@ -104,9 +133,13 @@ def get_rec_write_guidance(
     ops_path = ops_yaml_path or _default_ops_yaml()
     data = yaml.safe_load(ops_path.read_text(encoding="utf-8"))
 
-    guidance: dict[str, dict[str, Any]] = {}
+    guidance: dict[str, dict[str, Any]] = _contract_entries(contract_path or _default_rec_contract())
+    if "source" in guidance:
+        guidance["source"]["registered_values"] = [e["canonical_id"] for e in load_source_registry(registry_path)]
     tables = data.get("tables", {})
-    for _table_name, table_def in tables.items():
+    for table_name, table_def in tables.items():
+        if table_name == _REC_TABLE:
+            continue
         columns = table_def.get("columns", {})
         for col_name, col_def in columns.items():
             if col_name in guidance:
@@ -115,9 +148,6 @@ def get_rec_write_guidance(
                 "description": col_def.get("description", ""),
                 "semantics": col_def.get("semantics", ""),
             }
-            if col_name == "source":
-                entries = load_source_registry(registry_path)
-                entry["registered_values"] = [e["canonical_id"] for e in entries]
             guidance[col_name] = entry
 
     if source == "ci_rca":

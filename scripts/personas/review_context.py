@@ -56,7 +56,9 @@ def _compare_diff(files: list[dict[str, Any]]) -> str:
         name = str(item.get("filename"))
         old = str(item.get("previous_filename") or name)
         patch = item.get("patch")
-        if isinstance(patch, str) and patch:
+        if item.get("status") == route_mod.MOVED_UNCHANGED:
+            parts.append(f"moved unchanged: {old} -> {name} ({item.get('count')} files, no content change)")
+        elif isinstance(patch, str) and patch:
             parts.append(f"diff --git a/{old} b/{name}\n--- a/{old}\n+++ b/{name}\n{patch}")
         else:
             parts.append(f"diff --git a/{old} b/{name}\npatch omitted: {name}")
@@ -90,7 +92,7 @@ def _base_text(repo: str, path: str, ref: str, token: str | None) -> str | None:
 
 def fetch(repo: str, resolution: dict[str, Any], token: str | None) -> dict[str, Any]:
     head = str(resolution["head_sha"])
-    files, truncated, merge_base = route_mod.changed_files(repo, str(resolution["base_ref"]), head, token)
+    files, truncated, merge_base = route_mod.changed_files(repo, str(resolution["base_ref"]), head, token, patches=True)
     if not merge_base:
         raise FetchError("the compare read named no merge base")
     texts: dict[str, str] = {}
@@ -118,7 +120,8 @@ def fetch(repo: str, resolution: dict[str, Any], token: str | None) -> dict[str,
         "merge_base_sha": merge_base,
         "truncated": truncated,
         "files": [
-            {k: item[k] for k in ("filename", "status", "previous_filename") if item.get(k) is not None} for item in files
+            {k: item[k] for k in ("filename", "status", "previous_filename", "count") if item.get(k) is not None}
+            for item in files
         ],
         "diff": _compare_diff(files),
         "merge_base_texts": texts,

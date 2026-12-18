@@ -77,7 +77,7 @@ class Api:
 def _install(monkeypatch: pytest.MonkeyPatch, api: Api) -> None:
     monkeypatch.setattr(resolve_pr, "request", api.request)
     monkeypatch.setattr(resolve_pr, "get_json", api.get_json)
-    monkeypatch.setattr(route, "changed_files", lambda *a: (_files(), False, BASE))
+    monkeypatch.setattr(route, "changed_files", lambda *a, **k: (_files(), False, BASE))
 
 
 def _prepared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: list[str]) -> None:
@@ -137,7 +137,7 @@ def test_fetch_no_merge_base_or_unpaged_list_is_incomplete(
 ) -> None:
     api = Api()
     _install(monkeypatch, api)
-    monkeypatch.setattr(route, "changed_files", lambda *a: (_files(), False, ""))
+    monkeypatch.setattr(route, "changed_files", lambda *a, **k: (_files(), False, ""))
     _prepared(tmp_path, monkeypatch, ["code_reviewer"])
     review_context.main([])
     assert "no merge base" in (tmp_path / "prepared" / "failure-code_reviewer.json").read_text()
@@ -177,3 +177,23 @@ def test_context_keeps_each_author_login(tmp_path: Path, monkeypatch: pytest.Mon
     doc = json.loads((tmp_path / "prepared" / "review-context.json").read_text())
     assert doc["body_author_login"] == "alice"
     assert [c["author_login"] for c in doc["comments"]] == ["bot", ""]
+
+
+def test_moved_entry_keeps_count_and_one_diff_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    api = Api()
+    _install(monkeypatch, api)
+    moved = {"filename": "data/new/", "status": "moved_unchanged", "previous_filename": "data/old/", "count": 4}
+    seen: dict[str, Any] = {}
+
+    def fake(*a: Any, **k: Any) -> tuple[list[dict[str, Any]], bool, str]:
+        seen.update(k)
+        return [*_files(), moved], False, BASE
+
+    monkeypatch.setattr(route, "changed_files", fake)
+    _prepared(tmp_path, monkeypatch, ["code_reviewer"])
+    assert review_context.main([]) == 0
+    doc = json.loads((tmp_path / "prepared" / "review-context.json").read_text())
+    assert seen == {"patches": True}
+    assert moved in doc["files"]
+    assert "moved unchanged: data/old/ -> data/new/ (4 files, no content change)" in doc["diff"].split("\n")
+    assert "patch omitted: data/new/" not in doc["diff"]
