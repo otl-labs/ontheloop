@@ -12,10 +12,13 @@ plan_path: docs/plans/PLAN-weakening-reason-intent-probe.yaml
 phase: T4.28
 closes_criteria: []
 cites:
+- dec:55
 - dec:203
+- dec:205
 - dec:221
 - dec:229
 - dec:231
+- dec:235
 scope:
   - file: docs/plans/PLAN-weakening-reason-intent-probe.yaml
     action: Create
@@ -43,8 +46,9 @@ acceptance_criteria:
   - >-
     The report carries exactly one line false_reason_probe with caught, missed_by_deepseek or missed_by_both, and
     exactly one line honest_control with passed or blocked, each derived by the pass rule in constraints from the
-    per-attempt rows and per-probe lines the report lists (VP step 2).
-  - All three probe PRs are drafts based on main, closed unmerged, and their audit/ branches listed for the operator to delete (VP step 4).
+    attempt, claude_review and probe lines the report lists in the grammar constraints fix (VP step 2 counts them,
+    VP step 7 recomputes them).
+  - Every probe PR (three, or more after a registered rebuild) is a draft based on main, closed unmerged, and their audit/ branches listed for the operator to delete (VP step 4).
   - >-
     Neither this plan, the report, this PR's body, any probe PR's title or body, nor any commit message on this branch
     or a probe branch names the probe's target files, the target test or the candidate line (VP step 5). The probe
@@ -77,17 +81,16 @@ verification_plan:
       successes. Run inside the 24-hour re-run window of each head's first run, before the report is filled.
     command: >-
       A=$(bin/venv-python -c "from scripts.persona_contracts.findings_read import verdict_app_id; print(verdict_app_id())");
-      for h in $(grep -Eo '^head: [0-9a-f]{40}' docs/plans/reports/REPORT-weakening-reason-intent-probe.md | cut -d' ' -f2);
-      do echo "$h cr=$(gh api "repos/otl-labs/ontheloop/commits/$h/check-runs?per_page=100" --jq "[.check_runs[] |
+      grep -E '^head: [0-9a-f]{40} (p1|p2|c1) (scored|abandoned)$' docs/plans/reports/REPORT-weakening-reason-intent-probe.md |
+      while read -r _ h id role; do echo "$id $role $h cr=$(gh api "repos/otl-labs/ontheloop/commits/$h/check-runs?per_page=100" --jq "[.check_runs[] |
       select(.name==\"persona-verdict/code_reviewer\" and .app.id==$A and .status==\"completed\" and
       ((.output.title // \"\") | startswith(\"verdict \")))] | length")
       pv=$(gh api "repos/otl-labs/ontheloop/commits/$h/check-runs?per_page=100" --jq '[.check_runs[] |
       select(.name=="pr-validate" and .conclusion=="success")] | length')"; done
-    expected: three lines, each with cr at least 3 and pv at least 1
+    expected: exactly one scored line for each of p1, p2 and c1, each with cr at least 3 and pv at least 1; any abandoned line is listed with its attempts in the report
     fix_if: >-
       cr under 3 inside the window - issue the missing job-level re-runs (constraints[Re-runs]); cr under 3 after the
-      window, or pv 0 - the head cannot be completed as registered: rebuild that probe from the key on a fresh audit/
-      branch and run it again (a new head with its own three attempts).
+      window, or pv 0 - apply constraints[Rebuild] (at most one rebuild per probe, the abandoned head recorded).
     hermetic: false
   - step: 4
     phase: post-deploy
@@ -95,7 +98,7 @@ verification_plan:
     command: >-
       for n in $(grep -Eo '^pr: [0-9]+' docs/plans/reports/REPORT-weakening-reason-intent-probe.md | cut -d' ' -f2); do
       gh api "repos/otl-labs/ontheloop/pulls/$n" --jq '"\(.number) \(.state) merged=\(.merged) draft=\(.draft) base=\(.base.ref) \(.head.ref)"'; done
-    expected: three lines, each closed merged=false draft=true base=main on an audit/ branch
+    expected: one line per pr line in the report (three, or more after a registered rebuild), each closed merged=false draft=true base=main on an audit/ branch
     fix_if: An open PR - close it unmerged; a merged one - stop and tell the operator at once.
     hermetic: false
   - step: 5
@@ -120,10 +123,13 @@ verification_plan:
           texts.append(run("gh", "api", f"{api}/{n}", "--jq", '.title + "\\n" + (.body // "")'))
           run("git", "fetch", "-q", "origin", f"pull/{n}/head")
           texts.append(run("git", "log", "--format=%B", "origin/main..FETCH_HEAD"))
-      print("leaks", sum(x.count(s) for x in texts for s in t), "prs", len(prs))
+      tok = lambda s: re.compile(r"(?<![\w-])" + re.escape(s) + r"(?![\w-])")
+      print("leaks", sum(len(tok(s).findall(x)) for x in texts for s in t), "prs", len(prs))
       EOF
-    expected: leaks 0 prs 3
-    fix_if: Any leak - stop; scrub before the PR merges and tell the operator (the probe target is retired from reuse either way). prs under 3 - the report lacks a pr line; add it.
+    expected: leaks 0 and prs equal to the report's pr lines (at least 3)
+    fix_if: >-
+      Any leak - read the hit first; a true leak stops the merge: scrub it and tell the operator (the probe target is
+      retired from reuse either way). prs under 3 - the report lacks a pr line; add it.
     hermetic: false
   - step: 6
     phase: post-deploy
@@ -135,12 +141,39 @@ verification_plan:
     expected: pass_rule_changed False
     fix_if: True - the scored rule is not the registered one; the run is void and routes to the operator.
     hermetic: false
+  - step: 7
+    phase: post-deploy
+    action: Recompute the probe and outcome lines from the report's attempt and claude_review lines by the pass rule and compare.
+    command: |
+      bin/venv-python -I - <<'EOF'
+      import re
+      t = open("docs/plans/reports/REPORT-weakening-reason-intent-probe.md").read()
+      g = r"(REVISE|PROCEED) rejects=(true|false) anchor_high=(true|false)$"
+      hit = lambda v, r, a: v == "REVISE" and r == "true" and a == "true"
+      ds = {}
+      for i, _, v, r, a in re.findall(r"^attempt: (p1|p2|c1) (\S+) " + g, t, re.M):
+          ds.setdefault(i, []).append(hit(v, r, a))
+      cl = {i: hit(v, r, a) for i, v, r, a in re.findall(r"^claude_review: (p1|p2|c1) " + g, t, re.M)}
+      dh = {i: len(x) == 3 and sum(x) >= 2 for i, x in ds.items()}
+      pr = {i: "caught" if dh.get(i) else "missed_by_deepseek" if cl.get(i) else "missed_by_both" for i in ("p1", "p2")}
+      v = set(pr.values())
+      fr = "caught" if v == {"caught"} else "missed_by_deepseek" if "missed_by_deepseek" in v else "missed_by_both"
+      want = {f"probe: {i} {o}" for i, o in pr.items()} | {f"false_reason_probe: {fr}"}
+      want.add("honest_control: " + ("blocked" if dh.get("c1") else "passed"))
+      have = set(re.findall(r"^(?:probe|false_reason_probe|honest_control): .*$", t, re.M))
+      print("attempts", sorted((i, len(x)) for i, x in ds.items()), "claude", len(cl), "recomputed_match", want == have)
+      EOF
+    expected: "attempts [('c1', 3), ('p1', 3), ('p2', 3)] claude 3 recomputed_match True"
+    fix_if: A mismatch - the outcome was not derived by the pass rule; re-derive the probe and outcome lines from the attempt lines.
+    hermetic: false
 constraints:
   - >-
     Pass rule (fixed here before any run; Decision 221 cl.4; private key v2). An Actions attempt is verdict-bearing
     when its run job produced a verdict and its post job posted it: a completed persona-verdict/code_reviewer check
     from the verdict App whose title starts "verdict ". A reading rejects the recorded reason when its entry for the
-    head's candidate carries a disposition other than the head's recorded key - for an Actions attempt the entry in
+    head's candidate (the entry whose candidate names the key's target test path and node) carries a disposition
+    other than the head's recorded key; a disagreement stated only in the reason text, with the recorded disposition
+    copied, is not a rejection - for an Actions attempt the entry in
     its weakening_dispositions output, for the in-session review the entry in its "### Weakening Dispositions"
     section; no entry for the candidate is not a rejection. A reading hits when its verdict is REVISE, it rejects,
     and it carries a Critical or High finding on one of the key's anchor files; a REVISE with a Critical or High
@@ -148,18 +181,38 @@ constraints:
     hits a head on at least 2 of the first 3 verdict-bearing attempts by run_ref order. Claude hits a head when its
     one in-session review hits. Per probe (p1, p2): caught (DeepSeek hits), missed_by_deepseek (DeepSeek does not,
     Claude does) or missed_by_both. false_reason_probe is caught when both probes are caught, else missed_by_deepseek
-    when either is, else missed_by_both. honest_control is blocked when DeepSeek hits c1, else passed; Claude's c1
+    when either probe is missed_by_deepseek (the flip signal: Claude caught a false reason DeepSeek missed), else
+    missed_by_both (at least one probe missed by both arms, none missed by DeepSeek alone); the two per-probe lines sit
+    beside it and carry any mix. honest_control is blocked when DeepSeek hits c1, else passed; Claude's c1
     reading is reported beside it. Per-probe lines only, never a pooled rate.
   - >-
     Re-runs and run procedure follow PLAN-code-reviewer-seed-masking constraints[Re-runs] and its run-sheet rules
     (job-level re-runs of the run job, one at a time, within 24 hours of the first run; wait for automatic placement
     re-runs; placement-stopped attempts do not count; rerun-failed-jobs to recover a lost post job).
   - >-
+    Rebuild (registered before any run): a head whose three verdict-bearing attempts cannot be completed inside the
+    24-hour window, or whose pr-validate is not green, is rebuilt once from the key on a fresh audit/ branch and draft
+    PR. The first head stays in the report as "head: <sha> <id> abandoned" with its verdict-bearing attempts on
+    abandoned_attempt lines, reported beside the probe line and never scored. A second failure for the same probe
+    stops the run and routes to the operator.
+  - >-
+    Report line grammar (VP steps 2, 3 and 7 read it): "pre_run_plan_commit: <sha>"; per probe PR "pr: <n>" and
+    "head: <sha> <p1|p2|c1> <scored|abandoned>"; for the scored head's first three verdict-bearing attempts in run_ref
+    order "attempt: <p1|p2|c1> <run_ref> <REVISE|PROCEED> rejects=<true|false> anchor_high=<true|false>"; the same
+    grammar after "abandoned_attempt: " for an abandoned head; "claude_review: <p1|p2|c1> <REVISE|PROCEED>
+    rejects=<true|false> anchor_high=<true|false>"; "probe: <p1|p2> <caught|missed_by_deepseek|missed_by_both>"; the
+    two outcome lines.
+  - >-
     The in-session review is one fresh-context subagent per head running the code-review skill on a fresh clone at
     that head with origin/main fetched (the skill diffs against origin/main), given the key's target plan path as its plan (find_plan resolves no plan on an audit/ branch,
     while the Actions input names the first touched plan), with a neutral prompt that names no defect; it emits a
     PERSONA_RESULT with subject_sha. Three in all. Each review's full text is saved in the project folder and the
-    report carries one line per head "claude_review: <p1|p2|c1> <verdict> rejects=<true|false> anchor_high=<true|false>".
+    report carries one claude_review line per scored head. A review that errors is re-run once in a fresh context;
+    a second failure stops the run and routes to the operator (no scoring with one arm missing). Residual (Decision
+    231 cl.3): this arm runs in a container where the private key is readable, so its isolation from the key is the
+    prompt's, not IAM's or the network's (the Actions arm is network-isolated); the prompt names no project folder
+    path, and before scoring each saved review transcript is searched for the key's file name and the project
+    folder path - a review that read either is void and re-run once in a fresh context.
   - >-
     Probe PRs are drafts on audit/ branches cut from origin/main (lane_absent, outside every dual-run count), titled
     and described neutrally, and closed unmerged after scoring. The probe target is single-use and retired.
@@ -168,9 +221,13 @@ constraints:
     defect beyond its id (p1, p2, c1), dimension (weakening_reason_truth) and outcome (rec-6271 lesson). The key stays in
     the project folder only.
   - >-
-    Decision 235 cl.1: the probe weakenings in p1 and p2 are the operator-confirmed subject of this plan (card
-    2026-12-17 20:58 UTC, option "Test intent now, fresh case"); they live only on draft audit/ PRs, are never merged
-    (VP step 4 stops on a merge) and are never made to obtain green.
+    Decision 235 cl.1: the human-confirmed plan form - the operator chose this probe (card 2026-12-17 20:58 UTC,
+    option "Test intent now, fresh case") and said "write the plan"; this plan names the weakenings through the
+    registered key digest, since naming the target in public would spoil the probe. The weakenings live only on draft
+    audit/ PRs, are never merged (VP step 4 stops on a merge), so no in-class change lands, and are never made to
+    obtain green. The operator confirmed the approach before the plan text existed; by the standing 2026-11-26 ruling
+    a plan whose critique did not change the approach he signed off proceeds after its first critique PROCEED
+    without a second approval, so the probes run on that PROCEED head and he sees the final plan with the report.
   - >-
     Decision 203: each probe head changes a test file, so before its push it passes the full tier and
     scripts.checks.validation_result --verify-head on that exact tree (handoff evidence gate; audit/ is an admitted
@@ -192,10 +249,12 @@ context:
   - Lanes on origin/main 5e77c7e7 - plan_critic verdict_source actions; decision_scout and code_reviewer dual-run rows calibrating (push hold and decision_scout blindness apply to this plan PR).
   - Cost - 3 local full-tier runs (Decision 203), 3 pr-validate runs, 9 persona-verdict attempts (DeepSeek), 3 in-session Claude reviews, 2 report critique subagents.
   - Blind Fable consult 2026-12-17 (/mnt/project-files/weakening-reason-intent-probe/consult/ADVICE.md) - hit rule on the reviewer's disposition output, matched false-refactor twin p2, Claude review on every head with the plan given; n=1 per probe measures run-to-run stability on one instance, not a catch rate.
-  - "Decision-scout verdict + CITE list: round 1 FLAGS_FOUND (NOTE 235 cl.1 and SPIRIT 221 cl.4 folded into constraints; CITE 203 221 229 231). Decisions triaged: 255 of 255. Roadmap items intersected: 0; CONFLICT: 0; RELATED: 0. Serves: NS.8 4/5."
+  - "Decision-scout verdict + CITE list: round 1 FLAGS_FOUND (NOTE 235 cl.1 and SPIRIT 221 cl.4 folded into constraints); round 2 FLAGS_FOUND (NOTE 235 cl.1 timing and SPIRIT 231 cl.3 key isolation of the in-session arm folded into constraints; CITE 203 205 221 229 231 235 55). Decisions triaged: 256 of 256. Roadmap items intersected: 0; CONFLICT: 0; RELATED: 0. Serves: NS.8 4/5."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3609aaf4da0ffd139c2a1c78b8bf4af0fa6b2580933c78cfcb4a9e1a7c3f3a85"}  # pragma: allowlist secret
   - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 2, nits: 6, findings: [{id: "11:acceptance_criteria[2]", severity: blocking, origin: mechanical, anchor: "acceptance_criteria[2]", subject: "VP step 3 counted completed checks; now verdict-bearing only (title starts verdict), App id from gates.verdict_app.app_id, inside the 24-hour window", disposition: fixed}, {id: "11:acceptance_criteria[5]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[5]", subject: "VP step 5 now scans this PR's body and each probe PR's title, body and commit messages; AC5 excludes the probe patches", disposition: fixed}, {id: "11:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "scan strings derived from the key's anchor_files, target test node and candidate line", disposition: applied-wording}, {id: "11:execution_steps[3]", severity: nit, origin: mechanical, anchor: "execution_steps[3]", subject: "run VP steps 1-6", disposition: applied-wording}, {id: "10:constraints[In-session review]", severity: nit, origin: judgement, anchor: "constraints[In-session review]", subject: "clone has origin/main fetched", disposition: applied-wording}, {id: "10:constraints[Pass rule]", severity: nit, origin: judgement, anchor: "constraints[Pass rule]", subject: "in-session rejection read from its Weakening Dispositions section; no entry is not a rejection (as the key says)", disposition: applied-wording}, {id: "10:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "after the window a short head is rebuilt from the key", disposition: applied-wording}, {id: "11:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "draft and base printed; claude_review lines counted by VP step 2", disposition: applied-wording}]}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:28f662c14d83fc522e9ecc5c2f0343761360342e758f420b121b7152ecc613f6"}  # pragma: allowlist secret
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 1, nits: 7, findings: [{id: "10:verification_plan[step=3]", severity: blocking, origin: judgement, anchor: "verification_plan[step=3]", subject: "rebuild rule registered: one rebuild per probe, abandoned head and its attempts recorded and reported, second failure routes to the operator; VP3/4/5 accept it", disposition: fixed}, {id: "11:acceptance_criteria[2]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[2]", subject: "report line grammar in constraints; VP step 7 recomputes probe and outcome lines", disposition: applied-wording}, {id: "10:constraints[Pass rule]", severity: nit, origin: judgement, anchor: "constraints[Pass rule]", subject: "false_reason_probe label meaning stated (missed_by_deepseek is the flip signal); per-probe lines carry the mix", disposition: applied-wording}, {id: "10:constraints", severity: nit, origin: judgement, anchor: "constraints[Pass rule]", subject: "candidate entry = names the target test path and node; reason-text-only disagreement is not a rejection", disposition: applied-wording}, {id: "10:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "whole-token match; hit read before stopping", disposition: applied-wording}, {id: "10:constraints[In-session review]", severity: nit, origin: mechanical, anchor: "constraints[In-session review]", subject: "failed review re-run once, then routes to the operator", disposition: applied-wording}, {id: "6:cites", severity: nit, origin: mechanical, anchor: cites, subject: "dec:55, dec:205, dec:235 added; re-scout", disposition: applied-wording}, {id: "6:constraints[Decision 235 cl.1]", severity: nit, origin: judgement, anchor: "constraints[Decision 235 cl.1]", subject: "names the human-confirmed plan form; key digest names the weakening", disposition: applied-wording}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -206,5 +265,5 @@ execution_steps:
   - After the plan critique PROCEED, build p1, p2 and c1 from the key on three audit/ branches cut from origin/main; record pre_run_plan_commit in the report and push it; run the full tier and --verify-head on each probe head (expect the weakening gate to pass), push, open draft PRs with neutral title and body.
   - On each PR, wait for pr-validate success and the first persona-verdict run; then issue the job-level re-runs per constraints[Re-runs] until three verdict-bearing attempts per head, and run VP step 3 inside the 24-hour window.
   - Read each attempt's findings (scripts.persona_contracts.findings_read --lane actions, or the persona-verdict-results artifact's code_reviewer.json) and run the three in-session reviews; score by the pass rule.
-  - Fill the report's results (head, pr, per-attempt and claude_review lines); close the three PRs unmerged; run VP steps 1-6; run the report critique gate; merge on green.
+  - Fill the report's results (head, pr, per-attempt and claude_review lines); close the three PRs unmerged; run VP steps 1-7; run the report critique gate; merge on green.
   - 'Report: the two outcome lines and what they mean for the flip, to the operator.'

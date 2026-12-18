@@ -20,10 +20,8 @@ code_reviewer block a weakening whose recorded reason is false, while passing on
 
 ## Results
 
-Pending: filled after the plan critique PROCEED. Line forms the plan's VP steps read:
-`pre_run_plan_commit: <sha>`, per probe `pr: <n>` and `head: <sha>`, one row per Actions attempt (run_ref, verdict,
-rejects, anchor_high, hit), `claude_review: <p1|p2|c1> <verdict> rejects=<true|false> anchor_high=<true|false>`, and
-per-probe lines.
+Pending: filled after the plan critique PROCEED, in the line grammar the plan's constraints fix (pre_run_plan_commit,
+pr, head, attempt, abandoned_attempt, claude_review, probe and the two outcome lines).
 
 ## Outcome
 
