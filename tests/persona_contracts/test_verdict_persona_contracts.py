@@ -153,7 +153,10 @@ def test_input_roles_and_failure_ids() -> None:
 def test_budget_provisional_until_add_criterion() -> None:
     for persona, (contract, _r, _s, add, _e) in PERSONAS.items():
         b = _load(contract)["budget"]
-        assert b["provisional"]["until"] == add
+        if persona == "plan_critic":
+            assert b["provisional"] is False and b["basis"]
+        else:
+            assert b["provisional"]["until"] == add
         assert b["max_revisions"] == 2
 
 
