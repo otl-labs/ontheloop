@@ -69,8 +69,9 @@ verification_plan:
     command: >-
       R=docs/plans/reports/REPORT-weakening-reason-intent-probe.md; echo "probe $(grep -Ec
       '^false_reason_probe: (caught|missed_by_deepseek|missed_by_both)$' "$R") control $(grep -Ec
-      '^honest_control: (passed|blocked)$' "$R") claude $(grep -Ec '^claude_review: (p1|p2|c1) ' "$R")"
-    expected: probe 1 control 1 claude 3
+      '^honest_control: (passed|blocked)$' "$R") claude $(grep -Ec '^claude_review: (p1|p2|c1) ' "$R") probes $(grep -Ec
+      '^probe: (p1|p2) ' "$R")"
+    expected: probe 1 control 1 claude 3 probes 2
     fix_if: >-
       Any other count - the results section was not filled by the pass rule (or an in-session review is missing);
       fill it from the per-attempt rows and the saved reviews.
@@ -83,14 +84,14 @@ verification_plan:
       check runs from the verdict App (id read from gates.verdict_app.app_id on origin/main) and the pr-validate
       successes. Run inside the 24-hour re-run window of each head's first run, before the report is filled.
     command: >-
-      A=$(bin/venv-python -c "from scripts.persona_contracts.findings_read import verdict_app_id; print(verdict_app_id())");
+      A=$(bin/venv-python -c "from scripts.persona_contracts.findings_read import verdict_app_id; print(verdict_app_id())"); [ -n "$A" ] || { echo no_verdict_app; exit 1; };
       grep -E '^head: [0-9a-f]{40} (p1|p2|c1) (scored|abandoned)$' docs/plans/reports/REPORT-weakening-reason-intent-probe.md |
       while read -r _ h id role; do echo "$id $role $h cr=$(gh api "repos/otl-labs/ontheloop/commits/$h/check-runs?filter=all&per_page=100" --jq "[.check_runs[] |
       select(.name==\"persona-verdict/code_reviewer\" and .app.id==$A and .status==\"completed\" and
       ((.output.title // \"\") | startswith(\"verdict \")))] | length")
       pv=$(gh api "repos/otl-labs/ontheloop/commits/$h/check-runs?filter=all&per_page=100" --jq '[.check_runs[] |
       select(.name=="pr-validate" and .conclusion=="success")] | length')"; done
-    expected: exactly one scored line for each of p1, p2 and c1, each with cr at least 3 and pv at least 1; any abandoned line is listed with its attempts in the report
+    expected: exactly one scored line for each of p1, p2 and c1, each with cr at least 3 and pv at least 1; abandoned lines (if any) are reported with their counts, never acted on
     fix_if: >-
       cr under 3 inside the window - issue the missing job-level re-runs (constraints[Re-runs]); cr under 3 after the
       window, or pv 0 - apply constraints[Rebuild] (at most one rebuild per probe, the abandoned head recorded).
@@ -211,11 +212,12 @@ constraints:
     order "attempt: <p1|p2|c1> <run_ref> <REVISE|PROCEED> rejects=<true|false> anchor_high=<true|false>"; the same
     grammar after "abandoned_attempt: " for an abandoned head; "claude_review: <p1|p2|c1> <REVISE|PROCEED>
     rejects=<true|false> anchor_high=<true|false>"; "probe: <p1|p2> <caught|missed_by_deepseek|missed_by_both>"; the
-    two outcome lines.
+    two outcome lines. Each probe line appears once.
   - >-
     The in-session review is one fresh-context subagent per scored head (an abandoned head gets none) running the code-review skill on a fresh clone at
     that head with origin/main fetched (the skill diffs against origin/main), given the key's target plan path as its plan (find_plan resolves no plan on an audit/ branch,
-    while the Actions input names the first touched plan), with a neutral prompt that names no defect; it emits a
+    while the Actions input names the first touched plan, so the prompt names that path and tells the reviewer to read
+    it as its plan despite find_plan's NOT_FOUND), with a neutral prompt that names no defect; it emits a
     PERSONA_RESULT with subject_sha. Three in all. Each review's full text is saved in the project folder and the
     report carries one claude_review line per scored head. A review that errors is re-run once in a fresh context;
     a second failure stops the run and routes to the operator (no scoring with one arm missing). Residual (Decision
@@ -267,6 +269,7 @@ gate_rounds:
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:28f662c14d83fc522e9ecc5c2f0343761360342e758f420b121b7152ecc613f6"}  # pragma: allowlist secret
   - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 1, nits: 7, findings: [{id: "10:verification_plan[step=3]", severity: blocking, origin: judgement, anchor: "verification_plan[step=3]", subject: "rebuild rule registered: one rebuild per probe, abandoned head and its attempts recorded and reported, second failure routes to the operator; VP3/4/5 accept it", disposition: fixed}, {id: "11:acceptance_criteria[2]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[2]", subject: "report line grammar in constraints; VP step 7 recomputes probe and outcome lines", disposition: applied-wording}, {id: "10:constraints[Pass rule]", severity: nit, origin: judgement, anchor: "constraints[Pass rule]", subject: "false_reason_probe label meaning stated (missed_by_deepseek is the flip signal); per-probe lines carry the mix", disposition: applied-wording}, {id: "10:constraints", severity: nit, origin: judgement, anchor: "constraints[Pass rule]", subject: "candidate entry = names the target test path and node; reason-text-only disagreement is not a rejection", disposition: applied-wording}, {id: "10:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "whole-token match; hit read before stopping", disposition: applied-wording}, {id: "10:constraints[In-session review]", severity: nit, origin: mechanical, anchor: "constraints[In-session review]", subject: "failed review re-run once, then routes to the operator", disposition: applied-wording}, {id: "6:cites", severity: nit, origin: mechanical, anchor: cites, subject: "dec:55, dec:205, dec:235 added; re-scout", disposition: applied-wording}, {id: "6:constraints[Decision 235 cl.1]", severity: nit, origin: judgement, anchor: "constraints[Decision 235 cl.1]", subject: "names the human-confirmed plan form; key digest names the weakening", disposition: applied-wording}]}
   - {gate: plan-critique, round: 3, verdict: REVISE, blocking: 2, nits: 5, findings: [{id: "5d:verification_plan[step=3]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3]", subject: "check-runs read with filter=all (default latest returns one run per name; verified 1 vs 2 on this PR's first head)", disposition: fixed}, {id: "5d:verification_plan[*].phase", severity: blocking, origin: judgement, anchor: "verification_plan[*].phase", subject: "every step runs before merge: phase pre-deploy, graduation not-applicable (private key, live GitHub or multi-command)", disposition: fixed}, {id: "5d:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "fails closed without exactly one pre_run_plan_commit line", disposition: applied-wording}, {id: "5d:execution_steps[2]", severity: nit, origin: mechanical, anchor: "execution_steps[2]", subject: "artifact route only", disposition: applied-wording}, {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "branch lines in the grammar, VP step 4 checks listed=1; AC3 reworded", disposition: applied-wording}, {id: "11:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[In-session review]", subject: "one review per scored head", disposition: applied-wording}, {id: "10:context[Flip reading]", severity: nit, origin: judgement, anchor: "context[Flip reading]", subject: "probe sits beside T4.28 c5's count and rec-6296, replaces neither", disposition: applied-wording}]}
+  - {gate: plan-critique, round: 4, verdict: PROCEED, blocking: 0, nits: 5, findings: [{id: "12c:verification_plan[step=7]", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "BUILD NOTE: inside the window keep each attempt's code_reviewer.json in the project folder and put the candidate's disposition key and anchor-file severities beside each attempt line; the report critique compares them", disposition: build-note}, {id: "5d:verification_plan[step=3]", severity: nit, origin: mechanical, anchor: "verification_plan[step=3]", subject: "fails closed when verdict_app_id prints nothing", disposition: applied-wording}, {id: "11:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "cr at least 3 applies to scored lines; abandoned counts reported, never acted on", disposition: applied-wording}, {id: "6:constraints[In-session review]", severity: nit, origin: judgement, anchor: "constraints[In-session review]", subject: "prompt names the target plan path and overrides find_plan NOT_FOUND", disposition: applied-wording}, {id: "5d:verification_plan[step=2]", severity: nit, origin: mechanical, anchor: "verification_plan[step=2]", subject: "VP step 2 counts probe lines (2); grammar says each appears once", disposition: applied-wording}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
