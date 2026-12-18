@@ -21,7 +21,7 @@ scope:
 - file: scripts/checks/contracts/_ops_rule_bindings.py
   action: Modify
   purpose: >-
-    _ops_yaml_errors (line 94) reads root / role_rel("data_quality_ops") instead of joining role_rel("data_quality") to
+    _ops_yaml_errors (def line 92, the read on line 94) reads root / role_rel("data_quality_ops") instead of joining role_rel("data_quality") to
     "ops.yaml". Same file today, so behaviour is unchanged.
   new_imports: []
 - file: scripts/checks/contracts/validate_persona_contracts.py
@@ -42,7 +42,8 @@ scope:
   purpose: >-
     ops_yaml_path (line 25) is role("data_quality_ops"); the two skip messages (lines 30, 37) name
     role_rel('data_quality_ops') (byte-identical text). decisions_dir stays role("data_quality") / "decisions": that
-    folder has no role of its own and the guard does not count it.
+    folder has no role of its own and the guard does not count it today; if the folder later gains a role, the
+    follow-on rec-6300 converts it (its whole-tree zero test would flag the join).
   new_imports: []
 - file: scripts/checks/ops_governance/validate_pydantic_yaml_drift.py
   action: Modify
@@ -54,10 +55,11 @@ scope:
   action: Modify
   purpose: >-
     _persona_required (lines 253-254) takes the pin's repository path from the persona_image role:
-    paths = importlib.import_module("scripts.paths"), then paths.role_rel("persona_image", paths.resolve(ROOT)), so the
-    role table comes from the gate's own checkout as _load_pin's ROOT does. The import stays inside the function (the
-    module top stays standard-library only; test_module_imports_only_stdlib is not edited). A PathRoleError or
-    ProjectRootNotFound becomes GateError("persona image pin role unreadable: ..."), the way _load_pin turns its errors
+    paths = importlib.import_module("scripts.paths"), then paths.role_rel("persona_image") (current(): the project root
+    from OTL_PROJECT_ROOT or the working directory; the gate runs from its checkout, and the file-location guard refuses a
+    new module-anchored root). The import stays inside the function (the
+    module top stays standard-library only; test_module_imports_only_stdlib is not edited). A PathRoleError (a ValueError), ProjectRootNotFound (a
+    RuntimeError) or ImportError becomes GateError("persona image pin role unreadable: ..."), the way _load_pin turns its errors
     into GateError, so the persona channel fails closed with one attributed line. Only resolve reaches this function, and
     every workflow that runs resolve installs pyyaml first (persona-image-publish.yml, deploy-gate.yml).
   new_imports: [scripts.paths]
@@ -65,19 +67,20 @@ scope:
   action: Modify
   purpose: >-
     The LAYER_INPUT constant (line 35) becomes layer_input() -> str, returning
-    role_rel("ducklake_version", resolve(_REPO)) through a function-local `from scripts.paths import resolve, role_rel`,
-    with _REPO = Path(__file__).resolve().parents[2]; the module stays importable without pyyaml and nothing resolves at
+    role_rel("ducklake_version") through a function-local `from scripts.paths import role_rel` (current() root, no
+    module-anchored root: validate_file_location_roots refuses one); the module stays importable without pyyaml and nothing resolves at
     import. record_inputs (line 105) and _attribute_layer (lines 135, 137) each call it once into a local. A role error
     propagates and fails the artifact step loudly (the composite action runs python3 -m scripts.ci.ducklake_artifacts
-    after pip install pyyaml, from a full checkout, so the resolver has its project file). The docstring is unchanged
+    after pip install pyyaml, from a full checkout, so the resolver has its project file). tests that run it against a tmp repo pin OTL_PROJECT_ROOT
+    (see the test_ducklake_attribution.py row). The docstring is unchanged
     (still pure, no network).
   new_imports: [scripts.paths]
 - file: scripts/ci/persona_image_changed.py
   action: Modify
   purpose: >-
-    The PIN constant (line 19) goes. pin_rel() -> str returns role_rel("persona_image", resolve(_REPO)) with
-    _REPO = Path(__file__).resolve().parents[2] and a module-level `from scripts.paths import PathRoleError,
-    ProjectRootNotFound, resolve, role_rel` (the module now runs after the install, below). EXTRA keeps its other six
+    The PIN constant (line 19) goes. pin_rel() -> str returns role_rel("persona_image") (current() root; no new module-anchored root,
+    main() keeps its one existing Path(__file__) root) and a module-level `from scripts.paths import PathRoleError,
+    ProjectRootNotFound, role_rel` (the module now runs after the install, below). EXTRA keeps its other six
     entries and loses PIN; decide() reads root / pin_rel() inside its existing try, adds PathRoleError and
     ProjectRootNotFound to the caught errors (fail closed: run=true with reason "error: <type>"), and matches against
     [*inputs, pin, *EXTRA]. The minimal line parser stays: config/persona_image.yaml's header names this module as one of
@@ -124,9 +127,17 @@ scope:
   action: Modify
   purpose: >-
     The LAYER_INPUT import (line 14) goes; test_attribute_layer_input_moved expects role_rel("ducklake_version") from
-    scripts.paths (the role table, not the object under test). New node test_layer_input_follows_the_role: with
+    scripts.paths (the role table, not the object under test). New nodes test_layer_input_role_error_propagates (a PathRoleError from role_rel propagates out of layer_input) and test_layer_input_follows_the_role: with
     scripts.paths.role_rel patched to map ducklake_version to config/moved/version.yaml and a tmp repo tracking that
     file, the layer artifact's recorded inputs are keyed by that path and a move of it attributes as moved.
+- file: tests/test_ducklake_attribution.py
+  action: Modify
+  purpose: >-
+    An autouse fixture sets OTL_PROJECT_ROOT to the real checkout, so the tests that run record_inputs against a tmp repo
+    resolve the ducklake_version role (two nodes failed without it: test_upload_only_writes_inputs_record_after_build and
+    test_push_layer_mismatch_without_moved_input_fails_closed). No assertion changes and every node id is kept, so the
+    graduated shard ducklake-zip-inputs-moved (which names fourteen nodes of this file) stays valid and is not edited.
+    SLOC: 468 counted of the 500 default cap before the edit, plus five lines for the fixture.
 closes_criteria: []
 bundled_recommendations: [rec-6160]
 followon_recs: [rec-6298, rec-6299, rec-6300]
@@ -135,7 +146,7 @@ acceptance_criteria:
 - rec-6160's acceptance holds - the eight converted modules carry no counted literal or folder-role join (tests/checks/hygiene/test_config_role_reads_converted.py, VP 3).
 - Each converted reader follows its role when the role row moves (the new follow-the-role nodes), and a role error fails closed (deploy gate GateError, persona-image step run=true) or fails loudly (DuckLake input record).
 - pr-validate's persona-image step runs as python -m after the fast-tier install, keeps its name, id, order and outputs, and on this build's own diff reports run=true (VP 4).
-- The guard's census drops by eight, to at most 37 (VP 4).
+- The guard's census drops by eight from the merge-base count (37 when this plan was written) (VP 4).
 - Every user-visible message the five data-quality checks print is byte-identical, and nothing under config/ or src/ changes, so nothing deploys and no persona image rebuilds (VP 4).
 verification_plan:
 - step: 1
@@ -218,14 +229,17 @@ verification_plan:
     && bin/venv-python -m scripts.ci.persona_image_changed --base "$B" | tee /tmp/pic.txt
     && grep -q '^PERSONA-IMAGE-CONFORMANCE run=true reason=changed ' /tmp/pic.txt
     && N=$(bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots --census | sed -n 's/^config role reads: //p')
-    && test -n "$N" && test "$N" -le 37 && echo "reads=$N"
-    && git diff --quiet "$B" -- config src && echo unchanged
+    && W=$(mktemp -d) && git worktree add --detach "$W" "$B" --quiet
+    && M=$(cd "$W" && "$OLDPWD/bin/venv-python" -m scripts.checks.hygiene.validate_file_location_roots --census | sed -n 's/^config role reads: //p')
+    ; git worktree remove --force "$W"
+    ; test -n "$N" && test -n "$M" && test "$N" -le $((M - 8)) && echo "reads=$N base=$M"
+    && git diff --quiet origin/main -- config src && echo unchanged
   expected: >-
     exit 0; the step module prints one PERSONA-IMAGE-CONFORMANCE run=true line naming a changed input (the module itself
     changed); reads= prints at most 37; unchanged prints
   fix_if: >-
     a suite fails (fix the source, never the assertion); the module errors on import or role resolution (fix the read,
-    CI runs it this way); reads above 37 (a site was missed); a config/ or src/ file differs (revert it)
+    CI runs it this way); reads not at least eight below the base count (a site was missed); a config/ or src/ file differs (revert it)
   hermetic: false
   graduation: waive
   graduation_waiver_reason: moment claim (the census count and the step's verdict depend on this PR's diff)
@@ -276,6 +290,11 @@ test_obligations:
   verification_step: 1
   test_selector: tests/test_ducklake_inputs.py::test_layer_input_follows_the_role
   red_green_expectation: red before (the LAYER_INPUT literal ignores the patched role), green after
+- source: scripts/ci/ducklake_inputs.py
+  behavior: a role error propagates and fails the artifact step loudly
+  verification_step: 1
+  test_selector: tests/test_ducklake_inputs.py::test_layer_input_role_error_propagates
+  red_green_expectation: red before (no layer_input to call), green after
 - source: scripts/ci/persona_image_changed.py
   behavior: the pin is read and matched through its role; a role error fails closed
   verification_step: 1
@@ -286,6 +305,10 @@ test_obligations:
   verification_step: 3
   test_selector: tests/ci/test_persona_image_changed.py::test_ci_step_shape
   red_green_expectation: red before (the step runs python3 -I with the script path), green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/test_ducklake_inputs.py::test_attribute_layer_input_moved"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
 constraints:
 - No file moves and no edit under config/ or src/, so nothing deploys and the persona image does not rebuild.
 - Nothing resolves a role at module import (AGENTS.md Safety); deploy_gate.py's module top stays standard-library only.
@@ -295,11 +318,12 @@ constraints:
 - Each weakening candidate the build's diff raises is recorded in this plan's weakening_dispositions in the build PR (planned-change, citing an acceptance criterion); never weaken an assertion to pass (Decision 235).
 - No rescue agents or workaround loops (Decision 55).
 context:
+- 'Build note - the three scripts/ci readers resolve through scripts.paths current() (project root from OTL_PROJECT_ROOT or the working directory) rather than a module-anchored root, because validate_file_location_roots refuses any rise in module-location roots; CI and the gate run from the checkout, and tests that build tmp repos pin OTL_PROJECT_ROOT.'
 - 'Approach and approval - /mnt/project-files/config-layout/rec-6160/APPROACH.md, consult advisor-brief/ADVICE.md; operator 2026-12-17 18:40Z "2, write the plan" (cmsg_019GBYnhojQGNk2utARyFZJhKuu2jB77iDG75CXpAq8N8M): all config paths go through path-roles.yaml, protection lists included once path-roles.yaml and scripts/paths/ are owner-protected (rec-6299). No gated wording in this plan.'
 - 'Census - main 33fa5eed: 45 sites in 38 modules (validate_file_location_roots --census). This plan removes 8 (one per module). Of the rest, 19 sit in modules merged-unbuilt plans rewrite (rec-6022, rec-6026, rec-5950, rec-5960, rec-6113) and the remainder go to the follow-ons below. List - /mnt/project-files/config-layout/rec-6160/CENSUS-main-7ed922cd.txt.'
 - 'Follow-ons (filed 2026-12-17, read back) - rec-6297 egress floor gets resolved config (offered to Agents in GitHub); rec-6298 Terraform trusted-plan overlay gets resolved config; rec-6299 owner protection for path-roles.yaml + scripts/paths/, then protection lists read through roles (needs rec-6026 base_role_rel); rec-6300 RegistrySpec users, revision reads, data_quality_models, SWEEP_PINS and the whole-tree zero test that flips c42.'
 - 'Left to other owners - both config/aws-region reads go to rec-5587, which deletes that file and its role (agreed with its planner 2026-12-15); context_docs.py read is in the rec-5953 plan (coordinator routed its amendment).'
-- 'Settled with notice - (1) persona_image_changed converts instead of keeping a held-equal copy: its "runs before any install" premise is stale (ci.yml installs requirements-fast before the step), and -I gives no isolation over code the same job already runs; the consult named -I as the only real constraint. (2) ducklake_inputs and deploy_gate resolve the role table from their own checkout (module-anchored root), as producer.py does in PLAN-ops-schema-remaining-readers-onto-roles; both run only after pyyaml is installed from a full checkout. (3) The persona line parser stays (the pin header names it as a reader; editing the pin rebuilds the image). (4) Scout spirit:281 - scripts/paths/ and path-roles.yaml are not added to persona_image_changed''s EXTRA: a row move of the pin puts both pin paths in the diff (--no-renames), which trigger; a broken resolver fails closed (run=true); adding them would run the 15-minute conformance suite on every role-row PR for no image input. rec-6299 puts path-roles.yaml under owner review. (5) The deploy gate reads the persona_image row before rec-6299 protects path-roles.yaml; the tuple only decides pre-channel skips (scout, low stakes).'
+- 'Settled with notice - (1) persona_image_changed converts instead of keeping a held-equal copy: its "runs before any install" premise is stale (ci.yml installs requirements-fast before the step), and -I gives no isolation over code the same job already runs; the consult named -I as the only real constraint. (2) ducklake_inputs and deploy_gate resolve the role table through scripts.paths current() (project root from OTL_PROJECT_ROOT or the working directory; see the Build note); both run only after pyyaml is installed from a full checkout. (3) The persona line parser stays (the pin header names it as a reader; editing the pin rebuilds the image). (4) Scout spirit:281 - scripts/paths/ and path-roles.yaml are not added to persona_image_changed''s EXTRA: a row move of the pin puts both pin paths in the diff (--no-renames), which trigger; a broken resolver fails closed (run=true); adding them would run the 15-minute conformance suite on every role-row PR for no image input. rec-6299 puts path-roles.yaml under owner review. (5) The deploy gate reads the persona_image row before rec-6299 protects path-roles.yaml; the tuple only decides pre-channel skips (scout, low stakes).'
 - 'Selection breadth - selection_budget on this scope (2026-12-17, main 33fa5eed): n_selected 297, test half 263.1-1002.5s of 1002s, breadth_waived declared. ci.yml alone selects 43 tests; it stays in this plan because the step change is what lets persona_image_changed read the role.'
 - 'Red-overlap deferral - red_overlap exit 1 (2026-12-17), blocked by rec-5906 and rec-6261, each slo_breached with shared paths none. This plan repairs neither. Past the SLO they alarm rather than block (Decision 254 cl.6); the build hand-off waits for a green main full tier (Decision 163) or the operator override.'
 - 'Unbuilt plans scoping the same files (plan_obligations, 2026-12-17) - PLAN-batched-main-validate-vehicle and PLAN-main-validate-timeout-and-unbuffered-log (ci.yml), PLAN-plan-critic-turn-budget (validate_persona_contracts.py), PLAN-telemetry-content-edit-hook (deploy_gate.py): whichever builds second rebases; the edits here are single lines.'
@@ -312,6 +336,10 @@ gate_rounds:
   round: 1
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:eddf3eebcb84ff1b0cb8a4f0fb4826eae4e6a501e130eba05a3d0a1b04126dfa
+- gate: decision-scout
+  round: 2
+  verdict: NO_FLAGS
+  scout_input_fingerprint: v1:a6e8667da01a86ea7ab2b7ecd4004cbaacc66133d2b34fc7c7b29611ed361392
 - gate: plan-critique
   round: 1
   verdict: PROCEED

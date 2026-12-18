@@ -30,7 +30,7 @@ NEW_ROLES = {
     "docs_claude_md": "docs/CLAUDE.md",
     "field_semantics": "config/ops_verbs/field_semantics.yaml",
     "field_semantics_static": "config/ops_verbs/field_semantics.static.yaml",
-    "parser_versions": "config/telemetry/parser_versions.yaml",
+    "parser_versions": "config/session_capture/parser_versions.yaml",
     "prompt_compliance": "scripts/prompt_compliance.py",
     "readme": "README.md",
     "venv_python": "bin/venv-python",

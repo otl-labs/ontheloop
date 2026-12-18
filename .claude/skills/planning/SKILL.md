@@ -109,8 +109,8 @@ constraint. Do not re-author it here.
 
 When a plan creates or modifies documentation artefacts, apply these rules:
 
-- Field documentation: add `description` and `semantics` to the column entry in ops.yaml (agents read them, the DQ runner
-  ignores them); no separate briefing doc.
+- Field documentation: `description` and `semantics` go on the field in its Class A contract (docs/contracts/),
+  never in ops.yaml; no separate briefing doc.
 - Decision 86: no new standing prose-architecture docs under docs/ (no docs/INTENT-*.md): forward intent to tier_items,
   rationale to Decisions, field semantics to contracts.
 

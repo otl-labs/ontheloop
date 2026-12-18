@@ -9,6 +9,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from scripts.llm.litellm_transport import TransportResult
 from scripts.llm.litellm_wire import Attempt, CallRecord, TransportError
 
@@ -219,3 +221,69 @@ def drive(transport, materialised=None, *, contract=FIXTURE, workspace=None, bac
 
 
 RT_LIST = tool({"tree": "head", "op": "list"}, name="read_tree")
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def warehouse_contract(tmp_path, capabilities=("read_input:notes", "warehouse_read:fake_rows"), seconds=None):
+    root = tmp_path / "w"
+    (root / "rendered").mkdir(parents=True, exist_ok=True)
+    data = yaml.safe_load(FIXTURE.read_text(encoding="utf-8"))
+    data["capabilities"] = list(capabilities)
+    if seconds is not None:
+        data["budget"]["max_wall_clock_seconds"] = seconds
+    (root / "fixture_persona.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    shutil.copy(FIXTURE.parent / "rendered" / "fixture_persona.txt", root / "rendered" / "fixture_persona.txt")
+    return root / "fixture_persona.yaml"
+
+
+def mcp_server(mode="ok", env=None):
+    import sys
+
+    from mcp.client.stdio import StdioServerParameters
+
+    def factory():
+        return StdioServerParameters(
+            command=sys.executable, args=["-m", "tests.persona_backends.fake_mcp_server", mode], cwd=ROOT, env=env
+        )
+
+    return factory
+
+
+def warehouse(tmp_path, script, mode="ok", contract=None, **kw):
+    return drive(
+        ScriptedTransport(script) if isinstance(script, list) else script,
+        contract=contract or warehouse_contract(tmp_path),
+        mcp_server=mcp_server(mode),
+        **kw,
+    )
+
+
+def recording_devnull(monkeypatch):
+    opened = []
+    import os
+
+    real = os.devnull
+
+    def helper():
+        handle = open(real, "w", encoding="utf-8")
+        opened.append(handle)
+        return handle
+
+    monkeypatch.setattr("src.persona_backends.litellm_backend._open_devnull", helper)
+    return opened
+
+
+def wrap_contract(tmp_path: Path, max_turns: int = 10, notice: int = 4, stop: int = 2) -> Path:
+    import yaml
+
+    root = tmp_path / "wrap"
+    (root / "rendered").mkdir(parents=True, exist_ok=True)
+    data = yaml.safe_load(FIXTURE.read_text(encoding="utf-8"))
+    data["budget"]["max_turns"] = max_turns
+    data["budget"]["wrap_up"] = {"notice_turns_left": notice, "stop_tools_turns_left": stop}
+    contract = root / "fixture_persona.yaml"
+    contract.write_text(yaml.safe_dump(data), encoding="utf-8")
+    shutil.copy(PROMPT, root / "rendered" / "fixture_persona.txt")
+    return contract
