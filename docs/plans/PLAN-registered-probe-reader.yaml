@@ -94,7 +94,7 @@ scope:
       Both outputs are byte-identical to today's.
   - file: tests/telemetry_verify/test_main.py
     action: Modify
-    purpose: The three references to cli.OWNERS_ACCEPTANCE call cli.owners_acceptance() instead; assertions unchanged.
+    purpose: Every occurrence of cli.OWNERS_ACCEPTANCE (four, on lines 371, 412 and 413) calls cli.owners_acceptance() instead; assertions unchanged.
   - file: scripts/convergence_health/__main__.py
     action: Modify
     purpose: >-
@@ -126,13 +126,22 @@ scope:
       The two test-row acceptances become existing pytest node ids: the read-your-write row
       "bin/venv-python -m pytest tests/ducklake_neon_smoke_test/test_lambda_ops_gates.py::test_ops_read_your_write_ok -q",
       the row-rules row "bin/venv-python -m pytest tests/ducklake_neon_smoke_test/test_lambda_ops_gates.py::test_lambda_row_rules_ok -q".
-      Source stays manual; no probe is registered under manual.
+      Both become module-level constants (the read-your-write one is hoisted out of the dict inside
+      ops_read_your_write; no behaviour change) so CONFORMING_SITES samples them directly. Source stays manual; no probe
+      is registered under manual.
   - file: scripts/ops_portal/maintenance_ops.py
     action: Modify
     new_imports: []
     purpose: >-
       The selftest roundtrip row's acceptance (a grep of the retired recs cache) becomes
-      "bin/venv-python -m pytest tests/ops_data_portal/test_maintenance.py::TestSelftests::test_selftest_roundtrip_ducklake -q".
+      "bin/venv-python -m pytest tests/ops_data_portal/test_maintenance.py::TestSelftests::test_selftest_roundtrip_ducklake -q",
+      hoisted to a module-level constant (no behaviour change) so CONFORMING_SITES samples it directly.
+  - file: config/agent/verification_registry/entries/machine-filer-acceptance-closable.yaml
+    action: Modify
+    purpose: >-
+      Its command_output_matches expected count follows the table: '23 passed' (8 CONFORMING_SITES rows + 15 pending
+      paths) becomes '28 passed' (15 + 13). The build re-runs the record's command after VP 2 and pins the printed
+      count. Path as on main at build (rec-6113 moves the registry).
   - file: tests/ops_portal/test_acceptance_closable.py
     action: Modify
     purpose: >-
@@ -142,13 +151,19 @@ scope:
       manual test rows; the ledger row calls _ledger_acceptance(). (c) PENDING_FILERS loses
       scripts/convergence_health/sensor_liveness.py, scripts/convergence_health/dispatch_integrity.py,
       scripts/ducklake_smoke/lambda_ops_gates.py, scripts/ops_portal/maintenance_ops.py and
-      scripts/telemetry_verify/alarms.py (ten paths remain, for rec-6345 and rec-6346). (d) Node
+      scripts/telemetry_verify/alarms.py (it takes acceptance_for from its caller), and gains the three
+      telemetry_verify-source filers that still write unregistered prefixes: scripts/telemetry_capture/verify.py,
+      scripts/ducklake_smoke/lambda_telemetry_causal_chain.py and scripts/ducklake_smoke/lambda_telemetry_golden_gates.py
+      (thirteen paths remain, for rec-6345 and rec-6346). (d) Node
       test_no_filer_restates_a_registered_probe, two legs. Substitution: for every CONFORMING_SITES row whose source
       has acceptance_probes, patch scripts.ops_portal.rec_write_guidance.load_source_registry with the real registry
       in which each probe's leading "bin/venv-python" token (after any NAME=value tokens) reads "bin/sentinel-python",
       and assert the sample now starts with the sentinel form of that source's probe. Scan: over scripts/**/*.py,
-      no string constant that is not a docstring, and no f-string's joined constant parts, contains both "-m
-      <module>" and the --assert token of any registered probe (module = the token after -m). The scan holds on main
+      no string constant that is not a docstring, and no f-string's joined constant parts, contains, for one
+      registered probe, both "-m <that probe's module>" (the token after -m in the probe) and that probe's own --assert
+      token as a whole whitespace-separated token. Near-misses it must not flag: scripts/telemetry_capture/verify.py
+      (another module with --assert-zero) and scripts/ducklake_smoke/lambda_telemetry_golden_gates.py
+      (--assert-zero-mismatches). The scan holds on main
       today for every site except the eight conforming filers and the telemetry owners command (measured at
       planning), and no other hit.
 bundled_recommendations: [rec-6344]
@@ -159,7 +174,7 @@ acceptance_criteria:
   - "No string in scripts/ restates a registered probe; every probe-writing filer gets its prefix from the registry, proven by swapping in a sentinel registry."
   - "loop_liveness_stale, workflow_dispatch_integrity and telemetry_verify carry acceptance_probes; their filers and the eight earlier conforming filers pass the closable rule against the real registry, with byte-identical output where no flag was renamed."
   - "--assert-liveness and --assert-dispatch-integrity run the same oracles as the old flags, which keep working."
-  - "The three test-row writers use existing pytest node ids; PENDING_FILERS lists ten paths."
+  - "The three test-row writers use existing pytest node ids; PENDING_FILERS lists thirteen paths."
   - "check_source_registry fails an entry whose two probes share an --assert token."
 verification_plan:
   - step: 1
@@ -217,7 +232,7 @@ verification_plan:
       tests/ops_data_portal/test_maintenance.py tests/ops_data_portal/test_acceptance_lint.py
       tests/checks/ops_governance/test_validate_acceptance_literals.py -q
     expected: exit 0
-    fix_if: an existing node fails; fix the code, never a pinned assertion other than those scope names (the sensor_liveness acceptance pin and the registry probe count 7 -> 11)
+    fix_if: an existing node fails; fix the code, never a pinned assertion other than those scope names (the sensor_liveness acceptance pin, the registry probe count 7 -> 11 and the graduated record count 23 -> 28)
     hermetic: false
     graduation: waive
     graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-4 graduate the new behaviour.
@@ -316,10 +331,10 @@ constraints:
   - "Stored recs are not rewritten. Output is byte-identical for every filer except sensor_liveness and dispatch_integrity, whose new recs carry the --assert alias; the old flags keep working for stored recs."
   - "No new source, no probe under manual, no change to the closable rule or its binding (rec-6322)."
   - "_dispatch gains only the two aliases; unknown-flag and --help behaviour stay rec-4100's and rec-3598's."
-  - "NEAR_CAP files (scripts/preflight/ci_rca_gauges.py 24 SLOC headroom, scripts/convergence_health/sensor_liveness.py 10, tests/convergence_health/test_sensor_liveness.py 10): each change swaps a literal for a call plus one function-local import line, so the files must not cross 500 SLOC (measured 477, 491 and 490 by that arithmetic). Measure with the SLOC check at build; a crossing is a plan defect, never a budget raise."
+  - "NEAR_CAP files (scripts/preflight/ci_rca_gauges.py 24 SLOC headroom, scripts/convergence_health/sensor_liveness.py 10, tests/convergence_health/test_sensor_liveness.py 10): each change swaps a literal for a call plus one function-local import line, so the files must not cross 500 SLOC (measured 477, 491 and 490 by that arithmetic). Measure with validate_sloc_limits (bin/venv-python -m scripts.validate --pre) at build; a count above the hypothesis that crosses 500 stops the build as a plan defect, never a budget raise."
   - "No rescue agents or workaround loops (Decision 55)."
 context:
-  - "Decision-scout round 1 NO_FLAGS. CITE: Decision 301 (cl.4 one list, binding code constants). RELATED: 201 (verdict keyed on acceptance sha256; byte-identical output keeps keys), 103, 128, 55, 235, 299. Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.4 4/5."
+  - "Decision-scout rounds 1-3 NO_FLAGS (round 3 on the critique-r3 fingerprint). CITE: Decision 301 (cl.4 one list, binding code constants). RELATED: 201 (verdict keyed on acceptance sha256; byte-identical output keeps keys), 103, 128, 55, 235, 299. Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.4 4/5."
   - "Split (2026-12-18, operator card 'Split the filer clean-up into three plans?', answer 'Three plans in order'; second split of rec-4001's line, so the operator's): rec-6321 -> rec-6344 (this plan), rec-6345 (self-closing sensors + rec-2474; depends on rec-6344), rec-6346 (the rest; depends on rec-6345; empties PENDING_FILERS). rec-6321 depends on all three. 'Write the plan' given 2026-12-18 14:05Z. Approach and blind consult (Fable): project shared folder writer-acceptance/rec-6321/."
   - "Why: Decision 301 cl.4 (one list), raised by rec-6320's scout and deferred by the operator into rec-6321 (2026-12-17 20:47Z): the conforming filers kept their probe prefix as a code literal beside the registry's copy."
   - "Selection by --assert token, not position: rec-6345 adds second probes to decision_census and rec-6346 to ci_rca, and rec-6311 rebuilds the list as a union of two files."
@@ -327,7 +342,8 @@ context:
   - "Restate scan measured on main against the post-change probe set: eight literal sites hit (derived_list_recs, append_only_census_recs ledger, reversal_reviews, actions_capacity_alarm, ci_rca_gauges, probe_health, feedback_loop proposals, telemetry OWNERS_ACCEPTANCE); sensor_liveness and dispatch_integrity carry the old flags today and are caught only by the sentinel leg; no false positive (argparse declarations and stderr messages carry the flag without the -m module). The telemetry monitor prefix is split over two constants, which only the sentinel leg catches."
   - "Smoke rows: written straight to the writer by smoke runs and superseded on success, so their acceptance is never a closure oracle; node ids chosen over a manual probe (open to every human filer) or a new source (a field_semantics accepted_values content deploy)."
   - "Overlaps (rebase-level): rec-6330 (AWS profile in emitted telemetry commands) will edit the registry's two telemetry prefixes, not __main__.py, once this lands; rec-6311/rec-6111 registry split and loaders; rec-6113 moves verification registry shards (graduated shard path follows main at build)."
-  - "Graduated shards kept unchanged (their nodes keep passing; this plan only adds nodes or swaps a constant for a call in their test files): actions-capacity-evaluator-and-steps, backlog-health-package-suite, closable-acceptance-rule, machine-filer-acceptance-closable, sensor-liveness-anti-masking, sensor-liveness-episode-grain-verbs, sensor-liveness-peer-derivation-on-key, sensor-liveness-threshold-oracle, source-registry-guard-producer-scan, source-registry-probe-shape, telemetry-field-owner-liveness, telemetry-read-clients-build-the-routed-reader, telemetry-verify-commands-monitor-arrival-counts-only."
+  - "Graduated shard edited: machine-filer-acceptance-closable (expected count 23 -> 28, scope row)."
+  - "Graduated shards kept unchanged (their nodes keep passing; this plan only adds nodes or swaps a constant for a call in their test files): actions-capacity-evaluator-and-steps, backlog-health-package-suite, closable-acceptance-rule, sensor-liveness-anti-masking, sensor-liveness-episode-grain-verbs, sensor-liveness-peer-derivation-on-key, sensor-liveness-threshold-oracle, source-registry-guard-producer-scan, source-registry-probe-shape, telemetry-field-owner-liveness, telemetry-read-clients-build-the-routed-reader, telemetry-verify-commands-monitor-arrival-counts-only."
   - "Unbuilt plans on shared files (plan_obligations at planning): PLAN-batched-main-validate-vehicle (source_registry.yaml, check_source_registry.py and test, actions_capacity_alarm.py), PLAN-ci-rca-taxonomy-split (test_append_only_census_recs.py), PLAN-dispatched-loop-liveness-floor (source_registry.yaml, sensor_liveness.py), PLAN-settings-job-cap-and-transport (actions_capacity_alarm.py); whichever builds second rebases. Notice-class file: source_registry.yaml. No Lambda-packaged file, no gated wording."
   - "red_overlap at plan write (2026-12-18T14:3xZ): exit 1, blocked by the SLO-breached red rec-6261 (transcript ingest accounting, 68 h, no shared paths). Deferral: this plan neither touches nor worsens it. The build re-runs red_overlap at start and waits for rec-6261 to close or the operator's override."
   - "T1.6 c7 (deferred) retires config/agent/data_quality/; the probes added here move with source_registry.yaml when it does (all reads go through load_source_registry)."
@@ -355,12 +371,26 @@ gate_rounds:
     findings:
       - {id: "5d:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "run validate_pre_glob_closure and validate_sandbox_runner_test_deps first, before any filer edit", disposition: build-note}
       - {id: "12c-1:scope[21].purpose", severity: nit, origin: mechanical, anchor: "scope[21].purpose", subject: "hoist the read-your-write and selftest acceptances (lambda_ops_gates.py, maintenance_ops.py) to module-level constants so CONFORMING_SITES samples them directly; no behaviour change", disposition: build-note}
-      - {id: "12k:scope[21].purpose", severity: nit, origin: mechanical, anchor: "scope[21].purpose", subject: "PENDING_FILERS: swap telemetry_verify/alarms.py for telemetry_capture/verify.py, ducklake_smoke/lambda_telemetry_causal_chain.py, lambda_telemetry_golden_gates.py (12 left)", disposition: build-note}
+      - {id: "12k:scope[21].purpose", severity: nit, origin: mechanical, anchor: "scope[21].purpose", subject: "PENDING_FILERS: swap telemetry_verify/alarms.py for telemetry_capture/verify.py, ducklake_smoke/lambda_telemetry_causal_chain.py, lambda_telemetry_golden_gates.py (13 left)", disposition: build-note}
       - {id: "11:intent", severity: nit, origin: judgement, anchor: "intent", subject: "moved set named as seven filer modules plus telemetry_verify", disposition: applied-wording}
       - {id: "10:context[12]", severity: nit, origin: judgement, anchor: "context[12]", subject: "re-run red_overlap before any edit and record the override or closure evidence in the report", disposition: build-note}
       - {id: "9:phase", severity: nit, origin: judgement, anchor: "phase", subject: "T1.6 c7 registry-retirement note added to context", disposition: applied-wording}
       - {id: "12c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "probe runnability (module exists, flag declared) is a candidate for rec-6346, not this plan", disposition: build-note}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:a9d87eef1ec6dbb6256fa493df7dcb0df7bbb21d180cdd85b36d06305ff49be0"}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155254216660
+    findings:
+      - {id: "5d:context[15]", severity: blocking, origin: mechanical, anchor: "context[15]", subject: "graduated record machine-filer-acceptance-closable pins 23 passed; scope row added, expected 28 passed", disposition: fixed}
+      - {id: "5d:verification_plan step 1", severity: nit, origin: judgement, anchor: "verification_plan step 1", subject: "AST scan pairs each probe's own -m module with its own --assert token", disposition: fixed}
+      - {id: "5d:scope[20].purpose", severity: nit, origin: judgement, anchor: "scope[20].purpose", subject: "smoke and selftest acceptances hoisted to module constants in scope", disposition: fixed}
+      - {id: "5d:scope[13].purpose", severity: nit, origin: judgement, anchor: "scope[13].purpose", subject: "all four OWNERS_ACCEPTANCE occurrences in test_main.py named", disposition: fixed}
+      - {id: "5d:scope[21].purpose", severity: nit, origin: judgement, anchor: "scope[21].purpose", subject: "PENDING_FILERS swap to three telemetry callers moved into scope (13 left)", disposition: fixed}
+      - {id: "12n:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[4]", subject: "SLOC measured by validate_sloc_limits via scripts.validate --pre", disposition: fixed}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:8ee9895b473bede6138e09c9d78a5e084161b562e5c221d02fba8fa9bcebaeb4"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
