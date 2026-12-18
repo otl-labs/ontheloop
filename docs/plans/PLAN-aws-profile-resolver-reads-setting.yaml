@@ -36,8 +36,8 @@ scope:
     Lambda zips carry neither); scripts.settings.load() with no project_root, so the path resolver''s own order finds the
     project (the use_project override, then OTL_PROJECT_ROOT, then the marker walk from the working directory; Decision
     295 cl.3) and no module-location root is added (validate_file_location_roots); load() errors, ProjectRootNotFound
-    included, propagate; get("clouds.aws.profile")
-    raising SettingsError (no value in any layer) returns None. A value from any settings layer that docs/contracts/protected-actions.yaml
+    included, propagate; get("clouds.aws.profile") returns a Resolved whose .value and .layer it unwraps; a SettingsError
+    there (no value in any layer) and an empty or whitespace-only value both return None. A value from any settings layer that docs/contracts/protected-actions.yaml
     gate.admin_profiles lists raises AdminProfileRefused (new, a ValueError) naming the layer and never the credential;
     the admin list is read by one helper, admin_profile_names(), through scripts.paths.contract_schema, that rec-4707 can
     reuse. An admin name in AWS_PROFILE or explicit is still returned: the protected-action gate sees AWS_PROFILE (Decision
@@ -55,7 +55,7 @@ scope:
     existing try (line 226) the session opens with profile_name=pinned_profile(). ProfileUnavailable, SettingsError, ProjectRootNotFound
     and AdminProfileRefused map to credential_error through the try''s except Exception (one fixed reason, no message), so
     a capture outside a resolvable project fails typed, while a hosted runner with environment credentials keeps the default
-    chain it has today (Decision 305). The docstring keeps "the ambient AWS_PROFILE is not honoured" and names the
+    chain it has today. The docstring keeps "the ambient AWS_PROFILE is not honoured" and names the
     setting instead of PlatformDev''s constant.'
 - file: src/common/ducklake_reader_client.py
   action: Modify
@@ -78,8 +78,11 @@ scope:
     test_settings_errors_are_loud_without_env_credentials (an invalid project file raises SettingsError); test_settings_errors_fall_to_the_default_chain_under_env_credentials;
     test_lambda_never_loads_the_settings (AWS_LAMBDA_FUNCTION_NAME set and sys.modules["scripts.settings"] = None -> None);
     test_no_module_top_import_of_the_settings_loader (AST of scripts/aws_profile.py: no module-level import of scripts.settings,
-    scripts.paths or yaml); test_pinned_profile_ignores_aws_profile (AWS_PROFILE set -> the setting''s value); test_pinned_profile_unset_raises_without_env_credentials
-    (ProfileUnavailable). Existing nodes that pass default= literals stay (rec-6328 sweeps literals).'
+    scripts.paths or yaml); test_empty_setting_means_the_default_chain (profile: '''' -> None); test_pinned_profile_ignores_aws_profile (AWS_PROFILE set -> the setting''s value); test_pinned_profile_unset_raises_without_env_credentials
+    (ProfileUnavailable). Existing nodes that pass default= literals stay (rec-6328 sweeps literals). The existing default-less
+    nodes (tests/test_aws_profile.py:81, 93, 98, 105, 118) now read the checkout''s ontheloop/project.yaml through the marker
+    walk from the working directory and pass because its clouds.aws.profile is agent_platform after rec-6326; keep them
+    without a literal: a clone without the key turns them red by design.'
 - file: tests/telemetry_capture/test_capture_profile.py
   action: Modify
   purpose: 'New nodes in TestCaptureSignsAsPlatformDev on a fixture project: test_capture_pins_the_configured_profile (setting
@@ -181,14 +184,14 @@ verification_plan:
     commit concluded success. Both channels deploy the last-green batch head after CI (Decision 254 cl.5), so export MERGE_SHA,
     then from each workflow''s first such run (git merge-base --is-ancestor MERGE_SHA <run head_sha>) export DUCKLAKE_HEAD,
     DUCKLAKE_CONCLUSION, PROD_HEAD and PROD_CONCLUSION. A run''s success includes its smoke jobs, which are the per-Lambda
-    smoke evidence (Decision 79): data-pipeline''s smoke invoke in the prod channel, and the maintenance, telemetry-twin and
+    smoke evidence (Decision 79): the prod channel''s smoke job (the workflow-dispatcher invoke of the prod function), and the maintenance, telemetry-twin and
     serving smoke gates in the ducklake channel. Then, in an agent session with AWS_PROFILE unset, the resolver returns the
     setting''s value and a reader read succeeds through it.'
   command: 'git merge-base --is-ancestor "$MERGE_SHA" "$DUCKLAKE_HEAD" && git merge-base --is-ancestor "$MERGE_SHA" "$PROD_HEAD"
     && test "$DUCKLAKE_CONCLUSION" = success && test "$PROD_CONCLUSION" = success && env -u AWS_PROFILE bin/venv-python
     -c "from scripts.aws_profile import configured_profile, resolve_aws_profile; from src.common.ducklake_reader_client import
     fetch_recs_by_ids, make_reader; assert resolve_aws_profile() == configured_profile() is not None; rows, missing = fetch_recs_by_ids(make_reader(),
-    [''rec-6327'']); assert rows and not missing; print(''LIVE-OK'')"'
+    [''rec-6317'']); assert rows and not missing; print(''LIVE-OK'')"'
   expected: Both heads contain the merge commit, both conclusions read success and LIVE-OK prints.
   hermetic: false
   fix_if: A deploy run failed -- follow docs/contracts/deploy-paths.yaml's code-deploy recovery; the live read fails -- check
@@ -321,6 +324,9 @@ execution_steps:
 - 'Execute the Verification Plan pre-deploy steps; loop until pass (Decision 55).'
 - Full tier per handoff_policy; code review on the final head (verdict lane per gates.code_reviewer.verdict_source); merge
   under the coordinator's standing authorisation. Resolves rec-6327 on the build merge.
+- 'Build note: after rebasing on rec-6326''s build, re-read its ratified Decision clause 2; if it does not admit a caller
+  that never reads AWS_PROFILE, stop and tell the coordinator (the capture-pin carve-out in context needs a stated exception
+  on that Decision, gated wording).'
 - 'After merge: step 5 (deploy runs and live read); then ask the coordinator to get the operator''s words naming the content
   deploy, dispatch it and run step 6.'
 - 'Report: what was implemented, verification results'
@@ -339,3 +345,19 @@ gate_rounds:
   round: 3
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:b26dfc2365b3b19512f1a573ec1e70f6ae6a5815e7bbd141c91c612f6f2cd0c8
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/155249887226
+  blocking: 2
+  nits: 7
+  findings:
+  - {id: '12k:verification_plan[step 5].command', severity: blocking, origin: mechanical, anchor: 'verification_plan[step 5].command', subject: 'Gated step named the bundled rec; the live read now fetches rec-6317', disposition: fixed}
+  - {id: '5d:verification_plan[step 5].expected', severity: blocking, origin: mechanical, anchor: 'verification_plan[step 5].expected', subject: 'Outcome unreachable while the command named the bundled rec; same fix', disposition: fixed}
+  - {id: '5b:scope[scripts/aws_profile.py].purpose', severity: nit, origin: mechanical, anchor: 'scope[scripts/aws_profile.py].purpose', subject: 'Uncited Decision 305 parenthetical dropped from the transport row', disposition: fixed}
+  - {id: '5d:tests/test_aws_profile.py', severity: nit, origin: judgement, anchor: tests/test_aws_profile.py, subject: 'Row notes the default-less nodes now read the checkout project file', disposition: fixed}
+  - {id: '5d:scope[scripts/aws_profile.py].purpose#resolved', severity: nit, origin: judgement, anchor: 'scope[scripts/aws_profile.py].purpose', subject: 'configured_profile unwraps Resolved; empty value is unset (new node)', disposition: fixed}
+  - {id: '6:context[Carve-out]', severity: nit, origin: judgement, anchor: 'context[Carve-out]', subject: 'Build re-reads the ratified clause 2 and stops if it admits no carve-out', disposition: fixed}
+  - {id: '12l:closes_criteria', severity: nit, origin: mechanical, anchor: closes_criteria, subject: 'Phase wording already states no criterion closes; kept', disposition: build-note}
+  - {id: '12o:verification_plan[step 2]', severity: nit, origin: judgement, anchor: 'verification_plan[step 2]', subject: 'Step kept to name the closure gate for the build', disposition: build-note}
+  - {id: '12b:infrastructure_dependencies', severity: nit, origin: judgement, anchor: infrastructure_dependencies, subject: 'Prod smoke claim reworded to the workflow-dispatcher invoke (VP step 5 action)', disposition: fixed}
