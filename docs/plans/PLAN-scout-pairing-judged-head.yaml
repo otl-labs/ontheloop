@@ -61,7 +61,9 @@ scope:
       with dirty None still pairs in tests that bypass enrich. The plan's gate rows no longer select the round;
       gate_row_fingerprint is deleted if nothing else calls it (grep first). The module docstring is restated to
       match. The plan_blob branch is unchanged (findings_read's replace above can set a plan_blob row's subject
-      fields only if its run printed the subject lines).
+      fields only if its run printed the subject lines). trees(head.sha) may fall back to REST reads when the head is
+      not in the local clone; a REST failure there fails the read-back loud (ReadError, exit 1), as a base-tree read
+      already does, rather than reading stale_scout.
   - file: scripts/personas/dual_run/__main__.py
     action: Modify
     purpose: >-
@@ -94,7 +96,8 @@ scope:
       the subject regexes; planned change) and test_scout_dropped_cite_does_not_force_rescout unpacks the first two of
       the four lines (`fp_line, cites_line = out.splitlines()[:2]`; its assertions unchanged; planned change). New node
       test_cli_prints_the_judged_commit_and_its_clean_state: in a git work tree made in tmp_path (git init, commit the
-      plan) the lines equal `git rev-parse HEAD` and dirty false; after editing the committed plan dirty is true;
+      plan with `git -c user.email=t@example.invalid -c user.name=t commit`, so no global git identity is needed) the lines
+      equal `git rev-parse HEAD` and dirty false; after editing the committed plan dirty is true;
       outside a work tree they read none and true; with plan_fingerprint's subprocess.run monkeypatched to raise
       subprocess.TimeoutExpired (and subprocess.Popen patched too, per tests/CLAUDE.md) they read none and true; the
       fingerprint line is identical in all four.
@@ -129,8 +132,9 @@ scope:
       skip_reason == "stale_scout" (planned change of the fixture only). No other node in the file changes: they build
       HeadFacts directly and never call enrich, and pairing.py is untouched.
 bundled_recommendations: [rec-6350]
-followon_recs: []
-infrastructure_dependencies: []
+followon_recs: [rec-6351]
+infrastructure_dependencies:
+  - "LAMBDA-DEPLOY DEFERRED (Decision 79): data-pipeline (active) is reached only through docs/ROADMAP-PLATFORM.yaml, a data-only asset (scripts.lambda_manifest compute_affected_artifacts); PROD_SOURCE_PATHSPECS (code_drift.py) does not watch it, so no build, deploy or smoke step is owed and the asset refreshes on the next governed deploy."
 acceptance_criteria:
   - The plan_fingerprint CLI prints scout_subject_sha and scout_subject_dirty after its two existing lines, which stay byte-identical.
   - findings_read sets subject_sha and subject_dirty on an in-session run's rows from those lines, and its return shape is unchanged.
@@ -156,11 +160,13 @@ verification_plan:
       bin/venv-python -m pytest
       tests/test_plan_fingerprint.py::test_cli_prints_the_judged_commit_and_its_clean_state
       tests/persona_contracts/test_findings_read.py::test_in_session_subject_lines_set_the_rows_judged_commit
-      tests/personas/test_dual_run_plan.py::test_the_scout_row_and_roadmap_state_the_judged_commit_pair -q
-    expected: 3 passed
+      tests/personas/test_dual_run_plan.py::test_the_scout_row_and_roadmap_state_the_judged_commit_pair
+      tests/personas/test_dual_run_plan.py::test_a_dirty_or_unattributed_scout_round_reads_no_pair
+      tests/personas/test_dual_run_plan.py::test_window_facts_keys_scout_rounds_by_the_judged_commit -q
+    expected: 5 passed
     fix_if: any fails or is not collected
     hermetic: true
-    expected_literals: [3 passed]
+    expected_literals: [5 passed]
     graduation: graduate
     graduation_check_id: scout-pairing-judged-head-subject-lines
   - step: 3
@@ -179,8 +185,9 @@ verification_plan:
     hermetic: true
     graduation: waive
     graduation_waiver_reason: >-
-      A suite-wide regression read, not one behaviour: its nodes already run in --pre's affected set and the full
-      tier, the kept nodes already sit in decision-scout-dual-run-units, and steps 1-2 graduate the new nodes.
+      A suite-wide regression read, not one behaviour: its nodes run in the full tier (handoff_policy requires it before
+      commit), the kept nodes already sit in decision-scout-dual-run-units and scout-alignment-measure-units, and steps
+      1-2 graduate the new nodes.
   - step: 4
     phase: pre-deploy
     action: >-
@@ -225,12 +232,12 @@ test_obligations:
     red_green_expectation: red before, green after
   - source: scripts/personas/dual_run/plan_pairing.py
     behavior: enrich keeps only a clean round, so a dirty or unattributed scout round reads no_pair
-    verification_step: 3
+    verification_step: 2
     test_selector: tests/personas/test_dual_run_plan.py::test_a_dirty_or_unattributed_scout_round_reads_no_pair
     red_green_expectation: red before, green after
   - source: scripts/personas/dual_run/__main__.py
     behavior: window_facts keys scout rounds by the judged commit
-    verification_step: 3
+    verification_step: 2
     test_selector: tests/personas/test_dual_run_plan.py::test_window_facts_keys_scout_rounds_by_the_judged_commit
     red_green_expectation: red before, green after
   - source: docs/contracts/persona-dual-run.yaml
@@ -268,7 +275,7 @@ context:
   - "Size: __main__.py 440 of 500 SLOC (the edit is one lambda). ROADMAP-PLATFORM.yaml NEAR_CAP is the roadmaps class's standing over-budget state; the bracket extends c4's text block by a few lines, so no relief step. plan_obligations' new_imports advisory for plan_fingerprint.py is noise: it gains only the standard-library subprocess import."
   - "Unbuilt overlaps (whichever builds second rebases): persona-dual-run.yaml (code-reviewer-calibration, plan-critic-calibration, scout-seed-bank), __main__.py (dual-run-repository-only), findings_read.py and its test (persona-chain-onto-resolver; persona-telemetry-send for the test), ROADMAP-PLATFORM.yaml (approved-text-resolver, code-reviewer-calibration, ops-schema-prose-onto-roles, persona-entry-egress-onto-resolver, persona-telemetry-send, rec-guidance-from-contract, verification-registry-home)."
   - "Related-work check (red_overlap 2026-12-18 ~14:4xZ, main abc02ecb): blocked by slo_breached rec-6261 (transcript ingest re-run attempts), shared paths none. Deferral rationale: rec-6261 is not this plan's repair and touches no scope file; its own plan is in flight (draft PR #3067). The build re-runs red_overlap before merge."
-  - "Graduated checks kept (same node ids): decision-scout-dual-run-units, scout-input-fingerprint-completeness, code-reviewer-dual-run-units, dual-run-calibration-reads-units, dual-run-read-bounds-units, persona-findings-actions-lane-units"
+  - "Graduated checks kept (same node ids): decision-scout-dual-run-units, scout-input-fingerprint-completeness, code-reviewer-dual-run-units, dual-run-calibration-reads-units, dual-run-read-bounds-units, persona-findings-actions-lane-units, scout-alignment-measure-units (its node keeps every assertion; only the stale fixture driver changes)"
   - "Draft plan PR #3071 opened 2026-12-18; first head 203aa552 routed the scout (re-scout required by design); this bookkeeping head carries it."
   - "Actions critique on head d6bf6f9e (check run 155240737077) ended budget_exhausted (max_turns reached, no verdict, no round); this head re-runs it. Head cc26d853 ended budget_exhausted too (check run 155253557230); the next head re-runs it once more (rec-6256 owns the turn budget)."
 gate_rounds:
@@ -292,6 +299,20 @@ gate_rounds:
       - {id: "12o:verification_plan", severity: nit, origin: judgement, anchor: "verification_plan", subject: "graduation dispositions on every step", disposition: applied-wording}
       - {id: "11:acceptance_criteria", severity: nit, origin: judgement, anchor: "acceptance_criteria", subject: "AC4 node added to VP step 2", disposition: applied-wording}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:be17bfc38f1db300c55e3a72b4f9a6730bc4746a06ac1fda0e4b6500d3829baa"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155265757984
+    findings:
+      - {id: "5b:context[8]", severity: blocking, origin: mechanical, anchor: "context[8]", subject: "graduated shard scout-alignment-measure-units not named kept", disposition: fixed}
+      - {id: "12b:infrastructure_dependencies", severity: blocking, origin: mechanical, anchor: "infrastructure_dependencies", subject: "Decision 79 deferral for the data-pipeline roadmap asset", disposition: fixed}
+      - {id: "12k:followon_recs", severity: nit, origin: judgement, anchor: "followon_recs", subject: "rec-6351 listed", disposition: applied-wording}
+      - {id: "12o:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "waiver rests on the full tier", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[4]", severity: nit, origin: judgement, anchor: "test_obligations[4]", subject: "obligations 4 and 5 point at step 2", disposition: applied-wording}
+      - {id: "5d:scope[tests/test_plan_fingerprint.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_plan_fingerprint.py]", subject: "git identity named", disposition: applied-wording}
+      - {id: "5d:scope[scripts/personas/dual_run/plan_pairing.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/plan_pairing.py]", subject: "head-tree REST failure fails loud", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
