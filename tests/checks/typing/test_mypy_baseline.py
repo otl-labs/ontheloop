@@ -10,6 +10,7 @@ import pytest
 from scripts.checks import registry
 from scripts.checks.typing import mypy_baseline
 from scripts.checks.typing.mypy_baseline import _SPEC
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 
 class TestLoadBaseline:
@@ -338,24 +339,24 @@ class TestValidateMypyBaselineEdits:
 
 
 class TestAccountingDeclaration:
-    def test_edits_guard_declares_entry_count(self, tmp_path: Path) -> None:
-        (tmp_path / "config").mkdir()
-        (tmp_path / "config" / "mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 5\n  scripts/y.py: 2\n", encoding="utf-8")
-        (tmp_path / "docs").mkdir()
-        (tmp_path / "docs" / "DECISIONS.md").write_text("", encoding="utf-8")
+    def test_edits_guard_declares_entry_count(self, fixture_project: Path) -> None:  # noqa: F811
+        (fixture_project / "config").mkdir(exist_ok=True)
+        (fixture_project / "config" / "mypy_baseline.yaml").write_text(
+            "entries:\n  scripts/x.py: 5\n  scripts/y.py: 2\n", encoding="utf-8"
+        )
+        (fixture_project / "docs").mkdir(exist_ok=True)
+        (fixture_project / "docs" / "DECISIONS.md").write_text("", encoding="utf-8")
         registry.pop_declaration()
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            mypy_baseline.validate_mypy_baseline_edits([], base_reader=lambda rel: None)
+        mypy_baseline.validate_mypy_baseline_edits([], base_reader=lambda rel: None)
         declaration = registry.pop_declaration()
         assert declaration is not None
         assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 2, "baseline_entries")
 
-    def test_ratchet_declares_union_count(self, tmp_path: Path) -> None:
-        (tmp_path / "config").mkdir()
-        (tmp_path / "config" / "mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 5\n", encoding="utf-8")
+    def test_ratchet_declares_union_count(self, fixture_project: Path) -> None:  # noqa: F811
+        (fixture_project / "config").mkdir(exist_ok=True)
+        (fixture_project / "config" / "mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 5\n", encoding="utf-8")
         registry.pop_declaration()
-        with patch("scripts.checks._common.ROOT", tmp_path):
-            mypy_baseline.validate_mypy_ratchet([], measured={"scripts/x.py": 5, "scripts/z.py": 0})
+        mypy_baseline.validate_mypy_ratchet([], measured={"scripts/x.py": 5, "scripts/z.py": 0})
         declaration = registry.pop_declaration()
         assert declaration is not None
         assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 2, "python_files")

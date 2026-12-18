@@ -60,7 +60,7 @@ def test_extractor_parses_new_spelling_and_not_the_retired_one() -> None:
     assert extract(f"  scripts/x.py: 5  # {_RETIRED}: dec-161 reason\n")["scripts/x.py"].marker is None
 
 
-def test_raise_on_retired_spelling_fails_closed(fixture_project: Path) -> None:
+def test_raise_on_retired_spelling_fails_closed(fixture_project: Path) -> None:  # noqa: F811
     failed = _run_edits(
         fixture_project,
         f"entries:\n  scripts/x.py: 10  # {_RETIRED}: dec-161 reason\n",
@@ -69,7 +69,7 @@ def test_raise_on_retired_spelling_fails_closed(fixture_project: Path) -> None:
     assert failed == [_SPEC.label]
 
 
-def test_raise_on_new_spelling_passes_when_authorized(fixture_project: Path) -> None:
+def test_raise_on_new_spelling_passes_when_authorized(fixture_project: Path) -> None:  # noqa: F811
     failed = _run_edits(
         fixture_project,
         f"entries:\n  scripts/x.py: 10  # {_LIVE}: dec-161 reason\n",
@@ -78,12 +78,12 @@ def test_raise_on_new_spelling_passes_when_authorized(fixture_project: Path) -> 
     assert failed == []
 
 
-def test_present_new_spelling_marker_is_retroactively_scanned(fixture_project: Path) -> None:
+def test_present_new_spelling_marker_is_retroactively_scanned(fixture_project: Path) -> None:  # noqa: F811
     body = f"entries:\n  scripts/x.py: 5  # {_LIVE}: dec-999999 bogus\n"
     assert _run_edits(fixture_project, body, body) == [_SPEC.label]
 
 
-def test_moved_from_proof_holds_under_new_spelling(fixture_project: Path) -> None:
+def test_moved_from_proof_holds_under_new_spelling(fixture_project: Path) -> None:  # noqa: F811
     moved = f"entries:\n  scripts/new.py: 3  # {_LIVE}: dec-161 moved from scripts/old.py\n"
     assert _run_edits(fixture_project, moved, "entries:\n  scripts/old.py: 3\n") == []
     assert _run_edits(fixture_project, moved, "entries:\n  scripts/other.py: 3\n") == [_SPEC.label]
