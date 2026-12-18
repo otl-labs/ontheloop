@@ -28,11 +28,20 @@ def key(rid: int, route: str, job: str = "run", attempt: int = 1) -> str:
     return staging.staging_key(str(rid), attempt, job, route)
 
 
-def results_zip(routes: dict[str, str | None]) -> bytes:
-    """One results artifact: each route's result file, plus its transcript status file when the text is not None."""
+def telemetry_member(attempt: int | list[Any]) -> bytes:
+    values = attempt if isinstance(attempt, list) else [attempt]
+    rows = [{"execution_attempt": v} for v in values]
+    return json.dumps({"batches": [{"table": "telemetry_sessions", "rows": rows}]}).encode()
+
+
+def results_zip(routes: dict[str, str | None], attempt: int | list[Any] | None = 1) -> bytes:
+    """One results artifact: each route's result file, its telemetry member carrying the producing attempt (None omits it),
+    plus its transcript status file when the text is not None."""
     members: dict[str, bytes] = {}
     for route, text in routes.items():
         members[f"{route}.json"] = b"{}"
+        if attempt is not None:
+            members[f"telemetry-{route}.json"] = telemetry_member(attempt)
         if text is not None:
             members[f"transcript-{route}.status"] = text.encode()
     return make_zip(members)
@@ -45,8 +54,8 @@ class FakeS3:
         self.probe = EXPLICIT_DENY
         self.probes: list[str] = []
 
-    def add(self, rid: int, route: str, hours_ago: float = 1, job: str = "run") -> str:
-        name = key(rid, route, job)
+    def add(self, rid: int, route: str, hours_ago: float = 1, job: str = "run", attempt: int = 1) -> str:
+        name = key(rid, route, job, attempt)
         self.keys.append((name, NOW - timedelta(hours=hours_ago)))
         return name
 
