@@ -425,6 +425,8 @@ def _build_dedup_effectiveness_context(gauge: dict) -> str:
 
 
 def _build_dedup_effectiveness_fields(gauge: dict) -> dict[str, Any]:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
     return {
         "title": "CI-RCA fingerprint dedup effectiveness degraded -- duplicate recs recurring per fingerprint",
         "file": _DEDUP_EFFECTIVENESS_MARKER_FILE,
@@ -435,7 +437,7 @@ def _build_dedup_effectiveness_fields(gauge: dict) -> dict[str, Any]:
         "risk": "medium",
         "verification_tier": "V2",
         "context": _build_dedup_effectiveness_context(gauge),
-        "acceptance": "bin/venv-python -m scripts.preflight.ci_rca_gauges --assert-dedup-clear",
+        "acceptance": registered_probe("ci_rca", "--assert-dedup-clear"),
     }
 
 

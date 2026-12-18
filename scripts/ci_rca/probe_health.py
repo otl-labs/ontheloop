@@ -223,6 +223,8 @@ def _build_context(undetermined_count: int, total_count: int, rate: float, windo
 
 
 def _build_rec_fields(undetermined_count: int, total_count: int, rate: float, window_days: int) -> dict[str, Any]:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
     return {
         "title": "CI-RCA sustained low-confidence/undetermined RCA rate -- review flagged recs before trusting them",
         "file": "scripts/ci_rca/probe_health.py",
@@ -233,7 +235,7 @@ def _build_rec_fields(undetermined_count: int, total_count: int, rate: float, wi
         "risk": "medium",
         "verification_tier": "V2",
         "context": _build_context(undetermined_count, total_count, rate, window_days),
-        "acceptance": "bin/venv-python -m scripts.ci_rca.probe_health --assert-clear",
+        "acceptance": registered_probe("ci_rca_probe_health", "--assert-clear"),
     }
 
 

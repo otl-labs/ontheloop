@@ -185,7 +185,7 @@ class TestEpisodeGrain:
         assert result["filed"] and result["filed"][0]["loop"] == LOOP
         assert calls[0][0] == "file"
         assert calls[0][1]["source"] == "loop_liveness_stale"
-        assert calls[0][1]["acceptance"] == f"bin/venv-python -m scripts.convergence_health --liveness-probe {LOOP}"
+        assert calls[0][1]["acceptance"] == f"bin/venv-python -m scripts.convergence_health --assert-liveness {LOOP}"
 
     def test_redeath_updates_the_open_rec(self) -> None:
         open_recs = [{"id": "rec-open", "title": _episode_title(LOOP, "run:1", 1)}]

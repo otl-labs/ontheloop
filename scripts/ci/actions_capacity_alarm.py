@@ -22,7 +22,9 @@ _HOURS_RE = re.compile(r"breaching_hours=(\S*)")
 
 
 def acceptance_for(cls: str) -> str:
-    return f"bin/venv-python -m scripts.ci.actions_capacity_gauge --assert-clear {cls} --reading actions-capacity-reading.json"
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe('actions_capacity', '--assert-clear')} {cls} --reading actions-capacity-reading.json"
 
 
 def read_open_recs(reader: Any = None) -> Optional[list[dict[str, Any]]]:

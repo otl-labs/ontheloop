@@ -52,7 +52,9 @@ class _Blind(RuntimeError):
 
 
 def acceptance_for(check: str) -> str:
-    return f"bin/venv-python -m scripts.convergence_health --dispatch-integrity-probe {check}"
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe('workflow_dispatch_integrity', '--assert-dispatch-integrity')} {check}"
 
 
 def _is_proxy_block(exc: BaseException) -> bool:

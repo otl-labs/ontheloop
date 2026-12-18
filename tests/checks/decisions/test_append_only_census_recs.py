@@ -151,7 +151,7 @@ class TestFileOnFinding:
         portal = _Portal()
         defects = ["row merge=aaaaaaaa decision=1: stale digest"]
         assert _run(tmp_path, _result([], defects=defects), portal=portal) == 0
-        assert portal.calls[0][0] == "file" and portal.calls[0][1]["acceptance"] == recs._LEDGER_ACCEPTANCE
+        assert portal.calls[0][0] == "file" and portal.calls[0][1]["acceptance"] == recs._ledger_acceptance()
         assert portal.calls[0][1]["context"].startswith("census_class=ledger_defect")
         assert "ledger=filed" in capsys.readouterr().out
         portal = _Portal()
@@ -290,7 +290,7 @@ class TestFileOnFinding:
 class TestAcceptanceShape:
     def test_decidable_probeable_and_lints(self) -> None:
         many = recs.acceptance_for(M1, list(range(100, 120)))
-        for cmd in (recs.acceptance_for(M1, [65, 210]), many, recs._LEDGER_ACCEPTANCE):
+        for cmd in (recs.acceptance_for(M1, [65, 210]), many, recs._ledger_acceptance()):
             ok, err = lint_acceptance_command(cmd, require_decidable=True)
             assert ok, err
         assert bh_census.classify_command(recs.acceptance_for(M1, [65, 210])) == bh_census.PROBEABLE
