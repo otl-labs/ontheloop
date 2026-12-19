@@ -67,7 +67,7 @@ def test_permissions_role_masking_and_checkout() -> None:
     assert "role-session-name" not in assume["with"]
 
     # rec-4067: a default-ref checkout + the aws-region action run BEFORE the head_sha checkout,
-    # since that checkout's commit may predate config/aws-region (as in ci-rca.yml).
+    # since that checkout's commit may predate the region's settings-file entry (as in ci-rca.yml).
     step0, step1, step2 = steps[0], steps[1], steps[2]
     step0_with = step0.get("with", {})
     assert str(step0.get("uses", "")).startswith("actions/checkout")

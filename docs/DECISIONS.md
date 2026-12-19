@@ -6621,6 +6621,8 @@ conditions:
 
 > **Amended by Decision 300 (2026-12-06):** Clause 4 does not reach session_capture: its adapter follows each session's evidence, so `otl init` writes none for it (Decision 300 cl.4).
 
+> **Update (2026-12-17):** Clause 7's first move is made: the region is clouds.aws.region in ontheloop/project.yaml and config/aws-region is gone (rec-5587, T4.40 c30). T4.40 c22 created `ontheloop/`, so read "once T4.24 creates `ontheloop/`" as done; T4.40 c33 moves the remaining rows.
+
 ---
 
 ## Decision 222: The smoke catalog's owner-login table step may add a declared nullable column an existing telemetry table lacks (amends Decision 216 clauses 2 and 3) (Decided)

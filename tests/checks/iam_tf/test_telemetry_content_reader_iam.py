@@ -19,12 +19,14 @@ from typing import Any
 
 import pytest
 
+from scripts.settings import load
+
 pytestmark = pytest.mark.unit
 
 _ROOT = Path(__file__).resolve().parents[3]
 _BOOTSTRAP = _ROOT / "terraform" / "bootstrap"
 _ACCOUNT = "".join(["1234", "5678", "9012"])
-_REGION = (_ROOT / "config" / "aws-region").read_text(encoding="utf-8").strip()
+_REGION = load(_ROOT, env={}).get("clouds.aws.region").value
 _PLACEHOLDER = _ROOT / "terraform" / "lambda-placeholders" / "telemetry_content_placeholder.zip"
 _PLACEHOLDER_SHA256 = "2a04334f468f2a85f1c683c3544127c070058ccf063fcb64b7a1fe7def167464"  # pragma: allowlist secret
 _PLACEHOLDER_MEMBER = "src/lambdas/ducklake_telemetry_content_reader/handler.py"

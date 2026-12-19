@@ -22,8 +22,8 @@ approving. Never add this root to another apply workflow: `terraform_apply_guard
 
 Only when that workflow cannot run, and only on the operator's word: apply from AWS CloudShell (outside the session
 proxy) as `platform-breakglass`, with an apply-App token (the paste in
-`docs/plans/PLAN-terraform-github-org-rekey.yaml`), init
-`-backend-config="region=$(tr -d '[:space:]' < config/aws-region)"` and plan/apply
+`docs/plans/PLAN-terraform-github-org-rekey.yaml`), init with `terraform-cc-web-operations.yaml`'s `backend_region`
+flag and plan/apply
 `-var="admin_bypass_actor_id=5" -var="gated_apply_reviewer_user_ids=[<id>]"`. STOP on a destroy or replace of
 `github_repository`, a reset of description, homepage, topics, visibility or features, or a change to the
 ruleset's required status checks.
