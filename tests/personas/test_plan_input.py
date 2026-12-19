@@ -176,3 +176,15 @@ def test_named_tier_items_are_projected_even_without_a_scope_match(tmp_path: Pat
     items = {row["id"]: row for row in yaml.safe_load(body["roadmap_items"])["items"]}
     assert {"T4.29", "T4.32"} <= set(items)
     assert items["T4.29"]["matched"] == []
+
+
+def test_scope_files_carry_the_index_preamble(tmp_path: Path) -> None:
+    base = _base(tmp_path / "a", {"scripts/sample_module.py": SCOPE_FILE})
+    text = _build(_snap(tmp_path / "a"), base)["scope_files"]
+    head, _, rest = text.partition("# end of index\n")
+    assert head.startswith("# Index of this blob") and "input_schema" not in head
+    assert rest.startswith("=== scripts/sample_module.py ===\nVALUE = 1\n\n=== scripts/personas/gone_module.py ===\n")
+    lines = text.split("\n")
+    row = next(x for x in head.splitlines() if x.startswith("scripts/sample_module.py | blob lines "))
+    start = int(row.split("blob lines ")[1].split("-")[0])
+    assert lines[start - 1] == "=== scripts/sample_module.py ==="

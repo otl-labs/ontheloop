@@ -251,7 +251,7 @@ def test_no_stale_enforcement_premise() -> None:
             for phrase in banned:
                 assert phrase not in normalised, (table, phrase)
         projects_to = raw["contract"]["projects_to"]
-        assert projects_to["artifact"] == "config/lambda/ducklake/field_semantics.yaml", table
+        assert projects_to["artifact_role"] == "field_semantics" and "artifact" not in projects_to, table
         assert projects_to["table"] == table and projects_to["generator"] == "scripts/schema_to_field_semantics.py", table
         assert "runs in-process before then, so no later flip is owed" in _norm(projects_to["note"]), table
         assert "provisioned in the production telemetry catalog" in _norm(raw["governance"]["write_path"]), table

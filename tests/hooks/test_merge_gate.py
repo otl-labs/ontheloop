@@ -9,11 +9,12 @@ from pathlib import Path
 import pytest
 
 from tests.fixtures import merge_overlap_repos as fx
+from tests.fixtures.project_root import make_fixture_project
 
 sys.path.insert(0, str(fx.REAL_ROOT / ".claude" / "hooks"))
 import merge_gate as mg  # noqa: E402
 
-from scripts.session import merge_overlap, merge_scout_inputs  # noqa: E402
+from scripts.session import merge_overlap, merge_pr, merge_scout_inputs  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -269,3 +270,57 @@ def test_judge_passes_a_clear_scout_verdict_to_the_checks_leg(monkeypatch: pytes
     calls = _stub_judge(monkeypatch, "CLEAR", merge_scout_inputs.Verdict(merge_scout_inputs.CLEAR, path="no-plan"))
     assert mg._judge(Path("."), _call(), mg._Deadline()) == 0
     assert len(calls) == 1
+
+
+def _critic_run(conclusion: str) -> dict:
+    app = {"slug": "verdict-app", "id": fx.VERDICT_APP_ID}
+    return {
+        "id": 7,
+        "name": "persona-verdict/plan_critic",
+        "status": "completed",
+        "conclusion": conclusion,
+        "started_at": "2026-12-18T10:00:00Z",
+        "app": app,
+    }
+
+
+def test_gh_rest_merge_is_gated_like_the_mcp_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """rec-6287: a failed persona-verdict/plan_critic on a plan PR stops the MCP merge, merge_pr and the tripwire alike."""
+    import json
+
+    f = fx.Fixture(tmp_path)
+    f.set_verdict_source("plan_critic", "actions")
+    f.set_verdict_app(fx.VERDICT_APP_ID)
+    project = make_fixture_project(tmp_path)
+    fx.install_project(project)
+    fx.git(project, "init", "-b", "main")
+    fx.git(project, "remote", "add", "origin", f.origin_url)
+    f.set_github_identity(project)
+    sha = f.branch_pr(5, "docs/plans/PLAN-x.yaml", "x\n", name="pr5")
+    f.set_checks(sha, [*f.green_runs(), _critic_run("failure")])
+    for key, value in {**fx._ENV, "CLAUDE_PROJECT_DIR": str(project), "OTL_PROJECT_ROOT": str(project)}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(tmp_path)
+    payload = fx.merge_payload(5, expectedHeadSha=sha)
+    mcp = fx.run_shim(project, payload, cwd=tmp_path)
+    assert mcp.returncode == 2 and "plan_critic" in mcp.stderr
+
+    calls: list[list[str]] = []
+
+    def runner(argv):  # noqa: ANN001, ANN202
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    assert merge_pr.main(["--pr", "5", "--sha", sha], runner) == 2 and calls == []
+    command = "gh api -X PUT repos/otl-labs/ontheloop/pulls/5/merge -f sha=" + sha
+    hook = fx.REAL_ROOT / ".claude" / "hooks" / "merge_tripwire.sh"
+    body = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    tripped = subprocess.run(["bash", str(hook)], input=body, capture_output=True, text=True)
+    assert tripped.returncode == 2 and "merge_pr" in tripped.stderr
+
+    f.set_checks(sha, [*f.green_runs(), _critic_run("success")])
+    assert fx.run_shim(project, payload, cwd=tmp_path).returncode == 0
+    assert merge_pr.main(["--pr", "5", "--sha", sha], runner) == 0
+    assert calls == [
+        ["gh", "api", "-X", "PUT", "repos/otl-labs/ontheloop/pulls/5/merge", "-f", f"sha={sha}", "-f", "merge_method=squash"]
+    ]

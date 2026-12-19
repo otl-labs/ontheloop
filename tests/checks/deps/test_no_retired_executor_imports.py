@@ -51,9 +51,9 @@ _HISTORY = (
 )
 # path -> reason. Each must still match the pattern, or the test fails so the exemption leaves with the fix.
 _EXEMPT: dict[str, str] = {
-    "config/agent/verification_registry/entries/rec-3219-life1-tree-paths-rehomed.yaml": "evidence asserts roadmap text",
-    "config/agent/verification_registry/entries/roadmap-exr050809-concept-coverage.yaml": "evidence asserts roadmap text",
-    "config/agent/verification_registry/entries/t414-offline-persona-eval-lane.yaml": "evidence asserts roadmap text",
+    "ontheloop/verification_registry/entries/rec-3219-life1-tree-paths-rehomed.yaml": "evidence asserts roadmap text",
+    "ontheloop/verification_registry/entries/roadmap-exr050809-concept-coverage.yaml": "evidence asserts roadmap text",
+    "ontheloop/verification_registry/entries/t414-offline-persona-eval-lane.yaml": "evidence asserts roadmap text",
     "scripts/test_coverage_checker.py": "the fixed rec-2709 roster of 23 historical test homes",
 }
 # tier item id -> reason. Each listed entry must still match the pattern, so a fixed item forces its exemption out.

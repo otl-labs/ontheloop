@@ -1,6 +1,6 @@
 """The graduated-record known-red list only shrinks (rec-4831).
 
-A change may remove a check_id from config/agent/verification_registry/known_red.yaml, never add one. The
+A change may remove a check_id from the known_red role file, never add one. The
 base is the merge base of HEAD and origin/main (so a branch stays green when main removed a different id
 after it branched), falling back to origin/main; the base list is read with git show (Decision 176 cl.4).
 Skipped, never passed, when no base ref resolves or the base holds no list file (the introducing change).
@@ -18,11 +18,12 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.verification._role_at_ref import role_rel_at_ref
 from scripts.paths import role_rel
 
 
 def known_red_rel() -> str:
-    return role_rel("verification_registry") + "known_red.yaml"
+    return role_rel("known_red")
 
 
 def ids_from_text(text: str) -> list[str]:
@@ -58,9 +59,10 @@ def validate_known_red_shrinks(failed: list[str], root: Path | None = None) -> N
     if base is None:
         registry.skipped("no base ref resolves (neither the merge base with origin/main nor origin/main)")
         return
-    shown = _git(tree, "show", f"{base}:{known_red_rel()}")
+    base_rel = role_rel_at_ref(tree, base, "known_red")
+    shown = _git(tree, "show", f"{base}:{base_rel}")
     if shown.returncode != 0:
-        registry.skipped(f"{known_red_rel()} absent at the base (the introducing change)")
+        registry.skipped(f"{base_rel} absent at the base (the introducing change)")
         return
     path = tree / known_red_rel()
     head_ids = ids_from_text(path.read_text(encoding="utf-8")) if path.is_file() else []

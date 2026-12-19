@@ -1744,6 +1744,8 @@ conditions:
 **Related:** Decisions 83, 181, 196, 197, 203, 205, 229, 245, 254, 264, 271; T4.32; rec-2827, rec-4624, rec-5654,
 rec-5671, rec-5673.
 
+> **Update (2026-12-19, PLAN-gh-merge-gate):** Clause 1 also covers a merge sent with scripts.session.merge_pr (Decision 264's Update of the same date).
+
 ---
 
 ## Decision 287: The advice consult is a compute-plane persona that decides a plan critique's convergence escalations -- a ruling on a disputed finding or one more round -- and every sign-off escalation stays the operator's (Decided)
@@ -3672,6 +3674,8 @@ conditions:
 
 > **Amended by Decision 271 (2026-11-17):** Clauses 1 and 4 count a persona check only from the verdict App that gates.verdict_app.app_id names on origin/main, ignoring same-named runs from any other source, and an agent merge changing that row is refused. Clause 6's residual for a workflow posting a run named like a persona check narrows to custody of the App's key.
 
+> **Update (2026-12-19, PLAN-gh-merge-gate):** Clauses 1-5 also judge a merge sent with scripts.session.merge_pr, its --sha standing for expectedHeadSha: it sends the REST merge or auto-merge call only when the gate allows it. A Bash or Monitor command whose text names a plain merge (gh pr merge, a pulls/N/merge or auto-merge path, or a GraphQL merge mutation) is refused and pointed at that command. Clause 6's residual for agent merges by gh or REST from a shell narrows to commands whose text hides those words and to code outside the hooks' sight, until agents merge as an identity without the admin bypass (Decision 307; owners in its clause 7).
+
 ---
 
 ## Decision 263: The verdict personas' GitHub jobs read their inference keys from SSM under one role that only main's persona-verdict.yml in the persona-verdict Environment can assume -- an accepted exception to the Actions-secret CI home (Decided)
@@ -5024,6 +5028,8 @@ conditions:
 > **Amended by Decision 254 (2026-11-12):** Decision 254 fires tap-promotion-lands: clause 5's end state is decided (a last-green ref, not a promotion in environment-taxonomy.yaml's sense). The refusal stays as written until the culprit step has named the culprit correctly on three real multi-commit reds, none misattributed; it then narrows to overlapping files under terraform/** and governed deploy paths, and the update-branch remedy gains an attempt cap (Decision 254 cl.8).
 
 > **Update (2026-11-26, PLAN-persona-verdict-main-rescout):** Decision 288 covers one cross-file class clause 2 misses: a plan whose decision-scout inputs main changed since the PR's base. The same gate refuses it after this rule clears, by fingerprint, never by file.
+
+> **Update (2026-12-19, PLAN-gh-merge-gate):** Clause 1 also covers a merge sent with scripts.session.merge_pr, which runs this gate on the same inputs before it sends the REST merge or auto-merge call. A Bash or Monitor command whose text names a plain merge (gh pr merge, a pulls/N/merge or auto-merge path, or a GraphQL merge mutation) is refused and pointed at that command. A merge whose command text hides those words, or code outside the hooks' sight, is not stopped; Decision 307 binds it (owners in its clause 7).
 
 ---
 

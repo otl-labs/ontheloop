@@ -6,13 +6,12 @@ import shutil
 from pathlib import Path
 from unittest.mock import patch
 
-import yaml
-
 from scripts.checks.iam_tf.validate_account_portable_names import (
     account_portable_findings,
     strip_comment,
     validate_account_portable_names,
 )
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 REAL = Path(__file__).resolve().parents[3]
 COPIED = (
@@ -233,7 +232,7 @@ def test_fast_tier_registration_and_taxonomy_row() -> None:
     entry = manifest[manifest.index('name="validate_account_portable_names"') :]
     entry = entry[: entry.index("\n    ),\n")]
     assert "pre=True" in entry and "full_segment=" in entry
-    taxonomy = yaml.safe_load((REAL / "config/ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+    taxonomy = load_taxonomy()
     assert taxonomy["function_to_category"]["validate_account_portable_names"] == "environment"
 
 

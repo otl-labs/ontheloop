@@ -8,8 +8,9 @@ import pytest
 import yaml
 
 from scripts.checks.verification import _registry_command_portability as p
+from scripts.paths import role_rel
 
-DEPRECATED = Path(__file__).resolve().parents[3] / "config/agent/verification_registry/entries/deprecated"
+DEPRECATED = Path(__file__).resolve().parents[3] / role_rel("verification_registry") / "entries/deprecated"
 LIVE_TOKEN = "LIVE_CHECKOUT:"
 RG_TOKEN = "RG:"
 

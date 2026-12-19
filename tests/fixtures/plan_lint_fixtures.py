@@ -15,6 +15,8 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import role_rel
+
 ROWS = {
     "pre_glob_closure": True,
     "accounting_baseline_strike": True,
@@ -25,7 +27,7 @@ ROWS = {
     "acceptance_decidable": False,
     "frozen_companions": False,
 }
-SHARD_DIR = "config/agent/verification_registry/entries"
+SHARD_DIR = role_rel("verification_registry") + "entries"
 
 
 def write(root: Path, rel: str, text: str) -> Path:

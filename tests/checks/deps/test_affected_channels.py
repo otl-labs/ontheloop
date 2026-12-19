@@ -240,3 +240,126 @@ class TestScanReferenceChannels:
         )
         assert (precise, mention) == (set(), set())
         assert dirref == {"tests/test_dir_scanner.py"}
+
+    def test_quoted_needles_match_the_unfiltered_scan(self, tmp_path: Path) -> None:
+        self._repo(tmp_path, test_quoted='CFG = "docs/thing.yaml"\n', test_other='CFG = "other.yaml"\n')
+        patterns = [re.compile(r"['\"]([^'\"]*/)?thing\.yaml['\"]"), re.compile(r"['\"]([^'\"]*/)?gone\.yaml['\"]")]
+        kwargs = {"path_literals": [], "mention_basenames": [], "directory_paths": []}
+        plain = ac.scan_reference_channels(tmp_path, ("tests",), quoted_patterns=patterns, **kwargs)
+        filtered = ac.scan_reference_channels(
+            tmp_path, ("tests",), quoted_patterns=patterns, quoted_needles=["thing.yaml", "gone.yaml"], **kwargs
+        )
+        assert filtered == plain
+        assert filtered[0] == {"tests/test_quoted.py"}
+
+    def test_quoted_pattern_is_not_run_when_its_needle_is_absent(self, tmp_path: Path) -> None:
+        class Exploding:
+            def search(self, _text: str) -> None:
+                raise AssertionError("regex ran without its needle in the text")
+
+        self._repo(tmp_path, test_quoted='CFG = "unrelated.yaml"\n')
+        precise, _mention, _dirref = ac.scan_reference_channels(
+            tmp_path,
+            ("tests",),
+            path_literals=[],
+            quoted_patterns=[Exploding()],  # type: ignore[list-item]
+            quoted_needles=["thing.yaml"],
+            mention_basenames=[],
+            directory_paths=[],
+        )
+        assert precise == set()
+
+    def test_segment_pattern_is_not_run_unless_its_basename_is_a_quoted_segment(self, tmp_path: Path) -> None:
+        searched: list[str] = []
+
+        class Recording:
+            def search(self, text: str) -> None:
+                searched.append(text)
+
+        self._repo(tmp_path, test_prose='"""reads thing.yaml here."""\n', test_quoted='CFG = "docs/thing.yaml"\n')
+        precise, _mention, _dirref = ac.scan_reference_channels(
+            tmp_path,
+            ("tests",),
+            path_literals=[],
+            quoted_patterns=[],
+            segment_patterns=[("thing.yaml", Recording())],  # type: ignore[list-item]
+            mention_basenames=[],
+            directory_paths=[],
+        )
+        assert precise == set()
+        assert searched == ['CFG = "docs/thing.yaml"\n']
+
+    def test_mention_regex_is_not_built_for_a_token_basename(self, tmp_path: Path, monkeypatch) -> None:
+        def explode(_basename: str) -> None:
+            raise AssertionError("mention_pattern built for a token basename")
+
+        monkeypatch.setattr(ac, "mention_pattern", explode)
+        self._repo(tmp_path, test_prose='"""reads thing.yaml here."""\n', test_other='"""nothing."""\n')
+        _precise, mention, _dirref = ac.scan_reference_channels(
+            tmp_path,
+            ("tests",),
+            path_literals=[],
+            quoted_patterns=[],
+            mention_basenames=["thing.yaml"],
+            directory_paths=[],
+        )
+        assert mention == {"tests/test_prose.py"}
+
+    def test_path_literals_are_checked_only_under_a_present_parent(self, tmp_path: Path, monkeypatch) -> None:
+        checked: list[str] = []
+
+        class Counting(str):
+            __slots__ = ()
+
+            def __contains__(self, item: object) -> bool:
+                checked.append(str(item))
+                return super().__contains__(item)
+
+        monkeypatch.setattr(ac, "scan_test_texts", lambda *_a: iter([("tests/test_a.py", Counting("nothing here\n"))]))
+        literals = [f"config/registry/entries/shard-{n}.yaml" for n in range(50)]
+        precise, mention, dirref = ac.scan_reference_channels(
+            tmp_path,
+            ("tests",),
+            path_literals=literals,
+            quoted_patterns=[],
+            mention_basenames=[],
+            directory_paths=[],
+        )
+        assert (precise, mention, dirref) == (set(), set(), set())
+        assert checked == ["config/registry/entries/"]
+
+    def test_lookups_match_the_regex_scan(self, tmp_path: Path) -> None:
+        texts = {
+            "test_trailing": '"""see registry.yaml."""\n',
+            "test_longer": '"""see source_registry.yaml and ci.yml-backup"""\n',
+            "test_bak": 'x = "registry.yaml.bak"\n',
+            "test_quoted_path": "x = 'config/registry.yaml'\n",
+            "test_mixed": "x = \"registry.yaml'\n",
+            "test_unicode": '"""\u00e9registry.yaml"""\n',
+            "test_space": 'x = "my file.yaml"\n',
+            "test_quote": 'x = "we\'ird.yaml"\n',
+            "test_literal": 'x = "config/registry.yaml"\n',
+        }
+        self._repo(tmp_path, **texts)
+        names = ["registry.yaml", "ci.yml", "my file.yaml", "we'ird.yaml"]
+        paths = [f"config/{n}" for n in names]
+        quoted = {n: re.compile(r"['\"]([^'\"]*/)?" + re.escape(n) + r"['\"]") for n in names}
+        expected_precise, expected_mention = set(), set()
+        for rel, text in ac.scan_test_texts(tmp_path, ("tests",)):
+            if any(p in text for p in paths) or any(q.search(text) for q in quoted.values()):
+                expected_precise.add(rel)
+            elif any(ac.mention_pattern(n).search(text) for n in names):
+                expected_mention.add(rel)
+        plain = [n for n in names if "'" not in n]
+        precise, mention, _dirref = ac.scan_reference_channels(
+            tmp_path,
+            ("tests",),
+            path_literals=paths,
+            quoted_patterns=[quoted["we'ird.yaml"]],
+            quoted_needles=["we'ird.yaml"],
+            segment_patterns=[(n, quoted[n]) for n in plain],
+            mention_basenames=names,
+            directory_paths=[],
+        )
+        assert (precise, mention) == (expected_precise, expected_mention)
+        assert expected_precise and expected_mention

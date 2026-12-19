@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 from jsonschema import Draft202012Validator
 
+from src.persona_backends import budget_notice, output, read_input, repo_read
 from src.persona_backends import events as ev
-from src.persona_backends import output, read_input, repo_read
 from src.persona_backends.contract import LoadedContract, RunRefused, load
 
 if TYPE_CHECKING:
@@ -106,6 +106,9 @@ class _Run:
         self.deadline = 0.0
         self.read_tree: repo_read.ReadTree | None = None
         self.turn_reads: list[dict[str, Any]] = []
+        self.wrap: budget_notice.WrapUp | None = None
+        if loaded.wrap_up is not None:
+            self.wrap = budget_notice.WrapUp(loaded.max_turns, *loaded.wrap_up)
 
     def emit(self, record: dict[str, Any]) -> None:
         self.events.append(record)
@@ -123,8 +126,11 @@ class _Run:
     def end(self, value: dict[str, Any], outcome: str | None = None, error: str | None = None) -> dict[str, Any]:
         self.emit_head()
         failure_id = value.get("failure") if value.get("outcome") == "failure" else None
+        marker = None
+        if self.wrap is not None:
+            marker = self.wrap.marker(failure_id != "budget_exhausted" and outcome != "aborted")
         record = ev.end_record(
-            outcome or str(value.get("outcome")), failure_id, self.turns_used, self.revisions, self.now_ms(), error
+            outcome or str(value.get("outcome")), failure_id, self.turns_used, self.revisions, self.now_ms(), error, marker
         )
         self.emit(record)
         return value
@@ -378,11 +384,17 @@ class _Run:
         self.messages.append(result.message)
         for call, text in zip(result.tool_calls, texts, strict=True):
             self.messages.append({"role": "tool", "tool_call_id": call["id"], "content": text})
+        notice = None if self.wrap is None else self.wrap.after(self.turns_used, len([e for e in self.events if "turn" in e]))
+        if notice is not None:
+            self.messages.append(notice)
         return None
 
     async def tool_text(self, call: dict[str, Any]) -> str:
         function = call["function"]
         name = function["name"]
+        if self.wrap is not None and self.wrap.refusing(self.turns_used):
+            self.wrap.refused()
+            return budget_notice.REFUSAL
         if name == "read_input" and self.loaded.blob_names:
             return read_input.serve(function["arguments"], self.blobs)
         if name == "read_tree" and self.read_tree is not None:

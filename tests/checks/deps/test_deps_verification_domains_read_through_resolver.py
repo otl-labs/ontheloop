@@ -204,8 +204,8 @@ def test_role_reads_resolve_under_fixture_project(
 ) -> None:
     assert support.requirement_rels() == ("requirements-fast.txt", "requirements-dev.txt")
     assert mct.table_relative_path() == "config/agent/fast_tier/module_costs.json"
-    assert kr.known_red_rel() == "config/agent/verification_registry/known_red.yaml"
-    assert im._entries_prefix() == "config/agent/verification_registry/entries/"
+    assert kr.known_red_rel() == "ontheloop/verification_registry/known_red.yaml"
+    assert im._entries_prefix() == "ontheloop/verification_registry/entries/"
     with pytest.raises(support.HarnessError, match="requirements-fast.txt"):
         support.environment_fingerprint(fixture_project)
     for exc in (ProjectRootNotFound("x"), PathRoleError("y")):
