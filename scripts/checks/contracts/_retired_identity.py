@@ -8,6 +8,8 @@ A pin with no match fails as stale. From pre_staged on, the dependabot gate acce
 predecessor_removed no pin cites those rows. The phase rules read identity.phase, never staged_phase.
 
 SWEEP_PINS and SURVIVOR_PINS stay literal str -> str dicts: the sweep plan parses SWEEP_PINS with ast.literal_eval.
+The two registry records are pinned by file name in REGISTRY_PINS and joined to the verification_registry role folder
+by sweep_pins(), so no literal names that roled path (validate_file_location_roots).
 Evaluators only append to `failed`; the parent declares registry.examined()/skipped() (Decision 170).
 """
 
@@ -18,6 +20,8 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from scripts.paths import role_rel
 
 _LABEL = "Org transfer contract (rec-3903)"
 _REC = "rec-3903"
@@ -43,8 +47,6 @@ SWEEP_PINS: dict[str, str] = {
     ".github/workflows/dependabot-auto-merge.yml": "dependabot_repository_guard",
     ".github/workflows/ghas-probe.yml": "descriptive_literals",
     "COMMERCIAL-LICENSE.md": "descriptive_literals",
-    "config/agent/verification_registry/entries/licensed-work-mark-and-historical-split.yaml": "descriptive_literals",
-    "config/agent/verification_registry/entries/roadmap-retired-brand-tokens-absent.yaml": "descriptive_literals",
     "docs/ROADMAP-PLATFORM.yaml": "descriptive_literals",
     "docs/contracts/package-registry-reservation.yaml": "descriptive_literals",
     "packages/ontheloop-js-scoped/package.json": "descriptive_literals",
@@ -58,6 +60,26 @@ SWEEP_PINS: dict[str, str] = {
     "tests/checks/ci_guards/test_validate_dependabot_automation.py": "dependabot_repository_guard",
     "tests/test_ontheloop_placeholder_packages.py": "descriptive_literals",
 }
+
+REGISTRY_PINS: dict[str, str] = {
+    "licensed-work-mark-and-historical-split.yaml": "descriptive_literals",
+    "roadmap-retired-brand-tokens-absent.yaml": "descriptive_literals",
+}
+
+
+def sweep_pins(repo_root: Path | None = None) -> dict[str, str]:
+    """SWEEP_PINS plus the registry records pinned by name under the verification_registry role folder.
+
+    With a root, only records present in it are added, so a fixture repository holds no stale registry pin.
+    """
+    entries = role_rel("verification_registry") + "entries/"
+    extra = {
+        entries + name: row
+        for name, row in REGISTRY_PINS.items()
+        if repo_root is None or (repo_root / entries / name).is_file()
+    }
+    return {**SWEEP_PINS, **extra}
+
 
 SURVIVOR_PINS: dict[str, str] = {
     "docs/contracts/github-org-transfer.yaml": "the identity record: names the retired path it moves away from",
@@ -82,8 +104,8 @@ def _phase(contract: dict) -> Any:
     return identity.get("phase") if isinstance(identity, dict) else None
 
 
-def _no_pins_at_predecessor_removed(row_id: str, contract: dict, failed: list[str]) -> None:
-    cited = sorted(path for path, row in SWEEP_PINS.items() if row == row_id)
+def _no_pins_at_predecessor_removed(row_id: str, contract: dict, failed: list[str], repo_root: Path | None = None) -> None:
+    cited = sorted(path for path, row in sweep_pins(repo_root).items() if row == row_id)
     if cited and _phase(contract) == "predecessor_removed":
         failed.append(f"{_LABEL}: at predecessor_removed no sweep pin may cite {row_id!r}: {cited}")
 
@@ -125,8 +147,9 @@ def _scan(repo_root: Path, failed: list[str]) -> dict[str, int] | None:
 
 def _evaluate_descriptive_literals(contract: dict, repo_root: Path, failed: list[str]) -> None:
     _row_rec_ok(contract, "descriptive_literals", failed)
-    _no_pins_at_predecessor_removed("descriptive_literals", contract, failed)
-    for path, row in sorted(SWEEP_PINS.items()):
+    _no_pins_at_predecessor_removed("descriptive_literals", contract, failed, repo_root)
+    sweep = sweep_pins(repo_root)
+    for path, row in sorted(sweep.items()):
         if row not in ROWS:
             failed.append(f"{_LABEL}: sweep pin {path} cites {row!r}, which is not one of rec-3903's rows {list(ROWS)}")
     hits = _scan(repo_root, failed)
@@ -134,10 +157,10 @@ def _evaluate_descriptive_literals(contract: dict, repo_root: Path, failed: list
         return
     files, prefixes = _exempt(contract)
     for path, line in sorted(hits.items()):
-        if path in files or path.startswith(prefixes) or path in SWEEP_PINS or path in SURVIVOR_PINS:
+        if path in files or path.startswith(prefixes) or path in sweep or path in SURVIVOR_PINS:
             continue
         failed.append(f"{_LABEL}: {path}:{line} names the retired identity but is in neither SWEEP_PINS nor SURVIVOR_PINS")
-    for kind, pins in (("sweep", SWEEP_PINS), ("survivor", SURVIVOR_PINS)):
+    for kind, pins in (("sweep", sweep), ("survivor", SURVIVOR_PINS)):
         for path in sorted(pins):
             if path in files or path.startswith(prefixes):
                 failed.append(f"{_LABEL}: {kind} pin {path} is on an exempt path; remove the pin")

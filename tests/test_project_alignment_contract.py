@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.paths import role_rel
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = REPO_ROOT / "docs" / "contracts" / "project-alignment.yaml"
 CONTRACT_REF = "docs/contracts/project-alignment.yaml"
@@ -24,7 +26,7 @@ OVERSEER_SKILL = REPO_ROOT / ".claude" / "skills" / "overseer" / "SKILL.md"
 DISPATCH = REPO_ROOT / "docs" / "contracts" / "overseer-dispatch.yaml"
 ROUTER = REPO_ROOT / "docs" / "contracts" / "file-router.yaml"
 ROADMAP = REPO_ROOT / "docs" / "ROADMAP-PLATFORM.yaml"
-ENTRIES = REPO_ROOT / "config" / "agent" / "verification_registry" / "entries"
+ENTRIES = REPO_ROOT / role_rel("verification_registry") / "entries"
 
 _RETIRED_GATE = "step-6b-confirmation"
 _RETIRED_LABEL = re.compile(r"Steps?\s+(?:\d+/)*6[ab]\b")

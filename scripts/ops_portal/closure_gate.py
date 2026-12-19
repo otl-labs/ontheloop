@@ -35,6 +35,7 @@ from typing import Optional
 import yaml
 
 from scripts.paths import ProjectRootNotFound, UnknownRole, contract, current, role_rel
+from scripts.paths.at_ref import FORMER
 
 # Declared strength ordering (contract: docs/contracts/ci-rca-lifecycle.yaml::closure_obligation.
 # kind_strength) -- strongest first. Only "shard:" carries the audit's still-red-on-reintroduction
@@ -66,6 +67,11 @@ def _resolved_set(path: Path) -> frozenset[str]:
 
 def _bound_statuses() -> frozenset[str]:
     return _resolved_set(contract("ops_recommendations.yaml"))
+
+
+def bound_statuses() -> frozenset[str]:
+    """The statuses whose first-hop entry carries the closure obligation (Decision 186 point 3)."""
+    return _bound_statuses()
 
 
 class ClosureArtifactRequired(ValueError):
@@ -140,7 +146,7 @@ def _check_kind_fact(name: str, root: Path) -> tuple[bool, list[str]]:
 
 
 def _shard_kind_fact(shard_id: str, root: Path) -> tuple[bool, list[str]]:
-    """shard:<id> -- config/agent/verification_registry/entries/<id>.yaml exists."""
+    """shard:<id> -- the verification_registry role folder's entries/<id>.yaml exists."""
     rel = f"{role_rel('verification_registry')}entries/{shard_id}.yaml"
     if not (root / rel).exists():
         return False, []
@@ -213,9 +219,12 @@ def changed_files(sha: Optional[str], root: Path) -> Optional[set[str]]:
 _TEST_PATH_PREFIX = "tests/"
 
 
-def bookkeeping_prefixes() -> tuple[str, str]:
-    """The plan and verification-registry-entry prefixes a fix commit may touch without changing product code."""
-    return (role_rel("plans"), role_rel("verification_registry") + "entries/")
+def bookkeeping_prefixes() -> tuple[str, ...]:
+    """The plan and verification-registry-entry prefixes a fix commit may touch without changing product code.
+
+    The third is the registry's former folder: a fix commit older than its move touched shards there.
+    """
+    return (role_rel("plans"), role_rel("verification_registry") + "entries/", FORMER["verification_registry"] + "entries/")
 
 
 def _default_root() -> Optional[Path]:
@@ -245,18 +254,16 @@ def confirmed_track_stamp(source: Optional[str], fix_sha: Optional[str], root: P
 
 
 def _fix_commit_touches(defining_files: list[str], fix_sha: Optional[str], root: Path) -> bool:
-    """True iff fix_sha resolves (via changed_files()) and its changed-file list intersects
-    defining_files. Delegates the diff-tree call to changed_files() -- an unresolvable/falsy
-    fix_sha yields None, which never intersects, preserving the prior fail-closed behaviour."""
+    """True iff fix_sha resolves (via changed_files()) and its changed-file list intersects defining_files."""
     touched = changed_files(fix_sha, root)
-    if touched is None:
-        return False
-    return any(f in touched for f in defining_files)
+    return touched is not None and any(f in touched for f in defining_files)
 
 
-def resolve_closure_artifact(token: Optional[str], fix_sha: Optional[str], root: Optional[Path] = None) -> bool:
-    """Full FIX-BOUND resolution of one `<kind>:<ref>` token. Never raises -- returns False for
-    any parse failure, unresolved kind-fact, or unresolvable/non-touching fix commit.
+def artifact_resolves_in(token: Optional[str], touched: Optional[set[str]], root: Optional[Path] = None) -> bool:
+    """FIX-BOUND resolution of one `<kind>:<ref>` token against a set of touched files (None never
+    intersects). Never raises -- returns False for any parse failure, unresolved kind-fact, or
+    non-touching set. Shared by the closing write (via resolve_closure_artifact) and the premerge
+    preview (scripts.session.merge_step_closure), so the two cannot disagree.
 
     Never dereferences a rec id: the strict `<kind>:<ref>` grammar (kind in ARTIFACT_KINDS) means
     a bare 'rec-3132'-shaped token simply fails to parse and resolves False -- no promise transfer
@@ -274,9 +281,29 @@ def resolve_closure_artifact(token: Optional[str], fix_sha: Optional[str], root:
     if not ref:
         return False
     holds, defining_files = _KIND_FACT_RESOLVERS[kind](ref, resolved_root)
-    if not holds:
+    if not holds or touched is None:
         return False
-    return _fix_commit_touches(defining_files, fix_sha, resolved_root)
+    return any(f in touched for f in defining_files)
+
+
+def resolve_closure_artifact(token: Optional[str], fix_sha: Optional[str], root: Optional[Path] = None) -> bool:
+    """Full FIX-BOUND resolution of one `<kind>:<ref>` token against fix_sha's diff. Never raises."""
+    if not token or not _ARTIFACT_TOKEN_RE.match(token):
+        return False
+    resolved_root = root if root is not None else _default_root()
+    if resolved_root is None:
+        return False
+    return artifact_resolves_in(token, changed_files(fix_sha, resolved_root), resolved_root)
+
+
+def obligation_met(ctx: dict, touched: Optional[set[str]], root: Optional[Path] = None) -> bool:
+    """True when ctx is not escape-classified, its closure_artifact resolves against touched, or it
+    carries a valid waiver (Decision 186 point 1 and 5, evaluated over a touched set)."""
+    if not is_escape_classified(ctx):
+        return True
+    if artifact_resolves_in(ctx.get("closure_artifact"), touched, root):
+        return True
+    return is_valid_waiver(ctx.get("closure_waiver_category"), ctx.get("closure_waiver_reason"))
 
 
 def artifact_exists(token: Optional[str], root: Optional[Path] = None) -> bool:
@@ -377,6 +404,18 @@ class AcceptanceVerdictRefused(ValueError):
     ci_rca_lifecycle.close_recs_from_trailer's require_acceptance_verdict flag (Decision 163)."""
 
 
+def holds_record_for(record: Optional[dict], rec_id: str, acceptance: Optional[str]) -> bool:
+    """True iff record is a holds verdict keyed to rec_id and the sha256 of the CURRENT acceptance text."""
+    if not isinstance(record, dict):
+        return False
+    acceptance_sha256 = hashlib.sha256((acceptance or "").encode("utf-8")).hexdigest()
+    return (
+        record.get("verdict") == HOLDS
+        and record.get("rec_id") == rec_id
+        and record.get("acceptance_sha256") == acceptance_sha256
+    )
+
+
 def assert_acceptance_verdict(
     existing_status: Optional[str],
     new_status: Optional[str],
@@ -402,13 +441,7 @@ def assert_acceptance_verdict(
     bound = _bound_statuses()
     if new_status not in bound or existing_status in bound:
         return
-    acceptance_sha256 = hashlib.sha256((acceptance or "").encode("utf-8")).hexdigest()
-    if (
-        record.get("verdict") != HOLDS
-        or record.get("rec_id") != rec_id
-        or record.get("acceptance_sha256") != acceptance_sha256
-        or record.get("sha") != closing_sha
-    ):
+    if not holds_record_for(record, rec_id, acceptance) or record.get("sha") != closing_sha:
         raise AcceptanceVerdictRefused(
             f"{rec_id}: acceptance_verdict record does not resolve to a holds verdict keyed to this "
             f"rec, its current acceptance text and closing sha {closing_sha!r} -- record={record!r}. "

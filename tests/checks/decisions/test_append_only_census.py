@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from scripts.checks.decisions import append_only_census as census_mod
+from scripts.ci_rca.taxonomy import load_taxonomy
 from tests.fixtures import rewritten_repo as rr
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -293,7 +294,7 @@ class TestWiring:
                     assert len(step["uses"].split("@")[1].split(" ")[0]) == 40, f"unpinned action {step['uses']}"
 
     def test_taxonomy_rows(self) -> None:
-        tax = yaml.safe_load((_ROOT / "config/ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+        tax = load_taxonomy()
         row = tax["workflows"]["decision-census"]
         assert row["tier"] == "not_a_gate" and row["ci_rca"] == "excluded"
         assert "validate_decision_append_only" in tax["function_to_category"]

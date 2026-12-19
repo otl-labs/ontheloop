@@ -36,7 +36,7 @@ from scripts.ops_portal.closure_gate import (
     parse_context_json,
     resolve_closure_artifact,
 )
-from scripts.paths import contract, current
+from scripts.paths import contract, current, role_rel
 
 
 def _head() -> str:
@@ -81,11 +81,15 @@ class TestArtifactResolution:
         assert "validate_workflow_agent_safety" in registry._ALL_ENTRIES
         assert registry._ALL_ENTRIES["validate_workflow_agent_safety"].pre is True
 
-    def test_artifact_not_touched_by_fix_commit_is_refused(self) -> None:
+    def test_artifact_not_touched_by_fix_commit_is_refused(self, tmp_path) -> None:  # noqa: ANN001
         """A resolvable artifact (kind-fact holds) whose defining file was NOT touched by the
         named fix commit is refused; an unresolvable sha refuses too (fail closed, Decision 55)."""
-        # kind-fact holds (the shard file exists), but HEAD never touched it.
-        assert resolve_closure_artifact("shard:acceptance-literal-lint-guard", _head()) is False
+        # kind-fact holds (the shard file exists), but the fix commit never touched it.
+        repo, sha = _commit_paths(tmp_path, ["other.txt"])
+        shard = repo / role_rel("verification_registry") / "entries" / "acceptance-literal-lint-guard.yaml"
+        shard.parent.mkdir(parents=True)
+        shard.write_text("x\n", encoding="utf-8")
+        assert resolve_closure_artifact("shard:acceptance-literal-lint-guard", sha, root=repo) is False
         # an unresolvable / garbage sha refuses regardless of kind-fact.
         assert resolve_closure_artifact("shard:acceptance-literal-lint-guard", "0" * 40) is False
         # no fix sha at all on the artifact route is refused.
@@ -412,8 +416,14 @@ class TestConfirmedRepairTrack:
         from scripts.ops_portal.closure_gate import confirmed_repair_track
 
         repo, sha = _commit_paths(
-            tmp_path, ["tests/test_a.py", "docs/plans/PLAN-x.yaml", "config/agent/verification_registry/entries/x.yaml"]
+            tmp_path, ["tests/test_a.py", "docs/plans/PLAN-x.yaml", role_rel("verification_registry") + "entries/x.yaml"]
         )
+        assert confirmed_repair_track(sha, repo) == "test_defect"
+
+    def test_former_folder_shard_is_bookkeeping(self, tmp_path) -> None:  # noqa: ANN001
+        from scripts.ops_portal.closure_gate import confirmed_repair_track
+
+        repo, sha = _commit_paths(tmp_path, ["tests/test_a.py", "config/agent/verification_registry/entries/x.yaml"])
         assert confirmed_repair_track(sha, repo) == "test_defect"
 
     def test_source_plus_tests_is_product_regression(self, tmp_path) -> None:  # noqa: ANN001

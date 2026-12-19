@@ -7,6 +7,7 @@ from typing import Any
 
 import yaml
 
+from scripts.ci_rca.taxonomy import load_taxonomy
 from scripts.convergence_health.sensor_liveness import cron_period_seconds
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,7 +72,7 @@ def test_no_writer_filing_upload_or_deploy() -> None:
 
 
 def test_taxonomy_row_is_keyed_by_the_workflow_name() -> None:
-    taxonomy = yaml.safe_load((ROOT / "config" / "ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+    taxonomy = load_taxonomy()
     rows = next(v for v in taxonomy.values() if isinstance(v, dict) and "feedback-loop" in v)
     row = rows["feedback-loop"]
     assert (row["tier"], row["ci_rca"], row["owner"]) == ("not_a_gate", "excluded", "platform")

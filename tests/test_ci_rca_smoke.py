@@ -87,7 +87,8 @@ class TestSelect:
         [
             ("config/claude-cli-version", "run=true"),
             (".github/workflows/ci-rca-smoke.yml", "run=true"),
-            ("config/ci_rca_taxonomy.yaml", "run=true"),
+            ("config/ci_rca/taxonomy.yaml", "run=true"),
+            ("ontheloop/ci_rca/taxonomy.yaml", "run=true"),
             ("docs/PROJECT_CONTEXT.md", "run=false"),
         ],
     )

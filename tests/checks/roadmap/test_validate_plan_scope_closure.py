@@ -22,7 +22,7 @@ def _base_scope() -> dict:
         "scope": [
             {"file": "scripts/checks/roadmap/validate_x.py", "action": "Create", "purpose": "p"},
             {"file": "scripts/checks/roadmap/_manifest.py", "action": "Modify", "purpose": "p"},
-            {"file": "config/ci_rca_taxonomy.yaml", "action": "Modify", "purpose": "p"},
+            {"file": "config/ci_rca/taxonomy.yaml", "action": "Modify", "purpose": "p"},
             {"file": "tests/checks/roadmap/test_validate_x.py", "action": "Create", "purpose": "p"},
         ],
     }
@@ -91,7 +91,7 @@ class TestClosure:
         from scripts.checks import validation_result
 
         data = _base_scope()
-        data["scope"] = [r for r in data["scope"] if r["file"] != "config/ci_rca_taxonomy.yaml"]
+        data["scope"] = [r for r in data["scope"] if r["file"] != "config/ci_rca/taxonomy.yaml"]
         path = _write(tmp_path, data)
         failed: list[str] = []
         validation_result._ATTRIBUTIONS.clear()
@@ -167,15 +167,15 @@ class TestGatingUnchanged:
 
     def test_requires_omission_matches_pre_change_label(self, tmp_path: Path) -> None:
         data = _base_scope()
-        data["scope"] = [r for r in data["scope"] if r["file"] != "config/ci_rca_taxonomy.yaml"]
+        data["scope"] = [r for r in data["scope"] if r["file"] != "config/ci_rca/taxonomy.yaml"]
         path = _write(tmp_path, data)
         failed: list[str] = []
         validate_plan_scope_closure(failed, plan_paths=[path])
         assert failed == [
             (
                 "PLAN-fixture-probe.yaml: missing ci_rca_taxonomy function_to_category row "
-                "(config/ci_rca_taxonomy.yaml) -- required because scripts/checks/roadmap/validate_x.py "
-                "is a new check module"
+                "(config/ci_rca/taxonomy.yaml or ontheloop/ci_rca/taxonomy.yaml) -- required because "
+                "scripts/checks/roadmap/validate_x.py is a new check module"
             )
         ]
 

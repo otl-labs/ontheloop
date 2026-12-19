@@ -306,3 +306,15 @@ def test_read_tree_contract_rules(tmp_path: Path) -> None:
         found = failures(name.replace(" ", "_"), edit)
         assert any(needle in f for f in found), (name, found)
     assert _run() == []
+
+
+def test_check_refuses_bad_wrap_up(tree: Path) -> None:
+    from src.persona_backends.contract import wrap_up_problem
+
+    edit_contract(tree, lambda c: c["budget"].__setitem__("wrap_up", {"notice_turns_left": 3}), rerender=True)
+    problem = wrap_up_problem({"wrap_up": {"notice_turns_left": 3}}, 6)
+    assert problem is not None and any(problem in f for f in _run(tree))
+    edit_contract(
+        tree, lambda c: c["budget"].__setitem__("wrap_up", {"notice_turns_left": 3, "stop_tools_turns_left": 1}), rerender=True
+    )
+    assert not [f for f in _run(tree) if "wrap_up" in f]

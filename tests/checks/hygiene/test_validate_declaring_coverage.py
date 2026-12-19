@@ -28,6 +28,8 @@ from scripts.checks.hygiene.validate_declaring_coverage import (
     report_grammar,
     validate_declaring_coverage,
 )
+from scripts.ci_rca.taxonomy import load_taxonomy
+from scripts.paths import role_rel
 
 _CONTRACT_REL = "docs/contracts/check-accounting.yaml"
 _KEY = "path_aware_declaring_coverage"
@@ -240,7 +242,7 @@ class TestFleetLineRegexDerivation:
         assert re.search(pattern, out), out
 
     def test_the_shard_expected_is_the_contract_regex_verbatim(self) -> None:
-        shard_rel = "config/agent/verification_registry/entries/declaring-coverage-fleet-report-line.yaml"
+        shard_rel = role_rel("verification_registry") + "entries/declaring-coverage-fleet-report-line.yaml"
         shard = yaml.safe_load((_common.ROOT / shard_rel).read_text(encoding="utf-8"))
         assert shard["check_spec"]["use_regex"] is True
         assert shard["check_spec"]["expected"] == _contract()[_KEY]["fleet_line_regex"]
@@ -442,7 +444,7 @@ class TestRegisteredSurfaces:
         assert "validate_declaring_coverage" not in {step.name for step in registry.pre_sequence()}
 
     def test_the_taxonomy_row_names_a_declared_failure_category(self) -> None:
-        taxonomy = yaml.safe_load((_common.ROOT / "config/ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+        taxonomy = load_taxonomy()
         category = taxonomy["function_to_category"]["validate_declaring_coverage"]
         assert category == "code_regression"
         assert category in taxonomy["failure_categories"]

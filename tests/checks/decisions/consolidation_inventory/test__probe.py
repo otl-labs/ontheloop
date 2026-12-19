@@ -10,6 +10,7 @@ import pytest
 from scripts.checks import _process_group
 from scripts.checks.decisions.consolidation_inventory import _probe, inventory, probe
 from scripts.checks.decisions.consolidation_inventory.__main__ import main
+from scripts.paths import role_rel
 from tests.checks.decisions.consolidation_inventory import build_repo
 
 OUTPUT_RECORD = (
@@ -34,7 +35,7 @@ def _git_list(root: Path) -> str:
 def probed(tmp_path_factory: pytest.TempPathFactory):
     root = build_repo(
         tmp_path_factory.mktemp("probed"),
-        {"config/agent/verification_registry/entries/pin-output-record.yaml": OUTPUT_RECORD},
+        {role_rel("verification_registry") + "entries/pin-output-record.yaml": OUTPUT_RECORD},
         with_tools=True,
     )
     before = _git_list(root)

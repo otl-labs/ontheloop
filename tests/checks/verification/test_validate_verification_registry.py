@@ -1,6 +1,6 @@
 """Tests for validate_verification_registry() (VF-06). Mirror of
 scripts/checks/verification/validate_verification_registry.py -- STRUCTURAL REWRITE for the
-Decision 176 re-grain (config/agent/verification_registry/entries/<check_id>.yaml shards, never
+Decision 176 re-grain (<verification_registry role>/entries/<check_id>.yaml shards, never
 a flat registry.yaml). Merges TestVerificationRegistry, TestVerificationRegistryDifferential,
 TestShardPlacement, TestFlatFileRejected, TestModifiedRecordReadmitted, and the module-level
 test_registry_differential_skip_is_non_fatal / test_verification_registry_accepts_empty_file
@@ -18,12 +18,13 @@ import yaml
 from scripts import verification_graduation
 from scripts.checks.verification.validate_merge_step import validate_merge_step
 from scripts.checks.verification.validate_verification_registry import validate_verification_registry
+from scripts.paths import role_rel
 from tests.fixtures import late_closure_repos as lc
 from tests.fixtures import merge_step_repos as fx
 
 
 def _write_shard(root: Path, entry: dict) -> Path:
-    entries_dir = root / "config" / "agent" / "verification_registry" / "entries"
+    entries_dir = root / role_rel("verification_registry") / "entries"
     entries_dir.mkdir(parents=True, exist_ok=True)
     path = entries_dir / f"{entry['check_id']}.yaml"
     path.write_text(yaml.safe_dump(entry, sort_keys=False), encoding="utf-8")
@@ -61,7 +62,7 @@ class TestVerificationRegistry:
     """Tests for validate_verification_registry() in validate.py --pre tier."""
 
     def test_pass_with_no_shards(self, tmp_path: Path) -> None:
-        (tmp_path / "config" / "agent" / "verification_registry" / "entries").mkdir(parents=True)
+        (tmp_path / role_rel("verification_registry") / "entries").mkdir(parents=True)
         failed: list[str] = []
         with patch("scripts.checks._common.ROOT", tmp_path):
             validate_verification_registry(failed)
@@ -74,7 +75,7 @@ class TestVerificationRegistry:
         assert any("entries/ not found" in f for f in failed)
 
     def test_fail_entry_not_a_mapping(self, tmp_path: Path) -> None:
-        entries_dir = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "just-a-string.yaml").write_text("just-a-string\n", encoding="utf-8")
         failed: list[str] = []
@@ -83,7 +84,7 @@ class TestVerificationRegistry:
         assert "Verification registry" in failed
 
     def test_fail_invalid_yaml(self, tmp_path: Path) -> None:
-        entries_dir = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         (entries_dir / "broken.yaml").write_text("entries: [\n  - invalid: yaml: :", encoding="utf-8")
         failed: list[str] = []
@@ -110,7 +111,7 @@ class TestVerificationRegistry:
         catches a duplicate check_id declared inside a differently-named file's content too."""
         entry = {"check_id": "dup", **_BASE_FIELDS}
         _write_shard(tmp_path, entry)
-        entries_dir = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
         (entries_dir / "dup-again.yaml").write_text(yaml.safe_dump(entry, sort_keys=False), encoding="utf-8")
         failed: list[str] = []
         with patch("scripts.checks._common.ROOT", tmp_path):
@@ -135,7 +136,7 @@ class TestShardPlacement:
     """VP step 2: a shard whose filename does not equal its own check_id fails the gate."""
 
     def test_misplaced_record_fails_naming_the_mismatch(self, tmp_path: Path) -> None:
-        entries_dir = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+        entries_dir = tmp_path / role_rel("verification_registry") / "entries"
         entries_dir.mkdir(parents=True)
         entry = {"check_id": "real-check-id", **_BASE_FIELDS}
         (entries_dir / "wrong-filename.yaml").write_text(yaml.safe_dump(entry, sort_keys=False), encoding="utf-8")
@@ -246,7 +247,7 @@ class TestModifiedRecordReadmitted:
             "graduated_at": "2026-08-24",
             "check_spec": {"command": ["bash", "-c", "test -f scripts/foo.py"]},
         }
-        path = repo / "config" / "agent" / "verification_registry" / "entries" / "mod-e2e-check.yaml"
+        path = repo / role_rel("verification_registry") / "entries" / "mod-e2e-check.yaml"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(original, sort_keys=False), encoding="utf-8")
         base_sha = _commit_all(repo, "base: genuine check_spec")
@@ -393,7 +394,7 @@ def test_registry_differential_skip_is_non_fatal(tmp_path: Path) -> None:
 
 def test_verification_registry_accepts_empty_file(tmp_path: Path) -> None:
     """VP step 5: registry guard accepts an empty well-formed entries/ directory."""
-    (tmp_path / "config" / "agent" / "verification_registry" / "entries").mkdir(parents=True)
+    (tmp_path / role_rel("verification_registry") / "entries").mkdir(parents=True)
     failed: list = []
     with patch("scripts.checks._common.ROOT", tmp_path):
         validate_verification_registry(failed)
@@ -464,7 +465,7 @@ def test_sidecar_plan_shard_admitted_against_x_parent(tmp_path, monkeypatch, cap
 def test_modified_shard_still_compares_against_origin_main(tmp_path, monkeypatch):
     repo, _ = lc.build_main(tmp_path, monkeypatch)
     fx.git(repo, "checkout", "-b", "edit")
-    fx.write(repo, "config/agent/verification_registry/entries/chk-seed.yaml", lc.shard_text("chk-seed", "src/impl.py"))
+    fx.write(repo, role_rel("verification_registry") + "entries/chk-seed.yaml", lc.shard_text("chk-seed", "src/impl.py"))
     lc.commit_all(repo, "modify seed shard")
     failed = _late_registry(repo)
     assert len(failed) == 1 and "chk-seed" in failed[0] and "tautological" in failed[0]
@@ -519,3 +520,25 @@ def _late_merge(repo) -> list[str]:
     failed: list[str] = []
     validate_merge_step(failed, root=repo, base="main", changed=[lc.PLAN], push_base=None)
     return failed
+
+
+def test_old_folder_reappearance_fails(tmp_path: Path) -> None:
+    (tmp_path / role_rel("verification_registry") / "entries").mkdir(parents=True)
+    stray = tmp_path / "config" / "agent" / "verification_registry" / "entries"
+    stray.mkdir(parents=True)
+    (stray / "late-branch-check.yaml").write_text("check_id: late-branch-check\n", encoding="utf-8")
+    failed: list[str] = []
+    with patch("scripts.checks.verification.validate_verification_registry._common.origin_main_reachable", return_value=False):
+        validate_verification_registry(failed, root=tmp_path)
+    assert any("config/agent/verification_registry" in f and "ontheloop/verification_registry/" in f for f in failed), failed
+
+
+def test_bare_old_folder_file_fails(tmp_path: Path) -> None:
+    (tmp_path / role_rel("verification_registry") / "entries").mkdir(parents=True)
+    bare = tmp_path / "config" / "agent" / "verification_registry"
+    bare.parent.mkdir(parents=True)
+    bare.write_text("stray\n", encoding="utf-8")
+    failed: list[str] = []
+    with patch("scripts.checks.verification.validate_verification_registry._common.origin_main_reachable", return_value=False):
+        validate_verification_registry(failed, root=tmp_path)
+    assert any("config/agent/verification_registry exists" in f for f in failed), failed

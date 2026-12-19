@@ -7,13 +7,14 @@ from pathlib import Path
 
 import yaml
 
+from scripts.paths import role_rel
 from tests.fixtures import merge_step_repos as fx
 
 SLUG = "demo"
 PLAN = fx.plan_rel(SLUG)
 BUNDLED = ["rec-1"]
 SHARD_ID = "chk-a"
-SHARD = f"config/agent/verification_registry/entries/{SHARD_ID}.yaml"
+SHARD = f"{role_rel('verification_registry')}entries/{SHARD_ID}.yaml"
 SRC = "src/impl.py"
 DOC = "doc.md"
 DOC_BASE = "alpha beta gamma delta\n"
@@ -80,7 +81,7 @@ def build_main(
     write_plan_doc(repo, plan_doc(False, bundled, doc_scope=sidecar_landed))
     if sidecar_landed:
         fx.write(repo, DOC, DOC_BASE)
-    fx.write(repo, "config/agent/verification_registry/entries/chk-seed.yaml", shard_text("chk-seed", "README.md"))
+    fx.write(repo, role_rel("verification_registry") + "entries/chk-seed.yaml", shard_text("chk-seed", "README.md"))
     if sidecar or sidecar_landed:
         fx.write_sidecar(repo, SLUG, [{"id": "b1", "file": "doc.md", "before": "beta gamma", "after": "BETA GAMMA"}])
     commit_all(repo, "plan")
@@ -112,7 +113,7 @@ def closure_branch(
 ) -> str | None:
     fx.branch(repo, "closure")
     write_plan_doc(repo, plan_doc(True, bundled, plan_extra, doc_scope))
-    fx.write(repo, f"config/agent/verification_registry/entries/{shard}.yaml", shard_text(shard))
+    fx.write(repo, f"{role_rel('verification_registry')}entries/{shard}.yaml", shard_text(shard))
     for rel, text in (extra_files or {}).items():
         fx.write(repo, rel, text)
     return commit_all(repo, message) if commit else None

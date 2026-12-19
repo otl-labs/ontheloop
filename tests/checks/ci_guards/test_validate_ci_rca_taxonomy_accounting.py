@@ -9,6 +9,7 @@ import yaml
 import scripts.checks.ci_guards.validate_ci_rca_taxonomy as subject
 from scripts.checks import registry, validation_result
 from scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 _REPO_ROOT = Path(__file__).parents[3]
 _UNIT = "taxonomy_subjects"
@@ -32,6 +33,7 @@ def _declare(
     monkeypatch.setattr(subject.registry, "all_checks", lambda: dict.fromkeys(checks))
     monkeypatch.setattr("scripts.ci_rca.taxonomy.enumerate_workflow_names", lambda: list(workflows))
     monkeypatch.setattr("scripts.ci_rca.taxonomy.load_taxonomy", lambda: taxonomy)
+    monkeypatch.setattr("scripts.ci_rca.taxonomy.load_parts", lambda *a, **k: ({}, {}))
     registry.pop_declaration()
     failed: list[str] = []
     validate_ci_rca_taxonomy(failed)
@@ -52,9 +54,9 @@ class TestCiRcaTaxonomyAccountingDeclaration:
             len(importlib.import_module(f"scripts.checks.{path.parent.name}._manifest").ENTRIES)
             for path in (_REPO_ROOT / "scripts" / "checks").glob("*/_manifest.py")
         )
-        taxonomy = yaml.safe_load((_REPO_ROOT / "config" / "ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+        taxonomy = load_taxonomy()
         categories = len(set(taxonomy["failure_categories"]))
-        expected = workflow_names + registered + categories
+        expected = workflow_names + registered + categories + len(taxonomy["function_to_category"])
 
         registry.pop_declaration()
         failed: list[str] = []

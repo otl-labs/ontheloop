@@ -175,9 +175,11 @@ class Accounting:
             )
             self.lost(rid, attempt, run, expired)
             return
-        routes: list[tuple[str, str, str]] = []
+        routes: list[tuple[str, str, str, int | None]] = []
         for artifact in kept:
-            routes += self.members(artifact, rid)
+            for member in self.members(artifact, rid, attempt):
+                if member[:2] + member[3:] not in {m[:2] + m[3:] for m in routes}:
+                    routes.append(member)
         self.classify(rid, attempt, sha, run, routes)
 
     def baselined(self, rid: str, attempt: int, sha: str) -> None:
@@ -192,7 +194,27 @@ class Accounting:
         self.record(rid, attempt)
         self.account(rid, attempt, token)
 
-    def members(self, artifact: dict[str, Any], rid: str) -> list[tuple[str, str, str]]:
+    @staticmethod
+    def producing_attempt(archive: zipfile.ZipFile, route: str, run_attempt: int) -> int | None:
+        """The one execution_attempt every telemetry_sessions row of the route's telemetry member carries, else None."""
+        try:
+            doc = json.loads(archive.read(f"telemetry-{route}.json"))
+            attempts = {
+                row["execution_attempt"]
+                for batch in doc["batches"]
+                if isinstance(batch, dict) and batch.get("table") == "telemetry_sessions"
+                for row in batch["rows"]
+            }
+        except (KeyError, ValueError, TypeError, RuntimeError, NotImplementedError, EOFError, zipfile.BadZipFile):
+            return None
+        if len(attempts) != 1:
+            return None
+        value = next(iter(attempts))
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= run_attempt:
+            return None
+        return value
+
+    def members(self, artifact: dict[str, Any], rid: str, run_attempt: int) -> list[tuple[str, str, str, int | None]]:
         job = ts.ARTIFACTS[artifact["name"]][0]
         size = artifact.get("size_in_bytes")
         if not isinstance(size, int) or size > ts.BODY_CAP:
@@ -210,16 +232,21 @@ class Accounting:
                     route = n[len(STATUS_FILE) : -len(".status")]
                     statuses[route] = archive.read(n).decode("utf-8", errors="replace")
                     routes.add(route)
+            return [
+                (job, route, statuses.get(route, ""), self.producing_attempt(archive, route, run_attempt))
+                for route in sorted(routes)
+            ]
         except (zipfile.BadZipFile, ValueError, RuntimeError, NotImplementedError, EOFError):
             raise ts._Unreadable("zip", "body") from None
-        return [(job, route, statuses.get(route, "")) for route in sorted(routes)]
 
-    def route_token(self, rid: str, attempt: int, job: str, route: str, text: str, sha: str) -> str:
+    def route_token(self, rid: str, produced: int | None, job: str, route: str, text: str, sha: str) -> str:
         if not text:
             return "status_missing" if self.era(sha) == "capture" else "pre_capture"
         status = staging.parse_status(text)
         if status.kind == staging.STAGED:
-            entry = self.cur["keys"].get(key_name(rid, attempt, job, route))
+            if produced is None:
+                return "attempt_unknown"
+            entry = self.cur["keys"].get(key_name(rid, produced, job, route))
             if isinstance(entry, dict):
                 return INGESTED if entry.get("state") == DONE and entry.get("outcome") == INGESTED else str(entry["outcome"])
             return "staged_missing" if self.listed is not None else "deferred_run"
@@ -231,20 +258,27 @@ class Accounting:
             return f"failed_{status.cls}"
         return "status_unreadable"
 
-    def classify(self, rid: str, attempt: int, sha: str, run: dict[str, Any], routes: list[tuple[str, str, str]]) -> None:
-        tokens = [(job, route, self.route_token(rid, attempt, job, route, text, sha)) for job, route, text in routes]
+    def classify(
+        self, rid: str, attempt: int, sha: str, run: dict[str, Any], routes: list[tuple[str, str, str, int | None]]
+    ) -> None:
+        tokens = [
+            (job, route, self.route_token(rid, produced, job, route, text, sha), produced or attempt)
+            for job, route, text, produced in routes
+        ]
         updated = _parse(run.get("updated_at")) or self.sw.now
         if self.listed is not None:
-            tokens = [(j, r, "deferred_run" if t == "staged_missing" and updated >= self.started else t) for j, r, t in tokens]
-        staged = sum(1 for (_, _, text) in routes if text.strip() == staging.STAGED)
-        if any(t == "deferred_run" for _, _, t in tokens):
+            tokens = [
+                (j, r, "deferred_run" if t == "staged_missing" and updated >= self.started else t, a) for j, r, t, a in tokens
+            ]
+        staged = sum(1 for (_, _, text, _) in routes if text.strip() == staging.STAGED)
+        if any(t == "deferred_run" for _, _, t, _ in tokens):
             self.defer(rid, attempt, _parse(run.get("created_at")) or self.sw.now)
             return
-        for job, route, token in tokens:
-            self.end(rid, attempt, job, route, token)
-        if tokens and all(t == "pre_capture" for _, _, t in tokens):
+        for job, route, token, produced in tokens:
+            self.end(rid, produced, job, route, token)
+        if tokens and all(t == "pre_capture" for _, _, t, _ in tokens):
             outcome = "pre_capture"
-        elif all(t in DELIVERED or t in PENDING or t == "pre_capture" for _, _, t in tokens):
+        elif all(t in DELIVERED or t in PENDING or t == "pre_capture" for _, _, t, _ in tokens):
             outcome = "accounted"
         else:
             outcome = "red"
