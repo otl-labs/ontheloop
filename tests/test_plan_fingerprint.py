@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import json
+import re
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -235,7 +237,9 @@ def _cli(tmp_path: Path, capsys: pytest.CaptureFixture[str], plan: dict | None, 
 def test_cli_prints_fingerprint_and_cites_lines(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     rc, out, _ = _cli(tmp_path, capsys, copy.deepcopy(_PLAN))
     lines = out.splitlines()
-    assert rc == 0 and len(lines) == 2
+    assert rc == 0 and len(lines) == 4
+    assert re.fullmatch(r"scout_subject_sha=([0-9a-f]{40}|none)", lines[2])
+    assert re.fullmatch(r"scout_subject_dirty=(true|false)", lines[3])
     assert lines[0].startswith("scout_input_fingerprint=v1:") and len(lines[0]) == len("scout_input_fingerprint=") + 67
     assert lines[1] == "cites=" + ",".join(_PLAN["cites"])
     assert _cli(tmp_path / "again", capsys, copy.deepcopy(_PLAN))[1] == out
@@ -246,7 +250,7 @@ def test_scout_dropped_cite_does_not_force_rescout(tmp_path: Path, capsys: pytes
     plan["cites"] = ["dec:211", "dec:212", "dec:229"]
     rc, out, _ = _cli(tmp_path / "a", capsys, plan, "--with-cites", "dec:229,dec:246")
     assert rc == 0
-    fp_line, cites_line = out.splitlines()
+    fp_line, cites_line = out.splitlines()[:2]
     cites = cites_line.removeprefix("cites=").split(",")
     assert "dec:211" in cites and "dec:212" in cites and "dec:246" in cites
 
@@ -264,6 +268,67 @@ def test_scout_dropped_cite_does_not_force_rescout(tmp_path: Path, capsys: pytes
     _, out5, _ = _cli(tmp_path / "e", capsys, copy.deepcopy(plan), "--with-cites", "dec:229")
     assert set(out4.splitlines()[1].removeprefix("cites=").split(",")) == {"dec:211", "dec:212", "dec:229"}
     assert out5.splitlines()[1] == out4.splitlines()[1]
+
+
+def _git(cwd: Path, *argv: str) -> str:
+    done = subprocess.run(
+        ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", *argv],
+        cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", text=True, check=True,
+    )  # fmt: skip
+    return done.stdout.strip()
+
+
+def test_cli_prints_the_judged_commit_and_its_clean_state(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _state()
+    _write_tree(tmp_path / "r", state)
+    repo = tmp_path / "w"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    plan_path = repo / "PLAN-demo.yaml"
+    plan_path.write_text(yaml.safe_dump(copy.deepcopy(_PLAN)), encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "plan")
+    head = _git(repo, "rev-parse", "HEAD")
+
+    def lines(plan: Path) -> list[str]:
+        rc = pf.main(["--plan", str(plan), "--root", str(tmp_path / "r")])
+        assert rc == 0
+        return capsys.readouterr().out.splitlines()
+
+    clean = lines(plan_path)
+    assert clean[2:] == [f"scout_subject_sha={head}", "scout_subject_dirty=false"]
+
+    with plan_path.open("a", encoding="utf-8") as fh:
+        fh.write("context: [note]\n")
+    dirty = lines(plan_path)
+    assert dirty[2:] == [f"scout_subject_sha={head}", "scout_subject_dirty=true"]
+    assert dirty[:2] == clean[:2]
+    _git(repo, "checkout", "--", ".")
+
+    (repo / "sub").mkdir()
+    untracked = repo / "sub" / "PLAN-demo.yaml"
+    untracked.write_text(plan_path.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv("OTL_PROJECT_ROOT", str(current().project_root))
+    monkeypatch.chdir(repo)
+    assert lines(Path("sub/PLAN-demo.yaml"))[2:] == [f"scout_subject_sha={head}", "scout_subject_dirty=true"]
+    monkeypatch.undo()
+
+    outside = tmp_path / "out"
+    outside.mkdir()
+    loose = outside / "PLAN-demo.yaml"
+    loose.write_text(plan_path.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    assert lines(loose)[2:] == ["scout_subject_sha=none", "scout_subject_dirty=true"]
+
+    def _timeout(*_a: object, **_k: object) -> None:
+        raise subprocess.TimeoutExpired("git", 10)
+
+    monkeypatch.setattr(subprocess, "run", _timeout)
+    monkeypatch.setattr(subprocess, "Popen", _timeout)
+    assert lines(plan_path)[2:] == ["scout_subject_sha=none", "scout_subject_dirty=true"]
+    assert lines(plan_path)[:2] == clean[:2]
 
 
 def test_cli_json_prints_the_payload(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

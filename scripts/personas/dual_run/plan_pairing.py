@@ -1,9 +1,10 @@
-"""Plan-PR facts and pairing for rows with unit plan_pr: each head's plan, gate row, recomputed subject key and rounds.
+"""Plan-PR facts and pairing for rows with unit plan_pr: each head's plan, recomputed subject key and rounds.
 
 The Actions side is the verdict App's check run on a plan PR head (findings rows keyed by subject_sha); the in-session side
-is the telemetry run whose printed scout_input_fingerprint equals the plan's last gate_rounds row of the row's gate at that
-head. The head's fingerprint is recomputed by scripts.roadmap.plan_fingerprint (Decision 288's single extractor) from the
-plan's own cites over main at the Actions run's base sha; unequal is stale_scout. No GitHub write, no warehouse write.
+is the clean round that judged that same head (its printed scout_subject_sha, scout_subject_dirty false). The head's
+fingerprint is recomputed by scripts.roadmap.plan_fingerprint (Decision 288's single extractor) from the plan's own cites
+over main at the Actions run's base sha and over the head's own tree; unequal is stale_scout (main moved the scout's
+inputs between the two lanes). No GitHub write, no warehouse write.
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from scripts.personas.dual_run.registration import Row
 from scripts.roadmap import approved_words, plan_edges, plan_fingerprint
 
 PLAN_RE = re.compile(r"^docs/plans/PLAN-([^/]+)\.yaml$")
-GATES = {"decision_scout": "decision-scout", "plan_critic": "plan-critique"}
 FINDING_KINDS = ("contradiction", "spirit", "roadmap", "finding")
 ShowAt = Callable[[str, str], str | None]
 FP_ERRORS = (
@@ -48,15 +48,6 @@ def plan_blob(text: str) -> str:
     """The git blob sha of a plan's text (subject key plan_blob, rec-5762's)."""
     body = text.encode("utf-8")
     return hashlib.sha1(b"blob %d\0" % len(body) + body, usedforsecurity=False).hexdigest()
-
-
-def gate_row_fingerprint(plan: Any, gate: str) -> str | None:
-    """scout_input_fingerprint of the plan's last gate_rounds row of the gate, else None."""
-    rows = plan.get("gate_rounds") if isinstance(plan, dict) else None
-    if not isinstance(rows, list):
-        return None
-    mine = [r for r in rows if isinstance(r, dict) and r.get("gate") == gate and r.get("scout_input_fingerprint")]
-    return str(mine[-1]["scout_input_fingerprint"]) if mine else None
 
 
 def recomputed_fingerprint(plan: Any, sidecar_text: str | None, tree: plan_fingerprint.Tree) -> str | None:
@@ -172,7 +163,6 @@ def enrich(
 ) -> None:
     """Set each head's subject key, in-session rounds and typed skip (multi_plan, carried, stale_scout) for a plan PR."""
     paths = plan_paths(pr.changed_paths)
-    gate = GATES.get(persona, persona.replace("_", "-"))
     for head in pr.heads:
         if len(paths) > 1:
             head.skip_reason = "multi_plan"
@@ -195,15 +185,15 @@ def enrich(
             if text:
                 head.subject_key = plan_blob(text)
             continue
-        key = gate_row_fingerprint(plan, gate)
-        if key is None:
-            continue
+        sidecar = show_at(head.sha, sidecar_path(paths[0]))
         tree = trees(head.base_sha) if head.base_sha else None
-        if tree is None or recomputed_fingerprint(plan, show_at(head.sha, sidecar_path(paths[0])), tree) != key:
+        own = trees(head.sha) if tree is not None else None
+        key = recomputed_fingerprint(plan, sidecar, tree) if tree is not None else None
+        if key is None or own is None or recomputed_fingerprint(plan, sidecar, own) != key:
             head.skip_reason = "stale_scout"
             continue
         head.subject_key = key
-        head.in_session = rounds.get(key, [])
+        head.in_session = [r for r in rounds.get(head.sha, []) if r.dirty is False]
         if row.alignment_severities:
             head.plan_cites = plan_cites(plan, tree)
     if row.alignment_severities and len(paths) == 1 and pr.heads:
