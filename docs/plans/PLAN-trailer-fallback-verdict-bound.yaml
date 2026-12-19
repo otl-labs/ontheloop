@@ -28,7 +28,8 @@ scope:
     action: Modify
     purpose: >-
       (a) Public report_transport_error(rec_id, exc, fix_sha, verdict: Optional[dict], existing: Optional[dict],
-      run_url: str, range_bound: bool) -> None. It prints, to stderr, "rec-autoclose: ERROR closing <rec>: <exc> (acceptance verdict: <verdict or
+      run_url: str, closing_sha: str) -> None. range_bound is computed inside it as closing_sha !=
+      os.environ.get("GITHUB_SHA", closing_sha) (closure_refusal.py already imports os). It prints, to stderr, "rec-autoclose: ERROR closing <rec>: <exc> (acceptance verdict: <verdict or
       absent>)", keeping the existing "rec-autoclose: ERROR closing <rec>:" prefix byte for byte (earlier plans'
       oracles and log greps match on it). Then, when closure_gate.holds_record_for(verdict, rec_id, the row's
       acceptance) is true and range_bound is false, it prints to stdout "rec-autoclose: next step for <rec>: <hand-close command>", whose
@@ -47,12 +48,12 @@ scope:
     action: Modify
     purpose: >-
       close_recs_from_trailer's broad "except Exception" branch calls closure_refusal.report_transport_error(rec_id,
-      exc, fix, verdicts.get(rec_id), existing, run_url, commit_sha != os.environ.get("GITHUB_SHA", commit_sha)) in
-      place of its print line (range_bound is true only in a CI run whose head is not the group's closing sha, the
-      trailer_range.close_groups case; a session recover, with GITHUB_SHA unset, is never range-bound; cmd_close is
-      not edited), then sets exit_code = 1 and continues as
-      today. RecNotFound, ClosureArtifactRequired and AcceptanceVerdictRefused branches are unchanged. Net SLOC
-      change 0 or less; measure at build and decompose rather than raise if it crosses.
+      exc, fix, verdicts.get(rec_id), existing, run_url, commit_sha) in place of its print line (range_bound is true
+      only in a CI run whose head is not the group's closing sha, the trailer_range.close_groups case; a session
+      recover, with GITHUB_SHA unset, is never range-bound; cmd_close is not edited; no new import here), then sets exit_code = 1 and continues as
+      today. RecNotFound, ClosureArtifactRequired and AcceptanceVerdictRefused branches are unchanged. About +3-4 SLOC
+      against 66 headroom (434 of 500 at planning); measure at build and decompose rather than raise only if it
+      crosses 500.
     new_imports: []
   - file: docs/contracts/ci-rca-lifecycle.yaml
     action: Modify
@@ -61,8 +62,11 @@ scope:
       shows a holds acceptance verdict (the job prints the command; any other verdict re-runs the run that hit the
       error, the covering run, Decision 254 cl.4; never a TRAILER-RANGE rec, rec-4770; the CLI accepting a verdict-less
       close is owned by rec-3096, with the rest of git-ops.yaml trailer_acceptance_gate residual (i) by rec-3999,
-      Decision 181 cl.2)". Cases (2) and (3) and the exclusions are unchanged. A terse one-line
-      amendment_log row naming this plan (Decision 282). NEAR_CAP (481 of 500 effective lines at planning): the
+      Decision 181 cl.2)". The phrase "ERROR line shows a holds acceptance verdict" stays on one source line (VP 3
+      greps it; the rest of case (1) may wrap). Cases (2) and (3) and the exclusions are unchanged. A terse one-line
+      amendment_log row naming this plan, plus the one lossless compaction of an older full row Decision 282 cl.1
+      owes for it (`bin/venv-python -m scripts.checks.contracts.amendment_compact docs/contracts/ci-rca-lifecycle.yaml`
+      selects it; this also frees lines and bytes). NEAR_CAP (481 of 500 effective lines at planning): the
       build measures effective lines (scripts.checks.structural._classify.effective_lines) and raw bytes before and
       after and keeps growth inside both headrooms; never a raise.
   - file: .claude/skills/implement/SKILL.md
@@ -72,7 +76,17 @@ scope:
       shows a holds verdict, else a push-run re-run), like a Decision 186 refusal, instead of always permitting the
       fallback. NEAR_CAP: the prose ratchet pins the file at its measured size (0 B headroom at planning), so the
       edit is byte-neutral or shrinking (merge the transport case into the Decision 186 clause's wording) and lowers
-      the ratchet entry if it shrinks.
+      the config/prose_budgets.yaml entry if it shrinks. If no byte-neutral wording fits, rework the wording; never
+      a raise.
+  - file: .claude/commands/implement.md
+    action: Modify
+    purpose: >-
+      The post-merge closeout paragraph (line ~112) says "A rec the log names as closed, not-found, or errored may
+      use the direct fallback command"; "errored" is the job's "rec-autoclose: ERROR closing <rec>:" line. It
+      becomes: a rec the log names as closed or not-found may use the direct fallback command; a rec the log names
+      as errored takes the next step the job printed (a hand close only when its ERROR line shows a holds verdict
+      and the rec is not TRAILER-RANGE, otherwise a re-run of that run). Measured-only prose (no
+      config/prose_budgets.yaml entry); keep growth small.
   - file: tests/test_trailer_fallback_verdict_bound.py
     action: Create
     purpose: >-
@@ -126,13 +140,15 @@ verification_plan:
   - step: 3
     phase: pre-deploy
     action: manual_route case (1) is verdict-bound.
-    command: grep -q "ERROR line shows a holds acceptance verdict" docs/contracts/ci-rca-lifecycle.yaml
-    expected: exit 0; red before (no such wording on main)
-    fix_if: grep fails; the case (1) wording is missing
+    command: >-
+      grep -q "ERROR line shows a holds acceptance verdict" docs/contracts/ci-rca-lifecycle.yaml &&
+      ! grep -q "not-found, or errored may use the direct fallback" .claude/commands/implement.md
+    expected: exit 0; red before (the contract wording is absent and implement.md still permits the errored fallback on main)
+    fix_if: either grep fails; the case (1) wording is missing or implement.md still permits the errored fallback
     hermetic: true
     expected_literals: []
     graduation: waive
-    graduation_waiver_reason: a text-presence probe for the contract wording; the behaviour is guarded by step 1
+    graduation_waiver_reason: a text-presence probe whose behaviour VP 1 guards and whose contract wording the ci-rca-lifecycle contract evaluator reads; a shard on a sentence adds little (precedent PLAN-trailer-closes-escape-classified-reds VP 4)
   - step: 4
     phase: pre-deploy
     action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
@@ -156,8 +172,17 @@ test_obligations:
   - source: docs/contracts/ci-rca-lifecycle.yaml
     behavior: manual_route case (1) is verdict-bound
     verification_step: 3
-    command: grep -q "ERROR line shows a holds acceptance verdict" docs/contracts/ci-rca-lifecycle.yaml
+    command: >-
+      grep -q "ERROR line shows a holds acceptance verdict" docs/contracts/ci-rca-lifecycle.yaml &&
+      ! grep -q "not-found, or errored may use the direct fallback" .claude/commands/implement.md
     red_green_expectation: red before (no such wording on main), green after
+  - source: .claude/commands/implement.md
+    behavior: an errored trailer line no longer permits the direct fallback
+    verification_step: 3
+    command: >-
+      grep -q "ERROR line shows a holds acceptance verdict" docs/contracts/ci-rca-lifecycle.yaml &&
+      ! grep -q "not-found, or errored may use the direct fallback" .claude/commands/implement.md
+    red_green_expectation: red before (implement.md permits the errored fallback on main), green after
 constraints:
   - "Decision 201 is not weakened: the trailer path still requires a verdict, AcceptanceVerdictRefused and the no-verdict refusal are unchanged, and nothing here closes a rec."
   - "Decision 186 is not weakened: the printed command for an escape-classified rec still requires the closer to name the closure artifact; nothing derives it."
@@ -168,6 +193,8 @@ constraints:
 context:
   - "Decision-scout round 1 FLAGS_FOUND. CITE: Decision 201 (cl.2-3), Decision 186 (pts 4, 5, 7). CONTRADICT WARN Decision 254 cl.4: the re-run line named the merge commit's push run and a hand close could print for a TRAILER-RANGE rec; fixed (the re-run names the run that hit the error, which is the covering run; range-bound recs get no hand close; new test node; dec:254 cited). SPIRIT NOTE Decision 163: the intent overclaimed (the CLI still accepts a verdict-less close); intent narrowed to what the job tells the closer, and manual_route case (1) names rec-3096 as that residual's owner (Decision 181 cl.2). RELATED: 103, 142, 163, 181, 210, 226, 275, 282, 279, 235, 299, 189, 244, 132, 66, 86, 127. Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
   - "Decision-scout round 2 FLAGS_FOUND (after the round 1 fixes). CITE: 201, 186, 254. CONTRADICT NOTE Decision 254 cl.4: the manual_route wording still said the merge commit's push run; fixed to the run that hit the error (the covering run). CONTRADICT NOTE Decision 201 cl.3: the residual owner named only rec-3096 while git-ops.yaml residual (i) names rec-3999; manual_route now names both (rec-3096 for the CLI rule, rec-3999 per residual (i)). No SPIRIT flags. Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
+  - "Decision-scout round 3 NO_FLAGS (after critique r1 added .claude/commands/implement.md). CITE: 201, 186, 254. Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
+  - "Declared residual (critique r1 nit 12c-1): the implement SKILL.md item 5 wording (scope[3]) carries no test obligation because the file has 0 B prose headroom; code review on the build's final head is its only check, as in PLAN-trailer-closes-escape-classified-reds."
   - "Approach and blind consult: /mnt/project-files/ci-red-closure/APPROACH-plan2.md and plan2-brief/ADVICE.md (Q5: the reader read at ops_data_portal.py update_rec precedes assert_acceptance_verdict, and the ERROR line omits the verdict; rec-3096's CLI rule alone does not discharge this, because junit-routed recs have no session verdict and their only verdict-bound route is re-running the push run). Operator: 'write the plan' 2026-12-19 22:29Z (Release Prep thread 'Let CI close fixed reds itself') for rec-4770, rec-3096 and rec-3999 in that order."
   - "Precedent: PR 3087 (rec-4088) added closure_refusal.report_closure_refusal, which prints the hand-close command only when holds_record_for is true; this plan gives the transport-error branch the same rule and shares the command text."
   - "Adjacent, not bundled: rec-3096 (CLI close rule, next plan), rec-3999 (inactivity sweep, after rec-3096), rec-6347 (who closed it)."
@@ -176,6 +203,22 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d84138357d716f1991afdd462dea74836d417e0eded3ab6d01e853436cb5a846"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:03ac0e339192c30582477ce1f2d7999bb8e777fc2ea8cf0d450205ed5257b34b"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155977443277
+    findings:
+      - {id: "12k:scope[3]", severity: blocking, origin: judgement, anchor: "scope[3]", subject: ".claude/commands/implement.md still permitted the errored fallback; added to scope and VP 3 proves the old wording gone", disposition: fixed}
+      - {id: "5d:scope[1]", severity: nit, origin: mechanical, anchor: "scope[1]", subject: "range_bound read from GITHUB_SHA inside report_transport_error (closure_refusal already imports os)", disposition: fixed}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1]", subject: "SLOC prediction restated as about +3-4 against 66 headroom", disposition: fixed}
+      - {id: "5d:verification_plan[3]", severity: nit, origin: mechanical, anchor: "verification_plan[3]", subject: "the grepped phrase stays on one source line", disposition: fixed}
+      - {id: "12n:scope[2].purpose", severity: nit, origin: mechanical, anchor: "scope[2]", subject: "the Decision 282 cl.1 compaction named with its tool command", disposition: fixed}
+      - {id: "12n:scope[3].purpose", severity: nit, origin: judgement, anchor: "scope[3]", subject: "no raise path: rework the wording; lower the prose entry if it shrinks", disposition: fixed}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations", subject: "SKILL.md wording declared as a residual in context", disposition: fixed}
+      - {id: "12o:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "waiver reason restated with the precedent", disposition: fixed}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:24617cb6913b299d81e416d2224f72fb2890b46e14ceaeaac6f56cc5b50cc6e9"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -184,8 +227,8 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - "scripts/ops_portal/closure_refusal.py per scope[0] (report_transport_error plus the shared hand-close command helper); run VP 2."
-  - "The ci_rca_lifecycle.py except branch per scope[1]; tests per scope[4]; run VP 1 and VP 2."
-  - "ci-rca-lifecycle.yaml manual_route case (1) and the implement skill item 5 per scope[2]-scope[3]; run VP 3."
+  - "The ci_rca_lifecycle.py except branch per scope[1]; tests per scope[5]; run VP 1 and VP 2."
+  - "ci-rca-lifecycle.yaml manual_route case (1), the implement skill item 5 and the implement command per scope[2]-scope[4]; run VP 3."
   - "Add a graduated shard for VP 1 under the verification registry entries, modelled on an existing test_selector shard."
   - "CLOSURE (implement skill Commit Flows; git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-4770; full gate; push; PR; code review on the final head; premerge; squash merge with Resolves: rec-4770."
   - "Report: what was implemented, verification results"
