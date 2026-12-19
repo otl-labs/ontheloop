@@ -1,0 +1,190 @@
+"""The persona-verdict-gate aggregate check: one author-blind conclusion over the actions-lane persona checks (rec-6356).
+
+Ids and classes come from merge_checks only, so this module holds no persona-id string literal (executor-personas.yaml
+landing_dirs rule). The name sits outside the persona-verdict/ prefix that findings_read and wake read as routes.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from scripts.personas import override, resolve_pr
+from scripts.session import merge_checks
+
+CHECK_NAME = "persona-verdict-gate"
+GATE_FILE = "gate.json"
+CONFIG = "docs/contracts/project-configuration.yaml"
+PAGE = 100
+OVERLAY_STARTED = "9999-12-31T23:59:59Z"
+_LINE = re.compile(r"^persona-gate applicable=(\S*) refusal=(.*)$", re.MULTILINE)
+
+
+def _refusal(base_text: str | None, head_text: str | None, touches: bool) -> str | None:
+    if base_text is None:
+        return "the base configuration is unreadable"
+    base = merge_checks.verdict_sources(base_text)
+    if isinstance(base, str):
+        return base
+    base_app = merge_checks.verdict_app_id(base_text)
+    if isinstance(base_app, str):
+        return base_app
+    if not touches:
+        return None
+    if head_text is None:
+        return "the head configuration is unreadable"
+    head = merge_checks.verdict_sources(head_text)
+    if isinstance(head, str):
+        return head
+    head_app = merge_checks.verdict_app_id(head_text)
+    if isinstance(head_app, str):
+        return head_app
+    backs = merge_checks.switch_backs(base, head)
+    if backs:
+        return "the change switches back to in_session: " + ", ".join(backs)
+    if merge_checks.app_id_changed(base_app, head_app):
+        return "the change moves the verdict App id"
+    return None
+
+
+def inputs(
+    base_text: str | None, head_text: str | None, changed: Iterable[str] | None, routes: Iterable[str]
+) -> dict[str, Any]:
+    """The gate's inputs: the applicable personas and a refusal reason (None when none). Never raises."""
+    try:
+        touches = changed is None or CONFIG in set(changed)
+        refusal = _refusal(base_text, head_text, touches)
+        applicable: list[str] = []
+        if refusal is None and base_text is not None:
+            base = merge_checks.verdict_sources(base_text)
+            if isinstance(base, dict):
+                applicable = sorted(p for p, v in base.items() if v == "actions" and p in set(routes))
+        return {"applicable": applicable, "refusal": refusal}
+    except Exception as exc:  # noqa: BLE001 - the gate refuses rather than raising
+        return {"applicable": [], "refusal": f"the gate inputs failed: {type(exc).__name__}"}
+
+
+def line(gate: dict[str, Any]) -> str:
+    ids = ",".join(gate.get("applicable") or []) or "none"
+    reason = gate.get("refusal")
+    tail = " ".join(str(reason).split("\n")) if reason else "none"
+    return f"persona-gate applicable={ids} refusal={tail}"
+
+
+def parse(summary: str | None) -> dict[str, Any] | None:
+    found = _LINE.findall(summary or "")
+    if not found:
+        return None
+    ids, reason = found[-1]
+    return {"applicable": [] if ids == "none" else ids.split(","), "refusal": None if reason == "none" else reason}
+
+
+def _positive(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _newest(runs: Iterable[dict[str, Any]], persona: str, head_sha: str, app_id: int) -> dict[str, Any] | None:
+    name = merge_checks.persona_check_name(persona)
+    mine = [
+        r for r in runs if r.get("name") == name and (r.get("app") or {}).get("id") == app_id and r.get("head_sha") == head_sha
+    ]
+    return max(mine, key=merge_checks._newest_key) if mine else None
+
+
+def conclude(
+    gate: dict[str, Any], runs: list[dict[str, Any]], complete: bool, head_sha: str, app_id: Any
+) -> tuple[str, str, str] | None:
+    """(conclusion, title, summary) for the gate, or None when no conclusion can be drawn yet."""
+    tail = line(gate)
+    if gate.get("refusal"):
+        return "failure", "persona gate refused", f"The gate refused: {gate['refusal']}\n\n{tail}"
+    applicable = list(gate.get("applicable") or [])
+    if not applicable:
+        return "success", "no persona applies", f"No actions-lane persona applies to this head.\n\n{tail}"
+    if not complete or not _positive(app_id):
+        return None
+    newest = {p: _newest(runs, p, head_sha, app_id) for p in applicable}
+    if any(r is None or r.get("status") != "completed" for r in newest.values()):
+        return None
+    bad = [p for p, r in newest.items() if r is not None and r.get("conclusion") != "success"]
+    if bad:
+        return "failure", "persona gate failed", f"Did not succeed: {', '.join(bad)}\n\n{tail}"
+    return "success", "persona gate passed", f"Every applicable persona succeeded: {', '.join(applicable)}\n\n{tail}"
+
+
+def head_runs(repo: str, read_token: str | None, head_sha: str) -> tuple[list[dict[str, Any]], bool]:
+    """Every check run on the head (filter=all); complete is False on a short or failed read."""
+    runs: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        try:
+            data = resolve_pr.get_json(
+                f"/repos/{repo}/commits/{head_sha}/check-runs?filter=all&per_page={PAGE}&page={page}", read_token
+            )
+        except RuntimeError:
+            return runs, False
+        batch = data.get("check_runs") if isinstance(data, dict) else None
+        total = data.get("total_count") if isinstance(data, dict) else None
+        if not isinstance(batch, list) or not isinstance(total, int):
+            return runs, False
+        runs.extend(r for r in batch if isinstance(r, dict))
+        if len(runs) >= total:
+            return runs, True
+        if not batch:
+            return runs, False
+        page += 1
+
+
+def _read(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def planned(work: Path, repo: str, read_token: str | None, bodies: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The gate's check body in post_verdict's body shape, or None. Reads only; never raises."""
+    try:
+        resolution = _read(work / "prepared" / "resolution.json")
+        gate = _read(work / "prepared" / GATE_FILE)
+        if not isinstance(resolution, dict) or not isinstance(gate, dict):
+            return None
+        head_sha = str(resolution.get("head_sha") or "")
+        if not head_sha:
+            return None
+        try:
+            app_id: Any = override.app_id()
+        except override.Refused:
+            app_id = None
+        runs: list[dict[str, Any]] = []
+        complete = True
+        if not gate.get("refusal") and gate.get("applicable"):
+            runs, complete = head_runs(repo, read_token, head_sha)
+            for body in bodies:
+                runs.append(
+                    {
+                        "name": body.get("name"),
+                        "app": {"id": app_id},
+                        "head_sha": body.get("head_sha"),
+                        "status": "completed",
+                        "conclusion": body.get("conclusion"),
+                        "started_at": OVERLAY_STARTED,
+                    }
+                )
+        outcome = conclude(gate, runs, complete, head_sha, app_id)
+        if outcome is None:
+            return None
+        conclusion, title, summary = outcome
+        return {
+            "name": CHECK_NAME,
+            "head_sha": head_sha,
+            "conclusion": conclusion,
+            "title": title,
+            "summary": summary,
+            "text": None,
+        }
+    except Exception:  # noqa: BLE001 - the persona bodies post as today
+        return None
