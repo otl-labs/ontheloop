@@ -48,7 +48,9 @@ scope:
       has nothing to reach there); on Azure it stays asserted reached. Docstring follows.
   - file: scripts/checks/misc/validate_persona_verdict_egress.py
     action: Modify
-    purpose: The module docstring names agent v0.18.2 for the allowed-endpoints split (unchanged between v0.18.1 and v0.18.2).
+    purpose: >-
+      The module docstring names agent v0.18.2 for the allowed-endpoints split; step 4 proves the agent's config.go
+      (the endpoint parser) is byte-identical between v0.18.1 and v0.18.2.
   - file: tests/checks/misc/test_validate_persona_verdict_egress.py
     action: Modify
     purpose: >-
@@ -86,7 +88,13 @@ scope:
       unchanged.
 bundled_recommendations: [rec-6364]
 followon_recs: [rec-6369]
-infrastructure_dependencies: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    persona-verdict.yml has a workflow_run event, but this plan only moves the egress filter's pin and the eth0 refusal;
+    it adds or changes no code that takes items from a source and acts on each.
+infrastructure_dependencies:
+  - "LAMBDA-DEPLOY DEFERRED (Decision 79): data-pipeline (active) is reached only through docs/ROADMAP-PLATFORM.yaml, a data-only asset (scripts.lambda_manifest compute_affected_artifacts over the scope); the edit is one criterion's dated amendment with no packaged code change, the deploy gate's watched paths (PROD_SOURCE_PATHSPECS) do not include it and deploy-prod-lambdas.yml has no path trigger of its own, so no build, deploy or smoke step is owed; the deployed copy of the asset lags until the next prod-source deploy, accepted because the amendment is prose only."
 acceptance_criteria:
   - >-
     Every step-security/harden-runner uses line in persona-verdict.yml and persona-verdict-egress-probe.yml pins
@@ -95,8 +103,9 @@ acceptance_criteria:
     egress_probe.AGENT_SHA256 equals it; validate_persona_verdict_egress is green on the live tree.
   - >-
     The probe and the self-check no longer refuse a runner whose default route is not eth0: default_iface,
-    EXPECTED_IFACE and UNSUPPORTED_PLACEMENT are gone from scripts/personas/, and the EGRESS-PLACEMENT line still prints
-    first.
+    EXPECTED_IFACE and UNSUPPORTED_PLACEMENT are gone from scripts/personas/egress_probe.py, egress_self_check.py and
+    egress_control.py, and the EGRESS-PLACEMENT line still prints first. scripts/personas/placement_rerun.py keeps
+    "default_iface" as its now-inert re-run signature until rec-6369 removes the job (constraints[2]).
   - >-
     A filter that misses the default-route interface still fails the job: with raw_ip_443 reached and every other case
     refused, egress_self_check.main exits 1 and prints "EGRESS-SELF-CHECK FAIL raw_ip_443".
@@ -142,8 +151,9 @@ verification_plan:
     graduation: waive
     graduation_waiver_reason: >-
       These suites run in the fast and full tiers; step 1 graduates the new behaviour. The exact-pin node
-      test_filter_pin_is_a_default_route_interface_release runs here as one-time evidence (Decision 244 cl.4: the next
-      Dependabot bump makes an exact pin false), never as a standing record.
+      test_filter_pin_is_a_default_route_interface_release is a standing pytest node that the next bump (rec-6013) must
+      edit together with the config (validate_persona_verdict_egress already reds a uses-only bump); it is not graduated
+      into the registry because Decision 244 cl.4 treats an exact pin later work makes false as one-time evidence.
   - step: 3
     phase: pre-deploy
     action: Stale-reference sweep of the old pin, the old agent digest and the eth0 refusal in code, config and workflows.
@@ -155,7 +165,10 @@ verification_plan:
     hermetic: true
     expected_literals: ["0"]
     graduation: waive
-    graduation_waiver_reason: validate_persona_verdict_egress's exact-pin rule and step 1's pin node guard the pin after merge.
+    graduation_waiver_reason: >-
+      A one-time sweep; after merge validate_persona_verdict_egress keeps every uses line equal to the config's sha and
+      version comment, and the standing node test_filter_pin_is_a_default_route_interface_release guards the version
+      value itself.
   - step: 4
     phase: pre-deploy
     action: >-
@@ -165,10 +178,13 @@ verification_plan:
       git ls-remote https://github.com/step-security/harden-runner refs/tags/v2.24.0 &&
       D=$(mktemp -d) && curl -sSL -o "$D/a.tgz" https://github.com/step-security/agent/releases/download/v0.18.2/agent_0.18.2_linux_amd64.tar.gz
       && sha256sum "$D/a.tgz" && tar -xzf "$D/a.tgz" -C "$D" agent && sha256sum "$D/agent" && grep -c "/proc/net/route" "$D/agent"
+      && for v in v0.18.1 v0.18.2; do curl -sSL "https://raw.githubusercontent.com/step-security/agent/$v/config.go" | sha256sum; done
     expected: >-
       the tag line starts a0aec960f8e7f7f2a0335a089fb53d28a4bedeab; the tarball hash is
       804116410d1a061f68de628c1554aeb5033aa1fb39d8458bc8c14bc4db9d75de (harden-runner v2.24.0 src/checksum.ts non_tls
-      amd64); the binary hash is 21d86ce20f85e638be45577c89008a55cad976515dd2a784cfd0ee6389be5445; the grep prints 1
+      amd64); the binary hash is 21d86ce20f85e638be45577c89008a55cad976515dd2a784cfd0ee6389be5445; the grep prints 1;
+      both config.go lines print 53118d565e56de67aa9d9e9f3ee5ec5fae01bc3edbbde5444b317b09cd4b098f (endpoint parser
+      unchanged)
     fix_if: a mismatch; stop and report to the planner (never pin an unread binary)
     hermetic: false
     graduation: waive
@@ -214,11 +230,13 @@ verification_plan:
       do for j in $(gh api "repos/otl-labs/ontheloop/actions/runs/$r/jobs?filter=all&per_page=100" --jq '.jobs[] | select(.name=="run" or .name=="post") | "\(.id):\(.name)"');
       do L=$(gh api "repos/otl-labs/ontheloop/actions/jobs/${j%%:*}/logs"); echo "$L" | grep -q 'vendor=Amazon EC2' && echo "$j $(echo "$L" | grep -o 'EGRESS-SELF-CHECK \(PASS\|FAIL.*\)' | head -1)"; done; done
     expected: >-
-      at least one run line and one post line, every printed line ending EGRESS-SELF-CHECK PASS; the proof cites the job
-      ids. If main has moved past the merge commit, set M to the merge commit's date instead of main's.
+      at least one AWS run line and one AWS post line ending EGRESS-SELF-CHECK PASS (these prove acceptance_criteria[5]);
+      any other printed line is either PASS or an EGRESS-SELF-CHECK FAIL naming only agent_binary, which is the declared
+      tls-inspect residual and is reported with its count, not a filter gap. The proof cites the job ids. If main has
+      moved past the merge commit, set M to the merge commit's date instead of main's.
     fix_if: >-
-      an AWS line with EGRESS-SELF-CHECK FAIL - read its failed cases; an agent_binary failure is the known TLS-status
-      residual (count it), any other refusal failing is a filter gap: file a Critical rec and tell the coordinator
+      no AWS PASS line yet - re-read after more runs until the due date; an AWS FAIL naming any case other than
+      agent_binary is a filter gap: file a Critical rec and tell the coordinator
     hermetic: false
     after_merge: true
     after_merge_reason: Only credential-bearing persona-verdict jobs running main's code after the merge exercise the new pin with the relaxed self-check.
@@ -260,6 +278,27 @@ test_obligations:
     verification_step: 1
     test_selector: tests/checks/misc/test_validate_persona_verdict_egress.py::test_the_live_tree_is_green
     red_green_expectation: green before and after; the edit is a docstring, so no red is expected from this file
+  - source: ontheloop/verification_registry/entries/deprecated/persona-verdict-egress-units.yaml
+    behavior: The retired record moves byte-identical out of the live registry; the loader excludes entries/deprecated/.
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: >-
+      A pure git mv retirement with no content change; the full tier's registry checks read the live set without it, and
+      the surviving refusal is graduated by step 1 under harden-runner-default-route-pin.
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: SA-16 names agent v0.18.2 and the default-route interface, with one amendment_log row.
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: >-
+      Prose in a notice-class contract; the full tier's contract checks validate its shape and amendment_log row, and no
+      code reads the SA-16 text.
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: T4.32 c7 gains one dated amendment; status and met_by are unchanged.
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: >-
+      An appended amendment sentence on a met criterion; the full tier's roadmap checks validate the file's schema, and no
+      code reads the amendment text.
 weakening_dispositions:
   - candidate: "[test-removed] tests/personas/test_egress_probe.py::test_default_iface_is_reached_unless_the_interface_is_eth0"
     disposition: planned-change
@@ -289,7 +328,13 @@ constraints:
     different pin, including v2.24.1, is a plan amendment.
   - >-
     Do not touch persona-placement-rerun.yml, scripts/personas/placement_rerun.py or their tests: the job becomes inert
-    (its signature needs default_iface) and retires under rec-6369 with a dated Decision 267 note (gated wording).
+    (its signature needs default_iface) and retires under rec-6369 with a dated Decision 267 note (gated wording). This
+    holds Decision 267's 2026-11-30 reversal open for a bounded window, which is the operator's call, not this plan's:
+    the plan PR does not merge until the operator answers the decision card in the rec-6364 planner thread
+    (cmsg_013uUnYHc1Muc8Nd9vFP7qXyUYsweBfnVtkgxKqemQRNr4), and his answer is quoted in context before merge. "Allow,
+    retire re-runs later" keeps this constraint; "remove now" amends the plan to delete the job, its script, tests and
+    fixtures here (rec-6369 keeps only the dated note); "do not adopt" abandons the plan. Residual while inert: a
+    repository-wide Actions-write job whose signature cannot match a v2.24.0 self-check line.
   - Do not change the egress floor, the allowed-endpoints rows or any credential-bearing step.
   - >-
     Before any merge, persona-verdict/code_reviewer from the verdict App must be success on the merge head; merge with
@@ -308,6 +353,7 @@ context:
     three weakenings are named in acceptance_criteria[1] and [3] and the scope; their read-back is the final-diff word).
     r2 flagged the shard repoint (244), now a git mv retirement. Decisions triaged: 256 of 256. Roadmap items
     intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 3/5.
+  - "closes_criteria is [] because this plan amends the text of met T4.32 c7 and closes no criterion; T4.32 c1 and c4 stay open."
   - "Evidence: RCA /mnt/project-files/egress-floor-rca-2026-12-19/RCA.md; blind consult /mnt/project-files/harden-runner-repin/advisor-brief/ADVICE.md."
   - >-
     Vendor read 2026-12-19: agent v0.18.2 (c6d4cb03) firewall.go initDefaultInterface picks the lowest-metric default
@@ -333,7 +379,10 @@ context:
     rebases onto the first and, if this plan is first, drops that shard from its kept list (no shared lines expected:
     this plan edits REPORTED, the dns_udp_azure assertion and the default_iface tests). Headroom:
     tests/checks/misc/test_validate_persona_verdict_egress.py is 481/500 SLOC, so the new test stays within 15 lines;
-    .github/workflows/persona-verdict.yml is 495/500 and its edit is line-count neutral.
+    .github/workflows/persona-verdict.yml is 495/500 and its edit is line-count neutral. Build rule (12n): if the new
+    node would push test_validate_persona_verdict_egress.py past 500 SLOC, put it in a sibling module
+    tests/checks/misc/test_validate_persona_verdict_egress_pin.py instead (a plan amendment adds the row); measure
+    persona-verdict.yml after the edit and stop if it is not 495 effective lines.
   - "red_overlap at plan write (2026-12-19 ~22:4xZ, main 40e68f5e): blocked by slo_breached rec-6361 (telemetry arrival red for PR 3076 session), shared paths none. Deferral rationale: rec-6361 is not this plan's repair and touches no scope file; its repair stays with its owner. The build re-runs red_overlap before merge."
 gate_rounds:
   - gate: decision-scout
@@ -348,6 +397,22 @@ gate_rounds:
     round: 3
     verdict: FLAGS_FOUND
     scout_input_fingerprint: "v1:698d14609f63d16dbf7f8a0449d62dc006dfc5a5aadeffdce53024012c9fc650"
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155975655860"
+    blocking: 4
+    nits: 5
+    findings:
+      - {id: "11:acceptance_criteria[1]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[1]", subject: "Criterion narrowed to the three probe modules; placement_rerun.py keeps default_iface as its inert signature until rec-6369", disposition: fixed}
+      - {id: "12b:infrastructure_dependencies", severity: blocking, origin: mechanical, anchor: "infrastructure_dependencies", subject: "Decision 79 asset-only deferral for data-pipeline recorded", disposition: fixed}
+      - {id: "6:constraints[2]", severity: blocking, origin: judgement, anchor: "constraints[2]", subject: "Keeping the inert re-run job past Decision 267's reversal is put to the operator: the plan does not merge until his card answer is quoted; remove-now amends the plan", disposition: fixed}
+      - {id: "12k:constraints[2]", severity: blocking, origin: judgement, anchor: "constraints[2]", subject: "Same remedy as 6:constraints[2]; the residual of the inert caller is stated in constraints[2]", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "Context says why closes_criteria is empty", disposition: applied-wording}
+      - {id: "12n:scope[tests/checks/misc/test_validate_persona_verdict_egress.py]", severity: nit, origin: mechanical, anchor: "scope[tests/checks/misc/test_validate_persona_verdict_egress.py]", subject: "Build rule added: sibling module past 500 SLOC; persona-verdict.yml measured at 495", disposition: applied-wording}
+      - {id: "12o:verification_plan[step=2].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[step=2].graduation_waiver_reason", subject: "Step 2 and step 3 waivers reworded: the pin node is standing and rec-6013 edits it", disposition: applied-wording}
+      - {id: "5d:verification_plan[step=7]", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "Expected and fix_if agree on the agent_binary residual and name the lines that prove acceptance_criteria[5]", disposition: applied-wording}
+      - {id: "5d:verification_plan[step=4]", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "Step 4 hashes config.go at v0.18.1 and v0.18.2 (byte-identical endpoint parser)", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
