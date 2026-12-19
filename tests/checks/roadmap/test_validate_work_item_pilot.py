@@ -17,6 +17,7 @@ from scripts.checks.roadmap import _manifest
 from scripts.checks.roadmap import _work_item_pilot_model as model
 from scripts.checks.roadmap.validate_work_item_pilot import validate_work_item_pilot
 from scripts.checks.structural._classify import classify_path
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 _LABEL = "Work-item pilot fixture"
 _HEAD = "# test fixture comment\n"
@@ -507,9 +508,7 @@ class TestRegistration:
         assert registry.resolve("validate_work_item_pilot") is validate_work_item_pilot
 
     def test_taxonomy_row_is_schema_drift(self):
-        table = yaml.safe_load((_common.ROOT / "config/ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))[
-            "function_to_category"
-        ]
+        table = load_taxonomy()["function_to_category"]
         assert table["validate_work_item_pilot"] == "schema_drift"
 
 

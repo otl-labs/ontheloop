@@ -125,7 +125,7 @@ def test_check_runs_in_the_fast_and_full_tiers() -> None:
     globs = set(entry.pre_globs or ())
     for needed in (
         "docs/contracts/telemetry-metadata-keys.yaml",
-        "config/telemetry/parser_versions.yaml",
+        role_rel("parser_versions"),
         "tests/fixtures/turn_capture/golden/**",
         role_rel("field_semantics"),
         "docs/ROADMAP-PLATFORM.yaml",

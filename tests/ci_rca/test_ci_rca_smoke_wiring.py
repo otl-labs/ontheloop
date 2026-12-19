@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from scripts.ci_rca import coverage
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -53,7 +54,7 @@ def test_smoke_agent_step_equals_the_ci_rca_agent_step_and_the_taxonomy_cap() ->
     smoke = _step(_wf(SMOKE), "smoke", "rca_agent")
     assert smoke["run"] == rca["run"]
     assert smoke["timeout-minutes"] == rca["timeout-minutes"]
-    taxonomy = yaml.safe_load((ROOT / "config" / "ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))["workflows"]
+    taxonomy = load_taxonomy()["workflows"]
     caps = taxonomy["CI RCA Smoke"]["agent_loop_caps"]
     assert [c["value"] for c in caps if c["kind"] == "max_turns"] == [int(_max_turns(smoke["run"]))]
     assert _max_turns(rca["run"]) == _max_turns(smoke["run"])
@@ -91,7 +92,7 @@ def test_select_job_references_no_secret() -> None:
 def test_smoke_is_watched_by_ci_rca_and_the_taxonomy() -> None:
     assert "CI RCA Smoke" in _on(_wf("ci-rca.yml"))["workflow_run"]["workflows"]
     assert _wf(SMOKE)["name"] == "CI RCA Smoke"
-    taxonomy = yaml.safe_load((ROOT / "config" / "ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))["workflows"]
+    taxonomy = load_taxonomy()["workflows"]
     assert taxonomy["CI RCA Smoke"]["ci_rca"] == "watched"
 
 

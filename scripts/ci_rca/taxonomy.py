@@ -1,6 +1,7 @@
 """Taxonomy loader and failure classifier for CI-RCA evidence bundles.
 
-Loads config/ci_rca_taxonomy.yaml and classifies CI failures by function name (primary)
+Loads the shipped part (config/ci_rca/taxonomy.yaml) and the instance part (ontheloop/ci_rca/taxonomy.yaml)
+and classifies CI failures by function name (primary)
 and log-pattern regex (fallback). Also resolves workflow names to tier values and
 enumerates workflow names from .github/workflows/*.yml.
 
@@ -12,7 +13,7 @@ import logging
 import re
 from pathlib import Path
 
-from scripts.paths import role_rel
+from scripts.paths import role, role_rel
 
 logger = logging.getLogger(__name__)
 
@@ -20,20 +21,20 @@ ROOT = Path(__file__).parent.parent.parent
 
 
 def taxonomy_path() -> Path:
-    return ROOT / role_rel("ci_rca_taxonomy")
+    return role("ci_rca_taxonomy")
+
+
+def instance_taxonomy_path() -> Path:
+    return ROOT / role_rel("ci_rca_taxonomy_instance")
 
 
 _TAXONOMY_CACHE: dict | None = None
+_MAP_KEYS = ("function_to_category", "step_name_to_category", "workflows")
 
 
-def load_taxonomy(path: Path | None = None) -> dict:
-    """Load the taxonomy YAML. Raises FileNotFoundError or ValueError on failure.
-
-    Defers all validation to explicit call (no raise at import time).
-    """
+def _read_part(p: Path) -> dict:
     import yaml
 
-    p = Path(path) if path is not None else taxonomy_path()
     if not p.exists():
         raise FileNotFoundError(f"Taxonomy file not found: {p}")
     try:
@@ -43,6 +44,49 @@ def load_taxonomy(path: Path | None = None) -> dict:
         raise ValueError(f"Malformed taxonomy YAML at {p}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"Taxonomy at {p} must be a mapping, got {type(data).__name__}")
+    return data
+
+
+def load_parts(path: Path | None = None, *, instance_path: Path | None = None) -> tuple[dict, dict]:
+    """Return the raw (shipped, instance) parts. A missing instance part reads as empty (adopter path)."""
+    shipped = _read_part(Path(path) if path is not None else taxonomy_path())
+    inst_p = Path(instance_path) if instance_path is not None else instance_taxonomy_path()
+    instance = _read_part(inst_p) if inst_p.exists() else {}
+    return shipped, instance
+
+
+def combine(shipped: dict, instance: dict) -> dict:
+    """Merge the instance part into the shipped part (extend-only); ValueError on a foreign key or a duplicate map key."""
+    extra = sorted(set(instance) - set(_MAP_KEYS))
+    if extra:
+        raise ValueError(f"Instance taxonomy part holds keys outside {list(_MAP_KEYS)}: {extra}")
+    combined = dict(shipped)
+    for key in _MAP_KEYS:
+        mine = instance.get(key) or {}
+        theirs = shipped.get(key) or {}
+        if not isinstance(mine, dict) or not isinstance(theirs, dict):
+            raise ValueError(f"Taxonomy key {key!r} must be a mapping in both parts")
+        dup = sorted(set(mine) & set(theirs))
+        if dup:
+            raise ValueError(f"Taxonomy key {key!r} holds {dup} in both parts")
+        combined[key] = {**theirs, **mine}
+    return combined
+
+
+def load_taxonomy(path: Path | None = None, *, instance_path: Path | None = None) -> dict:
+    """Load the taxonomy as one combined view. Raises FileNotFoundError or ValueError on failure.
+
+    No argument: the shipped part (role ci_rca_taxonomy) plus the instance part (role ci_rca_taxonomy_instance).
+    path alone: that one complete file, no merge. path and instance_path: those two parts.
+    Defers all validation to explicit call (no raise at import time).
+    """
+    if path is not None and instance_path is None:
+        data = _read_part(Path(path))
+    else:
+        shipped, instance = load_parts(path, instance_path=instance_path)
+        data = combine(shipped, instance)
+        data.setdefault("workflows", {})
+        data.setdefault("step_name_to_category", {})
     required = {"function_to_category", "log_pattern_to_category", "workflows"}
     missing = required - data.keys()
     if missing:
@@ -381,7 +425,7 @@ def enumerate_workflow_name_paths(workflows_dir: Path | None = None) -> list[tup
 
     The single-source enumeration: the agent-loop cap census
     (scripts/checks/ci_guards/_agent_loop_caps.py) keys on FILE PATH while
-    config/ci_rca_taxonomy.yaml's workflow rows key on display NAME, so this is the one place that
+    the taxonomy's workflow rows key on display NAME, so this is the one place that
     maps one to the other -- a second independent glob would be a second surface that could drift
     from this one. enumerate_workflow_names is now a name-only projection over this function and
     must stay bit-identical to it: same sorted(glob) order, same "append only when the parsed

@@ -21,7 +21,7 @@ ENTRIES: tuple[Entry, ...] = (
             *CHECKS_TOP_GLOBS,
             "scripts/ci/**",
             "scripts/ci_rca/**",
-            "config/ci_rca_taxonomy.yaml",
+            "ontheloop/ci_rca/taxonomy.yaml",
         ),
         full_segment="full_after_lint",
     ),

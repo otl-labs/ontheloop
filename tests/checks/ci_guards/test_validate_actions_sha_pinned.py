@@ -9,6 +9,7 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.ci_guards.validate_actions_sha_pinned import validate_actions_sha_pinned
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 _REPO = Path(__file__).resolve().parents[3]
 _SHA = "a" * 40
@@ -165,5 +166,5 @@ def test_real_tree_passes() -> None:
 
 
 def test_taxonomy_row_exists() -> None:
-    taxonomy = yaml.safe_load((_REPO / "config/ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+    taxonomy = load_taxonomy()
     assert taxonomy["function_to_category"]["validate_actions_sha_pinned"] == "code_regression"

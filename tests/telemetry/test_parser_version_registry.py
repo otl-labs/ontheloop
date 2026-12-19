@@ -7,16 +7,20 @@ make --pre's data-edge channel select this module when only a golden case file c
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import os
 import re
 import subprocess
 from pathlib import Path
+from typing import Callable
 
 import pytest
 import yaml
 
+from scripts.paths import role_rel
 from src.turn_capture import litellm_producer
+from src.turn_capture import record_turn as record_turn_module
 from src.turn_capture.record_turn import FULL_OUTPUT_CAP_BYTES, PARSER_VERSION, PRODUCER, record_turn
 from tests.fixtures.turn_capture_corpus import (
     GOLDEN_DIR,
@@ -36,7 +40,9 @@ from tests.fixtures.turn_capture_litellm_cases import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-REGISTRY_REL = "config/telemetry/parser_versions.yaml"
+REGISTRY_REL = "config/session_capture/parser_versions.yaml"
+PRIOR_RELS = ("config/telemetry/parser_versions.yaml",)
+PORTS_REL = "docs/contracts/ports.yaml"
 CASES = (
     "pin_first_record_without_uuid.json",
     "multiblock_response_interleaved_tool_results.json",
@@ -223,20 +229,46 @@ def test_expected_edit_without_bump_fails() -> None:
     assert len(problems) == 1 and problems[0].startswith("expected files edited without a bump")
 
 
-def _base_registry() -> tuple[str, dict | None]:
-    """('absent' | 'unreadable' | 'present', parsed base copy) read from the merge base with origin/main."""
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
 
-    def git(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
 
+def _base_registry(git: Callable[..., subprocess.CompletedProcess[str]] = _git) -> tuple[str, dict | None]:
+    """('absent' | 'unreadable' | 'present', parsed base copy) read from the merge base with origin/main.
+
+    A registry absent at its current path is read from the first PRIOR_RELS path present at the base, so the
+    append-only guard still compares history on a branch whose merge base predates a move.
+    """
     base = git("merge-base", "HEAD", "origin/main")
     if base.returncode != 0 or not base.stdout.strip():
         return "unreadable", None
     sha = base.stdout.strip()
-    if not git("ls-tree", "-r", "--name-only", sha, "--", REGISTRY_REL).stdout.strip():
-        return ("absent", None) if git("cat-file", "-e", sha).returncode == 0 else ("unreadable", None)
-    shown = git("show", f"{sha}:{REGISTRY_REL}")
-    return ("present", yaml.safe_load(shown.stdout)) if shown.returncode == 0 else ("unreadable", None)
+    for rel in (REGISTRY_REL, *PRIOR_RELS):
+        if git("ls-tree", "-r", "--name-only", sha, "--", rel).stdout.strip():
+            shown = git("show", f"{sha}:{rel}")
+            return ("present", yaml.safe_load(shown.stdout)) if shown.returncode == 0 else ("unreadable", None)
+    return ("absent", None) if git("cat-file", "-e", sha).returncode == 0 else ("unreadable", None)
+
+
+def test_registry_rel_is_the_role() -> None:
+    assert REGISTRY_REL == role_rel("parser_versions")
+
+
+def test_base_registry_follows_a_moved_path() -> None:
+    def fake(*args: str) -> subprocess.CompletedProcess[str]:
+        def done(out: str, rc: int = 0) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(args, rc, out, "")
+
+        if args[0] == "merge-base":
+            return done("abc\n")
+        if args[0] == "ls-tree":
+            return done(f"{PRIOR_RELS[0]}\n" if args[-1] == PRIOR_RELS[0] else "")
+        if args[0] == "show":
+            assert args[1] == f"abc:{PRIOR_RELS[0]}"
+            return done("producers: {p: {current: 1}}\n")
+        return done("")
+
+    assert _base_registry(fake) == ("present", {"producers": {"p": {"current": 1}}})
 
 
 def test_registry_history_is_append_only_against_main() -> None:
@@ -297,8 +329,60 @@ def _producers() -> dict[str, tuple[int, tuple[str, str], bool]]:
     }
 
 
+def _producer_modules() -> dict[str, str]:
+    return {
+        PRODUCER: Path(inspect.getsourcefile(record_turn_module)).resolve().relative_to(ROOT).as_posix(),
+        litellm_producer.PRODUCER: Path(inspect.getsourcefile(litellm_producer)).resolve().relative_to(ROOT).as_posix(),
+    }
+
+
+def adapter_problems(registry: dict, producer_modules: dict[str, str], ports_doc: dict) -> list[str]:
+    """Each producer row's adapter must be the one implemented session_capture adapter located at its module."""
+    port = next(p for p in ports_doc["ports"] if p["id"] == "session_capture")
+    problems: list[str] = []
+    seen: dict[str, str] = {}
+    for producer, module in producer_modules.items():
+        owners = [a["id"] for a in port["adapters"] if a.get("status") == "implemented" and a.get("location") == module]
+        expected = owners[0] if len(owners) == 1 else None
+        got = registry["producers"][producer].get("adapter")
+        if expected is None:
+            problems.append(f"{producer}: no single implemented session_capture adapter is located at {module}")
+        elif got != expected:
+            problems.append(f"{producer}: adapter is {got!r}, ports.yaml names {expected!r} for {module}")
+        elif got in seen:
+            problems.append(f"{producer}: adapter {got!r} repeats {seen[got]}")
+        else:
+            seen[got] = producer
+    return problems
+
+
+def test_adapter_problems_reports_swapped_and_missing() -> None:
+    ports = {
+        "ports": [
+            {
+                "id": "session_capture",
+                "adapters": [
+                    {"id": "a1", "status": "implemented", "location": "m/one.py"},
+                    {"id": "a2", "status": "implemented", "location": "m/two.py"},
+                ],
+            }
+        ]
+    }
+    modules = {"p1": "m/one.py", "p2": "m/two.py"}
+
+    def reg(a1: str | None, a2: str | None) -> dict:
+        return {"producers": {"p1": {"adapter": a1} if a1 else {}, "p2": {"adapter": a2} if a2 else {}}}
+
+    assert adapter_problems(reg("a1", "a2"), modules, ports) == []
+    assert len(adapter_problems(reg("a2", "a1"), modules, ports)) == 2
+    assert len(adapter_problems(reg(None, "a2"), modules, ports)) == 1
+    assert len(adapter_problems(reg("a2", "a2"), modules, ports)) == 1
+
+
 def test_registry_matches_producer() -> None:
     registry = _live_registry()
+    ports_doc = yaml.safe_load((ROOT / PORTS_REL).read_text(encoding="utf-8"))
+    assert adapter_problems(registry, _producer_modules(), ports_doc) == []
     assert set(registry["producers"]) == set(_producers())
     for producer, (code_version, (recomputed, committed), process_events) in _producers().items():
         entry = registry["producers"][producer]

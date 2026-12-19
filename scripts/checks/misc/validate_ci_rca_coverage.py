@@ -1,4 +1,4 @@
-"""Fast-tier gate: config/agent/ci_rca/coverage.yaml and .github/workflows/ci-rca.yml stay in step (rec-5537)."""
+"""Fast-tier gate: ontheloop/ci_rca/coverage.yaml and .github/workflows/ci-rca.yml stay in step (rec-5537)."""
 
 from __future__ import annotations
 

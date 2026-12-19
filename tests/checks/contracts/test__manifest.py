@@ -235,7 +235,7 @@ class TestTelemetryFieldRealizationRegistered:
         globs = set(entry.pre_globs or ())
         for needed in (
             "docs/contracts/telemetry_*.yaml",
-            "config/telemetry/parser_versions.yaml",
+            "config/session_capture/parser_versions.yaml",
             "tests/fixtures/turn_capture/golden/**",
             "config/ops_verbs/field_semantics.yaml",
             "docs/ROADMAP-PLATFORM.yaml",

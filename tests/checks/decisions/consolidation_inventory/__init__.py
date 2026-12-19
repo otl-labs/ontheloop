@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from scripts.paths import role_rel
+
 REAL_ROOT = Path(__file__).resolve().parents[4]
 
 DECISIONS = """# Decisions
@@ -154,7 +156,7 @@ FILES = {
         "  - {id: T9.1, status: planned, exit_criteria: ['cites Decision 9001'], related_decisions: [9002]}\n"
         "  - {id: T9.2, status: complete, exit_criteria: ['cites Decision 9001'], related_decisions: [9001]}\n"
     ),
-    "config/agent/verification_registry/entries/pin-record.yaml": (
+    role_rel("verification_registry") + "entries/pin-record.yaml": (
         "check_id: pin-record\nprimitive_slot: command_exit_zero\nguard_target: docs/DECISIONS.md\nplan_slug: fixture\n"
         "graduated_at: '2026-01-01'\ncheck_spec:\n  command:\n    - bin/venv-python\n    - -c\n    - |\n"
         "      import sys\n      t = open('docs/DECISIONS.md').read()\n"
