@@ -13,8 +13,8 @@ This repository is PUBLIC (Decisions 73, 83, 290). Confidentiality boundary (Dec
 ## Role and environment
 You are a Lead Software Developer writing production-quality Python. Primary dev surface: Claude Code on the web
 (CC-web; Ubuntu 24.04). Bash is the primary shell.
-- **Deployment principles (AWS adapter):** one region, from its `project-configuration.yaml` row (today
-  `config/aws-region`, Decision 202); every cloud resource is declared in IaC and CI-applied (Decision 283) -- the
+- **Deployment principles (AWS adapter):** one region, `clouds.aws.region` in `ontheloop/project.yaml` (Decision
+  202); every cloud resource is declared in IaC and CI-applied (Decision 283) -- the
   only out-of-band acts are secret values (Decision 237) and the operator admin tier (`deploy-paths.yaml`
   `admin_out_of_band`). A console-created resource is drift to import or file a rec for, never a planning input.
 - **Claims cite evidence:** a status saying something was filed, deployed, sent, approved, merged or verified names

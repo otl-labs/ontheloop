@@ -16,7 +16,7 @@ company AWS Organization (OUs, SCPs, root features) and its management account's
 
 ## Sitting order (steps 4-8 of PLAN-sit-organization)
 1. Console acts: sign up the account (company root mailbox, root MFA, company payment) and create the SecureString
-   `/secret/agent-platform-terraform-organization-tfvars` (alerts_email) in the config/aws-region region, typed in the console.
+   `/secret/agent-platform-terraform-organization-tfvars` (alerts_email) in the project region, typed in the console.
 2. Step 4, once, as root with MFA: the seed block fetches the PR head by full sha, checks the three policy templates against the
    sha256 values the agent wrote into it, renders `${account_id}` and `${region}` with sed and creates user org-admin-operator,
    group agent-platform-org-admin-operators (policy AssumeOrganizationAdmin, with the user as a member) and role OrganizationAdmin
