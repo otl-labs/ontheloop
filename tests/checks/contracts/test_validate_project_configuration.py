@@ -38,19 +38,7 @@ _COPIED = (
     "docs/DECISIONS_ARCHIVE.md",
     "scripts/CLAUDE.md",
 )
-_TOUCHED = (
-    ".github/actions/aws-region/action.yml",
-    "terraform/bootstrap/CLAUDE.md",
-    "terraform/github/CLAUDE.md",
-    "src/common/config.py",
-    "scripts/aws_profile.py",
-    "src/common/ducklake_reader_client.py",
-    "src/turn_capture/transcript.py",
-    "scripts/telemetry_capture/runner.py",
-    ".claude/settings.json",
-    ".claude/hooks/merge_gate.py",
-    "config/aws-region",
-)
+_TOUCHED = (".claude/settings.json", ".claude/hooks/merge_gate.py")
 
 
 def _touch(root: Path, rel: str) -> None:
@@ -67,7 +55,12 @@ def root(tmp_path: Path) -> Path:
         shutil.copy(src, tmp_path / rel)
     for rel in _TOUCHED:
         _touch(tmp_path, rel)
-    files = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["files"]
+    body = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))
+    for setting in body["settings"]:
+        for reader in setting.get("readers", []):
+            if "/" in reader:
+                _touch(tmp_path, reader)
+    files = body["files"]
     (tmp_path / files["project_file"]).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / files["project_file"]).write_text("schema_version: 1\n", encoding="utf-8")
     instance = Path(files["project_file"]).parent

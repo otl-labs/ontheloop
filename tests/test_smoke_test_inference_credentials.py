@@ -17,6 +17,7 @@ from scripts import smoke_test_inference_credentials as smoke
 from scripts.llm import tier_selection
 from scripts.llm.litellm_cold_start import ColdStartResult
 from scripts.llm.litellm_wire import CallRecord
+from scripts.settings import load
 
 ROLES = ("primary", "warm_fetched_escape_hatch")
 VALUE = "smoke-test-sentinel-9876"
@@ -127,7 +128,7 @@ class TestRun:
             smoke.run("primary")
             smoke.run("primary", region="elsewhere-1")
         regions = [c.kwargs["region_name"] for c in session.return_value.client.call_args_list]
-        assert regions == [(ROOT / "config" / "aws-region").read_text().strip(), "elsewhere-1"]
+        assert regions == [load(ROOT, env={}).get("clouds.aws.region").value, "elsewhere-1"]
         assert smoke._default_region() == regions[0]
 
     @pytest.mark.parametrize("outcome", ["spent", "not_asserted", "not_applicable"])
