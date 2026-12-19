@@ -37,6 +37,11 @@ def test_value_read_beside_comments_and_a_sequence() -> None:
     assert read_setting("---\na: b\n", "a") == "b"
 
 
+def test_trailing_comments_after_an_intermediate_key_and_a_scalar_leaf() -> None:
+    text = "clouds:  # note\n  aws:  # note\n    region: eu-west-2  # note\n"
+    assert read_setting(text, "clouds.aws.region") == "eu-west-2"
+
+
 @pytest.mark.parametrize(
     ("text", "key", "token"),
     [
