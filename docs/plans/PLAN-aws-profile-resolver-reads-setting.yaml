@@ -1,0 +1,363 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: aws-profile-resolver-reads-setting
+intent: 'scripts.aws_profile.resolve_aws_profile takes the shared profile name from the project setting clouds.aws.profile
+  (through scripts.settings) instead of the DEFAULT_SSO_PROFILE constant, keeps explicit and AWS_PROFILE above it, and refuses
+  an admin profile name that arrives from a settings layer; the capture pin and the reader client follow. Second of four
+  chained steps (rec-6317).'
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-aws-profile-resolver-reads-setting.yaml
+phase: T4.40 (child B of rec-6317 under c33; closes no criterion, rec-5590 closes c33)
+closes_criteria: []
+cites:
+- dec:224
+- dec:235
+- dec:256
+- dec:283
+- dec:301
+- dec:79
+- dec:254
+- dec:272
+- dec:295
+amends: []
+introduces: []
+scope:
+- file: scripts/aws_profile.py
+  action: Modify
+  purpose: 'Delete DEFAULT_SSO_PROFILE. resolve_aws_profile(explicit=None, default=<sentinel>): the Lambda short-circuit stays
+    first and imports nothing; the name is explicit, then AWS_PROFILE, then (only when default is the sentinel) configured_profile();
+    an explicit default argument, None included, is used as given and reads no setting. The environment-credentials branch
+    is unchanged except that a SettingsError or ProjectRootNotFound from configured_profile() there yields None (the default
+    chain a hosted runner already gets); without environment credentials those errors propagate. New configured_profile()
+    -> str | None: lazy imports of scripts.settings and scripts.paths inside the function (no module-top import: the nine
+    Lambda zips carry neither); scripts.settings.load() with no project_root, so the path resolver''s own order finds the
+    project (the use_project override, then OTL_PROJECT_ROOT, then the marker walk from the working directory; Decision
+    295 cl.3) and no module-location root is added (validate_file_location_roots); load() errors, ProjectRootNotFound
+    included, propagate; get("clouds.aws.profile") returns a Resolved whose .value and .layer it unwraps; a SettingsError
+    there (no value in any layer) and an empty or whitespace-only value both return None. A value from any settings layer that docs/contracts/protected-actions.yaml
+    gate.admin_profiles lists raises AdminProfileRefused (new, a ValueError) naming the layer and never the credential;
+    the admin list is read by one helper, admin_profile_names(), through scripts.paths.contract_schema, that rec-4707 can
+    reuse. An admin name in AWS_PROFILE or explicit is still returned: the protected-action gate sees AWS_PROFILE (Decision
+    224 as amended by rec-6326''s Decision, clause 2). New pinned_profile() -> str | None for a caller that never honours
+    AWS_PROFILE: the Lambda short-circuit gives None; under environment credentials a settings error or an unset value gives
+    None (the default chain, as today on a hosted runner) and a value goes through resolve_aws_profile(value) (the self-sufficiency
+    check); without environment credentials an unset value raises ProfileUnavailable (new, a ValueError) and settings errors
+    and AdminProfileRefused propagate. Module docstring updated to the new order.'
+  new_imports:
+  - scripts.settings
+  - scripts.paths
+- file: scripts/telemetry_capture/transport.py
+  action: Modify
+  purpose: 'Line 27 imports pinned_profile instead of DEFAULT_SSO_PROFILE and resolve_aws_profile. Inside make_client''s
+    existing try (line 226) the session opens with profile_name=pinned_profile(). ProfileUnavailable, SettingsError, ProjectRootNotFound
+    and AdminProfileRefused map to credential_error through the try''s except Exception (one fixed reason, no message), so
+    a capture outside a resolvable project fails typed, while a hosted runner with environment credentials keeps the default
+    chain it has today. The docstring keeps "the ambient AWS_PROFILE is not honoured" and names the
+    setting instead of PlatformDev''s constant.'
+- file: src/common/ducklake_reader_client.py
+  action: Modify
+  purpose: 'Lines 147 and 500 drop default="agent_platform" (the setting is the default now); the module docstring (line 13)
+    names the configured profile (clouds.aws.profile) instead of the literal. The two lazy imports of resolve_aws_profile
+    stay lazy.'
+- file: tests/common/ducklake_reader_client/test_transport_selection.py
+  action: Modify
+  purpose: 'test_api_route_url_resolves_a_profile_when_none_is_given runs on a fixture project (use_project) whose setting is
+    from_setting and asserts seen == ["from_setting", "someone", None], so the first call proves the reader client takes the
+    setting and the test no longer depends on the checkout''s own project file.'
+- file: tests/test_aws_profile.py
+  action: Modify
+  purpose: 'New nodes, rec-6327''s acceptance first, each on a fixture project (tests/fixtures/project_root.py use_project) whose
+    project file carries clouds.aws with profile from_setting plus any key the schema requires once cloud aws is selected:
+    test_profile_name_comes_from_the_setting (no env, resolve_aws_profile() == from_setting); test_explicit_and_aws_profile_beat_the_setting;
+    test_unset_setting_means_the_default_chain (no profile key -> None); test_default_none_reads_no_setting (default=None
+    -> None even with the setting present); test_admin_name_from_a_settings_layer_is_refused (parametrised over project
+    file, clone file and OTL_AWS_PROFILE; the name taken from the contract''s admin_profiles, never typed); test_admin_name_in_aws_profile_is_returned;
+    test_settings_errors_are_loud_without_env_credentials (an invalid project file raises SettingsError); test_settings_errors_fall_to_the_default_chain_under_env_credentials;
+    test_lambda_never_loads_the_settings (AWS_LAMBDA_FUNCTION_NAME set and sys.modules["scripts.settings"] = None -> None);
+    test_no_module_top_import_of_the_settings_loader (AST of scripts/aws_profile.py: no module-level import of scripts.settings,
+    scripts.paths or yaml); test_empty_setting_means_the_default_chain (profile: '''' -> None); test_pinned_profile_ignores_aws_profile (AWS_PROFILE set -> the setting''s value); test_pinned_profile_unset_raises_without_env_credentials
+    (ProfileUnavailable). Existing nodes that pass default= literals stay (rec-6328 sweeps literals). The existing default-less
+    nodes (tests/test_aws_profile.py:81, 93, 98, 105, 118) now read the checkout''s ontheloop/project.yaml through the marker
+    walk from the working directory and pass because its clouds.aws.profile is agent_platform after rec-6326; keep them
+    without a literal: a clone without the key turns them red by design.'
+- file: tests/telemetry_capture/test_capture_profile.py
+  action: Modify
+  purpose: 'New nodes in TestCaptureSignsAsPlatformDev on a fixture project: test_capture_pins_the_configured_profile (setting
+    from_setting, AWS_PROFILE set to an admin name -> the session opens under from_setting) and test_unset_or_admin_setting_is_a_credential_error
+    (parametrised: no profile key; an admin name in the project file; no project root -> CaptureUnavailable reason credential_error,
+    no environment credentials), and test_environment_credentials_without_a_project_keep_the_default_chain (AWS_ACCESS_KEY_ID
+    set, no project root -> the session opens with profile_name None). The two existing nodes stay.'
+- file: tests/settings/test_aws_profile_setting.py
+  action: Modify
+  purpose: 'Delete test_resolver_constant_equals_the_setting: the constant it held equal is gone (rec-6326''s Decision cl.3
+    ends it at rec-6327). The other three nodes stay. The build records a planned-change weakening disposition citing the
+    test_obligation below (Decision 235).'
+- file: scripts/checks/verification/_manifest.py
+  action: Modify
+  purpose: 'Ensure "scripts/settings/**" is in the pre_globs of validate_differential_gate_baseline, validate_graduated_rerun_plan_readers,
+    validate_hermeticity_flags and validate_verification_registry: the resolver''s function-level import of scripts.settings
+    enters their import closure (validate_pre_glob_closure follows nested imports). rec-6302''s build, which lands first,
+    adds the same glob to the same four Entries, so on the rebased base this row is normally a no-op; if a glob is missing,
+    stop and tell the coordinator before adding it (the breadth note in context). Nothing else changes.'
+- file: scripts/checks/deps/_manifest.py
+  action: Modify
+  purpose: 'Ensure "scripts/settings/**" is in validate_presubmit_tool_pin_escalation''s pre_globs, for the same reason and
+    on the same terms as the row above. Nothing else changes.'
+bundled_recommendations:
+- rec-6327
+followon_recs: []
+infrastructure_dependencies:
+- 'Lambda: scripts/aws_profile.py is in nine manifests. On merge the deploy gate redeploys two channels: prod (PROD_SOURCE_PATHSPECS
+  names scripts/aws_profile.py: data-pipeline) and ducklake (src/common/ducklake_*.py matches the reader client: every ducklake_*
+  function). The telemetry-content channel watches only its own paths (deploy_gate pathspecs --channel telemetry-content),
+  so it does not fire on this merge. Its active ducklake_telemetry_content_reader bundles scripts/aws_profile.py, and Decision
+  272''s Coverage says a plan touching only shared modules still owes Decision 79''s deploy step while rec-5333 is open, so
+  VP step 6 dispatches deploy-telemetry-content.yml (force) and the operator approves its telemetry-content-deploy Environment:
+  an admin step that needs the operator''s words naming it. No Terraform or IAM change.'
+acceptance_criteria:
+- With no explicit name and no AWS_PROFILE, resolve_aws_profile() returns clouds.aws.profile from the settings layers (rec-6327's
+  acceptance node passes); explicit and AWS_PROFILE still win; an unset setting gives None.
+- An admin profile name from the project file, the clone file or OTL_AWS_PROFILE raises AdminProfileRefused; an admin name
+  in AWS_PROFILE is returned.
+- In Lambda nothing from scripts.settings, scripts.paths or yaml is imported; no packaged module imports them at module top.
+- The capture pin signs under the configured profile whatever AWS_PROFILE names, and an unset or admin setting is CaptureUnavailable
+  credential_error.
+- DEFAULT_SSO_PROFILE and the reader client's two default= literals are gone; the merge's ducklake and prod deploys succeed
+  and a live reader read in an agent session resolves through the setting.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The resolver, capture-pin and setting test modules pass, rec-6327's acceptance node included.
+  command: bin/venv-python -m pytest tests/test_aws_profile.py tests/telemetry_capture/test_capture_profile.py tests/settings/test_aws_profile_setting.py
+    tests/common/ducklake_reader_client/test_transport_selection.py -q && bin/venv-python -m pytest tests/test_aws_profile.py::test_profile_name_comes_from_the_setting -q && echo UNITS-OK
+  expected: Both runs pass and the marker prints last.
+  hermetic: true
+  expected_literals:
+  - UNITS-OK
+  fix_if: A node fails; fix the resolver, the pin or the fixture project, never the assertion (Decision 235).
+  graduation: graduate
+  graduation_check_id: aws-profile-resolver-reads-setting-units
+- step: 2
+  phase: pre-deploy
+  action: The fast-tier closure auditor finds every gated Entry's pre_globs covering its import closure, the resolver's new
+    reach into scripts.settings included.
+  command: bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as v; f=[];
+    v(f); print('CLOSURE-OK' if not f else f)"
+  expected: CLOSURE-OK prints.
+  hermetic: true
+  expected_literals:
+  - CLOSURE-OK
+  fix_if: An Entry is named; add scripts/settings/** to that Entry's pre_globs in its domain manifest.
+  graduation: waive
+  graduation_waiver_reason: duplicates the registered validate_pre_glob_closure check, which already runs in the fast tier
+- step: 3
+  phase: pre-deploy
+  action: Every active Lambda artifact stages and imports its handlers without scripts.settings in the zip.
+  command: bin/venv-python -m scripts.lambda_manifest --check-bundles && echo BUNDLES-OK
+  expected: The bundle check exits 0 and the marker prints last.
+  hermetic: true
+  expected_literals:
+  - BUNDLES-OK
+  fix_if: A handler import fails; an aws_profile import reached module top -- move it back inside the function.
+  graduation: waive
+  graduation_waiver_reason: duplicates the registered validate_lambda_bundle_completeness check, which already runs in the
+    full tier
+- step: 4
+  phase: pre-deploy
+  action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off
+    (handoff_policy), started in the background from the top-level session with a 2 h limit.
+  command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result
+    --verify-head
+  expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+  fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is
+    blocked, never a warning.
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: it is the full-tier hand-off gate itself; a graduated check that runs the full tier would recurse
+    into the tier that runs it
+- step: 5
+  phase: post-deploy
+  action: 'The first deploy-ducklake-lambdas.yml and deploy-prod-lambdas.yml runs whose deployed head contains the merge
+    commit concluded success. Both channels deploy the last-green batch head after CI (Decision 254 cl.5), so export MERGE_SHA,
+    then from each workflow''s first such run (git merge-base --is-ancestor MERGE_SHA <run head_sha>) export DUCKLAKE_HEAD,
+    DUCKLAKE_CONCLUSION, PROD_HEAD and PROD_CONCLUSION. A run''s success includes its smoke jobs, which are the per-Lambda
+    smoke evidence (Decision 79): the prod channel''s smoke job (the workflow-dispatcher invoke of the prod function), and the maintenance, telemetry-twin and
+    serving smoke gates in the ducklake channel. Then, in an agent session with AWS_PROFILE unset, the resolver returns the
+    setting''s value and a reader read succeeds through it.'
+  command: 'git merge-base --is-ancestor "$MERGE_SHA" "$DUCKLAKE_HEAD" && git merge-base --is-ancestor "$MERGE_SHA" "$PROD_HEAD"
+    && test "$DUCKLAKE_CONCLUSION" = success && test "$PROD_CONCLUSION" = success && env -u AWS_PROFILE bin/venv-python
+    -c "from scripts.aws_profile import configured_profile, resolve_aws_profile; from src.common.ducklake_reader_client import
+    fetch_recs_by_ids, make_reader; assert resolve_aws_profile() == configured_profile() is not None; rows, missing = fetch_recs_by_ids(make_reader(),
+    [''rec-6317'']); assert rows and not missing; print(''LIVE-OK'')"'
+  expected: Both heads contain the merge commit, both conclusions read success and LIVE-OK prints.
+  hermetic: false
+  fix_if: A deploy run failed -- follow docs/contracts/deploy-paths.yaml's code-deploy recovery; the live read fails -- check
+    session_start_aws and the setting's value, never set AWS_PROFILE to make it pass.
+  graduation: waive
+  graduation_waiver_reason: a one-time post-deploy read of this merge's deploy runs and a live AWS call; standing checks cannot
+    reach AWS
+  after_merge: true
+  after_merge_due_days: 2
+  after_merge_reason: The channels deploy the last-green head after the merge's CI run completes.
+- step: 6
+  phase: post-deploy
+  action: 'After the operator''s words naming this deploy, an agent dispatches deploy-telemetry-content.yml on main with force
+    true (export RUN_ID); the operator approves its telemetry-content-deploy Environment; the run''s deploy and record jobs
+    succeed and the deploy job reads back the live CodeSha256 equal to the built digest (Decision 154). Its head contains
+    the merge commit (export RUN_HEAD).'
+  command: 'git merge-base --is-ancestor "$MERGE_SHA" "$RUN_HEAD" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/jobs?per_page=20"
+    --jq ''.jobs[] | [.name, .conclusion] | @tsv'' && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" > /tmp/content-run.zip
+    && unzip -p /tmp/content-run.zip | grep -q ''OK readback: live CodeSha256 equals the built digest'' && echo readback_ok'
+  expected: The run's head contains the merge commit, its deploy and record jobs read success, and readback_ok prints.
+  hermetic: false
+  fix_if: The run waits for approval -- ask the operator to approve it by name (an admin step); a readback mismatch -- stop
+    and find the cause, never redeploy by hand.
+  graduation: waive
+  graduation_waiver_reason: a one-time operator-gated deploy of this merge; standing checks cannot dispatch or approve a deploy
+  after_merge: true
+  after_merge_due_days: 7
+  after_merge_reason: The content channel deploys only main commits, after the operator approves the run.
+test_obligations:
+- source: scripts/aws_profile.py
+  behavior: the profile name comes from clouds.aws.profile when no explicit name or AWS_PROFILE is set
+  verification_step: 1
+  test_selector: tests/test_aws_profile.py::test_profile_name_comes_from_the_setting
+  red_green_expectation: red before (the constant answers, from_setting is never read), green after
+- source: scripts/aws_profile.py
+  behavior: an admin profile name from a settings layer is refused
+  verification_step: 1
+  test_selector: tests/test_aws_profile.py::test_admin_name_from_a_settings_layer_is_refused
+  red_green_expectation: red before (no refusal), green after
+- source: scripts/telemetry_capture/transport.py
+  behavior: the capture pin signs under the configured profile
+  verification_step: 1
+  test_selector: tests/telemetry_capture/test_capture_profile.py::TestCaptureSignsAsPlatformDev::test_capture_pins_the_configured_profile
+  red_green_expectation: red before (the pin is the constant), green after
+- source: tests/settings/test_aws_profile_setting.py
+  behavior: the constant-equals-setting node is deleted with the constant (planned change, Decision 235)
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_setting.py::test_profile_row_is_a_project_setting
+  red_green_expectation: green before and after; the deleted node has nothing left to hold equal
+- source: scripts/checks/verification/_manifest.py
+  behavior: every gated Entry the resolver reaches globs scripts/settings/**, so a settings change still runs it in the fast tier
+  verification_step: 2
+  command: bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as v; f=[];
+    v(f); print('CLOSURE-OK' if not f else f)"
+  red_green_expectation: red before when the base lacks the glob (the closure auditor names the Entry), green after
+- source: src/common/ducklake_reader_client.py
+  behavior: with no profile given and no AWS_PROFILE, the reader client signs under the configured profile
+  verification_step: 1
+  test_selector: tests/common/ducklake_reader_client/test_transport_selection.py::test_api_route_url_resolves_a_profile_when_none_is_given
+  red_green_expectation: red before (the literal default answers agent_platform, never from_setting), green after
+- source: scripts/checks/deps/_manifest.py
+  behavior: validate_presubmit_tool_pin_escalation globs scripts/settings/**, so a settings change still runs it in the fast
+    tier
+  verification_step: 2
+  command: bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as v; f=[];
+    v(f); print('CLOSURE-OK' if not f else f)"
+  red_green_expectation: red before when the base lacks the glob (the closure auditor names the Entry), green after
+constraints:
+- No rescue agents or workaround loops (Decision 55).
+- Builds after rec-6326's build merges (the row is kind project and ontheloop/project.yaml holds clouds.aws.profile) and
+  after rec-5587's and rec-6302's builds (coordinator order); rec-6328 and rec-6329 build after this one.
+- The Lambda short-circuit stays the first statement and imports nothing; no module-top import of scripts.settings, scripts.paths
+  or yaml in scripts/aws_profile.py.
+- Leave every other default= literal and the five direct AWS_PROFILE readers alone (rec-6328 and rec-6330); the registry
+  row stays as rec-6326 left it (rec-6329 resolves it).
+- Never weaken an assertion to pass (Decision 235); the one deleted node gets a planned-change disposition.
+context:
+- 'Primary rec rec-6327 (split of rec-6317; chain A rec-6326 -> B this -> C rec-6328 -> D rec-6329; follow-on rec-6330).
+  Approach and consults: /mnt/project-files/project-settings-move/rec-6317/APPROACH.md, advisor-brief/ADVICE.md. Operator
+  "write the plan" covers every child.'
+- 'Settings-layer failures under environment credentials give None (rec-6327 left the choice open): an agent host''s placeholder
+  credentials still need the name, so the loader is read in that branch, and a hosted runner gets the same None as today
+  when the read fails. Decided with notice.'
+- 'Deploy channels (verified with scripts.ci.deploy_gate pathspecs): prod names scripts/aws_profile.py; ducklake names src/common/ducklake_*.py;
+  telemetry-content names neither, so the content reader ships through a dispatched, operator-approved run (VP step 6), as
+  rec-6327''s context expected.'
+- 'Kept: graduated shard aws-profile-test-ignores-host-shared-config (tests/test_aws_profile.py; its node is untouched).'
+- 'NEAR_CAP: src/common/ducklake_reader_client.py is 497 of 500 SLOC; this plan only removes two keyword arguments and edits
+  a docstring, so its SLOC does not grow. PLAN-settings-job-cap-and-transport and PLAN-telemetry-planning-cost-reads also
+  scope it: whichever builds second rebases.'
+- 'Decision 235 cl.1: deleting test_resolver_constant_equals_the_setting is named here and in rec-6326''s operator-approved
+  Decision text (cl.3: the test holds the constant equal to the setting until rec-6327 lands); the operator''s "write the
+  plan" covers every rec-6317 child.'
+- 'rec-6326''s Decision (number assigned at its build) amends Decision 224 cl.3 so AWS_PROFILE may win; it is not in DECISIONS.md
+  yet, so this plan cites 224 and the build reads the amended text after rebasing.'
+- 'Decision scout r3 FLAGS_FOUND (fp v1:b26dfc23): Decision 224 NOTE (as amended by rec-6326''s Decision), pinned_profile()
+  departs from the amended order -> the carve-out line below. r2 (fp v1:71f60669): Decision 79 WARN, the content reader bundles scripts/aws_profile.py and
+  Decision 272''s Coverage keeps its deploy step owed while rec-5333 is open -> VP step 6. r1 (fp v1:954c91af) Decision 292
+  NOTE, a module-location root on a shipping path -> load() uses the resolver''s order. CITE 79, 224, 235, 254, 256, 272,
+  283, 295, 301. Decisions triaged: 256 of 256. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.3 3/5.'
+- 'Carve-out: pinned_profile() is the one setting reader outside the amended order (AWS_PROFILE over the setting). Capture
+  keeps today''s rule, the ambient AWS_PROFILE is not honoured (test_capture_profile.py::TestCaptureSignsAsPlatformDev::test_admin_ambient_profile_is_not_honoured),
+  because capture signs under the shared name whatever profile a session chose, and it is no protected action, the only
+  reason the amendment gives for AWS_PROFILE to win. resolve_aws_profile() follows the amended order.'
+- 'red_overlap (main 771ccccc): verdict blocked by SLO-breached red rec-6261 (transcript ingest attempt accounting), which
+  shares no scope file. Deferral: this plan repairs no red; the build re-runs red_overlap and follows red-main-recovery.yaml
+  halt rules at merge time.'
+- 'Unbuilt plans on the same files (whichever builds second rebases): PLAN-settings-job-cap-and-transport (rec-6302, both
+  manifests, reader client; builds first), PLAN-aws-profile-project-setting (rec-6326, the setting test; builds first),
+  PLAN-telemetry-planning-cost-reads (reader client), PLAN-bootstrap-trusted-pr-plan and PLAN-verification-registry-home
+  (verification manifest).'
+- 'selection_budget: breadth_waived, declared on measurement (rec-5587 and rec-6217 precedent). The full scope predicts a breach
+  (525 selected, 624-2405 s against 1110 s), measured at 1430 s with CI flags (-n auto --cov=src), all of it from the two
+  manifest rows. rec-6302 now precedes rec-6327 (dependency recorded) and its build adds the same globs, so this build edits
+  neither manifest: its selection (336, predicted 476-1843 s) measured at 779 s, under the allowance. If rec-6302 has not
+  added a glob, the build adds it and the breach is real: stop and tell the coordinator.'
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+- rec-6326's, rec-5587's and rec-6302's builds merged
+execution_steps:
+- 'Precondition: rec-6326''s build has merged (ontheloop/project.yaml holds clouds.aws.profile; the row is kind project),
+  and rec-5587''s and rec-6302''s builds have merged. Rebase onto main. If any has not, stop and tell the coordinator.'
+- 'scripts/aws_profile.py: sentinel default, configured_profile(), admin_profile_names(), AdminProfileRefused; delete DEFAULT_SSO_PROFILE.'
+- 'scripts/telemetry_capture/transport.py and src/common/ducklake_reader_client.py: the pin and the two defaults.'
+- 'Tests: the new nodes; delete the constant-equals-setting node with its planned-change disposition.'
+- 'Execute the Verification Plan pre-deploy steps; loop until pass (Decision 55).'
+- Full tier per handoff_policy; code review on the final head (verdict lane per gates.code_reviewer.verdict_source); merge
+  under the coordinator's standing authorisation. Resolves rec-6327 on the build merge.
+- 'Build note: after rebasing on rec-6326''s build, re-read its ratified Decision clause 2; if it does not admit a caller
+  that never reads AWS_PROFILE, stop and tell the coordinator (the capture-pin carve-out in context needs a stated exception
+  on that Decision, gated wording).'
+- 'After merge: step 5 (deploy runs and live read); then ask the coordinator to get the operator''s words naming the content
+  deploy, dispatch it and run step 6.'
+- 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the constant and the literal defaults return, and the deploy gate redeploys the same two
+  channels with the reverted files.
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:954c91afa59b2261b96ec368ba2afb0b7974ce05dd07bc2f549b4c2e7fef3db4
+- gate: decision-scout
+  round: 2
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:71f60669d8cad568d452dcd98deeed0a064729bd6e7606849b0ad436249bacc2
+- gate: decision-scout
+  round: 3
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:b26dfc2365b3b19512f1a573ec1e70f6ae6a5815e7bbd141c91c612f6f2cd0c8
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/155249887226
+  blocking: 2
+  nits: 7
+  findings:
+  - {id: '12k:verification_plan[step 5].command', severity: blocking, origin: mechanical, anchor: 'verification_plan[step 5].command', subject: 'Gated step named the bundled rec; the live read now fetches rec-6317', disposition: fixed}
+  - {id: '5d:verification_plan[step 5].expected', severity: blocking, origin: mechanical, anchor: 'verification_plan[step 5].expected', subject: 'Outcome unreachable while the command named the bundled rec; same fix', disposition: fixed}
+  - {id: '5b:scope[scripts/aws_profile.py].purpose', severity: nit, origin: mechanical, anchor: 'scope[scripts/aws_profile.py].purpose', subject: 'Uncited Decision 305 parenthetical dropped from the transport row', disposition: fixed}
+  - {id: '5d:tests/test_aws_profile.py', severity: nit, origin: judgement, anchor: tests/test_aws_profile.py, subject: 'Row notes the default-less nodes now read the checkout project file', disposition: fixed}
+  - {id: '5d:scope[scripts/aws_profile.py].purpose#resolved', severity: nit, origin: judgement, anchor: 'scope[scripts/aws_profile.py].purpose', subject: 'configured_profile unwraps Resolved; empty value is unset (new node)', disposition: fixed}
+  - {id: '6:context[Carve-out]', severity: nit, origin: judgement, anchor: 'context[Carve-out]', subject: 'Build re-reads the ratified clause 2 and stops if it admits no carve-out', disposition: fixed}
+  - {id: '12l:closes_criteria', severity: nit, origin: mechanical, anchor: closes_criteria, subject: 'Phase wording already states no criterion closes; kept', disposition: build-note}
+  - {id: '12o:verification_plan[step 2]', severity: nit, origin: judgement, anchor: 'verification_plan[step 2]', subject: 'Step kept to name the closure gate for the build', disposition: build-note}
+  - {id: '12b:infrastructure_dependencies', severity: nit, origin: judgement, anchor: infrastructure_dependencies, subject: 'Prod smoke claim reworded to the workflow-dispatcher invoke (VP step 5 action)', disposition: fixed}
