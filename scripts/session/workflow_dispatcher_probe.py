@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.personas import app_token, override
+from scripts.settings import load
 from src.data.handlers import github_app_token
 from src.data.handlers.workflow_dispatcher_handler import TOKEN_PERMISSIONS, load_register
 
@@ -39,7 +40,7 @@ _DNF_LINE = "sudo dnf install -y python3.12 python3.12-pip"
 
 
 def _region() -> str:
-    return (_REPO_ROOT / "config" / "aws-region").read_text(encoding="utf-8").strip()
+    return str(load(_REPO_ROOT).get("clouds.aws.region").value)
 
 
 def _read_pem(parameter: str, profile: str | None) -> str:

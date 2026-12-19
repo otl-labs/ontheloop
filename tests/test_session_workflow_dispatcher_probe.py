@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from scripts.session import workflow_dispatcher_probe as probe
+from scripts.settings import load
 from src.data.handlers import github_app_token as gat
 
 KEY = "/secret/agent-platform-workflow-dispatcher-app-key"
@@ -63,7 +64,7 @@ def test_token_reaches_child_only_through_env(wired: dict[str, Any], capsys: pyt
     assert _main() == 0
     aws_cmd, aws_kwargs = wired["runs"][0]
     assert aws_cmd[:4] == ["aws", "ssm", "get-parameter", "--name"] and "--with-decryption" in aws_cmd
-    assert aws_cmd[aws_cmd.index("--region") + 1] == (_REPO / "config/aws-region").read_text().strip()
+    assert aws_cmd[aws_cmd.index("--region") + 1] == load(_REPO, env={}).get("clouds.aws.region").value
     assert "--profile" not in aws_cmd and aws_kwargs["capture_output"] is True
     child_cmd, child_kwargs = wired["runs"][1]
     assert child_cmd[0] == sys.executable and "env:GH_TOKEN" in child_cmd

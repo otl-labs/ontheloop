@@ -52,6 +52,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/misc/_persona_verdict_floor.py",
             "scripts/personas/keyed_sequence.py",
             "scripts/checks/ci_guards/validate_project_region.py",
+            "scripts/settings/**",
             "docs/contracts/inference-provider.yaml",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",

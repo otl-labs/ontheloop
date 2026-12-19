@@ -495,7 +495,8 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             ".github/**",
             "terraform/**",
-            "config/aws-region",
+            "ontheloop/project.yaml",
+            "docs/contracts/project-configuration.yaml",
             "scripts/checks/ci_guards/validate_project_region.py",
             *CHECKS_TOP_GLOBS,
         ),
