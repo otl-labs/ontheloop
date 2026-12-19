@@ -27,9 +27,11 @@ scope:
       signature and return shape unchanged. A step(name, argv, timeout) helper runs one apply() action and, on a non-zero
       return, prints one line EGRESS-FLOOR step=<name> FAIL rc=<n> stderr=<last 300 characters of stderr, newlines
       replaced by spaces>. Every sh() call in apply() and docker_restart() whose return code decides ok (systemctl
-      daemon-reload, stop and start, docker network create, docker pull) goes through step(); useradd keeps its own 0-or-9
-      rule and docker network rm stays unchecked. The iptables chains and jumps (egress_floor.py, out of scope) and the
-      file writes stay as they are; a failure there prints no step= line and step 5 reports it as unexplained. (b) docker_restart(), after starting docker.service, calls wait_dockerd(): it polls docker version --format
+      daemon-reload, stop and start, docker network create, docker pull) goes through step(), with step names from
+      [a-z_] only: daemon_reload, stop, socket_start, service_start, reset_failed, unit_start, teardown_start,
+      network_create, pull; useradd keeps its own 0-or-9 rule and docker network rm stays unchecked. The iptables chain
+      and jump helpers (_chains and _jump_at in this file, base._chain and base._jump in egress_floor.py) and the file
+      writes stay as they are; a failure there prints no step= line and step 5 reports it as unexplained. (b) docker_restart(), after starting docker.service, calls wait_dockerd(): it polls docker version --format
       {{.Server.Version}} every DOCKERD_POLL (2 s) until it returns 0 with a non-empty version or DOCKERD_WAIT (60 s) has
       passed, and prints EGRESS-FLOOR dockerd answered after=<seconds>s or EGRESS-FLOOR dockerd no-answer
       result=<Result> active=<ActiveState> sub=<SubState> restarts=<NRestarts> (systemctl show docker.service) followed by
@@ -49,7 +51,8 @@ scope:
   - file: tests/personas/test_egress_floor_container.py
     action: Modify
     purpose: >-
-      New nodes with a fake run() and a fake clock (no real sleep):
+      New nodes patch F.run with monkeypatch's default raising=True (so on main, which has no run(), each is a clean
+      AttributeError red and apply() never reaches a real subprocess) and a fake clock (no real sleep):
       test_apply_waits_for_dockerd_retries_the_pull_and_prints_the_failed_step (rec-6012's acceptance: dockerd answers on
       the third poll, the pull fails twice then succeeds, apply() returns True, the two pull FAIL lines print with their
       stderr tail and the pull ran three times);
@@ -57,7 +60,8 @@ scope:
       the no-answer line carries result=, active=, sub=, restarts=, at most 10 journal lines print, apply() returns False);
       test_a_start_limit_hit_is_reset_once_and_restarted (first service start rc 1, Result start-limit-hit: one
       reset-failed, one restart, one more wait; when the second start returns 0 and the daemon answers apply() returns
-      True; when the second wait also ends start-limit-hit it is not reset again and apply() returns False);
+      True; when the second wait also ends start-limit-hit it is not reset again and apply() returns False; first start
+      rc 1 with Result exit-code while docker version answers: no reset-failed call and apply() returns False);
       test_other_systemd_results_are_not_retried (Result exit-code: no reset-failed call);
       test_the_pull_stops_after_three_attempts (three failures: exactly three pulls, apply() returns False);
       test_step_lines_cap_and_flatten_the_stderr_tail (multi-line stderr over 300 characters prints as one line of 300).
@@ -136,10 +140,13 @@ verification_plan:
     command: >-
       : "${HEAD:?set HEAD to the build PR head sha}" && R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict-egress-probe.yml/runs?head_sha=$HEAD&per_page=5"
       --jq '.workflow_runs[0].id') && J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs?per_page=50" --jq
-      '.jobs[] | select(.name == "egress-container") | .id') && gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs |
-      grep -E 'EGRESS-FLOOR (dockerd answered after=|PASS)'
+      '.jobs[] | select(.name == "egress-container") | "\(.id):\(.conclusion)"') && [ "${J##*:}" != cancelled ] &&
+      L=$(gh api repos/otl-labs/ontheloop/actions/jobs/${J%%:*}/logs) && printf '%s\n' "$L" | grep -q 'EGRESS-FLOOR
+      dockerd answered after=' && printf '%s\n' "$L" | grep -q 'EGRESS-FLOOR PASS' && ! printf '%s\n' "$L" | grep -q
+      'EGRESS-FLOOR FAIL ' && printf '%s\n' "$L" | grep -E 'EGRESS-FLOOR (dockerd answered after=|PASS)'
     expected: >-
-      two lines, EGRESS-FLOOR dockerd answered after=<n>s and EGRESS-FLOOR PASS; an AWS placement fails later at the
+      exit 0 and two lines, EGRESS-FLOOR dockerd answered after=<n>s and EGRESS-FLOOR PASS, with no EGRESS-FLOOR FAIL
+      line; a cancelled job (the probe's 15 min timeout) exits 1 and is re-run, never a pass; an AWS placement fails later at the
       self-check (rec-6364) and does not change this read, which covers the floor step only.
     fix_if: >-
       no answered line - the wait is not wired into docker_restart; EGRESS-FLOOR FAIL with a printed cause - read it and
@@ -161,10 +168,10 @@ verification_plan:
       select(.name == "Lay the container egress floor") | .conclusion][0])"'); do T=$((T+1)); L=$(gh api
       repos/otl-labs/ontheloop/actions/jobs/${J%%:*}/logs | grep -E 'EGRESS-FLOOR (dockerd|step=|check=apply|FAIL )');
       C=${J##*:}; if [ "$C" = failure ]; then F=$((F+1)); if printf '%s\n' "$L" | grep -qE 'EGRESS-FLOOR (dockerd
-      no-answer result=|step=[a-z_]+ (attempt=[0-9]+ )?FAIL rc=|FAIL not-root)'; then :; elif printf '%s\n' "$L" | grep
+      no-answer result=|step=[a-z][a-z0-9_-]* (attempt=[0-9]+ )?FAIL rc=|FAIL not-root)'; then :; elif printf '%s\n' "$L" | grep
       -q 'EGRESS-FLOOR check=apply ok' && printf '%s\n' "$L" | grep -q 'EGRESS-FLOOR FAIL '; then V=$((V+1)); else
       BAD=$((BAD+1)); echo "UNEXPLAINED job=${J%%:*}"; fi; else if printf '%s\n' "$L" | grep -q 'EGRESS-FLOOR dockerd
-      reset-failed'; then RS=$((RS+1)); elif printf '%s\n' "$L" | grep -qE 'step=[a-z_]+ FAIL rc='; then BAD=$((BAD+1));
+      reset-failed'; then RS=$((RS+1)); elif printf '%s\n' "$L" | grep -qE 'step=[a-z][a-z0-9_-]* FAIL rc='; then BAD=$((BAD+1));
       echo "UNEXPLAINED-PASS job=${J%%:*}"; fi; printf '%s\n' "$L" | grep -q 'step=pull attempt=' && RP=$((RP+1)); fi; done; done;
       echo "floor_steps=$T floor_failures=$F verify_failures=$V recovered_reset=$RS recovered_pull=$RP unexplained=$BAD";
       [ "$T" -gt 0 ] && [ "$BAD" -eq 0 ]
@@ -224,7 +231,7 @@ context:
   - "Cause inferred, not verified: docker.service's systemd start limit after harden-runner's own docker restart about 7 s earlier; systemctl start returned within a second and no pull traffic followed. Part (c) acts only on a printed start-limit-hit Result; any other cause prints and stays a FAIL, and step 5 reads which."
   - "Owning code: scripts/personas/egress_floor_container.py from PLAN-persona-verdict-container-egress (rec-5549, closed). One plan, one rec: rec-6012 gets its own plan, not an amendment of an implemented plan."
   - "Calibration windows: code_reviewer and decision_scout rows read calibrating on origin/main; neither row's reset_sources names this file, the floor runs from the main checkout (not a persona image input, config/persona_image.yaml unchanged) and is not a lane definition, so no window restarts."
-  - "Size: egress_floor_container.py 511 lines, about 426 SLOC, unregistered (500 limit); this adds about 55 (the wait, the reset, the bounded pull and step() routing), to about 481."
+  - "Size: egress_floor_container.py 511 lines, about 426 SLOC, unregistered (500 limit); this adds about 60-65 (the wait, the reset, the bounded pull and step() routing), to about 486-491; the build measures SLOC right after the source change, before the tests. Worst case the floor now takes about 17 min (two 60 s waits, three 300 s pulls, two 10 s backoffs): inside the run jobs' 75 min, over the probe job's 15 min, so a cancelled probe job is a re-read (step 4), never a pass."
   - "Related, not bundled: rec-6297 and rec-5962 (Low, parked) edit the same file's IMAGE_FILE and PROVIDERS; PLAN-persona-entry-egress-onto-resolver (rec-5962, unbuilt) scopes both files too, and whichever builds second rebases. rec-6364 is the AWS root fix."
   - "red_overlap 2026-12-19 (main 40e68f5e): blocked by halt rule 1, slo_breached rec-6361 (telemetry arrival red, config/telemetry/arrival.yaml, 27 h against the 4 h SLO); this plan bundles no ci_rca red, so overlap is never reached. Deferral: the plan PR proceeds, but the build is not dispatched while rec-6361 stays open past its SLO; it re-runs red_overlap --plan before starting and waits at handoff until it clears (Decision 226, red-main-recovery.yaml slo_clock)."
   - "Graduated shards kept unchanged: persona-verdict-fallback-run-units and persona-verdict-fixture-run-guards name tests/personas/test_egress_floor_container.py nodes this plan leaves as they are; the new nodes join this plan's own shard (VP 1)."
@@ -232,6 +239,7 @@ gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:04c2395f3bc2b7f651afa828cd02e85e2ec527aad7475e71c10e233058b62dbb"}
   - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 5, nits: 3, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155970157880", findings: [{id: "5d:scope[1].purpose", severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "pinned-digest node's fake also answers the docker version poll; clock faked", disposition: fixed}, {id: "5d:verification_plan[step=5]", severity: blocking, origin: judgement, anchor: "verification_plan[step=5]", subject: "step 5 counts verify() failures and not-root separately; apply() routes every rc-read sh() through step()", disposition: fixed}, {id: "11:acceptance_criteria[4]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[4]", subject: "criterion restated to match step 5's classification", disposition: fixed}, {id: "9:context[9]", severity: blocking, origin: judgement, anchor: "context[red_overlap]", subject: "deferral restates halt rule 1; build not dispatched while rec-6361 is past SLO", disposition: fixed}, {id: "12l:closes_criteria", severity: blocking, origin: judgement, anchor: closes_criteria, subject: "phase says no exit criterion closes (c7 met)", disposition: fixed}, {id: "12o:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "graduation waive citing the scripts.validate recursion refusal", disposition: applied-wording}, {id: "12n:tests/personas/test_egress_floor_container.py", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "test-file growth estimated 100-120 SLOC; crossing returns for an amendment", disposition: applied-wording}, {id: "12c:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5].expected", subject: "floor_steps=0 exits 1 and is a re-read, not a pass", disposition: applied-wording}]}
   - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 1, nits: 6, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155974743861", findings: [{id: "11:acceptance_criteria", severity: blocking, origin: judgement, anchor: "scope[0].purpose", subject: "return rule after a reset pinned (reset replaces the first starts); reset node asserts recovery; new acceptance criterion; step 5 flags a passed step with a non-pull FAIL line", disposition: fixed}, {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: closes_criteria, subject: "no change; phase already records why closes_criteria is empty", disposition: build-note}, {id: "12n:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "source estimate 60-65 SLOC with the return-for-amendment crossing rule", disposition: applied-wording}, {id: "5c:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "pull FAIL line spelled with rc= and stderr=", disposition: applied-wording}, {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "AWS placement is a re-run, not a failed criterion", disposition: applied-wording}, {id: "12c:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].expected", subject: "authenticated gh and call volume stated", disposition: applied-wording}, {id: "6:item_outcomes.not_pipeline_reason", severity: nit, origin: judgement, anchor: "constraints[1]", subject: "operator sign-off named as Decision 299 cl.1 human confirmation", disposition: applied-wording}]}
+  - {gate: plan-critique, round: 3, verdict: REVISE, blocking: 1, nits: 7, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155980295896", findings: [{id: "5d:verification_plan[step=4].command", severity: blocking, origin: judgement, anchor: "verification_plan[step=4].command", subject: "step 4 reads the log once, requires both lines and no FAIL line, and refuses a cancelled job", disposition: fixed}, {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "chain and jump helpers attributed to both files", disposition: applied-wording}, {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "step names fixed in scope (a); step 5 regexes accept [a-z][a-z0-9_-]*", disposition: applied-wording}, {id: "5d:test_obligations[0].red_green_expectation", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "new nodes patch F.run with raising=True; red on main is a clean AttributeError", disposition: applied-wording}, {id: "12c-1:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "reset node also asserts no-reset non-zero start rc fails", disposition: applied-wording}, {id: "10:scope[0].purpose", severity: nit, origin: judgement, anchor: "context[Size]", subject: "worst-case ~17 min stated; cancelled probe job is a re-read", disposition: applied-wording}, {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "untraced recs and config; no change", disposition: build-note}, {id: "12n:scripts/personas/egress_floor_container.py", severity: nit, origin: judgement, anchor: "context[Size]", subject: "size figures reconciled to 60-65; measure SLOC after the source change", disposition: applied-wording}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
