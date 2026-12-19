@@ -1,0 +1,246 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+implementation_declared: true
+slug: reader-busy-retry
+intent: >-
+  A busy DuckLake reader no longer aborts a read: the shared reader client retries a throttled call (HTTP 429, or the
+  API Gateway default 500 that a Lambda concurrency throttle surfaces as) and a dropped proxy connection with jittered
+  backoff, and names the verb and the busy cause when it finally gives up, so dual-run and transcript read-backs finish
+  under concurrent readers (rec-5913).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-reader-busy-retry.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5913 (Medium, ws-agents-in-github). No tier_item is targeted and no
+  exit criterion closes.
+closes_criteria: []
+cites: [dec:128, dec:239, dec:55, dec:79]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_reader_retry.py
+    action: Create
+    purpose: >-
+      The reader's busy classification and schedule, kept out of the client (491 of 500 SLOC). BUSY_MAX_ATTEMPTS = 6;
+      is_busy(status, body) is true for 429, and for 500 whose parsed body equals {"message": "Internal server error"}
+      exactly (API Gateway's default answer, never the reader's own {"ok": false, ...} 500s, which stay loud and
+      unretried); busy_delay(attempt, rng) takes the zero-based retry index 0-4 (five sleeps between six
+      attempts) and returns min(30, 2 ** attempt) * rng.uniform(0.5, 1.0) seconds (full jitter, so concurrent readers
+      spread out): 15.5-31 s of sleep in all, so a read's worst case is six posts at the existing 180 s timeout plus
+      that sleep; retryable_connection_error(exc) is true for a requests ConnectionError
+      (ProxyError, RemoteDisconnected-style protocol errors and ConnectTimeout included; safe to repeat because every
+      reader verb is an idempotent read, even when the reader already ran) except SSLError, and false for
+      every Timeout that is not a ConnectTimeout (a ReadTimeout may have run the read); a ChunkedEncodingError (a connection dropped mid-body) is not a ConnectionError and is deliberately left unretried. The module imports no
+      requests or boto3 at module scope (function-scope imports only) and never imports the client, so the client can
+      import it at module scope without a cycle. The exact gateway body rests on AWS's default INTEGRATION_FAILURE
+      response; VP 5 is its live proof.
+    new_imports: []
+  - file: src/common/ducklake_reader_client.py
+    action: Modify
+    purpose: >-
+      _invoke: a busy answer (ducklake_reader_retry.is_busy) and a connection error that
+      ducklake_reader_retry.retryable_connection_error accepts (a dropped proxy connection or ConnectTimeout; reads are
+      idempotent) retry on the busy schedule up to BUSY_MAX_ATTEMPTS, beside and independent of the unchanged
+      502/503/504 schedule; SSLError and ReadTimeout are not retried and propagate as today. A persistent ConnectionError now reaches is_reader_unavailable's degraders after the busy budget (six attempts plus 15.5-31 s of sleep) instead of after one attempt. Each busy retry logs one
+      WARNING whose text contains "reader busy" and names the action, verb, status and attempt; each connection retry
+      logs one WARNING containing "reader connection dropped". When the busy budget is spent on a status answer the client raises new
+      ReaderBusyError (subclass of ReaderInvokeError, status kept): for 429 its message says "reader busy (429)"; for the
+      gateway default 500 it says "reader busy or gateway integration failure (API Gateway default 500; rec-6277 puts
+      the integration status in the body)", never a bare "busy" (Decision 55). When the budget is spent on a
+      ConnectionError the client re-raises that ConnectionError unchanged, so Decision 155 cl.2's
+      is_reader_unavailable still classifies a persistent dropped connection as transient. ReaderInvokeError gains an optional
+      keyword verb (default None, so existing four-positional constructions still work); when verb is set the message
+      carries "verb '<verb>'" between the action and "failed (HTTP N)", which stays intact, and when it is None the
+      message is unchanged. Every raise in _invoke (ReaderInvokeError, ResponseTooLargeError, ReadDeadlineExceededError,
+      ReaderBusyError) passes verb=payload.get("verb"). _READER_TRANSIENT_STATUS stays {502, 503, 504} (the writer set and the
+      portal classifier are pinned to it). Net SLOC must stay at or under 500.
+    new_imports: [src.common.ducklake_reader_retry]
+  - file: tests/common/test_ducklake_reader_retry.py
+    action: Create
+    purpose: >-
+      Mirror tests of the classifier and schedule: test_busy_classification (429 busy; the exact gateway body at 500
+      busy; a reader {"ok": false, "error_type": "unmapped"} 500, a non-JSON 500 and a 502 not busy);
+      test_busy_delay_jittered_and_capped (a seeded rng stays within [0.5, 1.0] x min(30, 2 ** attempt)).
+    new_imports: [src.common.ducklake_reader_retry]
+  - file: tests/common/ducklake_reader_client/test_reader_busy.py
+    action: Create
+    purpose: >-
+      Client behaviour with the existing fake-post pattern: test_gateway_default_500_retried_then_succeeds;
+      test_429_retried_then_succeeds; test_connection_error_retried_then_succeeds; test_busy_exhausted_raises_reader_busy
+      parametrized over 429 and the gateway default 500 (BUSY_MAX_ATTEMPTS posts, ReaderBusyError, message names the
+      verb; 429 says "reader busy (429)", the 500 says "reader busy or gateway integration failure" and names rec-6277);
+      test_ssl_error_not_retried and test_read_timeout_not_retried (one attempt, the original exception propagates);
+      test_connection_error_exhausted_reraises (BUSY_MAX_ATTEMPTS attempts, the original requests ConnectionError
+      propagates and scripts.ops_portal.reader_transient.is_reader_unavailable returns True for it);
+      test_reader_own_500_not_retried (one post, the existing loud path). Carries the sibling HEAVY-DEP MARKER
+      (module-level import boto3  # noqa: F401) so the fast tier defers it where boto3/requests are absent.
+    new_imports: [src.common.ducklake_reader_retry]
+  - file: tests/personas/test_dual_run_reader_resilience.py
+    action: Create
+    purpose: >-
+      rec-5913's acceptance node test_a_reader_500_names_the_failing_verb: scripts.telemetry_content.fetch_row over a
+      content reader whose fake post answers a reader-own 500 raises ReaderInvokeError whose message names
+      transcript_row_masked; a second node test_a_busy_page_is_retried_inside_fetch_row: a gateway default 500 then a
+      200 page returns the row text. Carries the same HEAVY-DEP MARKER as the client tests.
+    new_imports: []
+bundled_recommendations: [rec-5913]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "A throttled reader call (429, or API Gateway's default 500) and a dropped proxy connection are retried with jittered backoff up to six attempts; the read then succeeds."
+  - "A reader's own typed 500 and every other 4xx stay unretried and loud; the 502/503/504 schedule and _READER_TRANSIENT_STATUS are unchanged."
+  - "When retries run out on a status answer the error names the verb and the cause: busy (429), or busy-or-gateway-failure for the gateway default 500; a persistent dropped connection re-raises its ConnectionError, which Decision 155 classifier still treats as transient."
+  - "Two concurrent transcript read loops against the live content reader (reserved concurrency 1) both finish with no failure."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The classifier and jittered schedule hold.
+    command: bin/venv-python -m pytest "tests/common/test_ducklake_reader_retry.py::test_busy_classification" "tests/common/test_ducklake_reader_retry.py::test_busy_delay_jittered_and_capped" -q
+    expected: exit 0; red before (module absent)
+    fix_if: a reader-own 500 classifies busy, or a delay leaves the jitter band
+    hermetic: true
+    expected_literals: ["2 passed"]
+    graduation: graduate
+    graduation_check_id: reader-busy-classifier
+  - step: 2
+    phase: pre-deploy
+    action: The client retries busy answers and dropped connections and names the verb when it gives up.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/common/ducklake_reader_client/test_reader_busy.py::test_gateway_default_500_retried_then_succeeds"
+      "tests/common/ducklake_reader_client/test_reader_busy.py::test_429_retried_then_succeeds"
+      "tests/common/ducklake_reader_client/test_reader_busy.py::test_connection_error_retried_then_succeeds"
+      "tests/common/ducklake_reader_client/test_reader_busy.py::test_busy_exhausted_raises_reader_busy"
+      "tests/common/ducklake_reader_client/test_reader_busy.py::test_connection_error_exhausted_reraises"
+      "tests/common/ducklake_reader_client/test_reader_busy.py::test_ssl_error_not_retried"
+      "tests/common/ducklake_reader_client/test_reader_busy.py::test_read_timeout_not_retried"
+      "tests/common/ducklake_reader_client/test_reader_busy.py::test_reader_own_500_not_retried" -q
+    expected: exit 0, 9 passed (the exhausted node runs twice, once per status); red before (the gateway 500 raises after one post)
+    fix_if: any node fails
+    hermetic: true
+    expected_literals: ["9 passed"]
+    graduation: graduate
+    graduation_check_id: reader-busy-client-retry
+  - step: 3
+    phase: pre-deploy
+    action: rec-5913's acceptance node and the busy page inside fetch_row.
+    command: bin/venv-python -m pytest "tests/personas/test_dual_run_reader_resilience.py::test_a_reader_500_names_the_failing_verb" "tests/personas/test_dual_run_reader_resilience.py::test_a_busy_page_is_retried_inside_fetch_row" -q
+    expected: exit 0; red before (file absent, and the message lacks the verb)
+    fix_if: a node fails
+    hermetic: true
+    expected_literals: ["2 passed"]
+    graduation: graduate
+    graduation_check_id: reader-busy-fetch-row
+  - step: 4
+    phase: pre-deploy
+    action: Existing reader-client and transient-set suites are unchanged in behaviour (502/503/504 schedule, typed 500 loud, writer parity).
+    command: bin/venv-python -m pytest tests/common/ducklake_reader_client tests/ops_data_portal/test_reader_transient.py tests/test_telemetry_content.py -q
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never the pinned assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-3 graduate the new behaviour.
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      Live: two concurrent loops of whole-session transcript reads through the content reader (reserved concurrency 1)
+      both finish, with busy retries logged and no failure. SID is the sixth field of the first litellm persona-run
+      line with at least one transcript row in the last two UTC days (a litellm run is one session read, never a
+      parent interactive session); run once, at most 2 x 15 reads, and only when no persona read-back is known to be running, since the loops occupy the shared production slot.
+    command: >-
+      F=$(date -u -d yesterday +%F); T=$(date -u +%F); SID=$(bin/venv-python -m scripts.telemetry_content persona all
+      --from "$F" --to "$T" --producer litellm | awk '$NF ~ /^rows=[1-9]/ {print $6; exit}'); test -n "$SID" || { echo
+      "FAIL no session"; exit 1; }; L=$(mktemp -d); for i in 1 2; do ( for j in $(seq 15); do bin/venv-python -m
+      scripts.telemetry_content session "$SID" >/dev/null 2>>"$L/busy-$i.log" || echo "FAIL $i $j"; done ) & done;
+      wait; echo "busy_retries=$(cat "$L"/busy-*.log | grep -c 'reader busy')"
+    expected: >-
+      no FAIL line; busy_retries printed (expected at least 1 under two concurrent loops; a 0 means the loops did not
+      collide, rerun once with three loops; a second 0 is recorded as "busy path not exercised live" and the
+      exact-body proof is then not claimed)
+    fix_if: >-
+      FAIL no session - widen --from by a day; a FAIL i j line - read its busy-i.log, rerun that one read from Python
+      to print the ReaderInvokeError's status and text (the actual gateway body bytes if the exact-body match missed),
+      and RCA (Decision 55) -- never raise the attempt budget or loosen the body match to obtain a pass
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Needs the live content reader and real concurrency; steps 1-3 carry the regression.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 7
+    phase: pre-deploy
+    action: >-
+      Deploy disposition (Decision 79). data-pipeline.zip takes both files only through its includes src/
+      wildcard; its runtime imports neither and deploy-prod-lambdas.yml's gate watches no src/common path, so it does
+      not deploy. The DuckLake channel's gate watches src/common/ducklake_*.py, so deploy-ducklake-lambdas.yml redeploys
+      on its own at the first green main commit after merge; no ducklake_* manifest bundles either file, so every
+      function ships unchanged code and no deploy step is owed.
+    command: >-
+      grep -rln "ducklake_reader_client\|ducklake_reader_retry" src/data src/lambdas scripts/aws_profile.py scripts/llm
+      scripts/s3_log_store.py scripts/tool_runtime.py; echo "importers_exit=$?"; sed -n "/^PROD_SOURCE_PATHSPECS/,/^)/p"
+      scripts/convergence_health/code_drift.py | grep -c "src/common"; grep -c "src/common/ducklake_\*.py"
+      scripts/convergence_health/code_drift.py
+    expected: >-
+      no file is listed and importers_exit=1 prints; the PROD_SOURCE_PATHSPECS count prints 0; the ducklake pathspec
+      count prints 1 or more (the channel watches the files, which is why its unchanged-code redeploy follows the merge)
+    fix_if: >-
+      a bundle, manifest or prod runtime lists either module, or PROD_SOURCE_PATHSPECS gains a src/common path - stop and
+      return to the planner (a per-Lambda deploy and smoke step is then owed)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A disposition check that holds before and after the change, so it has no red-before; it guards a plan claim, not new behaviour.
+test_obligations:
+  - source: src/common/ducklake_reader_retry.py
+    behavior: busy classification (429 and the exact gateway default 500 only) and the jittered capped schedule
+    verification_step: 1
+    test_selector: tests/common/test_ducklake_reader_retry.py::test_busy_classification
+    red_green_expectation: red before (module absent), green after
+  - source: src/common/ducklake_reader_client.py
+    behavior: busy answers and dropped connections retried on the busy schedule; exhaustion raises ReaderBusyError naming the verb
+    verification_step: 2
+    test_selector: tests/common/ducklake_reader_client/test_reader_busy.py::test_busy_exhausted_raises_reader_busy
+    red_green_expectation: red before (one post then ReaderInvokeError, no ReaderBusyError), green after
+constraints:
+  - "_READER_TRANSIENT_STATUS and the writer's _WRITER_TRANSIENT_STATUS stay {502, 503, 504}; the busy class is separate (tests/ops_data_portal/test_reader_transient.py pins the parity)."
+  - "A reader's own {\"ok\": false, ...} 500 is never retried: only the exact API Gateway default body counts as busy."
+  - "No change to the content Lambda's reserved concurrency or to terraform (Decision 239 cl.1 connection budget); the API Gateway 429 mapping is rec-6277."
+  - "src/common/ducklake_reader_client.py stays at or under 500 SLOC: logic goes in the new module, never a budget raise (Decision 128)."
+  - "No rescue agents or workaround loops (Decision 55): the busy retry is a pattern-matched recovery for a well-understood failure class, bounded and loud on exhaustion."
+  - "Decision 155 cl.2 transient set is not narrowed: an exhausted ConnectionError re-raises unchanged."
+context:
+  - "Decision-scout verdict FLAGS_FOUND (round 1), both resolved in-plan (decided-with-notice): WARN dec:155 (an exhausted ConnectionError would have become ReaderBusyError and dropped out of is_reader_unavailable) -> re-raise the ConnectionError, pinned by test_connection_error_exhausted_reraises; NOTE dec:55 spirit (the gateway default 500 also covers non-throttle integration failures) -> the exhausted message says busy-or-gateway-failure for 500, and rec-6277 makes the cause explicit. CITE: 55, 79, 128, 239. RELATED: 84, 255, 270, 272, 249, 254, 283, 256, 284, 88, 214, 48, 293, 131, 132, 244. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.19, T4.23). Serves: NS.5 3/5 -- Makes the named-verb transport adapter keep working under concurrent readers. The gateway-specific classification stays inside the AWS adapter (transport is an adapter), so the verb surface is untouched."
+  - "red_overlap at plan write (2026-12-16T12:2xZ): exit 1, blocked by SLO-breached reds rec-5906 (PLAN-plan-critic-calibration after_merge_due_days) and rec-6261 (transcript ingest accounting), both with no shared paths. Deferral: this plan neither touches nor worsens either red; their repair stays with their owners."
+  - "Cause (CloudWatch metrics, 2026-12-16): the content Lambda (reserved concurrency 1) logged 70 throttles 11:15-11:40Z and 0 errors while two sessions read; API Gateway 5XX tracked the throttles minute by minute; the rec-5805 read-back died 11:57Z on a single throttle. The API access log (read by Benjamin 12:13Z) shows every throttled request as status 500, errorType INTEGRATION_FAILURE, integrationStatus 429 (71 on /telemetry/content, 2 on /telemetry/reader); reader-own 500s show integrationStatus 200. Lambda Function URLs answer a throttle with 429."
+  - "Probe (live, read-only): aws cloudwatch get-metric-statistics --namespace AWS/Lambda --metric-name Throttles --dimensions Name=FunctionName,Value=agent-platform-ducklake-telemetry-content --period 60 --statistics Sum (agent_platform profile). The content log group and the API access log are closed to agents."
+  - "Interim: scripts/personas/disposition/packets.py _retrying_fetch_row (rec-5913 stopgap) stays; it also degrades a row that never reads, a different job. It now rarely fires. Under a persistent outage the layers multiply (6 busy x 5 stopgap x 4 window_facts attempts, all bounded); accepted because the outage still ends loud, and the stopgap goes when rec-5913 closes only if its degrade job is moved too (not in this plan)."
+  - "NEAR_CAP relief (plan_obligations): ducklake_reader_client.py is 491 of 500 SLOC on main at plan time; measure at build. The busy logic lives in ducklake_reader_retry.py; execution step 3 moves the retry loop there too if the client still crosses 500 (never a budget raise). ReaderInvokeError and ReaderBusyError stay in the client; the moved helper takes the post and the error factories as arguments, so the retry module never imports the client (no cycle). Unbuilt docs/plans/PLAN-telemetry-planning-cost-reads.yaml also scopes the client; whichever builds second rebases."
+  - "Lambda (Decision 79): compute_affected_artifacts maps both src files to data-pipeline.zip (status active) only through its includes src/ wildcard; its handler imports no reader client and PROD_SOURCE_PATHSPECS (scripts/convergence_health/code_drift.py) holds no src/common path, so deploy-prod-lambdas.yml does not deploy. _DUCKLAKE_CODE_PATHSPECS watches src/common/ducklake_*.py, so deploy-ducklake-lambdas.yml redeploys the DuckLake functions automatically after merge with unchanged code (no ducklake_* manifest lists either file). VP 7 proves both. The live proof is VP 5, which runs the changed client from the session."
+  - "Follow-on rec-6277 (depends on rec-5913; Benjamin 2026-12-16: two plans, planned after the plan_critic flip): API Gateway gateway response answers a throttle with 429 and the cause in the body (terraform/bootstrap, admin apply); the client then reads that body as busy."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d82447623da8b13920179d5dbaaf28e3f8bdc61969054744c3e55311bf07d9e7"}  # pragma: allowlist secret
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 2, nits: 7, findings: [{id: "5d:VP5-sid", severity: blocking, origin: judgement, anchor: "verification_plan[step=5].command", subject: "listing has no session= token so SID was always empty and the live proof ran vacuously; busy counter grepped unpinned wording", disposition: fixed}, {id: "5d:scope1-timeout", severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "ConnectTimeout, SSLError and ProxyError are ConnectionError subclasses; timeout disposition stated wrongly", disposition: fixed}, {id: "12c-1:busy-message-split", severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "pin both exhaustion wordings; obligation selector names the exhausted node", disposition: applied-wording}, {id: "11:AC2-4xx", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "every other 4xx", disposition: applied-wording}, {id: "12n:sloc-relief-circular", severity: nit, origin: judgement, anchor: "context[NEAR_CAP relief]", subject: "relief as an explicit step with factories, no import cycle", disposition: applied-wording}, {id: "10:nested-retries", severity: nit, origin: judgement, anchor: "context[Interim]", subject: "state why bounded retry multiplication is accepted", disposition: applied-wording}, {id: "5d:gateway-body-untraced", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "exact body rests on AWS default; VP 5 is the live proof and reports body bytes on failure", disposition: applied-wording}, {id: "6:verb-none-message", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "verb optional keyword; message unchanged when None", disposition: applied-wording}, {id: "12c:VP7-gh", severity: nit, origin: mechanical, anchor: "verification_plan[step=7].command", subject: "gh api under the 2026-11-30 temporary ruling (no GitHub MCP in threads)", disposition: applied-wording}]}
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 1, nits: 6, findings: [{id: "5d:VP7-deploy-vacuous", severity: blocking, origin: judgement, anchor: "verification_plan[step=7]", subject: "deploy-success read passes vacuously when no deploy is owed; replace with an executable disposition check (prod and DuckLake channels)", disposition: fixed}, {id: "5d:VP5-no-collision", severity: nit, origin: judgement, anchor: "verification_plan[step=5].expected", subject: "a second zero busy count records the live retry as not exercised", disposition: applied-wording}, {id: "5d:verb-plumbing", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "every raise passes verb=payload.get(verb)", disposition: applied-wording}, {id: "12n:relief-factories", severity: nit, origin: judgement, anchor: "execution_steps[2]", subject: "moved loop keeps 413 and read_deadline_exceeded with the client; sleeps through time.sleep", disposition: applied-wording}, {id: "12c-1:heavy-dep-marker", severity: nit, origin: mechanical, anchor: "scope[3]", subject: "SigV4-driving test files carry the HEAVY-DEP marker", disposition: applied-wording}, {id: "10:busy-budget-bound", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "busy_delay attempt base 0-4 and total wait bound stated", disposition: applied-wording}, {id: "10:connection-rationale", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "connection retry justified by idempotent reads, not by the request never reaching the reader", disposition: applied-wording}]}
+  - {gate: plan-critique, round: 3, verdict: PROCEED, blocking: 0, nits: 7, findings: [{id: "12n:client-sloc-relief", severity: nit, origin: judgement, anchor: "execution_steps[2]", subject: "BUILD NOTE: client still gains ~14 SLOC after relief; if over 500, move the whole status loop (502/503/504 too) into the helper or trim docstrings; never raise the budget", disposition: build-note}, {id: "10:busy-starvation", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "BUILD NOTE: run at least one VP 5 loop in one process (back-to-back fetch_row calls) so collisions match the read-back workload, not per-read forks", disposition: build-note}, {id: "10:connect-timeout-consumers", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "state the later degrade of is_reader_unavailable consumers", disposition: applied-wording}, {id: "10:chunked-encoding-gap", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "ChunkedEncodingError stated as a deliberate exclusion", disposition: applied-wording}, {id: "10:vp5-shared-slot", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "run VP 5 only when no persona read-back is known to be running", disposition: applied-wording}, {id: "5d:content-reader-fixture", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "BUILD NOTE: ContentReader._reader_url needs execute_api and reads SSM (read_route.py:115-121); stub api_route_url or _reader_url in the fetch_row test", disposition: build-note}, {id: "12k:followon-rec-6277", severity: nit, origin: mechanical, anchor: "followon_recs", subject: "BUILD NOTE: rec-6277 is a separate rec by the operator two-plan choice, not a build-time deferral of this plan; followon_recs stays empty unless the build defers a half (plan skill Step 8)", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "src/common/ducklake_reader_retry.py: create per scope[0].purpose; run VP 1."
+  - "src/common/ducklake_reader_client.py: wire the busy schedule into _invoke, add ReaderBusyError and the optional verb per scope[1].purpose; run VP 2, VP 3 and VP 4."
+  - "Measure the client's SLOC (non-blank, non-comment lines, as validate_sloc_limits counts). Over 500: move the retry loop into ducklake_reader_retry.py as a helper taking the post callable and the ReaderInvokeError/ReaderBusyError factories (the retry module never imports the client). The helper owns only the busy and connection retries: it calls a per-attempt callable that re-signs SigV4 and posts, sleeps through time.sleep (attribute lookup, so the tests' ir.time.sleep patches still intercept), and returns the final response for the client to classify (413 ResponseTooLargeError, 504 read_deadline_exceeded, the 502/503/504 schedule). Rerun VP 1-4."
+  - "Add graduated shards for VP 1-3 under config/agent/verification_registry/entries/, modelled on an existing test_selector shard."
+  - "Run VP 5 once (live, two concurrent loops) and VP 7."
+  - "CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-5913; rebase on origin/main; VP 6; push; open the PR; code review on the final head; merge squash on code review PROCEED and green CI with Resolves: rec-5913 in the squash body."
+  - "Report: what was implemented, verification results"
+rollback: Revert the build PR; the client again fails a read on its first throttle.

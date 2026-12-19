@@ -2,7 +2,8 @@
 
 Derive-and-assert: the variables, full-tier sibling slugs and full-tier job and step names the contract declares must
 equal the live constants in scripts.checks._common, scripts.ci_rca.vacuous_pass, scripts.ci_rca.fingerprint and
-scripts.ci.last_green, and each sibling slug must be the slug of a CI-tier workflow in config/ci_rca_taxonomy.yaml.
+scripts.ci.last_green, and each sibling slug must be the slug of a CI-tier workflow in the taxonomy's instance part
+(role ci_rca_taxonomy_instance).
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ from scripts.ci_rca.evidence._bundle_core import _slugify_workflow
 from scripts.paths import role_rel
 
 _CONTRACT_BASENAME = "full-tier-range.yaml"
-_TAXONOMY_RELPATH = ("config", "ci_rca_taxonomy.yaml")
 _CHECK_LABEL = "Full-tier range contract"
 _CI_TIER = "CI"
 
@@ -80,7 +80,7 @@ def validate_full_tier_range(failed: list[str]) -> None:
     print(f"\n=== Full-tier range contract ({_CONTRACT_BASENAME}) ===")
     try:
         contract = _load(("docs", "contracts", _CONTRACT_BASENAME))
-        taxonomy = _load(_TAXONOMY_RELPATH)
+        taxonomy = _load(tuple(role_rel("ci_rca_taxonomy_instance").split("/")))
     except (OSError, ValueError, yaml.YAMLError) as exc:
         print(f"FAIL: could not load inputs: {type(exc).__name__}: {exc}")
         failed.append(_CHECK_LABEL)

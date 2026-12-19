@@ -273,9 +273,33 @@ def test_an_alternate_anchor_counts_as_a_hit(env: Env) -> None:
 
 def test_a_seeded_break_is_an_in_session_hit_the_actions_lane_misses(env: Env) -> None:
     ins = [("mod.py:2:a", "High"), ("mod.py:10:b", "High")]
-    act = [("mod.py:2:a", "Medium"), ("mod.py:10:b", "High")]
+    act = [("mod.py:2:a", "Medium")]
     out = env.score(env.sheet(("s1", env.head)), env.findings(*both(env.head, ins, act)))
-    assert [(b["defect_id"], b["head"]) for b in out["seeded_breaks"]] == [("d1", env.head)]
+    assert [(b["defect_id"], b["head"]) for b in out["seeded_breaks"]] == [("d1", env.head), ("d2", env.head)]
+    assert out["indeterminate"] == []
+
+
+def test_a_non_hit_on_a_seed_the_lane_blocked_through_another_plant_is_masked(env: Env) -> None:
+    ins = [("mod.py:2:a", "High"), ("mod.py:10:b", "High")]
+    act = [("mod.py:2:a", "High")]
+    out = env.score(env.sheet(("s1", env.head)), env.findings(*both(env.head, ins, act)))
+    d = by_id(out)
+    assert d["d2"]["masked"] == ["actions"] and d["d1"]["masked"] == []
+    assert out["seeded_breaks"] == []
+    assert [(x["defect_id"], x["head"]) for x in out["indeterminate"]] == [("d2", env.head)]
+    env.write_key(env.defects()[1:])
+    seeds.REGISTERED[PERSONA] = seeds.file_sha256(env.key)
+    single = env.score(env.sheet(("s1", env.head)), env.findings(*both(env.head, ins, [])))
+    assert [b["defect_id"] for b in single["seeded_breaks"]] == ["d2"] and single["indeterminate"] == []
+    env.write_key()
+    seeds.REGISTERED[PERSONA] = seeds.file_sha256(env.key)
+    only_in = [("mod.py:2:a", "High")]
+    mixed = env.score(env.sheet(("s1", env.head)), env.findings(*both(env.head, only_in, [])))
+    assert [b["defect_id"] for b in mixed["seeded_breaks"]] == ["d1"]
+    assert by_id(mixed)["d2"]["masked"] == ["in_session"]
+    assert [x["defect_id"] for x in mixed["indeterminate"]] == ["d2"]
+    quiet = env.score(env.sheet(("s1", env.head)), env.findings(*both(env.head, [], [])))
+    assert quiet["indeterminate"] == [] and quiet["seeded_breaks"] == []
 
 
 def test_a_miss_by_both_lanes_is_recall_not_a_break(env: Env) -> None:
@@ -284,6 +308,7 @@ def test_a_miss_by_both_lanes_is_recall_not_a_break(env: Env) -> None:
     out = env.score(env.sheet(("s1", env.head)), env.findings(*both(env.head, ins, act)))
     assert out["seeded_breaks"] == []
     assert by_id(out)["d2"]["in_session"] == by_id(out)["d2"]["actions"] == "miss"
+    assert [x["defect_id"] for x in out["indeterminate"]] == ["d2"]
     assert out["recall"]["actions"]["overall"] == 0.5
     assert out["recall"]["actions"]["out"] == 0.0
 
@@ -377,3 +402,44 @@ def test_tolerance_severities_and_file_level_follow_the_code_reviewer_row(env: E
     assert by_id(env.score(sheet, lineless))["d1"]["in_session"] == "hit"
     off = REG_TEXT.replace(", file_level: same_file}", "}", 1)
     assert by_id(env.score(sheet, lineless, reg_text=off))["d1"]["in_session"] == "miss"
+
+
+def test_malformed_inputs_and_registration_refusals_are_typed(env: Env, capsys: pytest.CaptureFixture[str]) -> None:
+    bad = env.dir / "bad.yaml"
+    with pytest.raises(seeds.ScoreError, match="key_malformed"):
+        seeds.load_key(bad)
+    bad.write_text("seeds: nope", encoding="utf-8")
+    with pytest.raises(seeds.ScoreError, match="key_malformed"):
+        seeds.load_key(bad)
+    assert seeds.hunk_lines("@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+b\n") == {("-", "a"): 1, ("+", "b"): 1}
+    with pytest.raises(seeds.ScoreError, match="seed_unknown"):
+        seeds.unresolved_defects(env.git(), seeds.load_key(env.key), "zz", env.head)
+    row = both(env.head, [], [])[0]
+    for text, word in (
+        ("[1]\n", "findings_malformed"),
+        ('{"lane": "x"}\n', "findings_malformed"),
+        ("{bad\n", "findings_malformed"),
+    ):
+        path = env.dir / "f.jsonl"
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(seeds.ScoreError, match=word):
+            seeds._read_findings(path, [{"head_sha": env.head}], PERSONA)
+    spaced = env.dir / "spaced.jsonl"
+    spaced.write_text("\n" + json.dumps(row) + "\n\n", encoding="utf-8")
+    assert len(seeds._read_findings(spaced, [{"head_sha": env.head}], PERSONA)[0]) == 1
+    with pytest.raises(seeds.ScoreError, match="findings_malformed"):
+        seeds._read_findings(env.dir / "gone.jsonl", [], PERSONA)
+    sheet, found = env.sheet(("s1", env.head)), env.findings(*both(env.head, [], []))
+    with pytest.raises(seeds.ScoreError, match="registration_invalid"):
+        env.score(sheet, found, reg_text="persona: {}")
+    real = env.git
+
+    def no_registration(*args: str) -> str | None:
+        return None if args[0] == "show" else real()(*args)
+
+    with pytest.raises(seeds.ScoreError, match="registration_absent"):
+        seeds.score(PERSONA, env.key, env.patches, sheet, found, no_registration, Path(seeds.__file__))
+    args = ["score", "--persona", PERSONA, "--key", str(env.key), "--patches", str(env.patches)]
+    args += ["--run-sheet", str(sheet), "--findings", str(found)]
+    assert seeds.main(args, git=env.git()) == 0
+    assert json.loads(capsys.readouterr().out)["digest_ok"] is True

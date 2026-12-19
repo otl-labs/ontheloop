@@ -60,9 +60,9 @@ Detection contract (against `terraform show -json`, iterating .resource_changes[
     UNLESS it is the one known-safe shape -- an aws_lambda_permission whose principal ==
     "events.amazonaws.com" (exact), action == "lambda:InvokeFunction" (exact), AND function_name
     starts with "agent-platform-", ALL THREE conjunctively (the routine EventBridge-rule-invokes-
-    Lambda wiring pattern; see terraform/personal/ducklake_maintenance.tf and prod_lambdas.tf).
+    Lambda wiring pattern; see terraform/personal/ducklake_maintenance.tf).
     This is an allowlist, not a denylist: any other principal (including "*", an external account,
-    or "s3.amazonaws.com" -- e.g. the existing S3-triggered permissions in prod_lambdas.tf), a
+    or "s3.amazonaws.com" -- e.g. the S3-triggered permissions the retired findings processor once held), a
     missing/unparseable principal, a wrong action, or a non-agent-platform-prefixed function_name
     all BLOCK. The other five types have no auto-apply shape at all and always BLOCK on a
     non-inert change.
@@ -133,7 +133,7 @@ RESOURCE_POLICY_TYPES = frozenset(
 )
 
 # The one known-safe aws_lambda_permission shape (routine EventBridge-rule-invokes-Lambda wiring,
-# e.g. terraform/personal/ducklake_maintenance.tf, prod_lambdas.tf). ALL THREE predicates must
+# e.g. terraform/personal/ducklake_maintenance.tf). ALL THREE predicates must
 # hold conjunctively -- this is an allowlist, not a denylist (Decision 77 / Decision 92 point 5):
 # any other principal, action, or function-name shape fails closed.
 _EVENTBRIDGE_SAFE_PRINCIPAL = "events.amazonaws.com"

@@ -10,11 +10,12 @@ import pytest
 import scripts.checks._common as _common
 from scripts.checks import registry
 from scripts.checks.ci_guards import validate_full_tier_range as v
+from scripts.paths import role_rel
 
 REAL_ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = Path("docs/contracts/full-tier-range.yaml")
-TAXONOMY = Path("config/ci_rca_taxonomy.yaml")
-SOURCES = Path("config/agent/data_quality/source_registry.yaml")
+TAXONOMY = Path(role_rel("ci_rca_taxonomy_instance"))
+SOURCES = Path(role_rel("source_registry"))
 LABEL = "Full-tier range contract"
 
 
@@ -154,3 +155,9 @@ def test_unreadable_source_registry_is_red(tmp_path: Path) -> None:
 
 def test_list_valued_source_is_red_not_a_crash(tmp_path: Path) -> None:
     assert _run(_tree(tmp_path, ("    source: full_tier_batch_alarm", "    source: [full_tier_batch_alarm]"))) == [LABEL]
+
+
+def test_pre_globs_name_the_instance_role() -> None:
+    entry = registry._ALL_ENTRIES["validate_full_tier_range"]
+    assert role_rel("ci_rca_taxonomy_instance") in entry.pre_globs
+    assert not any("ci_rca_taxonomy" in g for g in entry.pre_globs)

@@ -9,6 +9,7 @@ import pytest
 from scripts.checks import _common
 from scripts.checks.hygiene import validate_status_line_emitters as mod
 from scripts.checks.hygiene.validate_status_line_emitters import ParsedModule, emitter_errors
+from scripts.paths import role_rel
 from src.turn_capture import markers
 
 _NEEDLE = f"{markers.STATUS_MARKER_PREFIX} v{markers.STATUS_MARKER_VERSION}"
@@ -57,7 +58,7 @@ _CASES = [
 def test_each_rule_fails_closed(rule: str, roster: dict[str, Any], demo: str, extra: dict[str, str]) -> None:
     errors = _run(roster, demo, **extra)
     assert any(f" {rule} " in error for error in errors), errors
-    assert all(("scripts/" in error or "config/" in error) for error in errors), errors
+    assert all(("scripts/" in error or role_rel("status_sources") in error) for error in errors), errors
 
 
 def test_formatter_homes_may_hold_the_needle() -> None:
@@ -72,7 +73,7 @@ def test_live_repository_passes() -> None:
 
 def _point_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, roster: str | None) -> None:
     (tmp_path / "scripts").mkdir()
-    (tmp_path / "config" / "telemetry").mkdir(parents=True)
+    (tmp_path / mod.roster_rel()).parent.mkdir(parents=True)
     if roster is not None:
         (tmp_path / mod.roster_rel()).write_text(roster, encoding="utf-8")
     monkeypatch.setattr(_common, "ROOT", tmp_path)

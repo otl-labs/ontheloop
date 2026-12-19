@@ -232,7 +232,7 @@ def _write_tree(tmp_path: Path, tf: str, build_lambda: str, taxonomy: str, prod_
     personal_dir = tmp_path / "terraform" / "personal"
     personal_dir.mkdir(parents=True, exist_ok=True)
     (personal_dir / "ducklake_lambdas.tf").write_text(tf, encoding="utf-8")
-    (personal_dir / "prod_lambdas.tf").write_text(prod_tf, encoding="utf-8")
+    (personal_dir / "scheduled_workflow_dispatch.tf").write_text(prod_tf, encoding="utf-8")
     (personal_dir / "runtime_copies.tf").write_text(_RUNTIME_TF, encoding="utf-8")
     (personal_dir / "notes.md").write_text('runtime = "python3.1"\n', encoding="utf-8")
     contracts_dir = tmp_path / "docs" / "contracts"
@@ -326,24 +326,22 @@ class TestValidateDeployChannelConformance:
     # --- prod class (T2.43) ---
 
     def test_dispatcher_tf_without_ignore_changes_fails_the_prod_class(self, tmp_path: Path) -> None:
-        """scheduled_workflow_dispatch.tf is scanned with prod_lambdas.tf: a function there that lacks
-        ignore_changes is a partial rollout of the prod class."""
+        """scheduled_workflow_dispatch.tf is the only prod file: a function there lacking ignore_changes is COUPLED."""
         self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
         (tmp_path / "terraform" / "personal" / "scheduled_workflow_dispatch.tf").write_text(
-            'resource "aws_lambda_function" "workflow_dispatcher" {\n  function_name = "x"\n}\n',
+            f'resource "aws_lambda_function" "workflow_dispatcher" {{\n  function_name = "{_DISP}"\n}}\n',
             encoding="utf-8",
         )
         failed = self._run(tmp_path)
         assert len(failed) == 1
-        assert "partial rollout" in failed[0]
+        assert "claims DECOUPLED" in failed[0]
         assert "prod" in failed[0]
 
     def test_dispatcher_tf_with_ignore_changes_passes_the_prod_class(self, tmp_path: Path) -> None:
         self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
-        (tmp_path / "terraform" / "personal" / "scheduled_workflow_dispatch.tf").write_text(
-            _DISPATCHER_TF_DECOUPLED,
-            encoding="utf-8",
-        )
+        named = _DISPATCHER_TF_DECOUPLED.replace('"workflow_dispatcher" {', f'"d" {{\n  function_name = "{_DISP}"', 1)
+        tf = named + _DISPATCHER_TF_DECOUPLED
+        (tmp_path / "terraform" / "personal" / "scheduled_workflow_dispatch.tf").write_text(tf, encoding="utf-8")
         assert self._run(tmp_path) == []
 
     def test_prod_matching_decoupled_state_passes(self, tmp_path: Path) -> None:
@@ -351,9 +349,9 @@ class TestValidateDeployChannelConformance:
         assert self._run(tmp_path) == []
 
     def test_prod_no_functions_found_fails(self, tmp_path: Path) -> None:
-        """prod_lambdas.tf absent entirely -- cannot determine the prod class's actual state."""
+        """scheduled_workflow_dispatch.tf absent entirely -- cannot determine the prod class's actual state."""
         self._write(tmp_path, _TF_DECOUPLED, _BUILD_LAMBDA_DECOUPLED, _TAXONOMY_DECOUPLED)
-        (tmp_path / "terraform" / "personal" / "prod_lambdas.tf").unlink()
+        (tmp_path / "terraform" / "personal" / "scheduled_workflow_dispatch.tf").unlink()
         failed = self._run(tmp_path)
         assert len(failed) == 1
         assert "no aws_lambda_function resources found" in failed[0]
@@ -560,7 +558,7 @@ _LOCAL_TF = (
     "  lifecycle {\n    ignore_changes = [source_code_hash]\n  }\n}\n"
 )
 _LOCAL_TWICE_TF = _LOCAL_TF + 'locals {\n  disp = "agent-platform-other"\n}\n'
-_PROD_TF_PATH = _PERSONAL / "prod_lambdas.tf"
+_PROD_TF_PATH = _PERSONAL / "scheduled_workflow_dispatch.tf"
 
 _NAME_CASES = [
     ("agree", lambda t: None, None),
@@ -594,7 +592,7 @@ def test_prod_function_name_copies_equal_contract(tmp_path: Path, mutate, expect
         assert any(expected in f for f in failed), failed
 
 
-@pytest.mark.parametrize("name", ["runtime_copies.tf", "prod_lambdas.tf"])
+@pytest.mark.parametrize("name", ["runtime_copies.tf", "scheduled_workflow_dispatch.tf"])
 def test_copy_legs_fail_closed_on_unreadable_terraform(tmp_path: Path, monkeypatch, name: str) -> None:
     _agreeing(tmp_path)
     real = Path.read_text

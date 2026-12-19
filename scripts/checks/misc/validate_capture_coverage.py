@@ -91,10 +91,22 @@ def _adapter_ids(root: Path, port: str) -> set[str]:
 
 def _agent_ids(root: Path) -> set[str]:
     src = _load(root, _sources_path())
-    ids = {e["canonical_id"] for e in (src.get("entries") if isinstance(src, dict) else None) or [] if isinstance(e, dict)}
-    pers = _load(root, sig.PERSONA_INDEX)
-    ids |= {p["persona"] for p in (pers.get("personas") if isinstance(pers, dict) else None) or [] if isinstance(p, dict)}
+    ids = {e.get("canonical_id") for e in (src.get("entries") if isinstance(src, dict) else None) or [] if isinstance(e, dict)}
     return {i for i in ids if isinstance(i, str)}
+
+
+def _persona_registry_key(root: Path, value: str) -> str | None:
+    pers = _load(root, sig.PERSONA_INDEX)
+    for p in (pers.get("personas") if isinstance(pers, dict) else None) or []:
+        if isinstance(p, dict) and p.get("persona") == value and isinstance(p.get("registry_key"), str):
+            return p["registry_key"]
+    return None
+
+
+def _agent_problem(root: Path, rid: str, value: object) -> str:
+    msg = f"L1 shape: {rid}: agent {value!r} is not a source_registry canonical_id"
+    key = _persona_registry_key(root, value) if isinstance(value, str) else None
+    return f"{msg} (a persona id; use its registry_key {key!r})" if key else msg
 
 
 def _decision_status(root: Path, number: str) -> str | None:
@@ -208,8 +220,8 @@ def _shape_problems(root: Path, doc: dict[str, Any], today: dt.date) -> list[str
             out.append(
                 f"L1 shape: {rid}: persona_host {row['persona_host']!r} is not a persona_compute_host adapter in ports.yaml"
             )
-        if "agent" in row and row["agent"] not in agents:
-            out.append(f"L1 shape: {rid}: agent {row['agent']!r} is not a source_registry canonical_id or persona id")
+        if "agent" in row and not (isinstance(row["agent"], str) and row["agent"] in agents):
+            out.append(_agent_problem(root, rid, row["agent"]))
         out.extend(_capture_problems(root, rid, cap, adapters, today))
     return out
 

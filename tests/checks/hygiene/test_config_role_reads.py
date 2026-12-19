@@ -189,8 +189,8 @@ REPLACED = {
     "arrival": "config/telemetry/arrival.yaml",
     "aws_region": "config/aws-region",
     "capture": "config/telemetry/capture.yaml",
-    "ci_rca_coverage": "config/agent/ci_rca/coverage.yaml",
-    "ci_rca_taxonomy": "config/ci_rca_taxonomy.yaml",
+    "ci_rca_coverage": "ontheloop/ci_rca/coverage.yaml",
+    "ci_rca_taxonomy_instance": "ontheloop/ci_rca/taxonomy.yaml",
     "composite_action_body_baseline": "config/composite_action_body_baseline.yaml",
     "config_personal": "config/config.personal.yaml",
     "cost_reconciliation": "config/agent/cost_reconciliation.yaml",
@@ -208,13 +208,14 @@ REPLACED = {
     "ops_execution_plans": "config/agent/data_quality/decisions/ops_execution_plans.yaml",
     "ops_recommendations": "config/agent/data_quality/decisions/ops_recommendations.yaml",
     "orphan_baseline": "config/agent/data_quality/decisions/orphan_baseline.yaml",
-    "parser_versions": "config/telemetry/parser_versions.yaml",
+    "parser_versions": "config/session_capture/parser_versions.yaml",
     "persona_image": "config/persona_image.yaml",
     "persona_verdict_egress": "config/persona_verdict_egress.yaml",
+    "read_sets": "ontheloop/roadmap/read_sets.yaml",
     "roadmap_liveness_baseline": "config/roadmap_liveness_baseline.yaml",
     "schedules": "config/lambda/scheduled_workflow_dispatcher/schedules.yaml",
     "source_registry": "config/agent/data_quality/source_registry.yaml",
-    "status_sources": "config/telemetry/status_sources.yaml",
+    "status_sources": "ontheloop/telemetry/status_sources.yaml",
     "structural_size_budgets": "config/structural_size_budgets.yaml",
 }
 
@@ -224,6 +225,9 @@ def test_roles_resolve_to_replaced_literals() -> None:
     detectors = role("sensitive_value_detectors").relative_to(release_root()).as_posix()
     assert detectors == "config/sensitive_value_detectors.yaml"
     assert role_table()["sensitive_value_detectors"].root == "release"
+    taxonomy = role("ci_rca_taxonomy").relative_to(release_root()).as_posix()
+    assert taxonomy == "config/ci_rca/taxonomy.yaml"
+    assert role_table()["ci_rca_taxonomy"].root == "release"
 
 
 def _homes(node: Any) -> list[str]:

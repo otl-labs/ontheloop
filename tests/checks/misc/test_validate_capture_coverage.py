@@ -239,6 +239,26 @@ def test_unknown_host_persona_host_agent_or_adapter_fails(tmp_path: Path) -> Non
         assert _any(problems, needle), needle
 
 
+def test_persona_id_agent_refused(tmp_path: Path) -> None:
+    files = {
+        "docs/contracts/executor-personas.yaml": "personas:\n  - {persona: plan_critic, registry_key: plan-critique}\n",
+        "config/agent/data_quality/source_registry.yaml": (
+            "entries:\n  - {canonical_id: ci_rca}\n  - {canonical_id: plan-critique}\n"
+        ),
+    }
+    bad = _tree(
+        tmp_path / "bad", _doc(surfaces=BASE["surfaces"] + [_row(id="r2", agent="plan_critic", capture=PENDING)]), files
+    )
+    problems = [p for p in _problems(bad) if "agent " in p]
+    assert len(problems) == 1 and "L1" in problems[0] and "'plan_critic'" in problems[0] and "'plan-critique'" in problems[0]
+    good = _tree(
+        tmp_path / "good", _doc(surfaces=BASE["surfaces"] + [_row(id="r2", agent="plan-critique", capture=PENDING)]), files
+    )
+    assert [p for p in _problems(good) if "agent " in p] == []
+    odd = _tree(tmp_path / "odd", _doc(surfaces=BASE["surfaces"] + [_row(id="r3", agent=["x"], capture=PENDING)]), files)
+    assert _any(_problems(odd), "L1", "agent")
+
+
 def test_ci_workflows_copy_disagreement_fails(tmp_path: Path) -> None:
     root = _tree(tmp_path)
     _write(root, "config/telemetry/capture.yaml", "ci_workflows: []\n")

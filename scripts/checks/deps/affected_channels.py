@@ -170,6 +170,27 @@ def scan_test_texts(repo_root: Path, roots: tuple[str, ...]) -> Iterator[tuple[s
             yield path.relative_to(repo_root).as_posix(), text
 
 
+_QUOTED_SEGMENT_RE = re.compile(r"(?<=['\"/])[^'\"/]+(?=['\"])")
+_MENTION_TOKEN_RE = re.compile(r"[\w.\-]+")
+
+
+def _mention_tokens(text: str) -> set[str]:
+    """The strings mention_pattern can match in `text` for a basename made only of [\\w.\\-] characters.
+
+    mention_pattern needs no [\\w.\\-] character before the basename, so a match starts at the start of a maximal
+    [\\w.\\-] run; it allows only '.' or a non-word character after it, so it ends at the end of the run or just
+    before a '.' inside it. Each run and each prefix of it that ends before a '.' is such a string.
+    """
+    tokens: set[str] = set()
+    for run in _MENTION_TOKEN_RE.findall(text):
+        tokens.add(run)
+        start = run.find(".", 1)
+        while start != -1:
+            tokens.add(run[:start])
+            start = run.find(".", start + 1)
+    return tokens
+
+
 def scan_reference_channels(
     repo_root: Path,
     roots: tuple[str, ...],
@@ -178,6 +199,8 @@ def scan_reference_channels(
     quoted_patterns: Sequence[re.Pattern[str]],
     mention_basenames: Sequence[str],
     directory_paths: Sequence[str],
+    quoted_needles: Sequence[str] | None = None,
+    segment_patterns: Sequence[tuple[str, re.Pattern[str]]] = (),
 ) -> tuple[set[str], set[str], set[str]]:
     """One pass over tests/**/test_*.py: returns (precise, mention, directory_reference) hit sets.
 
@@ -185,10 +208,32 @@ def scan_reference_channels(
     is not re-reported as a weaker mention hit. `directory_reference` is independent and may
     overlap either (the caller resolves provenance precedence).
 
-    The substring pre-filter in front of each mention regex is load-bearing for the budget: `in`
-    is a C-level scan, and it is negative for nearly every (candidate, test file) pair.
+    A folder move puts thousands of candidates here, so each channel looks its candidates up exactly instead of
+    scanning every text once per candidate (selection is unchanged; every lookup is a necessary condition of the
+    regex or literal it gates, and the regex still decides):
+    - path literals are grouped by parent prefix (text up to the last "/"); a group is checked only when its prefix
+      is in the text.
+    - `segment_patterns` holds (basename, pattern) pairs whose every match has the basename as a WHOLE quoted segment
+      (a quote or "/" on its left, a quote on its right; the basename holds neither character). A pattern runs only
+      when its basename is among the text's quoted segments. A pattern that also matches unquoted text (a dotted
+      module name) or a basename holding a quote or "/" must not be passed here; use `quoted_patterns`.
+    - `quoted_patterns` with `quoted_needles` (one literal every match must contain) keep the `in` pre-filter.
+    - a mention basename made only of word, "." and "-" characters is matched by token membership (see
+      _mention_tokens); mention_pattern is built only for the other basenames.
     """
-    mention_patterns = {name: mention_pattern(name) for name in mention_basenames}
+    if quoted_needles is None:
+        quoted_pairs = [("", p) for p in quoted_patterns]
+    else:
+        quoted_pairs = list(zip(quoted_needles, quoted_patterns, strict=True))
+    literal_groups: dict[str, list[str]] = {}
+    for literal in path_literals:
+        literal_groups.setdefault(literal[: literal.rfind("/") + 1], []).append(literal)
+    segment_groups: dict[str, list[re.Pattern[str]]] = {}
+    for basename, pattern in segment_patterns:
+        segment_groups.setdefault(basename, []).append(pattern)
+    token_names = {name for name in mention_basenames if _MENTION_TOKEN_RE.fullmatch(name)}
+    regex_names = [name for name in mention_basenames if name not in token_names]
+    mention_patterns = {name: mention_pattern(name) for name in regex_names}
     # Every directory form the regex accepts still ends in the literal last path component, so
     # that component's presence is a necessary condition -- the same C-level pre-filter the
     # mention channel uses, applied to a pattern whose alternation makes it the costlier of the two.
@@ -197,10 +242,22 @@ def scan_reference_channels(
     mention: set[str] = set()
     directory: set[str] = set()
     for rel_test, text in scan_test_texts(repo_root, roots):
-        if any(literal in text for literal in path_literals) or any(p.search(text) for p in quoted_patterns):
+        if (
+            any(prefix in text and any(literal in text for literal in group) for prefix, group in literal_groups.items())
+            or (segment_groups and _segment_hit(text, segment_groups))
+            or any(n in text and p.search(text) for n, p in quoted_pairs)
+        ):
             precise.add(rel_test)
-        elif any(name in text and mention_patterns[name].search(text) for name in mention_basenames):
+        elif (token_names and not token_names.isdisjoint(_mention_tokens(text))) or any(
+            name in text and mention_patterns[name].search(text) for name in regex_names
+        ):
             mention.add(rel_test)
         if any(leaf in text and pattern.search(text) for leaf, pattern in dir_patterns):
             directory.add(rel_test)
     return precise, mention, directory
+
+
+def _segment_hit(text: str, segment_groups: dict[str, list[re.Pattern[str]]]) -> bool:
+    """True when a pattern in a group whose basename is a quoted segment of `text` matches it."""
+    found = segment_groups.keys() & set(_QUOTED_SEGMENT_RE.findall(text))
+    return any(pattern.search(text) for basename in found for pattern in segment_groups[basename])

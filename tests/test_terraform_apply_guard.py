@@ -511,7 +511,7 @@ def test_resource_policy_lambda_permission_non_agent_platform_function_blocks(tm
 
 
 def test_resource_policy_lambda_permission_s3_principal_blocks(tmp_path: Path) -> None:
-    # Principal-leg negative, real-world shape: prod_lambdas.tf's S3-triggered permissions use
+    # Principal-leg negative, real-world shape: the retired findings processor's S3-triggered permissions used
     # principal=s3.amazonaws.com -- not the EventBridge shape, so a non-inert change blocks.
     plan = {
         "resource_changes": [

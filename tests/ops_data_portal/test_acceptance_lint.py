@@ -67,6 +67,12 @@ class TestAcceptanceDiscrimination:
         assert valid is False
         assert "discriminate" in msg.lower()
 
+    def test_backtick_wrapped_lone_grep_refused(self):
+        with patch("shutil.which", return_value=None):
+            valid, msg = lint_acceptance_command("`grep -n foo scripts/checks/registry.py`", require_discrimination=True)
+        assert valid is False
+        assert "does not discriminate" in msg
+
     def test_rec_2970_literal_rejected(self):
         # The exact command that closed rec-2970 (2026-08-03) unfixed -- the historical escape
         # this plan exists to refuse.

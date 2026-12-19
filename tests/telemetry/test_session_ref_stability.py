@@ -9,7 +9,7 @@ docs/contracts/telemetry_sessions.yaml (governance_notes_local); rec-4419 (T3.22
 writer. A minter here is what envelope R10 calls a root ref's originator (a ref maker, never an id: Decision 199's
 2026-10-24 update); an annotator (telemetry_sessions.yaml's annotate row, such as ci_annotate) originates none.
 
-Selection literals: config/telemetry/parser_versions.yaml, docs/contracts/telemetry_agents.yaml,
+Selection literals: config/session_capture/parser_versions.yaml, docs/contracts/telemetry_agents.yaml,
 tests/fixtures/turn_capture/golden/index.json, tests/fixtures/turn_capture/golden/litellm/index.json and
 tests/fixtures/merge_annotate/golden/index.json.
 """
@@ -30,7 +30,7 @@ import yaml
 from src.telemetry.identity import KEY_PLANS
 
 ROOT = Path(__file__).resolve().parents[2]
-REGISTRY_REL = "config/telemetry/parser_versions.yaml"
+REGISTRY_REL = "config/session_capture/parser_versions.yaml"
 AGENTS_REL = "docs/contracts/telemetry_agents.yaml"
 PRODUCER_CORPUS = {
     "claude_code": "tests/fixtures/turn_capture/golden/index.json",

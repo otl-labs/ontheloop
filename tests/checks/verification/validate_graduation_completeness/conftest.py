@@ -5,7 +5,7 @@ decompose-by-default -- see AGENTS.md SLOC governance).
 
 Homes every helper crossing the split boundary: _write_registry (rewritten from a single flat
 yaml.safe_dump to an N-file shard writer -- the old flat registry file under
-config/agent/verification_registry/ no longer exists, Decision 176), _step, _write_plan,
+the former registry folder no longer exists, Decision 176), _step, _write_plan,
 _plan_dict, _git, _init_repo, _commit_all, and _ImplementFixture. Without this conftest the
 implementer would duplicate ~80 SLOC across the two sibling modules, or import across test_*
 modules, which validate_no_cross_test_imports fails in
@@ -24,6 +24,7 @@ from scripts.checks.verification.validate_graduation_completeness import (
     _default_baseline_registry_entries,  # noqa: F401
     validate_graduation_completeness,  # noqa: F401
 )
+from scripts.paths import role_rel
 
 
 def _git(repo: Path, args: list[str]) -> subprocess.CompletedProcess:
@@ -85,9 +86,9 @@ def _step(step: int, phase: str = "pre-deploy", **overrides) -> dict:
 
 
 def _write_registry(root: Path, entries: list[dict]) -> None:
-    """Write each entry to its own config/agent/verification_registry/entries/<check_id>.yaml
+    """Write each entry to its own <verification_registry role>/entries/<check_id>.yaml
     shard (Decision 176) -- never a single flat file."""
-    entries_dir = root / "config" / "agent" / "verification_registry" / "entries"
+    entries_dir = root / role_rel("verification_registry") / "entries"
     entries_dir.mkdir(parents=True, exist_ok=True)
     for entry in entries:
         path = entries_dir / f"{entry['check_id']}.yaml"

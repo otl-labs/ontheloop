@@ -122,3 +122,27 @@ class TestShrinkEdges:
         failed = _run(root)
         assert failed
         assert "extra" in failed[0]
+
+
+def test_base_list_read_at_the_base_role_path(tmp_path: Path) -> None:
+    from scripts.paths.roles import ROLES_REL
+
+    old = (
+        "roots: {project: project_root}\nroles:\n"
+        "  known_red: {root: project, path: config/agent/verification_registry/known_red.yaml, required: true}\n"
+    )
+    _git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / ROLES_REL).parent.mkdir(parents=True)
+    (tmp_path / ROLES_REL).write_text(old, encoding="utf-8")
+    former = tmp_path / "config" / "agent" / "verification_registry" / "known_red.yaml"
+    former.parent.mkdir(parents=True)
+    former.write_text(yaml.safe_dump({"schema_version": 1, "entries": [{"check_id": "a"}]}), encoding="utf-8")
+    _commit(tmp_path, "base")
+    _git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(tmp_path, "checkout", "-q", "-b", "work")
+    _git(tmp_path, "rm", "-rq", "config/agent/verification_registry")
+    _write(tmp_path, ["a", "grown"])
+    _commit(tmp_path, "move and grow")
+    failed = _run(tmp_path)
+    assert failed
+    assert "grown" in failed[0]

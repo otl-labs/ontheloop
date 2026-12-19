@@ -27,6 +27,12 @@ def _live() -> Schema:
     return load_schema(REPO)
 
 
+def _live_default(key: str) -> object:
+    row = load_schema(roots.release_root()).row_for_key(key)
+    assert row is not None
+    return row.default_local
+
+
 def _fixture_schema(*rows: Row) -> Schema:
     live = _live()
     return replace(live, rows=(*live.rows, *rows))
@@ -100,7 +106,7 @@ def test_gate_rows_skip_flag_env_and_clone_layers(fixture_project: Path) -> None
     assert (got.value, got.layer) == ("actions", "project_file")
     _project(fixture_project, "")
     got = load(env={}).get(key)
-    assert (got.value, got.layer) == ("in_session", "built_in_default")
+    assert (got.value, got.layer) == (_live_default(key), "built_in_default")
 
 
 def test_missing_setting_fails_on_access_only(fixture_project: Path) -> None:  # noqa: F811
@@ -184,7 +190,7 @@ def test_clone_file_unknown_key_warns(fixture_project: Path, caplog: pytest.LogC
     with caplog.at_level(logging.WARNING, logger="ontheloop.settings"):
         settings = load(env={})
     assert any("stray_key: unknown key" in r.getMessage() for r in caplog.records)
-    assert settings.get("gates.plan_critic.verdict_source").value == "in_session"
+    assert settings.get("gates.plan_critic.verdict_source").value == _live_default("gates.plan_critic.verdict_source")
 
 
 def test_get_refuses_secret_rootless_and_unknown_rows(fixture_project: Path) -> None:  # noqa: F811

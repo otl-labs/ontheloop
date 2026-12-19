@@ -489,3 +489,81 @@ class TestHeadRefAndRange:
         decl = registry.pop_declaration()
         assert decl is not None
         assert (decl.count, decl.unit) == (2, "first_parent_commits")
+
+
+_LOOSE_PLAN = "docs/plans/PLAN-x.yaml"
+_LOOSE_KEY = f"[plan-step-loosened] {_LOOSE_PLAN}::step-7"
+_LOOSE_CITE = "docs/plans/approved/x-loosening-1-step-7.yaml"
+
+
+class TestPlanStepLoosenedBranches:
+    def _run(
+        self,
+        repo: tuple[Path, str],
+        entries: list[dict],
+        monkeypatch: pytest.MonkeyPatch,
+        result: tuple[bool, str] = (True, ""),
+        head: str | None = None,
+    ) -> list[str]:
+        root, base_sha = repo
+        write_plan(root, _LOOSE_PLAN, entries, verification_plan=[{"step": 7, "after_merge": True}])
+        monkeypatch.setattr(
+            "scripts.checks.verification.validate_weakening_dispositions._loosening_approval.loosening_cite_resolves",
+            lambda *a, **k: result,
+        )
+        failed: list[str] = []
+        run_check(
+            failed,
+            root=root,
+            base=base_sha,
+            status_changed=[("M", _LOOSE_PLAN)],
+            read_base=lambda _p: "verification_plan: [{step: 7}]\n",
+            read_head=lambda p: head if head is not None else (root / p).read_text(encoding="utf-8"),
+            in_push=False,
+        )
+        return failed
+
+    @staticmethod
+    def _entry(disposition: str = "planned-change", cite: str = _LOOSE_CITE) -> dict:
+        return {"candidate": _LOOSE_KEY, "disposition": disposition, "cite": cite}
+
+    def test_no_entry_fails_with_the_sidecar_remedy(self, repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch) -> None:
+        failed = self._run(repo, [], monkeypatch)
+        assert len(failed) == 1 and "approved-text-approval.yml" in failed[0] and "schema_version" in failed[0]
+
+    def test_unparseable_candidate_fails_with_its_own_remedy(
+        self, repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        failed = self._run(repo, [], monkeypatch, head="a: [")
+        assert len(failed) == 1 and "fix the plan YAML" in failed[0]
+
+    def test_sidecar_cite_resolves_and_an_advisory_note_prints(
+        self, repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        assert self._run(repo, [self._entry()], monkeypatch, result=(True, "ADVISORY: approval MISSING (x)")) == []
+        assert f"{_LOOSE_KEY}: ADVISORY: approval MISSING (x)" in capsys.readouterr().out
+
+    def test_refusal_note_joins_the_failure(self, repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch) -> None:
+        failed = self._run(repo, [self._entry(cite="acceptance_criteria[0]")], monkeypatch, result=(False, "not a sidecar"))
+        assert len(failed) == 1 and failed[0].endswith("does not resolve -- not a sidecar")
+
+    @pytest.mark.parametrize(
+        ("disposition", "cite"),
+        [
+            ("refactor", "scripts/checks/foo.py::kept_fn"),
+            ("retirement", "tests/old_subject.py"),
+            ("growth-safe-pin", "scripts/checks/foo.py::kept_fn"),
+            ("owned-skip", "rec-1"),
+        ],
+    )
+    def test_other_dispositions_do_not_resolve(
+        self, repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch, disposition: str, cite: str
+    ) -> None:
+        failed = self._run(repo, [self._entry(disposition, cite)], monkeypatch)
+        assert len(failed) == 1 and "only planned-change citing an approved amendment sidecar" in failed[0]
+
+    def test_second_entry_remedy_says_edit_the_existing_one(
+        self, repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        failed = self._run(repo, [self._entry(), self._entry(cite="docs/plans/approved/y.yaml")], monkeypatch)
+        assert any("edit the existing entry" in f for f in failed)

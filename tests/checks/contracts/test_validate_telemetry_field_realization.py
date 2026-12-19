@@ -437,7 +437,7 @@ def _copy_inputs(dest: Path) -> None:
     import shutil
 
     for rel in (
-        "config/telemetry/parser_versions.yaml",
+        role_rel("parser_versions"),
         role_rel("field_semantics"),
         "docs/ROADMAP-PLATFORM.yaml",
         "docs/contracts/telemetry-lexicon.yaml",
@@ -450,7 +450,7 @@ def _copy_inputs(dest: Path) -> None:
 
 def test_producer_without_golden_index_loads_without_a_corpus(tmp_path: Path) -> None:
     _copy_inputs(tmp_path)
-    path = tmp_path / "config/telemetry/parser_versions.yaml"
+    path = tmp_path / role_rel("parser_versions")
     versions = yaml.safe_load(path.read_text(encoding="utf-8"))
     versions["producers"]["bare"] = {"current": 1, "history": []}
     path.write_text(yaml.safe_dump(versions), encoding="utf-8")

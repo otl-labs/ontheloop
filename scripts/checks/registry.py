@@ -3,7 +3,7 @@ Decision 169, amending Decision 104's facade re-export mechanism).
 
 ``register()`` tags a validate_*/check_* function with its owner metadata -- UNCHANGED, and still
 the sole identity/ownership oracle (97 sites, orphan-detection AST walk target). Dispatch and
-tier-sequence derivation now come from the 17 per-domain scripts/checks/<domain>/_manifest.py
+tier-sequence derivation now come from the 16 per-domain scripts/checks/<domain>/_manifest.py
 ``Entry`` manifests (grammar: docs/contracts/check-manifest.yaml), never from a facade re-export
 block in scripts/validate.py.
 
@@ -18,7 +18,7 @@ prior coverage) requires a ``# tier-demotion-approved: dec-NNN <reason>`` marker
 ``validate_tier_demotion_markers`` (scripts/checks/verification/validate_tier_demotion_markers.py,
 Decision 187, audit finding LSA-01 leg a) against the git base ref, never a committed roster; (4) a
 config/ci_rca_taxonomy.yaml ``function_to_category`` row; (5) a
-config/agent/verification_registry/entries/<check_id>.yaml shard per GRADUATED verification_plan
+the verification_registry role folder's entries/<check_id>.yaml shard per GRADUATED verification_plan
 step (not per check); (6) the mirror test at tests/<mirrored>/test_<module>.py -- which must ALSO
 exercise at least one FAILING path, enforced by ``validate_red_case_floor``
 (scripts/checks/verification/validate_red_case_floor.py, audit finding LSA-03), which proves
@@ -78,7 +78,6 @@ from scripts.checks.iam_tf._manifest import ENTRIES as _IAM_TF_ENTRIES
 from scripts.checks.lambda_pkg._manifest import ENTRIES as _LAMBDA_PKG_ENTRIES
 from scripts.checks.misc._manifest import ENTRIES as _MISC_ENTRIES
 from scripts.checks.ops_governance._manifest import ENTRIES as _OPS_GOVERNANCE_ENTRIES
-from scripts.checks.prompts._manifest import ENTRIES as _PROMPTS_ENTRIES
 from scripts.checks.prose._manifest import ENTRIES as _PROSE_ENTRIES
 from scripts.checks.roadmap._manifest import ENTRIES as _ROADMAP_ENTRIES
 from scripts.checks.sloc._manifest import ENTRIES as _SLOC_ENTRIES
@@ -268,7 +267,6 @@ _ALL_ENTRIES: dict[str, Entry] = {
         *_LAMBDA_PKG_ENTRIES,
         *_MISC_ENTRIES,
         *_OPS_GOVERNANCE_ENTRIES,
-        *_PROMPTS_ENTRIES,
         *_PROSE_ENTRIES,
         *_ROADMAP_ENTRIES,
         *_SLOC_ENTRIES,
@@ -280,7 +278,7 @@ _ALL_ENTRIES: dict[str, Entry] = {
 
 
 class UnknownCheckError(KeyError):
-    """Raised by resolve() when `name` has no manifest Entry in any of the 17 domains."""
+    """Raised by resolve() when `name` has no manifest Entry in any of the 16 domains."""
 
 
 def resolve(name: str) -> Callable[..., None]:
@@ -340,7 +338,6 @@ def _s(name: str) -> Step:
 # undeclared domain would never dispatch (pinned by tests/checks/registry/test_sequences.py).
 _PRE_DOMAIN_ORDER: tuple[str, ...] = (
     "iam_tf",
-    "prompts",
     "hygiene",
     "ci_guards",
     "roadmap",
@@ -380,7 +377,7 @@ _FULL_SEGMENT_DOMAIN_ORDER: dict[str, tuple[str, ...]] = {
     ),
     "full_after_unit_tests": ("typing",),
     "full_after_terraform_checks": ("iam_tf",),
-    "full_after_dependency_health": ("deps", "prompts", "ci_guards", "contracts"),
+    "full_after_dependency_health": ("deps", "ci_guards", "contracts"),
     "full_after_ensure_fresh_dq": ("verification",),
 }
 
@@ -517,7 +514,7 @@ def full_sequence() -> list[Step]:
     """The full (default, no-flag) tier, in the exact order main() runs them.
 
     Spans the whole main() default-scope body: run_python_checks, the terraform block,
-    run_dependency_checks + validate_requirements, the prompts block, ensure_fresh_dq_results,
+    run_dependency_checks + validate_requirements, ensure_fresh_dq_results,
     validate_verification_harness, and the all-files precommit run.
     """
     by_domain = _entries_by_domain()

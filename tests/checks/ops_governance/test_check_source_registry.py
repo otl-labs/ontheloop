@@ -80,6 +80,43 @@ class TestCheckSourceRegistry:
             check_source_registry(failed)
         assert "Source registry CI guard" in failed
 
+    def test_malformed_acceptance_probe_fails(self, fixture_project: Path, capsys) -> None:
+        """A no---assert probe, a two-segment probe, a non-str and an empty probe, and a null or non-list value each
+        fail the check and are named."""
+
+        root = fixture_project
+        (root / "config" / "agent" / "data_quality").mkdir(parents=True)
+        entry = _mk_entry("doc-freshness") | {
+            "acceptance_probes": ["bin/venv-python -m a --check", "x --assert-a && y --assert-b", 7, ""]
+        }
+        entries = [
+            entry,
+            _mk_entry("orphan-code") | {"acceptance_probes": "not-a-list"},
+            _mk_entry("brainstorm") | {"acceptance_probes": None},
+        ]
+        (root / "config" / "agent" / "data_quality" / "source_registry.yaml").write_text(
+            yaml.dump({"entries": entries}), encoding="utf-8"
+        )
+        (root / "scripts").mkdir(parents=True, exist_ok=True)
+        (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
+
+        failed: list[str] = []
+        check_source_registry(failed)
+        out = capsys.readouterr().out
+        assert "Source registry CI guard" in failed
+        for needle in ("acceptance_probes[0]", "acceptance_probes[1]", "acceptance_probes[2]", "acceptance_probes[3]"):
+            assert needle in out
+        assert "orphan-code acceptance_probes[-]" in out
+        assert "brainstorm acceptance_probes[-]" in out
+
+    def test_real_registry_acceptance_probes_are_well_formed(self, capsys) -> None:
+        """The repository registry passes the probe shape check and carries the seven registered probes."""
+
+        failed: list[str] = []
+        check_source_registry(failed)
+        assert failed == []
+        assert "7 acceptance probe(s) checked" in capsys.readouterr().out
+
     def test_schedule_yaml_is_not_read(self, fixture_project: Path) -> None:
         """A schedule.yaml naming an unregistered agent is ignored: the schedule leg is retired (Decision 302)."""
 

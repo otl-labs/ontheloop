@@ -120,6 +120,17 @@ def _is_grandfathered(data: dict[str, Any]) -> bool:
     return not (meets_floor and data.get("plan_type") == _IMPLEMENTATION)
 
 
+def _requirement_options(requirement: dict[str, Any], groups: dict[str, str]) -> list[str]:
+    """The path_template and its alternatives formatted with `groups`; empty when the entry cannot be derived."""
+    template = requirement.get("path_template")
+    if not isinstance(template, str) or not template:
+        return []
+    try:
+        return [template.format(**groups), *(t.format(**groups) for t in requirement.get("alternatives") or [])]
+    except (KeyError, IndexError, AttributeError):
+        return []
+
+
 def _derive_findings(scope: list[dict[str, str]], rules: list[dict[str, Any]]) -> list[str]:
     """Pure derivation: which rule-declared companion paths are absent from `scope`.
 
@@ -161,16 +172,11 @@ def _derive_findings(scope: list[dict[str, str]], rules: list[dict[str, Any]]) -
             for requirement in requirements:
                 if not isinstance(requirement, dict):
                     continue
-                template = requirement.get("path_template")
-                if not isinstance(template, str) or not template:
-                    continue
-                try:
-                    required_path = template.format(**groups)
-                except (KeyError, IndexError):
-                    continue
-                if required_path not in scope_files:
-                    label = requirement.get("label", required_path)
-                    findings.append(f"missing {label} ({required_path}) -- required because {row['file']} is {reason}")
+                options = _requirement_options(requirement, groups)
+                if options and not scope_files.intersection(options):
+                    label = requirement.get("label", options[0])
+                    named = " or ".join(options)
+                    findings.append(f"missing {label} ({named}) -- required because {row['file']} is {reason}")
     return findings
 
 
@@ -203,6 +209,13 @@ def _requires_grammar_findings(rule_name: str, rule: dict[str, Any]) -> list[str
             findings.append(
                 f"{rule_name}: requires entry {label!r} carries no path_template "
                 "(G1: a requires row must name a derivable companion path)"
+            )
+        alternatives = requirement.get("alternatives")
+        if alternatives is not None and not (
+            isinstance(alternatives, list) and alternatives and all(isinstance(a, str) and a for a in alternatives)
+        ):
+            findings.append(
+                f"{rule_name}: requires entry {label!r} alternatives must be a non-empty list of non-empty strings"
             )
     return findings
 

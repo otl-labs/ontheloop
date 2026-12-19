@@ -27,6 +27,9 @@
 # records, provider mirror, logs)
 # ---------------------------------------------------------------------------
 
+# GOTCHA: aws_s3_bucket_notification is a SINGLETON per bucket -- only ONE such resource may target
+# aws_s3_bucket.data_lake in this module, or one apply will silently clobber the other's
+# configuration. None is declared today; a future data_lake trigger must be the only such resource.
 resource "aws_s3_bucket" "data_lake" {
   bucket = local.data_lake_bucket_name
 

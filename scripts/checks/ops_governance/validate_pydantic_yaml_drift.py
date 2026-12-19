@@ -95,9 +95,9 @@ def validate_pydantic_yaml_drift(failed: list[str]) -> None:
 
     print("\n=== Pydantic-YAML DQ drift ===")
 
-    yaml_path = paths.role("data_quality") / "ops.yaml"
+    yaml_path = paths.role("data_quality_ops")
     if not yaml_path.exists():
-        print(f"  FAIL: {paths.role_rel('data_quality')}ops.yaml not found")
+        print(f"  FAIL: {paths.role_rel('data_quality_ops')} not found")
         failed.append("Pydantic-YAML drift")
         return
 

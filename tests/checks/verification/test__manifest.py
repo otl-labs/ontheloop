@@ -67,15 +67,29 @@ class TestGatedEntryInputClosures:
     def test_scaffolding_importers_cover_the_scope_module(self, name: str) -> None:
         assert "scripts/checks/_precommit_scope.py" in self._globs(name)
 
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "validate_differential_gate_baseline",
+            "validate_graduated_rerun_plan_readers",
+            "validate_hermeticity_flags",
+            "validate_verification_registry",
+        ],
+    )
+    def test_acceptance_lint_importers_cover_its_closure_imports(self, name: str) -> None:
+        assert "scripts/rec_trailer_acceptance_junit.py" in self._globs(name)
+
     def test_handoff_full_tier_covers_the_plan_document_schema(self) -> None:
         assert {"scripts/roadmap/**", "scripts/checks/verification/**"} <= self._globs("validate_handoff_full_tier")
 
     def test_verification_registry_is_gated_on_its_full_closure(self) -> None:
         """Reads the entries/ shards and the retired flat file under
-        config/agent/verification_registry/, the loader/differential engine in
+        ontheloop/verification_registry/ (and a stray old-folder file under config/agent/verification_registry/),
+        the loader/differential engine in
         scripts/verification_graduation.py, CANONICAL_SLOTS in scripts/verification_checks.py, and
         _common/_scaffolding helpers."""
         assert {
+            "ontheloop/verification_registry/**",
             "config/agent/verification_registry/**",
             "scripts/verification_graduation.py",
             "scripts/verification_checks.py",

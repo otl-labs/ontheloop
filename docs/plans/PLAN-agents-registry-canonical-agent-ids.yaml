@@ -1,0 +1,118 @@
+schema_version: 7
+implementation_declared: true
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: agents-registry-canonical-agent-ids
+intent: >-
+  One id scheme for agents in the surface registry: a config/agents.yaml row's agent field accepts only a
+  config/agent/data_quality/source_registry.yaml canonical_id, the id stored rec source and telemetry agent_type values
+  already use, and no longer an executor-personas.yaml persona id, so one agent is never spelled two ways (rec-6120).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-agents-registry-canonical-agent-ids.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6120 (Medium), taken from Release Prep on 2026-12-10 as a follow-up
+  to rec-6100's built check. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:305]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/misc/validate_capture_coverage.py
+    action: Modify
+    purpose: >-
+      _agent_ids returns only source_registry canonical_ids (drops the executor-personas persona ids). The L1 shape
+      problem for an unknown agent reads "is not a source_registry canonical_id"; when the value is an
+      executor-personas persona id with a registry_key, the message adds "(a persona id; use its registry_key
+      '<key>')", reading registry_key from the executor-personas index the check already loads, never a copied mapping. Nothing else in the check changes.
+    new_imports: []
+  - file: tests/checks/misc/test_validate_capture_coverage.py
+    action: Modify
+    purpose: >-
+      New node test_persona_id_agent_refused: a row with agent plan_critic, where executor-personas maps plan_critic
+      to registry_key plan-critique and source_registry lists plan-critique, yields one L1 problem naming
+      'plan_critic' and 'plan-critique'; the same row with agent plan-critique yields no agent problem. The node
+      supplies its own source_registry and executor-personas through files=; existing nodes unchanged.
+    new_imports: []
+bundled_recommendations: [rec-6120]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "validate_capture_coverage refuses a config/agents.yaml row whose agent is an executor-personas persona id, naming the persona's registry_key, and accepts the canonical_id."
+  - "The shipped config/agents.yaml passes the narrowed check unchanged (its agent values, claude-code-subagent and ci_rca, are canonical_ids)."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A persona-id agent is refused with its canonical id named; the canonical id is accepted.
+    command: bin/venv-python -m pytest "tests/checks/misc/test_validate_capture_coverage.py::test_persona_id_agent_refused" -q
+    expected: exit 0; red before (node absent, and with the node but the old _agent_ids the persona id is accepted)
+    fix_if: the persona id passes, or the message lacks the registry_key
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: capture-registry-agent-canonical-ids
+  - step: 2
+    phase: pre-deploy
+    action: The whole mirror test file still passes.
+    command: bin/venv-python -m pytest tests/checks/misc/test_validate_capture_coverage.py -q
+    expected: exit 0
+    fix_if: an existing node fails
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Duplicates the file's existing run in the fast and full tiers; step 1 graduates the new node.
+  - step: 3
+    phase: pre-deploy
+    action: The shipped registry passes the narrowed check on the real tree.
+    command: bin/venv-python -c "from pathlib import Path; from scripts.checks.misc.validate_capture_coverage import coverage_problems; p=[x for x in coverage_problems(Path('.')) if 'agent ' in x]; print('agent problems:', p)"
+    expected: prints an empty agent problem list
+    fix_if: a shipped row uses a persona id; stop and report to the planner (a row change is a Decision 305 contract_amendment, out of this scope)
+    hermetic: true
+    expected_literals: ["agent problems: []"]
+    graduation: waive
+    graduation_waiver_reason: The check itself runs over the real tree in the fast and full tiers, which is the standing guard.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion), and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/checks/misc/validate_capture_coverage.py
+    behavior: agent field accepts only source_registry canonical_ids; a persona id is refused naming its registry_key
+    verification_step: 1
+    test_selector: tests/checks/misc/test_validate_capture_coverage.py::test_persona_id_agent_refused
+    red_green_expectation: red before (persona id accepted), green after
+constraints:
+  - "config/agents.yaml rows are not edited (Decision 305 delegates its surfaces key under contract_amendment); the shipped rows already use canonical_ids."
+  - "No other agent list is re-pointed here: making every agent list reference source_registry is Release Prep's rec-6111 (T4.40 c43)."
+  - "The completed plan docs/plans/PLAN-agent-surface-registry.yaml is history and is not edited."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "rec-6120 (ours since 2026-12-10, tags ws-agents-in-github, agent-capture-completeness, config-layout). rec-6100 built the two-scheme check (#2852, proof #2865); the rec's example has the ids reversed: canonical plan-critique, persona plan_critic (executor-personas registry_key)."
+  - "Acceptance: rec-6120's acceptance greps the completed rec-6100 plan; the planner replaces it with the VP 1 pytest node (rec acceptance must be a pytest node id) and reads it back before the plan merges."
+  - "Related: rec-6103 (ours, open, no plan) also edits validate_capture_coverage.py (base-to-head gate on captured rows); rec-6097 (ours) will read agent from agents.yaml rows as a source_registry key, which this narrowing makes consistent; rec-6111 (Release Prep) generalises one agent id home to every list."
+  - "Graduated shards kept unchanged (tests/checks/misc/test_validate_capture_coverage.py gains one node; its claims hold): capture-decision-delegates-registry. The build adds config/agent/verification_registry/entries/capture-registry-agent-canonical-ids.yaml for VP 1's graduation."
+  - "Decision-scout verdict NO_FLAGS (round 1). CITE: 305. CONTRADICT: none. RELATED: 301, 306, 235, 276, 300, 131, 244. Decisions triaged: 255 of 255. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23, prefix matches only). Serves: NS.4 3/5 -- One id scheme per agent removes a second spelling that agents would otherwise have to reconcile (Decision 301 cl.4)."
+  - "red_overlap at plan write (2026-12-16T10:5xZ): exit 1, blocked by SLO-breached reds rec-5906 (PLAN-plan-critic-calibration after_merge_due_days) and rec-6261, both with no shared paths. Deferral: this plan neither touches nor worsens either red; their repair stays with their owners."
+  - "T4.40 c43 (Release Prep, rec-6111): this plan delivers that criterion's config/agents.yaml leg and does not close it; closes_criteria stays empty."
+  - "Build notes (critique r1 nits): guard a non-string agent value with isinstance(row['agent'], str) before the set and persona lookups (an unhashable value raises TypeError today); keep the message prefix agent {value!r} so test needle agent 'nobody' and VP 3's filter still match; if rec-6111 later changes how executor-personas carries canonical ids, the registry_key hint follows it."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:649c75df59fcaa9f6211f823b5ddba5797f92ae70c29647953758440be1aa56f"}  # pragma: allowlist secret
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 5, findings: [{id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "guard a non-string agent value before the set and persona lookups (pre-existing TypeError on an unhashable value)", disposition: build-note}, {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "no existing node needs registry_key; the new node supplies its own files; keep the agent {value!r} message prefix", disposition: applied-wording}, {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "full-tier outcome untraced at critique; held by the blocking handoff_policy", disposition: build-note}, {id: "12l:context", severity: nit, origin: judgement, anchor: "context", subject: "context names the T4.40 c43 agents.yaml leg as advanced, not closed", disposition: applied-wording}, {id: "10:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "rec-6111 may restructure executor-personas canonical ids; the registry_key hint follows it", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Decision 305 section read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "scripts/checks/misc/validate_capture_coverage.py: _agent_ids returns source_registry canonical_ids only; the unknown-agent L1 message names a persona id's registry_key when the value is one (scope[0].purpose); run VP 3."
+  - "tests/checks/misc/test_validate_capture_coverage.py: add test_persona_id_agent_refused (scope[1].purpose); run VP 1 and VP 2."
+  - "Add the graduated shard config/agent/verification_registry/entries/capture-registry-agent-canonical-ids.yaml (VP 1's graduation), modelled on an existing test_selector shard."
+  - "CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-6120; git fetch origin main && git rebase origin/main; VP 4 (full tier backgrounded from the top-level session, then --verify-head; a timeout is BLOCKED, no push); push; open the PR; code review on the final head from the lane project-configuration.yaml selects; merge squash on code review PROCEED and green CI with Resolves: rec-6120 in the squash body. Report the PR number, the merge SHA and the trailer-closure run that closed rec-6120."
+  - "Report: what was implemented, verification results"
+rollback: Revert the build PR; the check accepts persona ids again and no shipped row changes.

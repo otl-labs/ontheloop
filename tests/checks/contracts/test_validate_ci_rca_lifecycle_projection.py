@@ -36,7 +36,7 @@ _VALID_PROJECTION_FIELDS = {
 }
 
 _VALID_WATCHED_WORKFLOW_SET = {
-    "source_of_truth": "config/ci_rca_taxonomy.yaml",
+    "source_of_truth": "ontheloop/ci_rca/taxonomy.yaml",
     "source_of_truth_field": "workflows: (each entry: tier, ci_rca [watched|excluded], owner, rationale)",
     "evaluator": "validate_ci_rca_adjudication",
     "evaluator_module": "scripts/checks/ci_guards/validate_ci_rca_adjudication.py",

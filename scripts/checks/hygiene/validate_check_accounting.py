@@ -30,7 +30,7 @@ _BASELINE_REL_PATH = "config/check_accounting_baseline.yaml"
 _CONTRACT_REL_PATH = "docs/contracts/check-accounting.yaml"
 
 # The ratchet's frozen seed -- the registered checks not yet adopting the declaration obligation
-# when this file landed, less the five whose checks have since been retired.
+# when this file landed, less the seven whose checks have since been retired.
 # Growing this set requires editing this constant in a reviewed code change; a
 # config/check_accounting_baseline.yaml edit alone can never admit a name absent from here
 # (Decision 162 r3 / _R1_KNOWN_VIOLATORS precedent: scripts/checks/ci_guards/
@@ -53,7 +53,6 @@ _BASELINE_SEED: frozenset[str] = frozenset(
         "validate_ci_workflow_guards",
         "validate_claude_md_pointer_invariant",
         "validate_claude_p_retry_wrapper",
-        "validate_cli_tools_in_prompts",
         "validate_complexity",
         "validate_composite_action_manifests",
         "validate_composite_action_shell_bodies",
@@ -100,7 +99,6 @@ _BASELINE_SEED: frozenset[str] = frozenset(
         "validate_portal_drift",
         "validate_pr_conflict_signal",
         "validate_prompt_compliance",
-        "validate_prompt_files",
         "validate_prose_allowlist",
         "validate_prose_budget_raises",
         "validate_prose_limits",

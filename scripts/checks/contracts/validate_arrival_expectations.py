@@ -26,7 +26,7 @@ _STANDARD = "docs/contracts/data-modeling-standard.yaml"
 
 
 def taxonomy_rel() -> str:
-    return role_rel("ci_rca_taxonomy")
+    return role_rel("ci_rca_taxonomy_instance")
 
 
 _CI_RCA = ".github/workflows/ci-rca.yml"
