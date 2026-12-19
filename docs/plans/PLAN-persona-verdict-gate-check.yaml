@@ -1,0 +1,251 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: persona-verdict-gate-check
+intent: >-
+  Give the persona-verdict chain one aggregate check, persona-verdict-gate, that the verdict App posts on every resolved
+  pull request head and that concludes from the actions-lane persona checks that apply to that head's diff, author-blind
+  (rec-6356, split from rec-6294), so the main-protection ruleset can later require one check that never wedges a pull
+  request a persona does not review. It stays unrequired here; a soak audit over real pull request heads of every class,
+  a Dependabot one included, is the evidence rec-6294 needs before the ruleset requires it.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-persona-verdict-gate-check.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6356 (Medium, ws-agents-in-github, merge-gate-binding), split from
+  rec-6294 by its planner; Decision 307 cl.4 (the server side is the guarantee). Related, not closed: rec-6294 (the
+  ruleset apply), rec-6357 (CODEOWNERS for the verdict chain), rec-6293.
+closes_criteria: []
+fallback_reevaluation:
+  reevaluated_on: "2026-12-18"
+  substrate_status: CD.27 state pending; executor substrate unratified; the verdict chain posts check runs from a GitHub Actions workflow_run job (Decision 205 cl.2).
+  verdict: continue_on_current_substrate
+  basis: >-
+    One more check run from the existing post job, computed from check runs the same job already reads: it reads the
+    same under every candidate layer-2 substrate, touches no CD.27, T4.1, fallback_spec or T4.15 surface, and forms no
+    substrate evidence.
+cites: [dec:205, dec:229, dec:264, dec:271, dec:273, dec:298, dec:307]
+amends: []
+introduces: [persona-verdict-gate]
+scope:
+  - file: scripts/personas/gate_check.py
+    action: Create
+    new_imports: [scripts.session.merge_checks, scripts.personas.resolve_pr]
+    purpose: >-
+      The gate's rule as pure functions plus one posting helper; no persona-id string literal (ids and classes come from
+      merge_checks; executor-personas.yaml landing_dirs rule). CHECK_NAME = "persona-verdict-gate", outside the
+      persona-verdict/ prefix that findings_read and wake read as routes, so neither reports a route named gate.
+      inputs(base_text, head_text, changed, routes) -> {"applicable": [...], "refusal": str | None}: G1 refusal when the
+      base lane rows (merge_checks.verdict_sources) or base gates.verdict_app.app_id are unreadable, or the change touches
+      docs/contracts/project-configuration.yaml and the head text is missing or unreadable, returns a persona from actions
+      to in_session (merge_checks.switch_backs) or changes the app id (merge_checks.app_id_changed); G2 applicable =
+      the personas whose base row reads actions, intersected with routes (route()'s result before filter_upstream, so a
+      plan pull request that also changes a non-plan file needs plan_critic). conclude(gate, runs, total_count, head_sha,
+      app_id) -> (conclusion, title, summary) or None: refusal -> failure; nothing applicable -> success (G3); a partial
+      read, no verdict App id, or an applicable persona whose newest persona-verdict/<persona> run on head_sha from
+      app_id is missing or not completed -> None (no conclusion, nothing posted); else success when every newest run
+      succeeded, otherwise failure naming each persona that did not (G4; newest by merge_checks' order). The summary
+      carries one machine line "persona-gate applicable=<ids or none> refusal=<none or reason>". post(repo, write_token,
+      read_token, head_sha, gate, app_id, poster, sleep): read the head's check runs (paged, total_count), conclude, post
+      when concluded, wait RE_READ_SECONDS (20), read again and post again only when the conclusion changed; returns the
+      conclusions posted.
+  - file: scripts/personas/route.py
+    action: Modify
+    new_imports: [scripts.personas.gate_check]
+    purpose: >-
+      main() writes routes.json's new "gate" key whenever the resolution is resolved, on the override path too: the
+      changed files, route()'s result before filter_upstream and, when the change touches project-configuration.yaml, the
+      head's text (_fetch_text) go to gate_check.inputs with main_root's configuration text as the base. Unresolved
+      resolutions write no gate key (G0). routes, carried and every other key are unchanged.
+  - file: scripts/personas/post_verdict.py
+    action: Modify
+    new_imports: [scripts.personas.gate_check]
+    purpose: >-
+      post_all posts the persona bodies first, then, inside the same app_token.session (one installation token per post
+      run, Decision 271 cl.4), gate_check.post for the resolved head when routes.json carries a gate key, reading with
+      GH_TOKEN as plan_all does. A resolved head with no persona bodies still mints the token and posts the gate; a
+      prepared artifact with no gate key posts as today. A gate POST that still fails after retries fails the step, as a
+      persona POST does.
+  - file: scripts/personas/gate_audit.py
+    action: Create
+    new_imports: [scripts.personas.gate_check, scripts.session.merge_checks, scripts.personas.route]
+    purpose: >-
+      Read-only soak audit run from a session (gh api, repository-scoped paths only). The population comes from outside
+      the chain: every pull request to main (pulls API, state all) whose current head commit's committer date
+      (commits API) lies in [--since, --until]. Per head it prints "pr=<n> head=<sha> author=<login>
+      class=<plan|code|mixed> state=<delivered|red|pending|missing> gate=<success|failure|absent> consistent=<yes|no|n/a>":
+      delivered when the App's persona-verdict-gate run is on the head; red when it is not and the newest
+      persona-verdict run titled for the head (display title) concluded failure; pending when a run titled for the head
+      is queued or in progress; missing otherwise. It ends with "heads=<n> delivered=<n> red=<n> pending=<n> missing=<n>
+      inconsistent=<n>" and "classes plan=<n> code=<n> mixed=<n> dependabot=<n> failure=<n>". class, with no path
+      literal of its own (Decision 301 cl.4): merge_checks.pr_class over the changed paths gives plan or code, and a code
+      change for which route.plan_files finds a plan file is mixed; dependabot counts heads whose author login is dependabot[bot]; failure counts delivered gates that concluded
+      failure; consistent: the gate's conclusion equals conclude() over its own applicable line and the head's current
+      check runs. Exit 0 on a completed read; 1 on a read failure.
+  - file: tests/personas/test_gate_check.py
+    action: Create
+    purpose: >-
+      test_gate_concludes_from_applicable_actions_checks_on_the_exact_head (rec-6356's acceptance), parametrized: every
+      applicable newest App run succeeded -> success; one failed -> failure naming it; an older failure under a newer
+      success -> success; missing, running, from another App id or on another head -> None; nothing applicable ->
+      success; refusal -> failure. test_gate_inputs_refuse_switch_backs_app_changes_and_unreadable_config (G1).
+      test_gate_applicable_is_base_actions_rows_intersect_unfiltered_routes (G2: a mixed change with plan_critic in
+      routes is applicable; an in_session persona never is). test_route_main_writes_gate_inputs_on_both_paths (normal
+      and override resolutions write the gate key; unresolved writes none; routes unchanged).
+      test_post_all_posts_the_gate_after_persona_checks_and_rereads (no bodies plus a gate key posts the gate; the gate
+      posts after the persona bodies under one token; a re-read that changes the conclusion posts again; no conclusion
+      posts nothing).
+  - file: tests/personas/test_gate_audit.py
+    action: Create
+    purpose: >-
+      test_audit_counts_classes_and_flags_absent_or_inconsistent_gates: fixture pull requests of each class, a
+      Dependabot author, a head outside the window (not counted), a head with a running chain (pending), a head whose
+      newest chain run failed (red), a head with completed runs and no gate (missing) and a gate whose conclusion
+      disagrees with its checks (inconsistent) give the expected lines, and heads equals delivered + red + pending +
+      missing.
+bundled_recommendations: [rec-6356]
+followon_recs: []
+infrastructure_dependencies: []
+item_outcomes:
+  pipeline: true
+  denominator: >-
+    the pull requests to main whose current head commit's committer date lies in the soak window, read from the pulls
+    and commits APIs (outside the chain) by gate_audit; current heads only, since a head superseded by a later push is
+    never merged (Decision 264 judges the merge-time head) and its pull request is counted once, at its newer head
+  outcomes:
+    - {outcome: "gate posted: the App's persona-verdict-gate run, success or failure, is on the head", ends: delivered}
+    - {outcome: "post job failed (an App token, egress or POST fault, a Dependabot-triggered mint included): the newest chain run for the head is red", ends: red}
+    - {outcome: "no conclusion: an applicable persona check never landed on the head, so neither chain run posted the gate", ends: named_loss, bound: {kind: count, limit: "missing=0 and pending=0 at window close", failing_step: 5}}
+    - {outcome: "unresolved head: the resolve step could not read an open pull request for the head, so nothing is posted (G0)", ends: named_loss, bound: {kind: count, limit: "missing=0 at window close", failing_step: 5}}
+  reconcile_step: 5
+acceptance_criteria:
+  - tests/personas/test_gate_check.py::test_gate_concludes_from_applicable_actions_checks_on_the_exact_head passes (rec-6356's acceptance)
+  - Every resolved pull request head gets persona-verdict-gate from the verdict App once its applicable persona checks are present; an unresolved head gets none
+  - The rule never reads the author; a mixed plan and code change needs plan_critic; an in_session persona never makes the gate fail
+  - The soak audit over pull request heads updated after the merge shows no absent and no inconsistent gate, with plan, code and Dependabot heads and a failure-concluded head among them
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6356's acceptance node
+    command: bin/venv-python -m pytest "tests/personas/test_gate_check.py::test_gate_concludes_from_applicable_actions_checks_on_the_exact_head" -q
+    expected: every parametrized case passes; red before, since the module and node do not exist
+    expected_literals: [" passed"]
+    fix_if: a case concludes wrongly; fix gate_check.conclude, never the test
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: persona-gate-concludes
+  - step: 2
+    phase: pre-deploy
+    action: the refusal and applicability rules, the prepare and post wiring, and the audit
+    command: >-
+      bin/venv-python -m pytest "tests/personas/test_gate_check.py::test_gate_inputs_refuse_switch_backs_app_changes_and_unreadable_config"
+      "tests/personas/test_gate_check.py::test_gate_applicable_is_base_actions_rows_intersect_unfiltered_routes"
+      "tests/personas/test_gate_check.py::test_route_main_writes_gate_inputs_on_both_paths"
+      "tests/personas/test_gate_check.py::test_post_all_posts_the_gate_after_persona_checks_and_rereads"
+      "tests/personas/test_gate_audit.py::test_audit_counts_classes_and_flags_absent_or_inconsistent_gates" -q
+    expected: every test passes; the existing post_verdict and route suites run unchanged in step 3's tiers
+    expected_literals: [" passed"]
+    fix_if: a rule or wiring case fails or an existing route or post test changed behaviour; fix the source
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: persona-gate-wiring
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before
+      hand-off (handoff_policy), started in the background from the top-level session with a 2 h limit
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: post-deploy
+    action: >-
+      The first pull request head pushed after the merge carries persona-verdict-gate from the verdict App; the chain
+      runs main's code (workflow_run), so the build pull request cannot show it on its own head
+    command: >-
+      gh api "repos/otl-labs/ontheloop/commits/$SHA/check-runs?check_name=persona-verdict-gate" --jq '.check_runs[] | "app=\(.app.id) conclusion=\(.conclusion) title=\(.output.title)"'
+    expected: at least one line with app=5817535 and a conclusion of success or failure
+    fix_if: no line once the head's persona-verdict runs completed; read the post step's log for the gate line and fix forward
+    hermetic: false
+    after_merge: true
+    after_merge_reason: the chain runs main's code, so only a head pushed after the merge exercises it
+    after_merge_due_days: 3
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Soak audit after the first Dependabot pull request opened after the merge has its chain runs completed (Dependabot
+      runs weekly), over every pull request head updated since the merge time
+    command: bin/venv-python -m scripts.personas.gate_audit --since "$MERGED_AT" --until "$WINDOW_END"
+    expected: >-
+      heads equals delivered (red=0, pending=0, missing=0) and inconsistent=0, and plan, code, dependabot and failure
+      each at least 1; WINDOW_END is a time after the first post-merge Dependabot pull request's chain runs completed
+    fix_if: >-
+      pending above 0: re-run later with the same window. A red Dependabot head whose post job failed at the App token
+      step means a Dependabot-triggered run cannot mint the token: stop and send the plan back to its planner (never add
+      an author branch to the rule). A red head from an egress or POST fault: re-run its failed jobs once, then re-run the
+      audit. missing or inconsistent above 0: fix gate_check or the wiring and audit a fresh window. A zero class count:
+      extend the window, never lower the bar
+    hermetic: false
+    after_merge: true
+    after_merge_reason: only real pull request heads after the merge show the gate across classes and authors
+    after_merge_due_days: 10
+test_obligations:
+  - source: scripts/personas/gate_check.py
+    behavior: the gate concludes from the newest applicable actions-lane check per persona on the exact head
+    verification_step: 1
+    test_selector: tests/personas/test_gate_check.py::test_gate_concludes_from_applicable_actions_checks_on_the_exact_head
+    red_green_expectation: red before (no module), green after
+  - source: scripts/personas/route.py
+    behavior: the prepare step writes the gate inputs on the normal and override paths and none when unresolved
+    verification_step: 2
+    test_selector: tests/personas/test_gate_check.py::test_route_main_writes_gate_inputs_on_both_paths
+    red_green_expectation: red before (no gate key), green after
+  - source: scripts/personas/post_verdict.py
+    behavior: the post step posts the gate after the persona checks under one token and re-reads once
+    verification_step: 2
+    test_selector: tests/personas/test_gate_check.py::test_post_all_posts_the_gate_after_persona_checks_and_rereads
+    red_green_expectation: red before (no gate posted), green after
+  - source: scripts/personas/gate_audit.py
+    behavior: the audit classifies heads and counts absent and inconsistent gates
+    verification_step: 2
+    test_selector: tests/personas/test_gate_audit.py::test_audit_counts_classes_and_flags_absent_or_inconsistent_gates
+    red_green_expectation: red before (no module), green after
+constraints:
+  - The gate stays unrequired; no ruleset, workflow, Environment, IAM, hook or credential change (the ruleset apply is rec-6294's)
+  - The rule never reads the author, the allowlist or Dependabot; it reads the base lane rows, the routes and the head's check runs only
+  - The merge-gate hook's persona leg is unchanged
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator sign-off: Benjamin 2026-12-19 21:19Z ('walk me through making the app please? then we can write the plan', in this planner thread) on /mnt/project-files/agent-identity-followons/rec-6356/PRESENTATION.md; read as the go-ahead for this plan, and the 'app' as rec-6293's agent account, which this plan does not need (told him both readings)."
+  - "Blind consult for rec-6294 (/mnt/project-files/agent-identity-followons/rec-6294/advisor-brief/ADVICE.md, 2026-12-18): one author-blind aggregate, computed from check runs rather than routes.json's per-upstream list; the two chain runs per head converge by read, post, re-read; the override path recomputes; a new pure module; a soak over every class including a real Dependabot pull request before the ruleset requires it."
+  - "Live facts 2026-12-18: every pull request to main gets two persona-verdict runs (persona-verdict-trigger and CI upstreams). Dependabot pull requests 2983 and 2984 (2026-12-14) resolved with allowlisted=false and routes=0, so their post jobs posted nothing and never minted the App token: whether a Dependabot-triggered workflow_run run can mint it (the post job reads secrets.AWS_ACCOUNT_ID and assumes the App role by OIDC) is unproven until step 5. Lane rows on main: plan_critic actions, code_reviewer and decision_scout in_session, so today only plan_critic can make the gate fail."
+  - "Name: persona-verdict-gate, not persona-verdict/gate, because scripts/persona_contracts/findings_read.py and scripts/personas/wake.py read every persona-verdict/ check from the App as a route and would report a gap or wake for a route named gate."
+  - "Deferred to rec-6294: once the ruleset requires persona-verdict-gate, the merge-gate hook's persona leg can require that one check instead of persona_checks by class (closing the mixed-change gap there too); changing the hook while the gate is unrequired would make merges depend on an unproven check."
+  - "Decision-scout r1 FLAGS_FOUND (fp v1:e50a4b65...): CITE 307, 271, 264, 273, 205, 229; WARN 298 cl.1 (a per-head post added to the workflow_run chain with no item_outcomes ledger): fixed, the ledger above with gate_audit's pulls-API population as the denominator and step 5 as the reconcile step. Decisions triaged: 256 of 256. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 4/5. Notes from the CITE rows: Decision 264 cl.4 reads 'the PRs that persona serves' by class in the merge-gate hook, unchanged here; G2's route()-based reading differs for a mixed change, and rec-6294 owns aligning the hook when the ruleset requires the gate. Decision 273 cl.5's accepted residual (the post job's code is agent-mergeable) now also covers gate_check.py and the gate inputs route.py writes; rec-6357 (CODEOWNERS for the verdict chain) narrows it."
+  - "red_overlap at plan write (2026-12-19T21:3xZ): exit 1, blocked by SLO-breached reds rec-6261 (transcript ingest accounting; build merged, proof pending) and rec-6361 (arrival red: a PR session missing from telemetry_sessions), no shared paths with either. Deferral: this plan neither touches nor worsens them; their repair stays with their owners."
+  - "plan_obligations 2026-12-19: post_verdict.py 457 of 500 SLOC (headroom 43: the gate wiring stays a few lines, the logic lives in gate_check.py); route.py 353 of 500. Unbuilt plans also scoping these files (PLAN-agent-own-github-login, PLAN-declared-folder-move-listing, PLAN-persona-chain-onto-resolver): whichever builds second rebases."
+  - "closes_criteria is empty: no roadmap criterion names the aggregate check; rec-6294's ruleset apply is what binds it."
+  - "Decision-scout r2 FLAGS_FOUND (fp v1:c97bbfca...; main moved since r1): CITE 307, 264, 271, 273, 205, 229, 298 (298 added to cites). NOTE 298 cl.2 (the superseded-head row named dec:264, which accepts no loss): fixed, superseded heads are outside the denominator, which counts each pull request once at its current head. NOTE 301 cl.4 (gate_audit restated the plan-path literals): fixed, its classes come from merge_checks.pr_class and route.plan_files. Decisions triaged: 256 of 256. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 4/5."
+  - "Known effect after the code_reviewer flip (not this plan's): a Dependabot pull request becomes code_reviewer-applicable and its check reads author not on allowlist, so its gate fails and native auto-merge waits; rec-6294's operator call."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e50a4b6514aa9644a268e081ae6c625d365541e63a88f462876357b6541e7e9d"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c97bbfca8d5fc43ad5b223c4e510bd480c59aa83e1e4ffa1689920cdb1be88a9"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "gate_check.py: CHECK_NAME, inputs, conclude and post as scoped, with no persona-id literal"
+  - "route.py: the gate key on both resolved paths; post_verdict.py: the gate after the persona bodies in the same token session"
+  - "gate_audit.py as scoped"
+  - "Tests as scoped; confirm each new node is red on origin/main's sources and green after. Graduation writes the registry shards for steps 1 and 2 in the same build"
+  - Execute Verification Plan steps 1-3 -- loop until pass; on unrecoverable failure stop and RCA (Decision 55). No Resolves trailer on the build PR (proof-gated plan)
+  - "A later thread runs steps 4 and 5 and opens the proof PR (docs/plans/proof/persona-verdict-gate-check.yaml); its all-PASS merge carries Resolves: rec-6356"
+  - 'Report: what was implemented, verification results, the soak window'
+rollback: >-
+  Revert the build PR: the gate is unrequired, so its absence changes no merge.
