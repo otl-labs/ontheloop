@@ -20,7 +20,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6287 (High, ws-agents-in-github), a residual of T4.32 c5 (met) and
   Decision 264 cl.6 now that T4.29 c5 has flipped plan_critic to actions. No exit criterion closes.
 closes_criteria: []
-cites: [dec:55, dec:128, dec:181, dec:203, dec:245, dec:246, dec:264, dec:271, dec:279, dec:288, dec:307]
+cites: [dec:55, dec:128, dec:181, dec:203, dec:211, dec:245, dec:246, dec:264, dec:271, dec:279, dec:288, dec:292, dec:295, dec:307]
 amends: []
 introduces: []
 scope:
@@ -29,31 +29,49 @@ scope:
     purpose: >-
       CLI bin/venv-python -m scripts.session.merge_pr --pr N --sha <40-hex PR head> [--message TEXT | --message-file
       PATH] [--auto]. Exit 2 with a usage line on a bad argument (N not a positive integer, sha not 40 hex, both
-      message options, an unreadable message file). Root is CLAUDE_PROJECT_DIR, else the repository holding the
-      module; owner and repo come from git -C <root> config --get remote.origin.url (last two path segments, .git
-      stripped; unparseable exits 2). It builds the payload the MCP merge tools send: tool_name
+      message options, --auto with --message or --message-file, an unreadable message file). The project root is
+      scripts.paths.current().project_root (OTL_PROJECT_ROOT, else the project-marker search; ProjectRootNotFound
+      exits 2), never a root built from __file__ (the module-location-root counter, rec-5824, Decision 292 cl.5; amendment 1). When CLAUDE_PROJECT_DIR is set and resolves to a directory other than the project root, merge_pr exits 2 naming both, so the shim, merge_gate.py and merge_pr always read one checkout. Owner and repo
+      come from git -C <project root> config --get remote.origin.url, parsed as merge_gate.py parse_origin does
+      (https, scp git@host:owner/repo, proxy http; .git stripped); unparseable exits 2. It builds the payload the MCP merge tools send: tool_name
       mcp__github__merge_pull_request (or mcp__github__enable_pr_auto_merge with --auto) and tool_input {owner, repo,
       pullNumber, expectedHeadSha: sha, commit_message (merge only, when given), merge_method: squash}, and pipes its
-      JSON to bash <root>/.claude/hooks/merge_gate.sh with the caller's environment (an argv list, never a shell
-      string, timeout 120 s). Any exit other than 0, a timeout or a missing shim prints the gate's stderr and exits 2
+      JSON to bash <project root>/.claude/hooks/merge_gate.sh (a location an adopter cannot reconfigure, Claude
+      Code's hook layout, recorded as structural assumption SA-24 so the repository-paths check admits the literal;
+      no path role, since the role classification check refuses any role over a core_engine file such as
+      .claude/hooks/), with the caller's environment plus CLAUDE_PROJECT_DIR set to the project root when it is
+      unset, so the shim and merge_gate.py read the same checkout (an argv list,
+      never a shell string, timeout 120 s). Any exit other than 0, a timeout or a missing shim prints the gate's stderr and exits 2
       with nothing sent. On 0 it runs, as an argv list through an injectable runner, gh api -X PUT
       repos/OWNER/REPO/pulls/N/merge -f sha=SHA -f merge_method=squash [-f commit_message=TEXT], or with --auto gh api
       -X PUT repos/OWNER/REPO/pulls/N/ccr/auto_merge -f merge_method=squash; prints gh's stdout and stderr and exits
       with gh's code. No gate logic is copied: merge_gate.sh and merge_gate.py are unchanged. Under scripts/, so the
       100% per-file coverage floor applies (VP 1); well under 500 SLOC.
+    new_imports: [scripts.paths]
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      Amendment 1. One row after SA-23, {id: SA-24, assumption: "The gated merge command assumes the merge gate shim
+      at .claude/hooks/merge_gate.sh under the project root, Claude Code's hook layout (full text:
+      docs/plans/PLAN-gh-merge-gate.yaml).", location: scripts/session/merge_pr.py, status: open, owning_item:
+      "T4.24:c9", paths: [.claude/hooks/merge_gate.sh]}, within the contract's row byte limit, and one amendment_log
+      row, newest first, {date, semantic_break: false, change_class: field_add, summary: "PLAN-gh-merge-gate
+      (rec-6287): SA-24."}. contract_version unchanged.
     new_imports: []
   - file: tests/test_session_merge_pr.py
     action: Create
     purpose: >-
-      Unit nodes with a stub shim (a fixture project whose .claude/hooks/merge_gate.sh records its stdin and exits a
-      chosen code) and a fake gh runner: test_gate_refusal_sends_nothing (exit 2 from the stub, also exit 1, a timeout
+      Unit nodes with OTL_PROJECT_ROOT set to a fixture project (a git repository with an origin and the project
+      marker file that scripts.paths looks for, project-configuration.yaml files.project_file) whose
+      .claude/hooks/merge_gate.sh is a stub that records its stdin and exits a chosen code, and a fake gh runner: test_gate_refusal_sends_nothing (exit 2 from the stub, also exit 1, a timeout
       and a missing shim: merge_pr exits 2, prints the stub's stderr, the runner is never called);
       test_gate_allow_sends_exact_rest_call (exit 0: the stub received the MCP merge payload with the parsed owner,
       repo, pullNumber, expectedHeadSha and commit_message, and the runner got the exact merge argv, from --message and
       from --message-file; gh's exit code is returned); test_auto_sends_auto_merge_call (tool_name
       enable_pr_auto_merge and the exact auto_merge argv); test_bad_arguments_refused (non-numeric or zero --pr, a
-      short or non-hex sha, both message options, a missing message file, an unparseable origin: exit 2 and neither
-      the stub nor the runner runs).
+      short or non-hex sha, both message options, --auto with a message option, a missing message file, an
+      unparseable origin, a project root without the marker, CLAUDE_PROJECT_DIR naming another directory: exit 2 and neither the stub nor the runner runs; an scp
+      git@github.com:o/r.git origin parses to o and r).
     new_imports: [scripts.session.merge_pr]
   - file: .claude/hooks/merge_tripwire.sh
     action: Create
@@ -110,8 +128,10 @@ scope:
       rec-6287's acceptance node test_gh_rest_merge_is_gated_like_the_mcp_merge: on a fresh fixture
       (tests/fixtures/merge_overlap_repos.py, unchanged) with gates.plan_critic.verdict_source actions and a plan PR
       whose persona-verdict/plan_critic check from the verdict App concluded failure: the MCP merge payload through
-      run_shim exits 2; merge_pr.main run in process with run_shim's environment and a fake gh runner exits 2 with the
-      same merge-gate reason and the runner is never called; and the real merge_tripwire.sh refuses a Bash gh api -X
+      run_shim exits 2; merge_pr.main, run in process with OTL_PROJECT_ROOT and CLAUDE_PROJECT_DIR set to the fixture
+      project (which gains the project marker file), the fixture's git environment (the module's _ENV) and a fake gh
+      runner, runs the fixture project's copy of the real shim and merge_gate.py, and exits 2
+      with the same merge-gate reason and the runner is never called; and the real merge_tripwire.sh refuses a Bash gh api -X
       PUT repos/otl-labs/ontheloop/pulls/N/merge payload. With the check flipped to success, the MCP payload exits 0
       and merge_pr calls the runner once with the exact REST merge argv.
     new_imports: [scripts.session.merge_pr]
@@ -296,8 +316,10 @@ constraints:
   - "No change to docs/contracts/protected-actions.yaml, the protected-action gate or docs/contracts/git-ops.yaml."
   - "No rescue agents or workaround loops (Decision 55)."
 context:
+  - "AMENDMENT 1 (2026-12-19, requested by the build thread through the coordinator): the module-location-root counter (rec-5824) and the repository-path counter (rec-5573), Decision 292 cl.5's resolver rule, refuse a root built from __file__ and the .claude/hooks/merge_gate.sh literal in scripts/session/merge_pr.py. merge_pr now takes its project root from scripts.paths.current() (OTL_PROJECT_ROOT or the marker search) and keeps the shim literal under that root, recorded as structural assumption SA-24 in docs/contracts/structural-assumptions.yaml (new scope row; the build's first proposal, a path role, is refused by the role classification check for core_engine files under .claude/hooks/); probe 2026-12-19: the SA-24 row added to a scratch copy of main passes the structural-assumptions contract tests except the location-exists rule, which the build satisfies by creating merge_pr.py in the same change; the unit and acceptance nodes set OTL_PROJECT_ROOT to a fixture project holding the marker. The round-12 build notes on origin parsing and --auto with a message are folded into the merge_pr rows. Approach, sidecar and Decision wording unchanged."
   - "RE-SCOPE (2026-12-18): plan-critique rounds 1-10 below judged the predecessor design, a shell reader inside merge_gate.py claiming 'a merge command the gate cannot read is refused'; each round found another unreadable shell form ($VAR owner, xargs, eval, echo|sh, $G command word). Benjamin judged it frame-locked (14:27Z) and asked for a blind Fable consult (/mnt/project-files/gh-merge-gate/consult-framelock/ADVICE.md): the universal claim was unbounded; it recommended a self-gating merge command plus a coarse marker tripwire whose misses are a stated residual. Benjamin chose that re-scope on a decision card (14:31Z) and added 'agreed, this is temporary until we have the app anyway' (14:32Z). That answer is the round-6 escalation's resolution; the Actions critique on predecessor head ab9e08f1 was superseded unread; this plan's critique continues from round 11 and escalates again on a third blocking finding on one row or at round 16."
   - "Decision-scout round 4 (re-scoped plan) FLAGS_FOUND. CITE: 245, 264, 288, 307, 203, 271, 246, 279, 181 (plus 55, 128). NOTE 181 cl.2 (the 245 Update named only hidden-text merges as residual) fixed: both Updates now name hidden-text merges and code outside the hooks' sight, and point at Decision 307 clause 7's owners. NOTE 100 (a client-side stand-in for the native required checks and rulesets) decided-with-notice: deferred, as Decision 264 cl.3 already accepts the stand-in until agents stop being bypass actors, and Decision 307 cl.4 and cl.7 name this hook as the interim warning; rulesets bind once rec-6293 and rec-6294 land. No SPIRIT flags. Decisions triaged: 256 of 256. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.9 4/5. Round 5 (sidecar residual wording changed, fingerprint moved) FLAGS_FOUND: CITE unchanged; Decision 100 rated WARN (skill step 6 flags a managed-primitive stand-in even when a ruling accepted it), resolved by the deferral above; it retires when rec-6293 and rec-6294 land. No SPIRIT flags. Decisions triaged: 256 of 256. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.9 4/5."
+  - "Decision-scout round 6 (amendment 1) FLAGS_FOUND. CITE adds 292 (cl.5 resolver rule; the refusing counters are rec-5824 and rec-5573, wording corrected), 295 (cl.3: the root is found by the settings file, which the fixtures hold) and 211 (cl.2: SA-24 records the assumption), all now cited. Decision 100 WARN carried, resolved by the deferral above. NOTE 264 cl.6 (OTL_PROJECT_ROOT and CLAUDE_PROJECT_DIR could name different checkouts) fixed in code: merge_pr exits 2 when CLAUDE_PROJECT_DIR is set to another directory, with a unit row; no Update wording changes. Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.9 4/5."
   - "Residuals (Decision 307 binds them: rec-6293, rec-6294, rec-6295, T4.21 c3/rec-2827, rec-6288): a shell merge whose command text hides the markers (a variable or computed path, a query read from a file, a script file, inline code built at run time); a GitHub UI merge; an agent editing merge_pr or calling the REST API from its own code; a push after auto-merge is enabled (Decision 264 cl.6, rec-4624); in_session personas leave no GitHub check to read. The hook cannot bind an admin token (consult 1)."
   - "Known false refusals (accepted): any Bash or Monitor payload whose text holds a marker, the Bash call's description field included, such as gh pr view 3 --search merge, grep -rn 'gh pr merge' scripts/, a heredoc commit message or file body naming pulls/N/merge or mergePullRequest, or gh pr comment --body 'run gh pr merge'. Remedy: the Grep, Read, Edit and Write tools, git commit -F with a file written by Write, or merge_pr --message-file."
   - "Project instructions: the operator's 2026-11-30 ruling tells threads to merge with gh REST squash and, if a hook blocks, to enable auto-merge with PUT .../ccr/auto_merge. After this build both commands are refused by the tripwire; the planner tells Benjamin to change that ruling to merge_pr (he edits the project instructions himself). Until he does, a thread that follows the ruling meets the tripwire's refusal, which names merge_pr."
@@ -313,6 +335,7 @@ context:
   - "Project threads load hooks from the synced plugin (.claude/hooks/hooks.json, rendered by plugin_hooks.py), not settings.json, so VP 7 proves registration in a fresh thread after merge."
   - "Registry shards kept, not edited: merge-gate-trailer-attribution, merge-overlap-gate-fails-closed and persona-verdict-main-rescout-units keep their tests/hooks/test_merge_gate.py nodes and commands (one new node only)."
   - "red_overlap at plan write (2026-12-17T13:4xZ): blocked by SLO-breached reds rec-5906 and rec-6261, neither sharing a path with this plan. Deferral: this plan neither touches nor worsens either red; their repair stays with their owners. Re-run 2026-12-18 for the re-scope: blocked by rec-6261 only (slo_breached, shared paths none); the same deferral applies."
+  - "Amendment 1 shared file: docs/contracts/structural-assumptions.yaml (143 of 500 effective lines) is also scoped by unbuilt PLAN-approved-text-resolver, PLAN-decisions-checks-onto-resolver, PLAN-persona-chain-onto-resolver, PLAN-preflight-reads-through-resolver and PLAN-small-check-domains-onto-resolver: whichever builds second rebases and takes the next free SA id."
   - "Unbuilt plans sharing files (plan_obligations): PLAN-telemetry-content-edit-hook and PLAN-project-ref-in-project-settings scope settings.json and hooks.json; those two and PLAN-batched-main-validate-vehicle, PLAN-bootstrap-trusted-pr-plan, PLAN-history-rewrite-cutover, PLAN-human-approval-port and PLAN-pypi-and-gated-apply-environments scope DECISIONS.md: whichever builds second rebases."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d6594528eb3e1a0dd4e898beafe62a63e56bf07cdc86ff3b6d0e3e8c38cd31dd"}  # pragma: allowlist secret
@@ -484,6 +507,7 @@ gate_rounds:
       - {id: "12c:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "run tests/hooks/test_plugin_hooks.py and test_capture_hook_registration.py with VP 4", disposition: build-note}
       - {id: "5d:scope[tests/hooks/test_merge_gate.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/hooks/test_merge_gate.py].purpose", subject: "acceptance node sets CLAUDE_PROJECT_DIR to the fixture project plus the fixture's git env (_ENV); run_shim returns no env", disposition: build-note}
       - {id: "5d:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "the scope row's test table is the requirement; the prototype counts are history", disposition: build-note}
+  - {gate: decision-scout, round: 6, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a78cf7d896a57a9175a29bfe216d8887f42a7c9575d01d14ed6226ed3dd3d546"}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
