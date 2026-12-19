@@ -13,7 +13,8 @@ verification_tier: V3
 plan_path: docs/plans/PLAN-container-floor-dockerd-wait.yaml
 phase: >-
   T4.32 (persona foundation: the c7 container floor in run and run-fallback jobs). rec-6012 (High, ws-agents-in-github),
-  the quick fix of the 2026-12-19 split; the AWS-placement root fix is rec-6364, planned separately.
+  the quick fix of the 2026-12-19 split; the AWS-placement root fix is rec-6364, planned separately. No exit criterion
+  closes here (c7 is already met), so closes_criteria stays empty.
 closes_criteria: []
 cites: [dec:55, dec:181, dec:290, dec:299]
 amends: []
@@ -25,8 +26,10 @@ scope:
       (a) A run(argv, timeout) helper returns (returncode, stdout, stderr); sh() becomes a thin wrapper over it with its
       signature and return shape unchanged. A step(name, argv, timeout) helper runs one apply() action and, on a non-zero
       return, prints one line EGRESS-FLOOR step=<name> FAIL rc=<n> stderr=<last 300 characters of stderr, newlines
-      replaced by spaces>. apply() routes its systemctl stop/start, docker network create and docker pull calls through
-      step(). (b) docker_restart(), after starting docker.service, calls wait_dockerd(): it polls docker version --format
+      replaced by spaces>. Every sh() call in apply() and docker_restart() whose return code decides ok (systemctl
+      daemon-reload, stop and start, docker network create, docker pull) goes through step(); useradd keeps its own 0-or-9
+      rule and docker network rm stays unchecked. The iptables chains and jumps (egress_floor.py, out of scope) and the
+      file writes stay as they are; a failure there prints no step= line and step 5 reports it as unexplained. (b) docker_restart(), after starting docker.service, calls wait_dockerd(): it polls docker version --format
       {{.Server.Version}} every DOCKERD_POLL (2 s) until it returns 0 with a non-empty version or DOCKERD_WAIT (60 s) has
       passed, and prints EGRESS-FLOOR dockerd answered after=<seconds>s or EGRESS-FLOOR dockerd no-answer
       result=<Result> active=<ActiveState> sub=<SubState> restarts=<NRestarts> (systemctl show docker.service) followed by
@@ -52,7 +55,11 @@ scope:
       test_other_systemd_results_are_not_retried (Result exit-code: no reset-failed call);
       test_the_pull_stops_after_three_attempts (three failures: exactly three pulls, apply() returns False);
       test_step_lines_cap_and_flatten_the_stderr_tail (multi-line stderr over 300 characters prints as one line of 300).
-      test_pull_has_its_own_timeout_and_the_pinned_digest keeps every assertion; only its fake moves to run().
+      test_pull_has_its_own_timeout_and_the_pinned_digest keeps every assertion: its fake moves to run(), also answers
+      docker version --format {{.Server.Version}} with a version so the wait ends on the first poll, and the clock is
+      faked (no real sleep). Size: the six nodes, the fake run() and the fake clock are estimated at 100-120 SLOC
+      (about 480 of 500); helpers stay shared, and a measured crossing of 500 at build time returns to this planner for
+      an amendment (a sibling test file), never a budget raise.
 bundled_recommendations: [rec-6012]
 followon_recs: []
 infrastructure_dependencies: []
@@ -67,8 +74,9 @@ acceptance_criteria:
     dockerd answered after= and EGRESS-FLOOR PASS.
   - >-
     Live, after merge: in persona-verdict run and run-fallback jobs created after the merge, every "Lay the container
-    egress floor" failure prints an EGRESS-FLOOR dockerd no-answer line or an EGRESS-FLOOR step= FAIL line (no failure
-    without a printed cause).
+    egress floor" failure prints a cause (an EGRESS-FLOOR dockerd no-answer line, an EGRESS-FLOOR step= FAIL line or
+    EGRESS-FLOOR FAIL not-root) or is a verify() failure (EGRESS-FLOOR check=apply ok with the floor's own EGRESS-FLOOR
+    FAIL <checks> line); step 5 counts any other failure as unexplained.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -106,7 +114,10 @@ verification_plan:
     expected: exit 0 and a verified head
     fix_if: a failure; fix forward on the branch, never skip a check
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: >-
+      a whole full-tier run; graduate steps may not invoke scripts.validate (recursion refusal), and VP 1 carries the
+      durable regression
   - step: 4
     phase: pre-deploy
     action: >-
@@ -129,31 +140,34 @@ verification_plan:
     phase: post-deploy
     action: >-
       Read the "Lay the container egress floor" step of every persona-verdict run and run-fallback job created after the
-      merge, count how each ended and how often the new bounds recovered it, and confirm every failed floor step prints a
-      cause line.
+      merge, count how each ended and how often the new bounds recovered it, and confirm every failed floor step either
+      prints a cause line or is a verify() failure.
     command: >-
-      : "${MT:?set MT to the merge time, UTC ISO}" && T=0 && F=0 && RS=0 && RP=0 && BAD=0 && for R in $(gh api
+      : "${MT:?set MT to the merge time, UTC ISO}" && T=0 && F=0 && V=0 && RS=0 && RP=0 && BAD=0 && for R in $(gh api
       "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?created=>$MT&per_page=100" --paginate --jq
       '.workflow_runs[] | select(.status == "completed") | .id'); do for J in $(gh api
       "repos/otl-labs/ontheloop/actions/runs/$R/jobs?per_page=50" --jq '.jobs[] | select(any(.steps[]; .name == "Lay the
       container egress floor" and (.conclusion == "success" or .conclusion == "failure"))) | "\(.id):\([.steps[] |
       select(.name == "Lay the container egress floor") | .conclusion][0])"'); do T=$((T+1)); L=$(gh api
-      repos/otl-labs/ontheloop/actions/jobs/${J%%:*}/logs | grep -E 'EGRESS-FLOOR (dockerd|step=)'); C=${J##*:}; if [ "$C" =
-      failure ]; then F=$((F+1)); printf '%s\n' "$L" | grep -qE 'EGRESS-FLOOR (dockerd no-answer result=|step=[a-z_]+
-      (attempt=[0-9]+ )?FAIL rc=)' || { BAD=$((BAD+1)); echo "UNEXPLAINED job=${J%%:*}"; }; else printf '%s\n' "$L" | grep
-      -q 'EGRESS-FLOOR dockerd reset-failed' && RS=$((RS+1)); printf '%s\n' "$L" | grep -q 'step=pull attempt=' &&
-      RP=$((RP+1)); fi; done; done; echo "floor_steps=$T floor_failures=$F recovered_reset=$RS recovered_pull=$RP
-      unexplained=$BAD"; [ "$T" -gt 0 ] && [ "$BAD" -eq 0 ]
+      repos/otl-labs/ontheloop/actions/jobs/${J%%:*}/logs | grep -E 'EGRESS-FLOOR (dockerd|step=|check=apply|FAIL )');
+      C=${J##*:}; if [ "$C" = failure ]; then F=$((F+1)); if printf '%s\n' "$L" | grep -qE 'EGRESS-FLOOR (dockerd
+      no-answer result=|step=[a-z_]+ (attempt=[0-9]+ )?FAIL rc=|FAIL not-root)'; then :; elif printf '%s\n' "$L" | grep
+      -q 'EGRESS-FLOOR check=apply ok' && printf '%s\n' "$L" | grep -q 'EGRESS-FLOOR FAIL '; then V=$((V+1)); else
+      BAD=$((BAD+1)); echo "UNEXPLAINED job=${J%%:*}"; fi; else printf '%s\n' "$L" | grep -q 'EGRESS-FLOOR dockerd
+      reset-failed' && RS=$((RS+1)); printf '%s\n' "$L" | grep -q 'step=pull attempt=' && RP=$((RP+1)); fi; done; done;
+      echo "floor_steps=$T floor_failures=$F verify_failures=$V recovered_reset=$RS recovered_pull=$RP unexplained=$BAD";
+      [ "$T" -gt 0 ] && [ "$BAD" -eq 0 ]
     expected: >-
-      exit 0 and one summary line floor_steps=<n> floor_failures=<n> recovered_reset=<n> recovered_pull=<n> unexplained=0,
-      read at least 7 days after the merge; the counts, run ids and any cause lines are recorded in the proof PR. When
-      recovered_reset is above zero the proof PR files a rec for the start-limit trigger (harden-runner's docker restart
-      before the floor's, inferred), so a recovery never hides it (Decision 55); a recurring printed cause other than
-      start-limit-hit also becomes a rec.
+      exit 0 and one summary line floor_steps=<n> floor_failures=<n> verify_failures=<n> recovered_reset=<n>
+      recovered_pull=<n> unexplained=0, read at least 7 days after the merge; the counts, run ids and any cause lines are
+      recorded in the proof PR. floor_steps=0 exits 1 and is not a pass: re-read later. When recovered_reset is above
+      zero the proof PR files a rec for the start-limit trigger (harden-runner's docker restart before the floor's,
+      inferred), so a recovery never hides it (Decision 55); a recurring printed cause other than start-limit-hit, and
+      any verify failure, also become recs.
     fix_if: >-
-      an UNEXPLAINED job - a failure path apply() does not route through step() or wait_dockerd(); file a blocker against
-      this plan's rec and fix forward. floor_steps=0 - read later. floor_failures above zero with causes printed is not a
-      failure of this step.
+      an UNEXPLAINED job - an apply() failure that printed no cause (an unrouted path such as the iptables chains); the
+      proof PR files a rec naming the job and the path, and this step stays failed until that rec's fix reads clean.
+      floor_failures above zero with causes printed is not a failure of this step.
     hermetic: false
     after_merge: true
     after_merge_reason: Needs a week of persona-verdict run jobs on GitHub-hosted runners after the merge; the failure is intermittent.
@@ -196,12 +210,13 @@ context:
   - "Cause inferred, not verified: docker.service's systemd start limit after harden-runner's own docker restart about 7 s earlier; systemctl start returned within a second and no pull traffic followed. Part (c) acts only on a printed start-limit-hit Result; any other cause prints and stays a FAIL, and step 5 reads which."
   - "Owning code: scripts/personas/egress_floor_container.py from PLAN-persona-verdict-container-egress (rec-5549, closed). One plan, one rec: rec-6012 gets its own plan, not an amendment of an implemented plan."
   - "Calibration windows: code_reviewer and decision_scout rows read calibrating on origin/main; neither row's reset_sources names this file, the floor runs from the main checkout (not a persona image input, config/persona_image.yaml unchanged) and is not a lane definition, so no window restarts."
-  - "Size: egress_floor_container.py 511 lines, about 426 SLOC, unregistered (500 limit); this adds about 45."
+  - "Size: egress_floor_container.py 511 lines, about 426 SLOC, unregistered (500 limit); this adds about 55 (the wait, the reset, the bounded pull and step() routing), to about 481."
   - "Related, not bundled: rec-6297 and rec-5962 (Low, parked) edit the same file's IMAGE_FILE and PROVIDERS; PLAN-persona-entry-egress-onto-resolver (rec-5962, unbuilt) scopes both files too, and whichever builds second rebases. rec-6364 is the AWS root fix."
-  - "red_overlap 2026-12-19 (main 40e68f5e): blocked, slo_breached rec-6361 (telemetry arrival red, config/telemetry/arrival.yaml, age 27h), shared paths none. Deferral: this plan repairs no red and touches no red's file; the build re-runs red_overlap --plan before its PR and waits on any red that overlaps (Decision 226)."
+  - "red_overlap 2026-12-19 (main 40e68f5e): blocked by halt rule 1, slo_breached rec-6361 (telemetry arrival red, config/telemetry/arrival.yaml, 27 h against the 4 h SLO); this plan bundles no ci_rca red, so overlap is never reached. Deferral: the plan PR proceeds, but the build is not dispatched while rec-6361 stays open past its SLO; it re-runs red_overlap --plan before starting and waits at handoff until it clears (Decision 226, red-main-recovery.yaml slo_clock)."
   - "Graduated shards kept unchanged: persona-verdict-fallback-run-units and persona-verdict-fixture-run-guards name tests/personas/test_egress_floor_container.py nodes this plan leaves as they are; the new nodes join this plan's own shard (VP 1)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:04c2395f3bc2b7f651afa828cd02e85e2ec527aad7475e71c10e233058b62dbb"}
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 5, nits: 3, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155970157880", findings: [{id: "5d:scope[1].purpose", severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "pinned-digest node's fake also answers the docker version poll; clock faked", disposition: fixed}, {id: "5d:verification_plan[step=5]", severity: blocking, origin: judgement, anchor: "verification_plan[step=5]", subject: "step 5 counts verify() failures and not-root separately; apply() routes every rc-read sh() through step()", disposition: fixed}, {id: "11:acceptance_criteria[4]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[4]", subject: "criterion restated to match step 5's classification", disposition: fixed}, {id: "9:context[9]", severity: blocking, origin: judgement, anchor: "context[red_overlap]", subject: "deferral restates halt rule 1; build not dispatched while rec-6361 is past SLO", disposition: fixed}, {id: "12l:closes_criteria", severity: blocking, origin: judgement, anchor: closes_criteria, subject: "phase says no exit criterion closes (c7 met)", disposition: fixed}, {id: "12o:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "graduation waive citing the scripts.validate recursion refusal", disposition: applied-wording}, {id: "12n:tests/personas/test_egress_floor_container.py", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "test-file growth estimated 100-120 SLOC; crossing returns for an amendment", disposition: applied-wording}, {id: "12c:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5].expected", subject: "floor_steps=0 exits 1 and is a re-read, not a pass", disposition: applied-wording}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -209,7 +224,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - tests/personas/test_egress_floor_container.py -- the six new nodes and the moved fake; run each red against main's egress_floor_container.py first.
+  - tests/personas/test_egress_floor_container.py -- the six new nodes and the moved fake (the pinned-digest node's fake also answers the docker version poll and the clock is faked); run each new node red against main's egress_floor_container.py first.
   - scripts/personas/egress_floor_container.py -- run(), step(), wait_dockerd(), the start-limit reset and the bounded pull, as scope (a)-(d) say.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
