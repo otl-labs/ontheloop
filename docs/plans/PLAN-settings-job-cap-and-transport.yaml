@@ -96,8 +96,12 @@ scope:
   action: Modify
   purpose: 'The OTL_OPS_VERBS_TRANSPORT warning reads the resolved value through the loader (one bin/venv-python -c call through
     src.common.ducklake_reader_client.api_transport, after the venv check the hook already makes) instead of the raw environment
-    variable, so a clone-file value also counts; output lines unchanged. Hook code: the operator''s word on the final diff
-    (coordinator standing_authorisation).'
+    variable, so a clone-file value also counts; output lines unchanged. The -c call''s stdout and stderr are captured, never
+    echoed; only an answer of exactly True (execute_api) suppresses the WARNING lines. Every failing form warns: an unknown
+    variable value (ValueError), a bad clone-file value (SettingsError -> ValueError), a project file that fails validation,
+    a missing project root (ProjectRootNotFound) and a missing venv all exit non-zero or answer otherwise, so the existing
+    WARNING lines print and the hook still exits 0; a test node covers a bad clone-file value. Hook code: the operator''s word
+    on the final diff (coordinator standing_authorisation).'
 - file: docs/contracts/project-configuration.yaml
   action: Modify
   purpose: '(1) concurrent_job_cap row: readers [scripts/ci/actions_capacity_contract.py, scripts/ci/actions_capacity_alarm.py,
@@ -116,7 +120,8 @@ scope:
     rows, project.ref and clouds.aws.profile -> "T4.40:c33" (rec-5590''s children rec-6303..6306; the profile row stays open
     under c33 until its own rec re-points it); telemetry_capture.ci_workflows -> "T4.40:c49"; dispatch_app client_id and bot_login
     -> "T4.40:c44"; change_surface github token -> rec-6307; ports.<port>.adapter -> "T4.24:c14". (5) Forward-looking prose naming T4.24 c16 as the future mover
-    (header comment, the gates rows'' basis "until T4.24 c16 places it", the capability rows'' basis) says T4.40 c33. (6)
+    (header comment, the gates rows'' basis "until T4.24 c16 places it", the capability rows'' basis) says T4.40 c33; the header''s
+    "No row holds a value" exception list also names the transport row''s built-in default. (6)
     amendment_log entry. A gated key (files) is not touched.'
 - file: scripts/checks/contracts/validate_project_configuration.py
   action: Modify
@@ -161,7 +166,8 @@ scope:
   purpose: 'test_transport_warning_reads_the_clone_file: with the variable unset and a clone file setting execute_api, no
     transport WARNING; with neither, the WARNING line prints. The venv-python stub (today any -c exits 0 with empty stdout)
     learns to answer the api_transport -c call, so existing nodes such as test_reports_session_user keep their transport
-    answer; the hook runs that call from REPO_ROOT so src.common resolves.'
+    answer; the hook runs that call from REPO_ROOT so src.common resolves. test_transport_warning_on_a_bad_clone_value: a clone
+    file with an unknown transport value (the -c call exits non-zero) prints the WARNING lines and the hook exits 0.'
 - file: tests/settings/test_loader.py
   action: Modify
   purpose: 'Scope amendment (build plan-defect report 2026-12-19): test_precedence_flag_over_env_over_file''s transport leg
@@ -183,6 +189,9 @@ infrastructure_dependencies:
   wake skips by design (Decision 249 cl.2). Disposition: after the merge commit''s main full tier is green, the build dispatches
   the channel once with force=true (Decision 249 cl.4 recovery path); step 6 asserts that run''s deploy and smoke jobs. No
   terraform, IAM or config change.'
+- 'deploy-ducklake-lambdas also wakes after the merge: src/common/ducklake_reader_client.py matches its src/common/ducklake_*.py
+  watched path, so its gate deploys the newest green commit. Expected and inert: no DuckLake manifest bundles either changed
+  module.'
 acceptance_criteria:
 - No settings row names owning_item T4.24:c16 (rec-6302's acceptance node passes).
 - The concurrent-job cap is 20 in ontheloop/project.yaml and nowhere else; actions-capacity.yaml has no cap.concurrent_jobs.
@@ -244,8 +253,10 @@ verification_plan:
     assert api_transport(); rows, _ = fetch_recs_by_ids(make_reader(), ['rec-6302']); print('API-READ', rows[0]['id'])"
   expected: One line naming the API read and rec-6302.
   hermetic: false
-  fix_if: api_transport is False or the read fails; the loader is not seeing OTL_OPS_VERBS_TRANSPORT. Diagnose the reader,
-    never widen IAM.
+  fix_if: 'api_transport is False or the read fails; the loader is not seeing OTL_OPS_VERBS_TRANSPORT. Identity: the session''s
+    proxy-signed user agent-platform-session (Decision 256); limits: the SSM read of the reader API URL parameter and execute-api
+    invoke on the ops reader route, nothing else. A denial outside those two grants is a reader defect: diagnose the reader,
+    never widen IAM.'
   graduation: not-applicable
 - step: 5
   phase: pre-deploy
@@ -263,6 +274,7 @@ verification_plan:
   - 3 passed
   - CLOSURE-OK
   - validate_inference_provider_registry.py
+  - validate_project_configuration.py
   fix_if: A node fails, the closure check names an uncovered path, or a file is missing from the list; align the manifest
     entry, the pre_globs or the message.
   graduation: waive
@@ -278,13 +290,14 @@ verification_plan:
     | "\(.name) \(.conclusion)"' && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN" --jq '"\(.event) \(.head_branch)
     \(.conclusion)"'
   expected: The deploy job reads success, the smoke job reads success (not skipped, so deploy reported deployed true), and
-    the run reads workflow_dispatch main success; its gate sha (the deploy job's LAMBDA_ARTIFACT_SHA) is at or after the merge
-    SHA.
+    the run reads workflow_dispatch main success. At-or-after-merge is carried by the dispatch timing rule (after the merge
+    commit's main full tier is green) and the smoke job's deploy-record freshness check, not by this output.
   hermetic: false
   fix_if: 'Smoke skipped: the deploy shipped nothing (a gate skip or the bootstrap window); read the gate job, never count it
     green. Smoke or deploy failed: the smoke invokes the workflow dispatcher, whose handler imports neither changed module,
-    so a failure is a packaging or import fault of the bundle: fix on a forward PR. If this session cannot dispatch, the
-    coordinator dispatches it.'
+    so a failure is a packaging or import fault of the bundle: fix on a forward PR. Identity: the build session''s own GitHub
+    token for the dispatch and reads (Decision 249 cl.4 recovery path); limits: one workflow_dispatch on main with force=true,
+    no other workflow or ref. If this session cannot dispatch, the coordinator dispatches it.'
   after_merge: true
   after_merge_reason: The governed channel deploys only from main after the full tier passes (Decision 249), and only a forced
     dispatch ships an unwatched path.
@@ -359,7 +372,7 @@ test_obligations:
   behavior: no row on T4.24:c16; cap and transport rows resolved
   verification_step: 1
   test_selector: tests/settings/test_settings_rows_owned.py::test_no_open_row_owned_by_t4_24_c16
-  red_green_expectation: red before (19 rows), green after
+  red_green_expectation: red before (18 rows at main 98f133f9), green after
 - source: scripts/checks/contracts/validate_project_configuration.py
   behavior: message names T4.40 c33
   verification_step: 5
@@ -437,7 +450,8 @@ context:
   PLAN-human-approval-port, PLAN-persona-entry-egress-onto-resolver (project-configuration.yaml).'
 - 'Graduated shards kept (nodes and commands unchanged): actions-capacity-budgets-and-episodes, actions-capacity-evaluator-and-steps,
   actions-capacity-ledger-growth, contract-pointer-evaluators-mirror-tests, ducklake-partition-spec-preglob-closure, producer-rec-templates-clear-glossary,
-  session-start-aws-caller-arn, session-start-aws-no-account-id, telemetry-capture-signs-body-sha256.'
+  session-start-aws-caller-arn, session-start-aws-no-account-id, telemetry-capture-signs-body-sha256, config-role-reads,
+  settings-schema-and-loader (the two amended nodes keep their ids, so these shards'' check_spec stays valid).'
 - 'NEAR_CAP: project-configuration.yaml 480 -> 482 effective lines of 500 (at main 98f133f9) (the semantics sentence and one amendment_log row;
   past 500, compact amendment_log rows first, never a raise); scripts/checks/contracts/_manifest.py 477 -> 480 SLOC of 500
   (three pre_glob lines).'
@@ -497,6 +511,21 @@ gate_rounds:
   round: 3
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:1d9e08008c7b6d35e41ed7a484a71d64e77586a2f7d228ca6e667e624446fe7d
+- gate: plan-critique
+  round: 3
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/155984081575
+  blocking: 3
+  nits: 5
+  findings:
+  - {id: '5b:plan_obligations', severity: blocking, origin: mechanical, anchor: 'plan_obligations', subject: 'Kept-shards line names config-role-reads and settings-schema-and-loader (node ids unchanged)', disposition: fixed}
+  - {id: '5c:scope[.claude/hooks/session_start_aws.sh]', severity: blocking, origin: judgement, anchor: 'scope[.claude/hooks/session_start_aws.sh]', subject: 'Every failing loader form warns (only an exact True answer is silent); hook exits 0; new bad-clone-value test node', disposition: fixed}
+  - {id: '5c:verification_plan[step 4]', severity: blocking, origin: mechanical, anchor: 'verification_plan[step 4]', subject: 'Steps 4 and 6 name their identity (agent-platform-session; the session GitHub token) and limits', disposition: fixed}
+  - {id: '5d:verification_plan[step 6]', severity: nit, origin: mechanical, anchor: 'verification_plan[step 6]', subject: 'Expected drops the gate sha clause; timing rule and smoke freshness carry it', disposition: fixed}
+  - {id: '5d:test_obligations[1]', severity: nit, origin: mechanical, anchor: 'test_obligations[1]', subject: 'Red-before count is 18 rows at main 98f133f9', disposition: fixed}
+  - {id: '5d:verification_plan[step 5]', severity: nit, origin: mechanical, anchor: 'verification_plan[step 5]', subject: 'expected_literals also names validate_project_configuration.py', disposition: fixed}
+  - {id: '10:infrastructure_dependencies', severity: nit, origin: judgement, anchor: 'infrastructure_dependencies', subject: 'Notes the expected, inert deploy-ducklake-lambdas wake', disposition: fixed}
+  - {id: '6:scope[docs/contracts/project-configuration.yaml]', severity: nit, origin: judgement, anchor: 'scope[docs/contracts/project-configuration.yaml]', subject: 'Purpose (5) extends the header exception list to the transport default', disposition: fixed}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
