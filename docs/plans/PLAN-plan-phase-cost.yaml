@@ -37,12 +37,14 @@ scope:
       a tab outside a quoted scalar (for example "a:\tb") where the pure loader raises ScannerError, so tab-bearing
       text keeps the pure loader and a caller catching yaml.YAMLError reads yaml.safe_load's verdict on every input.
       It lives here, beside its only two callers, rather than in scripts/contract_rules.py, whose edit alone selects
-      ~160 more test modules. New plan_logs(plan_rels: list[str], root: Path, ref: str) -> dict[str, list[str]]: one
+      ~160 more test modules. New plan_logs(plan_rels: list[str], root: Path, ref: str) -> dict[str, list[str]] | None:
+      an empty plan_rels returns {} without running git; otherwise one
       `_git(root, "-c", "core.quotePath=false", "log", "--first-parent", "--diff-merges=first-parent", "--no-renames",
       "--format=%x00%H", "--name-only", ref, "--", *plan_rels)`, split on NUL; each chunk's first line is the sha and
       every following line equal to a requested path appends that sha to the path's list (newest first, as the
-      per-path log prints). Every requested path is a key; a non-zero exit gives every path [] (today's per-path
-      returncode != 0 reading). implementation_flip(plan_rel, root, ref, shas: list[str] | None = None) uses shas when
+      per-path log prints). Every requested path is a key. A non-zero exit returns None (never [] for every path), so an
+      older git that rejects --diff-merges degrades to today's per-path logs instead of examining zero plans.
+      implementation_flip(plan_rel, root, ref, shas: list[str] | None = None) uses shas when
       given, else runs today's per-path log; both _common._plan_declared_at_ref calls pass
       parse=parse_plan_text. implementation_merge_errors keeps calling implementation_flip without
       shas.
@@ -52,7 +54,8 @@ scope:
     purpose: >-
       _yaml_text parses with pmp.parse_plan_text (its except yaml.YAMLError and dict test unchanged).
       _done_invariant calls pmp.plan_logs once over every gated plan's plan_rel (only when gated is non-empty, after the
-      anchor check as today) and passes each plan's list as implementation_flip's shas. The loop, the anchor
+      anchor check as today) and passes each plan's list as implementation_flip's shas; when plan_logs returns None it
+      passes shas=None, so every flip runs today's per-path log. The loop, the anchor
       merge-base test, count and every message are unchanged, so registry.examined reads the same count. No new
       import (pmp is already imported).
   - file: scripts/checks/verification/_manifest.py
@@ -110,7 +113,9 @@ scope:
       the merge), and a plan with a non-ASCII name; plan_logs returns, for every path, the list `git log --first-parent
       --format=%H HEAD -- <path>` prints, and a counting wrapper on post_merge_proof._git sees one call. A second
       assertion: implementation_flip with shas equals implementation_flip without them on the same repo, and with
-      yaml.safe_load monkeypatched to raise on tab-free text it still returns the flip. A second new node,
+      yaml.safe_load monkeypatched to raise on tab-free text it still returns the flip. Two more assertions in the same
+      node: plan_logs against an unresolvable ref returns None, and plan_logs with an empty list returns {} with the
+      counting wrapper seeing no call. A second new node,
       test_parse_plan_text_routes_tab_text_to_the_pure_loader: for "a:\tb", "a: b\t", "a: 1\t# c" and "a: [1,\t2]"
       parse_plan_text raises yaml.YAMLError exactly when yaml.safe_load does (all four today), while
       contract_rules.parse_yaml parses at least one (the divergence the routing exists for); for tab-free text it
@@ -150,9 +155,17 @@ scope:
       module seed, nx.descendants over reachable_import_view equals nx.descendants over import_subgraph(build_graph)
       (with no skip), the node sets are equal, a one-edge skip stops the walk past that edge while keeping the edge,
       and a counting wrapper on dependency_graph._walk_file sees fewer calls than there are modules for a leaf seed.
-      No budget raise: if it cannot fit, the build stops and reports a plan defect. Existing nodes stay unchanged (the
+      No budget raise: if ruff format leaves the file above 500 SLOC, the parse-count and skip assertions move to the
+      sibling file below and this node keeps the closure-equality assertion (it alone covers every line of
+      reachable_import_view through the mirror test). Existing nodes stay unchanged (the
       helpers are an extraction). Cycle, self-import and unparseable-file cases are covered by the real-tree equality
       node below and build_graph's existing nodes.
+  - file: tests/test_dependency_graph_reachable_view.py
+    action: Create
+    purpose: >-
+      Created only if the mirror node above does not fit the 500-SLOC cap: it then holds that node's parse-count and
+      one-edge-skip assertions over a local copy of the small fixture (test modules never import each other). Not
+      created when the mirror node fits.
   - file: tests/checks/deps/validate_pre_glob_closure/test_closure_and_floor.py
     action: Modify
     purpose: >-
@@ -165,7 +178,7 @@ scope:
       New node test_undeclared_reach_never_builds_the_full_graph: with scripts.dependency_graph.build_graph
       monkeypatched to raise, pre_glob_closure on a report-mode ctx over the real root whose scope modifies
       scripts/checks/registry.py (no new_imports) still returns and its advisory line names validate_plan_documents.
-bundled_recommendations: []
+bundled_recommendations: [rec-6363]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
@@ -352,9 +365,9 @@ constraints:
   - No rescue agents or workaround loops (Decision 55).
 context:
   - >-
-    Decision-scout r1 NO_FLAGS; CITE dec:208, dec:235, dec:246, dec:281. Decisions triaged: 256 of 256. Roadmap items
-    intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 3/5 (cuts the loop's own fast-tier cost; verdicts unchanged
-    so NS.8/NS.9 hold while verdict identity holds).
+    Decision-scout r2 NO_FLAGS (r1 NO_FLAGS); CITE dec:208, dec:235, dec:246, dec:281. Decisions triaged: 256 of 256.
+    Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.4 2/5 (cheaper fast-tier checks for an efficient
+    agent loop; NS.6's failure_signal does not fire: the saving is measured).
   - >-
     red_overlap: verdict blocked (rec-6361 slo_breached, arrival red for PR 3076's session, shared files none; run
     2026-12-19 on 98f133f9). Deferral: the red touches config/telemetry/arrival.yaml, none of this scope, and this plan
@@ -381,9 +394,58 @@ context:
     validate_merge_step, session merge_step).
   - >-
     git >= 2.31 is assumed for --diff-merges=first-parent (CI ubuntu runner and this container: 2.43); an older git
-    errors on the flag and the log reads [] for every plan, as a failing per-path log does today.
+    errors on the flag, plan_logs returns None and _done_invariant falls back to today's per-path logs.
+  - >-
+    plan_obligations on the real root (98f133f9): unbuilt PLAN-bootstrap-trusted-pr-plan and
+    PLAN-settings-job-cap-and-transport also scope scripts/checks/verification/_manifest.py (whichever builds second
+    rebases); no unbuilt plan scopes _common.py, post_merge_proof.py or dependency_graph.py. The build carries
+    Resolves: rec-6363 on its merge commit.
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:128e80436c91a7d6e0f76c30700a58b5aeeefde564d95a11c70ed2a4fa05f69f'}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155983963777
+    findings:
+      - id: 12k:bundled_recommendations
+        severity: blocking
+        origin: mechanical
+        anchor: bundled_recommendations
+        subject: rec-6363 added to bundled_recommendations; context names the build's Resolves trailer
+        disposition: fixed
+      - id: 5d:context[git>=2.31]
+        severity: nit
+        origin: judgement
+        anchor: context
+        subject: plan_logs returns None on a non-zero exit and _done_invariant falls back to the per-path logs
+        disposition: fixed
+      - id: 12n:scope[tests/test_dependency_graph.py]
+        severity: nit
+        origin: judgement
+        anchor: scope[tests/test_dependency_graph.py]
+        subject: the stop condition is replaced by a named sibling Create row for the non-coverage assertions
+        disposition: fixed
+      - id: 5d:scope[tests/checks/verification/test_post_merge_proof.py]
+        severity: nit
+        origin: mechanical
+        anchor: scope[tests/checks/verification/test_post_merge_proof.py]
+        subject: the node asserts None for an unresolvable ref and {} with no git call for an empty list
+        disposition: fixed
+      - id: 5d:scope[scripts/checks/verification/post_merge_proof.py]
+        severity: nit
+        origin: judgement
+        anchor: scope[scripts/checks/verification/post_merge_proof.py]
+        subject: plan_logs returns {} for an empty plan_rels without running git
+        disposition: fixed
+      - id: 5b:plan_obligations
+        severity: nit
+        origin: mechanical
+        anchor: plan_obligations
+        subject: plan_obligations run on the real root; context names the two unbuilt plans sharing the verification _manifest
+        disposition: fixed
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:bd482abf836e3519fd76b75bfd97bf292fc238c704e0259f2b88e7a3905ceec6'}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
