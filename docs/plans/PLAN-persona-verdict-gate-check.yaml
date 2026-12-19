@@ -54,9 +54,13 @@ scope:
       (runs, complete): resolve_pr.get_json on commits/<sha>/check-runs?filter=all&per_page=100&page=<n> until
       total_count runs are read (filter=all, so a newer same-named run from another app never hides the App's run);
       complete is False on a short read. planned(work, repo, read_token, bodies) -> the gate's body in post_verdict's
-      body shape, or None: None when work/prepared/gate.json is absent; otherwise override.app_id(), head_runs, then
-      each planned persona body overlaid as the newest completed run from the App for its name (this run posts them
-      before the gate), then conclude.
+      body shape, or None: None when work/prepared/gate.json is absent; otherwise the App id from override.app_id(),
+      where override.Refused (no, null or unreadable row) passes None so conclude returns None instead of raising, then
+      head_runs, then each planned persona body overlaid as the newest completed run from the App for its name (this run
+      posts them before the gate): the overlaid run carries a started_at later than every read run's, so it outranks
+      them under _newest_key (an approved override's success over the earlier failure), then conclude. Both chain runs
+      for a head can post a gate; a second run with the same conclusion is expected, and readers take the newest App
+      gate run on the head by _newest_key.
   - file: scripts/personas/route.py
     action: Modify
     new_imports: [scripts.personas.gate_check]
@@ -86,8 +90,10 @@ scope:
     action: Create
     new_imports: [scripts.personas.gate_check, scripts.session.merge_checks, scripts.personas.route]
     purpose: >-
-      Read-only soak audit run from a session (gh api, repository-scoped paths only). The population comes from outside
-      the chain: every pull request to main (pulls API, state all) whose current head commit's committer date
+      Read-only soak audit run from a session (gh api, repository-scoped paths only). Every list read (pulls, commits,
+      check runs, workflow runs) pages at 100 until a short page; a failed or short read exits 1. The gate it reads on a
+      head is the newest App persona-verdict-gate run by _newest_key. The population comes from outside the chain: every
+      pull request to main (pulls API, state all) whose current head commit's committer date
       (commits API) lies in [--since, --until]. Per head it prints "pr=<n> head=<sha> author=<login>
       class=<plan|code|mixed> state=<delivered|red|pending|missing> gate=<success|failure|absent> consistent=<yes|no|n/a>":
       delivered when the App's persona-verdict-gate run is on the head; red when it is not and the newest
@@ -113,8 +119,9 @@ scope:
       writes none; routes.json is byte-equal to the file written without the gate; an override whose compare fails
       writes a refusal and exits 0). test_post_all_posts_the_gate_last_with_every_read_before_the_mint (gate.json and
       no persona bodies posts the gate alone; with bodies the gate posts after them under one token; an ordered call log
-      shows every GH_TOKEN read before the first OIDC request; no conclusion posts the bodies only; no gate.json posts as
-      today).
+      shows every GH_TOKEN read before the first OIDC request; an override success posted over an earlier failure
+      concludes success; no app-id row concludes nothing without raising; no conclusion posts the bodies only; no
+      gate.json posts as today).
   - file: tests/personas/test_route.py
     action: Modify
     purpose: >-
@@ -153,7 +160,7 @@ acceptance_criteria:
   - tests/personas/test_gate_check.py::test_gate_concludes_from_applicable_actions_checks_on_the_exact_head passes (rec-6356's acceptance)
   - Every resolved pull request head gets persona-verdict-gate from the verdict App once its applicable persona checks are present; an unresolved head gets none
   - The rule never reads the author; a mixed plan and code change needs plan_critic; an in_session persona never makes the gate fail
-  - The soak audit over pull request heads updated after the merge shows no absent and no inconsistent gate, with plan, code and Dependabot heads and a failure-concluded head among them
+  - The soak audit over pull request heads updated after the merge shows no absent gate other than the blocked-critic heads listed in the proof, and no inconsistent gate, with plan, code and Dependabot heads and a failure-concluded head among them
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -192,7 +199,7 @@ verification_plan:
   - step: 3
     phase: pre-deploy
     action: >-
-      Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before
+      Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 281), then the full tier before
       hand-off (handoff_policy), started in the background from the top-level session with a 2 h limit
     command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
     expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
@@ -233,7 +240,9 @@ verification_plan:
       audit. A missing head that is a non-allowlisted plan pull request whose critic the coupling blocked is the
       coupling's expected behaviour, not a gate fault: list it in the proof as the loss rec-6294 accepts (the ledger's
       blocked-critic row), never add an author branch to the rule. A missing head whose two chain runs' post steps ran within the same minute
-      is the named read race: re-run the later run's jobs once, then re-run the audit. Any other missing, or
+      is the named read race: re-run the later run's jobs once, then re-run the audit. A missing head while
+      gates.plan_critic.advisory_runs (or another applicable persona's) reads disabled is the kill switch's fail-closed
+      effect, not a wiring fault: record it and audit a window after the switch is re-enabled. Any other missing, or
       inconsistent above 0: fix gate_check or the wiring and audit a fresh window. A zero class count: extend the
       window, never lower the bar
     hermetic: false
@@ -274,7 +283,7 @@ constraints:
 context:
   - "Operator sign-off: Benjamin 2026-12-19 21:19Z ('walk me through making the app please? then we can write the plan', in this planner thread) on /mnt/project-files/agent-identity-followons/rec-6356/PRESENTATION.md; read as the go-ahead for this plan, and the 'app' as rec-6293's agent account, which this plan does not need (told him both readings)."
   - "Blind consult for rec-6294 (/mnt/project-files/agent-identity-followons/rec-6294/advisor-brief/ADVICE.md, 2026-12-18): one author-blind aggregate, computed from check runs rather than routes.json's per-upstream list; the two chain runs per head converge by read, post, re-read; the override path recomputes; a new pure module; a soak over every class including a real Dependabot pull request before the ruleset requires it. The re-read after the post is dropped (see the convergence line)."
-  - "Live facts 2026-12-18: every pull request to main gets two persona-verdict runs (persona-verdict-trigger and CI upstreams). Dependabot pull requests 2983 and 2984 (2026-12-14) resolved with allowlisted=false and routes=0, so their post jobs posted nothing and never minted the App token: whether a Dependabot-triggered workflow_run run can mint it (the post job reads secrets.AWS_ACCOUNT_ID and assumes the App role by OIDC) is unproven until step 5. Lane rows on main: plan_critic actions, code_reviewer and decision_scout in_session, so today only plan_critic can make the gate fail."
+  - "Live facts 2026-12-18: every pull request to main gets two persona-verdict runs (persona-verdict-trigger and CI upstreams). The chain runs of Dependabot pull requests 2983 and 2984 (2026-12-14) logged routes=0 and posted nothing, so they never minted the App token (per critique round 2's trace of route.py, routes=0 comes from the trigger upstream, which drops code personas, or from a resolve that found the pull request already auto-merged; a resolved CI-upstream run would route code_reviewer and mint to post its 'author not on allowlist' failure): whether a Dependabot-triggered workflow_run run can mint it (the post job reads secrets.AWS_ACCOUNT_ID and assumes the App role by OIDC) is unproven until step 5. Lane rows on main: plan_critic actions, code_reviewer and decision_scout in_session, so today only plan_critic can make the gate fail."
   - "Name: persona-verdict-gate, not persona-verdict/gate, because scripts/persona_contracts/findings_read.py and scripts/personas/wake.py read every persona-verdict/ check from the App as a route and would report a gap or wake for a route named gate."
   - "Deferred to rec-6294: once the ruleset requires persona-verdict-gate, the merge-gate hook's persona leg can require that one check instead of persona_checks by class (closing the mixed-change gap there too); changing the hook while the gate is unrequired would make merges depend on an unproven check."
   - "Decision-scout r1 FLAGS_FOUND (fp v1:e50a4b65...): CITE 307, 271, 264, 273, 205, 229; WARN 298 cl.1 (a per-head post added to the workflow_run chain with no item_outcomes ledger): fixed, the ledger above with gate_audit's pulls-API population as the denominator and step 5 as the reconcile step. Decisions triaged: 256 of 256. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 4/5. Notes from the CITE rows: Decision 264 cl.4 reads 'the PRs that persona serves' by class in the merge-gate hook, unchanged here; G2's route()-based reading differs for a mixed change, and rec-6294 owns aligning the hook when the ruleset requires the gate. Decision 273 cl.5's accepted residual (the post job's code is agent-mergeable) now also covers gate_check.py and the gate inputs route.py writes; rec-6357 (CODEOWNERS for the verdict chain) narrows it."
@@ -305,6 +314,21 @@ gate_rounds:
       - {id: "10:verification_plan[step=5].action", severity: nit, origin: judgement, anchor: "verification_plan[step=5].action", subject: "the Dependabot cadence is assumed, sourced from .github/dependabot.yml; the zero-class branch is the runtime check; due_days is a review point", disposition: fixed}
       - {id: "10:verification_plan[step=5].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=5].fix_if", subject: "a blocked critic on a non-allowlisted plan head is expected; never an author branch", disposition: fixed}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0e3dd93be69aa9158122d37541185b3d27d4dafe1bdb0a0c0cc738e85a33c230"}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155964608089
+    findings:
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "planned() passes None for a missing or unreadable app-id row (override.Refused) so conclude returns None; test case added", disposition: applied-wording}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "the overlaid run carries a later started_at so it outranks read runs under _newest_key; override-over-failure test case", disposition: applied-wording}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "the Dependabot routes=0 fact is the trigger upstream or an already-merged resolve; a resolved CI run would mint", disposition: applied-wording}
+      - {id: "10:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "both chain runs can post a gate; readers take the newest App gate run; a duplicate conclusion is expected", disposition: applied-wording}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "no absent gate other than the listed blocked-critic heads", disposition: applied-wording}
+      - {id: "10:verification_plan[step=5].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=5].fix_if", subject: "a disabled advisory_runs kill switch yields missing heads by design", disposition: applied-wording}
+      - {id: "10:scope[3].purpose", severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "gate_audit pages every list read until a short page; a short read exits 1", disposition: applied-wording}
+      - {id: "6:verification_plan[step=3].action", severity: nit, origin: mechanical, anchor: "verification_plan[step=3].action", subject: "cite Decision 281, which supersedes Decision 73", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
