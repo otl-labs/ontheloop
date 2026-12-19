@@ -66,7 +66,8 @@ scope:
   action: Modify
   purpose: 'test_api_route_url_resolves_a_profile_when_none_is_given runs on a fixture project (use_project) whose setting is
     from_setting and asserts seen == ["from_setting", "someone", None], so the first call proves the reader client takes the
-    setting and the test no longer depends on the checkout''s own project file.'
+    setting and the test no longer depends on the checkout''s own project file. The node clears OTL_AWS_PROFILE and OTL_PROJECT_ROOT
+    beside AWS_PROFILE, AWS_ACCESS_KEY_ID and AWS_LAMBDA_FUNCTION_NAME, so a clone''s override cannot turn it red.'
 - file: tests/test_aws_profile.py
   action: Modify
   purpose: 'New nodes, rec-6327''s acceptance first, each on a fixture project (tests/fixtures/project_root.py use_project) whose
@@ -183,21 +184,27 @@ verification_plan:
     into the tier that runs it
 - step: 5
   phase: post-deploy
-  action: 'The first deploy-ducklake-lambdas.yml and deploy-prod-lambdas.yml runs whose deployed head contains the merge
-    commit concluded success. Both channels deploy the last-green batch head after CI (Decision 254 cl.5), so export MERGE_SHA,
-    then from each workflow''s first such run (git merge-base --is-ancestor MERGE_SHA <run head_sha>) export DUCKLAKE_HEAD,
-    DUCKLAKE_CONCLUSION, PROD_HEAD and PROD_CONCLUSION. A run''s success includes its smoke jobs, which are the per-Lambda
-    smoke evidence (Decision 79): the prod channel''s smoke job (the workflow-dispatcher invoke of the prod function), and the maintenance, telemetry-twin and
-    serving smoke gates in the ducklake channel. Then, in an agent session with AWS_PROFILE unset, the resolver returns the
-    setting is set and a reader read succeeds through it.'
-  command: 'git merge-base --is-ancestor "$MERGE_SHA" "$DUCKLAKE_HEAD" && git merge-base --is-ancestor "$MERGE_SHA" "$PROD_HEAD"
-    && test "$DUCKLAKE_CONCLUSION" = success && test "$PROD_CONCLUSION" = success && env -u AWS_PROFILE bin/venv-python
-    -c "from scripts.aws_profile import configured_profile; from src.common.ducklake_reader_client import
-    fetch_recs_by_ids, make_reader; assert configured_profile() is not None; rows, missing = fetch_recs_by_ids(make_reader(),
+  action: 'The first deploy-ducklake-lambdas.yml and deploy-prod-lambdas.yml runs that actually deployed a commit containing
+    the merge commit, with every deploy and smoke job green. Both channels deploy the last-green batch head after CI (Decision
+    254 cl.5), and a run whose gate chose skip, or whose prod deploy no-oped in the role bootstrap window, still concludes
+    success with its deploy and smoke jobs skipped, so the run conclusion and the run head_sha prove nothing. Export MERGE_SHA,
+    DUCKLAKE_RUN and PROD_RUN (each workflow''s first run after the merge whose gate log line reads "DEPLOY-GATE deploy ...
+    sha=<S>" with MERGE_SHA an ancestor of S). For each run every job must conclude success (a skipped job fails the step):
+    the deploy jobs and the smoke jobs that are the per-Lambda smoke evidence (Decision 79), the prod channel''s smoke job
+    (the workflow-dispatcher invoke of the prod function) and the maintenance, telemetry-twin, serving and telemetry smoke
+    jobs in the ducklake channel. Then, in an agent session with AWS_PROFILE unset, the setting is set and a reader read
+    succeeds through it.'
+  command: 'for RUN in "$DUCKLAKE_RUN" "$PROD_RUN"; do J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs?per_page=100")
+    && test -z "$(printf %s "$J" | jq -r ''.jobs[] | select(.conclusion != "success") | .name'')" && G=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$(printf
+    %s "$J" | jq -r ''[.jobs[] | select(.name | test("^gate"))][0].id'')/logs" | grep -o ''DEPLOY-GATE deploy reason=[^ ]*
+    sha=[0-9a-f]*'' | sed ''s/.*sha=//'') && test -n "$G" && git merge-base --is-ancestor "$MERGE_SHA" "$G" || exit 1; done
+    && env -u AWS_PROFILE bin/venv-python -c "from scripts.aws_profile import configured_profile; from src.common.ducklake_reader_client
+    import fetch_recs_by_ids, make_reader; assert configured_profile() is not None; rows, missing = fetch_recs_by_ids(make_reader(),
     [''rec-6317'']); assert rows and not missing; print(''LIVE-OK'')"'
-  expected: Both heads contain the merge commit, both conclusions read success and LIVE-OK prints.
+  expected: For both runs no job reads other than success, the gate log names a deploy of a commit that contains the merge
+    commit, and LIVE-OK prints.
   hermetic: false
-  fix_if: A deploy run failed -- follow docs/contracts/deploy-paths.yaml's code-deploy recovery; the live read fails -- check
+  fix_if: A job skipped -- that run did not deploy this commit; take the next run whose gate deploys it. A deploy run failed -- follow docs/contracts/deploy-paths.yaml's code-deploy recovery; the live read fails -- check
     session_start_aws and the setting's value, never set AWS_PROFILE to make it pass.
   graduation: waive
   graduation_waiver_reason: a one-time post-deploy read of this merge's deploy runs and a live AWS call; standing checks cannot
@@ -298,8 +305,8 @@ context:
   shares no scope file. Deferral: this plan repairs no red; the build re-runs red_overlap and follows red-main-recovery.yaml
   halt rules at merge time.'
 - 'Default-less resolve_aws_profile() callers outside scope (scripts/aws_identity.py:31, scripts/build_lambda.py:316, scripts/preflight/aws_infra.py,
-  scripts/telemetry_capture/read_route.py:57 and verify.py:125, src/common/ducklake_runtime.py:220 and the ducklake_smoke
-  modules) follow the setting by design; outside a project root without environment credentials they raise ProjectRootNotFound.
+  scripts/telemetry_capture/read_route.py:57 and verify.py:125, src/common/ducklake_runtime.py:220, catalog_dr.py:242,
+  ducklake_metrics.py:38 and ducklake_spike.py:93, scripts/smoke_test_inference_credentials.py:79 and the ducklake_smoke modules) follow the setting by design; outside a project root without environment credentials they raise ProjectRootNotFound.
   Production callers run from the repository root; the full tier (VP step 4) is the check.'
 - 'Unbuilt plans on the same files (whichever builds second rebases): PLAN-settings-job-cap-and-transport (rec-6302, both
   manifests, reader client; builds first), PLAN-aws-profile-project-setting (rec-6326, the setting test; builds first),
@@ -388,4 +395,17 @@ gate_rounds:
   - {id: '5d:context[Capture exception]', severity: nit, origin: judgement, anchor: 'context[Capture exception]', subject: 'At build start re-read the numbered Decision clauses 2-3 from rec-6326''s build; stop if they do not admit the capture exception', disposition: build-note}
   - {id: '5b:scope[scripts/checks/verification/_manifest.py].purpose', severity: nit, origin: judgement, anchor: 'scope[scripts/checks/verification/_manifest.py].purpose', subject: 'One missing-glob rule: stop and tell the coordinator before adding it', disposition: applied-wording}
   - {id: '12n:scope[src/common/ducklake_reader_client.py]', severity: nit, origin: mechanical, anchor: 'scope[src/common/ducklake_reader_client.py]', subject: 'Docstring rewrite adds no lines (497 of 500 SLOC); re-run plan_obligations after the edit', disposition: build-note}
+  - {id: '12l:closes_criteria', severity: nit, origin: mechanical, anchor: closes_criteria, subject: 'Phase wording states no criterion closes; kept', disposition: build-note}
+- gate: plan-critique
+  round: 4
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/155993060319
+  blocking: 1
+  nits: 5
+  findings:
+  - {id: '5d:verification_plan[step 5].expected', severity: blocking, origin: judgement, anchor: 'verification_plan[step 5].expected', subject: 'Step 5 reads each run''s jobs (none skipped) and the gate log''s deployed sha, not the run conclusion and head_sha', disposition: fixed}
+  - {id: '5d:constraints[3]', severity: nit, origin: judgement, anchor: 'constraints[3]', subject: 'Registry note names DEFAULT_SSO_PROFILE after this merge deletes it, until rec-6329 resolves the row; coordinator told at merge', disposition: build-note}
+  - {id: '5d:context[Default-less callers]', severity: nit, origin: judgement, anchor: 'context[Default-less callers]', subject: 'Inventory adds catalog_dr, ducklake_metrics, ducklake_spike and smoke_test_inference_credentials', disposition: fixed}
+  - {id: '12c-1:scope[tests/common/ducklake_reader_client/test_transport_selection.py].purpose', severity: nit, origin: judgement, anchor: 'scope[tests/common/ducklake_reader_client/test_transport_selection.py].purpose', subject: 'Node clears OTL_AWS_PROFILE and OTL_PROJECT_ROOT', disposition: fixed}
+  - {id: '12n:scope[src/common/ducklake_reader_client.py]', severity: nit, origin: mechanical, anchor: 'scope[src/common/ducklake_reader_client.py]', subject: 'Docstring rewrite keeps its line count; re-run plan_obligations after the edit', disposition: build-note}
   - {id: '12l:closes_criteria', severity: nit, origin: mechanical, anchor: closes_criteria, subject: 'Phase wording states no criterion closes; kept', disposition: build-note}
