@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import re
 import subprocess
 import sys
 from dataclasses import replace
@@ -228,3 +229,16 @@ def test_package_imports_stdlib_yaml_and_paths_only(tmp_path: Path) -> None:
         [sys.executable, "-c", "import scripts.settings"], cwd=tmp_path, env=env, capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_region_read_from_settings_file(fixture_project: Path) -> None:  # noqa: F811
+    from scripts.settings.read_setting import read_setting
+
+    found = load(REPO, env={}).get("clouds.aws.region")
+    assert found.layer == "project_file"
+    assert re.fullmatch(r"[a-z]{2}(-gov)?-[a-z]+-[0-9]", found.value)
+    assert found.value == read_setting((REPO / "ontheloop" / "project.yaml").read_text(encoding="utf-8"), "clouds.aws.region")
+    _project(fixture_project, "clouds: {aws: {region: eu-west-2}}\n")
+    _clone(fixture_project, "clouds: {aws: {region: us-east-1}}\n")
+    with pytest.raises(SettingsError, match="exclude clone_file"):
+        load(env={})
