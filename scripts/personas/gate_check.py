@@ -12,12 +12,13 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from scripts.paths import roots
 from scripts.personas import override, resolve_pr
 from scripts.session import merge_checks
 
 CHECK_NAME = "persona-verdict-gate"
 GATE_FILE = "gate.json"
-CONFIG = "docs/contracts/project-configuration.yaml"
+CONFIG = roots.CONTRACT_REL
 PAGE = 100
 OVERLAY_STARTED = "9999-12-31T23:59:59Z"
 _LINE = re.compile(r"^persona-gate applicable=(\S*) refusal=(.*)$", re.MULTILINE)

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from scripts.paths import roots
 from scripts.personas import gate_check, route
 from scripts.session import merge_checks
 
@@ -22,7 +23,7 @@ PAGE = 100
 FILE_CAP = 3000
 WORKFLOW = "persona-verdict.yml"
 DEPENDABOT = "dependabot[bot]"
-CONFIG = Path("docs/contracts/project-configuration.yaml")
+CONFIG = Path(roots.CONTRACT_REL)
 
 
 class ReadError(RuntimeError):
