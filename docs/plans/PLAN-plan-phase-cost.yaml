@@ -27,7 +27,7 @@ scope:
       _plan_declared_at_ref(plan_rel, root, ref, parse=yaml.safe_load) gains a keyword parser defaulting to
       yaml.safe_load and parses result.stdout with it (the except yaml.YAMLError and the dict/implementation_declared
       reads unchanged). _common imports nothing new: importing scripts.contract_rules here puts it in the pre_glob
-      closure of 64 gated Entries (consult, measured), so the libyaml parser is passed in by implementation_flip. Every
+      closure of 64 gated Entries (measured on 872959f6: uncovered_after_edges over the gated Entries), so the libyaml parser is passed in by implementation_flip. Every
       other caller keeps the default and its behaviour.
   - file: scripts/checks/verification/post_merge_proof.py
     action: Modify
@@ -96,7 +96,8 @@ scope:
     action: Modify
     purpose: >-
       _undeclared_reach takes its view from closure._reachable_view(ctx.root) instead of closure._closure_view(ctx.root),
-      so the advisory report parses the ~312 modules the gated Entries reach instead of building the 2706-module graph.
+      so the advisory report parses the ~312 modules the gated Entries reach instead of building the 2706-module graph (measured on 872959f6
+      with the prototype; step 4's REACH-IDENTICAL line re-checks the output).
       Its lines are unchanged. pre_glob_closure's gating path (uncovered_after_edges, only when a row declares
       new_imports) is unchanged.
   - file: tests/checks/_common/test_primitives.py
@@ -126,7 +127,9 @@ scope:
       New node test_done_invariant_reads_all_flips_in_one_git_log_without_pure_yaml: on the existing fixture repo
       helper with two declared proof-gated plans (one all-PASS, one not, with a criterion met early), _done_invariant
       returns the same errors and count as the existing nodes expect, a counting wrapper on pmp._git sees exactly one
-      "log" invocation, and yaml.safe_load monkeypatched to raise on tab-free text changes nothing.
+      "log" invocation, and with proof_file.parse stubbed to return each fixture proof's parsed object (it parses with
+      yaml.safe_load by design and is not routed), yaml.safe_load monkeypatched to raise on tab-free text changes
+      nothing.
   - file: tests/checks/roadmap/test_validate_plan_documents.py
     action: Modify
     purpose: >-
@@ -151,21 +154,20 @@ scope:
     action: Modify
     purpose: >-
       The file has 16 SLOC of headroom (484 of 500): one compact module-level node,
-      test_reachable_import_view_parses_only_reachable_modules, over the existing _make_rich_fixture tree: for every
+      test_reachable_import_view_matches_the_full_graph_closures, over the existing _make_rich_fixture tree: for every
       module seed, nx.descendants over reachable_import_view equals nx.descendants over import_subgraph(build_graph)
-      (with no skip), the node sets are equal, a one-edge skip stops the walk past that edge while keeping the edge,
-      and a counting wrapper on dependency_graph._walk_file sees fewer calls than there are modules for a leaf seed.
-      No budget raise: if ruff format leaves the file above 500 SLOC, the parse-count and skip assertions move to the
-      sibling file below and this node keeps the closure-equality assertion (it alone covers every line of
-      reachable_import_view through the mirror test). Existing nodes stay unchanged (the
+      (with no skip), the node sets are equal, and a one-edge skip stops the walk past that edge while keeping the
+      edge. Both branches of reachable_import_view are covered here, through the mirror test. The parse-count
+      assertion lives in the sibling file below, so this node fits the headroom; no budget raise. Existing nodes stay unchanged (the
       helpers are an extraction). Cycle, self-import and unparseable-file cases are covered by the real-tree equality
       node below and build_graph's existing nodes.
   - file: tests/test_dependency_graph_reachable_view.py
     action: Create
     purpose: >-
-      Created only if the mirror node above does not fit the 500-SLOC cap: it then holds that node's parse-count and
-      one-edge-skip assertions over a local copy of the small fixture (test modules never import each other). Not
-      created when the mirror node fits.
+      New node test_reachable_import_view_parses_only_reachable_modules: over a small local fixture tree (test modules
+      never import each other) with modules unreachable from the seed, a counting wrapper on dependency_graph._walk_file
+      sees exactly the reachable modules and none of the others. A sibling of the near-cap mirror file, holding only
+      this assertion (no coverage-bearing lines).
   - file: tests/checks/deps/validate_pre_glob_closure/test_closure_and_floor.py
     action: Modify
     purpose: >-
@@ -185,7 +187,7 @@ acceptance_criteria:
   - post_merge_proof's flip walk parses plans through parse_plan_text and reads every declared proof-gated plan's commits with one git log; its errors and examined count are unchanged.
   - validate_plan_documents runs no approved-text git lookup for a plan without a working-tree sidecar; its failures are unchanged.
   - The plan_lint advisory reach builds only the import closure of the gated Entries; its lines are unchanged and every gated Entry's closure equals the full graph's.
-  - parse_plan_text gives yaml.safe_load's verdict on tab-bearing text and libyaml's speed on the rest.
+  - parse_plan_text parses tab-bearing text through yaml.safe_load and tab-free text through contract_rules.parse_yaml without calling yaml.safe_load.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -194,7 +196,7 @@ verification_plan:
       bin/venv-python -m pytest
       tests/checks/verification/test_validate_post_merge_proof.py::test_done_invariant_reads_all_flips_in_one_git_log_without_pure_yaml
       tests/checks/roadmap/test_validate_plan_documents_sidecar_reads.py::test_no_sidecar_lookup_for_a_plan_without_a_sidecar
-      tests/test_dependency_graph.py::test_reachable_import_view_parses_only_reachable_modules
+      tests/test_dependency_graph_reachable_view.py::test_reachable_import_view_parses_only_reachable_modules
       tests/checks/verification/test_post_merge_proof.py::test_parse_plan_text_routes_tab_text_to_the_pure_loader -q
     expected: 4 passed
     fix_if: any fails or is not collected
@@ -204,17 +206,18 @@ verification_plan:
     graduation_check_id: plan-phase-cost-acceptance
   - step: 2
     phase: pre-deploy
-    action: The remaining new nodes (parser seam, batched log equality, real-tree closure equality, no full graph in plan_lint).
+    action: The remaining new nodes (parser seam, batched log equality, real-tree and fixture closure equality, no full graph in plan_lint).
     command: >-
       bin/venv-python -m pytest
       tests/checks/_common/test_primitives.py::test_plan_declared_at_ref_parses_with_the_given_parser
       tests/checks/verification/test_post_merge_proof.py::test_plan_logs_equal_the_per_path_logs_in_one_git_call
       tests/checks/deps/validate_pre_glob_closure/test_closure_and_floor.py::test_reachable_view_gives_every_gated_entry_the_full_view_closure
-      tests/roadmap/plan_lint/test_derivations.py::test_undeclared_reach_never_builds_the_full_graph -q
-    expected: 4 passed
+      tests/roadmap/plan_lint/test_derivations.py::test_undeclared_reach_never_builds_the_full_graph
+      tests/test_dependency_graph.py::test_reachable_import_view_matches_the_full_graph_closures -q
+    expected: 5 passed
     fix_if: any fails or is not collected
     hermetic: true
-    expected_literals: [4 passed]
+    expected_literals: [5 passed]
     graduation: waive
     graduation_waiver_reason: >-
       Step 1 graduates the four mechanisms; these nodes guard seams and equalities of the same edits and run in the full
@@ -243,8 +246,9 @@ verification_plan:
     command: >-
       B=/tmp/rec6363-base; git worktree add -f --detach "$B" origin/main >/dev/null 2>&1; ln -sfn "$PWD/.venv" "$B/.venv";
       for T in "$B" "$PWD"; do (cd "$T" && for C in roadmap.validate_plan_documents:validate_plan_documents
-      verification.validate_post_merge_proof:validate_post_merge_proof; do M=${C%%:*}; F=${C##*:};
-      TIMEFORMAT="$T $F %Rs"; time bin/venv-python -c "import sys; sys.path.insert(0, '.'); from scripts.checks.$M import $F; f=[]; $F(f); print(len(f), 'failures')";
+      verification.validate_post_merge_proof:validate_post_merge_proof; do M=${C%%:*}; F=${C##*:}; K=;
+      [ "$F" = validate_post_merge_proof ] && K=", changed=['docs/plans/PLAN-plan-phase-cost.yaml']";
+      TIMEFORMAT="$T $F %Rs"; time bin/venv-python -c "import sys; sys.path.insert(0, '.'); from scripts.checks.$M import $F; f=[]; $F(f$K); print(len(f), 'failures')";
       done; TIMEFORMAT="$T plan_obligations %Rs"; time bin/venv-python -m scripts.roadmap.plan_obligations
       --plan docs/plans/PLAN-plan-obligation-closure.yaml | grep 'reached by gated' > "$T.reach.txt"); done;
       cmp "$B.reach.txt" "$PWD.reach.txt" && echo REACH-IDENTICAL; git worktree remove --force "$B"
@@ -283,7 +287,7 @@ verification_plan:
     fix_if: any failing check
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: The fast tier itself; it is already the PR gate.
+    graduation_waiver_reason: Invokes scripts.validate, which the graduate partition refuses (recursion).
   - step: 7
     phase: pre-deploy
     action: >-
@@ -327,9 +331,9 @@ test_obligations:
     test_selector: tests/checks/roadmap/test_validate_plan_documents_sidecar_reads.py::test_no_sidecar_lookup_for_a_plan_without_a_sidecar
     red_green_expectation: red before, green after
   - source: scripts/dependency_graph.py
-    behavior: reachable_import_view parses only reachable modules and gives the full graph's closures
+    behavior: reachable_import_view parses only reachable modules (closure equality is step 2's mirror node)
     verification_step: 1
-    test_selector: tests/test_dependency_graph.py::test_reachable_import_view_parses_only_reachable_modules
+    test_selector: tests/test_dependency_graph_reachable_view.py::test_reachable_import_view_parses_only_reachable_modules
     red_green_expectation: red before, green after
   - source: scripts/checks/deps/validate_pre_glob_closure.py
     behavior: _reachable_view gives every gated Entry the full view's closure on the real tree
@@ -360,8 +364,8 @@ constraints:
     plan-resolution-content-resolver, post-merge-proof-check-units, post-merge-proof-merge-units,
     pre-glob-closure-inert-floor-discriminates and wording-check-row-required-on-plan-pr.
     The one fixture change
-    (test_the_sidecar_digest_reads_added_and_changed_states_only gains a _has_sidecar patch) is recorded in
-    weakening_dispositions as planned-change citing its test_obligations row.
+    (test_the_sidecar_digest_reads_added_and_changed_states_only gains a _has_sidecar patch) removes no assertion, so
+    it surfaces no weakening candidate and needs no weakening_dispositions entry.
   - No rescue agents or workaround loops (Decision 55).
 context:
   - >-
@@ -379,7 +383,7 @@ context:
   - >-
     Measured (local, 4 cores, #3089 head 872959f6, two rounds; prototype /mnt/project-files/fast-tier-plan-checks/prototype.diff):
     validate_post_merge_proof 21.4s -> 8.6s, validate_plan_documents 41.2s -> 14.4s (prototype with a memo; the plan
-    keeps only the early return, 851 -> ~384 git shows, so step 4 measures it), plan_obligations CLI 9.1s -> 2.4s,
+    keeps only the early return; 851 -> ~384 git shows is estimated, step 4 measures it), plan_obligations CLI 9.1s -> 2.4s,
     plan-reader pool wall 25.8s -> 25.6s (floor is the vp-replay record). Expected CI saving ~12-15s per plan-touching
     PR (inferred; CI spawns are cheaper than local ~35ms), below the 24.3s #3089 needed: this rec alone does not clear it.
   - >-
@@ -446,6 +450,61 @@ gate_rounds:
         subject: plan_obligations run on the real root; context names the two unbuilt plans sharing the verification _manifest
         disposition: fixed
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:bd482abf836e3519fd76b75bfd97bf292fc238c704e0259f2b88e7a3905ceec6'}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155989152886
+    findings:
+      - id: 5d:verification_plan[4].expected
+        severity: blocking
+        origin: judgement
+        anchor: verification_plan[4]
+        subject: step 4 passes changed=['docs/plans/PLAN-plan-phase-cost.yaml'] to validate_post_merge_proof in both trees, so _done_invariant runs in each
+        disposition: fixed
+      - id: 5d:verification_plan[6].expected
+        severity: blocking
+        origin: mechanical
+        anchor: verification_plan[6]
+        subject: execution_steps name the step 1 registry shard; sanction_rows.graduated_registry_shard covers it and forbids a pre-declared scope row
+        disposition: fixed
+      - id: 5b:constraints[4]
+        severity: nit
+        origin: mechanical
+        anchor: constraints[4]
+        subject: states the fixture change surfaces no weakening candidate and needs no disposition entry
+        disposition: fixed
+      - id: 12o:verification_plan[6]
+        severity: nit
+        origin: judgement
+        anchor: verification_plan[6]
+        subject: waiver reason now names the graduate partition's recursion refusal
+        disposition: fixed
+      - id: 11:acceptance_criteria[4]
+        severity: nit
+        origin: judgement
+        anchor: acceptance_criteria[4]
+        subject: restated as the routing observable
+        disposition: fixed
+      - id: 8:scope[tests/test_dependency_graph_reachable_view.py]
+        severity: nit
+        origin: judgement
+        anchor: scope[tests/test_dependency_graph_reachable_view.py]
+        subject: sibling Create is unconditional and holds the parse-count node; the mirror node keeps closure equality and the skip (step 2); rec-6363 acceptance updated
+        disposition: fixed
+      - id: 5d:context[measured-counts]
+        severity: nit
+        origin: judgement
+        anchor: context
+        subject: the 64-Entry and 312-module figures name their measurement and sha; the 384-show figure is labelled estimated
+        disposition: fixed
+      - id: 5d:scope[tests/checks/verification/test_validate_post_merge_proof.py]
+        severity: nit
+        origin: judgement
+        anchor: scope[tests/checks/verification/test_validate_post_merge_proof.py]
+        subject: the node stubs proof_file.parse so the no-pure-yaml assertion covers only the routed plan parses
+        disposition: fixed
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -459,6 +518,7 @@ execution_steps:
   - scripts/checks/roadmap/validate_plan_documents.py -- early return in _changed_sidecar_digest; the existing digest node gains its _has_sidecar patch and the added assertion.
   - scripts/dependency_graph.py, scripts/checks/deps/validate_pre_glob_closure.py, scripts/roadmap/plan_lint/companions.py -- reachable view.
   - Tests per scope rows; each new node red on main, green after.
+  - After the VP Compliance Gate, the Verification Graduation walk writes ontheloop/verification_registry/entries/plan-phase-cost-acceptance.yaml for step 1 (primitive_slot command_exit_zero, plan_slug plan-phase-cost, check_spec.command step 1's pytest line, as closure-step-shapes-units.yaml does); implement-scope-boundary.yaml sanction_rows.graduated_registry_shard covers it, so it is no scope row. validate_graduation_completeness and validate_verification_registry's differential leg then pass in step 6.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results, step 4 and step 5 timings in the PR body'
 rollback: Revert the build PR; no data, schema or deploy state changes.
