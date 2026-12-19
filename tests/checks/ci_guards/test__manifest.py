@@ -58,6 +58,22 @@ class TestGatedEntryInputClosures:
             "scripts/ops_portal/**",
         } <= self._globs("validate_ops_portal_patch_targets")
 
+    def test_project_region_entry_wakes_on_the_settings_inputs(self) -> None:
+        globs = self._globs("validate_project_region")
+        for path in (
+            "ontheloop/project.yaml",
+            "scripts/settings/read_setting.py",
+            "scripts/settings/loader.py",
+            "docs/contracts/project-configuration.yaml",
+        ):
+            assert any(fnmatch(path, glob) for glob in globs), path
+        assert not any(glob.endswith("/aws-region") for glob in globs)
+
+    def test_persona_verdict_chain_entry_wakes_on_the_settings_package(self) -> None:
+        globs = self._globs("validate_persona_verdict_chain")
+        for path in ("scripts/settings/loader.py", "scripts/settings/read_setting.py"):
+            assert any(fnmatch(path, glob) for glob in globs), path
+
     def test_ci_rca_trigger_is_gated_on_its_full_closure(self) -> None:
         """Promoted into --pre: it is the odd one out of the three-check ci-rca family (taxonomy
         and adjudication were already there) and its own docstring claims presubmit membership

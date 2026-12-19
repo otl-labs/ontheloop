@@ -1,20 +1,22 @@
 """Project-region single-source guard (rec-4067, Decision 202 clause 4).
 
-config/aws-region is the project's one AWS region. Every workflow sign-in reads it through
+clouds.aws.region in ontheloop/project.yaml is the project's one AWS region. Every workflow sign-in reads it through
 .github/actions/aws-region (which fails closed on a missing or invalid value and exports
 AWS_REGION / AWS_DEFAULT_REGION); every Terraform S3 backend reads it from AWS_REGION or an
 init-time -backend-config region. This guard is filesystem-only (no network, no git) so a
 tmp-tree red case needs no git history.
 
 Rules:
-  R1  config/aws-region holds exactly one valid AWS region id (and nothing else).
+  R1  ontheloop/project.yaml holds exactly one valid AWS region id as clouds.aws.region, and the CI reader
+      (scripts/settings/read_setting.py) and the settings loader read the same value.
   R2  no AWS region or availability-zone id appears anywhere in the raw text of any file under
       .github/ (comments included) -- the region-agnostic regex is designed so the Neon id
       aws-eu-west-2 is never matched (the region alternation must not be immediately preceded by
       a hyphen or word character).
   R3  no such id appears in the raw text (comments included) of any terraform/**/*.tf or *.hcl
       file, except the default of variable "aws_region" in terraform/bootstrap/variables.tf,
-      terraform/organization/variables.tf and terraform/personal/providers.tf, each of which must equal config/aws-region; no
+      terraform/organization/variables.tf and terraform/personal/providers.tf, each of which must equal the settings-file
+      region; no
       backend "s3" block or backend*.hcl file sets a region (literal or expression).
   R4  every configure-aws-credentials step's aws-region is either `${{ env.AWS_REGION }}` with an
       earlier ./.github/actions/aws-region step in the same job whose most recent preceding
@@ -37,7 +39,9 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
-from scripts.paths import role_rel
+from scripts.paths import ProjectRootNotFound
+from scripts.settings import SettingsError, load
+from scripts.settings.read_setting import SettingReadError, read_setting
 
 # (?<![\w-]) / (?![\w-]) keep this from matching inside a longer token such as the Neon region id
 # aws-eu-west-2 (there, "eu-west-2" is immediately preceded by a hyphen, so the lookbehind blocks
@@ -90,13 +94,23 @@ def _tf_hcl_files() -> list[Path]:
 
 
 def _check_region_file(violations: list[str]) -> str | None:
-    region_file = _common.ROOT / role_rel("aws_region")
-    if not region_file.is_file():
-        violations.append("config/aws-region: R1 file is missing.")
+    key = "clouds.aws.region"
+    try:
+        resolved = load(_common.ROOT, env={}).get(key)
+    except (SettingsError, ProjectRootNotFound, OSError) as exc:
+        violations.append(f"ontheloop/project.yaml: R1 no readable {key}: {exc}")
         return None
-    value = region_file.read_text(encoding="utf-8").strip()
-    if not value or not _VALID_REGION_RE.fullmatch(value):
-        violations.append(f"config/aws-region: R1 '{value}' is not a single valid AWS region id.")
+    value = resolved.value
+    if not isinstance(value, str) or not _VALID_REGION_RE.fullmatch(value):
+        violations.append(f"ontheloop/project.yaml: R1 '{value}' is not a single valid AWS region id.")
+        return None
+    try:
+        ci_value = read_setting(Path(resolved.source).read_text(encoding="utf-8"), key, resolved.source)
+    except (SettingReadError, OSError) as exc:
+        violations.append(f"ontheloop/project.yaml: R1 the CI reader refuses {key}: {exc}")
+        return None
+    if ci_value != value:
+        violations.append(f"ontheloop/project.yaml: R1 the CI reader reads '{ci_value}' but the loader reads '{value}'.")
         return None
     return value
 
@@ -154,7 +168,7 @@ def _scan_terraform_tree(pinned_region: str | None, violations: list[str]) -> in
                 if pinned_region is not None and value != pinned_region:
                     violations.append(
                         f"{rel}:{lineno}: R3 aws_region variable default '{value}' differs from "
-                        f"config/aws-region ('{pinned_region}')."
+                        f"ontheloop/project.yaml ('{pinned_region}')."
                     )
 
         for lineno, line in enumerate(text.splitlines(), start=1):
@@ -296,7 +310,7 @@ def _scan_workflow_wiring(violations: list[str]) -> int:
 
 @registry.register("validate_project_region", owner="platform")
 def validate_project_region(failed: list[str]) -> None:
-    """Enforce the single AWS-region source (config/aws-region) across .github/ and terraform/."""
+    """Enforce the single AWS-region source (clouds.aws.region) across .github/ and terraform/."""
     print("\n=== project-region single-source guard ===")
     violations: list[str] = []
 

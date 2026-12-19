@@ -9,6 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks.ci_guards.validate_project_region import validate_project_region
 
 _ROOT_PATCH_TARGET = "scripts.checks._common.ROOT"
@@ -45,8 +47,16 @@ def _write(root: Path, rel: str, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
+def _settings(root: Path, region_lines: str) -> None:
+    _write(root, "ontheloop/project.yaml", "schema_version: 1\n" + region_lines)
+
+
+def _region(root: Path, region: str) -> None:
+    _settings(root, f"clouds:\n  aws:\n    region: {region}\n")
+
+
 def _base_tree(root: Path, region: str = "eu-west-2") -> None:
-    _write(root, "config/aws-region", region + "\n")
+    _region(root, region)
     _write(root, "terraform/bootstrap/variables.tf", _GOOD_BOOTSTRAP_VARIABLES)
     _write(root, "terraform/personal/providers.tf", _GOOD_PERSONAL_VARIABLES)
 
@@ -75,16 +85,38 @@ def test_compliant_tree_passes(tmp_path: Path) -> None:
 
 def test_r1_empty_region_file(tmp_path: Path) -> None:
     _base_tree(tmp_path)
-    _write(tmp_path, "config/aws-region", "")
+    _settings(tmp_path, "clouds:\n  aws:\n    region:\n")
     failed = _run(tmp_path)
     assert any("R1" in f for f in failed)
 
 
-def test_r1_invalid_region_file(tmp_path: Path) -> None:
+def test_r1_settings_file_without_region(tmp_path: Path) -> None:
     _base_tree(tmp_path)
-    _write(tmp_path, "config/aws-region", "not-a-region\n")
+    _settings(tmp_path, "clouds:\n  aws: {}\n")
     failed = _run(tmp_path)
-    assert any("R1" in f for f in failed)
+    assert any("R1" in f and "ontheloop/project.yaml" in f for f in failed)
+
+
+@pytest.mark.parametrize("value", ["not-a-region", "eu-west-2a"])
+def test_r1_invalid_region_file(tmp_path: Path, value: str) -> None:
+    _base_tree(tmp_path)
+    _region(tmp_path, value)
+    failed = _run(tmp_path)
+    assert any("R1" in f and "ontheloop/project.yaml" in f for f in failed)
+
+
+def test_r1_reader_and_loader_disagree(tmp_path: Path) -> None:
+    _base_tree(tmp_path)
+    _settings(tmp_path, "clouds:\n  aws:\n    region: 'eu-west-2'\n")
+    failed = _run(tmp_path)
+    assert any("R1" in f and "CI reader refuses" in f for f in failed)
+
+
+def test_r1_reader_reads_a_different_value(tmp_path: Path) -> None:
+    _base_tree(tmp_path)
+    with patch("scripts.checks.ci_guards.validate_project_region.read_setting", return_value="us-east-1"):
+        failed = _run(tmp_path)
+    assert any("R1" in f and "CI reader reads" in f for f in failed)
 
 
 def test_r2_literal_in_signin_with(tmp_path: Path) -> None:
@@ -283,7 +315,7 @@ class TestBranchCoverage:
     """Exercises the defensive/early-return branches the main red-case tests don't reach."""
 
     def test_no_github_or_terraform_tree_at_all(self, tmp_path: Path) -> None:
-        _write(tmp_path, "config/aws-region", "eu-west-2\n")
+        _region(tmp_path, "eu-west-2")
         failed = _run(tmp_path)
         assert failed == []
         assert _examined() == 0
@@ -294,17 +326,17 @@ class TestBranchCoverage:
         (tmp_path / "terraform" / "personal").mkdir(parents=True)
         (tmp_path / "terraform" / "personal" / "providers.tf").write_text(_GOOD_PERSONAL_VARIABLES, encoding="utf-8")
         failed = _run(tmp_path)
-        assert any("R1" in f and "missing" in f for f in failed)
+        assert any("R1" in f and "ontheloop/project.yaml" in f for f in failed)
 
     def test_pinned_file_with_no_aws_region_variable_block(self, tmp_path: Path) -> None:
-        _write(tmp_path, "config/aws-region", "eu-west-2\n")
+        _region(tmp_path, "eu-west-2")
         _write(tmp_path, "terraform/bootstrap/variables.tf", 'variable "other" {\n  default = "x"\n}\n')
         _write(tmp_path, "terraform/personal/providers.tf", _GOOD_PERSONAL_VARIABLES)
         failed = _run(tmp_path)
         assert failed == []
 
     def test_pinned_file_with_no_default_in_block(self, tmp_path: Path) -> None:
-        _write(tmp_path, "config/aws-region", "eu-west-2\n")
+        _region(tmp_path, "eu-west-2")
         _write(tmp_path, "terraform/bootstrap/variables.tf", 'variable "aws_region" {\n  type = string\n}\n')
         _write(tmp_path, "terraform/personal/providers.tf", _GOOD_PERSONAL_VARIABLES)
         failed = _run(tmp_path)
