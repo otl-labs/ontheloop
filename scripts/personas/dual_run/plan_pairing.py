@@ -189,7 +189,7 @@ def enrich(
         tree = trees(head.base_sha) if head.base_sha else None
         own = trees(head.sha) if tree is not None else None
         key = recomputed_fingerprint(plan, sidecar, tree) if tree is not None else None
-        if key is None or own is None or recomputed_fingerprint(plan, sidecar, own) != key:
+        if tree is None or key is None or own is None or recomputed_fingerprint(plan, sidecar, own) != key:
             head.skip_reason = "stale_scout"
             continue
         head.subject_key = key
