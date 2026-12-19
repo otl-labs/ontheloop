@@ -1,0 +1,192 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: trailer-fallback-verdict-bound
+intent: >-
+  A writer or reader error in the trailer-closure job no longer opens a verdict-less hand close. When
+  close_recs_from_trailer hits a non-gate error closing a rec, its ERROR line also prints that rec's acceptance
+  verdict, and the job prints the sanctioned next step: the exact hand-close command only when the verdict holds,
+  otherwise a re-run of the run that hit the error so the gate decides again; a TRAILER-RANGE rec never gets a
+  hand-close command. ci-rca-lifecycle.yaml closure_dependency.manual_route case (1) says the same, so the job no
+  longer tells anyone a rec whose verdict was fails may be closed by hand through the transport fallback (rec-4770).
+  The CLI itself still accepts a verdict-less close until rec-3096, the next plan, which owns that residual.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: false
+plan_path: docs/plans/PLAN-trailer-fallback-verdict-bound.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-4770 (Medium, ws-release-prep, claimed 2026-12-19), first of three
+  plans that make hand and sweep closes verdict-bound (then rec-3096, then rec-3999). No tier_item is targeted and
+  no exit criterion closes.
+closes_criteria: []
+cites: [dec:201, dec:186, dec:254]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ops_portal/closure_refusal.py
+    action: Modify
+    purpose: >-
+      (a) Public report_transport_error(rec_id, exc, fix_sha, verdict: Optional[dict], existing: Optional[dict],
+      run_url: str, range_bound: bool) -> None. It prints, to stderr, "rec-autoclose: ERROR closing <rec>: <exc> (acceptance verdict: <verdict or
+      absent>)", keeping the existing "rec-autoclose: ERROR closing <rec>:" prefix byte for byte (earlier plans'
+      oracles and log greps match on it). Then, when closure_gate.holds_record_for(verdict, rec_id, the row's
+      acceptance) is true and range_bound is false, it prints to stdout "rec-autoclose: next step for <rec>: <hand-close command>", whose
+      command carries --closure-fix-sha <fix_sha> and, when the row is escape-classified
+      (closure_gate.is_escape_classified over the parsed context), "--closure-artifact <kind:ref the fix added or
+      changed>" with the waiver alternative. Otherwise it prints "rec-autoclose: no hand close for <rec>: <reason>;
+      re-run <run_url> so the gate decides again", where reason is "acceptance verdict is <verdict or absent>", or,
+      when range_bound, "TRAILER-RANGE: closing sha <sha> is not this run's head" (git-ops.yaml resolves_trailer's
+      TRAILER-RANGE exclusion; full-tier-range.yaml trailer_census.binding: the run that hit the error is the
+      covering run, so re-running it is the route, Decision 254 cl.4). (b) The
+      hand-close command text is built by one private helper that report_closure_refusal also uses, so the two
+      printed commands cannot drift; report_closure_refusal's printed lines stay byte-identical (existing tests
+      hold). Nothing here closes a rec or changes an exit code.
+    new_imports: []
+  - file: scripts/ops_portal/ci_rca_lifecycle.py
+    action: Modify
+    purpose: >-
+      close_recs_from_trailer's broad "except Exception" branch calls closure_refusal.report_transport_error(rec_id,
+      exc, fix, verdicts.get(rec_id), existing, run_url, commit_sha != os.environ.get("GITHUB_SHA", commit_sha)) in
+      place of its print line (range_bound is true only in a CI run whose head is not the group's closing sha, the
+      trailer_range.close_groups case; a session recover, with GITHUB_SHA unset, is never range-bound; cmd_close is
+      not edited), then sets exit_code = 1 and continues as
+      today. RecNotFound, ClosureArtifactRequired and AcceptanceVerdictRefused branches are unchanged. Net SLOC
+      change 0 or less; measure at build and decompose rather than raise if it crosses.
+    new_imports: []
+  - file: docs/contracts/ci-rca-lifecycle.yaml
+    action: Modify
+    purpose: >-
+      closure_dependency.manual_route case (1) "a transport failure" becomes "a transport failure whose ERROR line
+      shows a holds acceptance verdict (the job prints the command; any other verdict re-runs the run that hit the
+      error, the covering run, Decision 254 cl.4; never a TRAILER-RANGE rec, rec-4770; the CLI accepting a verdict-less
+      close is owned by rec-3096, with the rest of git-ops.yaml trailer_acceptance_gate residual (i) by rec-3999,
+      Decision 181 cl.2)". Cases (2) and (3) and the exclusions are unchanged. A terse one-line
+      amendment_log row naming this plan (Decision 282). NEAR_CAP (481 of 500 effective lines at planning): the
+      build measures effective lines (scripts.checks.structural._classify.effective_lines) and raw bytes before and
+      after and keeps growth inside both headrooms; never a raise.
+  - file: .claude/skills/implement/SKILL.md
+    action: Modify
+    purpose: >-
+      Commit Flow item 5: a writer-transport ERROR takes the printed next step (a hand close only when the line
+      shows a holds verdict, else a push-run re-run), like a Decision 186 refusal, instead of always permitting the
+      fallback. NEAR_CAP: the prose ratchet pins the file at its measured size (0 B headroom at planning), so the
+      edit is byte-neutral or shrinking (merge the transport case into the Decision 186 clause's wording) and lowers
+      the ratchet entry if it shrinks.
+  - file: tests/test_trailer_fallback_verdict_bound.py
+    action: Create
+    purpose: >-
+      rec-4770's acceptance file. class TestFallbackVerdictBound drives close_recs_from_trailer with update_rec
+      patched to raise RuntimeError (the reader-failure shape that precedes the gate) and the merge-leg helpers
+      patched as tests/ci_rca/test_close_recs_from_trailer.py does. Nodes:
+      test_transport_error_with_holds_verdict_prints_verdict_and_hand_close,
+      test_transport_error_with_fails_verdict_prints_rerun_not_close,
+      test_transport_error_without_verdict_prints_absent_and_rerun,
+      test_transport_error_keeps_exit_one_and_error_prefix,
+      test_escape_classified_hand_close_names_artifact_and_fix_sha,
+      test_range_bound_transport_error_prints_no_hand_close (GITHUB_SHA set to a head other than the closing sha, a
+      holds verdict, and no hand-close command; the re-run line names run_url).
+bundled_recommendations: [rec-4770]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "A non-gate error in close_recs_from_trailer prints the rec's acceptance verdict on the ERROR line, keeps the 'rec-autoclose: ERROR closing <rec>:' prefix and exit 1, and prints a hand-close command only when the verdict holds and the rec is not TRAILER-RANGE; otherwise it prints a re-run of the run that hit the error."
+  - "ci-rca-lifecycle.yaml manual_route case (1) sanctions a hand close after a transport failure only when the ERROR line shows a holds verdict."
+  - "The Decision 186 refusal output and every existing trailer-closure and lifecycle test are unchanged."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A transport error prints the verdict and a verdict-bound next step (rec-4770's acceptance nodes).
+    command: >-
+      bin/venv-python -m pytest
+      "tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_transport_error_with_holds_verdict_prints_verdict_and_hand_close"
+      "tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_transport_error_with_fails_verdict_prints_rerun_not_close"
+      "tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_transport_error_without_verdict_prints_absent_and_rerun"
+      "tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_transport_error_keeps_exit_one_and_error_prefix"
+      "tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_escape_classified_hand_close_names_artifact_and_fix_sha"
+      "tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_range_bound_transport_error_prints_no_hand_close" -q
+    expected: exit 0; red before (the test file is absent and the ERROR line carries no verdict)
+    fix_if: a node fails; fix closure_refusal.py or the except branch, never the expected lines
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: trailer-fallback-verdict-bound
+  - step: 2
+    phase: pre-deploy
+    action: Existing trailer-closure, refusal and lifecycle suites pass unchanged.
+    command: >-
+      bin/venv-python -m pytest tests/ci_rca/test_close_recs_from_trailer.py tests/ci_rca/test_trailer_refusal_next_step.py
+      tests/test_ci_rca_lifecycle.py -q
+    expected: exit 0 before and after
+    fix_if: an existing node fails; the change altered existing output, fix the code, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: these suites already run in the fast tier through their own registry entries; a shard would duplicate them
+  - step: 3
+    phase: pre-deploy
+    action: manual_route case (1) is verdict-bound.
+    command: grep -q "ERROR line shows a holds acceptance verdict" docs/contracts/ci-rca-lifecycle.yaml
+    expected: exit 0; red before (no such wording on main)
+    fix_if: grep fails; the case (1) wording is missing
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a text-presence probe for the contract wording; the behaviour is guarded by step 1
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/ops_portal/closure_refusal.py
+    behavior: report_transport_error prints the verdict and a hand-close command only on holds
+    verification_step: 1
+    test_selector: tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_transport_error_with_holds_verdict_prints_verdict_and_hand_close
+    red_green_expectation: red before (function and file absent), green after
+  - source: scripts/ops_portal/ci_rca_lifecycle.py
+    behavior: the broad except branch delegates to report_transport_error and keeps exit 1 and the ERROR prefix
+    verification_step: 1
+    test_selector: tests/test_trailer_fallback_verdict_bound.py::TestFallbackVerdictBound::test_transport_error_keeps_exit_one_and_error_prefix
+    red_green_expectation: red before (file absent), green after
+  - source: docs/contracts/ci-rca-lifecycle.yaml
+    behavior: manual_route case (1) is verdict-bound
+    verification_step: 3
+    command: grep -q "ERROR line shows a holds acceptance verdict" docs/contracts/ci-rca-lifecycle.yaml
+    red_green_expectation: red before (no such wording on main), green after
+constraints:
+  - "Decision 201 is not weakened: the trailer path still requires a verdict, AcceptanceVerdictRefused and the no-verdict refusal are unchanged, and nothing here closes a rec."
+  - "Decision 186 is not weakened: the printed command for an escape-classified rec still requires the closer to name the closure artifact; nothing derives it."
+  - "The trailer-closure job's exit codes are unchanged: a transport error still exits 1, a refusal still exits 0 (Decision 186 pt 7)."
+  - "The 'rec-autoclose: ERROR closing <rec>:' prefix is kept byte for byte."
+  - "scripts/rec_trailer_acceptance.py cmd_close is not edited (rec-5998, ws-ci-reform, changes it)."
+  - "No new CI job or step."
+context:
+  - "Decision-scout round 1 FLAGS_FOUND. CITE: Decision 201 (cl.2-3), Decision 186 (pts 4, 5, 7). CONTRADICT WARN Decision 254 cl.4: the re-run line named the merge commit's push run and a hand close could print for a TRAILER-RANGE rec; fixed (the re-run names the run that hit the error, which is the covering run; range-bound recs get no hand close; new test node; dec:254 cited). SPIRIT NOTE Decision 163: the intent overclaimed (the CLI still accepts a verdict-less close); intent narrowed to what the job tells the closer, and manual_route case (1) names rec-3096 as that residual's owner (Decision 181 cl.2). RELATED: 103, 142, 163, 181, 210, 226, 275, 282, 279, 235, 299, 189, 244, 132, 66, 86, 127. Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
+  - "Decision-scout round 2 FLAGS_FOUND (after the round 1 fixes). CITE: 201, 186, 254. CONTRADICT NOTE Decision 254 cl.4: the manual_route wording still said the merge commit's push run; fixed to the run that hit the error (the covering run). CONTRADICT NOTE Decision 201 cl.3: the residual owner named only rec-3096 while git-ops.yaml residual (i) names rec-3999; manual_route now names both (rec-3096 for the CLI rule, rec-3999 per residual (i)). No SPIRIT flags. Decisions triaged: 256 of 256. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
+  - "Approach and blind consult: /mnt/project-files/ci-red-closure/APPROACH-plan2.md and plan2-brief/ADVICE.md (Q5: the reader read at ops_data_portal.py update_rec precedes assert_acceptance_verdict, and the ERROR line omits the verdict; rec-3096's CLI rule alone does not discharge this, because junit-routed recs have no session verdict and their only verdict-bound route is re-running the push run). Operator: 'write the plan' 2026-12-19 22:29Z (Release Prep thread 'Let CI close fixed reds itself') for rec-4770, rec-3096 and rec-3999 in that order."
+  - "Precedent: PR 3087 (rec-4088) added closure_refusal.report_closure_refusal, which prints the hand-close command only when holds_record_for is true; this plan gives the transport-error branch the same rule and shares the command text."
+  - "Adjacent, not bundled: rec-3096 (CLI close rule, next plan), rec-3999 (inactivity sweep, after rec-3096), rec-6347 (who closed it)."
+  - "red_overlap at plan write (2026-12-19T22:4xZ): verdict blocked, only by SLO-breached reds rec-6261 (100 h) and rec-6361 (28 h), both product_regression, shared: none. Deferral: this plan neither touches nor worsens either. The build re-runs red_overlap at start as its build-start check only; per Decision 254 cl.6 (amending Decision 226 cl.4) a red never blocks a merge, and slo_breached's alarm replacement is rec-5108, so this plan sets no merge condition."
+  - "Unbuilt plan scoping the same file (plan_obligations at planning): PLAN-ci-rca-taxonomy-split.yaml (rec-6310) also edits docs/contracts/ci-rca-lifecycle.yaml; whichever builds second rebases."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d84138357d716f1991afdd462dea74836d417e0eded3ab6d01e853436cb5a846"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:03ac0e339192c30582477ce1f2d7999bb8e777fc2ea8cf0d450205ed5257b34b"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "scripts/ops_portal/closure_refusal.py per scope[0] (report_transport_error plus the shared hand-close command helper); run VP 2."
+  - "The ci_rca_lifecycle.py except branch per scope[1]; tests per scope[4]; run VP 1 and VP 2."
+  - "ci-rca-lifecycle.yaml manual_route case (1) and the implement skill item 5 per scope[2]-scope[3]; run VP 3."
+  - "Add a graduated shard for VP 1 under the verification registry entries, modelled on an existing test_selector shard."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-4770; full gate; push; PR; code review on the final head; premerge; squash merge with Resolves: rec-4770."
+  - "Report: what was implemented, verification results"
+rollback: Revert the build PR; the new output lines and the contract wording are additive and nothing reads them.
