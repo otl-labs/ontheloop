@@ -73,7 +73,7 @@ def make_fixture(tmp_path: Path) -> Path:
     write(repo, "docs/DECISIONS.md", decisions())
     write(repo, "docs/decisions-index.json", "[1, 2]\n")
     write(repo, "docs/DECISIONS_ARCHIVE.md", "# Archive\n")
-    write(repo, "config/ci_rca_taxonomy.yaml", "function_to_category:\n  a: x\n")
+    write(repo, "config/ci_rca/taxonomy.yaml", "function_to_category:\n  a: x\n")
     write(repo, "docs/contracts/foo.yaml", "contract:\n  id: foo\namendment_log:\n  - old\nother: 1\n")
     write(repo, "config/sloc_budgets.yaml", "a.py: 10\n")
     write(repo, "notes.txt", "one\n")
@@ -136,20 +136,20 @@ def test_roster_union_main_first_and_amendment_log_branch_first(
     on_main(
         repo,
         {
-            "config/ci_rca_taxonomy.yaml": "function_to_category:\n  main_row: x\n  a: x\n",
+            "config/ci_rca/taxonomy.yaml": "function_to_category:\n  main_row: x\n  a: x\n",
             "docs/contracts/foo.yaml": "contract:\n  id: foo\namendment_log:\n  - main\n  - old\nother: 1\n",
         },
     )
     on_branch(
         repo,
         {
-            "config/ci_rca_taxonomy.yaml": "function_to_category:\n  branch_row: x\n  a: x\n",
+            "config/ci_rca/taxonomy.yaml": "function_to_category:\n  branch_row: x\n  a: x\n",
             "docs/contracts/foo.yaml": "contract:\n  id: foo\namendment_log:\n  - branch\n  - old\nother: 1\n",
         },
     )
     code, out = run(repo, monkeypatch, capsys)
     assert code == 0, out
-    tax = (repo / "config/ci_rca_taxonomy.yaml").read_text(encoding="utf-8")
+    tax = (repo / "config/ci_rca/taxonomy.yaml").read_text(encoding="utf-8")
     assert tax.index("main_row") < tax.index("branch_row")
     log = (repo / "docs/contracts/foo.yaml").read_text(encoding="utf-8")
     assert log.index("- branch") < log.index("- main")
@@ -170,7 +170,7 @@ def test_derived_file_takes_main_then_is_regenerated(
 @pytest.mark.parametrize(
     ("rel", "main_text", "branch_text", "reason"),
     [
-        ("config/ci_rca_taxonomy.yaml", "function_to_category:\n  a: main\n", "function_to_category:\n  a: branch\n", "pure"),
+        ("config/ci_rca/taxonomy.yaml", "function_to_category:\n  a: main\n", "function_to_category:\n  a: branch\n", "pure"),
         ("notes.txt", "main\n", "branch\n", "no declared class"),
         ("config/sloc_budgets.yaml", "a.py: 11\n", "a.py: 12\n", "ratchet registry"),
     ],
@@ -200,10 +200,10 @@ def test_duplicate_key_after_union_is_not_clean(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo = make_fixture(tmp_path)
-    on_main(repo, {"config/ci_rca_taxonomy.yaml": "function_to_category:\n  dup: x\n  a: x\n"})
-    on_branch(repo, {"config/ci_rca_taxonomy.yaml": "function_to_category:\n  dup: y\n  a: x\n"})
+    on_main(repo, {"config/ci_rca/taxonomy.yaml": "function_to_category:\n  dup: x\n  a: x\n"})
+    on_branch(repo, {"config/ci_rca/taxonomy.yaml": "function_to_category:\n  dup: y\n  a: x\n"})
     code, out = run(repo, monkeypatch, capsys)
-    assert code == 1 and "PARSE config/ci_rca_taxonomy.yaml" in out and "RESOLVE NOT CLEAN" in out
+    assert code == 1 and "PARSE config/ci_rca/taxonomy.yaml" in out and "RESOLVE NOT CLEAN" in out
     assert git(repo, "log", "-1", "--format=%s") != SUBJECT
 
 

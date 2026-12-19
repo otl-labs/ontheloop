@@ -14,6 +14,7 @@ import yaml
 
 from scripts.backlog_health import census as bh_census
 from scripts.checks.hygiene import derived_list_recs as recs
+from scripts.ci_rca.taxonomy import load_taxonomy
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -318,7 +319,7 @@ class TestWorkflowJob:
 
 class TestRegistration:
     def test_taxonomy_row_is_not_a_gate_and_excluded(self) -> None:
-        tax = yaml.safe_load((_ROOT / "config/ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+        tax = load_taxonomy()
         row = tax["workflows"]["derived-list-scan"]
         assert row["tier"] == "not_a_gate" and row["ci_rca"] == "excluded" and "rec-5516" in row["rationale"]
 

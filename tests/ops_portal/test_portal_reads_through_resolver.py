@@ -18,7 +18,8 @@ from scripts.ops_portal import (
     write_validators,
 )
 from scripts.ops_portal.trailer_closure_gate import merge_leg_refuses
-from scripts.paths import contract, role
+from scripts.paths import contract, role, role_rel
+from scripts.paths.at_ref import FORMER
 from scripts.sync import ducklake_version, recommendations
 from scripts.sync import ops as sync_ops
 from tests.fixtures.portal_project import copy_from_checkout, portal_project  # noqa: F401
@@ -66,7 +67,11 @@ def test_portal_and_sync_resolve_under_fixture_project(
     ]
     for path in paths:
         assert portal_project in path.parents, path
-    assert closure_gate.bookkeeping_prefixes() == ("docs/plans/", "config/agent/verification_registry/entries/")
+    assert closure_gate.bookkeeping_prefixes() == (
+        role_rel("plans"),
+        role_rel("verification_registry") + "entries/",
+        FORMER["verification_registry"] + "entries/",
+    )
     real_logs = REPO / "logs"
     before = sorted(p.name for p in real_logs.iterdir()) if real_logs.is_dir() else []
     sync_ops._write_sync_reject({"id": "rec-x"}, "why")

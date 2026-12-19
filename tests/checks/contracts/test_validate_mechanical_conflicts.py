@@ -21,7 +21,8 @@ FILES = {
     "scripts/decisions_index.py": "",
     "scripts/schema_to_field_semantics.py": "",
     ".claude/hooks/plugin_hooks.py": "",
-    "config/ci_rca_taxonomy.yaml": "a: 1\n",
+    "config/ci_rca/taxonomy.yaml": "a: 1\n",
+    "ontheloop/ci_rca/taxonomy.yaml": "a: 1\n",
     "scripts/checks/one/_manifest.py": "",
     "docs/contracts/foo.yaml": "amendment_log: []\n",
     "docs/DECISIONS.md": "# D\n",
@@ -114,7 +115,7 @@ def test_missing_decision_file_fails(tmp_path: Path) -> None:
 
 def test_excluded_path_overlapping_a_classified_file_fails(tmp_path: Path) -> None:
     contract = _contract()
-    contract["excluded"].append({"path": "config/ci_rca_taxonomy.yaml", "reason": "x"})
+    contract["excluded"].append({"path": "ontheloop/ci_rca/taxonomy.yaml", "reason": "x"})
     assert any("excluded path" in f for f in _run(_tree(tmp_path, contract)))
 
 

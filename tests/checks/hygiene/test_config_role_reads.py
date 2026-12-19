@@ -190,7 +190,7 @@ REPLACED = {
     "aws_region": "config/aws-region",
     "capture": "config/telemetry/capture.yaml",
     "ci_rca_coverage": "ontheloop/ci_rca/coverage.yaml",
-    "ci_rca_taxonomy": "config/ci_rca_taxonomy.yaml",
+    "ci_rca_taxonomy_instance": "ontheloop/ci_rca/taxonomy.yaml",
     "composite_action_body_baseline": "config/composite_action_body_baseline.yaml",
     "config_personal": "config/config.personal.yaml",
     "cost_reconciliation": "config/agent/cost_reconciliation.yaml",
@@ -225,6 +225,9 @@ def test_roles_resolve_to_replaced_literals() -> None:
     detectors = role("sensitive_value_detectors").relative_to(release_root()).as_posix()
     assert detectors == "config/sensitive_value_detectors.yaml"
     assert role_table()["sensitive_value_detectors"].root == "release"
+    taxonomy = role("ci_rca_taxonomy").relative_to(release_root()).as_posix()
+    assert taxonomy == "config/ci_rca/taxonomy.yaml"
+    assert role_table()["ci_rca_taxonomy"].root == "release"
 
 
 def _homes(node: Any) -> list[str]:
