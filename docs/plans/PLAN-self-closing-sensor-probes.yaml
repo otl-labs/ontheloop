@@ -49,7 +49,10 @@ scope:
       and the close leg share one predicate. Delete the four _ACCEPTANCE_* constants (the gh and aws s3 grep commands;
       pending_codification's "grep -qv" passes whenever any line lacks the word). _build_rec_fields writes
       registered_probe("tf_convergence_stale", "--assert-converged") for every condition (the rec closes only when
-      every trigger clears, so one probe matches the close leg). Function-local import.
+      every trigger clears, so one probe matches the close leg). Function-local import. registered_probe(source, token)
+      and its raise-unless-exactly-one-match contract are defined by rec-6344's merged plan
+      (PLAN-registered-probe-reader, acceptance_lint scope row) and exist only after its build; every probe count in
+      this plan assumes that build (constraints[0]).
   - file: scripts/convergence_health/code_drift.py
     action: Modify
     new_imports: [scripts.ops_portal.acceptance_lint]
@@ -67,8 +70,13 @@ scope:
       _dispatch routes two read-only probes, checked before the existing flags: "--assert-converged" ->
       main_assert_converged(): read the convergence record (None -> print UNMEASURABLE, exit 2); with neither
       GH_TOKEN nor GITHUB_TOKEN set print UNMEASURABLE and exit 2 (find_stuck_gated_approvals returns [] without a
-      token, which would read as clear); else assess_health and exit 1 when escalate.over_threshold(verdict) (print
-      which trigger), 0 otherwise. "--assert-no-drift <ducklake|prod>" -> main_assert_no_drift(channel): exit 0 when
+      token, which would read as clear). find_stuck_gated_approvals also swallows every caller exception and returns
+      [] (a rejected token's HTTP 401, a 5xx, a timeout), so the probe passes its own gh_caller: a wrapper around
+      approvals._make_github_caller(token) that records any exception (and re-raises it into the existing handler);
+      a recorded exception prints UNMEASURABLE and exits 2. Likewise count_unapplied_tf_commits returns 0 on a git
+      failure, so the probe passes a git_runner that records a non-zero git exit, which also exits 2. Only then
+      assess_health with those approvals and runner, and exit 1 when escalate.over_threshold(verdict) (print which
+      trigger), 0 otherwise. approvals.py and record.py are not edited (the injection seams exist). "--assert-no-drift <ducklake|prod>" -> main_assert_no_drift(channel): exit 0 when
       the channel's stale list is empty, 1 naming the stale functions, 2 on a missing or unknown channel or any
       exception (UNMEASURABLE). Neither writes, files or calls escalate/run_episode. Docstring lists both flags.
   - file: tests/convergence_health/test_assert_probes.py
@@ -76,7 +84,9 @@ scope:
     purpose: >-
       Nodes (all injected: record, approvals, token env, stale lists): TestAssertConverged::
       test_exit_follows_the_shared_predicate (each of the five triggers -> 1; all clear -> 0),
-      ::test_unmeasurable_without_record_or_token (-> 2), ::test_never_escalates (escalate and run_episode never
+      ::test_unmeasurable_without_record_or_token (-> 2), ::test_unmeasurable_on_rejected_token_or_api_error (a caller
+      raising HTTPError 401 and one raising a timeout -> 2, never 0), ::test_unmeasurable_on_git_failure (a non-zero
+      git exit -> 2), ::test_never_escalates (escalate and run_episode never
       called); TestAssertNoDrift::test_exit_follows_the_stale_list (ducklake and prod: empty -> 0, non-empty -> 1),
       ::test_unknown_or_missing_channel_is_unmeasurable (-> 2), ::test_never_files; and
       test_over_threshold_matches_escalate (the extracted predicate equals escalate()'s file/close decision for the
@@ -115,16 +125,27 @@ scope:
       fails_with_a_row_missing, fails_without_the_annotation, a_row_for_another_decision_does_not_count) are replaced
       by TestAssertMergeAcknowledged over a patched census_mod.census: test_acknowledged_merge_exits_zero,
       test_open_merge_exits_one, test_unreplayed_merge_is_unmeasurable, test_census_error_is_unmeasurable. The
-      line-95 pin acceptance_for(M1, [65, 210]) becomes acceptance_for(M1). Add test_update_leg_rewrites_old_acceptance:
+      pins on acceptance_for's decisions argument change with its arity: TestFileOnFinding::
+      test_one_merge_with_two_decisions_files_one_rec's acceptance_for(M1, [65, 210]) becomes acceptance_for(M1);
+      test_decidable_probeable_and_lints lints acceptance_for(M1) and the ledger acceptance and drops the 20-decision
+      'many' case (the acceptance no longer grows with the decision list). TestFileOnFinding::
+      test_one_decision_acknowledged_updates_title_context_and_acceptance asserts '(210)' in the updated acceptance,
+      which the new acceptance never carries: since the acceptance names only the merge, acknowledging one decision
+      changes title and context but not acceptance, so the node is replaced by
+      test_one_decision_acknowledged_updates_title_and_context (payload keys exactly id, title, context; the stored
+      acceptance stays the merge probe). Add test_update_leg_rewrites_old_acceptance:
       an open per-merge rec stored with the old grep acceptance gets one update carrying the new acceptance (the
       notice below).
   - file: scripts/backlog_health/__main__.py
     action: Modify
     purpose: >-
       The escalate subparser (only) gains --assert-clear SOURCE (choices escalate_mod.ALL_SOURCES). With it,
-      cmd_escalate runs the dry-run path (no portal write), and an unreadable census or probe artifact prints
-      UNMEASURABLE and exits 2 instead of a traceback; it exits 0 when SOURCE's finding count is zero and 1 otherwise,
-      which is the class rollup's close condition. Without the flag, behaviour is unchanged.
+      cmd_escalate runs the dry-run path (no portal write) inside one guard: any exception from reading or validating
+      the census or probe artifact, or from census_mod.read_open_recs (the warehouse read through the DuckLake reader:
+      no credential, a reader error, or its RuntimeError on a malformed row), prints UNMEASURABLE with the cause and
+      returns 2 from cmd_escalate itself, so main()'s RuntimeError -> 1 handler never sees it. Only a completed read
+      decides: exit 0 when SOURCE's finding count is zero and 1 otherwise, which is the class rollup's close
+      condition. Without the flag, behaviour is unchanged.
   - file: scripts/backlog_health/escalate.py
     action: Modify
     new_imports: [scripts.ops_portal.acceptance_lint]
@@ -135,6 +156,8 @@ scope:
     action: Modify
     purpose: >-
       TestAssertClear: test_zero_findings_exits_zero, test_findings_exit_one, test_missing_artifact_is_unmeasurable,
+      test_unreadable_warehouse_is_unmeasurable (read_open_recs raising RuntimeError and a reader exception -> 2,
+      never 1),
       test_assert_clear_writes_nothing (portal never called), each subcommand-first as the module's contract requires;
       test_each_backlog_probe_names_its_own_source (every backlog_health_* probe in the real registry ends with its own
       canonical_id).
@@ -176,7 +199,10 @@ verification_plan:
   - step: 2
     phase: pre-deploy
     action: The convergence and drift probes follow the sensors' own predicates and write nothing.
-    command: bin/venv-python -m pytest tests/convergence_health/test_assert_probes.py -q
+    command: >-
+      bin/venv-python -m pytest "tests/convergence_health/test_assert_probes.py::TestAssertConverged"
+      "tests/convergence_health/test_assert_probes.py::TestAssertNoDrift"
+      "tests/convergence_health/test_assert_probes.py::test_over_threshold_matches_escalate" -q
     expected: exit 0; red before (file absent; on main both flags fall through to main(), and escalate.py has no over_threshold)
     fix_if: a node fails; fix the probe or the extracted predicate, never the expected exit code
     hermetic: true
@@ -215,7 +241,7 @@ verification_plan:
       tests/ops_data_portal/test_acceptance_lint.py
       tests/checks/ops_governance/test_validate_acceptance_literals.py -q
     expected: exit 0
-    fix_if: an existing node fails; fix the code, never a pinned assertion other than those scope names (the registry probe count 11 -> 19, the graduated record count 28 -> 32, acceptance_for's arity)
+    fix_if: an existing node fails; fix the code, never a pinned assertion other than those scope names (the registry probe count 11 -> 19, the graduated record count 28 -> 32, acceptance_for's arity in TestFileOnFinding and TestAcceptanceShape, and the replaced test_one_decision_acknowledged_updates_title_context_and_acceptance)
     hermetic: false
     graduation: waive
     graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-4 graduate the new behaviour.
@@ -294,6 +320,15 @@ weakening_dispositions:
   - candidate: "[test-removed] tests/checks/decisions/test_append_only_census_recs.py::TestAcceptanceShape::test_a_row_for_another_decision_does_not_count"
     disposition: refactor
     cite: "tests/checks/decisions/test_append_only_census_recs.py::TestAssertMergeAcknowledged::test_open_merge_exits_one"
+  - candidate: "[test-removed] tests/checks/decisions/test_append_only_census_recs.py::TestFileOnFinding::test_one_decision_acknowledged_updates_title_context_and_acceptance"
+    disposition: planned-change
+    cite: "test_obligations[4]"
+  - candidate: "[assertion-changed] tests/checks/decisions/test_append_only_census_recs.py::TestAcceptanceShape::test_decidable_probeable_and_lints"
+    disposition: planned-change
+    cite: "test_obligations[4]"
+  - candidate: "[assertion-changed] tests/checks/decisions/test_append_only_census_recs.py::TestFileOnFinding::test_one_merge_with_two_decisions_files_one_rec"
+    disposition: planned-change
+    cite: "test_obligations[4]"
 constraints:
   - "Depends on rec-6344's build: registered_probe, CONFORMING_SITES, the restate node and the 11-probe count exist only after it merges. If it has not, stop and tell the coordinator."
   - "Every registry read goes through registered_probe (load_source_registry); no direct open of source_registry.yaml, no fallback literal."
@@ -303,16 +338,18 @@ constraints:
   - "_dispatch gains only the two probe flags; unknown-flag and --help behaviour stay rec-4100's and rec-3598's."
   - "test_escalate.py is at 497 SLOC: it only loses one node, so it stays under 500, measured with validate_sloc_limits (bin/venv-python -m scripts.validate --pre); crossing it stops the build as a plan defect, never a budget raise. Other files have over 60 SLOC of headroom (code_drift.py 361, test_ducklake.py 439)."
   - "No rescue agents or workaround loops (Decision 55)."
+  - "Decision 244 cl.4 deferral: the graduated record machine-filer-acceptance-closable keeps its exact count form here (28 -> 32); rec-6346, which empties PENDING_FILERS and edits the record last, moves it to a non-count claim. This build does not change the record's claim form."
+  - "Probe counts (11 -> 19 registry probes, 15 -> 23 conforming rows, 13 -> 9 pending paths, 28 -> 32 passed) assume rec-6344's build as planned. The build recounts each on main after rec-6344 merges; a different starting count stops the build as a plan defect, never a silent re-pin."
 context:
   - "Decision-scout rounds 2-3 FLAGS_FOUND, NOTE only (Decision 244 cl.4 exact-count pin; deferral below). CITE: Decisions 103, 201, 301. RELATED: 293, 235, 299, 277, 250, 256, 84, 55, 221. Decisions triaged: 256 of 256. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5. Round 1 NOTEs (301 cl.4 invoice copy, 293 boto3 in cost_reconciliation, 244) were resolved by moving the cost sensor to rec-6346 and citing 103 and 201."
   - "Split (2026-12-18, operator card 'Split the filer clean-up into three plans?', answer 'Three plans in order'): rec-6321 -> rec-6344 (A, plan merged #3070 e37f0588), rec-6345 (this plan), rec-6346 (the rest, now with the cost sensor and rec-2474; empties PENDING_FILERS). 'Write the plan' given 2026-12-18 14:05Z for the three plans in order. Approach and blind consult (Fable): project shared folder writer-acceptance/rec-6321/."
   - "Why these four: each sensor closes its own rec on a clear test (Decision 103 persistent-condition discipline), so the probe re-runs that exact test and adds no new oracle. Today's acceptances: convergence greps the S3 record or gh (pending_codification's grep -qv is vacuous); drift chains one aws s3 cp && git merge-base per function with a baked sha; census per-merge greps the ledger and DECISIONS.md; backlog greps a dry-run printout that needs workflow-only artifacts."
-  - "Closure reality: these probes read S3, the GitHub API, the warehouse or workflow artifacts, so the trailer gate's no-network sandbox resolves them unmeasurable and the sensors' own ticks stay the closers. The census per-merge probe is repo-local (git history) and can also be evaluated by a Resolves trailer, as today's grep can. The session's agent_platform identity cannot read S3 (no proxy injection for S3), so the S3 probes run in CI identities; they use the default credential chain and carry no AWS_PROFILE prefix."
+  - "Closure reality: these probes read S3, the GitHub API, the warehouse or workflow artifacts. The trailer gate (scripts/rec_trailer_acceptance.py evaluate stage) runs a probeable acceptance through scripts.backlog_health.probe.run_one in the no-network sandbox, which maps any non-zero exit, 2 included, to FAIL, and verdict_for records FAIL as fails: a Resolves trailer naming one of these recs is refused and the rec stays open (a safe refusal, never a wrong close), so the sensors' own ticks stay the closers. Exit 2 and UNMEASURABLE are for a person or an oracle reading the probe's output, not a gate verdict; this plan does not change the gate. The census per-merge probe is repo-local (git history) and can also be evaluated by a Resolves trailer, as today's grep can. The session's agent_platform identity cannot read S3 (no proxy injection for S3), so the S3 probes run in CI identities; they use the default credential chain and carry no AWS_PROFILE prefix."
   - "Notice (census): the census update leg compares title, context and acceptance, so on its next run each open per-merge decision_census rec gets one update replacing the grep with the probe. Equivalent condition (the census's own replay), no loss; no other sensor rewrites stored acceptance."
   - "Backlog probe needs the census and probe artifacts of a monitor run (the probe stage runs rec-authored commands only under isolation), so outside the workflow it exits 2. That is honest: the class rollup closes on the monitor's own tick. The probe never runs census or probe itself."
   - "Cost sensor moved to rec-6346 (with rec-2474): its probe must read the month's invoice from S3, and scripts/cost_reconciliation.py may not import boto3 (Decision 293 cl.2, the vendor-SDK freeze never gains an exception), a new aws CLI subprocess is the residual rec-5816 exists to stop, and a config home for the invoice prefix would leave cost-reconciliation.yml's literal as an unchecked copy (Decision 301 cl.4). That fork joins rec-6346's operator-ruling items; rec-6345 and rec-6346 contexts were updated at plan write. rec-6359 (workflow invoice prefix) was filed for the earlier draft and re-pointed to rec-6346."
   - "Overlaps (rebase-level): rec-4100 and rec-3598 edit convergence_health/__main__.py _dispatch (unknown flags, --help): textual conflict only. rec-6311/rec-6111 registry split and loaders. rec-6113 moves verification registry shards (graduated shard path follows main at build). rec-6344's build edits the same test_acceptance_closable.py, source_registry.yaml, __main__.py and append_only_census_recs.py first."
-  - "Graduated shard edited: machine-filer-acceptance-closable (expected count 28 -> 32, scope row; path ontheloop/verification_registry after rec-6113's move). Decision 244 cl.4 treats an exact count as one-time evidence; the count is already an exact pin on main and rec-6344 re-pins it, so this plan keeps the form and moves the number (scout r1 and r2 NOTE). Deferral: rec-6346, which empties PENDING_FILERS and edits the record last, owns moving it to a non-count claim (noted in rec-6346's context at plan write)."
+  - "Graduated shard edited: machine-filer-acceptance-closable (expected count 28 -> 32, scope row; path ontheloop/verification_registry after rec-6113's move). Decision 244 cl.4 treats an exact count as one-time evidence; the count is already an exact pin on main and rec-6344 re-pins it, so this plan keeps the form and moves the number (scout r1 and r2 NOTE). Deferral: constraints (Decision 244 cl.4 line); noted in rec-6346's context at plan write."
   - "Graduated shards kept unchanged (their nodes keep passing): convergence-drift-reachability-tests (_is_fresh untouched), sensor-acceptance-lint-clean (test_escalate_acceptance_lint_valid now lints the probe), escalate-files-on-persistent-red, red-backlog-escalates-on-impact, pending-codification-ticket-names-gated-change, backlog-health-package-suite, source-registry-probe-shape (count node pinned in scope), ducklake-code-drift-source-registered, closable-acceptance-rule."
   - "Graduated shards on shared test files, kept unchanged (this plan neither removes nor renames their nodes): actions-capacity-evaluator-and-steps, ops-row-rules-wiring, producer-rec-templates-clear-glossary, rec-3563-dedup-blindness-closed, recs-consumers-read-live-rows, rule-grammar-advisory-leg, source-registry-guard-producer-scan, telemetry-writer-packaging, telemetry-writer-smoke-gate."
   - "red_overlap at plan write (2026-12-18T16:4xZ): verdict blocked by the SLO-breached red rec-6261 (70 h, no shared paths), as for rec-6344. Deferral: this plan neither touches nor worsens it. The build re-runs red_overlap at start and waits for rec-6261 to close or the operator's override, recording which."
@@ -322,6 +359,19 @@ gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:eda4cb9220d3af6380298ab81d0715113bc95ab6175478d268d9325bddbd612e"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a4f05f5d9a2242e828b3a583a9f82e862ae1a1f585f7f46a05be90369e5a9109"}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8f06086172def472b82f8fe6163f2e24c39851fc3e4f36f89c35aa238edb8647"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 2
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155994536408
+    findings:
+      - {id: "5d:verification_plan_step_5", severity: blocking, origin: mechanical, anchor: "verification_plan step 5", subject: "census nodes pinning acceptance_for's decisions, including '(210)' in the updated acceptance, named in scope[9], weakening_dispositions and VP 5 fix_if", disposition: fixed}
+      - {id: "5c:scope[4].purpose", severity: blocking, origin: mechanical, anchor: "scope[4].purpose", subject: "--assert-converged records a rejected token, API error or git failure through injected caller and runner and exits 2", disposition: fixed}
+      - {id: "5c:scope[10].purpose", severity: blocking, origin: mechanical, anchor: "scope[10].purpose", subject: "--assert-clear returns 2 on any artifact or warehouse read failure before main()'s RuntimeError handler", disposition: fixed}
+      - {id: "5d:context[3]", severity: blocking, origin: mechanical, anchor: "context[3]", subject: "trailer gate maps any non-zero exit to FAIL -> fails (safe refusal); exit 2 is for readers, not a gate verdict", disposition: fixed}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "registered_probe provenance and a recount constraint for every count", disposition: fixed}
+      - {id: "6:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "Decision 244 cl.4 deferral moved into constraints", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
