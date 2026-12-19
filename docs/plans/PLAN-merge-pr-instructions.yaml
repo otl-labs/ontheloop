@@ -4,13 +4,14 @@ handoff_policy:
   timeout_disposition: blocked
 slug: merge-pr-instructions
 intent: >-
-  Every instruction surface that tells an agent how to merge a pull request names the one sanctioned shell merge,
+  Every in-scope instruction surface that tells an agent how to merge a pull request (deploy-paths.yaml's
+  merge_switch_pr row is deferred to rec-6376) names the one sanctioned shell merge,
   bin/venv-python -m scripts.session.merge_pr --pr N --sha <head> (--auto for auto-merge; --message-file for an
   IMPLEMENTATION squash message), instead of the GitHub MCP merge_pull_request call, and says that a merge gate refusal
   is reported, never worked around, with an operator merge as the release valve. The coordinator contract's
   standing-instructions template carries the same rule so a new workspace does not inherit the old one.
 plan_type: IMPLEMENTATION
-verification_tier: V1
+verification_tier: V2
 plan_path: docs/plans/PLAN-merge-pr-instructions.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6368 (Medium, ws-agents-in-github), the instruction follow-on of
@@ -23,14 +24,17 @@ scope:
     action: Modify
     purpose: >-
       Squash-merge line names merge_pr and the refusal rule; the Shell invocations GitHub-access line gains a merge
-      carve-out. Gated: exactly the sidecar's agents-github-access and agents-squash-merge blocks, net 0 bytes (AGENTS.md
-      is at its S1 root_ambient_load_set budget).
+      carve-out. Gated: exactly the sidecar's agents-github-access and agents-squash-merge blocks, measured net -4 B
+      (16600 -> 16596 B; AGENTS.md was at its S1 root_ambient_load_set budget).
   - file: docs/DECISIONS.md
     action: Modify
     purpose: One dated Update on Decision 76 (sidecar block decision-76-update); the merges in clauses 3-4 move to merge_pr, other GitHub operations unchanged.
   - file: docs/plans/approved/merge-pr-instructions.yaml
     action: Create
-    purpose: Approved-text sidecar binding the three gated blocks above (Decision 246).
+    purpose: >-
+      Approved-text sidecar binding the three gated blocks above (Decision 246). Created by the plan PR, not the build:
+      it is on main with the plan and expected absent from the build diff; the build leaves it untouched
+      (validate_merge_step refuses a build PR that adds or changes it).
   - file: docs/contracts/git-ops.yaml
     action: Modify
     purpose: >-
@@ -87,14 +91,18 @@ verification_plan:
     fix_if: no output; a surface or the Update is missing
     hermetic: true
     expected_literals: ["ACCEPT-OK"]
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: >-
+      Duplicates step 1's nodes for three surfaces; the Decision 76 Update grep is a one-time rec acceptance with no
+      standing value.
   - step: 3
     phase: pre-deploy
     action: Gated words equal the approved sidecar.
     command: bin/venv-python -m scripts.roadmap.approved_text verify --slug merge-pr-instructions
-    expected: exit 0, every block found once with its approved words
+    expected: exit 0; prints APPROVED-TEXT OK <digest>
     fix_if: a block mismatch; restore the approved words exactly, never edit the sidecar
     hermetic: false
+    expected_literals: ["APPROVED-TEXT OK"]
     graduation: waive
     graduation_waiver_reason: validate_merge_step already re-checks this sidecar binding on the PR in every fast tier.
   - step: 4
@@ -111,12 +119,12 @@ test_obligations:
     behavior: surfaces name merge_pr, none instructs the MCP merge, the template carries the rule
     verification_step: 1
     test_selector: tests/test_merge_pr_instructions.py::test_no_surface_instructs_the_mcp_merge
-    red_green_expectation: red before (main names merge_pull_request on six surfaces), green after
+    red_green_expectation: red before (five of the six files name merge_pull_request; coordinator.yaml lacks merge_pr), green after
   - source: docs/contracts/git-ops.yaml
     behavior: push_pr_ci_merge_flow and resolves_trailer name merge_pr, never the MCP merge
     verification_step: 1
     test_selector: tests/test_merge_pr_instructions.py::test_no_surface_instructs_the_mcp_merge
-    red_green_expectation: red before (step 4 names mcp__github__merge_pull_request), green after
+    red_green_expectation: red before (the parsed values lack merge_pr and step 4 names mcp__github__merge_pull_request), green after
   - source: docs/contracts/coordinator.yaml
     behavior: the standing_instructions template carries the merge rule
     verification_step: 1
@@ -126,13 +134,15 @@ constraints:
   - No change to merge_pr, merge_gate or the merge tripwire (PLAN-gh-merge-gate owns them).
   - Other GitHub MCP calls (create PR, subscribe, update-branch, ready-for-review, pull_request_read) are out of scope.
   - Gated words are exactly the sidecar's; only {{DATE}} is filled (the build's UTC date).
-  - .claude/skills/implement/SKILL.md sits at 0 B prose headroom; its edits must not grow it (the target text in execution_steps is shorter).
+  - ".claude/skills/implement/SKILL.md sits at 0 B prose headroom; its edits must not grow it (the target text in execution_steps is shorter)."
+  - "config/prose_budgets.yaml: lower the S4 .claude/skills/implement/SKILL.md entry and the S1 root_ambient_load_set aggregate to the new measured sizes in this PR (validate_prose_limits fails under budget too); a decrease-only edit sanctioned by validate_scope_boundary's prose_budgets_ratchet_down row."
   - "git-ops.yaml has about 29 B of contract byte headroom and no compactable amendment_log row; the step 4 text in execution_steps is sized to fit (Decision 275 cl.3: never a raise)."
   - No rescue agents or workaround loops (Decision 55)
 context:
   - rec-6368; rec-6287 PLAN-gh-merge-gate (#3032, amendment #3093, build #3094); Decision 264/245/288 2026-12-19 Updates sanction merge_pr.
   - Benjamin 2026-12-19 approved replacing the 11-30 gh REST merge ruling with merge_pr and asked that the coordinator template carry it; "write the plan" 2026-12-19 22:38Z.
   - The project's own standing instructions already carry the 2026-12-19 merge_pr ruling (operator-edited); nothing to change there.
+  - "merge_pr sends with `gh api`; the gh CLI ships with the cloud image (AGENTS.md Shell invocations, tests/test_agents_md_rules.py) and implement.md's run-hold reads already use it. If gh were missing, merge_pr exits with a traceback before any send, so the merge still fails closed."
   - After merge the build refreshes the coordinator copy (coordinator.yaml surfaces.delivery, scripts.session.coordinator_copy write).
   - "Overlap (plan_obligations): rec-6351's plan edits .claude/commands/plan.md Step 8 (this plan edits Step 11 only); PLAN-personal-detail-commit-guards and PLAN-region-in-project-settings also scope AGENTS.md (other lines; whichever builds second rebases)."
   - "Deferred: docs/contracts/deploy-paths.yaml admin_out_of_band merge_switch_pr still names the MCP merge; the file is 4 B under its byte limit with nothing compactable, so it moves to rec-6376 (Low)."
@@ -147,6 +157,22 @@ gate_rounds:
   - {gate: decision-scout, round: 5, verdict: NO_FLAGS, scout_input_fingerprint: "v1:a9120824d42c9b62fb299e415e5646d6ede34b7eba54f93f66b93244e386ec4a"}
   - {gate: wording-check, round: 2, verdict: FAIL, digest: 1d2efbb78dd115d6fe4e8681a7715ed5216970f175c3c8168f99384ed08637d4, base: 98f133f942a554034e6d1bf3f7a292b17a4acdac, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 3, verdict: PASS, digest: 2088e855cb67d90b301c69b73beffedb3515fb14c06ec6360d934184a078c1b2, base: 98f133f942a554034e6d1bf3f7a292b17a4acdac, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155986703534
+    category_consistency: []
+    findings:
+      - {id: "12m:verification_tier", severity: blocking, origin: mechanical, anchor: verification_tier, subject: "tests/test_merge_pr_instructions.py is Python source; tier raised to V2 (the VP already runs real input)", disposition: fixed}
+      - {id: "12n:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[4]", subject: "config/prose_budgets.yaml ratchet-down named in constraints for S4 and S1; AGENTS.md net figure measured (-4 B)", disposition: fixed}
+      - {id: "5d:scope[2]", severity: nit, origin: judgement, anchor: "scope[2]", subject: "sidecar row rewritten in the PLAN-gh-merge-gate form: created by the plan PR, absent from the build diff", disposition: fixed}
+      - {id: "5d:verification_plan[2].expected", severity: nit, origin: judgement, anchor: "verification_plan[2].expected", subject: "step 3 expects APPROVED-TEXT OK with expected_literals; red-before note says five of six files", disposition: fixed}
+      - {id: "12c-1:test_obligations[1].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[1].test_selector", subject: "the node also asserts merge_pr inside the parsed git-ops values", disposition: fixed}
+      - {id: "12o:verification_plan[1].graduation", severity: nit, origin: judgement, anchor: "verification_plan[1].graduation", subject: "step 2 is waive with the duplicate-coverage reason", disposition: fixed}
+      - {id: "10:intent", severity: nit, origin: judgement, anchor: intent, subject: "context records why gh is present and that a missing gh still fails closed", disposition: fixed}
+      - {id: "8:scope[0]", severity: nit, origin: judgement, anchor: "scope[0]", subject: "intent names the deploy-paths.yaml deferral to rec-6376", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -176,8 +202,8 @@ execution_steps:
     `bin/venv-python -m scripts.session.merge_pr --pr N --sha <head>`." Commit Flow step 4's
     `mcp__github__merge_pull_request(..., merge_method="squash", commit_message=<that message>, expectedHeadSha=<the
     HEAD premerge printed>)` becomes `bin/venv-python -m scripts.session.merge_pr --pr N --sha <the HEAD premerge
-    printed> --message-file <file>` (report a gate refusal; never work around it). Lower the prose budget entry to the
-    new size if the ratchet asks.
+    printed> --message-file <file>` (report a gate refusal; never work around it). Lower the S4 prose budget entry to
+    the new measured size, and the S1 aggregate for AGENTS.md (constraints).
   - >-
     plan.md Step 11: "merge the plan to `main` via GitHub MCP" becomes "merge the plan to `main`"; item 5 becomes "On
     green CI wake: `bin/venv-python -m scripts.session.merge_pr --pr N --sha <head>` + `mcp__github__unsubscribe_pr_activity(...)`;
@@ -193,7 +219,8 @@ execution_steps:
     skill, plan.md, audit.md, coordinator.yaml contains "scripts.session.merge_pr");
     test_no_surface_instructs_the_mcp_merge (neither "merge_pull_request" nor "enable_pr_auto_merge" appears in
     AGENTS.md, the implement skill, plan.md or audit.md, nor in git-ops.yaml's parsed
-    push_pr_ci_merge_flow and resolves_trailer values); test_standing_instructions_template_carries_merge_rule (parsed
+    push_pr_ci_merge_flow and resolves_trailer values, which must each contain "scripts.session.merge_pr");
+    test_standing_instructions_template_carries_merge_rule (parsed
     templates.standing_instructions contains "scripts.session.merge_pr" and "release valve"). Confirm all three fail on
     main before the edits.
   - After merge, run bin/venv-python -m scripts.session.coordinator_copy write /mnt/project-files/coordinator/ when the shared store is reachable, else tell the coordinator the copy is stale.
