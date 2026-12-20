@@ -37,7 +37,7 @@ You are a Lead Software Developer writing production-quality Python. Primary dev
 ## Shell invocations
 - Always invoke `bin/venv-python` instead of `python` or `python3`.
 - Each Bash tool invocation is independent -- do not rely on `source .venv/bin/activate` or `source .venv/Scripts/activate`; use `bin/venv-python` directly instead.
-- GitHub access from a session is via the `github` MCP server (`mcp__github__*`). The gh CLI may ship with the cloud image; new session-side scripts, checks, and verification-plan commands still prefer mcp__github__*, and CI runner steps may use `gh`.
+- Session GitHub access is via the `github` MCP server (`mcp__github__*`), merges excepted. The gh CLI may ship with the cloud image; new session-side scripts, checks and VP commands still prefer MCP, and CI runner steps may use `gh`.
 
 ## Safety
 - Never `eval()` or `exec()`. Parse untrusted expressions with a restricted, purpose-built parser instead.
@@ -125,7 +125,7 @@ Before any push/PR/CI/merge action read `docs/contracts/git-ops.yaml#push_pr_ci_
 names; read its other keys (branching, commit messages, Resolves: trailer, OAuth-token runbook) only when needed.
 AGENTS.md keeps only the machine-enforced norms and one-line triggers below.
 
-- **Squash-merge**: `mcp__github__merge_pull_request(..., merge_method="squash")` once CI is green.
+- **Squash-merge**: `bin/venv-python -m scripts.session.merge_pr` once CI is green; never bypass a gate refusal.
 - **Never-poll wake**: event-driven only (`subscribe_pr_activity` plus the CI-green/merge-conflict comment signals) -- never sleep/poll for CI or merge status.
 - **Resolves: trailer**: when a plan bundles recommendations, name them (`Resolves: rec-NNNN[, rec-MMMM]`) in the squash-merge commit body to trigger `ci.yml`'s closure job.
 - **Decision-record routing**: whether content clears the bar for a numbered Decision, and where it routes when it does not, is governed by `docs/contracts/decision-entry.yaml`'s `significance.routing_rule` -- never restated here.
