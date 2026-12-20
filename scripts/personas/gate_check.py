@@ -20,6 +20,7 @@ CHECK_NAME = "persona-verdict-gate"
 GATE_FILE = "gate.json"
 CONFIG = roots.CONTRACT_REL
 PAGE = 100
+# sorts after every real started_at, so the overlaid body outranks the runs read under merge_checks._newest_key
 OVERLAY_STARTED = "9999-12-31T23:59:59Z"
 _LINE = re.compile(r"^persona-gate applicable=(\S*) refusal=(.*)$", re.MULTILINE)
 
@@ -159,7 +160,7 @@ def planned(work: Path, repo: str, read_token: str | None, bodies: list[dict[str
         try:
             app_id: Any = override.app_id()
         except override.Refused:
-            app_id = None
+            return None
         runs: list[dict[str, Any]] = []
         complete = True
         if not gate.get("refusal") and gate.get("applicable"):

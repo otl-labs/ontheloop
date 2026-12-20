@@ -217,6 +217,7 @@ def test_planned_gate_body_and_its_none_cases(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr(override, "app_id", refused)
     assert plan(work, [_body(CRITIC, "success")]) is None
+    assert plan(_work(tmp_path / "h", gate=_gate())) is None
     monkeypatch.setattr(override, "app_id", lambda: APP)
 
     def broken(path: str, token: str | None) -> Any:
@@ -281,9 +282,9 @@ def test_post_all_posts_the_gate_last_with_every_read_before_the_mint(tmp_path: 
         raise override.Refused("none")
 
     monkeypatch.setattr(override, "app_id", refused)
-    monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [_body(CRITIC, "success")])
-    with pytest.raises(override.Refused):
-        post_verdict.post_all(ROOT, _work(tmp_path / "g", gate=_gate(CRITIC)), "o/r", "t")
+    monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [])
+    assert post_verdict.post_all(ROOT, _work(tmp_path / "g", gate=_gate()), "o/r", "t") == []
+    assert post_verdict.post_all(ROOT, _work(tmp_path / "h", gate=_gate(refusal="r")), "o/r", "t") == []
 
 
 def _main(
