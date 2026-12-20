@@ -34,6 +34,7 @@ import yaml
 from scripts.checks import _common, _marker_guard, registry
 
 _BASELINE_REL_PATH = "config/mypy_baseline.yaml"
+DEFAULT_ERROR_COUNT = 0
 _GOVERNED_PREFIXES = ("scripts/", "src/")
 
 _ERROR_LINE_RE = re.compile(r"^([^:]+):\d+: error: ")
@@ -117,7 +118,7 @@ _SPEC = _marker_guard.RegistrySpec(
     token="raise-approved",
     gated_direction="up",
     extractor=_marker_guard.make_flat_extractor("raise-approved", value_type=int),
-    gates_new_entry=lambda value: value > 0,
+    gates_new_entry=lambda value: value > DEFAULT_ERROR_COUNT,
     label="mypy baseline tamper guard (Decision 161)",
     moved_from_relief=True,
 )
@@ -147,7 +148,7 @@ def validate_mypy_ratchet(failed: list[str], measured: Optional[dict[str, int]] 
 
     for path in sorted(set(baseline) | set(measured)):
         count = measured.get(path, 0)
-        threshold = baseline.get(path, 0)
+        threshold = baseline.get(path, DEFAULT_ERROR_COUNT)
         if count > threshold:
             violations.append(f"{path}: {count} errors exceeds baseline {threshold}.")
         elif count < threshold:
@@ -198,19 +199,13 @@ def validate_mypy_baseline_edits(
 
 _BASELINE_HEADER = """# Mypy error-count baseline registry (VTS-15, Decision 161).
 # Each entry pins a repo-relative Python file (under scripts/ or src/) to the maximum mypy
-# error count it may measure at or below. A file with NO entry carries an implicit baseline of
-# 0 -- any error on an unregistered file fails the ratchet (mirrors config/sloc_budgets.yaml's
-# implicit 500 and config/coverage_baseline.yaml's implicit 100.0).
-#
-# Ratchet DOWN only: lowering an entry, or removing it once the file is clean, is always
-# unrestricted -- run `bin/venv-python -m scripts.checks.typing.mypy_baseline --update`.
-# RAISING an entry, or registering a NEW file, requires a manual, reviewable edit carrying an
-# inline `# raise-approved: dec-NNN <reason>` marker naming a real `## Decision NNN:` header --
-# enforced by validate_mypy_baseline_edits in both presubmit tiers.
-#
-# Seeded via `bin/venv-python -m scripts.checks.typing.mypy_baseline --seed`. This is a
-# ONE-TIME grandfather of pre-existing type-logic debt at seeding time -- not a precedent for
+# error count it may measure at or below. A file with NO entry carries the default count
+# (DEFAULT_ERROR_COUNT in scripts/checks/typing/mypy_baseline.py).
+# `bin/venv-python -m scripts.checks.typing.mypy_baseline --update` only lowers; `--seed` wrote the first roster.
+# The roster is a ONE-TIME grandfather of pre-existing type-logic debt at seeding time -- not a precedent for
 # future debt.
+# Marker spelling on an entry line: `# raise-approved: dec-NNN <reason>`.
+# Ratchet rule: docs/contracts/marker-grammar.yaml#ratchets row mypy_baseline
 entries:
 """
 

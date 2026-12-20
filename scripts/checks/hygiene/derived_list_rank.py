@@ -18,10 +18,10 @@ from typing import Any, Optional
 
 import yaml
 
+from scripts.checks.sloc.sloc_limits import SLOC_LIMIT
 from scripts.paths import role_rel
 
 GENERIC_STEMS = frozenset({"__init__", "README", "main", "index", "conftest"})
-SLOC_LIMIT = 500
 _MARK = "\x1fC"
 
 

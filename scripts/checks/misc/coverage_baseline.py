@@ -58,6 +58,7 @@ import yaml
 from scripts.checks import _common, _marker_guard, _process_group, registry
 
 _BASELINE_REL_PATH = "config/coverage_baseline.yaml"
+DEFAULT_COVERAGE_PCT = 100.0
 
 # Not raised to fit a slow target: rec-4370 owns runtime drift from causes other than the YAML
 # parse cost rec-4365 fixed, and a timeout is a recorded failure.
@@ -82,9 +83,9 @@ def load_baseline(path=None) -> dict[str, float]:
 
 
 def compare(measured_pct: float, rel_path: str, baseline: dict[str, float] | None = None) -> bool:
-    """True (pass) iff measured_pct >= the file's baseline threshold (100.0 if unbaselined)."""
+    """True (pass) iff measured_pct >= the file's baseline threshold (DEFAULT_COVERAGE_PCT if unbaselined)."""
     table = baseline if baseline is not None else load_baseline()
-    threshold = table.get(rel_path, 100.0)
+    threshold = table.get(rel_path, DEFAULT_COVERAGE_PCT)
     return round(measured_pct, 1) >= threshold
 
 
@@ -225,7 +226,7 @@ _SPEC = _marker_guard.RegistrySpec(
     token="baseline-lowered",
     gated_direction="down",
     extractor=_marker_guard.make_flat_extractor("baseline-lowered", value_type=float),
-    gates_new_entry=lambda value: value < 100.0,
+    gates_new_entry=lambda value: value < DEFAULT_COVERAGE_PCT,
     label="Coverage baseline tamper guard",
 )
 
