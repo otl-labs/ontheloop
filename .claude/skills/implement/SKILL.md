@@ -360,7 +360,7 @@ Then via GitHub MCP (owner/repo from `git remote get-url origin`):
 5. **Post-merge closeout fallback (Decision 201, conditional).** WAIT for the
    `trailer-closure` job (`mcp__github__actions_list` by merge sha -> `get_job_logs`) to CONCLUDE, then follow the conditional fallback in
    `docs/contracts/git-ops.yaml#resolves_trailer`: an acceptance-verdict refusal takes that clause's
-   route, a Decision 186 refusal takes the printed next step if its verdict holds, else is reported, a `TRAILER-RANGE` line waits, a
-   merge-leg refusal or the job's own writer-transport error permits the fallback (`resolves_trailer` FALLBACK), a missing trailer goes to
+   route, a Decision 186 refusal or a writer ERROR takes the printed next step (a hand close only if its line shows holds, else a re-run), a `TRAILER-RANGE` line waits, a
+   merge-leg refusal permits the fallback (`resolves_trailer` FALLBACK), a missing trailer goes to
    `merge_step recover` (no fallback); a PROOF-GATED refusal leaves the rec open for its first all-PASS proof merge and never takes the fallback; anything else waits.
 6. **Proof PR (proof-gated plan, `docs/contracts/post-merge-proof.yaml`).** After merge skip step 5's wait; run each gated after_merge step runnable now and write `docs/plans/proof/<slug>.yaml` per file_shape (UNPROVEN for a step not yet runnable, naming its filed open rec). Open it as its own PR through this Commit Flow from the commit on; at its merge run steps 4-5 (`premerge --slug`, readback, closeout).
