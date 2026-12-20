@@ -134,10 +134,21 @@ def test_file_rec_writer_error_emits_failed_and_raises(capsys: pytest.CaptureFix
 
 def test_update_rec_done(capsys: pytest.CaptureFixture[str]) -> None:
     with patch("scripts.ops_data_portal.update_rec"):
-        rc = _main(["--update-rec", "rec-1", "--status", "closed"])
+        rc = _main(
+            [
+                "--update-rec",
+                "rec-1",
+                "--status",
+                "closed",
+                "--closure-verdict",
+                "superseded",
+                "--closure-approval-ref",
+                "chat-ok-1",
+            ]
+        )
     captured = capsys.readouterr()
     assert rc == 0
-    assert captured.out == "Updated rec-1: status\n"
+    assert captured.out == "Updated rec-1: resolution, status\n"
     assert _statuses(captured.err) == [("ops_portal.update_rec.done", "done")], "unexpected status lines"
 
 
@@ -159,7 +170,18 @@ def test_update_rec_rejected_flag_emits_failed(capsys: pytest.CaptureFixture[str
 
 def test_update_rec_validation_error_emits_failed(capsys: pytest.CaptureFixture[str]) -> None:
     with patch("scripts.ops_data_portal.update_rec", side_effect=ValueError("bad")):
-        rc = _main(["--update-rec", "rec-1", "--status", "closed"])
+        rc = _main(
+            [
+                "--update-rec",
+                "rec-1",
+                "--status",
+                "closed",
+                "--closure-verdict",
+                "superseded",
+                "--closure-approval-ref",
+                "chat-ok-1",
+            ]
+        )
     captured = capsys.readouterr()
     assert rc == 1
     assert captured.out == ""
@@ -168,7 +190,18 @@ def test_update_rec_validation_error_emits_failed(capsys: pytest.CaptureFixture[
 
 def test_update_rec_writer_error_emits_failed_and_raises(capsys: pytest.CaptureFixture[str]) -> None:
     with patch("scripts.ops_data_portal.update_rec", side_effect=RuntimeError("boom")), pytest.raises(RuntimeError):
-        _main(["--update-rec", "rec-1", "--status", "closed"])
+        _main(
+            [
+                "--update-rec",
+                "rec-1",
+                "--status",
+                "closed",
+                "--closure-verdict",
+                "superseded",
+                "--closure-approval-ref",
+                "chat-ok-1",
+            ]
+        )
     captured = capsys.readouterr()
     assert captured.out == ""
     assert _statuses(captured.err) == [("ops_portal.update_rec.failed", "failed")], "unexpected status lines"

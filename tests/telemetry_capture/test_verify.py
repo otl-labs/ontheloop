@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.acceptance_lint import lint_acceptance_command, registered_probe
 from scripts.telemetry_capture import cursor_tree, verify, verify_due
 from scripts.telemetry_capture import state as st
 from scripts.telemetry_capture.state import CaptureState
@@ -250,7 +250,11 @@ def test_a_persistent_non_completion_files_one_incomplete_alarm(tmp_path: Path) 
     assert tree.state.verify_state()["incomplete_streak"] == verify.VERIFY_INCOMPLETE_STREAK - 1, "nor resets"
     third = tree.run(now=NOW + 20)
     assert not third.completed and tree.portal.classes() == ["verify_incomplete"]
-    assert tree.portal.calls[0][1]["acceptance"].endswith("--assert-zero verify_incomplete")
+    stored = tree.portal.calls[0][1]["acceptance"]
+    assert (
+        stored.startswith(registered_probe("telemetry_verify", "--assert-class-zero"))
+        and " verify_incomplete --tree " in stored
+    )
     tree.run(now=NOW + 30)
     assert tree.portal.classes() == ["verify_incomplete"], "the helper's rate limit bounds repeats"
     halted = corpus(tmp_path / "h")
@@ -423,7 +427,8 @@ def test_acceptance_is_the_verify_command_for_the_class() -> None:
     assert verify.ALARM_CLASSES
     for cls in sorted(verify.ALARM_CLASSES):
         command = verify.acceptance_for(cls)
-        assert command.endswith(f"--no-alarms --assert-zero {cls}") and "scripts.telemetry_capture verify --tree" in command
+        assert command.startswith(registered_probe("telemetry_verify", "--assert-class-zero"))
+        assert f" {cls} --tree " in command
         ok, why = lint_acceptance_command(command, require_decidable=True)
         assert ok, (cls, why)
     assert time.time() > 0

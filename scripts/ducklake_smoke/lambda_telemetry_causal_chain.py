@@ -58,13 +58,6 @@ EXIT_CODES = {
 }
 LOSS_STAGES = ("produce", "transit", "persist", "query", "projection")
 ALARM_PREFIX = "causal_chain_"
-ACCEPTANCE = " ".join(
-    (
-        "AWS_PROFILE=agent_platform bin/venv-python -m scripts.ducklake_smoke.lambda_telemetry_causal_chain",
-        "--no-alarms --assert-pass",
-    )
-)
-ACCEPTANCE_PRIOR = ACCEPTANCE + " --require-prior"
 
 
 class Stop(Exception):
@@ -76,7 +69,10 @@ class Stop(Exception):
 
 
 def acceptance_for(cls: str) -> str:
-    return ACCEPTANCE_PRIOR if cls == ALARM_PREFIX + "post_persist_loss" else ACCEPTANCE
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    probe = registered_probe("telemetry_verify", "--assert-pass")
+    return probe + " --require-prior" if cls == ALARM_PREFIX + "post_persist_loss" else probe
 
 
 @dataclass
