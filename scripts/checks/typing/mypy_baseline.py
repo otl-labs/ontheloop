@@ -11,9 +11,8 @@ error on an unregistered file fails the ratchet (mirrors the implicit 500 in
 config/sloc_budgets.yaml and the implicit 100.0 in config/coverage_baseline.yaml). A file WITH
 an entry passes iff its measured error count is at or below that entry.
 
-Marker token is `baseline-raised`, deliberately distinct from sloc's `raise-approved` and
-coverage's `baseline-lowered` -- three registries, three direction-correct tokens, so a marker
-copy-pasted from one registry cannot silently authorize an edit in another. The tamper guard
+Marker token is `raise-approved`, the one spelling every raised-ceiling guard uses; authorization
+is key-side (the cited Decision must name the entry), so a copied marker authorizes nothing. The tamper guard
 (`validate_mypy_baseline_edits`) delegates its diff/authorization mechanics to
 scripts.checks._marker_guard (shared across all five raise-marker guards, Decision 165
 marker-guard consolidation) -- upgraded from existence to authorization, and the ONLY spec that
@@ -115,9 +114,9 @@ def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
 
 _SPEC = _marker_guard.RegistrySpec(
     rel_path=_BASELINE_REL_PATH,
-    token="baseline-raised",
+    token="raise-approved",
     gated_direction="up",
-    extractor=_marker_guard.make_flat_extractor("baseline-raised", value_type=int),
+    extractor=_marker_guard.make_flat_extractor("raise-approved", value_type=int),
     gates_new_entry=lambda value: value > 0,
     label="mypy baseline tamper guard (Decision 161)",
     moved_from_relief=True,
@@ -144,6 +143,7 @@ def validate_mypy_ratchet(failed: list[str], measured: Optional[dict[str, int]] 
     baseline = load_baseline()
     violations: list[str] = []
     advisories: list[str] = []
+    registry.examined(len(set(baseline) | set(measured)), unit="python_files")
 
     for path in sorted(set(baseline) | set(measured)):
         count = measured.get(path, 0)
@@ -174,7 +174,7 @@ def validate_mypy_baseline_edits(
 ) -> None:
     """BOTH TIERS. The cheap tamper guard: fails an unauthorized config/mypy_baseline.yaml
     increase, new registration, or a currently-committed marker that no longer authorizes its
-    entry -- unless the entry line carries an inline `# baseline-raised: dec-NNN <reason>`
+    entry -- unless the entry line carries an inline `# raise-approved: dec-NNN <reason>`
     marker naming a real `## Decision NNN:` header whose body actually authorizes it (or, the
     Decision 161 clause 4 `moved from <old-path>` same-diff proof). SKIPs (non-failing) when
     origin/main or the base file is unreachable, so the seeding PR itself (no base file yet)
@@ -191,6 +191,10 @@ def validate_mypy_baseline_edits(
     else:
         print("No unauthorized mypy baseline raises or new registrations.")
 
+    current_path = _common.ROOT / _SPEC.rel_path
+    entries_examined = len(_SPEC.extractor(current_path.read_text(encoding="utf-8"))) if current_path.exists() else 0
+    registry.examined(entries_examined, unit="baseline_entries")
+
 
 _BASELINE_HEADER = """# Mypy error-count baseline registry (VTS-15, Decision 161).
 # Each entry pins a repo-relative Python file (under scripts/ or src/) to the maximum mypy
@@ -201,7 +205,7 @@ _BASELINE_HEADER = """# Mypy error-count baseline registry (VTS-15, Decision 161
 # Ratchet DOWN only: lowering an entry, or removing it once the file is clean, is always
 # unrestricted -- run `bin/venv-python -m scripts.checks.typing.mypy_baseline --update`.
 # RAISING an entry, or registering a NEW file, requires a manual, reviewable edit carrying an
-# inline `# baseline-raised: dec-NNN <reason>` marker naming a real `## Decision NNN:` header --
+# inline `# raise-approved: dec-NNN <reason>` marker naming a real `## Decision NNN:` header --
 # enforced by validate_mypy_baseline_edits in both presubmit tiers.
 #
 # Seeded via `bin/venv-python -m scripts.checks.typing.mypy_baseline --seed`. This is a

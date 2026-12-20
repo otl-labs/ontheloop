@@ -10839,6 +10839,8 @@ A strict CONSUMER ranks above every producer-side control: a consumer that switc
 
 **Related:** Decision 128 (SLOC raise-gate mechanism mirrored here), Decision 159 (closest sibling), Decision 130 (whole-repo scope), Decision 150 (significance bar), Decision 134/145/146 (size governance), Decision 60 (two-tier presubmit definition), Decision 132 (verification-graduation obligation), Decision 160 (retired the live-byte ceiling this entry's sizing relies on).
 
+> **Update (2026-12-18, PLAN-retire-baseline-raised-marker, rec-6257):** clause 4's marker is now spelled `# raise-approved: dec-NNN <reason>`, the token every other raised-ceiling guard uses (docs/contracts/marker-grammar.yaml tokens). `baseline-raised` is retired and no longer parsed, so a raise still carrying it fails as unmarked. The `moved from <old-path>` form is unchanged under the new spelling. This body is otherwise unedited.
+
 ## Decision 160: Retire the DECISIONS.md live-byte ceiling for bounded decision-scout retrieval; amends Decision 145, Decision 134 clause 2, and Decision 146; widens Decision 152 gate (ii) (Decided)
 
 **Status:** Decided
