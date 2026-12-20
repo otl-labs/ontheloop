@@ -507,7 +507,13 @@ def close_recs_from_trailer(
             print(f"rec-autoclose: closed {rec_id}")
         except ClosureArtifactRequired as exc:
             report_closure_refusal(
-                rec_id, exc, fix, verdicts.get(rec_id), existing, lambda r, s: stamp_fixed_by_sha(r, s, profile=profile)
+                rec_id,
+                exc,
+                fix,
+                verdicts.get(rec_id),
+                existing,
+                lambda r, s: stamp_fixed_by_sha(r, s, profile=profile),
+                run_url,
             )
             continue
         except AcceptanceVerdictRefused as exc:

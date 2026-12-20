@@ -91,8 +91,13 @@ class TestFallbackVerdictBound:
         cmd = line.split(": ", 2)[2]
         assert "--closure-fix-sha" not in cmd
         assert "then stamp rec-1" in out
+        assert "--closure-verdict satisfied --verdict-run 1" in cmd
         argv = shlex.split(cmd)[3:]
+        from scripts.ops_portal.trailer_run_verdict import RunVerdict
+
+        run_verdict = RunVerdict(_verdict(), _FIX, _FIX, _RUN, None)
         with (
+            patch("scripts.ops_portal.trailer_run_verdict.read_run_verdict", return_value=run_verdict),
             patch("scripts.ops_data_portal._fetch_rec_from_reader", return_value=row),
             patch("scripts.ops_data_portal._ducklake_write", return_value={"ok": True}) as mock_write,
             patch("scripts.ops_data_portal._sync_table"),
