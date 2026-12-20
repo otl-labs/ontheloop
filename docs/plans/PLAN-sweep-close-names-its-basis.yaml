@@ -50,7 +50,7 @@ scope:
       "stale_no_recurrence"; CLOSURE_BASES = frozenset({STALE_NO_RECURRENCE}); basis_record_for(rec_id: str, basis: str =
       STALE_NO_RECURRENCE) -> dict returns {"rec_id": rec_id, "basis": basis}. New assert_closure_basis(existing: dict,
       merged: dict, rec_id: str, closing_sha: Optional[str], record: Optional[dict], *, now: Optional[datetime] = None)
-      -> None. (a) record is None or has no "basis" key: it calls assert_acceptance_verdict(existing.get("status"),
+      -> None. (a) record is None, not a dict, or a dict with no "basis" key: it calls assert_acceptance_verdict(existing.get("status"),
       merged.get("status"), rec_id, merged.get("acceptance"), closing_sha, record) unchanged, so a verdict record and an
       absent record behave exactly as today (Decision 201 cl.2). (b) a basis record raises AcceptanceVerdictRefused,
       naming the rule, when: merged status is not in bound_statuses() ("a closure basis licenses only a close"); its
@@ -165,10 +165,13 @@ scope:
       test_gate_refusal_leaves_rec_open_and_continues (two rows, the first refused: the second still closes, the first
       is in refused and the error line names it), test_main_exits_one_when_a_close_is_refused (run_sweep patched to
       report one refused rec: main prints the report and returns 1), and test_now_option_needs_dry_run (--now without
-      --dry-run exits 2; with it, a row inactive as of --now but not as of today is reported), and
+      --dry-run, or a --now in the future, exits 2; with it, a row inactive today but not as of --now is not reported),
+      and
       test_reconcile_counts_unaccounted (two inactive rows, one named: unaccounted=1 and exit 1; both named: exit 0). test_closes_via_portal_with_recorded_proof also asserts
       call_kwargs["acceptance_verdict"] == {"rec_id": "rec-1", "basis": "stale_no_recurrence"}; nodes reading
-      close_inactive_recs' return value unpack (closed, refused). The existing
+      close_inactive_recs' return value unpack (closed, refused). main() reads result.get("refused") and passes now= to
+      run_sweep only when --now is given, so test_main_prints_json_report and the two assert_called_once_with nodes
+      stay as they are. The existing
       test_sweep_closes_escape_classified_rec_end_to_end's stored reader row gains source "ci_rca" and an old
       created_timestamp, which the gate now reads (an input update that follows the new behaviour, not a weakened
       assertion).
@@ -200,7 +203,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - "The inactivity sweep closes an inactive ci_rca rec only through a stale_no_recurrence basis record that update_rec rechecks against the stored row; a refused close leaves the rec open and the sweep goes on."
   - "update_rec refuses a basis record for a non-close, another rec, an unknown basis, a supplied closing sha, a non-ci_rca rec, or a rec its stored timestamps do not show inactive; a verdict record and an absent record behave exactly as before."
-  - "tests/test_machine_closer_census.py fails on any update_rec caller under scripts/ or src/ that it does not list, and no live contract or script names rec-3999 as an owner (rec-6403 owns the residual)."
+  - "tests/test_machine_closer_census.py fails on any update_rec caller under scripts/ or src/ that it does not list, and no in-scope contract or script names rec-3999 as an owner (rec-6403 owns the residual)."
   - "The new Decision and Decision 201's Amended-by line carry the sidecar's blocks verbatim, approved through its GitHub approval run (Decision 246)."
   - "The first scheduled sweep after the merge reconciles: every open ci_rca rec inactive as of its start was closed or named as refused (VP 6, the proof row)."
 verification_plan:
@@ -260,13 +263,13 @@ verification_plan:
       grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
       grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
       grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
-      ! grep -rn "rec-3999" scripts docs/contracts .claude
-    expected: exit 0; red before (git-ops.yaml names no census and four live surfaces name rec-3999)
+      ! grep -n "rec-3999" docs/contracts/git-ops.yaml docs/contracts/ci-rca-lifecycle.yaml docs/contracts/post-merge-proof.yaml docs/contracts/recommendation-relevance.yaml scripts/ops_portal/closure_verdict.py
+    expected: exit 0; red before (git-ops.yaml names no census; three live surfaces name rec-3999 at planning, five after rec-3096's build)
     fix_if: a grep fails; the wording or an owner repoint is missing
     hermetic: true
     expected_literals: []
     graduation: waive
-    graduation_waiver_reason: contract prose and owner names are only checkable by a text probe, and rec-3999 closes with this build; the behaviour is guarded by VP 1-2
+    graduation_waiver_reason: the check pins owner names that legitimately change at the next repoint (rec-6403's build), so a graduated shard would replay a tautology; the behaviour is guarded by VP 1-2
   - step: 5
     phase: pre-deploy
     action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
@@ -282,7 +285,9 @@ verification_plan:
       Reconcile one closed window (Decision 298 cl.5): the first scheduled ci-rca-inactivity-sweep.yml run on main after
       the build merge (Mondays 06:00 UTC), its start time T0 and its JSON report read from the run log. A dry run as of
       T0 over the reader's open ci_rca recs (the denominator, read by this step, not by that run) must find no inactive
-      rec that the run neither closed nor named as refused.
+      rec that the run neither closed nor named as refused. Read-only, from a thread session under its default reader
+      identity (the proxy-signed agent_platform profile, the same named-verb read the scheduled job makes under its CI
+      role); it writes nothing.
     command: >-
       : "${T0:?set T0 to the run start, ISO-8601 UTC}" && : "${REFUSED:=}" && bin/venv-python -m
       scripts.ci_rca.inactivity_sweep --dry-run --now "$T0" --reconcile-refused "$REFUSED"
@@ -316,7 +321,7 @@ test_obligations:
     test_selector: tests/ops_data_portal/test_closure_gate.py::test_basis_ignores_write_supplied_last_seen
     red_green_expectation: red before (assert_closure_basis absent), green after
   - source: scripts/ops_data_portal.py
-    behavior: update_rec routes a supplied record through assert_closure_basis, verdict records unchanged
+    behavior: assert_closure_basis leaves verdict and absent records on Decision 201's path (update_rec's routing is asserted through the real update_rec by VP 1)
     verification_step: 2
     test_selector: tests/ops_data_portal/test_closure_gate.py::test_verdict_record_path_unchanged
     red_green_expectation: red before (assert_closure_basis absent), green after
@@ -337,7 +342,7 @@ test_obligations:
       grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
       grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
       grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
-      ! grep -rn "rec-3999" scripts docs/contracts .claude
+      ! grep -n "rec-3999" docs/contracts/git-ops.yaml docs/contracts/ci-rca-lifecycle.yaml docs/contracts/post-merge-proof.yaml docs/contracts/recommendation-relevance.yaml scripts/ops_portal/closure_verdict.py
     red_green_expectation: red before, green after
   - source: docs/contracts/ci-rca-lifecycle.yaml
     behavior: timestamp_inactivity names the basis record
@@ -346,7 +351,7 @@ test_obligations:
       grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
       grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
       grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
-      ! grep -rn "rec-3999" scripts docs/contracts .claude
+      ! grep -n "rec-3999" docs/contracts/git-ops.yaml docs/contracts/ci-rca-lifecycle.yaml docs/contracts/post-merge-proof.yaml docs/contracts/recommendation-relevance.yaml scripts/ops_portal/closure_verdict.py
     red_green_expectation: red before, green after
   - source: docs/contracts/post-merge-proof.yaml
     behavior: the pre-proof close residual names rec-6403
@@ -355,7 +360,7 @@ test_obligations:
       grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
       grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
       grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
-      ! grep -rn "rec-3999" scripts docs/contracts .claude
+      ! grep -n "rec-3999" docs/contracts/git-ops.yaml docs/contracts/ci-rca-lifecycle.yaml docs/contracts/post-merge-proof.yaml docs/contracts/recommendation-relevance.yaml scripts/ops_portal/closure_verdict.py
     red_green_expectation: red before, green after
   - source: docs/contracts/recommendation-relevance.yaml
     behavior: the CLI exemption names rec-6403
@@ -364,7 +369,7 @@ test_obligations:
       grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
       grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
       grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
-      ! grep -rn "rec-3999" scripts docs/contracts .claude
+      ! grep -n "rec-3999" docs/contracts/git-ops.yaml docs/contracts/ci-rca-lifecycle.yaml docs/contracts/post-merge-proof.yaml docs/contracts/recommendation-relevance.yaml scripts/ops_portal/closure_verdict.py
     red_green_expectation: red before, green after
   - source: scripts/ops_portal/closure_verdict.py
     behavior: its owner mentions name rec-6403
@@ -373,7 +378,7 @@ test_obligations:
       grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
       grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
       grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
-      ! grep -rn "rec-3999" scripts docs/contracts .claude
+      ! grep -n "rec-3999" docs/contracts/git-ops.yaml docs/contracts/ci-rca-lifecycle.yaml docs/contracts/post-merge-proof.yaml docs/contracts/recommendation-relevance.yaml scripts/ops_portal/closure_verdict.py
     red_green_expectation: red before, green after
 item_outcomes:
   pipeline: true
@@ -415,12 +420,29 @@ gate_rounds:
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a1f4c1b8be009bc159954856194c68dac984455961ad22f6ef89cca7ef1b1ec9"}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:df2879067a0c986a28a1ca4d80133e943b6c161c0941e12246804d472190b6df"}
   - {gate: wording-check, round: 1, verdict: PASS, digest: aa0bd30eb490063cf0e07bde669391fb4fe35ca39349223c055231869563dfb9, base: 0bc9368ddbd82bf86cfc9b9c087e4564bf27467c, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 10
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156324383511
+    findings:
+      - {id: "5c:scope[2]", severity: nit, origin: judgement, anchor: "scope[2]", subject: "a non-dict record takes Decision 201's path, never the basis branch", disposition: applied-wording}
+      - {id: "5c:verification_plan[6]", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "VP 6 names its read-only principal", disposition: applied-wording}
+      - {id: "5d:scope[5]", severity: nit, origin: judgement, anchor: "scope[5]", subject: "VP 4's owner grep names the in-scope files only; an out-of-scope rec-3999 mention left by rec-3096's build is a plan defect for the coordinator", disposition: build-note}
+      - {id: "5d:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "--now node inverted (inactive today, not as of --now: not reported); a future --now exits 2", disposition: applied-wording}
+      - {id: "5d:scope[13]", severity: nit, origin: judgement, anchor: "scope[13]", subject: "main() reads result.get('refused') and forwards now only when given", disposition: applied-wording}
+      - {id: "5d:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "red-before count: three surfaces at planning, five after rec-3096's build", disposition: applied-wording}
+      - {id: "5d:execution_steps[1]", severity: nit, origin: mechanical, anchor: "execution_steps[1]", subject: "test rows are scope[12]-scope[14]", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[3]", severity: nit, origin: judgement, anchor: "test_obligations[3]", subject: "row behaviour reworded to what the node asserts", disposition: applied-wording}
+      - {id: "12n:scope[12]", severity: nit, origin: judgement, anchor: "scope[12]", subject: "measure test_closure_gate.py SLOC; shared helpers keep it under 500, else plan defect", disposition: build-note}
+      - {id: "12o:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "waive reason: the pinned owner names change at the next repoint", disposition: applied-wording}
 pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
   - "rec-3096's build is merged. Rebase onto origin/main, re-run scripts.ci_rca.red_overlap, then rewrite rec-3999's acceptance through update_rec to VP 1's command (the operator's answer to the acceptance card is recorded in context first, with its message id; without a yes this step is a plan defect for the coordinator and the change goes through Decision 235's gate) and read it back."
-  - "Tests per scope[13]-scope[15]; then inactivity_predicate.py, ci_rca_lifecycle.py, closure_gate.py, ops_data_portal.py and inactivity_sweep.py per scope[0]-scope[4]; run VP 1-3."
+  - "Tests per scope[12]-scope[14]; then inactivity_predicate.py, ci_rca_lifecycle.py, closure_gate.py, ops_data_portal.py and inactivity_sweep.py per scope[0]-scope[4]; run VP 1-3."
   - "Contracts and owner repoints per scope[5]-scope[9]; run VP 4. Measure git-ops.yaml bytes and ci-rca-lifecycle.yaml lines and bytes."
   - "DECISIONS.md blocks verbatim from the sidecar per scope[10], {{N}} and {{DATE}} filled; regenerate the decisions index."
   - "Graduate VP 1 and VP 2 as command_exit_zero shards carrying their full commands."
