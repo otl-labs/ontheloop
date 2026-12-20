@@ -167,22 +167,29 @@ def _dotted_token_pattern(dotted: str) -> re.Pattern[str]:
     return re.compile(r"(?<![\w.])" + re.escape(dotted) + r"(?![\w.])")
 
 
-def _deleted_py_dotted_patterns(entries: list[tuple[str, str]], repo_root: Path) -> list[re.Pattern[str]]:
-    """VTS-02: one structural dotted-module-token pattern per D-status .py path, computed purely
-    from the path string via the SAME dotted-name convention as dependency_graph._file_to_module
-    (repo-root-prefixed, trailing __init__ dropped) -- no filesystem access needed since a
-    deleted file's dotted name is fully determined by its former path. Lets a test that imports
-    a deleted module structurally (no textual path/quoted-basename mention required, unlike the
-    pre-existing _quoted_token_pattern/relpath match this is purely additive alongside) still be
-    selected."""
-    patterns: list[re.Pattern[str]] = []
+def _deleted_py_dotted_needles(entries: list[tuple[str, str]], repo_root: Path) -> list[str]:
+    """VTS-02: the dotted module name of each D-status .py path, computed purely from the path string via the SAME
+    dotted-name convention as dependency_graph._file_to_module (repo-root-prefixed, trailing __init__ dropped) -- no
+    filesystem access needed since a deleted file's dotted name is fully determined by its former path. Each match of
+    its _dotted_token_pattern must contain this name, so it doubles as the pattern's literal pre-filter."""
+    needles: list[str] = []
     for status, path in entries:
         if status != "D" or not path.endswith(".py"):
             continue
         dotted = _file_to_module(repo_root / path, repo_root)
         if dotted:
-            patterns.append(_dotted_token_pattern(dotted))
-    return patterns
+            needles.append(dotted)
+    return needles
+
+
+def _deleted_py_dotted_patterns(entries: list[tuple[str, str]], repo_root: Path) -> list[re.Pattern[str]]:
+    """VTS-02: one structural dotted-module-token pattern per D-status .py path (see _deleted_py_dotted_needles).
+    Lets a test that imports a deleted module structurally (no textual path/quoted-basename mention required, unlike
+    the pre-existing _quoted_token_pattern/relpath match this is purely additive alongside) still be selected."""
+    return [_dotted_token_pattern(dotted) for dotted in _deleted_py_dotted_needles(entries, repo_root)]
+
+
+_SEGMENT_BREAKERS = frozenset("'\"/")
 
 
 def _data_edge_channel(
@@ -198,16 +205,21 @@ def _data_edge_channel(
     """
     candidates = _data_edge_reference_candidates(entries, roots)
     dotted_patterns = _deleted_py_dotted_patterns(entries, repo_root)
+    dotted_needles = _deleted_py_dotted_needles(entries, repo_root)
     directory_paths = new_file_reference_dirs(entries)
     if not candidates and not dotted_patterns and not directory_paths:
         return set(), set(), set()
+    segment_candidates = [(b, r) for b, r in candidates if not _SEGMENT_BREAKERS.intersection(b)]
+    other_candidates = [(b, r) for b, r in candidates if _SEGMENT_BREAKERS.intersection(b)]
     return scan_reference_channels(
         repo_root,
         roots,
         path_literals=[relpath for _basename, relpath in candidates],
-        quoted_patterns=[_quoted_token_pattern(basename) for basename, _relpath in candidates] + dotted_patterns,
+        quoted_patterns=[_quoted_token_pattern(basename) for basename, _relpath in other_candidates] + dotted_patterns,
         mention_basenames=[basename for basename, _relpath in candidates],
         directory_paths=directory_paths,
+        quoted_needles=[basename for basename, _relpath in other_candidates] + dotted_needles,
+        segment_patterns=[(basename, _quoted_token_pattern(basename)) for basename, _relpath in segment_candidates],
     )
 
 

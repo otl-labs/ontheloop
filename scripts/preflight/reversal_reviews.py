@@ -75,7 +75,9 @@ def _context(r: DecisionConditionState) -> str:
 
 
 def acceptance_for(decision_id: int) -> str:
-    return f"bin/venv-python -m scripts.preflight.decision_conditions --assert-not-surfaced {decision_id}"
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe('reversal_review', '--assert-not-surfaced')} {decision_id}"
 
 
 def _fields(r: DecisionConditionState, file: str) -> dict[str, Any]:

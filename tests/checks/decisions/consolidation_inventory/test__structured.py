@@ -6,6 +6,7 @@ from pathlib import Path
 
 from scripts.checks.decisions.consolidation_inventory import _structured as s
 from scripts.checks.decisions.consolidation_inventory._model import Gate
+from scripts.paths import role_rel
 from tests.checks.decisions.consolidation_inventory import build_repo
 
 
@@ -25,11 +26,11 @@ def test_deprecated_records_are_ignored_and_grep_count_records_are_found(tmp_pat
         "check_id: {id}\nprimitive_slot: grep_count\nguard_target: docs/DECISIONS.md\n"
         "check_spec:\n  path: docs/DECISIONS.md\n  pattern: 'Decision 9001'\n"
     )
-    _write(tmp_path, "config/agent/verification_registry/entries/live.yaml", record.format(id="live"))
-    _write(tmp_path, "config/agent/verification_registry/entries/deprecated/old.yaml", record.format(id="old"))
+    _write(tmp_path, role_rel("verification_registry") + "entries/live.yaml", record.format(id="live"))
+    _write(tmp_path, role_rel("verification_registry") + "entries/deprecated/old.yaml", record.format(id="old"))
     _write(
         tmp_path,
-        "config/agent/verification_registry/entries/no-log.yaml",
+        role_rel("verification_registry") + "entries/no-log.yaml",
         "check_id: x\ncheck_spec:\n  pattern: 'Decision 9001'\n",
     )
     hits, _ = _run(s.graduated_records, tmp_path)
@@ -136,7 +137,7 @@ def test_size_budget_rows_follow_the_files_hits_edit(tmp_path: Path) -> None:
 def test_odd_shapes_are_skipped_without_raising(tmp_path: Path) -> None:
     assert s._ints(True) == set() and s._ints(3.5) == set() and s._ints("a 7, 8") == {7, 8}
     assert s._strings(5) == [] and s._strings({"a": ["x", {"b": "y"}]}) == ["x", "y"]
-    _write(tmp_path, "config/agent/verification_registry/entries/list.yaml", "- a\n- b\n")
+    _write(tmp_path, role_rel("verification_registry") + "entries/list.yaml", "- a\n- b\n")
     _write(tmp_path, "config/decision_supersession_waivers.yaml", "waivers: [1, {superseder: 9001, victim: 2}]\n")
     _write(tmp_path, "audits/standards-cleanup-census.yaml", "rows: [1]\nexceptions: [2]\n")
     _write(tmp_path, "docs/decision-migration/consolidations/m.yaml", "- not a mapping\n")

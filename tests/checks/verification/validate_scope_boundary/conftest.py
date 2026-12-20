@@ -30,7 +30,7 @@ _LIVE_MOVE_ROW = _yaml.safe_load(_LIVE_CONTRACT.read_text(encoding="utf-8"))["sa
 _DEFAULT_SANCTION_ROWS = {
     "graduated_registry_shard": {
         "trigger": {"kind": "graduation_check_id_per_step"},
-        "sanctions": {"path_template": "config/agent/verification_registry/entries/{graduation_check_id}.yaml"},
+        "sanctions": {"path_template": "ontheloop/verification_registry/entries/{graduation_check_id}.yaml"},
         "prohibited_field_edits": [],
     },
     "implementing_plan_bookkeeping": {

@@ -91,6 +91,7 @@ _GITHUB = Policy(
         {
             "github_actions_repository_permissions",
             "github_repository",
+            "github_repository_collaborator",
             "github_repository_environment",
             "github_repository_environment_deployment_policy",
             "github_repository_ruleset",

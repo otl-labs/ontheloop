@@ -81,6 +81,30 @@ class TestDataEdgeChannel:
         assert "tests/persona_hosts/conformance_suite.py" not in result["selected"]
         assert "tests/persona_hosts/conformance_suite.py" not in result["manifest"]["provenance"]
 
+    def test_data_edge_channel_routes_basenames_to_segments(self, tmp_path: Path) -> None:
+        entries = [
+            ("A", "docs/thing.yaml"),
+            ("D", "scripts/doomed.py"),
+            ("M", "config/other.yaml"),
+            ("A", "config/we'ird.yaml"),
+        ]
+        seen: dict[str, list] = {}
+
+        def fake_scan(_root: Path, _roots: tuple[str, ...], **kwargs: list) -> tuple[set[str], set[str], set[str]]:
+            seen.update(kwargs)
+            return set(), set(), set()
+
+        with patch.object(at, "scan_reference_channels", fake_scan):
+            at._data_edge_channel(entries, tmp_path, ("tests",))
+        segments = seen["segment_patterns"]
+        assert [basename for basename, _pattern in segments] == ["thing.yaml", "doomed.py", "other.yaml"]
+        for basename, pattern in segments:
+            assert pattern.search(f'"{basename}"')
+            assert pattern.search(f'"some/dir/{basename}"')
+        assert seen["quoted_needles"] == ["we'ird.yaml", "scripts.doomed"]
+        assert len(seen["quoted_patterns"]) == len(seen["quoted_needles"]) == 2
+        assert seen["quoted_patterns"][1].search("import scripts.doomed")
+
 
 class TestDeletedPathDataEdge:
     """Incident B: a deleted test file's bytes are referenced (by basename) from a surviving
@@ -336,3 +360,16 @@ class TestDeletedModuleStructuralRecall:
         assert "tests/test_sibling.py" not in result["selected"]
         assert "tests/test_submodule_user.py" not in result["selected"]
         assert at._deleted_py_dotted_patterns([("D", "docs/some.yaml")], tmp_path) == []
+
+    def test_deleted_py_dotted_needles_align_with_patterns(self, tmp_path: Path) -> None:
+        entries = [
+            ("D", "scripts/doomed.py"),
+            ("D", "docs/some.yaml"),
+            ("D", "scripts/pkg/__init__.py"),
+            ("A", "scripts/new.py"),
+        ]
+        patterns = at._deleted_py_dotted_patterns(entries, tmp_path)
+        needles = at._deleted_py_dotted_needles(entries, tmp_path)
+        assert needles == ["scripts.doomed", "scripts.pkg"]
+        assert len(patterns) == len(needles)
+        assert all(pattern.search(needle) for pattern, needle in zip(patterns, needles, strict=True))

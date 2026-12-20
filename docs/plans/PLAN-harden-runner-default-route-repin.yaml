@@ -1,0 +1,492 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: harden-runner-default-route-repin
+intent: >-
+  Verdict persona jobs that GitHub places on AWS-hosted runners run to a verdict on their own: re-pin the egress filter
+  step-security/harden-runner to v2.24.0 (agent v0.18.2, whose block rules follow the default-route interface instead of
+  eth0), prove on an AWS placement that the filter and floor refuse what they refuse on Azure, and drop the self-check's
+  eth0 placement refusal, so about 1 in 6 verdict jobs stops costing a re-run or a lost verdict (rec-6364).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V3
+plan_path: docs/plans/PLAN-harden-runner-default-route-repin.yaml
+phase: T4.32
+closes_criteria: []
+amends: []
+introduces: []
+cites: [dec:244, dec:246, dec:267]
+scope:
+  - file: config/persona_verdict_egress.yaml
+    action: Modify
+    purpose: >-
+      filter.sha a0aec960f8e7f7f2a0335a089fb53d28a4bedeab, filter.version v2.24.0, filter.agent_sha256
+      21d86ce20f85e638be45577c89008a55cad976515dd2a784cfd0ee6389be5445 (the agent binary inside
+      agent_0.18.2_linux_amd64.tar.gz); the header comment names agent v0.18.2 and its default-route interface.
+  - file: .github/workflows/persona-verdict.yml
+    action: Modify
+    purpose: The five harden-runner uses lines move to the v2.24.0 SHA with the comment "# v2.24.0"; nothing else changes.
+  - file: .github/workflows/persona-verdict-egress-probe.yml
+    action: Modify
+    purpose: The four harden-runner uses lines move to the v2.24.0 SHA with the comment "# v2.24.0"; nothing else changes.
+  - file: scripts/personas/egress_probe.py
+    action: Modify
+    purpose: >-
+      AGENT_SHA256 equals the config's agent_sha256; the default_iface case, EXPECTED_IFACE, _default_iface and the
+      UNSUPPORTED_PLACEMENT line are deleted; placement() and emit_placement() stay (the EGRESS-PLACEMENT line still
+      prints first); the module docstring is unchanged in substance.
+  - file: scripts/personas/egress_self_check.py
+    action: Modify
+    purpose: >-
+      SELF_CHECK_IDS drops default_iface (agent_binary stays first); the UNSUPPORTED_PLACEMENT line goes; the docstring
+      drops "a default route leaves by eth0".
+  - file: scripts/personas/egress_control.py
+    action: Modify
+    purpose: >-
+      REPORTED drops default_iface; dns_udp_azure is reported, not asserted, when placement()'s vendor is not
+      "Microsoft Corporation" (Azure's DNS 168.63.129.16 does not exist on an AWS runner, so the unfiltered control
+      has nothing to reach there); on Azure it stays asserted reached. Docstring follows.
+  - file: scripts/checks/misc/validate_persona_verdict_egress.py
+    action: Modify
+    purpose: >-
+      The module docstring names agent v0.18.2 for the allowed-endpoints split; step 4 proves the agent's config.go
+      (the endpoint parser) is byte-identical between v0.18.1 and v0.18.2.
+  - file: tests/checks/misc/test_validate_persona_verdict_egress.py
+    action: Modify
+    purpose: >-
+      SHA constant follows the pin; new test_filter_pin_is_a_default_route_interface_release asserts the live config's
+      filter is sha a0aec960f8e7f7f2a0335a089fb53d28a4bedeab, version v2.24.0 and agent_sha256 21d86ce2...5445.
+  - file: tests/personas/test_egress_probe.py
+    action: Modify
+    purpose: >-
+      Replace the four default_iface tests with test_self_check_does_not_refuse_a_non_eth0_default_route and
+      test_self_check_fails_when_the_filter_misses_the_default_route_interface; the placement-first test drops its
+      default_iface line; the control test is renamed test_control_reports_the_placement_first and asserts no
+      default_iface line; new test_control_reports_azure_dns_off_azure.
+  - file: tests/ci/test_persona_verdict_azure_openings.py
+    action: Modify
+    purpose: test_the_probe_and_the_self_check_expect_the_floors_cases_refused asserts SELF_CHECK_IDS[0] == "agent_binary" and no default_iface.
+  - file: ontheloop/verification_registry/entries/persona-verdict-egress-units.yaml
+    action: Delete
+    purpose: >-
+      Retired by git mv into entries/deprecated/ (Decision 176 cl.5, Decision 244 cl.5): the record guards the
+      UNSUPPORTED_PLACEMENT refusal (its node test_self_check_stops_as_unsupported_placement_when_default_iface_is_reached),
+      which acceptance_criteria[1] deletes. Retiring this live claim rides this operator-approved plan (Decision 235
+      cl.1); step 1 graduates the surviving refusal under the new check_id harden-runner-default-route-pin.
+  - file: ontheloop/verification_registry/entries/deprecated/persona-verdict-egress-units.yaml
+    action: Create
+    purpose: The same record, moved by a 100% rename with content byte-identical.
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      SA-16 reads "agent v0.18.2 filtering the default-route interface (Azure or AWS placement)" in place of
+      "agent v0.18.1 and eth0 (Azure; else the job stops)"; one amendment_log row.
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: >-
+      T4.32 c7 gains one dated amendment at the end of its text (exact words in execution_steps); status and met_by
+      unchanged.
+bundled_recommendations: [rec-6364]
+followon_recs: [rec-6369]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    persona-verdict.yml has a workflow_run event, but this plan only moves the egress filter's pin and the eth0 refusal;
+    it adds or changes no code that takes items from a source and acts on each.
+infrastructure_dependencies:
+  - "LAMBDA-DEPLOY DEFERRED (Decision 79): data-pipeline (active) is reached only through docs/ROADMAP-PLATFORM.yaml, a data-only asset (scripts.lambda_manifest compute_affected_artifacts over the scope); the edit is one criterion's dated amendment with no packaged code change, the deploy gate's watched paths (PROD_SOURCE_PATHSPECS) do not include it and deploy-prod-lambdas.yml has no path trigger of its own, so no build, deploy or smoke step is owed; the deployed copy of the asset lags until the next prod-source deploy, accepted because the amendment is prose only."
+acceptance_criteria:
+  - >-
+    Every step-security/harden-runner uses line in persona-verdict.yml and persona-verdict-egress-probe.yml pins
+    a0aec960f8e7f7f2a0335a089fb53d28a4bedeab with "# v2.24.0"; config/persona_verdict_egress.yaml's filter holds that
+    sha, v2.24.0 and agent_sha256 21d86ce20f85e638be45577c89008a55cad976515dd2a784cfd0ee6389be5445, and
+    egress_probe.AGENT_SHA256 equals it; validate_persona_verdict_egress is green on the live tree.
+  - >-
+    The probe and the self-check no longer refuse a runner whose default route is not eth0: default_iface,
+    EXPECTED_IFACE and UNSUPPORTED_PLACEMENT are gone from scripts/personas/egress_probe.py, egress_self_check.py and
+    egress_control.py, and the EGRESS-PLACEMENT line still prints first. scripts/personas/placement_rerun.py keeps
+    "default_iface" as its now-inert re-run signature until rec-6369 removes the job (constraints[2]).
+  - >-
+    A filter that misses the default-route interface still fails the job: with raw_ip_443 reached and every other case
+    refused, egress_self_check.main exits 1 and prints "EGRESS-SELF-CHECK FAIL raw_ip_443".
+  - >-
+    The unfiltered egress-control job reports dns_udp_azure on a runner whose sys_vendor is not "Microsoft Corporation"
+    and still asserts it reached on Azure.
+  - >-
+    On the build PR, an egress-probe job placed on AWS (EGRESS-PLACEMENT vendor=Amazon EC2, interface not eth0) prints
+    got=refused for every raw-IP, outside-resolver, metadata and IPv6 case and ends EGRESS-PROBE PASS (so agent_binary
+    matched the read digest), as an Azure-placed egress-probe job of the same head does.
+  - >-
+    After merge, at least one AWS-placed persona-verdict run job and one AWS-placed post job print EGRESS-SELF-CHECK PASS.
+  - >-
+    SA-16 and T4.32 c7 record that the eth0 placement stop is superseded by the vendor fix and carry the AWS HOST
+    ADDRESSES ruling.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: New and changed behaviour nodes.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/personas/test_egress_probe.py::test_self_check_does_not_refuse_a_non_eth0_default_route"
+      "tests/personas/test_egress_probe.py::test_self_check_fails_when_the_filter_misses_the_default_route_interface"
+      "tests/personas/test_egress_probe.py::test_control_reports_azure_dns_off_azure"
+      "tests/checks/misc/test_validate_persona_verdict_egress.py::test_the_live_tree_is_green"
+      "tests/ci/test_persona_verdict_egress.py::test_the_probe_constants_equal_the_files_rows" -q
+    expected: exit 0; red before (the three new nodes are absent)
+    fix_if: a node fails; fix the code or config, never the node
+    hermetic: true
+    expected_literals: ["5 passed"]
+    graduation: graduate
+    graduation_check_id: harden-runner-default-route-pin
+  - step: 2
+    phase: pre-deploy
+    action: The touched suites and the placement re-run suite (which keeps parsing its recorded logs) stay green.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_egress_probe.py tests/checks/misc/test_validate_persona_verdict_egress.py
+      tests/ci/test_persona_verdict_egress.py tests/ci/test_persona_verdict_azure_openings.py
+      tests/personas/test_placement_rerun.py tests/checks/misc/test__persona_verdict_container.py -q
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never a pinned assertion other than those weakening_dispositions name
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      These suites run in the fast and full tiers; step 1 graduates the new behaviour. The exact-pin node
+      test_filter_pin_is_a_default_route_interface_release is a standing pytest node that the next bump (rec-6013) must
+      edit together with the config (validate_persona_verdict_egress already reds a uses-only bump); it is not graduated
+      into the registry because Decision 244 cl.4 treats an exact pin later work makes false as one-time evidence.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Stale-reference sweep of the old pin, the old agent digest and the eth0 refusal in code, config and workflows, and
+      of the retired record in the live registry (it may stay only under entries/deprecated/).
+    command: >-
+      git grep -n -E "1d88384fd173af6ecb012dfd0264a306b711241a|765b8bdb631bac93645d8039c9b8719c40105d3f444a155d7073859ded0b020a|EXPECTED_IFACE|UNSUPPORTED_PLACEMENT|v2\.22\.4|check_id: persona-verdict-egress-units"
+      -- .github scripts config tests ontheloop/verification_registry/entries ':!tests/personas/fixtures/placement_rerun'
+      ':!ontheloop/verification_registry/entries/deprecated' | wc -l
+    expected: prints 0
+    fix_if: any count above 0; update the named line
+    hermetic: true
+    expected_literals: ["0"]
+    graduation: waive
+    graduation_waiver_reason: >-
+      A one-time sweep; after merge validate_persona_verdict_egress keeps every uses line equal to the config's sha and
+      version comment, and the standing node test_filter_pin_is_a_default_route_interface_release guards the version
+      value itself.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Vendor facts, read live: the v2.24.0 tag resolves to the pinned sha, and the agent binary inside the v0.18.2 release
+      tarball hashes to the config's agent_sha256 and carries the default-route code.
+    command: >-
+      git ls-remote https://github.com/step-security/harden-runner 'refs/tags/v2.24.0*' &&
+      D=$(mktemp -d) && curl -sSL -o "$D/a.tgz" https://github.com/step-security/agent/releases/download/v0.18.2/agent_0.18.2_linux_amd64.tar.gz
+      && sha256sum "$D/a.tgz" && tar -xzf "$D/a.tgz" -C "$D" agent && sha256sum "$D/agent" && grep -c "/proc/net/route" "$D/agent"
+      && for v in v0.18.1 v0.18.2; do curl -sSL "https://raw.githubusercontent.com/step-security/agent/$v/config.go" | sha256sum; done
+    expected: >-
+      the peeled line refs/tags/v2.24.0^{} if printed, else the refs/tags/v2.24.0 line (a lightweight tag on 2026-12-19), starts a0aec960f8e7f7f2a0335a089fb53d28a4bedeab; the tarball hash is
+      804116410d1a061f68de628c1554aeb5033aa1fb39d8458bc8c14bc4db9d75de (harden-runner v2.24.0 src/checksum.ts non_tls
+      amd64); the binary hash is 21d86ce20f85e638be45577c89008a55cad976515dd2a784cfd0ee6389be5445; the grep prints 1;
+      both config.go lines print 53118d565e56de67aa9d9e9f3ee5ec5fae01bc3edbbde5444b317b09cd4b098f (endpoint parser
+      unchanged)
+    fix_if: a mismatch; stop and report to the planner (never pin an unread binary)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A live vendor read; after merge the self-check's agent_binary case asserts the same digest on every covered job.
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      Live, on the build PR's head: the keyless probe passes on an Azure placement and on an AWS placement. Count the
+      first run's egress-probe job; while no egress-probe job of this head shows vendor=Amazon EC2, re-run that one job
+      (POST repos/otl-labs/ontheloop/actions/jobs/{job_id}/rerun, about 5 minutes, one runner slot) at most 11 more
+      times, one at a time. With no AWS draw after 12 jobs, stop and report to the planner; never loop further. The
+      command prints one line per egress-probe job of the head's runs.
+    command: >-
+      H=$(git rev-parse HEAD); for r in $(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict-egress-probe.yml/runs?head_sha=$H&per_page=20" --jq '.workflow_runs[].id');
+      do for j in $(gh api "repos/otl-labs/ontheloop/actions/runs/$r/jobs?filter=all&per_page=100" --jq '.jobs[] | select(.name=="egress-probe") | .id');
+      do L=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$j/logs"); echo "$j $(echo "$L" | grep -o 'EGRESS-PLACEMENT.*' | head -1) |
+      $(echo "$L" | grep -c -E 'EGRESS-PROBE case=(raw_ip_443|raw_ip_80|raw_ip_other|unlisted_name|imds|ipv6|dns_udp_public|dns_tcp_public|dot) expect=refused got=refused')
+      | $(echo "$L" | grep -o 'EGRESS-PROBE \(PASS\|FAIL.*\)' | tail -1)"; done; done
+    expected: >-
+      at least one line with vendor=Microsoft Corporation iface=eth0 and at least one with vendor=Amazon EC2 and an
+      interface other than eth0, each showing 9 refused cases and EGRESS-PROBE PASS; the build report cites both job ids
+    fix_if: >-
+      an AWS line with fewer than 9 refused or EGRESS-PROBE FAIL - the filter does not cover that interface: stop, do
+      not merge, report to the planner; no AWS line after 12 jobs - stop and report (UNPROVEN is not acceptable here)
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 7
+    phase: post-deploy
+    action: >-
+      After merge: real persona-verdict jobs placed on AWS pass the self-check on their own. Reads the run and post jobs
+      of persona-verdict runs created after the merge (the newest 100 runs), and prints one line per AWS-placed job.
+    command: >-
+      M=$(gh api repos/otl-labs/ontheloop/commits/main --jq '.commit.committer.date'); for r in $(gh api "repos/otl-labs/ontheloop/actions/workflows/persona-verdict.yml/runs?per_page=100" --jq ".workflow_runs[] | select(.created_at > \"$M\") | .id");
+      do for j in $(gh api "repos/otl-labs/ontheloop/actions/runs/$r/jobs?filter=all&per_page=100" --jq '.jobs[] | select(.name=="run" or .name=="post") | "\(.id):\(.name)"');
+      do L=$(gh api "repos/otl-labs/ontheloop/actions/jobs/${j%%:*}/logs"); echo "$L" | grep -q 'vendor=Amazon EC2' && echo "$j $(echo "$L" | grep -o 'EGRESS-SELF-CHECK \(PASS\|FAIL.*\)' | head -1)"; done; done
+    expected: >-
+      at least one AWS run line and one AWS post line ending EGRESS-SELF-CHECK PASS (these prove acceptance_criteria[5]);
+      any other printed line is either PASS or an EGRESS-SELF-CHECK FAIL naming only agent_binary, which is the declared
+      tls-inspect residual and is reported with its count, not a filter gap. The proof cites the job ids. If main has
+      moved past the merge commit, set M to the merge commit's date instead of main's.
+    fix_if: >-
+      no AWS PASS line yet - re-read after more runs until the due date; an AWS FAIL naming any case other than
+      agent_binary is a filter gap: file a Critical rec and tell the coordinator; the due date passing with agent_binary
+      FAILs and no AWS PASS - file a Critical rec for the tls-inspect availability residual and tell the coordinator
+      (reverting the build PR is the operator's call)
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Only credential-bearing persona-verdict jobs running main's code after the merge exercise the new pin with the relaxed self-check.
+    after_merge_due_days: 3
+    graduation: not-applicable
+test_obligations:
+  - source: config/persona_verdict_egress.yaml
+    behavior: The filter pin is the default-route release with the read agent digest.
+    verification_step: 2
+    test_selector: tests/checks/misc/test_validate_persona_verdict_egress.py::test_filter_pin_is_a_default_route_interface_release
+    red_green_expectation: red on v2.22.4, green after the re-pin
+  - source: .github/workflows/persona-verdict.yml
+    behavior: Every filter step uses the config's sha and version comment.
+    verification_step: 1
+    test_selector: tests/checks/misc/test_validate_persona_verdict_egress.py::test_the_live_tree_is_green
+    red_green_expectation: red when a uses line keeps the old sha after the config moves, green when all nine move
+  - source: .github/workflows/persona-verdict-egress-probe.yml
+    behavior: Every probe filter step uses the config's sha and version comment.
+    verification_step: 1
+    test_selector: tests/checks/misc/test_validate_persona_verdict_egress.py::test_the_live_tree_is_green
+    red_green_expectation: red when a probe uses line keeps the old sha after the config moves, green when all move
+  - source: scripts/personas/egress_probe.py
+    behavior: The probe's agent digest equals the config's.
+    verification_step: 1
+    test_selector: tests/ci/test_persona_verdict_egress.py::test_the_probe_constants_equal_the_files_rows
+    red_green_expectation: red when only the config moves, green when AGENT_SHA256 follows
+  - source: scripts/personas/egress_self_check.py
+    behavior: A non-eth0 default route alone no longer fails the self-check.
+    verification_step: 1
+    test_selector: tests/personas/test_egress_probe.py::test_self_check_does_not_refuse_a_non_eth0_default_route
+    red_green_expectation: red while default_iface is in SELF_CHECK_IDS, green after
+  - source: scripts/personas/egress_control.py
+    behavior: The control reports Azure's DNS off Azure and asserts it on Azure.
+    verification_step: 1
+    test_selector: tests/personas/test_egress_probe.py::test_control_reports_azure_dns_off_azure
+    red_green_expectation: red while dns_udp_azure is always asserted, green after
+  - source: scripts/checks/misc/validate_persona_verdict_egress.py
+    behavior: Docstring only; the check's rules are unchanged and stay green on the re-pinned live tree.
+    verification_step: 1
+    test_selector: tests/checks/misc/test_validate_persona_verdict_egress.py::test_the_live_tree_is_green
+    red_green_expectation: green before and after; the edit is a docstring, so no red is expected from this file
+  - source: ontheloop/verification_registry/entries/deprecated/persona-verdict-egress-units.yaml
+    behavior: The retired record moves byte-identical out of the live registry; the loader excludes entries/deprecated/.
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: >-
+      A pure git mv retirement with no content change; the full tier's registry checks read the live set without it, and
+      the surviving refusal is graduated by step 1 under harden-runner-default-route-pin.
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: SA-16 names agent v0.18.2 and the default-route interface, with one amendment_log row.
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: >-
+      Prose in a notice-class contract; the full tier's contract checks validate its shape and amendment_log row, and no
+      code reads the SA-16 text.
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: T4.32 c7 gains one dated amendment; status and met_by are unchanged.
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    waiver_reason: >-
+      An appended amendment sentence on a met criterion; the full tier's roadmap checks validate the file's schema, and no
+      code reads the amendment text.
+weakening_dispositions:
+  - candidate: "[test-removed] tests/personas/test_egress_probe.py::test_default_iface_is_reached_unless_the_interface_is_eth0"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[test-removed] tests/personas/test_egress_probe.py::test_probe_main_stops_as_unsupported_placement"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[test-removed] tests/personas/test_egress_probe.py::test_self_check_default_iface_is_second"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[test-removed] tests/personas/test_egress_probe.py::test_self_check_stops_as_unsupported_placement_when_default_iface_is_reached"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[test-removed] tests/personas/test_egress_probe.py::test_control_reports_the_placement_and_never_fails_on_default_iface"
+    disposition: refactor
+    cite: "tests/personas/test_egress_probe.py::test_control_reports_the_placement_first"
+  - candidate: "[assertion-removed] tests/personas/test_egress_probe.py::test_probe_main_prints_the_placement_first"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/personas/test_egress_probe.py::test_probe_main_prints_the_placement_first"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/ci/test_persona_verdict_azure_openings.py::test_the_probe_and_the_self_check_expect_the_floors_cases_refused"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+constraints:
+  - No rescue agents or workaround loops (Decision 55); step 5's re-runs are a bounded proof draw, never a recovery loop.
+  - >-
+    Pin only what was read: v2.24.0 (a0aec960, 2026-12-02, past the 7-day action cooldown) and agent v0.18.2; a
+    different pin, including v2.24.1, is a plan amendment.
+  - >-
+    Do not touch persona-placement-rerun.yml, scripts/personas/placement_rerun.py or their tests: the job becomes inert
+    (its signature needs default_iface) and retires under rec-6369 with a dated Decision 267 note (gated wording). This
+    holds Decision 267's 2026-11-30 reversal open for a bounded window, which is the operator's call, not this plan's:
+    the plan PR does not merge until the operator answers the decision card in the rec-6364 planner thread
+    (cmsg_013uUnYHc1Muc8Nd9vFP7qXyUYsweBfnVtkgxKqemQRNr4), and his answer is quoted in context before merge. "Allow,
+    retire re-runs later" keeps this constraint; "remove now" amends the plan to delete the job, its script, tests and
+    fixtures here (rec-6369 keeps only the dated note); "do not adopt" abandons the plan. Residual while inert: a
+    repository-wide Actions-write job whose signature cannot match a v2.24.0 self-check line.
+  - Do not change the egress floor, the allowed-endpoints rows or any credential-bearing step.
+  - >-
+    Before any merge, persona-verdict/code_reviewer from the verdict App must be success on the merge head; merge with
+    bin/venv-python -m scripts.session.merge_pr (rec-6287), never gh api merge.
+  - >-
+    The build PR also needs the operator's final-diff word (Decision 246 cl.4: security code no sidecar binds), asked
+    once with the PR link, naming the diff to scripts/personas/egress_*.py, config/persona_verdict_egress.yaml, the nine
+    uses lines and the three weakenings it carries (the deleted eth0 refusal, the dns_udp_azure loosening off Azure, the
+    retired record persona-verdict-egress-units); that word is the Decision 235 cl.1 read-back.
+context:
+  - >-
+    Decision-scout r3 FLAGS_FOUND, CITE [244, 267, 246]: 244 WARN (an exact pin is not a standing guard: step 1 no
+    longer graduates the pin node, step 2 runs it as one-time evidence); 246 WARN (security code: the build merge needs
+    the operator's final-diff word, constraint added); 267 WARN (the reversal removes the re-run job; this plan leaves it
+    inert and defers removal plus the gated Decision 267 note to rec-6369, listed in followon_recs); 235 NOTE (the
+    three weakenings are named in acceptance_criteria[1] and [3] and the scope; their read-back is the final-diff word).
+    r2 flagged the shard repoint (244), now a git mv retirement. Decisions triaged: 256 of 256. Roadmap items
+    intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 3/5.
+  - "closes_criteria is [] because this plan amends the text of met T4.32 c7 and closes no criterion; T4.32 c1 and c4 stay open."
+  - "Evidence: RCA /mnt/project-files/egress-floor-rca-2026-12-19/RCA.md; blind consult /mnt/project-files/harden-runner-repin/advisor-brief/ADVICE.md."
+  - >-
+    Vendor read 2026-12-19: agent v0.18.2 (c6d4cb03) firewall.go initDefaultInterface picks the lowest-metric default
+    route from /proc/net/route (fallback eth0) before the DNS servers start; harden-runner v2.24.0 and v2.24.1 both
+    install it (same checksum). v2.24.x tls-inspect treats any non-403 TLS-status answer as enabled and installs the
+    closed agent-ebpf, which the self-check's agent_binary case fails closed (availability residual, counted in step 7).
+    secure-registry stays off: no input and no policy store.
+  - >-
+    OPERATOR ANSWER 2026-12-19 23:59Z (decision card cmsg_013uUnYHc1Muc8Nd9vFP7qXyUYsweBfnVtkgxKqemQRNr4, question "Let
+    verdict jobs on AWS runners proceed once the fixed filter is pinned?"): "Allow, retire re-runs later". This is
+    constraints[2]'s operator word: the re-run job stays inert here and rec-6369 removes it. AWS HOST ADDRESSES (same
+    ruling): the floor
+    (scripts/personas/egress_floor.py DROP_V4, all IPv6) is destination-based and interface-agnostic for every uid but
+    root, so job steps lose 169.254.0.0/16, the private ranges and IPv6 on AWS as on Azure.
+  - >-
+    egress-control on AWS: of 40 recent probe runs, AWS-placed control jobs failed only on dns_udp_azure (e.g. job
+    140632810720); this plan fixes that. Azure raw_ip_other flakes belong to rec-6370.
+  - >-
+    Calibration: persona-dual-run.yaml reset_sources name no workflow pin or egress script, so no window restarts.
+    rec-5455 closes after this lands (its relevance gate read stale_target on a renamed file, so it is not bundled);
+    rec-6013 (Dependabot group) is separate and should land before v2.24.1 leaves cooldown on 2026-12-25.
+  - "Graduated shards kept: persona-verdict-fallback-run-guards (its node test_role_host_map_passed_to_container is untouched) and persona-verdict-egress-floor-units (it names the whole file tests/ci/test_persona_verdict_azure_openings.py, which stays green with the edited assertion). scripts/checks/misc/validate_persona_verdict_egress.py gains no import (docstring only)."
+  - >-
+    Overlapping unbuilt plans: PLAN-persona-chain-onto-resolver also scopes scripts/personas/egress_control.py and
+    tests/personas/test_egress_probe.py and names persona-verdict-egress-units as a kept shard; whichever builds second
+    rebases onto the first and, if this plan is first, drops that shard from its kept list (no shared lines expected:
+    this plan edits REPORTED, the dns_udp_azure assertion and the default_iface tests). Headroom:
+    tests/checks/misc/test_validate_persona_verdict_egress.py is 481/500 SLOC, so the new test stays within 15 lines;
+    .github/workflows/persona-verdict.yml is 495/500 and its edit is line-count neutral. Build rule (12n): if the new
+    node would push test_validate_persona_verdict_egress.py past 500 SLOC, put it in a sibling module
+    tests/checks/misc/test_validate_persona_verdict_egress_pin.py instead (a plan amendment adds the row); measure
+    persona-verdict.yml after the edit and stop if it is not 495 effective lines. docs/ROADMAP-PLATFORM.yaml defers to
+    validate_platform_roadmap's 10,000-line ceiling (config/structural_size_budgets.yaml), not the 500-line default; it
+    is about 9,280 lines and the c7 amendment is an in-line append that adds none (measure after the edit, stop if it rises).
+  - "red_overlap at plan write (2026-12-19 ~22:4xZ, main 40e68f5e): blocked by slo_breached rec-6361 (telemetry arrival red for PR 3076 session), shared paths none. Deferral rationale: rec-6361 is not this plan's repair and touches no scope file; its repair stays with its owner. The build re-runs red_overlap before merge."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:1ac41e9e6c6d75162aa1a6c023416f686c5976e9137580334da87568752bac11"
+  - gate: decision-scout
+    round: 2
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:8c2e7ae0d273be10aec0ec039f6608fcaa0898e6fc42086c8c92b899974c0424"
+  - gate: decision-scout
+    round: 3
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:698d14609f63d16dbf7f8a0449d62dc006dfc5a5aadeffdce53024012c9fc650"
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155975655860"
+    blocking: 4
+    nits: 5
+    findings:
+      - {id: "11:acceptance_criteria[1]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[1]", subject: "Criterion narrowed to the three probe modules; placement_rerun.py keeps default_iface as its inert signature until rec-6369", disposition: fixed}
+      - {id: "12b:infrastructure_dependencies", severity: blocking, origin: mechanical, anchor: "infrastructure_dependencies", subject: "Decision 79 asset-only deferral for data-pipeline recorded", disposition: fixed}
+      - {id: "6:constraints[2]", severity: blocking, origin: judgement, anchor: "constraints[2]", subject: "Keeping the inert re-run job past Decision 267's reversal is put to the operator: the plan does not merge until his card answer is quoted; remove-now amends the plan", disposition: fixed}
+      - {id: "12k:constraints[2]", severity: blocking, origin: judgement, anchor: "constraints[2]", subject: "Same remedy as 6:constraints[2]; the residual of the inert caller is stated in constraints[2]", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "Context says why closes_criteria is empty", disposition: applied-wording}
+      - {id: "12n:scope[tests/checks/misc/test_validate_persona_verdict_egress.py]", severity: nit, origin: mechanical, anchor: "scope[tests/checks/misc/test_validate_persona_verdict_egress.py]", subject: "Build rule added: sibling module past 500 SLOC; persona-verdict.yml measured at 495", disposition: applied-wording}
+      - {id: "12o:verification_plan[step=2].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[step=2].graduation_waiver_reason", subject: "Step 2 and step 3 waivers reworded: the pin node is standing and rec-6013 edits it", disposition: applied-wording}
+      - {id: "5d:verification_plan[step=7]", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "Expected and fix_if agree on the agent_binary residual and name the lines that prove acceptance_criteria[5]", disposition: applied-wording}
+      - {id: "5d:verification_plan[step=4]", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "Step 4 hashes config.go at v0.18.1 and v0.18.2 (byte-identical endpoint parser)", disposition: applied-wording}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/155981542886"
+    blocking: 0
+    nits: 6
+    findings:
+      - {id: "12n:scope[docs/ROADMAP-PLATFORM.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/ROADMAP-PLATFORM.yaml]", subject: "Roadmap headroom answer (10,000-line roadmap ceiling, in-line append) recorded in context", disposition: applied-wording}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "Context line stands; if the build closes an open T4.32 criterion it adds it to closes_criteria with an acceptance criterion", disposition: build-note}
+      - {id: "5d:verification_plan[step=4]", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "Step 4 lists the peeled tag line when present (v2.24.0 is a lightweight tag today)", disposition: applied-wording}
+      - {id: "5d:verification_plan[step=7]", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "Due-date branch with agent_binary FAILs and no PASS added to fix_if", disposition: applied-wording}
+      - {id: "12k:scope[ontheloop/verification_registry/entries/persona-verdict-egress-units.yaml]", severity: nit, origin: judgement, anchor: "scope[ontheloop/verification_registry/entries/persona-verdict-egress-units.yaml]", subject: "Step 3 sweeps the live registry for the retired check_id, excluding entries/deprecated/", disposition: applied-wording}
+      - {id: "6:constraints[2]", severity: nit, origin: judgement, anchor: "constraints[2]", subject: "The operator's card answer is quoted in context before the plan PR merges; remove-now amends the plan per the suggestion", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Run step 4 first; on any mismatch stop and report to the planner.
+  - >-
+    config/persona_verdict_egress.yaml: set filter.sha, filter.version and filter.agent_sha256 as the scope row says;
+    in the header comment replace "agent v0.18.1 linux amd64 release" with "agent v0.18.2 linux amd64 release (its rules
+    follow the default-route interface)".
+  - Move the nine harden-runner uses lines in the two workflows to "step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0".
+  - >-
+    scripts/personas/egress_probe.py: AGENT_SHA256 to the new digest; delete EXPECTED_IFACE, the default_iface CASES
+    row, _default_iface, its dispatch entry and main's UNSUPPORTED_PLACEMENT line. scripts/personas/egress_self_check.py:
+    SELF_CHECK_IDS drops default_iface, main's UNSUPPORTED_PLACEMENT line goes, docstring drops the eth0 clause.
+    scripts/personas/egress_control.py: REPORTED drops default_iface; main computes the expectation per case with
+    dns_udp_azure "reported" when egress_probe.placement()[0] != "Microsoft Corporation"; docstring follows.
+    scripts/checks/misc/validate_persona_verdict_egress.py: docstring "v0.18.1" to "v0.18.2".
+  - >-
+    Tests per the scope rows. test_self_check_does_not_refuse_a_non_eth0_default_route stubs placement to an enp39s0
+    route with every case refused and asserts main returns 0 and prints "EGRESS-SELF-CHECK PASS" and no default_iface
+    line. test_self_check_fails_when_the_filter_misses_the_default_route_interface stubs the same route with only
+    raw_ip_443 reached and asserts exit 1 and the last line "EGRESS-SELF-CHECK FAIL raw_ip_443".
+    test_control_reports_azure_dns_off_azure stubs vendor Amazon EC2 with dns_udp_azure refused and the rest reached
+    (vendor list ok) and asserts exit 0 and "case=dns_udp_azure expect=reported got=refused", then vendor Microsoft
+    Corporation with the same refusal and asserts exit 1.
+  - >-
+    docs/contracts/structural-assumptions.yaml SA-16: replace "agent v0.18.1 and eth0 (Azure; else the job stops)"
+    with "agent v0.18.2 filtering the default-route interface (Azure or AWS placement)"; add amendment_log row
+    {date: "<build date>", semantic_break: false, change_class: correction, summary: "PLAN-harden-runner-default-route-repin (rec-6364): SA-16 names agent v0.18.2 and the default-route interface."}.
+  - >-
+    docs/ROADMAP-PLATFORM.yaml T4.32 c7: append before the text's closing quote, after the last "]": " [Amendment
+    <build date>, PLAN-harden-runner-default-route-repin, rec-6364, the operator's 2026-12-19 ruling: PLACEMENT
+    superseded -- step-security/harden-runner v2.24.0 installs agent v0.18.2, which writes its rules for the interface
+    carrying the lowest-metric default route (eth0 if none is found), so the self-check no longer refuses a runner whose
+    default route is not eth0; a filter that misses the interface still fails the raw-IP and unlisted-name cases. AWS
+    HOST ADDRESSES -- on a runner GitHub placed on AWS, job steps lose the link-local block (instance metadata, the
+    link-local resolver, time sync), the private ranges and all IPv6 through the same floor rules as on Azure; root
+    services keep them. The automatic re-run of AWS-stopped jobs retires under rec-6369.]"
+  - >-
+    git mv ontheloop/verification_registry/entries/persona-verdict-egress-units.yaml
+    ontheloop/verification_registry/entries/deprecated/persona-verdict-egress-units.yaml (content unchanged).
+  - Run steps 1-3, push, open the build PR, then run step 5 on its head; then step 6 (full tier, backgrounded).
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results, the two step 5 job ids'
+rollback: >-
+  Revert the build PR: the old pin and the eth0 refusal return together, and persona-placement-rerun (untouched here)
+  resumes re-running AWS-stopped jobs.

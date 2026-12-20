@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from scripts.checks import _common
+from scripts.paths import role_rel
 
 from .conftest import (
     _commit_all,
@@ -43,7 +44,7 @@ def _base_repo(tmp_path: Path, slug: str, cid: str, rows: list[dict], known_red:
     _write_plan(repo, slug, _steps(cid))
     _write_registry(repo, rows)
     if known_red is not None:
-        path = repo / "config" / "agent" / "verification_registry" / "known_red.yaml"
+        path = repo / role_rel("known_red")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
             yaml.safe_dump({"schema_version": 1, "entries": [{"check_id": k, "owner_rec": "rec-1"} for k in known_red]}),

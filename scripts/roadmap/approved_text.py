@@ -216,7 +216,7 @@ def _landing_ok(
     changed = set((_git_out(root, "diff", "--name-only", f"{sha}^", sha) or "").split())
     if not changed & (scope - set(files) - {plan_rel, sidecar_rel(slug)}):
         return False
-    if _plan_doc_at(plan_rel, root, sha).get("implementation_declared") is True:
+    if _plan_doc_at(plan_rel, root, f"{sha}^").get("implementation_declared") is True:
         return False
     text = _git_show(sha, sidecar_rel(slug), root)
     try:

@@ -463,54 +463,51 @@ def test_placement_is_unknown_or_empty_when_nothing_is_readable(monkeypatch: pyt
     assert P.placement()[1] == ""
 
 
-def test_default_iface_is_reached_unless_the_interface_is_eth0(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    assert P.attempt(_case("default_iface")) is False
-    _stub_placement(monkeypatch, tmp_path, _route("ens5"))
-    assert P.attempt(_case("default_iface")) is True
-    _stub_placement(monkeypatch, tmp_path / "none", None)
-    assert P.attempt(_case("default_iface")) is True
-
-
 def test_probe_main_prints_the_placement_first(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     _patch_attempts(monkeypatch, {"listed"})
     assert P.main([]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "EGRESS-PLACEMENT vendor=Microsoft Corporation iface=eth0"
-    assert "EGRESS-PROBE case=default_iface expect=refused got=refused" in lines
 
 
-def test_probe_main_stops_as_unsupported_placement(
+def test_self_check_does_not_refuse_a_non_eth0_default_route(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    _stub_placement(monkeypatch, tmp_path, _route("ens5"), "Amazon EC2")
-    _patch_attempts(monkeypatch, {"listed", "default_iface"})
-    assert P.main([]) == 1
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "EGRESS-PLACEMENT vendor=Amazon EC2 iface=ens5"
-    assert lines[-2] == "EGRESS-PROBE UNSUPPORTED_PLACEMENT iface=ens5" and lines[-1] == "EGRESS-PROBE FAIL default_iface"
-
-
-def test_self_check_default_iface_is_second() -> None:
-    assert egress_self_check.SELF_CHECK_IDS[:2] == ("agent_binary", "default_iface")
-
-
-def test_self_check_stops_as_unsupported_placement_when_default_iface_is_reached(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    _stub_placement(monkeypatch, tmp_path, _route("ens5"))
-    real = P.attempt
-    monkeypatch.setattr(P, "attempt", lambda case: real(case) if case[0] == "default_iface" else False)
-    assert egress_self_check.main([]) == 1
+    _stub_placement(monkeypatch, tmp_path, _route("enp39s0"), "Amazon EC2")
+    _patch_attempts(monkeypatch, set())
+    assert egress_self_check.main([]) == 0
     out = capsys.readouterr().out
-    assert "EGRESS-SELF-CHECK UNSUPPORTED_PLACEMENT iface=ens5" in out
-    assert out.rstrip().endswith("EGRESS-SELF-CHECK FAIL default_iface")
+    assert "EGRESS-PLACEMENT vendor=Amazon EC2 iface=enp39s0" in out
+    assert out.rstrip().endswith("EGRESS-SELF-CHECK PASS") and "default_iface" not in out
 
 
-def test_control_reports_the_placement_and_never_fails_on_default_iface(
+def test_self_check_fails_when_the_filter_misses_the_default_route_interface(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    _control(monkeypatch, _all_but("agent_binary", "ipv6", "default_iface"), ["ghcr.io"], tmp_path)
+    _stub_placement(monkeypatch, tmp_path, _route("enp39s0"), "Amazon EC2")
+    _patch_attempts(monkeypatch, {"raw_ip_443"})
+    assert egress_self_check.main([]) == 1
+    assert capsys.readouterr().out.rstrip().endswith("EGRESS-SELF-CHECK FAIL raw_ip_443")
+
+
+def test_control_reports_the_placement_first(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _control(monkeypatch, _all_but("agent_binary", "ipv6"), ["ghcr.io"], tmp_path)
     assert egress_control.main([]) == 0
     out = capsys.readouterr().out
-    assert out.splitlines()[0].startswith("EGRESS-PLACEMENT ")
-    assert "EGRESS-CONTROL case=default_iface expect=reported got=refused" in out
+    assert out.splitlines()[0].startswith("EGRESS-PLACEMENT ") and "default_iface" not in out
+
+
+def test_control_reports_azure_dns_off_azure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    reached = _all_but("agent_binary", "ipv6", "dns_udp_azure")
+    _stub_placement(monkeypatch, tmp_path / "aws", _route("enp39s0"), "Amazon EC2")
+    _control(monkeypatch, reached, ["ghcr.io"], tmp_path)
+    assert egress_control.main([]) == 0
+    assert "case=dns_udp_azure expect=reported got=refused" in capsys.readouterr().out
+    _stub_placement(monkeypatch, tmp_path / "azure", _route("eth0"), "Microsoft Corporation")
+    assert egress_control.main([]) == 1
+    _stub_placement(monkeypatch, tmp_path / "none", _route("eth0"), None)
+    assert egress_control.main([]) == 1

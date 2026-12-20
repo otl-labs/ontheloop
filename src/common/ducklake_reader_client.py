@@ -34,6 +34,7 @@ from src.common.event_usage_fields import (
     TOOL_USE_FIELDS,
     TREE_ROLLUP_FIELDS,
 )
+from src.common.ops_verbs_transport import TRANSPORT_ENV, api_transport  # noqa: F401 -- TRANSPORT_ENV is re-exported
 
 logger = logging.getLogger(__name__)
 
@@ -48,22 +49,10 @@ _DUCKLAKE_READER_FUNCTION_NAME = "agent-platform-ducklake-reader"
 _DUCKLAKE_READER_SSM_PATH = "/agent-platform/ducklake/reader_url"
 _DUCKLAKE_WRITER_SSM_PATH = "/agent-platform/ducklake/writer_url"
 
-# Transport switch (PLAN-agent-proxy-signed-access): the agent proxy signs only amazonaws.com hosts, so an agent
-# environment sets execute_api and reads through plan A's REST API; unset or function_url keeps the Function URLs.
-TRANSPORT_ENV = "OTL_OPS_VERBS_TRANSPORT"
+# Transport switch (PLAN-agent-proxy-signed-access): read through the settings loader in src/common/ops_verbs_transport.py.
 API_URL_PARAMETER_PREFIX = "/agent-platform/ducklake/api_url/"
 _API_HOST_RE = re.compile(r"^https://[^/.]+\.execute-api\.([a-z0-9-]+)\.amazonaws\.com(?:/|$)")
 _FUNCTION_URL_HOST_RE = re.compile(r"^https://[^/.]+\.lambda-url\.([a-z0-9-]+)\.on\.aws(?:/|$)")
-
-
-def api_transport(env: Any = os.environ) -> bool:
-    """True when TRANSPORT_ENV selects the execute-api path; ValueError for an unknown value (never at import)."""
-    value = env.get(TRANSPORT_ENV)
-    if value in (None, "", "function_url"):
-        return False
-    if value == "execute_api":
-        return True
-    raise ValueError(f"{TRANSPORT_ENV} must be 'execute_api' or 'function_url' (or unset); got {value!r}")
 
 
 def signing_scope(url: str, default_region: str) -> tuple[str, str]:

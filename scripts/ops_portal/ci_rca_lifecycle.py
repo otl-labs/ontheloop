@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -26,6 +25,12 @@ from scripts.checks.verification import proof_file
 from scripts.history_scrub.commit_map import CommitMap
 from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, derive_ci_rca_priority, preventive_deficiency
 from scripts.ops_portal.closure_gate import changed_files, closure_stamps_applicable, confirmed_repair_track
+from scripts.ops_portal.closure_refusal import (
+    ESCAPE_CLOSURE_REFUSAL_MARKER,
+    mirror_refusal_to_step_summary,
+    report_closure_refusal,
+    report_transport_error,
+)
 from scripts.ops_portal.trailer_closure_gate import merge_leg_refuses
 from scripts.paths import current
 
@@ -33,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 # Decision 155-shaped marker (mirrors decisions.py::_ORPHAN_GUARD_TRANSIENT_MARKER): distinct,
 # greppable, and mirrored to $GITHUB_STEP_SUMMARY when set.
-_ESCAPE_CLOSURE_REFUSAL_MARKER = "[REC-AUTOCLOSE] Decision 186 closure refusal"
+_ESCAPE_CLOSURE_REFUSAL_MARKER = ESCAPE_CLOSURE_REFUSAL_MARKER
 
 # Merge-leg refusal markers (rec-3775 / rec-3901): two DISTINCT constants, never one shared with
 # each other or with _ESCAPE_CLOSURE_REFUSAL_MARKER above, so a future shift to true merge
@@ -393,15 +398,7 @@ def compute_escape_class(failed_nodeid: str, selection_manifest: dict) -> str:
     return _ESCAPE_UNKNOWN_DATA_EDGE
 
 
-def _mirror_refusal_to_step_summary(heading: str, marker: str) -> None:
-    """Best-effort mirror to $GITHUB_STEP_SUMMARY (Decision 155 shape) -- never raises; a CI-only
-    convenience, absent in a local run where the env var is unset. `heading` is parametrised
-    (never hardcoded) so a caller's refusal shape is never mislabelled as another caller's."""
-    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if not summary_path:
-        return
-    with open(summary_path, "a", encoding="utf-8") as f:  # noqa: PTH123 -- mirrors decisions.py:183's precedent
-        f.write(f"\n## {heading}\n\n{marker}\n")
+_mirror_refusal_to_step_summary = mirror_refusal_to_step_summary
 
 
 def close_recs_from_trailer(
@@ -509,9 +506,9 @@ def close_recs_from_trailer(
             )
             print(f"rec-autoclose: closed {rec_id}")
         except ClosureArtifactRequired as exc:
-            marker = f"{_ESCAPE_CLOSURE_REFUSAL_MARKER}: {rec_id} left OPEN -- {exc}"
-            print(marker)
-            _mirror_refusal_to_step_summary(_ESCAPE_CLOSURE_REFUSAL_MARKER, marker)
+            report_closure_refusal(
+                rec_id, exc, fix, verdicts.get(rec_id), existing, lambda r, s: stamp_fixed_by_sha(r, s, profile=profile)
+            )
             continue
         except AcceptanceVerdictRefused as exc:
             marker = f"{_ACCEPTANCE_VERDICT_REFUSAL_MARKER}: {rec_id} left OPEN -- {exc}"
@@ -522,7 +519,7 @@ def close_recs_from_trailer(
             print(f"rec-autoclose: WARN {rec_id} not found in portal ({exc}) -- skipping")
             continue
         except Exception as exc:  # noqa: BLE001 -- deliberately broad: any non-gate failure still exits 1
-            print(f"rec-autoclose: ERROR closing {rec_id}: {exc}", file=sys.stderr)
+            report_transport_error(rec_id, exc, fix, verdicts.get(rec_id), existing, run_url, commit_sha)
             exit_code = 1
             continue
 

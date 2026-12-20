@@ -187,10 +187,9 @@ def test_folder_role_join_to_own_role_counts(tmp_path: Path, spelling: str) -> N
 REPLACED = {
     "agents": "config/agents.yaml",
     "arrival": "config/telemetry/arrival.yaml",
-    "aws_region": "config/aws-region",
     "capture": "config/telemetry/capture.yaml",
     "ci_rca_coverage": "ontheloop/ci_rca/coverage.yaml",
-    "ci_rca_taxonomy": "config/ci_rca_taxonomy.yaml",
+    "ci_rca_taxonomy_instance": "ontheloop/ci_rca/taxonomy.yaml",
     "composite_action_body_baseline": "config/composite_action_body_baseline.yaml",
     "config_personal": "config/config.personal.yaml",
     "cost_reconciliation": "config/agent/cost_reconciliation.yaml",
@@ -225,6 +224,9 @@ def test_roles_resolve_to_replaced_literals() -> None:
     detectors = role("sensitive_value_detectors").relative_to(release_root()).as_posix()
     assert detectors == "config/sensitive_value_detectors.yaml"
     assert role_table()["sensitive_value_detectors"].root == "release"
+    taxonomy = role("ci_rca_taxonomy").relative_to(release_root()).as_posix()
+    assert taxonomy == "config/ci_rca/taxonomy.yaml"
+    assert role_table()["ci_rca_taxonomy"].root == "release"
 
 
 def _homes(node: Any) -> list[str]:
@@ -245,7 +247,8 @@ def test_current_homes_name_roles() -> None:
     body = yaml.safe_load((_REPO / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"))
     settings = body["files"]["project_file"]
     instance = settings.rsplit("/", 1)[0] + "/"
-    homes = sorted({h for h in _homes(body) if h != settings and h.startswith(("config/", instance))})
+    clone = body["files"]["local_root"].rstrip("/") + "/config.yaml"
+    homes = sorted({h for h in _homes(body) if h not in (settings, clone) and h.startswith(("config/", instance))})
     rels = {role_rel(r.name).rstrip("/") for r in role_table().values() if r.root in ("project", "instance")}
     assert homes and [h for h in homes if h.rstrip("/") not in rels] == []
 

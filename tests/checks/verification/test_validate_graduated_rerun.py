@@ -12,9 +12,16 @@ from scripts.checks import registry
 from scripts.checks.verification import validate_graduated_rerun as rerun
 from scripts.checks.verification.validate_known_red_shrinks import known_red_rel
 from scripts.verification_graduation import shard_path_for
+from tests.fixtures.project_root import make_fixture_project
 
 GREEN = ["bash", "-c", "exit 0"]
 RED = ["bash", "-c", "echo boom-output >&2; exit 1"]
+
+
+@pytest.fixture
+def tmp_path(tmp_path: Path) -> Path:
+    """Each root is a fixture project: the loader reads the registry role, which resolves from the project."""
+    return make_fixture_project(tmp_path)
 
 
 def _record(root: Path, check_id: str, command: list[str] | None = None, **extra: object) -> None:

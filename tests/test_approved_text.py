@@ -336,11 +336,19 @@ def test_a_corrupt_sidecar_at_c_gives_no_landing(tmp_path, monkeypatch) -> None:
     assert _landed(repo)[1] == {}
 
 
-def test_a_plan_declared_at_c_gives_no_landing(tmp_path, monkeypatch) -> None:
+def test_landing_commit_may_also_declare_implementation(tmp_path, monkeypatch) -> None:
     repo = _landed_repo(tmp_path, monkeypatch)
-    _commit(repo, {"doc.md": LANDED_DONE, "src.py": "1\n", PLAN_REL: _plan_text(["doc.md", "src.py", PLAN_REL], True)})
-    _commit(repo, {PLAN_REL: _plan_text(["doc.md", "src.py", PLAN_REL])}, "undeclare")
-    assert _landed(repo)[1] == {}
+    sha = _commit(repo, {"doc.md": LANDED_DONE, "src.py": "1\n", PLAN_REL: _plan_text(["doc.md", "src.py", PLAN_REL], True)})
+    messages, landed = _landed(repo)
+    assert messages == [] and landed == {"doc.md": sha}
+
+
+def test_a_plan_declared_before_c_gives_no_landing(tmp_path, monkeypatch) -> None:
+    repo = _landed_repo(tmp_path, monkeypatch)
+    _commit(repo, {PLAN_REL: _plan_text(["doc.md", "src.py", PLAN_REL], True)}, "declare")
+    _commit(repo, {"doc.md": LANDED_DONE, "src.py": "1\n"}, "apply")
+    messages, landed = _landed(repo)
+    assert landed == {} and any("no landing commit" in m for m in messages)
 
 
 def test_c_changing_only_bound_files_gives_no_landing(tmp_path, monkeypatch) -> None:

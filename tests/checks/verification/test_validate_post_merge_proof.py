@@ -322,3 +322,25 @@ def test_changed_plan_with_unchanged_own_rec_read_step_passes(tmp_path, monkeypa
     fx.write(repo, pr.PLAN, yaml.safe_dump(plan, sort_keys=False))
     pr.commit(repo, "change another field")
     assert not [e for e in _run(repo, [pr.PLAN]) if "step 2" in e]
+
+
+def test_done_invariant_reads_all_flips_in_one_git_log_without_pure_yaml(tmp_path, monkeypatch):
+    repo, build = pr.make_built_repo(tmp_path, monkeypatch)
+    pmp = _mod("verification.post_merge_proof")
+    proof_file = _mod("verification.proof_file")
+    check = _check()
+    pr.write_proof(repo, build, [pr.row(1, "PASS", sha=build)])
+    pr.commit(repo, "proof")
+    base = check._done_invariant(repo, "HEAD")
+    calls = []
+    real = pmp._git
+    monkeypatch.setattr(pmp, "_git", lambda root, *a: calls.append(a) or real(root, *a))
+    parsed = proof_file.parse((repo / pr.PROOF).read_text(encoding="utf-8"))[0]
+    monkeypatch.setattr(proof_file, "parse", lambda _text: (parsed, None))
+
+    def boom(*_a, **_k):
+        raise AssertionError("pure loader used")
+
+    monkeypatch.setattr(yaml, "safe_load", boom)
+    assert check._done_invariant(repo, "HEAD") == base
+    assert len([c for c in calls if c[0] == "log" or "log" in c[:4]]) == 1

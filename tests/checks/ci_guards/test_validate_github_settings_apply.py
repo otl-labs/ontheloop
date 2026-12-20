@@ -11,6 +11,7 @@ import yaml
 
 from scripts.checks.ci_guards import _manifest
 from scripts.checks.ci_guards import validate_github_settings_apply as v
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 _ROOT = Path(__file__).resolve().parents[3]
 _SETTINGS = v.SETTINGS_TF
@@ -311,7 +312,7 @@ def test_unparseable_input_fails_closed(monkeypatch) -> None:
 
 
 def test_ci_rca_taxonomy_row() -> None:
-    data = yaml.safe_load((_ROOT / "config" / "ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+    data = load_taxonomy()
     assert "validate_github_settings_apply" in str(data)
 
 
@@ -322,7 +323,7 @@ def test_environment_taxonomy_apply_gating_names_the_ci_apply() -> None:
 
 
 def test_ci_rca_taxonomy_workflow_row() -> None:
-    data = yaml.safe_load((_ROOT / "config" / "ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+    data = load_taxonomy()
     assert data["workflows"]["terraform-github-apply"]["tier"] == "not_a_gate"
     assert data["workflows"]["terraform-github-apply"]["ci_rca"] == "excluded"
 

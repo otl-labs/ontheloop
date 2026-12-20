@@ -5,11 +5,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.ops_governance import _manifest
 from scripts.checks.ops_governance import validate_recs_read_topology as topology
+from scripts.ci_rca.taxonomy import load_taxonomy
 
 CLEAN_CLIENT = """from typing import Protocol
 
@@ -296,5 +296,5 @@ class TestRegistration:
         assert "validate_recs_read_topology" in [s.name for s in registry.full_sequence()]
 
     def test_taxonomy_row(self) -> None:
-        taxonomy = yaml.safe_load((_common.ROOT / "config" / "ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+        taxonomy = load_taxonomy()
         assert taxonomy["function_to_category"]["validate_recs_read_topology"] == "code_regression"

@@ -21,7 +21,7 @@ ENTRIES: tuple[Entry, ...] = (
             *CHECKS_TOP_GLOBS,
             "scripts/ci/**",
             "scripts/ci_rca/**",
-            "config/ci_rca_taxonomy.yaml",
+            "ontheloop/ci_rca/taxonomy.yaml",
         ),
         full_segment="full_after_lint",
     ),
@@ -495,7 +495,8 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             ".github/**",
             "terraform/**",
-            "config/aws-region",
+            "ontheloop/project.yaml",
+            "docs/contracts/project-configuration.yaml",
             "scripts/checks/ci_guards/validate_project_region.py",
             *CHECKS_TOP_GLOBS,
         ),

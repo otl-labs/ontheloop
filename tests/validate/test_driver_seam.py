@@ -24,6 +24,7 @@ import pytest
 
 from scripts import verification_graduation
 from scripts.checks import registry
+from scripts.paths import role_rel
 from tests.fixtures.pre_sequence_stub import UnknownStepError, select_steps
 from tests.fixtures.validate_module import _validate
 
@@ -40,7 +41,7 @@ IN_SCOPE_PATHS = frozenset(
         "tests/validate/test_manifest_isolation.py",
         "tests/checks/roadmap/test_check_graduation_guard.py",
         "tests/test_ci_claude_p_retry.py",
-        "config/agent/verification_registry/entries/",
+        role_rel("verification_registry") + "entries/",
         # Decision 169 (PLAN-validate-facade-manifest-dispatch): this plan's own scope, PLUS
         # scripts/checks/_common.py -- a guard_target of graduated rows this PR touches but not
         # itself a scope row -- PLUS tests/validate/test_scaffold_gates.py, which PR1 omitted.

@@ -167,3 +167,11 @@ def test_registered_check_fails_closed_when_inputs_are_unreadable(monkeypatch: p
     failed: list[str] = []
     v.validate_bootstrap_apply(failed)
     assert failed == ["bootstrap-apply: inputs unreadable, so no predicate ran"]
+
+
+def test_region_change_still_triggers_bootstrap() -> None:
+    from fnmatch import fnmatch
+
+    pinned = "terraform/bootstrap/variables.tf"
+    assert any(fnmatch(pinned, glob) for glob in v.PUSH_PATHS)
+    assert not any(path.endswith("/aws-region") for path in v.PUSH_PATHS)

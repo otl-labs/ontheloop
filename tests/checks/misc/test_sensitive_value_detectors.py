@@ -10,6 +10,7 @@ import yaml
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks.misc import sensitive_value_corpus as corpus
 from scripts.checks.misc import sensitive_value_detectors as det
+from scripts.ci_rca.taxonomy import load_taxonomy
 from src.sensitive_values import CLASSES, DetectorClass
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -272,7 +273,7 @@ def test_marker_token_declared() -> None:
 
 
 def test_checks_have_taxonomy_rows() -> None:
-    taxonomy = yaml.safe_load((ROOT / "config/ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))["function_to_category"]
+    taxonomy = load_taxonomy()["function_to_category"]
     assert taxonomy["validate_detector_ratchet"] == "code_regression"
     assert taxonomy["validate_detector_registry_edits"] == "code_regression"
 

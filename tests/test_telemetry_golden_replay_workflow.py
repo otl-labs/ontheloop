@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from scripts.ci_rca.taxonomy import load_taxonomy
 from scripts.convergence_health.sensor_liveness import cron_period_seconds
 from scripts.telemetry_capture import read_route
 
@@ -66,7 +67,7 @@ def test_permissions_role_masking_and_checkout() -> None:
     assert "role-session-name" not in assume["with"]
 
     # rec-4067: a default-ref checkout + the aws-region action run BEFORE the head_sha checkout,
-    # since that checkout's commit may predate config/aws-region (as in ci-rca.yml).
+    # since that checkout's commit may predate the region's settings-file entry (as in ci-rca.yml).
     step0, step1, step2 = steps[0], steps[1], steps[2]
     step0_with = step0.get("with", {})
     assert str(step0.get("uses", "")).startswith("actions/checkout")
@@ -94,7 +95,7 @@ def test_it_never_applies_deploys_or_dispatches() -> None:
 
 
 def test_the_workflow_name_keys_the_taxonomy_row() -> None:
-    taxonomy = yaml.safe_load((ROOT / "config" / "ci_rca_taxonomy.yaml").read_text(encoding="utf-8"))
+    taxonomy = load_taxonomy()
     rows = next(v for v in taxonomy.values() if isinstance(v, dict) and "telemetry-golden-replay" in v)
     row = rows["telemetry-golden-replay"]
     assert (row["tier"], row["ci_rca"]) == ("not_a_gate", "excluded") and _doc()["name"] == "telemetry-golden-replay"
