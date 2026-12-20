@@ -581,6 +581,7 @@ class TestWordingCheckRecord:
         monkeypatch.setattr(approved_text, "load_sidecar", lambda slug, root: object())
         monkeypatch.setattr(approved_text, "digest", lambda sidecar: "the-digest")
         states = {"added": "the-digest", "changed": "the-digest", "unchanged": None, "absent": None, "deleted": None}
+        monkeypatch.setattr(module, "_has_sidecar", lambda slug: True)
         for state, expected in states.items():
             monkeypatch.setattr(approved_text, "sidecar_state", lambda slug, root, base, s=state: s)
             assert module._changed_sidecar_digest("x", "base") == expected

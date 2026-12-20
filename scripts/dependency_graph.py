@@ -21,7 +21,7 @@ import ast
 import json
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -229,11 +229,9 @@ def _patch_string_module_targets(nodes: Iterable[ast.AST], graph: nx.DiGraph) ->
     return targets
 
 
-def _build_graph(root: Path, granularity: str) -> nx.DiGraph:
-    """Construct the graph for an already-resolved repo root (see build_graph for semantics)."""
-    graph: nx.DiGraph = nx.DiGraph()
-
-    py_files: list[tuple[Path, str]] = []
+def _module_files(root: Path) -> list[tuple[Path, str]]:
+    """Every first-party (file, module) pair under _SEARCH_DIRS, in graph-build order."""
+    found: list[tuple[Path, str]] = []
     for search_dir in _SEARCH_DIRS:
         sdir = root / search_dir
         if not sdir.is_dir():
@@ -241,17 +239,61 @@ def _build_graph(root: Path, granularity: str) -> nx.DiGraph:
         for py_file in sorted(sdir.rglob("*.py")):
             mod = _file_to_module(py_file, root)
             if mod:
-                graph.add_node(mod, kind="module")
-                py_files.append((py_file, mod))
+                found.append((py_file, mod))
+    return found
+
+
+def _import_targets(py_file: Path, mod: str, root: Path, nodes: list[ast.AST], known: Iterable[str]) -> list[str]:
+    """The first-party imports of py_file that are known modules other than mod, in extraction order."""
+    return [m for m in _imports_for_file(py_file, root, nodes) if m in known and m != mod]
+
+
+def reachable_import_view(
+    repo_root: Path, seeds: Iterable[str], skip: Mapping[str, Iterable[str]] | None = None
+) -> nx.DiGraph:
+    """Import-kind edges only for the modules reachable from `seeds`; every module is still a node.
+
+    Parses only the reached files. An edge mod -> target listed in skip[mod] is kept but not walked past.
+    """
+    root = repo_root.resolve()
+    files = _module_files(root)
+    known = {mod for _f, mod in files}
+    paths = {mod: py_file for py_file, mod in files}
+    graph: nx.DiGraph = nx.DiGraph()
+    graph.add_nodes_from(sorted(known), kind="module")
+    seen: set[str] = set()
+    stack = [s for s in seeds if s in known]
+    while stack:
+        mod = stack.pop()
+        if mod in seen:
+            continue
+        seen.add(mod)
+        nodes = _walk_file(paths[mod])
+        if nodes is None:
+            continue
+        blocked = set((skip or {}).get(mod, ()))
+        for target in _import_targets(paths[mod], mod, root, nodes, known):
+            graph.add_edge(mod, target, kind=EDGE_KIND_IMPORT)
+            if target not in blocked:
+                stack.append(target)
+    return graph
+
+
+def _build_graph(root: Path, granularity: str) -> nx.DiGraph:
+    """Construct the graph for an already-resolved repo root (see build_graph for semantics)."""
+    graph: nx.DiGraph = nx.DiGraph()
+
+    py_files = _module_files(root)
+    for _py_file, mod in py_files:
+        graph.add_node(mod, kind="module")
 
     entry_points: set[str] = set()
     for py_file, mod in py_files:
         nodes = _walk_file(py_file)
         if nodes is None:
             continue
-        for imported_mod in _imports_for_file(py_file, root, nodes):
-            if imported_mod in graph and imported_mod != mod:
-                graph.add_edge(mod, imported_mod, kind=EDGE_KIND_IMPORT)
+        for imported_mod in _import_targets(py_file, mod, root, nodes, graph):
+            graph.add_edge(mod, imported_mod, kind=EDGE_KIND_IMPORT)
         # Soundness patch (ii): union string-constant module edges (mock.patch targets etc.).
         # `not has_edge` keeps an already-tagged import edge as kind="import" -- a module that
         # both imports X and names "X.attr" in a string must not lose X from the import-only view.
