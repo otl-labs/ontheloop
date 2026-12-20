@@ -32,7 +32,8 @@ scope:
       --no-alarms --assert-zero-mismatches" (tokens distinct from --assert-zero and --assert-green, so rec-6344's
       one-token-per-source rule holds). security_detector_stale gains ["bin/venv-python -m scripts.ci.security_detector_probe
       --assert-healthy"]; cost_reconciliation gains ["bin/venv-python -m scripts.cost_reconciliation --assert-clear"].
-      Every prefix carries its read-only flag (--no-alarms) ahead of the token. No canonical_id changes.
+      The three telemetry_verify prefixes carry their read-only flag (--no-alarms) ahead of the token; the security and
+      cost assert modes never file or write, so they need none. No canonical_id changes.
   - file: tests/checks/ops_governance/test_check_source_registry.py
     action: Modify
     purpose: >-
@@ -130,7 +131,9 @@ scope:
       TestAssertClear: test_clear_key_exits_zero, test_tripped_key_exits_one, test_no_snapshot_is_unmeasurable,
       test_month_mismatch_or_unknown_key_is_unmeasurable, test_discrepancy_without_telemetry_is_unmeasurable,
       test_refuses_writer_flags, test_output_has_no_figures, test_probe_and_reconcile_share_alarm_conditions. It is the
-      module's mirror test, so the coverage gate measures the probe here (367 SLOC; the additions stay under 500).
+      module's mirror test, so the coverage gate measures the probe here (367 SLOC; the additions stay under 500). The
+      six existing build_rec_fields(...) calls in this file (TestReconcileDedupe and neighbours) drop their snapshot_path
+      argument with scope[12]'s signature change; rule-grammar-advisory-leg.yaml (kept shard) runs one of them.
   - file: tests/ops_portal/test_acceptance_closable.py
     action: Modify
     purpose: >-
@@ -284,14 +287,15 @@ constraints:
   - "Both sibling builds are on main (rec-6344 #3127, rec-6345 #3136): registered_probe, SELF_CLOSING_SITES, the 19-probe count and the 23-row table exist. The build recounts each before editing; a different start stops the build as a plan defect, never a silent re-pin."
   - "Every registry read goes through registered_probe; no direct open of source_registry.yaml, no fallback literal."
   - "Every probe is read-only: no portal write, no file_rec/update_rec, no reader read for the cost probe, no S3 or warehouse write. A probe that cannot measure exits 2 and says UNMEASURABLE; it never reads absence or a read error as clear."
-  - "Stored recs are not rewritten: --assert-zero keeps working for the 11 open telemetry_verify recs that store it; no open cost or security rec exists."
+  - "Stored recs are not rewritten: --assert-zero keeps working for the 11 open telemetry_verify recs that store it; no open cost or security rec exists. Both counts are warehouse reads at plan time: re-measure them at build start (rec_episode.find_recs) and record them in the report; no plan change is owed if they hold."
   - "No new source, no change to the closable rule or its binding (rec-6322), no workflow edit (cost-reconciliation.yml, security-detector-liveness.yml, telemetry workflows stay as they are)."
   - "Decision 293: no new boto3 import. security_detector_probe.py keeps its existing legacy-exception boto3 use; cost_reconciliation.py gains none (the probe evaluates a file it is given)."
-  - "SLOC: scripts/telemetry_capture/verify.py (498) must not grow; measured with validate_sloc_limits (bin/venv-python -m scripts.validate --pre). Crossing 500 stops the build as a plan defect, never a budget raise."
+  - "SLOC: scripts/telemetry_capture/verify.py (498) must not grow (expected <= 498: acceptance_for's 5-SLOC body becomes 3-4 SLOC); measured with validate_sloc_limits (bin/venv-python -m scripts.validate --pre). Crossing 500 stops the build as a plan defect, never a budget raise."
   - "No rescue agents or workaround loops (Decision 55)."
-  - "Decision 244 cl.4 deferral: both exact-count records (machine-filer-acceptance-closable, registered-probe-helper) keep their count form here; rec-6400, which empties PENDING_FILERS, moves both to non-count claims."
+  - "Decision 244 cl.4 deferral: both exact-count records (machine-filer-acceptance-closable, registered-probe-helper) keep their count form here; rec-6400, which empties PENDING_FILERS, moves both to non-count claims; the build report and closure note name rec-6400 as owner of that residual."
 context:
   - "Decision-scout round 1 FLAGS_FOUND, NOTE only: Decision 244 cl.4 (two exact-count records re-pinned; deferred to rec-6400 in constraints, now cited) and Decision 256 cl.3 (the security acceptance keeps the trailing --profile agent_platform_admin token; disposition below). CITE: Decisions 103, 201, 244, 293, 301. RELATED: 55, 235, 181, 128, 88, 84, 210, 290, 61, 262, 288, 132, 189."
+  - "Cost acceptance is unmeasurable by design until rec-6401: bin/venv-python -m scripts.cost_reconciliation --assert-clear <key> with no snapshot exits 2, so the trailer gate refuses it (fails/unmeasurable, never a wrong close); the monthly workflow's update_rec stays the only cost-rec closer meanwhile (the fail-open residual rec-3999 owns). Exit 2 there is expected, not a regression."
   - "Decision-scout round 2 NO_FLAGS (both round-1 NOTEs closed). Decisions triaged: 256 of 256. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 3/5."
   - "Security acceptance and Decision 256 cl.3 (no agent environment holds an admin identity): the --profile agent_platform_admin trailing token is carried forward unchanged from main (security_detector_probe.py build_rec_fields), not created here. The probe's SNS and STS reads are outside the session user's grants, so the stored acceptance is run only by the operator in an ADMIN session or CloudShell, as today; an agent session or the no-network trailer sandbox gets exit 2 (refusal), never a close. The scheduled workflow (its own CI identity) stays the sensor. Narrowing the probe to session-user grants is out of scope."
   - "Split (2026-12-20, operator card 'Split the last writer acceptance plan into two plans?', answer 'Two plans, in order'): rec-6346 -> rec-6399 (this plan, C1) then rec-6400 (C2). 'Write the plan' for rec-6321's three plans given 2026-12-18 14:05Z. Approach and blind consult (Fable): project shared folder writer-acceptance/rec-6346 (APPROACH.md, advisor-brief/ADVICE.md)."
@@ -307,6 +311,20 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:47e562e934634bc6125574550d80a7e0a92aac293e884a33f9cc4cdbdd3a8cf5"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:b048628aefd0ec3a00158bb77fc3da927f782acc3e1719ab970cfb18bca8d501"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156307611308
+    findings:
+      - {id: "5d:scope[13]", severity: nit, origin: mechanical, anchor: "scope[13]", subject: "six existing build_rec_fields calls drop snapshot_path with scope[12]", disposition: applied-wording}
+      - {id: "5d:scope[0]", severity: nit, origin: mechanical, anchor: "scope[0]", subject: "only the three telemetry_verify prefixes carry --no-alarms", disposition: applied-wording}
+      - {id: "5d:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[4]", subject: "re-measure the open-rec counts at build start and record them", disposition: applied-wording}
+      - {id: "12n:scope[3]", severity: nit, origin: mechanical, anchor: "scope[3]", subject: "verify.py expected <= 498 SLOC after the edit", disposition: applied-wording}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations[7]", subject: "each graduated record's own command asserts its count; the build re-runs both after VP 1 and VP 6 re-runs them", disposition: build-note}
+      - {id: "10:scope[12]", severity: nit, origin: judgement, anchor: "scope[12]", subject: "cost acceptance exits 2 by design until rec-6401; context line added", disposition: applied-wording}
+      - {id: "6:constraints[8]", severity: nit, origin: judgement, anchor: "constraints[8]", subject: "report and closure note name rec-6400 as owner of the count-form residual", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
