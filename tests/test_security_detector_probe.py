@@ -286,3 +286,53 @@ def test_rec_fields_pass_the_portal_gate() -> None:
     fields = dict(probe.build_rec_fields(["x"]))
     _derive_computed_fields(fields)
     assert_portal_gate_clean("ops_recommendations", fields, insert=True)
+
+
+class TestAssertHealthy:
+    def test_healthy_exits_zero(self) -> None:
+        filed: list[dict] = []
+        assert _main(_healthy(), ["--assert-healthy"], filed) == 0
+        assert filed == []
+
+    def test_failures_exit_one(self) -> None:
+        assert _main(_scenario("topic policy Deny"), ["--assert-healthy"], []) == 1
+        assert _main(_scenario("alarm missing"), ["--assert-healthy"], []) == 1
+
+    def test_unreadable_leg_is_unmeasurable(self) -> None:
+        assert _main(_scenario("AccessDenied"), ["--assert-healthy"], []) == 2
+
+    def test_client_construction_failure_is_unmeasurable(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+
+        def boom(_profile: str | None) -> Any:
+            raise SystemExit("no region")
+
+        monkeypatch.setattr(probe, "_make_clients", boom)
+        assert probe.main(["--assert-healthy"]) == 2
+
+    def test_identity_failure_is_unmeasurable(self) -> None:
+        class _BadSts:
+            def get_caller_identity(self) -> dict:
+                raise _denied("GetCallerIdentity")
+
+        env = _healthy()
+        assert probe.main(["--assert-healthy"], clients=(env["cloudwatch"], env["sns"], _BadSts(), REGION)) == 2
+
+    @pytest.mark.parametrize("flag", ["--bootstrap-window", "--file-on-transition", "--subscription-only"])
+    def test_refuses_writer_and_narrowing_flags(self, flag: str) -> None:
+        filed: list[dict] = []
+        assert _main(_healthy(), ["--assert-healthy", flag], filed) == 2
+        assert filed == []
+
+    def test_never_files(self) -> None:
+        filed: list[dict] = []
+        _main(_scenario("alarm missing"), ["--assert-healthy"], filed)
+        assert filed == []
+
+    def test_acceptance_is_the_registered_probe(self) -> None:
+        from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+        acceptance = probe.build_rec_fields(["x"])["acceptance"]
+        assert (
+            acceptance == registered_probe("security_detector_stale", "--assert-healthy") + " --profile agent_platform_admin"
+        )

@@ -134,26 +134,36 @@ def check_alarms(cloudwatch: Any, topic_arn: str, now: datetime) -> list[str]:
     return failures
 
 
-def _leg(label: str, fn: Callable[[], list[str]]) -> list[str]:
+def _leg(label: str, fn: Callable[[], list[str]], unreadable: Optional[list[bool]] = None) -> list[str]:
     try:
         return fn()
     except Exception as exc:  # noqa: BLE001 -- any read failure is a failure class, rendered as its code only
+        if unreadable is not None:
+            unreadable.append(True)
         return [f"{label}: aws error {error_code(exc)}"]
+
+
+def check_with_reads(
+    cloudwatch: Any, sns: Any, sts: Any, region: str, now: Optional[datetime] = None, subscription_only: bool = False
+) -> tuple[list[str], bool]:
+    """(failures, unreadable): unreadable is set when an AWS read raised, never by matching message text."""
+    now = now or datetime.now(timezone.utc)
+    unreadable: list[bool] = []
+    try:
+        topic_arn = alerts_topic_arn(sts, region)
+    except Exception as exc:  # noqa: BLE001
+        return [f"identity: aws error {error_code(exc)}"], True
+    failures = _leg("subscription", lambda: check_subscription(sns, topic_arn), unreadable)
+    if not subscription_only:
+        failures += _leg("topic", lambda: check_topic(sns, topic_arn), unreadable)
+        failures += _leg("alarms", lambda: check_alarms(cloudwatch, topic_arn, now), unreadable)
+    return [redact(f) for f in failures], bool(unreadable)
 
 
 def check(
     cloudwatch: Any, sns: Any, sts: Any, region: str, now: Optional[datetime] = None, subscription_only: bool = False
 ) -> list[str]:
-    now = now or datetime.now(timezone.utc)
-    try:
-        topic_arn = alerts_topic_arn(sts, region)
-    except Exception as exc:  # noqa: BLE001
-        return [f"identity: aws error {error_code(exc)}"]
-    failures = _leg("subscription", lambda: check_subscription(sns, topic_arn))
-    if not subscription_only:
-        failures += _leg("topic", lambda: check_topic(sns, topic_arn))
-        failures += _leg("alarms", lambda: check_alarms(cloudwatch, topic_arn, now))
-    return [redact(f) for f in failures]
+    return check_with_reads(cloudwatch, sns, sts, region, now, subscription_only)[0]
 
 
 def previous_run_succeeded(caller: Callable[[str], Any], api_base: str, current_run_id: str) -> Optional[bool]:
@@ -176,6 +186,12 @@ def should_file(lookup: Callable[[], Optional[bool]]) -> bool:
     return previous is None or previous is True
 
 
+def _acceptance() -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return registered_probe(REC_SOURCE, "--assert-healthy") + " --profile agent_platform_admin"
+
+
 def build_rec_fields(failures: list[str]) -> dict[str, str]:
     detail = "; ".join(failures)
     return {
@@ -193,7 +209,7 @@ def build_rec_fields(failures: list[str]) -> dict[str, str]:
             f"to email. Failure classes: {detail}. Investigate with an ADMIN session; the probe prints only "
             "alarm names, failure classes and AWS error codes."
         ),
-        "acceptance": "bin/venv-python -m scripts.ci.security_detector_probe --profile agent_platform_admin",
+        "acceptance": _acceptance(),
     }
 
 
@@ -238,6 +254,26 @@ def _make_clients(profile: Optional[str]) -> tuple[Any, Any, Any, str]:
     )
 
 
+def _assert_healthy(args: argparse.Namespace, clients: Optional[tuple[Any, Any, Any, str]]) -> int:
+    if args.bootstrap_window or args.file_on_transition or args.subscription_only:
+        print("UNMEASURABLE: --assert-healthy takes no --bootstrap-window, --file-on-transition or --subscription-only")
+        return 2
+    try:
+        cloudwatch, sns, sts, region = clients or _make_clients(args.profile)
+        failures, unreadable = check_with_reads(cloudwatch, sns, sts, region)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 -- no region or client failure: nothing was measured
+        print(f"UNMEASURABLE: {type(exc).__name__}")
+        return 2
+    if unreadable:
+        print("UNMEASURABLE: an AWS read failed")
+        return 2
+    if failures:
+        print(f"UNHEALTHY: {len(failures)} failure(s)")
+        return 1
+    print("HEALTHY")
+    return 0
+
+
 def main(
     argv: Optional[list[str]] = None,
     clients: Optional[tuple[Any, Any, Any, str]] = None,
@@ -249,8 +285,13 @@ def main(
     parser.add_argument("--subscription-only", action="store_true", help="check only the alerts email subscription")
     parser.add_argument("--file-on-transition", action="store_true", help="file one rec on a healthy-to-failing transition")
     parser.add_argument("--bootstrap-window", action="store_true", help="report failures as warnings; file nothing; exit 0")
+    parser.add_argument(
+        "--assert-healthy", action="store_true", help="exit 0 healthy, 1 failing, 2 unmeasurable; files nothing"
+    )
     args = parser.parse_args(argv)
 
+    if args.assert_healthy:
+        return _assert_healthy(args, clients)
     cloudwatch, sns, sts, region = clients or _make_clients(args.profile)
     failures = check(cloudwatch, sns, sts, region, subscription_only=args.subscription_only)
     if not failures:
