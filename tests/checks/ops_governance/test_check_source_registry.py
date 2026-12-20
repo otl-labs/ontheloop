@@ -109,12 +109,34 @@ class TestCheckSourceRegistry:
         assert "brainstorm acceptance_probes[-]" in out
 
     def test_real_registry_acceptance_probes_are_well_formed(self, capsys) -> None:
-        """The repository registry passes the probe shape check and carries the seven registered probes."""
+        """The repository registry passes the probe shape check and carries the nineteen registered probes."""
 
         failed: list[str] = []
         check_source_registry(failed)
         assert failed == []
-        assert "7 acceptance probe(s) checked" in capsys.readouterr().out
+        assert "19 acceptance probe(s) checked" in capsys.readouterr().out
+
+    def test_repeated_assert_token_on_one_source_fails(self, fixture_project: Path, capsys) -> None:
+        """Two probes on one entry sharing an --assert token fail; two distinct tokens pass."""
+
+        root = fixture_project
+        (root / "config" / "agent" / "data_quality").mkdir(parents=True)
+        (root / "scripts").mkdir(parents=True, exist_ok=True)
+        (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
+        registry = root / "config" / "agent" / "data_quality" / "source_registry.yaml"
+        for probes, ok in (
+            (["bin/venv-python -m a --assert-x", "bin/venv-python -m b --assert-x"], False),
+            (["bin/venv-python -m a --assert-x", "bin/venv-python -m b --assert-y"], True),
+        ):
+            registry.write_text(
+                yaml.dump({"entries": [_mk_entry("doc-freshness") | {"acceptance_probes": probes}]}), encoding="utf-8"
+            )
+            failed: list[str] = []
+            check_source_registry(failed)
+            out = capsys.readouterr().out
+            assert (failed == []) is ok
+            if not ok:
+                assert "doc-freshness" in out and "--assert-x" in out
 
     def test_schedule_yaml_is_not_read(self, fixture_project: Path) -> None:
         """A schedule.yaml naming an unregistered agent is ignored: the schedule leg is retired (Decision 302)."""

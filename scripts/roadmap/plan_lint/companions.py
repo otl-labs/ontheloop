@@ -35,7 +35,7 @@ def _py_rows(ctx: Ctx) -> list[dict[str, Any]]:
 def _undeclared_reach(ctx: Ctx, rows: list[dict[str, Any]]) -> list[str]:
     from scripts.checks.deps import validate_pre_glob_closure as closure  # noqa: PLC0415
 
-    view = closure._closure_view(ctx.root)
+    view = closure._reachable_view(ctx.root)
     reach = {e.name: closure._closure_modules(view, e.module) for e in closure._gated_entries()}
     lines = []
     for row in rows:

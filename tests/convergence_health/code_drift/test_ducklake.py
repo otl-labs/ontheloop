@@ -340,46 +340,20 @@ class TestAcceptanceLint:
         fields = _build_prod_drift_rec_fields(["agent-platform-scheduled-agent-dispatcher"], "abc123def456")
         assert lint_acceptance_command(fields["acceptance"]) == (True, None)
 
-    def test_ducklake_drift_acceptance_encodes_reachability_not_bare_grep(self) -> None:
-        from scripts.convergence_health.code_drift import _build_ducklake_drift_rec_fields
+    def test_drift_acceptance_is_the_registered_probe(self) -> None:
+        from scripts.convergence_health.code_drift import _build_ducklake_drift_rec_fields, _build_prod_drift_rec_fields
+        from scripts.ops_portal.acceptance_lint import registered_probe
 
-        latest_sha = "d024e63fd024e63fd024e63fd024e63fd024e63f"
-        fields = _build_ducklake_drift_rec_fields([_DUCKLAKE_WRITER_FUNCTION], latest_sha)
-        acceptance = fields["acceptance"]
-        # The pre-fix shape this must NOT be: a bare grep for latest_sha inside the raw record.
-        bare_grep = (
-            f"aws s3 cp s3://agent-platform-data-lake/deploy-records/ducklake/{_DUCKLAKE_WRITER_FUNCTION}.json - "
-            f'--profile agent_platform | grep -q "{latest_sha}"'
-        )
-        assert acceptance != bare_grep
-        assert "merge-base" in acceptance
-        assert "--is-ancestor" in acceptance
-        assert latest_sha in acceptance
-
-    def test_prod_drift_acceptance_encodes_reachability_not_bare_grep(self) -> None:
-        from scripts.convergence_health.code_drift import _build_prod_drift_rec_fields
-
-        latest_sha = "d024e63fd024e63fd024e63fd024e63fd024e63f"
-        fn = "agent-platform-scheduled-agent-dispatcher"
-        fields = _build_prod_drift_rec_fields([fn], latest_sha)
-        acceptance = fields["acceptance"]
-        bare_grep = (
-            f"aws s3 cp s3://agent-platform-data-lake/deploy-records/prod/{fn}.json - "
-            f'--profile agent_platform | grep -q "{latest_sha}"'
-        )
-        assert acceptance != bare_grep
-        assert "merge-base" in acceptance
-        assert "--is-ancestor" in acceptance
-        assert latest_sha in acceptance
-
-    def test_acceptance_joins_multiple_stale_functions_with_and(self) -> None:
-        from scripts.convergence_health.code_drift import _build_prod_drift_rec_fields
-
-        fields = _build_prod_drift_rec_fields(
-            ["agent-platform-findings-processor", "agent-platform-scheduled-agent-dispatcher"],
-            "abc123def456",  # pragma: allowlist secret -- fake sha fixture, not a real credential
-        )
-        assert fields["acceptance"].count(" && git merge-base --is-ancestor ") == 2
+        sha = "d024e63fd024e63fd024e63fd024e63fd024e63f"
+        for source, build, stale in (
+            ("ducklake_code_drift", _build_ducklake_drift_rec_fields, [_DUCKLAKE_WRITER_FUNCTION]),
+            ("ducklake_code_drift", _build_ducklake_drift_rec_fields, [_DUCKLAKE_WRITER_FUNCTION, "other-fn"]),
+            ("prod_code_drift", _build_prod_drift_rec_fields, ["agent-platform-scheduled-agent-dispatcher"]),
+            ("prod_code_drift", _build_prod_drift_rec_fields, ["agent-platform-findings-processor", "b-fn"]),
+        ):
+            acceptance = build(stale, sha)["acceptance"]
+            assert acceptance == registered_probe(source, "--assert-no-drift")
+            assert sha not in acceptance and not any(fn in acceptance for fn in stale)
 
 
 def test_pathspecs_include_row_rules() -> None:

@@ -20,6 +20,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -64,6 +65,13 @@ TEARDOWN_UNIT = "persona-egress-teardown.service"
 TEARDOWN_PATH = Path("/etc/systemd/system/persona-egress-teardown.service")
 KILL_BOUND = 30
 PULL_TIMEOUT = 300
+PULL_ATTEMPTS = 3
+PULL_BACKOFF = 10
+DOCKERD_WAIT = 60
+DOCKERD_POLL = 2
+TAIL = 300
+JOURNAL_LINES = 10
+JOURNAL_CAP = 200
 MIN_DOCKER_MAJOR = 26
 IMAGE_FILE = "config/persona_image.yaml"
 PROVIDERS = {
@@ -86,14 +94,30 @@ PROVIDERS = {
 }
 
 
-def sh(argv: Sequence[str], timeout: int = base.TIMEOUT) -> tuple[int, str]:
+def run(argv: Sequence[str], timeout: int = base.TIMEOUT) -> tuple[int, str, str]:
     try:
         done = subprocess.run(
             list(argv), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return 127, type(exc).__name__
-    return done.returncode, done.stdout
+        return 127, type(exc).__name__, type(exc).__name__
+    return done.returncode, done.stdout, done.stderr
+
+
+def sh(argv: Sequence[str], timeout: int = base.TIMEOUT) -> tuple[int, str]:
+    code, out, _ = run(argv, timeout)
+    return code, out
+
+
+def flat(text: str, cap: int) -> str:
+    return text.replace("\r", " ").replace("\n", " ").strip()[-cap:]
+
+
+def step(name: str, argv: Sequence[str], timeout: int = base.TIMEOUT, label: str = "") -> int:
+    code, _, err = run(argv, timeout)
+    if code != 0:
+        print(f"EGRESS-FLOOR step={name}{label} FAIL rc={code} stderr={flat(err, TAIL)}")
+    return code
 
 
 def teardown_stops() -> list[list[str]]:
@@ -256,13 +280,60 @@ def write_sudoers() -> bool:
     return True
 
 
+def wait_dockerd() -> tuple[bool, str]:
+    """Poll for a daemon answer up to DOCKERD_WAIT; on none print systemd's state and journal tail, return its Result."""
+    begin = time.monotonic()
+    while True:
+        code, out, _ = run([base.binary("docker"), "version", "--format", "{{.Server.Version}}"])
+        if code == 0 and out.strip():
+            print(f"EGRESS-FLOOR dockerd answered after={int(time.monotonic() - begin)}s")
+            return True, ""
+        if time.monotonic() - begin >= DOCKERD_WAIT:
+            break
+        time.sleep(DOCKERD_POLL)
+    shown = sh(
+        ["systemctl", "show", "docker.service", "-p", "Result", "-p", "ActiveState", "-p", "SubState", "-p", "NRestarts"]
+    )[1]
+    props = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
+    result = props.get("Result", "")
+    print(
+        f"EGRESS-FLOOR dockerd no-answer result={result} active={props.get('ActiveState', '')} "
+        f"sub={props.get('SubState', '')} restarts={props.get('NRestarts', '')}"
+    )
+    journal = sh(["journalctl", "-u", "docker.service", "-n", str(JOURNAL_LINES), "--no-pager", "-o", "cat"])[1]
+    for line in journal.splitlines()[-JOURNAL_LINES:]:
+        print(f"EGRESS-FLOOR dockerd-journal {flat(line, JOURNAL_CAP)}")
+    return False, result
+
+
 def docker_restart() -> bool:
     DROPIN.parent.mkdir(parents=True, exist_ok=True)
     DROPIN.write_text(DROPIN_TEXT, encoding="utf-8")
-    ok = sh(["systemctl", "daemon-reload"])[0] == 0
-    ok = sh(["systemctl", "stop", "docker.service", "docker.socket"])[0] == 0 and ok
-    ok = sh(["systemctl", "start", "docker.socket"])[0] == 0 and ok
-    return sh(["systemctl", "start", "docker.service"])[0] == 0 and ok
+    ok = step("daemon_reload", ["systemctl", "daemon-reload"]) == 0
+    ok = step("stop", ["systemctl", "stop", "docker.service", "docker.socket"]) == 0 and ok
+    starts = [
+        step("socket_start", ["systemctl", "start", "docker.socket"]),
+        step("service_start", ["systemctl", "start", "docker.service"]),
+    ]
+    answered, result = wait_dockerd()
+    if not answered and result == "start-limit-hit":
+        print("EGRESS-FLOOR dockerd reset-failed")
+        starts = [
+            step("reset_failed", ["systemctl", "reset-failed", "docker.service", "docker.socket"]),
+            step("socket_start", ["systemctl", "start", "docker.socket"]),
+            step("service_start", ["systemctl", "start", "docker.service"]),
+        ]
+        answered, _ = wait_dockerd()
+    return ok and answered and not any(starts)
+
+
+def pull_pinned(ref: str) -> bool:
+    for attempt in range(1, PULL_ATTEMPTS + 1):
+        if step("pull", [base.binary("docker"), "pull", ref], PULL_TIMEOUT, f" attempt={attempt}") == 0:
+            return True
+        if attempt < PULL_ATTEMPTS:
+            time.sleep(PULL_BACKOFF)
+    return False
 
 
 def apply() -> bool:
@@ -280,17 +351,17 @@ def apply() -> bool:
         for jump in bridge_jumps():
             ok = _jump_at(tool, jump) and ok
     base.UNIT_PATH.write_text(base.unit_text(), encoding="utf-8")
-    ok = sh(["systemctl", "daemon-reload"])[0] == 0 and ok
-    ok = sh(["systemctl", "start", base.UNIT])[0] == 0 and ok
+    ok = step("daemon_reload", ["systemctl", "daemon-reload"]) == 0 and ok
+    ok = step("unit_start", ["systemctl", "start", base.UNIT]) == 0 and ok
     TEARDOWN_PATH.write_text(teardown_text(), encoding="utf-8")
-    ok = sh(["systemctl", "daemon-reload"])[0] == 0 and ok
-    ok = sh(["systemctl", "start", TEARDOWN_UNIT])[0] == 0 and ok
+    ok = step("daemon_reload", ["systemctl", "daemon-reload"]) == 0 and ok
+    ok = step("teardown_start", ["systemctl", "start", TEARDOWN_UNIT]) == 0 and ok
     ok = docker_restart() and ok
     image, digest = read_image_ref()
     docker = base.binary("docker")
     sh([docker, "network", "rm", NETWORK])
-    ok = sh(network_argv())[0] == 0 and ok
-    ok = sh([docker, "pull", f"{image}@{digest}"], PULL_TIMEOUT)[0] == 0 and ok
+    ok = step("network_create", network_argv()) == 0 and ok
+    ok = pull_pinned(f"{image}@{digest}") and ok
     ok = install_files(snapshot_text(image, digest)) and ok
     install_main_tree()
     return write_sudoers() and ok

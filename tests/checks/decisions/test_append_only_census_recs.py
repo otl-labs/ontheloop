@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -93,7 +94,7 @@ class TestFileOnFinding:
         fields = portal.calls[0][1]
         assert fields["context"].split("\n", 1)[0] == f"merge={M1}"
         assert fields["source"] == "decision_census" and fields["priority"] == "Medium" and fields["automatable"] is False
-        assert fields["acceptance"] == recs.acceptance_for(M1, [65, 210])
+        assert fields["acceptance"] == recs.acceptance_for(M1)
         assert fields["title"] == "Append-only census: merge aaaaaaaa (#7) rewrote ratified lines in Decision 65, 210"
         out = capsys.readouterr().out
         assert f"filed merge={M1} rec=rec-9001" in out
@@ -113,12 +114,13 @@ class TestFileOnFinding:
         verb, payload = portal.calls[0]
         assert verb == "update" and payload["id"] == "rec-1" and set(payload) == {"id", "context"}
 
-    def test_one_decision_acknowledged_updates_title_context_and_acceptance(self, tmp_path: Path) -> None:
+    def test_one_decision_acknowledged_updates_title_and_context(self, tmp_path: Path) -> None:
         portal = _Portal()
         assert _run(tmp_path, _result([_entry(decisions=(210,))]), rows=[_stored(_entry())], portal=portal) == 0
         _, payload = portal.calls[0]
-        assert set(payload) == {"id", "title", "context", "acceptance"}
-        assert payload["title"].endswith("in Decision 210") and "(210)" in payload["acceptance"]
+        assert set(payload) == {"id", "title", "context"}
+        assert payload["title"].endswith("in Decision 210")
+        assert _stored(_entry())["acceptance"] == recs.acceptance_for(M1)
 
     def test_closed_or_declined_rec_is_not_reused(self, tmp_path: Path) -> None:
         for status in ("closed", "declined"):
@@ -151,7 +153,7 @@ class TestFileOnFinding:
         portal = _Portal()
         defects = ["row merge=aaaaaaaa decision=1: stale digest"]
         assert _run(tmp_path, _result([], defects=defects), portal=portal) == 0
-        assert portal.calls[0][0] == "file" and portal.calls[0][1]["acceptance"] == recs._LEDGER_ACCEPTANCE
+        assert portal.calls[0][0] == "file" and portal.calls[0][1]["acceptance"] == recs._ledger_acceptance()
         assert portal.calls[0][1]["context"].startswith("census_class=ledger_defect")
         assert "ledger=filed" in capsys.readouterr().out
         portal = _Portal()
@@ -289,39 +291,56 @@ class TestFileOnFinding:
 
 class TestAcceptanceShape:
     def test_decidable_probeable_and_lints(self) -> None:
-        many = recs.acceptance_for(M1, list(range(100, 120)))
-        for cmd in (recs.acceptance_for(M1, [65, 210]), many, recs._LEDGER_ACCEPTANCE):
+        for cmd in (recs.acceptance_for(M1), recs._ledger_acceptance()):
             ok, err = lint_acceptance_command(cmd, require_decidable=True)
             assert ok, err
-        assert bh_census.classify_command(recs.acceptance_for(M1, [65, 210])) == bh_census.PROBEABLE
-        assert bh_census.classify_command(many) == bh_census.PROBEABLE
+        assert bh_census.classify_command(recs.acceptance_for(M1)) == bh_census.PROBEABLE
 
-    def _tree(self, tmp_path: Path, rows: list[int], annotation: bool) -> Path:
-        (tmp_path / "config/agent").mkdir(parents=True)
-        (tmp_path / "docs").mkdir()
-        lines = [f"  - {{merge: {M1}, decision: {n}, digest: {D16}}}  # pragma: allowlist secret" for n in rows]
-        (tmp_path / "config/agent/decision_census.yaml").write_text(
-            "acknowledged:\n" + "\n".join(lines) + "\n", encoding="utf-8"
-        )
-        note = f"> **Update (2026-11-19, rec-1):** merge {M1[:8]} noted.\n" if annotation else "nothing\n"
-        (tmp_path / "docs/DECISIONS.md").write_text(note, encoding="utf-8")
-        (tmp_path / "docs/DECISIONS_ARCHIVE.md").write_text("", encoding="utf-8")
-        return tmp_path
 
-    def _exit(self, tree: Path, cmd: str) -> int:
-        return subprocess.run(["bash", "-c", cmd], cwd=tree, capture_output=True).returncode
+def _census(replayed: list[str], opened: list[tuple[str, int]], self_test_ok: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(
+        replayed=replayed, open=[SimpleNamespace(merge=m, decision=d) for m, d in opened], self_test_ok=self_test_ok
+    )
 
-    def test_holds_with_every_row_and_the_annotation(self, tmp_path: Path) -> None:
-        assert self._exit(self._tree(tmp_path, [65, 210], True), recs.acceptance_for(M1, [65, 210])) == 0
 
-    def test_fails_with_a_row_missing(self, tmp_path: Path) -> None:
-        assert self._exit(self._tree(tmp_path, [65], True), recs.acceptance_for(M1, [65, 210])) != 0
+class TestAssertMergeAcknowledged:
+    def _run(self, monkeypatch: pytest.MonkeyPatch, result: Any) -> int:
+        def fake(root: Path, head: str = "HEAD") -> Any:
+            if isinstance(result, Exception):
+                raise result
+            return result
 
-    def test_fails_without_the_annotation(self, tmp_path: Path) -> None:
-        assert self._exit(self._tree(tmp_path, [65, 210], False), recs.acceptance_for(M1, [65, 210])) != 0
+        monkeypatch.setattr(census_mod, "census", fake)
+        return recs.main(["--assert-merge-acknowledged", M1])
 
-    def test_a_row_for_another_decision_does_not_count(self, tmp_path: Path) -> None:
-        assert self._exit(self._tree(tmp_path, [65, 11], True), recs.acceptance_for(M1, [65, 210])) != 0
+    def test_acknowledged_merge_exits_zero(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert self._run(monkeypatch, _census([M1, M2], [(M2, 65)])) == 0
+
+    def test_open_merge_exits_one(self, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+        assert self._run(monkeypatch, _census([M1], [(M1, 65), (M1, 210)])) == 1
+        assert "OPEN merge=" in capsys.readouterr().out
+
+    def test_unreplayed_merge_is_unmeasurable(self, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+        assert self._run(monkeypatch, _census([M2], [])) == 2
+        assert "UNMEASURABLE" in capsys.readouterr().out
+
+    def test_census_error_is_unmeasurable(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert self._run(monkeypatch, census_mod.CensusError("git failed")) == 2
+        assert self._run(monkeypatch, _census([M1], [], self_test_ok=False)) == 2
+
+    def test_a_non_sha_argument_is_refused(self) -> None:
+        with pytest.raises(SystemExit):
+            recs.main(["--assert-merge-acknowledged", "abc"])
+
+
+def test_update_leg_rewrites_old_acceptance(tmp_path: Path) -> None:
+    portal = _Portal()
+    stored = _stored(_entry())
+    stored["acceptance"] = "test \"$(grep -cE 'x' y)\" -eq 2 && grep -qE 'z' docs/DECISIONS.md"
+    assert _run(tmp_path, _result([_entry()]), rows=[stored], portal=portal) == 0
+    verb, payload = portal.calls[0]
+    assert verb == "update" and set(payload) == {"id", "acceptance"}
+    assert payload["acceptance"] == recs.acceptance_for(M1)
 
 
 _D1 = "## Decision 1: First (Decided)\n\n**Status:** Decided\n**Date:** 2026-01-01\n\n**Decision:**\nRuling one.\n\n---\n"
