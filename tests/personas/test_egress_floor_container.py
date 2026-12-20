@@ -170,23 +170,69 @@ def test_install_writes_modes_and_a_manifest_the_launcher_accepts(tmp_path: Path
     assert oct(target.stat().st_mode & 0o777) == "0o755"
 
 
-def test_pull_has_its_own_timeout_and_the_pinned_digest(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[list[str], int]] = []
+class _Host:
+    """Fake run() for apply(): scripted dockerd answers, service start codes, systemd Results and pull codes."""
 
-    def sh(argv: list[str], timeout: int = base.TIMEOUT) -> tuple[int, str]:
-        calls.append((list(argv), timeout))
-        return (0, "") if argv[0] != "useradd" else (9, "")
+    def __init__(
+        self,
+        answers: list[bool],
+        starts: list[int] | None = None,
+        results: list[str] | None = None,
+        pulls: list[int] | None = None,
+    ):
+        self.calls: list[tuple[list[str], int]] = []
+        self.answers, self.starts, self.results, self.pulls = (
+            list(answers),
+            list(starts or []),
+            list(results or []),
+            list(pulls or []),
+        )
+        self.now = 0.0
 
-    monkeypatch.setattr(F, "sh", sh)
+    def run(self, argv: list[str], timeout: int = 30) -> tuple[int, str, str]:
+        self.calls.append((list(argv), timeout))
+        if argv[0] == "useradd":
+            return 9, "", ""
+        if "{{.Server.Version}}" in argv:
+            up = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+            return (0, "29.9.3\n", "") if up else (1, "", "Cannot connect")
+        if argv[:3] == ["systemctl", "show", "docker.service"]:
+            result = self.results.pop(0) if self.results else "success"
+            return 0, f"Result={result}\nActiveState=failed\nSubState=failed\nNRestarts=0\n", ""
+        if argv[0] == "journalctl":
+            return 0, "".join(f"line {i}\n" for i in range(25)), ""
+        if argv[:3] == ["systemctl", "start", "docker.service"] and self.starts:
+            return self.starts.pop(0), "", "start request repeated too quickly"
+        if len(argv) > 1 and argv[1] == "pull" and self.pulls:
+            return self.pulls.pop(0), "", "x" * 400 + "\nline1\nline2"
+        return 0, "", ""
+
+    def count(self, *prefix: str) -> int:
+        return sum(1 for c, _ in self.calls if c[: len(prefix)] == list(prefix))
+
+
+def _floor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: _Host) -> _Host:
+    def sleep(seconds: float) -> None:
+        host.now += seconds
+
+    monkeypatch.setattr(F, "run", host.run)
+    monkeypatch.setattr(F.time, "sleep", sleep)
+    monkeypatch.setattr(F.time, "monotonic", lambda: host.now)
     monkeypatch.setattr(F, "proxy_uid", lambda: 999)
     monkeypatch.setattr(base, "_run", lambda argv: (0, ""))
-    monkeypatch.setattr(base, "UNIT_PATH", Path("/tmp/x-unit"))
-    monkeypatch.setattr(F, "DROPIN", Path("/tmp/x-dropin/zz.conf"))
-    monkeypatch.setattr(F, "TEARDOWN_PATH", Path("/tmp/x-teardown.service"))
+    monkeypatch.setattr(base, "UNIT_PATH", tmp_path / "unit")
+    monkeypatch.setattr(F, "DROPIN", tmp_path / "dropin" / "zz.conf")
+    monkeypatch.setattr(F, "TEARDOWN_PATH", tmp_path / "teardown.service")
     monkeypatch.setattr(F, "install_files", lambda s: True)
     monkeypatch.setattr(F, "install_main_tree", lambda: True)
     monkeypatch.setattr(F, "write_sudoers", lambda: True)
+    return host
+
+
+def test_pull_has_its_own_timeout_and_the_pinned_digest(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    host = _floor(monkeypatch, tmp_path, _Host([True]))
     assert F.apply() is True
+    calls = host.calls
     pull = next(c for c in calls if len(c[0]) > 1 and c[0][1] == "pull")
     image, digest = F.read_image_ref()
     assert pull[1] == 300 and pull[0][2] == f"{image}@{digest}"
@@ -196,7 +242,67 @@ def test_pull_has_its_own_timeout_and_the_pinned_digest(monkeypatch: pytest.Monk
     assert stops == [["systemctl", "stop", "docker.service", "docker.socket"]]
     assert not any("mask" in c[0] for c in calls)
     assert ["systemctl", "start", F.TEARDOWN_UNIT] in [c[0] for c in calls]
-    assert Path("/tmp/x-teardown.service").read_text(encoding="utf-8") == F.teardown_text()
+    assert (tmp_path / "teardown.service").read_text(encoding="utf-8") == F.teardown_text()
+
+
+def test_apply_waits_for_dockerd_retries_the_pull_and_prints_the_failed_step(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host = _floor(monkeypatch, tmp_path, _Host([False, False, True], pulls=[1, 1, 0]))
+    assert F.apply() is True
+    out = capsys.readouterr().out
+    assert "EGRESS-FLOOR dockerd answered after=4s" in out
+    assert (
+        out.count("EGRESS-FLOOR step=pull attempt=") == 2 and "attempt=1 FAIL rc=1 stderr=x" in out and "line1 line2\n" in out
+    )
+    assert host.count(host.calls[0][0][0]) and sum(1 for c, _ in host.calls if len(c) > 1 and c[1] == "pull") == 3
+
+
+def test_dockerd_wait_is_bounded_and_prints_the_systemd_result_when_no_answer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host = _floor(monkeypatch, tmp_path, _Host([False], results=["exit-code"]))
+    assert F.apply() is False
+    out = capsys.readouterr().out
+    assert "EGRESS-FLOOR dockerd no-answer result=exit-code active=failed sub=failed restarts=0" in out
+    assert out.count("EGRESS-FLOOR dockerd-journal ") == 10
+    assert host.now == F.DOCKERD_WAIT
+
+
+def test_a_start_limit_hit_is_reset_once_and_restarted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    host = _floor(monkeypatch, tmp_path, _Host([False, False, True], starts=[1, 0], results=["start-limit-hit"]))
+    # the first wait never answers for 31 polls, then the second wait answers
+    host.answers = [False] * 31 + [True]
+    assert F.apply() is True
+    assert host.count("systemctl", "reset-failed") == 1 and host.count("systemctl", "start", "docker.service") == 2
+    again = _floor(monkeypatch, tmp_path, _Host([False], starts=[1, 0], results=["start-limit-hit", "start-limit-hit"]))
+    assert F.apply() is False
+    assert again.count("systemctl", "reset-failed") == 1
+    nonzero = _floor(monkeypatch, tmp_path, _Host([True], starts=[1], results=["exit-code"]))
+    assert F.apply() is False
+    assert nonzero.count("systemctl", "reset-failed") == 0
+
+
+def test_other_systemd_results_are_not_retried(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    host = _floor(monkeypatch, tmp_path, _Host([False], results=["exit-code"]))
+    assert F.apply() is False
+    assert host.count("systemctl", "reset-failed") == 0 and host.count("systemctl", "start", "docker.service") == 1
+
+
+def test_the_pull_stops_after_three_attempts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    host = _floor(monkeypatch, tmp_path, _Host([True], pulls=[1, 1, 1, 1]))
+    assert F.apply() is False
+    assert sum(1 for c, _ in host.calls if len(c) > 1 and c[1] == "pull") == 3
+
+
+def test_step_lines_cap_and_flatten_the_stderr_tail(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(F, "run", lambda argv, timeout=30: (3, "", "a\n" * 400))
+    assert F.step("stop", ["x"]) == 3
+    line = capsys.readouterr().out.strip()
+    assert line.startswith("EGRESS-FLOOR step=stop FAIL rc=3 stderr=") and "\n" not in line
+    assert len(line.split("stderr=", 1)[1]) == 300
 
 
 def test_main_refuses_when_not_root(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
