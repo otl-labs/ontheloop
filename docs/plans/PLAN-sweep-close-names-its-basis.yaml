@@ -1,0 +1,355 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: sweep-close-names-its-basis
+intent: >-
+  The ci_rca inactivity sweep stops closing recs with no checked ground. Each sweep close passes a closure-basis record
+  ({rec_id, basis: stale_no_recurrence}) through update_rec's acceptance_verdict argument, and update_rec's gate
+  recomputes that basis from the stored row (source ci_rca, its own last_seen and created_timestamp meet the
+  ci-rca-lifecycle.yaml timestamp_inactivity predicate at write time), so the basis cannot be typed freely and a refused
+  close leaves the rec open. Decision 201's acceptance vocabulary is unchanged: a basis is a second record kind, recorded
+  by a new Decision that amends Decision 201 clauses 2 and 3. Every other update_rec caller is listed by a census test
+  that fails on an unlisted one, so the remaining verdict-less closers (owned by follow-on rec-6403) can only shrink
+  (rec-3999).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: false
+plan_path: docs/plans/PLAN-sweep-close-names-its-basis.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-3999 (Medium, ws-release-prep), the last of four plans that make hand
+  and sweep closes verdict-bound (rec-4770, rec-6379 and rec-3096 plans merged first). No tier_item is targeted and no
+  exit criterion closes.
+closes_criteria: []
+cites: [dec:201, dec:186, dec:189, dec:181, dec:163, dec:210, dec:254, dec:103]
+amends: [dec:201]
+introduces: [sweep-closure-basis-decision]
+scope:
+  - file: scripts/ops_portal/inactivity_predicate.py
+    action: Create
+    purpose: >-
+      A stdlib-only leaf holding the timestamp inactivity predicate, moved verbatim from ci_rca_lifecycle.py:
+      is_inactive(context_v2_json, created_timestamp, *, inactivity_window_days, min_age_days, now), _parse_ts and the two
+      window constants (renamed INACTIVITY_WINDOW_DAYS = 30 and INACTIVITY_MIN_AGE_DAYS = 14, public because the gate
+      names them in its refusal text). It exists so closure_gate.py can call the predicate without importing
+      ci_rca_lifecycle.py, which imports closure_gate.py (a cycle) and would widen closure_gate's import closure for
+      every consumer. Behaviour is unchanged: the existing nodes in tests/test_ci_rca_lifecycle.py still import
+      is_inactive from ci_rca_lifecycle and pass.
+  - file: scripts/ops_portal/ci_rca_lifecycle.py
+    action: Modify
+    purpose: >-
+      Delete the moved is_inactive, _parse_ts and _INACTIVITY_* constants and import is_inactive from
+      scripts.ops_portal.inactivity_predicate (kept importable here, noqa F401, for the sweep's existing import and the
+      tests). Verification-registry entry ci-rca-flake-and-inactivity keeps guard_target ci_rca_lifecycle.py: nothing
+      reads guard_symbol (verification-registry.yaml), and its node still passes. Net SLOC shrinks.
+    new_imports: [scripts.ops_portal.inactivity_predicate]
+  - file: scripts/ops_portal/closure_gate.py
+    action: Modify
+    purpose: >-
+      The basis vocabulary and its check, beside ACCEPTANCE_VERDICTS (one home each). STALE_NO_RECURRENCE =
+      "stale_no_recurrence"; CLOSURE_BASES = frozenset({STALE_NO_RECURRENCE}); basis_record_for(rec_id: str, basis: str =
+      STALE_NO_RECURRENCE) -> dict returns {"rec_id": rec_id, "basis": basis}. New assert_closure_basis(existing: dict,
+      merged: dict, rec_id: str, closing_sha: Optional[str], record: Optional[dict], *, now: Optional[datetime] = None)
+      -> None. (a) record is None or has no "basis" key: it calls assert_acceptance_verdict(existing.get("status"),
+      merged.get("status"), rec_id, merged.get("acceptance"), closing_sha, record) unchanged, so a verdict record and an
+      absent record behave exactly as today (Decision 201 cl.2). (b) a basis record raises AcceptanceVerdictRefused,
+      naming the rule, when: merged status is not in bound_statuses() ("a closure basis licenses only a close"); its
+      keys are not exactly {rec_id, basis} (so a record carrying both a basis and a verdict is refused); basis is not in
+      CLOSURE_BASES; rec_id differs from the rec being written; closing_sha is supplied ("a basis is not
+      commit-bound"). When the existing status is already bound it returns, as assert_acceptance_verdict does
+      (Decision 201 cl.2's first-hop rule; the re-close residual is rec-6403's). Otherwise it reads the STORED row, never
+      the write: existing source must be ci_rca, and is_inactive(parse_context_json(existing.get("context_v2_json")),
+      str(existing.get("created_timestamp") or ""), now=now) must be true, else refused with the stored last_seen and
+      created_timestamp in the message. A context_v2_json in the same write therefore cannot supply its own proof.
+      Imports is_inactive from the new leaf (stdlib only, so no import closure widens beyond one module). About 357
+      effective lines at planning; expect about +45.
+    new_imports: [scripts.ops_portal.inactivity_predicate]
+  - file: scripts/ops_data_portal.py
+    action: Modify
+    purpose: >-
+      Two in-place swaps, zero line growth (495 of 500 SLOC at planning; measure before and after with
+      scripts.checks.structural._classify): the closure_gate import block names assert_closure_basis in place of
+      assert_acceptance_verdict (no module imports assert_acceptance_verdict through this facade: grep at planning
+      found only closure_gate.py and test_closure_gate.py, which import it from closure_gate), and update_rec's call
+      becomes assert_closure_basis(existing, merged, rec_id, closing_sha, acceptance_verdict) within the same three
+      lines. update_rec's signature and kwargs are unchanged; the record still travels in acceptance_verdict.
+    new_imports: []
+  - file: scripts/ci_rca/inactivity_sweep.py
+    action: Modify
+    purpose: >-
+      close_inactive_recs passes acceptance_verdict=basis_record_for(rec_id) (imported from closure_gate beside
+      closure_stamps_applicable) on every close, beside the unchanged Decision 186 waiver kwargs. Each update_rec call
+      catches AcceptanceVerdictRefused: it logs a "[CI-RCA SWEEP] closure-basis refusal <rec-id>: <reason>" warning,
+      leaves the rec open, does not add it to closed, and goes on to the next row, so one stale row the gate disagrees
+      with never stops the sweep (loud, not red, as the trailer job treats a Decision 201 refusal). The module
+      docstring names the basis and the gate's recheck.
+    new_imports: []
+  - file: docs/contracts/ci-rca-lifecycle.yaml
+    action: Modify
+    purpose: >-
+      timestamp_inactivity.action names the basis record (acceptance_verdict={rec_id, basis: stale_no_recurrence},
+      rechecked by closure_gate.assert_closure_basis against the stored row; a refusal leaves the rec open) and the new
+      Decision. Every owner mention of rec-3999 (manual_route's parenthetical, and any text rec-3096's build added)
+      names rec-6403. A terse amendment_log row. NEAR_CAP (483 of 500 effective lines and 45,203 of 49,152 bytes at
+      planning, before rec-3096's build): measure against main at build time; if an edit would cross either cap, first
+      compact this file's full amendment_log rows to terse rows (contract-population.yaml amendment_log_retention), then
+      shorten the words this plan adds; never a raise.
+  - file: docs/contracts/git-ops.yaml
+    action: Modify
+    purpose: >-
+      trailer_acceptance_gate residual (i) rewritten shorter: a non-trailer update_rec close that supplies no record
+      fails open, except the inactivity sweep, which supplies a closure basis the gate rechecks (Decision N); every
+      update_rec caller is listed by tests/test_machine_closer_census.py; residual owner rec-6403. The two instruction
+      surfaces it named now teach rec-3096's basis flags and drop out. A terse amendment_log row. The byte budget is
+      54,542 with 54,539 used at planning (config/structural_size_budgets.yaml byte_budgets): the rewrite must save at
+      least the row's bytes; measure raw bytes before commit and shorten the residual further if needed, never a raise.
+      approved_text_binding (the gated key) is not touched.
+  - file: docs/contracts/post-merge-proof.yaml
+    action: Modify
+    purpose: >-
+      The residual "a non-trailer update_rec close of a proof-gated rec before its proof is not examined" names owner
+      rec-6403 in place of rec-3999. A terse amendment_log row.
+  - file: docs/contracts/recommendation-relevance.yaml
+    action: Modify
+    purpose: >-
+      rec-3096's build adds cli_close_basis with a Decision 210 cl.3 exemption whose trigger is rec-3999's build. It is
+      re-decided here: the CLI-only rule stays (update_rec still cannot refuse a verdict-less close without breaking the
+      pinned machine closers); owner rec-3999 becomes rec-6403, the trigger becomes rec-6403's build, review_by
+      2027-03-31 kept; the re-close residual it names also moves to rec-6403. A terse amendment_log row. Owner-only
+      words; no rule changes.
+  - file: scripts/ops_portal/closure_verdict.py
+    action: Modify
+    purpose: >-
+      Created by rec-3096's build. Only its docstring and comment owner mentions of rec-3999 change to rec-6403; no
+      code changes. If that build wrote none, this row is a no-op.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      A new numbered direction Decision at the top of the corpus (block decision-new) amending Decision 201 clauses 2
+      and 3, and Decision 201's matching Amended-by line after its Decision 254 note (block decision-201-amended-by);
+      both verbatim from the approved sidecar, {{N}} filled with MAX(decision number across DECISIONS.md and
+      DECISIONS_ARCHIVE.md) + 1 after rebasing onto origin/main and {{DATE}} with the build date. Gated.
+  - file: docs/plans/approved/sweep-close-names-its-basis.yaml
+    action: Create
+    purpose: Approved-text sidecar for the two gated DECISIONS.md blocks (Decision 246).
+  - file: tests/ops_data_portal/test_closure_gate.py
+    action: Modify
+    purpose: >-
+      New module-level nodes over assert_closure_basis with an injected now and a stored-row dict:
+      test_basis_closes_inactive_ci_rca_rec, test_basis_refused_for_active_rec (stored last_seen 5 days old),
+      test_basis_refused_for_young_rec (created 10 days ago, last_seen absent), test_basis_refused_for_other_source,
+      test_unknown_basis_refused, test_basis_for_other_rec_refused, test_basis_with_closing_sha_refused,
+      test_basis_on_non_close_refused, test_basis_and_verdict_keys_refused, test_basis_reclose_is_noop,
+      test_basis_ignores_write_supplied_last_seen (merged carries a fresh-old last_seen in context_v2_json, the stored
+      row is active: refused), test_verdict_record_path_unchanged (a holds record and an absent record reach
+      assert_acceptance_verdict's behaviour exactly), test_closure_bases_disjoint_from_acceptance_verdicts (axis
+      discipline, Decision 189).
+  - file: tests/test_ci_rca_inactivity_sweep.py
+    action: Modify
+    purpose: >-
+      rec-3999's acceptance node, module-level test_sweep_close_passes_basis_record_through_gate: close_inactive_recs
+      with the real update_rec (only _fetch_rec_from_reader, _ducklake_write, _sync_table and RECS_JSONL patched, as the
+      file's end-to-end node does) closes an inactive ci_rca rec, and the write carries the basis record; the same sweep
+      row whose stored reader row is active is refused by the gate and left open (closed == [], no write). Also
+      test_gate_refusal_leaves_rec_open_and_continues (two rows, the first refused: the second still closes and the
+      warning names the first). test_closes_via_portal_with_recorded_proof also asserts
+      call_kwargs["acceptance_verdict"] == {"rec_id": "rec-1", "basis": "stale_no_recurrence"}. The existing
+      test_sweep_closes_escape_classified_rec_end_to_end's stored reader row gains source "ci_rca" and an old
+      created_timestamp, which the gate now reads (an input update that follows the new behaviour, not a weakened
+      assertion).
+  - file: tests/test_machine_closer_census.py
+    action: Create
+    purpose: >-
+      The census (Decision 201 reversal condition (b) made checkable). It parses every .py file under scripts/ and src/
+      with ast and collects each module that calls a name or attribute update_rec, or passes a build_close= keyword
+      (rec_episode's close funnel). A pinned CLOSERS dict in the test, the one home of the list, maps each module path to
+      verdict_bound, residual or non_closing. Nodes: test_census_matches_pinned_closers (collected set equals the dict's
+      keys; the message lists unlisted and stale modules), test_verdict_bound_closers_pass_a_record (each verdict_bound
+      module has an update_rec call with an acceptance_verdict keyword), test_non_closing_callers_write_no_bound_status
+      (no string constant in closure_gate.bound_statuses() in a non_closing module). Classification at planning, which
+      the build re-measures (a module found then that closes with no record is residual and named in the PR body):
+      verdict_bound scripts/ops_portal/ci_rca_lifecycle.py and scripts/ci_rca/inactivity_sweep.py; non_closing
+      scripts/checks/_budget_recs.py, scripts/convergence_health/budget_ingest.py,
+      scripts/convergence_health/sensor_liveness.py, scripts/ops_portal/ci_rca_runtime.py,
+      scripts/telemetry_verify/alarms.py; residual (14) scripts/backlog_health/escalate.py,
+      scripts/checks/decisions/append_only_census_recs.py, scripts/ci/actions_capacity_alarm.py,
+      scripts/ci_rca/probe_health.py, scripts/convergence_health/code_drift.py,
+      scripts/convergence_health/dispatch_integrity.py, scripts/convergence_health/escalate.py,
+      scripts/cost_reconciliation.py, scripts/ops_data_portal.py, scripts/ops_portal/cli.py,
+      scripts/ops_portal/maintenance_ops.py, scripts/preflight/ci_rca_gauges.py, scripts/rec_episode.py,
+      scripts/rec_episode_dedupe.py. The census is lexical: a closer that reaches update_rec under another name is not
+      seen (declared in the Decision's coverage clause).
+bundled_recommendations: [rec-3999]
+followon_recs: [rec-6403]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "The inactivity sweep closes an inactive ci_rca rec only through a stale_no_recurrence basis record that update_rec rechecks against the stored row; a refused close leaves the rec open and the sweep goes on."
+  - "update_rec refuses a basis record for a non-close, another rec, an unknown basis, a supplied closing sha, a non-ci_rca rec, or a rec its stored timestamps do not show inactive; a verdict record and an absent record behave exactly as before."
+  - "tests/test_machine_closer_census.py fails on any update_rec caller under scripts/ or src/ that it does not list, and no live contract or script names rec-3999 as an owner (rec-6403 owns the residual)."
+  - "The new Decision and Decision 201's Amended-by line carry the sidecar's blocks verbatim, approved through its GitHub approval run (Decision 246)."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-3999's acceptance as rewritten in execution step 1, plus the sweep's record keyword.
+    command: >-
+      grep -q "acceptance_verdict=basis_record_for" scripts/ci_rca/inactivity_sweep.py && bin/venv-python -m pytest
+      tests/test_ci_rca_inactivity_sweep.py::test_sweep_close_passes_basis_record_through_gate -q
+    expected: exit 0; red before (the sweep passes no record and the node is absent on main)
+    fix_if: the node fails; fix inactivity_sweep.py or closure_gate.py, never the expectation
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: sweep-close-names-its-basis
+  - step: 2
+    phase: pre-deploy
+    action: The gate's basis nodes, the sweep refusal node and the census.
+    command: >-
+      bin/venv-python -m pytest tests/test_machine_closer_census.py
+      "tests/ops_data_portal/test_closure_gate.py::test_basis_closes_inactive_ci_rca_rec"
+      "tests/ops_data_portal/test_closure_gate.py::test_basis_refused_for_active_rec"
+      "tests/ops_data_portal/test_closure_gate.py::test_basis_ignores_write_supplied_last_seen"
+      "tests/ops_data_portal/test_closure_gate.py::test_basis_with_closing_sha_refused"
+      "tests/ops_data_portal/test_closure_gate.py::test_verdict_record_path_unchanged"
+      "tests/test_ci_rca_inactivity_sweep.py::test_gate_refusal_leaves_rec_open_and_continues" -q
+    expected: exit 0; red before (the census file, assert_closure_basis and the new nodes are absent on main)
+    fix_if: a node fails; fix the code, never the expected text
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: closure-basis-gate-and-census
+  - step: 3
+    phase: pre-deploy
+    action: Existing gate, sweep, lifecycle and trailer suites still pass.
+    command: >-
+      bin/venv-python -m pytest tests/ops_data_portal/test_closure_gate.py tests/test_ci_rca_inactivity_sweep.py
+      tests/test_ci_rca_lifecycle.py tests/ci_rca/test_close_recs_from_trailer.py
+      tests/test_trailer_fallback_verdict_bound.py -q
+    expected: exit 0
+    fix_if: an existing node fails; fix the code
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the full tier runs these suites; the graduated shards naming the edited test files already guard their nodes
+  - step: 4
+    phase: pre-deploy
+    action: The contracts name the census and the new owner, and no live surface names rec-3999 as an owner.
+    command: >-
+      grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
+      grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
+      ! grep -rn "rec-3999" scripts docs/contracts .claude
+    expected: exit 0; red before (git-ops.yaml names no census and four live surfaces name rec-3999)
+    fix_if: a grep fails; the wording or an owner repoint is missing
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: contract prose and owner names are only checkable by a text probe, and rec-3999 closes with this build; the behaviour is guarded by VP 1-2
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/ci_rca/inactivity_sweep.py
+    behavior: the sweep closes through a basis record the gate rechecks, and a refused close stays open
+    verification_step: 1
+    test_selector: tests/test_ci_rca_inactivity_sweep.py::test_sweep_close_passes_basis_record_through_gate
+    red_green_expectation: red before (node absent; the sweep passes no record on main), green after
+  - source: scripts/ops_portal/closure_gate.py
+    behavior: the gate recomputes the basis from the stored row, never the write
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_closure_gate.py::test_basis_ignores_write_supplied_last_seen
+    red_green_expectation: red before (assert_closure_basis absent), green after
+  - source: scripts/ops_data_portal.py
+    behavior: update_rec routes a supplied record through assert_closure_basis, verdict records unchanged
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_closure_gate.py::test_verdict_record_path_unchanged
+    red_green_expectation: red before (assert_closure_basis absent), green after
+  - source: scripts/ops_portal/inactivity_predicate.py
+    behavior: the moved predicate decides inactivity for the gate
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_closure_gate.py::test_basis_refused_for_active_rec
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/ops_portal/ci_rca_lifecycle.py
+    behavior: is_inactive stays importable from ci_rca_lifecycle with unchanged behaviour
+    verification_step: 3
+    test_selector: tests/test_ci_rca_lifecycle.py::TestInactivityClose::test_inactivity_close_old_and_old_enough_is_inactive
+    red_green_expectation: green before and after (a pure move; the node guards that it stays green)
+  - source: docs/contracts/git-ops.yaml
+    behavior: residual (i) names the census and its owner
+    verification_step: 4
+    command: >-
+      grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
+      grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
+      ! grep -rn "rec-3999" scripts docs/contracts .claude
+    red_green_expectation: red before, green after
+  - source: docs/contracts/ci-rca-lifecycle.yaml
+    behavior: timestamp_inactivity names the basis record
+    verification_step: 4
+    command: >-
+      grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
+      grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
+      ! grep -rn "rec-3999" scripts docs/contracts .claude
+    red_green_expectation: red before, green after
+  - source: docs/contracts/post-merge-proof.yaml
+    behavior: the pre-proof close residual names rec-6403
+    verification_step: 4
+    command: >-
+      grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
+      grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
+      ! grep -rn "rec-3999" scripts docs/contracts .claude
+    red_green_expectation: red before, green after
+  - source: docs/contracts/recommendation-relevance.yaml
+    behavior: the CLI exemption names rec-6403
+    verification_step: 4
+    command: >-
+      grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
+      grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
+      ! grep -rn "rec-3999" scripts docs/contracts .claude
+    red_green_expectation: red before, green after
+  - source: scripts/ops_portal/closure_verdict.py
+    behavior: its owner mentions name rec-6403
+    verification_step: 4
+    command: >-
+      grep -q "test_machine_closer_census" docs/contracts/git-ops.yaml &&
+      grep -q "stale_no_recurrence}" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -q "rec-6403" docs/contracts/post-merge-proof.yaml &&
+      ! grep -rn "rec-3999" scripts docs/contracts .claude
+    red_green_expectation: red before, green after
+constraints:
+  - "Decision 201 cl.1's vocabulary and its intersection with vp-red-before.yaml are unchanged; a basis is never an ACCEPTANCE_VERDICTS member."
+  - "update_rec's signature, its absent-record no-op and its first-hop rule are unchanged; only a supplied basis record is new."
+  - "Decision 186 is not weakened: the sweep keeps its stale_no_recurrence waiver, and assert_closure_obligation runs first as today."
+  - "No machine closer other than the inactivity sweep changes (rec-6403), and no new CI job, step or workflow permission (the sweep job's permissions are untouched)."
+  - "scripts/rec_trailer_acceptance.py is not edited (rec-5998, ws-ci-reform)."
+context:
+  - "Build order: start after rec-3096's build merges (it creates cli_close_basis in recommendation-relevance.yaml, whose exemption names this build as its trigger, and edits ci-rca-lifecycle.yaml and cli.py). rec-4770 (#3125) and rec-6379 (#3133) builds are merged."
+  - "Operator choice: sweep card 2026-12-19 22:29Z, option 'Keep closing on dates' (a named basis the gate rechecks; the Decision 201 amendment through a GitHub approval run), cmsg_019GBYnhojQGNk2utARyFZJhWPxzfc95NwxaAcxXDkujEf; 'write the plan' cmsg_019GBYnhojQGNk2utARyFZJhKHTFxc2M2Jo2RSDqjMmLt7."
+  - "Approach and blind consult: /mnt/project-files/ci-red-closure/APPROACH-plan2.md and plan2-brief/ADVICE.md (Q1 option B: a separate basis field, not a fifth verdict, admissible only where the gate can recompute it; Q4: machine closers a census-pinned residual)."
+  - "rec-3999's acceptance (read 2026-12-20) is two greps on inactivity_sweep.py for acceptance_verdict and require_acceptance_verdict. The second names the trailer path's flag, which the sweep has no reason to carry; execution step 1 rewrites the acceptance to VP 1's node (a strengthening: a behaviour node in place of a text probe), before the closing commit, because the Decision 201 verdict is keyed to the acceptance current at that commit (precedent PLAN-fast-tier-ulid-parity step 1)."
+  - "Follow-on rec-6403 (filed 2026-12-20, read back: open, Medium, ws-release-prep + follow-on, depends on rec-3999) owns the residual: the census's residual closers, a re-close of a bound rec, a pre-proof close of a proof-gated rec, and rec-3096's CLI-only close rule."
+  - "The existing end-to-end sweep node patches a stored reader row whose created_timestamp is the fixture default; the gate now reads it, so the node's row gains an old created_timestamp and source ci_rca."
+  - "Graduated shards naming tests/ops_data_portal/test_closure_gate.py are kept unchanged (their node ids survive; the file only gains nodes): ci-rca-confirmed-repair-track, closure-stamp-containment, closure-stamp-contract-parity, trailer-acceptance-verdict-refuses-non-holds, trailer-gate-merge-leg-predicate."
+  - "Unbuilt plans scoping the same files (plan_obligations at planning): PLAN-cli-close-names-its-basis (builds first, see build order), PLAN-ci-rca-taxonomy-split (ci-rca-lifecycle.yaml), PLAN-aws-profile-literals-use-resolver (ops_data_portal.py), and five plans adding DECISIONS.md entries (renumbered at rebase, mechanical-conflicts.yaml decision_numbering); whichever builds second rebases."
+  - "red_overlap at planning: blocked by two reds past their repair SLO, rec-6261 (119.2 h) and rec-6361 (46.7 h), both product_regression, shared files none. Deferral: this plan repairs neither and touches none of their files; Benjamin deferred rec-6361 on 2026-12-20; red_overlap is a build-start check (Decision 254), so the build re-runs it."
+gate_rounds: []
+pre_implementation_checklist:
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "rec-3096's build is merged. Rebase onto origin/main, re-run scripts.ci_rca.red_overlap, then rewrite rec-3999's acceptance through update_rec to VP 1's command and read it back."
+  - "Tests per scope[13]-scope[15]; then inactivity_predicate.py, ci_rca_lifecycle.py, closure_gate.py, ops_data_portal.py and inactivity_sweep.py per scope[0]-scope[4]; run VP 1-3."
+  - "Contracts and owner repoints per scope[5]-scope[9]; run VP 4. Measure git-ops.yaml bytes and ci-rca-lifecycle.yaml lines and bytes."
+  - "DECISIONS.md blocks verbatim from the sidecar per scope[10], {{N}} and {{DATE}} filled; regenerate the decisions index."
+  - "Graduate VP 1 and VP 2 as command_exit_zero shards carrying their full commands."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-3999; full gate; push; PR; code review on the final head; merge with Resolves: rec-3999 through scripts.session.merge_pr."
+  - "Report: what was implemented, verification results, the census's classification as built"
+rollback: Revert the build PR; the sweep closes with no record again, the gate accepts no basis, and the census test goes away.
