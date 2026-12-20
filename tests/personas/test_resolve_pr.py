@@ -107,7 +107,9 @@ def test_agent_admission_needs_the_id_and_a_write_role(
 ) -> None:
     monkeypatch.setattr(resolve_pr, "agent_user_id", lambda: configured)
     monkeypatch.setattr(resolve_pr, "request", _fake([_row()], role=role))
-    assert resolve_pr.resolve(_event(), REPO, "t")["allowlisted"] is False
+    resolved = resolve_pr.resolve(_event(), REPO, "t")
+    assert resolved["allowlisted"] is False
+    assert resolved["reason"] == "author is not an admin, a maintainer or the configured agent account"
 
 
 def test_agent_user_id_reads_the_row_and_fails_closed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
