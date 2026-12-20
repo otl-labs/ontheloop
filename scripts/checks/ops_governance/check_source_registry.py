@@ -92,7 +92,7 @@ def check_source_registry(failed: list[str]) -> None:
 
     registry.examined(literal_count, unit="source_literals")
 
-    from scripts.ops_portal.acceptance_lint import registered_probe_error
+    from scripts.ops_portal.acceptance_lint import probe_assert_tokens, registered_probe_error
 
     probe_count = 0
     for entry in registry_data.get("entries", []):
@@ -103,11 +103,16 @@ def check_source_registry(failed: list[str]) -> None:
         if not isinstance(probes, list):
             violations.append(f"{cid} acceptance_probes[-]: value is not a list")
             continue
+        seen_tokens: set[str] = set()
         for index, probe in enumerate(probes):
             probe_count += 1
             reason = registered_probe_error(probe)
             if reason:
                 violations.append(f"{cid} acceptance_probes[{index}]: {reason}")
+                continue
+            for token in sorted(probe_assert_tokens(probe) & seen_tokens):
+                violations.append(f"{cid} acceptance_probes[{index}]: repeats {token} already carried by an earlier probe")
+            seen_tokens |= probe_assert_tokens(probe)
 
     if violations:
         for v in violations:

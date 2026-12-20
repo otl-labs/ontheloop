@@ -31,7 +31,6 @@ _DIGEST_RE = re.compile(r"[0-9a-f]{16}")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _MAX_TEXT = 300
 _LEDGER_TOKEN = "census_class=ledger_defect"
-_LEDGER_ACCEPTANCE = "bin/venv-python -m scripts.checks.decisions.append_only_census_recs --assert-ledger-clean"
 
 
 def _ledger_rel() -> str:
@@ -176,8 +175,14 @@ def _ledger_fields(defects: list[str]) -> dict[str, Any]:
         "automatable": False,
         "verification_tier": "V1",
         "context": f"{_LEDGER_TOKEN}\n{body}\n{_LEDGER_DISPOSITION}",
-        "acceptance": _LEDGER_ACCEPTANCE,
+        "acceptance": _ledger_acceptance(),
     }
+
+
+def _ledger_acceptance() -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return registered_probe("decision_census", "--assert-ledger-clean")
 
 
 def _tokens(rec: dict[str, Any]) -> list[str]:

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ast
+import re
+import shlex
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,6 +15,7 @@ from scripts.ops_portal import acceptance_lint
 from scripts.ops_portal.acceptance_lint import (
     is_pure_node_id_command,
     lint_acceptance_command,
+    registered_probe,
     registered_probe_error,
 )
 from scripts.ops_portal.rec_write_guidance import load_source_registry
@@ -140,7 +144,7 @@ CONFORMING_SITES = [
     ("code-smell", lambda: __import__("scripts.checks.hygiene.derived_list_recs", fromlist=["x"]).acceptance_for("a/b.py")),
     (
         "decision_census",
-        lambda: __import__("scripts.checks.decisions.append_only_census_recs", fromlist=["x"])._LEDGER_ACCEPTANCE,
+        lambda: __import__("scripts.checks.decisions.append_only_census_recs", fromlist=["x"])._ledger_acceptance(),
     ),
     ("reversal_review", lambda: __import__("scripts.preflight.reversal_reviews", fromlist=["x"]).acceptance_for(5)),
     ("actions_capacity", lambda: __import__("scripts.ci.actions_capacity_alarm", fromlist=["x"]).acceptance_for("cls")),
@@ -151,6 +155,19 @@ CONFORMING_SITES = [
     ),
     ("feedback_loop", lambda: _feedback_acceptance()),
     ("manual", lambda: __import__("scripts.ops.drain_glue_orphan._phases", fromlist=["x"])._REMOVAL_REC_ACCEPTANCE),
+    ("telemetry_verify", lambda: __import__("scripts.telemetry_verify.__main__", fromlist=["x"]).acceptance_for("cls")),
+    ("telemetry_verify", lambda: __import__("scripts.telemetry_verify.__main__", fromlist=["x"]).owners_acceptance()),
+    (
+        "loop_liveness_stale",
+        lambda: __import__("scripts.convergence_health.sensor_liveness", fromlist=["x"])._probe_acceptance("a.yml", "success"),
+    ),
+    (
+        "workflow_dispatch_integrity",
+        lambda: __import__("scripts.convergence_health.dispatch_integrity", fromlist=["x"]).acceptance_for("oidc_subject"),
+    ),
+    ("manual", lambda: __import__("scripts.ducklake_smoke.lambda_ops_gates", fromlist=["x"]).READ_YOUR_WRITE_ACCEPTANCE),
+    ("manual", lambda: __import__("scripts.ducklake_smoke.lambda_ops_gates", fromlist=["x"]).ROW_RULES_ACCEPTANCE),
+    ("manual", lambda: __import__("scripts.ops_portal.maintenance_ops", fromlist=["x"]).SELFTEST_ROUNDTRIP_ACCEPTANCE),
 ]
 
 
@@ -167,7 +184,7 @@ def _feedback_acceptance() -> str:
     return proposals._command(SimpleNamespace(detector_id="d1", subject_key="s k"), 3)
 
 
-@pytest.mark.parametrize(("source", "sample"), CONFORMING_SITES, ids=[s for s, _ in CONFORMING_SITES])
+@pytest.mark.parametrize(("source", "sample"), CONFORMING_SITES, ids=[f"{s}-{i}" for i, (s, _) in enumerate(CONFORMING_SITES)])
 def test_machine_filer_templates_are_closable(source: str, sample) -> None:
     assert source in {e["canonical_id"] for e in load_source_registry()}
     ok, msg = lint_acceptance_command(sample(), closable_for_source=source)
@@ -177,22 +194,97 @@ def test_machine_filer_templates_are_closable(source: str, sample) -> None:
 PENDING_FILERS: tuple[str, ...] = (
     "scripts/checks/_budget_recs.py",
     "scripts/convergence_health/budget_ingest.py",
-    "scripts/convergence_health/sensor_liveness.py",
-    "scripts/convergence_health/dispatch_integrity.py",
     "scripts/checks/decisions/append_only_census_recs.py",
     "scripts/backlog_health/escalate.py",
-    "scripts/ducklake_smoke/lambda_ops_gates.py",
-    "scripts/ops_portal/maintenance_ops.py",
     "scripts/ops_portal/ci_rca_runtime.py",
     "scripts/ci_rca/fallback.py",
     "scripts/ci/security_detector_probe.py",
     "scripts/convergence_health/code_drift.py",
     "scripts/cost_reconciliation.py",
     "scripts/convergence_health/escalate.py",
-    "scripts/telemetry_verify/alarms.py",
+    "scripts/telemetry_capture/verify.py",
+    "scripts/ducklake_smoke/lambda_telemetry_causal_chain.py",
+    "scripts/ducklake_smoke/lambda_telemetry_golden_gates.py",
 )
 
 
 @pytest.mark.parametrize("path", PENDING_FILERS)
 def test_pending_filers_are_known_sites(path: str) -> None:
     assert (ROOT / path).is_file()
+
+
+def test_registered_probe_selects_by_assert_token() -> None:
+    other = "bin/venv-python -m scripts.y.other --assert-ok"
+    registry = [
+        {"canonical_id": "alpha", "acceptance_probes": [PROBE, other]},
+        {"canonical_id": "dup", "acceptance_probes": [PROBE, PROBE]},
+        {"canonical_id": "bad", "acceptance_probes": ["bin/venv-python -m a --check", 7]},
+        {"canonical_id": "manual"},
+    ]
+    with patch("scripts.ops_portal.rec_write_guidance.load_source_registry", return_value=registry):
+        assert registered_probe("alpha", "--assert-clear") == PROBE
+        assert registered_probe("alpha", "--assert-ok") == other
+        for source, token in (
+            ("alpha", "--assert-none"),
+            ("dup", "--assert-clear"),
+            ("bad", "--check"),
+            ("manual", "--assert-clear"),
+            ("ghost", "--assert-clear"),
+        ):
+            with pytest.raises(ValueError, match=rf"{source}.*{token}.*\b[01]\b|{source}.*{token}.*2"):
+                registered_probe(source, token)
+
+
+def _constants(tree: ast.AST) -> list[str]:
+    docstrings: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                docstrings.add(id(first.value))
+    out: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            out.append("".join(v.value for v in node.values if isinstance(v, ast.Constant) and isinstance(v.value, str)))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+            out.append(node.value)
+    return out
+
+
+def _probe_keys() -> list[tuple[str, str, str]]:
+    keys = []
+    for entry in load_source_registry():
+        for probe in entry.get("acceptance_probes") or []:
+            if registered_probe_error(probe) is not None:
+                continue
+            tokens = shlex.split(probe)
+            module = tokens[tokens.index("-m") + 1]
+            keys.extend((entry["canonical_id"], module, t) for t in acceptance_lint.probe_assert_tokens(probe))
+    return keys
+
+
+def test_no_filer_restates_a_registered_probe() -> None:
+    sentinel = []
+    for entry in load_source_registry():
+        entry = dict(entry)
+        if entry.get("acceptance_probes"):
+            entry["acceptance_probes"] = [
+                p.replace("bin/venv-python", "bin/sentinel-python", 1) for p in entry["acceptance_probes"]
+            ]
+        sentinel.append(entry)
+    with patch("scripts.ops_portal.rec_write_guidance.load_source_registry", return_value=sentinel):
+        for source, sample in CONFORMING_SITES:
+            probes = next(e.get("acceptance_probes") for e in sentinel if e["canonical_id"] == source)
+            if probes:
+                text = sample()
+                assert any(text.startswith(p) for p in probes), f"{source}: {text!r} does not start from the registry"
+
+    keys = _probe_keys()
+    hits = []
+    for path in sorted((ROOT / "scripts").rglob("*.py")):
+        for const in _constants(ast.parse(path.read_text(encoding="utf-8"))):
+            words = const.split()
+            for source, module, token in keys:
+                if re.search(rf"-m {re.escape(module)}(\s|$)", const) and token in words:
+                    hits.append(f"{path.relative_to(ROOT)}: restates {source} probe {module} {token}")
+    assert not hits, hits

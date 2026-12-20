@@ -173,6 +173,10 @@ def main_liveness_probe(workflow: Optional[str] = None, leg: str = "cadence") ->
     return 0
 
 
+_LIVENESS_FLAGS = ("--liveness-probe", "--assert-liveness")
+_DISPATCH_FLAGS = ("--dispatch-integrity-probe", "--assert-dispatch-integrity")
+
+
 def _dispatch(argv: list[str]) -> int:
     """Route a bare argv (flags only, no argparse) to the matching sensor entry point."""
     if "--ducklake-drift" in argv:
@@ -183,12 +187,12 @@ def _dispatch(argv: list[str]) -> int:
         return main_budget_ingest(dry_run="--dry-run" in argv)
     if "--sensor-liveness" in argv:
         return main_sensor_liveness()
-    if "--dispatch-integrity-probe" in argv:
-        idx = argv.index("--dispatch-integrity-probe")
+    if any(f in argv for f in _DISPATCH_FLAGS):
+        idx = argv.index(next(f for f in _DISPATCH_FLAGS if f in argv))
         rest = [a for a in argv[idx + 1 :] if not a.startswith("--")]
         return dispatch_integrity.probe(rest[0] if rest else None)
-    if "--liveness-probe" in argv:
-        idx = argv.index("--liveness-probe")
+    if any(f in argv for f in _LIVENESS_FLAGS):
+        idx = argv.index(next(f for f in _LIVENESS_FLAGS if f in argv))
         # Bare positional tokens after the flag: an optional workflow name and an optional leg
         # selector, in either order. No real workflow filename is literally "cadence" or
         # "success", so the two are unambiguous; a bare "cadence" or omitted selector means the

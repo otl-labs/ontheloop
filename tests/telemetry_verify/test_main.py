@@ -368,7 +368,7 @@ def test_owners_command_red_files_one_alarm(capsys: pytest.CaptureFixture[str]) 
     assert "OWNERS status=red" in out and "OWNERS_FINDING telemetry_sessions.steps_total rec-4599" in out
     ((action, fields),) = portal.calls
     assert action == "file" and fields["source"] == "telemetry_verify"
-    assert "finding_class=field_owner" in fields["context"] and fields["acceptance"] == cli.OWNERS_ACCEPTANCE
+    assert "finding_class=field_owner" in fields["context"] and fields["acceptance"] == cli.owners_acceptance()
 
 
 def test_owners_command_no_alarms_red_exits_1() -> None:
@@ -409,8 +409,8 @@ def test_owners_failed_filing_exits_1(capsys: pytest.CaptureFixture[str]) -> Non
 
 
 def test_owners_acceptance_lints_decidable() -> None:
-    assert lint_acceptance_command(cli.OWNERS_ACCEPTANCE, require_decidable=True) == (True, None)
-    assert "--no-alarms" in cli.OWNERS_ACCEPTANCE and "--assert-green" in cli.OWNERS_ACCEPTANCE
+    assert lint_acceptance_command(cli.owners_acceptance(), require_decidable=True) == (True, None)
+    assert "--no-alarms" in cli.owners_acceptance() and "--assert-green" in cli.owners_acceptance()
 
 
 def test_owners_builds_the_routed_reader(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
