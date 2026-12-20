@@ -7,6 +7,7 @@ import argparse
 import ast
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,8 @@ CAPTURE = (
     "enabled: true\nci_repository: example/repo\nci_workflows:\n"
     f"  - {{workflow: {WORKFLOW}, agent: ci_rca, content_policy: full}}\n"
 )
-PIN_HOOK = 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_log_turn.sh" --project-ref=example/project'
+HEAD = "schema_version: 1\n"
+PROJECT_FILE = "schema_version: 1\nproject:\n  ref: example/project\n"
 ACTIONS = {"GITHUB_ACTIONS": "true"}
 SID2 = "bbbbbbbb-0000-4000-8000-000000000002"
 SHA = "a" * 40
@@ -32,17 +34,12 @@ LINES = re.compile(
 )
 
 
-def settings(*commands: str) -> str:
-    groups = [{"hooks": [{"type": "command", "command": c} for c in commands]}]
-    return json.dumps({"hooks": {"SessionStart": groups}})
-
-
-def repo(tmp_path: Path, capture: str = CAPTURE, hooks: str | None = None) -> Path:
+def repo(tmp_path: Path, capture: str = CAPTURE, project: str = PROJECT_FILE) -> Path:
     root = tmp_path / "repo"
     (root / "config" / "telemetry").mkdir(parents=True, exist_ok=True)
-    (root / ".claude").mkdir(exist_ok=True)
+    (root / "ontheloop").mkdir(exist_ok=True)
     (root / "config" / "telemetry" / "capture.yaml").write_text(capture, encoding="utf-8")
-    (root / ".claude" / "settings.json").write_text(hooks or settings(PIN_HOOK), encoding="utf-8")
+    (root / "ontheloop" / "project.yaml").write_text(project, encoding="utf-8")
     return root
 
 
@@ -125,12 +122,12 @@ def test_off_paths_print_one_fixed_line_and_exit_zero(tmp_path: Path) -> None:
         (root, {"sha": "zz"}, "bad_host_fact"),
         (root, {"workflow_path": "ci-rca.yml"}, "bad_host_fact"),
         (repo(tmp_path / "off", "enabled: false\n"), {}, "switch_off"),
-        (repo(tmp_path / "nopin", hooks=settings("bash x.sh")), {}, "no_project_ref"),
         (
-            repo(tmp_path / "two", hooks=settings(PIN_HOOK, PIN_HOOK.replace("example/project", "example/other"))),
+            repo(tmp_path / "nopin", project=HEAD + "clouds:\n  aws:\n    region: eu-west-2\n"),
             {},
             "no_project_ref",
         ),
+        (repo(tmp_path / "badref", project=HEAD + "project:\n  ref: has space\n"), {}, "no_project_ref"),
     ]
     for case_root, over, reason in cases:
         assert call(args(tmp_path, [m], **over), case_root) == [f"CI_CAPTURE off reason={reason} sessions=2"]
@@ -259,6 +256,25 @@ def test_no_github_environment_read_outside_the_hook_veto() -> None:
     assert len(_github_env_reads(REPO / "scripts/telemetry_capture/switch.py")) == 1
 
 
-def test_a_quoted_pin_flag_value_resolves_like_the_hook_side_reader(tmp_path: Path) -> None:
-    quoted = PIN_HOOK.replace("--project-ref=example/project", '--project-ref="example/project"')
-    assert ci_pass.project_ref_home(repo(tmp_path, hooks=settings(quoted))) == "example/project"
+def _git(root: Path, *argv: str) -> None:
+    env = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", *env, "-C", str(root), *argv], check=True, capture_output=True, timeout=30)
+
+
+def test_project_ref_home_reads_the_settings_file_at_origin_main(tmp_path: Path) -> None:
+    root = repo(tmp_path)
+    assert ci_pass.project_ref_home(root) == "example/project"
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "ontheloop")
+    _git(root, "commit", "-q", "-m", "one")
+    _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (root / "ontheloop" / "project.yaml").write_text("schema_version: 1\nproject:\n  ref: example/other\n", encoding="utf-8")
+    assert ci_pass.project_ref_home(root) == "example/project"
+    for bad in (
+        "clouds:\n  aws:\n    region: eu-west-2\n",
+        "project:\n  ref: has space\n",
+        "project:\n  ref: 123\n",
+        "a: [\n",
+    ):
+        other = repo(tmp_path / "bad", project=bad)
+        assert ci_pass.project_ref_home(other) is None

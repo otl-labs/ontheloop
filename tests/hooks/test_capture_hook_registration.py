@@ -13,7 +13,7 @@ from src.turn_capture.witness import is_witness_record
 
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS = ROOT / ".claude" / "settings.json"
-PIN_CMD = 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_log_turn.sh" --project-ref=ontheloop'
+PIN_CMD = 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_log_turn.sh"'
 STOP_CMD = '"$CLAUDE_PROJECT_DIR/bin/venv-python" "$CLAUDE_PROJECT_DIR/.claude/hooks/stop_log_turn.py"'
 END_CMD = '"$CLAUDE_PROJECT_DIR/bin/venv-python" "$CLAUDE_PROJECT_DIR/.claude/hooks/session_end_log_turn.py"'
 CANARY_CMD = 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/hook_canary.sh"'
@@ -87,7 +87,13 @@ def test_no_literal_clone_path_in_the_capture_runtime() -> None:
 
 
 def test_pin_parity_with_the_registered_session_start_command() -> None:
-    attachment = {"type": "hook_success", "hookName": "SessionStart:startup", "hookEvent": "SessionStart", "command": PIN_CMD}
+    attachment = {
+        "type": "hook_success",
+        "hookName": "SessionStart:startup",
+        "hookEvent": "SessionStart",
+        "command": PIN_CMD,
+        "stderr": PIN_STDERR + REF_STDERR,
+    }
     record = {"type": "attachment", "uuid": "h1", "timestamp": "2026-01-01T00:00:00.000Z", "attachment": attachment}
     prompt = {"type": "user", "uuid": "u1", "timestamp": "2026-01-01T00:00:01.000Z", "message": {"content": "hi"}}
     body = "".join(json.dumps(r) + "\n" for r in (record, prompt))
@@ -107,7 +113,7 @@ def test_capture_commands_name_their_scripts() -> None:
 
 PLUGIN_HOOKS = ROOT / ".claude" / "hooks" / "hooks.json"
 STATUS_MESSAGES = {
-    "SessionStart": "session_start_log_turn.sh --project-ref=ontheloop",
+    "SessionStart": "session_start_log_turn.sh",
     "Stop": "stop_log_turn.py",
     "StopFailure": "stop_log_turn.py",
     "UserPromptSubmit": "stop_log_turn.py",
@@ -138,8 +144,9 @@ def test_capture_hooks_carry_their_status_message() -> None:
     for hooks in (_hooks(), plugin):
         assert _capture_status(hooks) == expected
         assert _with_status(hooks) == expected
-    command_ref = [t for t in PIN_CMD.split() if t.startswith("--project-ref=")]
-    assert command_ref and STATUS_MESSAGES["SessionStart"].endswith(command_ref[0])
+    for hooks in (_hooks(), plugin):
+        for _, entry in [(e, h) for e, g in hooks.items() for grp in g for h in grp["hooks"]]:
+            assert "--project-ref=" not in entry["command"] and "--project-ref=" not in entry.get("statusMessage", "")
 
 
 def _attachment(event: str, command: str, stderr: str) -> dict[str, Any]:
@@ -169,7 +176,8 @@ def test_the_recorded_status_message_satisfies_the_parser_rules() -> None:
         "SessionEnd": "hook:session_end_log_turn",
     }
     pin = STATUS_MESSAGES["SessionStart"]
-    assert project_ref_pin(_pin_tree(pin)) == "ontheloop"
+    assert project_ref_pin(_pin_tree(pin)) is None
+    assert project_ref_pin(_pin_tree(pin, PIN_STDERR + REF_STDERR)) == "ontheloop"
     assert hook_script(pin)[0] == PIN_SCRIPT_STEM
     assert pin_facts(_attachment("SessionStart", pin, PIN_STDERR)) == ("a" * 40, "b" * 40, False)
     stop = STATUS_MESSAGES["Stop"]
@@ -182,23 +190,23 @@ def test_the_recorded_status_message_satisfies_the_parser_rules() -> None:
 
 
 def test_status_message_ref_matches_the_hook_ref_line(tmp_path: Path) -> None:
-    import re  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
 
-    hook_path = ROOT / ".claude" / "hooks" / "session_start_log_turn.sh"
+    from scripts.settings import load  # noqa: PLC0415
+
     for _, entry in _capture_entries():
-        message = entry.get("statusMessage")
-        if message is None or "--project-ref=" not in message:
-            continue
-        flag = re.search(r"--project-ref=(\S+)", entry["command"])
-        assert flag and flag.group(1) == message.split("--project-ref=")[1]
-        done = subprocess.run(
-            ["bash", str(hook_path), f"--project-ref={flag.group(1)}"],
-            stdin=subprocess.DEVNULL,
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        assert done.stderr.splitlines()[-1] == f"[session_start_log_turn] capture pin project_ref={flag.group(1)}"
+        assert "ontheloop" not in entry.get("statusMessage", "")
+    hook_path = ROOT / ".claude" / "hooks" / "session_start_log_turn.sh"
+    done = subprocess.run(
+        ["bash", str(hook_path)],
+        stdin=subprocess.DEVNULL,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert (
+        done.stderr.splitlines()[-1]
+        == f"[session_start_log_turn] capture pin project_ref={load(ROOT).get('project.ref').value}"
+    )
