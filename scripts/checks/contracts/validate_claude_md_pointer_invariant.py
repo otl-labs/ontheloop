@@ -29,7 +29,10 @@ def check_claude_md_pointer_invariant(path: str = "CLAUDE.md") -> bool:
 
 def _tracked_entries() -> list[TrackedEntry]:
     """Return (git mode, path) for every tracked file; raise RuntimeError on any failure (fail closed)."""
-    result = _common.run(["git", "ls-files", "-s", "-z"], capture_output=True, cwd=_common.ROOT)
+    try:
+        result = _common.run(["git", "ls-files", "-s", "-z"], capture_output=True, cwd=_common.ROOT)
+    except OSError as exc:
+        raise RuntimeError(f"git could not run: {exc}") from exc
     if result.returncode != 0:
         err = result.stderr.decode("utf-8", "replace") if isinstance(result.stderr, bytes) else str(result.stderr)
         raise RuntimeError(err.strip() or "git ls-files failed")

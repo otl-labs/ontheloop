@@ -184,6 +184,15 @@ class TestTrackedEntries:
             else:
                 raise AssertionError("expected RuntimeError")
 
+    def test_git_that_cannot_launch_fails_closed(self) -> None:
+        with patch.object(_common, "run", side_effect=FileNotFoundError("git")):
+            try:
+                _tracked_entries()
+            except RuntimeError as exc:
+                assert "git could not run" in str(exc)
+            else:
+                raise AssertionError("expected RuntimeError")
+
     def test_query_failure_fails_closed(self) -> None:
         with patch.object(_common, "run", return_value=self._result(128, err=b"not a repo")):
             try:
