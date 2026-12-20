@@ -107,6 +107,17 @@ def printed_fingerprint(text: str | None) -> str | None:
     return found[-1] if found else None
 
 
+SUBJECT_SHA_LINE = re.compile(r"^scout_subject_sha=([0-9a-f]{40})$", re.MULTILINE)
+SUBJECT_DIRTY_LINE = re.compile(r"^scout_subject_dirty=(true|false)$", re.MULTILINE)
+
+
+def printed_subject(text: str | None) -> tuple[str, bool] | None:
+    """The last (scout_subject_sha, scout_subject_dirty) pair printed in a final text, None unless both lines are present."""
+    shas = SUBJECT_SHA_LINE.findall(text or "")
+    dirty = SUBJECT_DIRTY_LINE.findall(text or "")
+    return (shas[-1], dirty[-1] == "true") if shas and dirty else None
+
+
 def read_in_session(named: Named, content: Any, day_from: str, day_to: str) -> list[FindingRow]:
     return read_in_session_subjects(named, content, day_from, day_to)[0]
 
@@ -142,7 +153,11 @@ def read_in_session_subjects(
                     run_ref=str(agent["entity_ref"]),
                     served_model=_served_model(tables, child),
                 )
-                out += project_result(identity, text=text, source_event_id=event_id)
+                rows = project_result(identity, text=text, source_event_id=event_id)
+                subject = printed_subject(text)
+                if subject is not None:
+                    rows = [dataclasses.replace(r, subject_sha=subject[0], subject_dirty=subject[1]) for r in rows]
+                out += rows
                 printed = printed_fingerprint(text)
                 if printed is not None:
                     subjects[run] = printed
