@@ -38,8 +38,11 @@ scope:
       environment, the existing registered secret ports.change_surface.github.token in
       docs/contracts/project-configuration.yaml (user-set in a session, supplied in CI); unset is refusal "no GitHub
       token". Steps: (1) GET
-      repos/{repo}/actions/runs/{run_id}; refuse unless path is ".github/workflows/ci.yml", event is "push",
-      head_branch equals the payload's repository.default_branch and repository.full_name equals repo. (2) List the
+      repos/{repo}/actions/runs/{run_id} and GET repos/{repo}; refuse unless the run's path is
+      ".github/workflows/ci.yml", its event is "push", its repository.full_name equals repo and its head_branch
+      equals the repository payload's default_branch. The run payload's minimal repository object carries no
+      default_branch (observed null on run 50560243980 at planning), hence the second GET; a repository payload
+      without default_branch is its own refusal, "cannot read <repo>'s default branch". (2) List the
       run's artifacts (per_page=100) and pick three by name: the artifact_uploads rows of
       docs/contracts/github-actions-evidence.yaml whose workflow is .github/workflows/ci.yml and whose job is
       trailer-census, trailer-acceptance-evaluate or trailer-junit-verdict, with "${{ github.run_id }}" replaced by
@@ -92,8 +95,8 @@ scope:
     purpose: >-
       rec-6379's acceptance file. A fake Transport serves a run payload, an artifacts listing and zip archives built
       in memory from census, verdict and junit documents shaped like rec_trailer_acceptance's own. Nodes:
-      test_holds_record_from_run_artifacts (a holds record, its sha and the run payload's head_sha come back with no
-      refusal),
+      test_holds_record_from_run_artifacts (a holds record, the census closing_sha and the run payload's head_sha
+      come back with no refusal),
       test_non_main_push_run_refused (a pull_request run, and a push run on another branch, are refused before any
       artifact read), test_expired_artifacts_refuse_with_rerun (an expired census artifact gives the re-run refusal
       naming the run url), test_rec_not_in_census_refused, test_tampered_record_dropped_by_rejoin (an
@@ -108,13 +111,13 @@ scope:
       on stderr, and a GITHUB_STEP_SUMMARY file set in the test stays empty), test_failed_github_read_refused (an
       HTTP 500 on the run read and an over-cap archive body each give a refusal, never an exception), test_module_never_writes (the module's source imports neither scripts.ops_data_portal nor any
       writer client and names no update_rec or file_rec). The fake transport's payloads use the keys GitHub's REST
-      documentation gives for a workflow run (path, event, head_branch, head_sha, repository.full_name,
-      repository.default_branch), an artifacts listing (name, id, expired, created_at) and the artifact zip route.
+      documentation gives for a workflow run (path, event, head_branch, head_sha, repository.full_name), a
+      repository (default_branch), an artifacts listing (name, id, expired, created_at) and the artifact zip route.
 bundled_recommendations: [rec-6379]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - "read_run_verdict returns the rejoined record, its sha and the run's own head sha for a rec named in a default-branch push run of ci.yml whose trailer artifacts are still kept."
+  - "read_run_verdict returns the rejoined record, the census-sourced closing_sha and the run payload's head_sha for a rec named in a default-branch push run of ci.yml whose trailer artifacts are still kept."
   - "It refuses, with a reason and without raising, a junit-routed rec the run does not bind (Decision 254 cl.4), a run that is not such a push run, expired or absent artifacts (naming a re-run), a rec outside the census, a record the rejoin drops, a missing token and a failed GitHub read."
   - "The artifact names come from github-actions-evidence.yaml, the CLI's stdout is one JSON object, and the module imports no writer and calls no update_rec or file_rec."
 verification_plan:
@@ -158,19 +161,24 @@ verification_plan:
     action: >-
       Live read-only probe from the build session against a real main push run whose trailer artifacts are still
       kept: the build picks the newest ci.yml push run on main that lists an unexpired
-      trailer-acceptance-verdict-<run_id> artifact and a rec id from that run's census, then runs the CLI. This
+      trailer-acceptance-verdict-<run_id> artifact and, from that run's census, a rec id whose entry the run binds
+      (census covers is true, or the entry is not junit-routed; a plans-only merge runs the trailer jobs but not the
+      full tier, so its census has covers false), then runs the CLI. This
       checks the token, the redirect handling through the session's egress and the archive shape against GitHub.
     command: >-
+      : "${REC_ID:?set REC_ID}" "${RUN_ID:?set RUN_ID}" &&
       GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token)}" bin/venv-python -m scripts.ops_portal.trailer_run_verdict
       --rec "$REC_ID" --run "$RUN_ID"
     expected: >-
       exit 0 and a JSON object whose record.rec_id is $REC_ID and whose closing_sha is a 40-hex sha (the session's
       GITHUB_TOKEN, or gh's own token when it is unset, the registered secret's local home); if no main run in the
-      last day carried a Resolves trailer, or the session has neither token, the step is recorded as not run in the
-      PR body with the reason and the newest run id checked, and VP 1 stands alone. The PR body names the payload
-      keys and response statuses (302, or a followed 200) the probe observed
+      last day carried a Resolves trailer for a rec it binds, or the session has neither token, the step is recorded
+      as not run in the PR body with the reason and the newest run id checked, and VP 1 stands alone. A covering-run
+      refusal is an accepted outcome: the build picks another run or records the step as not run with that message. The PR body names REC_ID, RUN_ID, the
+      payload keys and the response statuses (302, or a followed 200) the probe observed
     fix_if: >-
-      a refusal naming the transport, the archive or the payload (not "no GitHub token" and not expired artifacts);
+      a refusal naming the transport, the archive or the payload (not "no GitHub token", not expired artifacts and not
+      the covering-run refusal);
       fix the transport or the archive handling. A "no GitHub token" refusal means the command's token prefix found
       none: record the step as not run
     hermetic: false
@@ -225,7 +233,7 @@ constraints:
   - "No new CI job or step."
 context:
   - "Decision-scout round 1 FLAGS_FOUND. CITE: Decision 201 (cl.1-3), Decision 212 (cl.3), Decision 254 (cl.4). CONTRADICT WARN Decision 254 cl.4: rejoin alone would return a junit record from a run that does not cover the merge; fixed (eligibility and closing_sha from trailer_range.close_groups, the covering-run refusal, two new test nodes). CONTRADICT NOTE Decision 212 cl.3: the row was open with a consumer as owner; fixed (accepted, held by Decision 184 cl.3; why no verb is added). CONTRADICT NOTE Decision 224 cl.6: GITHUB_TOKEN only (the GH_TOKEN fallback is dropped), so no setting is added. Decisions triaged: 256 of 256. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 3/5."
-  - "Decision-scout round 2 FLAGS_FOUND (after the round 1 fixes; WARN 254 and NOTE 212 resolved). CITE: 201, 212, 254. CONTRADICT NOTE Decision 224 cl.1/cl.6: the token is not runtime-set in a session; it is the registered secret ports.change_surface.github.token (user-set locally, supplied in CI), and the new module becomes a reader its readers list does not name. Wording fixed in scope[0]. Deferral of the readers-list update: project-configuration.yaml is out of this plan's scope and its files key is in the gated set (approval-routing.yaml), and Decision 224 cl.6's 'updates its row' is an advisory residual owned by rec-4410; the row's existing variable is unchanged. Decisions triaged: 256 of 256. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 3/5."
+  - "Decision-scout round 2 FLAGS_FOUND (after the round 1 fixes; WARN 254 and NOTE 212 resolved). CITE: 201, 212, 254. CONTRADICT NOTE Decision 224 cl.1/cl.6: the token is not runtime-set in a session; it is the registered secret ports.change_surface.github.token (user-set locally, supplied in CI), and the new module becomes a reader its readers list does not name. Wording fixed in scope[0]. Deferral of the readers-list update: the readers list is out of this plan's scope, and Decision 224 cl.6's 'updates its row' is an advisory residual owned by rec-4410 (only that file's files key is approval-gated, so no approval is routed around); the row's existing variable is unchanged. Decisions triaged: 256 of 256. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 3/5."
   - "Plan-critique round 1 REVISE (2 blocking, 3 nits), all fixed: VP 3 now supplies a token (GITHUB_TOKEN, else gh's own) and tells a no-token refusal from a transport failure; close_groups' stdout announcements go to stderr and a node asserts the CLI's stdout is one JSON object; VP 2's grep names the status and holder; AC3's no-write claim has a node; the fixtures use GitHub's documented payload keys and the PR body records what VP 3 observed."
   - "Approach and blind consult: /mnt/project-files/ci-red-closure/APPROACH-plan2.md (rec-3096: 'for a junit-routed acceptance, it reads the covering main run's verdict from GitHub by run id (new small adapter)') and plan2-brief/ADVICE.md Q2 (a hand-carried record is forgeable; F6: a session never evaluates a junit-routed acceptance). Benjamin's 'write the plan' 2026-12-19 22:29Z covers rec-4770, rec-3096 and rec-3999; rec-6379 is the first split of rec-3096, filed by its planner 2026-12-20."
   - "Why the run's own artifacts: ci.yml uploads trailer-census-<run_id>, trailer-acceptance-verdict-<run_id> and trailer-junit-verdict-<run_id> (retention 1 day, ephemeral_handoff in github-actions-evidence.yaml) and trailer-closure rejoins them; the hand closes rec-3096 will verdict-bind (manual_route's Decision 186 refusal step, rec-4770's transport-error step) all follow such a run, and full-tier-range.yaml trailer_census.binding makes that run the covering run (Decision 254 cl.4)."
@@ -260,6 +268,18 @@ gate_rounds:
       - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "test_failed_github_read_refused covers an HTTP failure and an over-cap body", disposition: applied-wording}
       - {id: "6:scope[1]", severity: nit, origin: judgement, anchor: "scope[1]", subject: "the row says why ops_verbs is the companion port", disposition: applied-wording}
       - {id: "6:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0]", subject: "scope names the shipped fetch helpers and why a fresh Transport is used", disposition: applied-wording}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156027208843
+    findings:
+      - {id: "5c:verification_plan[3]", severity: blocking, origin: judgement, anchor: "verification_plan[3]", subject: "VP 3 picks a rec the run binds and accepts the covering-run refusal as another-run-or-not-run", disposition: fixed}
+      - {id: "6:context[1]", severity: nit, origin: judgement, anchor: "context", subject: "readers-list deferral rests on scope and rec-4410, not on a gated key", disposition: fixed}
+      - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "AC1 names the census-sourced closing_sha and the run head_sha", disposition: fixed}
+      - {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "VP 3 guards REC_ID and RUN_ID and the PR body records both", disposition: fixed}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0]", subject: "default_branch read from GET repos/{repo} (null on the run payload) with its own refusal", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
