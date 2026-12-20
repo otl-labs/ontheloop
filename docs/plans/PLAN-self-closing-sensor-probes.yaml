@@ -67,8 +67,11 @@ scope:
   - file: scripts/convergence_health/__main__.py
     action: Modify
     purpose: >-
-      _dispatch routes two read-only probes, checked before the existing flags: "--assert-converged" ->
-      main_assert_converged(): read the convergence record (None -> print UNMEASURABLE, exit 2); with neither
+      _dispatch routes two read-only probes, checked before the existing flags. Each probe body runs inside one
+      guard: any exception it does not itself classify (S3 client construction, the convergence-record read, a
+      reader or git error, a malformed record) prints UNMEASURABLE with the cause and exits 2; an uncaught traceback
+      or exit 1 from a failed read never happens. "--assert-converged" -> main_assert_converged(): read the
+      convergence record (None or any read exception -> print UNMEASURABLE, exit 2); with neither
       GH_TOKEN nor GITHUB_TOKEN set print UNMEASURABLE and exit 2 (find_stuck_gated_approvals returns [] without a
       token, which would read as clear). find_stuck_gated_approvals also swallows every caller exception and returns
       [] (a rejected token's HTTP 401, a 5xx, a timeout), so the probe passes its own gh_caller: a wrapper around
@@ -84,14 +87,15 @@ scope:
     purpose: >-
       Nodes (all injected: record, approvals, token env, stale lists): TestAssertConverged::
       test_exit_follows_the_shared_predicate (each of the five triggers -> 1; all clear -> 0),
-      ::test_unmeasurable_without_record_or_token (-> 2), ::test_unmeasurable_on_rejected_token_or_api_error (a caller
+      ::test_unmeasurable_without_record_or_token (-> 2), ::test_unmeasurable_when_the_record_read_raises (S3 client
+      construction raising and the record reader raising -> 2), ::test_unmeasurable_on_rejected_token_or_api_error (a caller
       raising HTTPError 401 and one raising a timeout -> 2, never 0), ::test_unmeasurable_on_git_failure (a non-zero
       git exit -> 2), ::test_never_escalates (escalate and run_episode never
       called); TestAssertNoDrift::test_exit_follows_the_stale_list (ducklake and prod: empty -> 0, non-empty -> 1),
       ::test_unknown_or_missing_channel_is_unmeasurable (-> 2), ::test_never_files; and
       test_over_threshold_matches_escalate (the extracted predicate equals escalate()'s file/close decision for the
-      five trigger shapes and the all-clear verdict). A new file: tests/convergence_health/test_escalate.py is at
-      497 SLOC.
+      five trigger shapes and the all-clear verdict). These nodes go in this new file because
+      tests/convergence_health/test_escalate.py is at 497 SLOC.
   - file: tests/convergence_health/test_escalate.py
     action: Modify
     purpose: >-
@@ -133,7 +137,8 @@ scope:
       which the new acceptance never carries: since the acceptance names only the merge, acknowledging one decision
       changes title and context but not acceptance, so the node is replaced by
       test_one_decision_acknowledged_updates_title_and_context (payload keys exactly id, title, context; the stored
-      acceptance stays the merge probe). Add test_update_leg_rewrites_old_acceptance:
+      acceptance stays the merge probe). Add the module-level node test_update_leg_rewrites_old_acceptance (outside
+      every class, as VP 3 selects it):
       an open per-merge rec stored with the old grep acceptance gets one update carrying the new acceptance (the
       notice below).
   - file: scripts/backlog_health/__main__.py
@@ -164,9 +169,11 @@ scope:
   - file: tests/ops_portal/test_acceptance_closable.py
     action: Modify
     purpose: >-
-      Add SELF_CLOSING_SITES (eight rows in rec-6344's CONFORMING_SITES row shape: label, source, sample callable):
+      Add SELF_CLOSING_SITES (eight rows of (source, token, sample callable); CONFORMING_SITES rows stay (source,
+      sample) 2-tuples, so CONFORMING_SITES spreads [(source, sample) for source, _token, sample in
+      SELF_CLOSING_SITES]):
       tf_convergence_stale (one row; all four conditions write the same probe), ducklake_code_drift, prod_code_drift,
-      decision_census per-merge and the four backlog_health_* sources. CONFORMING_SITES spreads them in (23 rows), so the closable and restate nodes cover them. New node
+      decision_census per-merge and the four backlog_health_* sources. With them spread in, CONFORMING_SITES has 23 rows, so the closable and restate nodes cover them. New node
       test_self_closing_sensor_templates_are_closable, parametrized over SELF_CLOSING_SITES: each sample passes
       lint_acceptance_command(..., closable_for_source=source) and starts with registered_probe(source, token) for its
       named token. PENDING_FILERS drops scripts/convergence_health/escalate.py, convergence_health/code_drift.py,
@@ -355,6 +362,7 @@ context:
   - "red_overlap at plan write (2026-12-18T16:4xZ): verdict blocked by the SLO-breached red rec-6261 (70 h, no shared paths), as for rec-6344. Deferral: this plan neither touches nor worsens it. The build re-runs red_overlap at start and waits for rec-6261 to close or the operator's override, recording which."
   - "Unbuilt plans on shared files (plan_obligations at planning): PLAN-registered-probe-reader (rec-6344, builds first), PLAN-batched-main-validate-vehicle (source_registry.yaml, test_check_source_registry.py), PLAN-ci-rca-taxonomy-split (test_append_only_census_recs.py), PLAN-dispatched-loop-liveness-floor (source_registry.yaml), PLAN-lambda-runtime-prod-names-one-home (code_drift.py); whichever builds second rebases. Notice-class file: source_registry.yaml."
   - "No Lambda-packaged file (config/agent/** and scripts/** here are never bundled), no gated wording, no Decision drafted."
+  - "T1.6 c7 (open, deferred phase) retires config/agent/data_quality/; the probes added here move with source_registry.yaml when it does, since every read goes through registered_probe and load_source_registry (as rec-6344's plan notes)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:eda4cb9220d3af6380298ab81d0715113bc95ab6175478d268d9325bddbd612e"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a4f05f5d9a2242e828b3a583a9f82e862ae1a1f585f7f46a05be90369e5a9109"}
@@ -372,6 +380,19 @@ gate_rounds:
       - {id: "5d:context[3]", severity: blocking, origin: mechanical, anchor: "context[3]", subject: "trailer gate maps any non-zero exit to FAIL -> fails (safe refusal); exit 2 is for readers, not a gate verdict", disposition: fixed}
       - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "registered_probe provenance and a recount constraint for every count", disposition: fixed}
       - {id: "6:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "Decision 244 cl.4 deferral moved into constraints", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156000435821
+    findings:
+      - {id: "5c:scope[4].purpose", severity: blocking, origin: mechanical, anchor: "scope[4].purpose", subject: "each probe body runs in one guard: S3 client or record-read exceptions exit 2 UNMEASURABLE; node added in scope[5]", disposition: fixed}
+      - {id: "5d:scope[13].purpose", severity: nit, origin: mechanical, anchor: "scope[13].purpose", subject: "SELF_CLOSING_SITES rows (source, token, sample); CONFORMING_SITES spreads (source, sample)", disposition: fixed}
+      - {id: "5d:verification_plan_step_3", severity: nit, origin: mechanical, anchor: "verification_plan step 3", subject: "test_update_leg_rewrites_old_acceptance named module-level in scope[9]", disposition: fixed}
+      - {id: "12c-1:test_obligations[7]", severity: nit, origin: judgement, anchor: "test_obligations[7]", subject: "the build re-runs the graduated record's own command after VP 1 and pins its printed count (scope[14])", disposition: build-note}
+      - {id: "10:context[15]", severity: nit, origin: judgement, anchor: "context[15]", subject: "T1.6 c7 registry-retirement note added to context", disposition: fixed}
+      - {id: "5d:scope[5].purpose", severity: nit, origin: mechanical, anchor: "scope[5].purpose", subject: "'A new file' wording corrected", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
