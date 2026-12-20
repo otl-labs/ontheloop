@@ -466,6 +466,31 @@ class TestDispatch:
         fallback.assert_not_called()
         esc.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("alias", "old", "tokens", "expected"),
+        [
+            ("--assert-liveness", "--liveness-probe", [], (None, "cadence")),
+            ("--assert-liveness", "--liveness-probe", ["a.yml", "success"], ("a.yml", "success")),
+        ],
+    )
+    def test_assert_aliases_route_to_the_existing_oracles(
+        self, alias: str, old: str, tokens: list[str], expected: tuple[Any, str]
+    ) -> None:
+        results = []
+        for flag in (old, alias):
+            with patch("scripts.convergence_health.__main__.main_liveness_probe", return_value=0) as entry:
+                assert _dispatch([flag, *tokens]) == 0
+            results.append(entry.call_args)
+        assert results[0] == results[1]
+        assert results[1].args == (expected[0],) and results[1].kwargs == {"leg": expected[1]}
+        for argv, check in (
+            (["--assert-dispatch-integrity"], None),
+            (["--assert-dispatch-integrity", "oidc_subject"], "oidc_subject"),
+        ):
+            with patch("scripts.convergence_health.dispatch_integrity.probe", return_value=0) as probe:
+                assert _dispatch(argv) == 0
+            probe.assert_called_once_with(check)
+
     @pytest.mark.parametrize("code", [0, 1])
     def test_dispatch_integrity_probe_returns_probe_code(self, code: int) -> None:
         with patch("scripts.convergence_health.dispatch_integrity.probe", return_value=code):

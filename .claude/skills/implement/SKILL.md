@@ -294,7 +294,7 @@ rule. Do not re-author it here.
 ## Commit Flows (Workflow Step 7 -- MANDATORY)
 **Execute the commit flow autonomously once Step 6 completes -- the plan was approved during /plan.**
 
-This workflow runs on Claude Code on the web: the harness assigns this session its own branch, the `gh` CLI is NOT available, and the container hibernates between turns. All GitHub operations use the GitHub MCP tools (`mcp__github__*`); branch protection is LIVE and the squash-merge-after-CI transport is `merge_pull_request` (Decision 76). Git-ops flow: `docs/contracts/git-ops.yaml#push_pr_ci_merge_flow`.
+This workflow runs on Claude Code on the web: the harness assigns this session its own branch and the container hibernates between turns. GitHub operations use the GitHub MCP tools (`mcp__github__*`) except the merge, `scripts.session.merge_pr` (Decision 76's Update); branch protection is LIVE. Git-ops flow: `docs/contracts/git-ops.yaml#push_pr_ci_merge_flow`.
 
 ### Run the full gate locally first (in order)
 
@@ -310,7 +310,7 @@ Report readiness, validator verdicts, evidence, review, and real push/PR outcome
 Wait for the PR-tier CI (fast `--pre`; Decision 73) via subscription, never polling (mechanism: `git-ops.yaml#push_pr_ci_merge_flow`).
 
 **On wake**, confirm check runs via `mcp__github__pull_request_read` (`get_status`/`get_check_runs`) BEFORE merging:
-   - **All green** -> for an IMPLEMENTATION PR, Commit Flow step 4 (premerge, squash-merge, readback); otherwise `mcp__github__merge_pull_request(owner, repo, pullNumber, merge_method="squash")`. Then unsubscribe. Report the merge sha. **Carve-out:** for a PR touching `terraform/personal/**`, do NOT unsubscribe here -- defer to the "Hold subscription through apply" section below (the real outcome is the post-merge apply, not the merge).
+   - **All green** -> for an IMPLEMENTATION PR, Commit Flow step 4 (premerge, squash-merge, readback); otherwise `bin/venv-python -m scripts.session.merge_pr --pr N --sha <head>`. Then unsubscribe. Report the merge sha. **Carve-out:** for a PR touching `terraform/personal/**`, do NOT unsubscribe here -- defer to the "Hold subscription through apply" section below (the real outcome is the post-merge apply, not the merge).
    - **Any red** -> diagnose, fix, re-run the Commit Flow (re-triggers PR CI). Stay subscribed and end the turn. Per `ci-rca-lifecycle.yaml` trigger_scope no rec is filed; the existing 3-fix-attempt STOP and VF-08 rules above govern the loop (Decision 55). Never weaken a check to obtain green -- `docs/contracts/implement-scope-boundary.yaml`'s CONTENT invariant is canonical; cited here, not restated. `executor-rca` is out of scope here (Step 8).
    - **Still running** -> end the turn.
 
@@ -354,8 +354,8 @@ Then via GitHub MCP (owner/repo from `git remote get-url origin`):
 4. On green wake: stamp a bundled escape-classified rec's `--closure-artifact pytest:<node the fix adds>` (or a waiver), write the squash message (trailer included) to a file and
    run `bin/venv-python -m scripts.session.merge_step premerge --slug {slug} --message-file <file>` (add
    `--expect <digest>` when the operator approved text); fix any red line before merging. Then
-   `mcp__github__merge_pull_request(..., merge_method="squash", commit_message=<that message>,
-   expectedHeadSha=<the HEAD premerge printed>)`, `bin/venv-python -m scripts.session.merge_step readback --slug
+   `bin/venv-python -m scripts.session.merge_pr --pr N --sha <the HEAD premerge
+   printed> --message-file <file>` (report a gate refusal; never work around it), `bin/venv-python -m scripts.session.merge_step readback --slug
    {slug} --sha <merge sha>`, and unsubscribe.
 5. **Post-merge closeout fallback (Decision 201, conditional).** WAIT for the
    `trailer-closure` job (`mcp__github__actions_list` by merge sha -> `get_job_logs`) to CONCLUDE, then follow the conditional fallback in

@@ -133,12 +133,12 @@ git commit -m "plan({slug}): approved plan"
 ```
 If revisions were committed incrementally during Step 10's iteration loop, this commit may be empty -- in that case, skip it. If it is non-empty, push it first (a plain `git push`, after the push hold when it applies).
 
-Then merge the plan to `main` via GitHub MCP so the next `/implement` session can read it by explicit path. The plan PR is already open as a draft (Step 8), so its history is never rewritten. Use the same event-driven flow defined in the `implement` skill's Commit Flows:
+Then merge the plan to `main` so the next `/implement` session can read it by explicit path. The plan PR is already open as a draft (Step 8), so its history is never rewritten. Use the same event-driven flow defined in the `implement` skill's Commit Flows:
 1. Items 1, 2 and 3 each run after the push hold in the Dual-run critique pairing subsection when it applies. When the branch is behind main, bring main in with GitHub's update-branch (`PUT repos/{owner}/{repo}/pulls/{n}/update-branch`, the merge gate's remedy; a web-flow merge commit the dual-run tool reads as `update_branch`), then `git pull --ff-only`; recompute `plan_fingerprint` and, if it moved, re-run the Decision Scout and record its row. An update-branch merge conflict stops Step 11 and is reported to the coordinator, never resolved by a rebase
 2. `git push` (a plain push; the branch was already pushed in Step 8/9/10 and the PR is open)
 3. Mark the draft ready: the GitHub MCP server's ready-for-review call, or GraphQL `markPullRequestReadyForReview` (REST PATCH cannot un-draft); mark-ready starts no new critic run (route.py _existing_verdict skips a same-head re-run)
 4. `mcp__github__subscribe_pr_activity(...)` and end the turn -- CI completion arrives as a webhook event.
-5. On green CI wake: `mcp__github__merge_pull_request(..., merge_method="squash")` + `mcp__github__unsubscribe_pr_activity(...)`.
+5. On green CI wake: `bin/venv-python -m scripts.session.merge_pr --pr N --sha <head>` + `mcp__github__unsubscribe_pr_activity(...)`; a gate refusal is reported, never worked around.
 
 ## Step 12: Confirm
 Emit the Plan-Type-specific confirmation message from the planning skill's Confirmation Messages section, naming the explicit plan path so the human can paste it directly.
