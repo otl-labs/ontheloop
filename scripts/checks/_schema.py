@@ -46,5 +46,5 @@ class Entry:
 
 
 COMMON_GLOBS: tuple[str, ...] = ("scripts/checks/_common.py", "scripts/paths/**")
-CHECKS_TOP_GLOBS: tuple[str, ...] = ("scripts/checks/*.py", "scripts/paths/**")
+CHECKS_TOP_GLOBS: tuple[str, ...] = ("scripts/checks/*.py", "scripts/paths/**", "scripts/settings/**")
 CHECKS_TREE_GLOBS: tuple[str, ...] = ("scripts/checks/**", "scripts/paths/**")

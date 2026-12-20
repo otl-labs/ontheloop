@@ -26,14 +26,14 @@ from botocore.exceptions import ClientError
 
 from scripts.aws_profile import resolve_aws_profile
 from scripts.llm import litellm_transport, tier_selection
-from scripts.paths import role
+from scripts.settings import load
 
 _ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
 _ROLES = ("primary", "warm_fetched_escape_hatch")
 
 
 def _default_region() -> str:
-    return role("aws_region").read_text(encoding="utf-8").strip()
+    return str(load().get("clouds.aws.region").value)
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -41,7 +41,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Smoke-test: fetch a tier role's inference key from SSM and run its cold-start assertion."
     )
     parser.add_argument("--role", choices=list(_ROLES), required=True, help="Tier role to test.")
-    parser.add_argument("--region", default=None, help="AWS region for SSM (default: the line in config/aws-region).")
+    parser.add_argument(
+        "--region", default=None, help="AWS region for SSM (default: clouds.aws.region in the project settings)."
+    )
     return parser.parse_args(argv)
 
 
@@ -58,7 +60,7 @@ def _row(role: str) -> dict[str, Any]:
 def run(role: str, region: str | None = None, session: Any = None) -> int:
     """Fetch the role's key and run its cold start through the transport. Return 0 on success, 1 on failure.
 
-    With a session the region must be given (PERSONA_AWS_REGION) and the profile and config/aws-region are never read.
+    With a session the region must be given (PERSONA_AWS_REGION) and the profile and the settings region are never read.
     """
     try:
         row = _row(role)

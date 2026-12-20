@@ -46,7 +46,7 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 def _yaml_text(text: str) -> dict[str, Any] | None:
     try:
-        data = yaml.safe_load(text)
+        data = pmp.parse_plan_text(text)
     except yaml.YAMLError:
         return None
     return data if isinstance(data, dict) else None
@@ -212,8 +212,10 @@ def _done_invariant(root: Path, base: str) -> tuple[list[str], int]:
         items = {}
     errors: list[str] = []
     count = 0
+    logs = pmp.plan_logs([proof_file.plan_rel(slug) for slug, _plan in gated], root, "HEAD")
     for slug, plan in gated:
-        flip = pmp.implementation_flip(proof_file.plan_rel(slug), root, "HEAD")
+        rel = proof_file.plan_rel(slug)
+        flip = pmp.implementation_flip(rel, root, "HEAD", None if logs is None else logs[rel])
         if flip is None or _git(root, "merge-base", "--is-ancestor", anchor, flip).returncode != 0:
             continue
         count += 1

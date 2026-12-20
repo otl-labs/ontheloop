@@ -6,37 +6,33 @@
 # `bash resolve.sh`) without it. Every failure path below is an explicit `if`/exit check rather
 # than relying on errexit, as materialise_tfvars.sh does.
 #
-# THE single reader of config/aws-region (rec-4067): every workflow sign-in and every Terraform
-# S3 backend takes the project's one region through this action rather than a hardcoded literal,
-# so the platform stays shippable as a tool whose users set exactly one region (Decision 202
-# clause 4).
+# THE single CI reader of clouds.aws.region in ontheloop/project.yaml (rec-4067, rec-5587): every
+# workflow sign-in and every Terraform S3 backend takes the project's one region through this
+# action rather than a hardcoded literal, so the platform stays shippable as a tool whose users
+# set exactly one region (Decision 202 clause 4). The value is read by scripts/settings/read_setting.py,
+# a stdlib reader that runs before any venv.
 #
-# Reads "$GITHUB_ACTION_PATH/../../../config/aws-region" -- the checkout the action was loaded
-# from -- never the invoking job's working-directory, so a job with working-directory set
-# elsewhere still resolves the same file.
+# ROOT is the checkout the action was loaded from ($GITHUB_ACTION_PATH/../../..), never the
+# invoking job's working-directory, so a job with working-directory set elsewhere still resolves
+# the same file. The settings path below is a Decision 301 cl.4 copy of project-configuration.yaml
+# files.project_file (a pre-venv shell step cannot read the registry); tests/test_aws_region_action.py
+# holds it equal.
 
 set -uo pipefail
 
 if [ -z "${GITHUB_ACTION_PATH:-}" ]; then
-  FILE="$(dirname "$0")/../../../config/aws-region"
+  ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 else
-  FILE="${GITHUB_ACTION_PATH}/../../../config/aws-region"
+  ROOT="${GITHUB_ACTION_PATH}/../../.."
 fi
 
-if [ ! -f "$FILE" ] || [ ! -s "$FILE" ]; then
-  echo "::error::REGION_MISSING ${FILE} is missing or empty -- the project region could not be resolved" >&2
-  exit 1
-fi
-
-REGION=$(tr -d '[:space:]' < "$FILE")
-
-if [ -z "$REGION" ]; then
-  echo "::error::REGION_MISSING ${FILE} is whitespace-only -- the project region could not be resolved" >&2
+if ! REGION=$(python3 -I "$ROOT/scripts/settings/read_setting.py" "$ROOT/ontheloop/project.yaml" clouds.aws.region 2>&1); then
+  echo "::error::REGION_MISSING ${REGION} -- the project region could not be resolved" >&2
   exit 1
 fi
 
 if ! printf '%s' "$REGION" | grep -qE '^[a-z]{2}(-gov)?-[a-z]+-[0-9]$'; then
-  echo "::error::REGION_INVALID ${FILE} holds '${REGION}', which is not a valid AWS region id" >&2
+  echo "::error::REGION_INVALID ontheloop/project.yaml holds '${REGION}', which is not a valid AWS region id" >&2
   exit 1
 fi
 

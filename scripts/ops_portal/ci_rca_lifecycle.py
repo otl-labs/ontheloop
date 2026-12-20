@@ -29,6 +29,7 @@ from scripts.ops_portal.closure_refusal import (
     ESCAPE_CLOSURE_REFUSAL_MARKER,
     mirror_refusal_to_step_summary,
     report_closure_refusal,
+    report_transport_error,
 )
 from scripts.ops_portal.trailer_closure_gate import merge_leg_refuses
 from scripts.paths import current
@@ -518,7 +519,7 @@ def close_recs_from_trailer(
             print(f"rec-autoclose: WARN {rec_id} not found in portal ({exc}) -- skipping")
             continue
         except Exception as exc:  # noqa: BLE001 -- deliberately broad: any non-gate failure still exits 1
-            print(f"rec-autoclose: ERROR closing {rec_id}: {exc}", file=sys.stderr)
+            report_transport_error(rec_id, exc, fix, verdicts.get(rec_id), existing, run_url, commit_sha)
             exit_code = 1
             continue
 

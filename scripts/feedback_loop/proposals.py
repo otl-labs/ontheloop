@@ -54,8 +54,10 @@ def source_file(signature: str | None) -> str:
 
 
 def _command(finding: Finding, version: int) -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
     return (
-        "AWS_PROFILE=agent_platform bin/venv-python -m scripts.feedback_loop friction --assert-quiet "
+        f"{registered_probe('feedback_loop', '--assert-quiet')} "
         f"{finding.detector_id} {shlex.quote(finding.subject_key)} --classifier-version {version}"
     )
 

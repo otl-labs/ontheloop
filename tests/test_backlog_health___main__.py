@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -146,6 +147,66 @@ class TestCmdEscalate:
         args = parser.parse_args(["escalate", "--artifact-dir", str(tmp_path)])
         with pytest.raises(RuntimeError, match="expected artifact not found"):
             cli.cmd_escalate(args)
+
+
+class TestAssertClear:
+    def _setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        census_result = {
+            "probe_payload": [{"id": "rec-1", "acceptance": "x", "acceptance_sha256": "h"}],
+            "recent_commits": [],
+            "open_rows": [{"id": "rec-1", "status": "open"}],
+        }
+        (tmp_path / cli._CENSUS_ARTIFACT).write_text(json.dumps(census_result))
+        (tmp_path / cli._PROBE_ARTIFACT).write_text(json.dumps({"main_sha": "x", "isolation_available": True, "verdicts": {}}))
+        monkeypatch.setattr(census_mod, "read_open_recs", lambda **kwargs: [{"id": "rec-1", "status": "open"}])
+        return tmp_path
+
+    def _args(self, tmp_path: Path, source: str) -> Any:
+        return cli.build_parser().parse_args(["escalate", "--artifact-dir", str(tmp_path), "--assert-clear", source])
+
+    def _counts(self, monkeypatch: pytest.MonkeyPatch, **counts: int) -> None:
+        results = {s: {"action": "dry_run", "rec_id": None, "count": counts.get(s, 0)} for s in escalate_mod.ALL_SOURCES}
+        monkeypatch.setattr(escalate_mod, "run_all_episodes", lambda *a, **k: results)
+
+    def test_zero_findings_exits_zero(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._counts(monkeypatch, backlog_health_premise_dead=4)
+        args = self._args(self._setup(tmp_path, monkeypatch), escalate_mod.SOURCE_DEPENDENCY_REF)
+        assert cli.cmd_escalate(args) == 0
+
+    def test_findings_exit_one(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._counts(monkeypatch, **{escalate_mod.SOURCE_VACUOUS_PROBE: 2})
+        args = self._args(self._setup(tmp_path, monkeypatch), escalate_mod.SOURCE_VACUOUS_PROBE)
+        assert cli.cmd_escalate(args) == 1
+
+    def test_missing_artifact_is_unmeasurable(self, tmp_path: Path) -> None:
+        assert cli.cmd_escalate(self._args(tmp_path, escalate_mod.SOURCE_VACUOUS_PROBE)) == 2
+
+    def test_unreadable_warehouse_is_unmeasurable(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        args = self._args(self._setup(tmp_path, monkeypatch), escalate_mod.SOURCE_VACUOUS_PROBE)
+        for error in (RuntimeError("malformed row"), ConnectionError("reader down")):
+
+            def boom(**kwargs: Any) -> Any:
+                raise error
+
+            monkeypatch.setattr(census_mod, "read_open_recs", boom)
+            assert cli.cmd_escalate(args) == 2
+
+    def test_assert_clear_writes_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        ids = {s: ["rec-1"] for s in escalate_mod.ALL_SOURCES}
+        monkeypatch.setattr(escalate_mod, "build_findings", lambda *a, **k: ids)
+        writes = MagicMock()
+        monkeypatch.setattr(escalate_mod.rec_episode, "run_episode", writes)
+        args = self._args(self._setup(tmp_path, monkeypatch), escalate_mod.SOURCE_PREMISE_DEAD)
+        assert cli.cmd_escalate(args) == 1
+        writes.assert_not_called()
+
+    def test_each_backlog_probe_names_its_own_source(self) -> None:
+        from scripts.ops_portal.rec_write_guidance import load_source_registry
+
+        entries = {e["canonical_id"]: e for e in load_source_registry()}
+        for source in escalate_mod.ALL_SOURCES:
+            probes = entries[source]["acceptance_probes"]
+            assert len(probes) == 1 and probes[0].endswith(f"--assert-clear {source}")
 
 
 class TestMainLoudFailure:

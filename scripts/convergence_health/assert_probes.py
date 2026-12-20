@@ -1,0 +1,108 @@
+"""Read-only acceptance probes for the self-closing convergence sensors (`--assert-converged`, `--assert-no-drift`).
+
+Exit 0 when the sensor's close leg would close, 1 while it would stay open, 2 when any read fails (UNMEASURABLE).
+Never escalates, files or writes.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from typing import Any, Callable, Optional
+
+from scripts.convergence_health.approvals import _make_github_caller, find_stuck_gated_approvals
+from scripts.convergence_health.assess import assess_health
+from scripts.convergence_health.code_drift import ducklake_stale_functions, prod_stale_functions
+from scripts.convergence_health.escalate import over_threshold
+from scripts.convergence_health.record import read_convergence_record
+
+_UNMEASURABLE = "[convergence_health] UNMEASURABLE"
+
+
+def _recording_git_runner(failures: list[str]) -> Callable[[list[str]], str]:
+    """A git runner that records every non-zero exit, so a failed read is never mistaken for an empty result."""
+
+    def _run(cmd: list[str]) -> str:
+        done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)  # noqa: S603
+        if done.returncode != 0:
+            failures.append(f"{' '.join(cmd[:3])} exited {done.returncode}")
+        return done.stdout.strip()
+
+    return _run
+
+
+def main_assert_converged(
+    *,
+    s3_client: Any,
+    gh_caller: Optional[Callable[[str], Any]] = None,
+    git_runner: Optional[Callable[[list[str]], str]] = None,
+) -> int:
+    """`--assert-converged` acceptance probe: 0 when escalate()'s own predicate holds no trigger (the close leg's
+    condition), 1 while one holds, 2 when any read fails. Read-only: never escalates or files."""
+    try:
+        record = read_convergence_record(s3_client)
+        if record is None:
+            print(f"{_UNMEASURABLE}: no convergence record")
+            return 2
+        token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
+        if not token:
+            print(f"{_UNMEASURABLE}: neither GH_TOKEN nor GITHUB_TOKEN is set")
+            return 2
+        base_caller = gh_caller or _make_github_caller(token)
+        api_errors: list[BaseException] = []
+
+        def _caller(url: str) -> Any:
+            try:
+                return base_caller(url)
+            except Exception as exc:
+                api_errors.append(exc)
+                raise
+
+        stuck = find_stuck_gated_approvals(gh_caller=_caller)
+        git_failures: list[str] = []
+        verdict = assess_health(record, stuck_approvals=stuck, git_runner=git_runner or _recording_git_runner(git_failures))
+        if api_errors or git_failures:
+            print(f"{_UNMEASURABLE}: {[str(e) for e in api_errors] + git_failures}")
+            return 2
+    except Exception as exc:  # noqa: BLE001
+        print(f"{_UNMEASURABLE}: {type(exc).__name__}: {exc}")
+        return 2
+    if over_threshold(verdict):
+        print(
+            f"[convergence_health] assert_converged NOT CONVERGED: status={verdict.status} "
+            f"red_age_hours={verdict.red_age_hours} unapplied_backlog={verdict.unapplied_backlog} "
+            f"stuck_approvals={len(verdict.stuck_approvals)} pending_codification={bool(verdict.pending_codification)}"
+        )
+        return 1
+    print("[convergence_health] assert_converged OK")
+    return 0
+
+
+def main_assert_no_drift(
+    channel: Optional[str],
+    profile: Optional[str] = None,
+    *,
+    s3_client: Any = None,
+    git_runner: Optional[Callable[[list[str]], str]] = None,
+    target_resolver: Optional[Callable[[], Optional[str]]] = None,
+) -> int:
+    """`--assert-no-drift <ducklake|prod>` acceptance probe: 0 when the channel's stale list is empty, 1 naming the
+    stale functions, 2 for a missing or unknown channel or any failed read. Read-only."""
+    derive = {"ducklake": ducklake_stale_functions, "prod": prod_stale_functions}.get(channel or "")
+    if derive is None:
+        print(f"{_UNMEASURABLE}: channel {channel!r} is not ducklake or prod")
+        return 2
+    git_failures: list[str] = []
+    try:
+        stale, _sha, _note = derive(git_runner or _recording_git_runner(git_failures), s3_client, profile, target_resolver)
+    except Exception as exc:  # noqa: BLE001
+        print(f"{_UNMEASURABLE}: {type(exc).__name__}: {exc}")
+        return 2
+    if git_failures:
+        print(f"{_UNMEASURABLE}: {git_failures}")
+        return 2
+    if stale:
+        print(f"[convergence_health] assert_no_drift STALE ({channel}): {sorted(stale)}")
+        return 1
+    print(f"[convergence_health] assert_no_drift OK ({channel})")
+    return 0

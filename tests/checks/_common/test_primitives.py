@@ -504,3 +504,28 @@ class TestNoLocalRootRecomputation:
             text = py_file.read_text(encoding="utf-8")
             residual.extend(re.findall(r'patch\("validate\.(run|ROOT|get_changed_files)"', text))
         assert residual == [], f"Residual validate.{{run,ROOT,get_changed_files}} patch sites: {residual}"
+
+
+def test_plan_declared_at_ref_parses_with_the_given_parser(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / "p.yaml").write_text("implementation_declared: true\n", encoding="utf-8")
+    git("add", "p.yaml")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "x")
+    assert _common._plan_declared_at_ref("p.yaml", tmp_path, "HEAD") is True
+    seen: list[str] = []
+
+    def parse(text: str) -> object:
+        seen.append(text)
+        return {"implementation_declared": False}
+
+    assert _common._plan_declared_at_ref("p.yaml", tmp_path, "HEAD", parse) is False
+    assert seen == ["implementation_declared: true\n"]
+
+    def bad(_text: str) -> object:
+        raise yaml.YAMLError("bad")
+
+    assert _common._plan_declared_at_ref("p.yaml", tmp_path, "HEAD", bad) is False
+    assert _common._plan_declared_at_ref("p.yaml", tmp_path, "nope", parse) is False and len(seen) == 1

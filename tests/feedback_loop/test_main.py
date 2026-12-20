@@ -9,7 +9,7 @@ import logging
 import re
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 
@@ -175,6 +175,23 @@ def test_assert_quiet_needs_the_version_a_known_detector_and_skips_the_rec_read(
 
 _PACKAGE = Path(__file__).resolve().parents[2] / "scripts" / "feedback_loop"
 _FORBIDDEN_NAMES = {"file_rec", "update_rec", "file_ops"}
+_PROBE_READER = "scripts.ops_portal.acceptance_lint"
+_WRITER_MARKERS = ("scripts.ops_data_portal", "ducklake_writer", "writer_transport")
+
+
+def _forbidden_import(name: str) -> bool:
+    """A portal, writer or ops_data_portal import; the read-only registry probe reader alone is allowed."""
+    if name == _PROBE_READER or name.startswith(_PROBE_READER + "."):
+        return False
+    return name.startswith(("scripts.ops_data_portal", "scripts.ops_portal")) or "ducklake_writer" in name
+
+
+def _repo_module_file(name: str) -> Optional[Path]:
+    base = _PACKAGE.parents[1] / name.replace(".", "/")
+    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def _imports(tree: ast.Module) -> set[str]:
@@ -195,8 +212,7 @@ class TestPackageBoundary:
         for path in files:
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for name in _imports(tree):
-                assert not name.startswith(("scripts.ops_data_portal", "scripts.ops_portal")), (path.name, name)
-                assert "ducklake_writer" not in name, (path.name, name)
+                assert not _forbidden_import(name), (path.name, name)
             used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {
                 n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
             }
@@ -211,6 +227,30 @@ class TestPackageBoundary:
     def test_the_scan_flags_what_it_forbids(self) -> None:
         tree = ast.parse("from scripts.ops_data_portal import file_rec\nimport src.common.ducklake_writer_x\n")
         assert {"scripts.ops_data_portal", "src.common.ducklake_writer_x"} <= _imports(tree)
+        assert all(_forbidden_import(n) for n in ("scripts.ops_data_portal", "src.common.ducklake_writer_x"))
+        assert _forbidden_import("scripts.ops_portal.cli")
+        assert not _forbidden_import(_PROBE_READER) and not _forbidden_import(_PROBE_READER + ".registered_probe")
+
+    def test_the_allowed_probe_reader_reaches_no_writer(self) -> None:
+        seen: set[str] = set()
+        stack = [_PROBE_READER]
+        names: set[str] = set()
+        while stack:
+            module = stack.pop()
+            if module in seen:
+                continue
+            seen.add(module)
+            source = _repo_module_file(module)
+            if source is None:
+                continue
+            tree = ast.parse(source.read_text(encoding="utf-8"))
+            for imported in _imports(tree):
+                if imported.startswith("scripts"):
+                    stack.append(imported)
+            names.update(a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names)
+        assert _PROBE_READER in seen
+        assert not [m for m in seen if any(marker in m for marker in _WRITER_MARKERS)]
+        assert not (names & _FORBIDDEN_NAMES)
 
 
 def test_an_output_write_failure_is_an_internal_stop_without_a_traceback_in_ci(

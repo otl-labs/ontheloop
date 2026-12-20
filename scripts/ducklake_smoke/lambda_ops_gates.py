@@ -15,6 +15,13 @@ from uuid import uuid4
 from scripts.ducklake_smoke import core, lambda_ec_gates
 from src.common.ducklake_scd2_schema import ops_table_names, table_write_boundary
 
+READ_YOUR_WRITE_ACCEPTANCE = (
+    "bin/venv-python -m pytest tests/ducklake_neon_smoke_test/test_lambda_ops_gates.py::test_ops_read_your_write_ok -q"
+)
+ROW_RULES_ACCEPTANCE = (
+    "bin/venv-python -m pytest tests/ducklake_neon_smoke_test/test_lambda_ops_gates.py::test_lambda_row_rules_ok -q"
+)
+
 
 def ops_read_your_write(*, profile: str | None = None, region: str = "eu-west-2") -> None:
     """T2.19 VP11: write via the writer (write_ops) -> read via the reader (read_ops_current).
@@ -44,7 +51,7 @@ def ops_read_your_write(*, profile: str | None = None, region: str = "eu-west-2"
             "Read-your-write smoke probe written by ducklake_neon_smoke_test --ops-read-your-write "
             "to prove the closed DuckLake writer/reader boundary end-to-end on the real ops schema."
         ),
-        "acceptance": "grep -q ops_read_your_write scripts/ducklake_neon_smoke_test.py",
+        "acceptance": READ_YOUR_WRITE_ACCEPTANCE,
     }
     core._ok_json(
         core._sigv4_invoke(writer_url, {"action": "write_ops", "table": table, "record": base}, profile=profile, region=region)
@@ -107,7 +114,7 @@ ROW_RULES_BASE: dict[str, object] = {
         "Row-rules gate probe written by ducklake_neon_smoke_test --lambda-row-rules to prove the deployed "
         "writer rejects a record that breaks a contract-declared row rule."
     ),
-    "acceptance": "grep -q lambda_row_rules scripts/ducklake_neon_smoke_test.py",
+    "acceptance": ROW_RULES_ACCEPTANCE,
 }
 # (expected rule, record overrides, expected column): each case breaks exactly one rule of an otherwise clean record
 ROW_RULES_CASES: tuple[tuple[str, dict[str, object], str], ...] = (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import re
 import subprocess
 import sys
 from dataclasses import replace
@@ -81,8 +82,8 @@ def test_precedence_flag_over_env_over_file(fixture_project: Path) -> None:  # n
     _clone(fixture_project, "ports: {ops_verbs: {function_url: {transport: function_url}}}\n")
     assert load(env={}).get(key).layer == "clone_file"
     (fixture_project / "ontheloop" / ".local" / "config.yaml").unlink()
-    with pytest.raises(SettingsError, match="ports.ops_verbs.function_url.transport"):
-        load(env={}).get(key)
+    got = load(env={}).get(key)
+    assert (got.value, got.layer) == ("function_url", "built_in_default")
 
     advisory = "gates.plan_critic.advisory_runs"
     assert load(env={}).get(advisory).layer == "built_in_default"
@@ -228,3 +229,16 @@ def test_package_imports_stdlib_yaml_and_paths_only(tmp_path: Path) -> None:
         [sys.executable, "-c", "import scripts.settings"], cwd=tmp_path, env=env, capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_region_read_from_settings_file(fixture_project: Path) -> None:  # noqa: F811
+    from scripts.settings.read_setting import read_setting
+
+    found = load(REPO, env={}).get("clouds.aws.region")
+    assert found.layer == "project_file"
+    assert re.fullmatch(r"[a-z]{2}(-gov)?-[a-z]+-[0-9]", found.value)
+    assert found.value == read_setting((REPO / "ontheloop" / "project.yaml").read_text(encoding="utf-8"), "clouds.aws.region")
+    _project(fixture_project, "clouds: {aws: {region: eu-west-2}}\n")
+    _clone(fixture_project, "clouds: {aws: {region: us-east-1}}\n")
+    with pytest.raises(SettingsError, match="exclude clone_file"):
+        load(env={})

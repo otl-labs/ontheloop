@@ -77,6 +77,8 @@ class TestPromotedGateClosures:
         ),
         "validate_persona_verdict_egress": (
             "scripts/checks/ci_guards/validate_project_region.py",
+            "scripts/settings/loader.py",
+            "scripts/settings/read_setting.py",
             "docs/contracts/inference-provider.yaml",
             "scripts/checks/misc/validate_persona_verdict_egress.py",
             "scripts/checks/misc/_persona_verdict_container.py",

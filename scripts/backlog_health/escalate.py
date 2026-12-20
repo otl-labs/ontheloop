@@ -117,7 +117,9 @@ def _context_for(source: str, finding_ids: list[str]) -> str:
 
 
 def _acceptance_for(source: str) -> str:
-    return f"bin/venv-python -m scripts.backlog_health escalate --dry-run 2>&1 | grep -q '{source}: 0 findings'"
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return registered_probe(source, "--assert-clear")
 
 
 def _finding_payload(finding_ids: list[str]) -> str:

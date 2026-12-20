@@ -297,3 +297,10 @@ class TestInertFloorDiscrimination:
             reported, suppressed = vpgc._uncovered_and_suppressed(entry, view, root)
         assert reported == ["<module not in the import graph: scripts.checks.fake.ghost>"]
         assert suppressed == []
+
+
+def test_reachable_view_gives_every_gated_entry_the_full_view_closure():
+    full = vpgc._closure_view(_common.ROOT)
+    reach = vpgc._reachable_view(_common.ROOT)
+    for entry in vpgc._gated_entries():
+        assert vpgc._closure_modules(reach, entry.module) == vpgc._closure_modules(full, entry.module)

@@ -1,0 +1,468 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: aws-profile-literals-use-resolver
+intent: 'Every Python copy of the shared AWS profile name agent_platform under scripts/ goes: module constants, default=
+  arguments to resolve_aws_profile, profile= literals to the reader factories, function defaults and argparse defaults all
+  resolve through scripts.aws_profile (explicit, then AWS_PROFILE, then clouds.aws.profile), and the protected-action
+  gate''s self-serve hint reads its own contract key. Third of four chained steps (rec-6317).'
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-aws-profile-literals-use-resolver.yaml
+phase: T4.40 (child C of rec-6317 under c33; closes no criterion, rec-5590 closes c33)
+closes_criteria: []
+cites:
+- dec:224
+- dec:235
+- dec:301
+amends: []
+introduces: []
+scope:
+- file: scripts/ops_portal/_common.py
+  action: Modify
+  purpose: 'Delete _SSO_PROFILE and its mention in the module docstring (the module stays the home of _AWS_REGION and the
+    cache paths).'
+  new_imports: []
+- file: scripts/ops_portal/writer_transport.py
+  action: Modify
+  purpose: 'Drop _SSO_PROFILE from the _common import; the boto3 session takes resolve_aws_profile(profile) with the resolver''s
+    own default (the setting).'
+  new_imports: []
+- file: scripts/ops_data_portal.py
+  action: Modify
+  purpose: 'Drop _SSO_PROFILE from the facade''s re-export list. Nothing else changes.'
+  new_imports: []
+- file: scripts/postflight/_common.py
+  action: Modify
+  purpose: 'Delete _SSO_PROFILE (no reader in the package; the facade re-exported it).'
+- file: scripts/session/postflight.py
+  action: Modify
+  purpose: 'Drop _SSO_PROFILE from the facade''s re-export list. Nothing else changes.'
+- file: scripts/sync/ops.py
+  action: Modify
+  purpose: 'Delete _SSO_PROFILE. Every profile: str = _SSO_PROFILE parameter becomes profile: str | None = None and passes
+    through unchanged. check_sso(profile=None) runs aws sts get-caller-identity with --profile <name> only when resolve_aws_profile(profile)
+    gives a name, and without --profile (the default chain) when it gives None. The --profile option defaults to None and its
+    help says the default is resolved from AWS_PROFILE, then clouds.aws.profile.'
+  new_imports:
+  - scripts.aws_profile
+- file: scripts/sync/recommendations.py
+  action: Modify
+  purpose: 'Delete _SSO_PROFILE; the four resolve_aws_profile(profile, default=_SSO_PROFILE) calls become resolve_aws_profile(profile).'
+- file: scripts/telemetry_usage.py
+  action: Modify
+  purpose: 'Delete PROFILE. _reader() takes name = resolve_aws_profile() and, when name is one of scripts.aws_profile.admin_profile_names(),
+    raises AdminProfileRefused naming its source (AWS_PROFILE) and never the credential: a settings-layer admin name is already
+    refused inside resolve_aws_profile(), so any admin name _reader() sees arrived from AWS_PROFILE. run() catches it around the whole
+    dispatch, so both _reader call sites (the window commands and plans) print that one line to err and return 2 without
+    building a reader. The CLI stays PlatformDev-only (its plan''s constraint) without ignoring AWS_PROFILE:
+    rec-6326''s approved clause 2 names turn capture as the one reader that never reads AWS_PROFILE.'
+- file: scripts/checks/_budget_recs.py
+  action: Modify
+  purpose: 'resolve_aws_profile(default="agent_platform") becomes resolve_aws_profile(); the surrounding except still degrades
+    loudly.'
+  new_imports: []
+- file: scripts/checks/_scaffolding.py
+  action: Modify
+  purpose: 'resolve_aws_profile(default="agent_platform") becomes resolve_aws_profile(); the credential discrimination below
+    is unchanged.'
+  new_imports: []
+- file: scripts/checks/deps/affected_tests.py
+  action: Modify
+  purpose: 'resolve_aws_profile(default="agent_platform") becomes resolve_aws_profile(); the best-effort upload stays best-effort.'
+- file: scripts/checks/decisions/standards_census.py
+  action: Modify
+  purpose: 'client.make_reader(profile="agent_platform") becomes client.make_reader(); the reader client resolves the name
+    (rec-6327).'
+- file: scripts/roadmap/plan_lint/acceptance.py
+  action: Modify
+  purpose: 'make_reader(profile="agent_platform") becomes make_reader().'
+- file: scripts/personas/telemetry_send_reconcile.py
+  action: Modify
+  purpose: 'make_routed_reader("agent_platform") becomes make_routed_reader().'
+- file: scripts/build_lambda_deploy.py
+  action: Modify
+  purpose: 'publish_canary_layers(profile: str | None = None): None resolves through build_lambda_config''s new helper, and
+    its aws lambda argv uses *_aws_profile_args(profile) instead of a bare "--profile", profile pair, so "" omits the flag.
+    Callers that pass a profile are unchanged.'
+- file: scripts/build_lambda_packaging.py
+  action: Modify
+  purpose: 'build_ducklake_extensions_layer and build_pgclient_layer take profile: str | None = None, resolved through build_lambda_config''s
+    new helper.'
+- file: scripts/build_lambda_config.py
+  action: Modify
+  purpose: 'New _resolve_profile(profile: str | None) -> str beside _aws_profile_args: None becomes resolve_aws_profile() or
+    "" (build_lambda.py''s own rule: "" means no --profile under environment credentials); a given name is returned as is.
+    Both build modules already import this module, so no new edge between them.'
+- file: scripts/ops/drain_glue_orphan/__main__.py
+  action: Modify
+  purpose: '--profile defaults to None; right after parsing, args.profile = resolve_aws_profile(args.profile). --state-profile
+    is unchanged.'
+- file: scripts/ducklake_smoke/restore_rehearsal.py
+  action: Modify
+  purpose: '--dev-profile defaults to None; main() sets args.dev_profile = resolve_aws_profile(args.dev_profile) and, for
+    both run and version-recovery, exits 1 before any AWS call when that name is one of scripts.aws_profile.admin_profile_names()
+    (the dev legs and version-recovery''s S3 put and delete never run as admin, whatever AWS_PROFILE names). The existing
+    profile == dev_profile refusal stays.'
+- file: scripts/ducklake_neon_smoke_test.py
+  action: Modify
+  purpose: '--dev-profile defaults to None and is forwarded to the restore rehearsal only when given, so the rehearsal resolves
+    its own default once.'
+- file: scripts/session/protected_action_approvals.py
+  action: Modify
+  purpose: 'deny_message(denials, on_deny_hint: str | None = None, ...): the two self-serve sentences name on_deny_hint when
+    it is a non-empty str, and otherwise (None, empty or another type) say "set to the gate''s self_serve_profile (docs/contracts/protected-actions.yaml)". The module stays
+    I/O-free.'
+- file: .claude/hooks/protected_action_gate.py
+  action: Modify
+  purpose: 'Pass on_deny_hint=(contract.get("gate") or {}).get("self_serve_profile") to deny_message from the contract it
+    already loads. Nothing else changes.'
+- file: tests/settings/test_aws_profile_setting.py
+  action: Modify
+  purpose: 'New node test_no_profile_literal_outside_the_setting (rec-6328''s acceptance): parses every scripts/**/*.py with
+    ast and fails naming file:line for each string constant equal to agent_platform, except where the constant is bound to
+    a Glue database name (a parameter or keyword named database, the default of a .get("database", ...) call, or the right
+    side of a BoolOp whose left side is the name database: scripts/data_quality_compile.py and scripts/data_quality_runner.py
+    today). A text scan cannot tell the two names apart (rec-6328).'
+- file: tests/test_session_postflight_decomposition.py
+  action: Modify
+  purpose: 'Remove _SSO_PROFILE from FROZEN_EXPORTS (planned change: the symbol is deleted).'
+- file: tests/sync/ops/test_cli_and_rejects.py
+  action: Modify
+  purpose: 'The main() node asserts sync was called with None; new TestCheckSso node test_check_sso_without_a_name_omits_the_profile_flag
+    (resolver patched to None: the argv has no --profile).'
+- file: tests/sync/recommendations/test_sync_recommendations.py
+  action: Modify
+  purpose: 'test_uses_sso_profile_fallback_when_no_env_var becomes test_uses_the_setting_when_no_profile_and_no_env_var: on
+    a fixture project (tests/fixtures/project_root.py use_project) whose clouds.aws.profile is from_setting, with AWS_PROFILE,
+    OTL_AWS_PROFILE, OTL_PROJECT_ROOT and AWS_ACCESS_KEY_ID cleared, the session opens with profile_name from_setting.'
+- file: tests/test_telemetry_usage.py
+  action: Modify
+  purpose: 'Delete test_the_default_reader_uses_the_platform_profile_never_the_environment_one (planned change: the pin it
+    held is replaced by the refusal below). The file is at 491 of 500 SLOC, so its replacements live in the new file below.'
+- file: tests/test_telemetry_usage_profile.py
+  action: Create
+  purpose: 'test_the_default_reader_uses_the_setting (fixture project via tests/fixtures/project_root.py use_project, clouds.aws.profile
+    from_setting, AWS_PROFILE, OTL_AWS_PROFILE, OTL_PROJECT_ROOT, AWS_ACCESS_KEY_ID and AWS_LAMBDA_FUNCTION_NAME cleared ->
+    the reader is built with from_setting) and test_an_admin_profile_in_the_environment_is_refused (AWS_PROFILE set to a
+    name from the contract''s admin_profiles, never typed -> exit 2, no reader built, err names AWS_PROFILE). Its own recording
+    reader; no import from another test module.'
+- file: tests/build_lambda_deploy/test_canary_layers.py
+  action: Modify
+  purpose: 'New node test_an_omitted_profile_resolves_through_the_resolver: publish_canary_layers and both layer builders with
+    no profile use the resolver''s name, and "" (no --profile) when it gives None.'
+- file: tests/ducklake_neon_smoke_test/test_restore_rehearsal_cli.py
+  action: Modify
+  purpose: 'test_cli_without_optional_values_passes_none_of_them asserts --dev-profile is not forwarded; a given --dev-profile
+    is still forwarded (existing node).'
+- file: tests/ducklake_neon_smoke_test/test_restore_rehearsal.py
+  action: Modify
+  purpose: 'New node test_an_omitted_dev_profile_resolves_and_never_names_an_admin_profile: with no --dev-profile the rehearsal
+    takes the resolver''s name; with AWS_PROFILE set to a name from the contract''s admin_profiles (never typed), run and version-recovery
+    each exit 1 with nothing created.'
+- file: tests/test_session_protected_action_approvals.py
+  action: Modify
+  purpose: 'The deny_message assertions that expect agent_platform pass on_deny_hint="agent_platform"; new node test_deny_message_without_a_hint_names_the_contract_key
+    (no hint, an empty hint and a list hint -> the self-serve sentence names self_serve_profile and protected-actions.yaml,
+    and no profile name).'
+- file: tests/hooks/test_protected_action_gate.py
+  action: Modify
+  purpose: 'New node test_the_self_serve_hint_comes_from_the_contract: the temporary repository''s contract at origin/main
+    carries self_serve_profile from_contract; an ambient admin-credential denial prints AWS_PROFILE=from_contract.'
+- file: tests/settings/test_aws_profile_callers.py
+  action: Create
+  purpose: 'Parametrised node test_an_omitted_profile_follows_the_resolver over the swept callers whose files have no other
+    new node: writer_transport''s boto3 session, _budget_recs, _scaffolding and affected_tests (each seam patched to record
+    the profile), standards_census and plan_lint acceptance (make_reader called with no profile), telemetry_send_reconcile
+    (make_routed_reader called with no profile) and drain_glue_orphan (an omitted --profile resolves; an explicit one wins).
+    Each case runs on a fixture project (use_project) whose clouds.aws.profile is from_setting, with AWS_PROFILE, OTL_AWS_PROFILE,
+    OTL_PROJECT_ROOT, AWS_ACCESS_KEY_ID and AWS_LAMBDA_FUNCTION_NAME cleared, and expects from_setting (or no profile argument);
+    a second case per resolver seam sets AWS_PROFILE=someone and expects someone.'
+bundled_recommendations:
+- rec-6328
+followon_recs: []
+infrastructure_dependencies:
+- 'None. No file in scope is in a Lambda manifest (the nine manifests bundle scripts/aws_profile.py, scripts/llm/*, scripts/s3_log_store.py
+  and scripts/tool_runtime.py only), so no deploy channel fires; no Terraform or IAM change.'
+acceptance_criteria:
+- No string constant agent_platform remains in scripts/**/*.py outside the Glue database bindings (rec-6328's acceptance node
+  passes).
+- With no explicit name, every swept caller resolves the profile through resolve_aws_profile (AWS_PROFILE, then clouds.aws.profile);
+  an explicit argument still wins.
+- telemetry_usage refuses an admin profile name from AWS_PROFILE with exit 2 and builds no reader.
+- The protected-action gate's self-serve hint comes from the contract's gate.self_serve_profile.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The acceptance node, the new nodes and the changed existing nodes pass, each named by node or class selector.
+  command: bin/venv-python -m pytest tests/settings/test_aws_profile_setting.py::test_no_profile_literal_outside_the_setting
+    tests/sync/ops/test_cli_and_rejects.py::TestCheckSso::test_check_sso_without_a_name_omits_the_profile_flag tests/sync/recommendations/test_sync_recommendations.py::TestNextId::test_uses_the_setting_when_no_profile_and_no_env_var
+    tests/test_telemetry_usage_profile.py::test_the_default_reader_uses_the_setting tests/test_telemetry_usage_profile.py::test_an_admin_profile_in_the_environment_is_refused
+    tests/build_lambda_deploy/test_canary_layers.py::test_an_omitted_profile_resolves_through_the_resolver tests/ducklake_neon_smoke_test/test_restore_rehearsal.py::test_an_omitted_dev_profile_resolves_and_never_names_an_admin_profile
+    tests/ducklake_neon_smoke_test/test_restore_rehearsal_cli.py::test_cli_without_optional_values_passes_none_of_them tests/test_session_protected_action_approvals.py::test_deny_message_without_a_hint_names_the_contract_key
+    tests/settings/test_aws_profile_callers.py::test_an_omitted_profile_follows_the_resolver tests/hooks/test_protected_action_gate.py::test_the_self_serve_hint_comes_from_the_contract
+    tests/sync/ops/test_cli_and_rejects.py::TestCheckSso tests/sync/ops/test_cli_and_rejects.py::TestMainCli::test_main_sync_command_prints_json_result
+    tests/test_session_protected_action_approvals.py::test_deny_message_names_class_target_control_and_line tests/build_lambda_deploy/test_canary_layers.py::TestPublishCanaryLayers
+    tests/ducklake_neon_smoke_test/test_restore_rehearsal_cli.py::test_the_two_cli_flags_dispatch_and_pass_values_through
+    tests/test_session_postflight_decomposition.py::TestFacadeCompleteness::test_every_frozen_export_resolves_via_standard_import
+    tests/test_ops_portal_facade.py::TestFacadeImportable -q && echo UNITS-OK
+  expected: The selected nodes pass and the marker prints last.
+  hermetic: true
+  expected_literals:
+  - UNITS-OK
+  fix_if: A node fails; fix the caller or the fixture project, never the assertion (Decision 235).
+  graduation: graduate
+  graduation_check_id: aws-profile-literals-use-resolver-units
+- step: 2
+  phase: pre-deploy
+  action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off
+    (handoff_policy), started in the background from the top-level session with a 2 h limit.
+  command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result
+    --verify-head
+  expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+  fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is
+    blocked, never a warning.
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: it is the full-tier hand-off gate itself; a graduated check that runs the full tier would recurse
+    into the tier that runs it
+test_obligations:
+- source: scripts/ops_portal/_common.py
+  behavior: the module no longer holds a copy of the profile name
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_setting.py::test_no_profile_literal_outside_the_setting
+  red_green_expectation: red before (the module binds _SSO_PROFILE to the literal), green after
+- source: scripts/postflight/_common.py
+  behavior: the module no longer holds a copy of the profile name
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_setting.py::test_no_profile_literal_outside_the_setting
+  red_green_expectation: red before (the module binds _SSO_PROFILE to the literal), green after
+- source: scripts/ops_data_portal.py
+  behavior: the facade still re-exports every name it keeps after _SSO_PROFILE leaves its list
+  verification_step: 1
+  test_selector: tests/test_ops_portal_facade.py::TestFacadeImportable
+  waiver_reason: a one-name removal from a re-export list, forced by deleting the symbol it names; a red-green test would
+    only assert that a private name is absent, which no caller relies on, so the facade-importable class guards the rest
+- source: scripts/session/postflight.py
+  behavior: the facade still resolves every frozen export after _SSO_PROFILE leaves its list
+  verification_step: 1
+  test_selector: tests/test_session_postflight_decomposition.py::TestFacadeCompleteness::test_every_frozen_export_resolves_via_standard_import
+  waiver_reason: a one-name removal from a re-export list, forced by deleting the symbol it names; a red-green test would
+    only assert that a private name is absent, which no caller relies on, so the frozen-export node guards the rest
+- source: tests/settings/test_aws_profile_setting.py
+  behavior: no copy of the profile name remains in scripts/ outside the Glue database bindings
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_setting.py::test_no_profile_literal_outside_the_setting
+  red_green_expectation: red before (eighteen modules carry the literal), green after
+- source: scripts/sync/ops.py
+  behavior: check_sso omits --profile when no name resolves
+  verification_step: 1
+  test_selector: tests/sync/ops/test_cli_and_rejects.py::TestCheckSso::test_check_sso_without_a_name_omits_the_profile_flag
+  red_green_expectation: red before (the constant always names a profile), green after
+- source: scripts/sync/recommendations.py
+  behavior: with no profile argument and no AWS_PROFILE the session opens under the setting
+  verification_step: 1
+  test_selector: tests/sync/recommendations/test_sync_recommendations.py::TestNextId::test_uses_the_setting_when_no_profile_and_no_env_var
+  red_green_expectation: red before (the constant answers agent_platform, never from_setting), green after
+- source: scripts/telemetry_usage.py
+  behavior: the default reader signs under the setting
+  verification_step: 1
+  test_selector: tests/test_telemetry_usage_profile.py::test_the_default_reader_uses_the_setting
+  red_green_expectation: red before (the pinned constant names the profile, not the setting), green after
+- source: scripts/telemetry_usage.py
+  behavior: an admin AWS_PROFILE is refused
+  verification_step: 1
+  test_selector: tests/test_telemetry_usage_profile.py::test_an_admin_profile_in_the_environment_is_refused
+  red_green_expectation: red before (the pinned constant ignores AWS_PROFILE, so nothing is refused), green after
+- source: scripts/build_lambda_deploy.py
+  behavior: an omitted profile resolves through the resolver
+  verification_step: 1
+  test_selector: tests/build_lambda_deploy/test_canary_layers.py::test_an_omitted_profile_resolves_through_the_resolver
+  red_green_expectation: red before (the literal default answers), green after
+- source: scripts/build_lambda_packaging.py
+  behavior: the layer builders resolve an omitted profile the same way
+  verification_step: 1
+  test_selector: tests/build_lambda_deploy/test_canary_layers.py::test_an_omitted_profile_resolves_through_the_resolver
+  red_green_expectation: red before (the literal default answers), green after
+- source: scripts/ducklake_smoke/restore_rehearsal.py
+  behavior: an omitted --dev-profile resolves and never names an admin profile
+  verification_step: 1
+  test_selector: tests/ducklake_neon_smoke_test/test_restore_rehearsal.py::test_an_omitted_dev_profile_resolves_and_never_names_an_admin_profile
+  red_green_expectation: red before (the literal default answers and nothing refuses an admin AWS_PROFILE), green after
+- source: scripts/ducklake_neon_smoke_test.py
+  behavior: an omitted --dev-profile is not forwarded
+  verification_step: 1
+  test_selector: tests/ducklake_neon_smoke_test/test_restore_rehearsal_cli.py::test_cli_without_optional_values_passes_none_of_them
+  red_green_expectation: red before (the literal is forwarded), green after
+- source: scripts/session/protected_action_approvals.py
+  behavior: without a hint the self-serve sentence names the contract key, not a profile name
+  verification_step: 1
+  test_selector: tests/test_session_protected_action_approvals.py::test_deny_message_without_a_hint_names_the_contract_key
+  red_green_expectation: red before (the literal default names agent_platform), green after
+- source: scripts/ops_portal/writer_transport.py
+  behavior: the writer session signs under AWS_PROFILE, then the setting, when no profile is given
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_callers.py::test_an_omitted_profile_follows_the_resolver
+  red_green_expectation: red before (_SSO_PROFILE answers agent_platform, never from_setting), green after
+- source: scripts/checks/_budget_recs.py
+  behavior: the budget-rec lookup resolves the profile through the resolver
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_callers.py::test_an_omitted_profile_follows_the_resolver
+  red_green_expectation: red before (the default= literal answers), green after
+- source: scripts/checks/_scaffolding.py
+  behavior: the credential probe resolves the profile through the resolver
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_callers.py::test_an_omitted_profile_follows_the_resolver
+  red_green_expectation: red before (the default= literal answers), green after
+- source: scripts/checks/deps/affected_tests.py
+  behavior: the manifest upload resolves the profile through the resolver
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_callers.py::test_an_omitted_profile_follows_the_resolver
+  red_green_expectation: red before (the default= literal answers), green after
+- source: scripts/checks/decisions/standards_census.py
+  behavior: the owner read builds its reader with no profile literal
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_callers.py::test_an_omitted_profile_follows_the_resolver
+  red_green_expectation: red before (make_reader gets profile=agent_platform), green after
+- source: scripts/roadmap/plan_lint/acceptance.py
+  behavior: the acceptance fetch builds its reader with no profile literal
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_callers.py::test_an_omitted_profile_follows_the_resolver
+  red_green_expectation: red before (make_reader gets profile=agent_platform), green after
+- source: scripts/personas/telemetry_send_reconcile.py
+  behavior: the reconcile builds its routed reader with no profile literal
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_callers.py::test_an_omitted_profile_follows_the_resolver
+  red_green_expectation: red before (make_routed_reader gets agent_platform), green after
+- source: scripts/ops/drain_glue_orphan/__main__.py
+  behavior: an omitted --profile resolves through the resolver and an explicit one wins
+  verification_step: 1
+  test_selector: tests/settings/test_aws_profile_callers.py::test_an_omitted_profile_follows_the_resolver
+  red_green_expectation: red before (the parser default is the literal), green after
+- source: .claude/hooks/protected_action_gate.py
+  behavior: the hook passes the contract's self_serve_profile as the deny hint
+  verification_step: 1
+  test_selector: tests/hooks/test_protected_action_gate.py::test_the_self_serve_hint_comes_from_the_contract
+  red_green_expectation: red before (the hook passes no hint and the literal default prints agent_platform), green after
+- source: scripts/build_lambda_config.py
+  behavior: the shared helper maps an omitted profile to the resolver's name, or "" when none resolves
+  verification_step: 1
+  test_selector: tests/build_lambda_deploy/test_canary_layers.py::test_an_omitted_profile_resolves_through_the_resolver
+  red_green_expectation: red before (no helper; the literal default answers), green after
+constraints:
+- No rescue agents or workaround loops (Decision 55).
+- Builds after rec-6327's build merges (resolve_aws_profile reads the setting, admin_profile_names and AdminProfileRefused
+  exist, the reader client has no literal default); rec-6329 builds after this one.
+- Touch nothing Lambda-packaged (scripts/aws_profile.py, scripts/llm/*, scripts/s3_log_store.py, scripts/tool_runtime.py,
+  src/**).
+- Leave bash readers, emitted command strings, other files' help text and prose (this plan rewrites only the sync/ops --profile
+  help line), the contract's self_serve_profile key and the five direct
+  AWS_PROFILE readers alone (rec-6329 and rec-6330); the registry row stays as rec-6326 left it.
+- Never weaken an assertion to pass (Decision 235); the FROZEN_EXPORTS removal and the rewritten nodes are planned changes.
+context:
+- 'Decision scout r2 NO_FLAGS (fp v1:48c84e0c); r1 NO_FLAGS (fp v1:0489d420). CITE 224, 235, 301. Decisions triaged: 256 of 256. Roadmap items intersected:
+  14; CONFLICT: 0; RELATED: 14. Serves: NS.3 3/5. Re-scout if rec-6326''s build (Amended-by line on 224) lands first.'
+- 'Chain rec-6317: A rec-6326 (setting + row, #3047, amendment #3099), B rec-6327 (resolver reads the setting, #3108), C
+  this plan, D rec-6329 (bash readers, row resolved). Approach /mnt/project-files/project-settings-move/rec-6317/APPROACH.md.'
+- 'Order: rec-6326''s approved Decision (amends 224, numbered at its build) puts explicit, then AWS_PROFILE, then the setting;
+  clause 2 names turn capture as the one reader that never reads AWS_PROFILE. Sites that pinned the literal (telemetry_usage,
+  the reader factories, drain_glue_orphan --profile, the rehearsal --dev-profile) therefore start honouring AWS_PROFILE.
+  telemetry_usage and the rehearsal''s dev profile keep their non-admin guarantee by refusing an admin name instead of ignoring
+  the variable (decided with notice).'
+- 'Gate hint: the literal duplicated protected-actions.yaml gate.self_serve_profile, which the contract''s on_deny text names
+  as the hint''s source; the hook now passes that key. Folding the key into clouds.aws.profile changes gated contract text
+  (approval run) and stays with rec-6330 (decided with notice).'
+- 'CODEOWNERS: .claude/hooks/protected_action_gate.py and scripts/session/protected_action_approvals.py need Benjamin''s
+  final-diff OK on the build PR. NEAR_CAP rows scripts/ops_data_portal.py (495) and tests/test_telemetry_usage.py (491) only
+  shrink here, so no decomposition, relief or raise step.'
+- 'Kept: graduated shards session-cli-retired-tombstone, friction-signature-registration-and-cli, telemetry-usage-cli-fails-closed,
+  telemetry-usage-halves-on-reader-oom, telemetry-usage-repeat-totals, telemetry-usage-verbs-registered, telemetry-writer-stub-handler,
+  protected-action-gate-hook and protected-action-launcher-hidden-command
+  (their nodes are untouched; only the named nodes in their files change).'
+- 'Left on purpose: the Glue database name agent_platform (data_quality_*; the AST test exempts its bindings), drain_glue_orphan
+  --state-profile agent_platform_admin (an admin name, rec-4707/rec-6330), tests/ fixtures that pass profile literals explicitly. Default-reading nodes such as tests/ops/test_drain_glue_orphan_cli.py
+  defaults (493 of 500 SLOC, untouched) read the checkout''s clouds.aws.profile, as rec-6327''s default-less nodes do. scripts/aws_profile.py
+  DEFAULT_SSO_PROFILE needs no exemption: rec-6327''s build deletes it before this build starts.'
+- 'red_overlap blocked by SLO reds rec-6261 and rec-6361, neither sharing a scope file. Deferral: this plan repairs no red;
+  the build re-runs red_overlap and follows red-main-recovery.yaml halt rules at merge time.'
+- 'Unbuilt plans on the same files (whichever builds second rebases): rec-6326 and rec-6327 (the setting test; build first),
+  PLAN-lambda-runtime-prod-names-one-home, PLAN-personal-detail-commit-guards, PLAN-standards-cleanup-census, PLAN-telemetry-reconcile-direct-log,
+  PLAN-telemetry-repeated-tool-calls (telemetry_usage and its test file; this plan only shrinks that test file).'
+- 'selection_budget: breadth_waived, declared on measurement (rec-5587, rec-6217, rec-6327 precedent): predicted breach (259
+  selected, 344-1327 s against 1110 s), measured at 383 s with CI flags (-n auto --cov=src) on main 051179d3.'
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+- rec-6327's build merged
+execution_steps:
+- 'Precondition: rec-6327''s build has merged (and so rec-6326''s). Rebase onto main. If it has not, stop and tell the coordinator.'
+- 'Module constants and facades (ops_portal, postflight, sync, telemetry_usage), then the resolver call sites, the reader
+  factories, the build_lambda defaults, the argparse defaults, and the gate hint.'
+- 'Tests: the acceptance node, the new nodes and the planned-change rewrites.'
+- 'Execute the Verification Plan step 1; loop until pass (Decision 55).'
+- Full tier per handoff_policy; code review on the final head (verdict lane per gates.code_reviewer.verdict_source); Benjamin's
+  final-diff OK for the two CODEOWNERS files; merge under the coordinator's standing authorisation. Resolves rec-6328 on
+  the build merge.
+- 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the literals return and every caller pins agent_platform again.
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: NO_FLAGS
+  scout_input_fingerprint: v1:0489d420acbbf3ba9401e14d18a3bb4c946305a8c85869b3f2f3bf61de91760b
+- gate: decision-scout
+  round: 2
+  verdict: NO_FLAGS
+  scout_input_fingerprint: v1:48c84e0cc5a6e69736b75d443a2c0f97de8d9e7ebe43c787310dffea96446733
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/156020841707
+  blocking: 3
+  nits: 10
+  findings:
+  - {id: '12m:verification_tier', severity: blocking, origin: mechanical, anchor: verification_tier, subject: 'Tier V2 (Python source scope)', disposition: fixed}
+  - {id: '12c-1:test_obligations', severity: blocking, origin: judgement, anchor: test_obligations, subject: 'Obligations for the nine swept callers and the hook: new parametrised callers node and a hook node', disposition: fixed}
+  - {id: '5d:context[2]', severity: blocking, origin: judgement, anchor: 'context[2]', subject: 'Rehearsal refuses an admin dev profile for run and version-recovery; claim reworded', disposition: fixed}
+  - {id: '5d:scope[7].purpose', severity: nit, origin: judgement, anchor: 'scope[7].purpose', subject: 'telemetry_usage refusal wraps the whole dispatch (plans too)', disposition: fixed}
+  - {id: '5d:scope[14].purpose', severity: nit, origin: mechanical, anchor: 'scope[14].purpose', subject: 'publish_canary_layers argv uses _aws_profile_args', disposition: fixed}
+  - {id: '5d:scope[15].purpose', severity: nit, origin: judgement, anchor: 'scope[15].purpose', subject: 'Shared helper moves to build_lambda_config.py (new scope row)', disposition: fixed}
+  - {id: '5c:scope[19].purpose', severity: nit, origin: judgement, anchor: 'scope[19].purpose', subject: 'Hint used only when a non-empty str; node covers empty and list', disposition: fixed}
+  - {id: '12l:closes_criteria', severity: nit, origin: mechanical, anchor: closes_criteria, subject: 'Phase wording states no criterion closes (rec-5590 closes c33); kept', disposition: build-note}
+  - {id: '12n:scope[2]', severity: nit, origin: mechanical, anchor: 'scope[2]', subject: 'Context states both NEAR_CAP rows only shrink', disposition: fixed}
+  - {id: '9:phase', severity: nit, origin: judgement, anchor: phase, subject: 'rec-6327 build not merged at main; precondition stop kept', disposition: build-note}
+  - {id: '6:constraints[3]', severity: nit, origin: judgement, anchor: 'constraints[3]', subject: 'Constraint carves out the sync/ops --profile help line', disposition: fixed}
+  - {id: '5d:verification_plan[step=1]', severity: nit, origin: mechanical, anchor: 'verification_plan[step=1]', subject: 'Step 1 adds the changed existing nodes', disposition: fixed}
+  - {id: '8:scope', severity: nit, origin: judgement, anchor: scope, subject: 'Gate hint kept in C: two small edits, operator final-diff OK expected with the build', disposition: build-note}
+- gate: plan-critique
+  round: 2
+  verdict: PROCEED
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/156028150662
+  blocking: 0
+  nits: 7
+  findings:
+  - {id: '5d:scope[17].purpose', severity: nit, origin: judgement, anchor: 'scope[17].purpose', subject: 'drain_glue_orphan --profile: apply the rehearsal''s admin_profile_names refusal in main() (same pattern, a few lines)', disposition: build-note}
+  - {id: '5d:scope[19].purpose', severity: nit, origin: judgement, anchor: 'scope[19].purpose', subject: 'Resolve and refuse the dev profile only for run and version-recovery; verify-evidence untouched', disposition: build-note}
+  - {id: '10:scope', severity: nit, origin: judgement, anchor: scope, subject: 'If the acceptance node names an out-of-scope file, stop and tell the coordinator', disposition: build-note}
+  - {id: '12n:scope[31]', severity: nit, origin: mechanical, anchor: 'scope[31]', subject: 'test_restore_rehearsal.py has 39 SLOC headroom: parametrise the new node, measure before hand-off', disposition: build-note}
+  - {id: '8:scope', severity: nit, origin: judgement, anchor: scope, subject: 'Gate hint stays in this build with the CODEOWNERS final-diff OK', disposition: build-note}
+  - {id: '12l:closes_criteria', severity: nit, origin: mechanical, anchor: closes_criteria, subject: 'Phase wording states no criterion closes; kept', disposition: build-note}
+  - {id: '5d:test_obligations[0].red_green_expectation', severity: nit, origin: judgement, anchor: 'test_obligations[0].red_green_expectation', subject: 'The module count is approximate; the node holds the assertion', disposition: build-note}
+- gate: plan-critique
+  round: 3
+  verdict: PROCEED
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/156048514923
+  blocking: 0
+  nits: 7
+  findings:
+  - {id: '12l:closes_criteria', severity: nit, origin: mechanical, anchor: closes_criteria, subject: 'closes_criteria stays empty (rec-5590 closes c33 with child D)', disposition: build-note}
+  - {id: '5d:scope[22].purpose', severity: nit, origin: judgement, anchor: 'scope[22].purpose', subject: 'Context says rec-6327 deletes DEFAULT_SSO_PROFILE, so the AST node needs no exemption', disposition: applied-wording}
+  - {id: '12n:scope[31]', severity: nit, origin: mechanical, anchor: 'scope[31]', subject: 'test_restore_rehearsal.py 39 SLOC headroom: parametrise, measure, sibling file if over', disposition: build-note}
+  - {id: '5d:scope[7].purpose', severity: nit, origin: judgement, anchor: 'scope[7].purpose', subject: 'Settings-layer admin names are refused inside the resolver; _reader sees only AWS_PROFILE ones', disposition: applied-wording}
+  - {id: '8:scope', severity: nit, origin: judgement, anchor: scope, subject: 'Gate hint stays in this build with the CODEOWNERS final-diff OK', disposition: build-note}
+  - {id: '9:phase', severity: nit, origin: judgement, anchor: phase, subject: 'Precondition stop: rec-6327 build merged and registry row kind project', disposition: build-note}
+  - {id: '12c-1:test_obligations[7]', severity: nit, origin: judgement, anchor: 'test_obligations[7]', subject: 'Telemetry obligation split into signing and refusal rows', disposition: applied-wording}

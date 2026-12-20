@@ -36,6 +36,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_hermeticity_flags",
         pre=True,
         pre_globs=(
+            "scripts/settings/**",
             "scripts/history_scrub/commit_map.py",
             "scripts/telemetry_capture/status_line.py",
             "src/row_rules/**",
@@ -95,6 +96,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_verification_registry",
         pre=True,
         pre_globs=(
+            "scripts/settings/**",
             "scripts/history_scrub/commit_map.py",
             "scripts/telemetry_capture/status_line.py",
             "src/row_rules/**",
@@ -149,6 +151,7 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_differential_gate_baseline",
         pre=True,
         pre_globs=(
+            "scripts/settings/**",
             "scripts/history_scrub/commit_map.py",
             "scripts/telemetry_capture/status_line.py",
             "src/row_rules/**",
@@ -293,6 +296,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/rec_trailer.py",
             "scripts/ops_portal/**",
             "scripts/checks/verification/**",
+            "scripts/contract_rules.py",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
@@ -317,6 +321,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/approved_text_github.py",
             "scripts/repo_identity.py",
             "scripts/checks/verification/**",
+            "scripts/contract_rules.py",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
         ),
@@ -336,6 +341,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         full_segment=None,
         pre_globs=(
+            "scripts/settings/**",
             "scripts/history_scrub/commit_map.py",
             "scripts/telemetry_capture/status_line.py",
             "src/row_rules/**",
