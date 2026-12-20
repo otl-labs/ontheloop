@@ -119,12 +119,10 @@ def load_result(path: str) -> dict[str, Any]:
     }
 
 
-def acceptance_for(merge: str, decisions: list[int]) -> str:
-    alternation = "|".join(str(n) for n in decisions)
-    return (
-        f"test \"$(grep -cE '^  - \\{{merge: {merge}, decision: ({alternation}), ' {_ledger_rel()})\" -eq {len(decisions)} && "
-        f"grep -qE '^> \\*\\*Update \\(.*{merge[:8]}' docs/DECISIONS.md docs/DECISIONS_ARCHIVE.md"
-    )
+def acceptance_for(merge: str) -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe(SOURCE, '--assert-merge-acknowledged')} {merge}"
 
 
 def _numbers(entry: dict[str, Any]) -> list[int]:
@@ -158,7 +156,7 @@ def _merge_fields(entry: dict[str, Any]) -> dict[str, Any]:
         "automatable": False,
         "verification_tier": "V1",
         "context": _merge_context(entry),
-        "acceptance": acceptance_for(entry["merge"], _numbers(entry)),
+        "acceptance": acceptance_for(entry["merge"]),
     }
 
 
@@ -321,17 +319,48 @@ def _assert_ledger_clean(head: str) -> int:
     return 1 if result.defects else 0
 
 
+def _assert_merge_acknowledged(head: str, merge: str) -> int:
+    """0 when `merge` was replayed and has no open finding: the close leg's own condition."""
+    from scripts.checks.decisions import append_only_census as census_mod  # noqa: PLC0415
+
+    try:
+        result = census_mod.census(_common.ROOT, head)
+    except census_mod.CensusError as exc:
+        print(f"CENSUS ERROR: {exc}")
+        return 2
+    if not result.self_test_ok:
+        print("CENSUS ERROR: self-test failed, the detector is blind")
+        return 2
+    if merge not in result.replayed:
+        print(f"UNMEASURABLE: merge {merge} was not replayed by the census at {head}")
+        return 2
+    still_open = sorted({f.decision for f in result.open if f.merge == merge})
+    if still_open:
+        print(f"OPEN merge={merge} decisions={still_open}")
+        return 1
+    return 0
+
+
+def _sha40(value: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise argparse.ArgumentTypeError("expected a 40-hex merge sha")
+    return value
+
+
 def main(argv: Optional[list[str]] = None, *, portal_caller: Optional[PortalCaller] = None, rows: Any = None) -> int:
     parser = argparse.ArgumentParser(description="File, update and close decision_census recs from a census --result")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--file", default=None)
     group.add_argument("--assert-ledger-clean", action="store_true")
+    group.add_argument("--assert-merge-acknowledged", type=_sha40, default=None, metavar="MERGE")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--profile", default=None)
     parser.add_argument("--head", default="HEAD")
     args = parser.parse_args(argv)
     if args.assert_ledger_clean:
         return _assert_ledger_clean(args.head)
+    if args.assert_merge_acknowledged:
+        return _assert_merge_acknowledged(args.head, args.assert_merge_acknowledged)
     try:
         result = load_result(args.file)
     except ResultError as exc:
