@@ -2,8 +2,9 @@
 """PR-time terraform/github plan reporter (rec-4335).
 
 Reads `terraform show -json` output and a visibility probe file, and writes a markdown report of counts,
-actions and changed attribute NAMES to stdout. It never prints a value from the plan. Stdlib only, invoked by
-path with python3 from .github/workflows/terraform-github-plan.yml.
+actions and changed attribute NAMES to stdout; drift rows carry the drifted attribute names too. It never
+prints a value from the plan. Stdlib only, invoked by path with python3 from
+.github/workflows/terraform-github-plan.yml.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ def _load_core() -> Any:
 _core = _load_core()
 action_bucket = _core.action_bucket
 changed_names = _core.changed_names
+drift_rows = _core.drift_rows
 
 RULESET_TYPE = "github_repository_ruleset"
 BYPASS = "bypass_actors"
@@ -46,6 +48,7 @@ class Row:
 class Report:
     rows: list[Row] = field(default_factory=list)
     drift: list[str] = field(default_factory=list)
+    drift_names: dict[str, list[str]] = field(default_factory=dict)
     visibility: dict[str, str] = field(default_factory=dict)
     imports: int = 0
     add: int = 0
@@ -120,6 +123,7 @@ def classify(plan: dict[str, Any], visibility: dict[str, str]) -> Report:
         rep.rows.append(Row(str(rc.get("address", "")), actions, names, gated))
     rep.rows.sort(key=lambda r: r.address)
     rep.drift = sorted(str(d.get("address", "")) for d in plan.get("resource_drift") or [])
+    rep.drift_names = dict(drift_rows(plan))
     return rep
 
 
@@ -164,7 +168,8 @@ def render(report: Report, head_sha: str, run_url: str, plan_exit_code: int | st
     else:
         lines += ["", "No changes."]
     if report.drift:
-        lines += ["", "Drift detected outside Terraform: " + ", ".join(f"`{a}`" for a in report.drift)]
+        shown = [f"`{a}` ({', '.join(report.drift_names.get(a) or []) or 'no attribute names'})" for a in report.drift]
+        lines += ["", "Drift detected outside Terraform: " + ", ".join(shown)]
     lines.append(
         f"TF_GITHUB_PLAN_REPORT verdict={report.verdict} import={report.imports} add={report.add} "
         f"change={report.change} destroy={report.destroy} replace={report.replace} gated={report.gated} "
