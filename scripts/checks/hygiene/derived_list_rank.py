@@ -18,18 +18,11 @@ from typing import Any, Optional
 
 import yaml
 
+from scripts.checks.sloc.limit import SLOC_LIMIT
 from scripts.paths import role_rel
 
 GENERIC_STEMS = frozenset({"__init__", "README", "main", "index", "conftest"})
 _MARK = "\x1fC"
-
-
-def __getattr__(name: str) -> int:
-    if name == "SLOC_LIMIT":
-        from scripts.checks.sloc.sloc_limits import SLOC_LIMIT  # noqa: PLC0415
-
-        return SLOC_LIMIT
-    raise AttributeError(name)
 
 
 class RankError(Exception):
@@ -91,7 +84,7 @@ def size_limit(root: Path, rel: str) -> int:
     if rel.endswith(".py"):
         data = _load(root / role_rel("sloc_budgets"))
         budget = (data.get("budgets") or {}).get(rel) if isinstance(data, dict) else None
-        return budget if isinstance(budget, int) else __getattr__("SLOC_LIMIT")
+        return budget if isinstance(budget, int) else SLOC_LIMIT
     return _structural_limit(root, rel)
 
 

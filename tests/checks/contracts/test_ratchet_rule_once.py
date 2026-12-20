@@ -226,7 +226,7 @@ def test_sloc_limit_is_written_once() -> None:
     paths = sorted((ROOT / "scripts/checks/sloc").glob("*.py")) + [ROOT / "scripts/checks/hygiene/derived_list_rank.py"]
     constants = _constants(paths)
     literals = [name for name, node in constants if node.value == 500 and not isinstance(node.value, (bool, float, str))]
-    assert literals == ["_shared.py"]
+    assert literals == ["limit.py"]
     assert [name for name, node in constants if isinstance(node.value, str) and "500" in node.value] == []
 
 
