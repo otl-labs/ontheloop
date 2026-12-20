@@ -151,6 +151,16 @@ def test_rec_context_carries_trigger_response_verbatim() -> None:
     assert " ".join(CONTRACT.trigger_response.split()) in ctx and URL in ctx and len(ctx) >= 80 and "slot_demand=17.0" in ctx
 
 
+def test_alarm_context_reads_the_cap_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    portal = Portal()
+    run_act(breach_table(), portal, [])
+    assert "cap=20 " in portal.calls[0][1]["context"]
+    monkeypatch.setattr(alarm.actions_capacity_contract, "concurrent_job_cap", lambda root=None: None)
+    unset = Portal()
+    run_act(breach_table(), unset, [])
+    assert [v for v, _ in unset.calls] == ["file"] and "cap=unset " in unset.calls[0][1]["context"]
+
+
 def test_alarm_source_literal_matches_contract() -> None:
     text = Path(alarm.__file__).read_text(encoding="utf-8")
     assert '"source": "actions_capacity"' in text and CONTRACT.alarm.source == alarm.ALARM_SOURCE == "actions_capacity"

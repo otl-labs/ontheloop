@@ -11,6 +11,7 @@ import re
 from datetime import datetime
 from typing import Any, Callable, Optional
 
+from scripts.ci import actions_capacity_contract
 from scripts.ci.actions_capacity_contract import Contract
 from scripts.ci.actions_capacity_gauge import HourRow, Reading, breaching_hours, class_clear, trailing
 from scripts.rec_episode import find_recs, run_episode
@@ -54,12 +55,13 @@ def _class_matches(cls: str) -> Callable[[dict[str, Any]], bool]:
 
 def _context(cls: str, hours: list[str], table: list[HourRow], contract: Contract, run_url: str) -> str:
     by_hour = {r.hour: r for r in table}
+    cap = actions_capacity_contract.concurrent_job_cap()
     detail = "; ".join(
         f"{h} slot_demand={by_hour[h].slot_demand} queue_p90_s={by_hour[h].queue_p90_s}" for h in hours if h in by_hour
     )
     return (
         f"class={cls} breaching_hours={','.join(sorted(hours))} values=[{detail}] run={run_url} "
-        f"cap={contract.cap.concurrent_jobs} trigger_response: {' '.join(contract.trigger_response.split())}"
+        f"cap={'unset' if cap is None else cap} trigger_response: {' '.join(contract.trigger_response.split())}"
     )
 
 

@@ -43,7 +43,8 @@ if out="$(cd "$REPO_ROOT" && "$REPO_ROOT/bin/venv-python" -m scripts.aws_identit
         log "OK: user/agent-platform-session"
         log "  Note: if calls still fail with AccessDenied, the user's grant is missing --"
         log "  see terraform/bootstrap/agent_session_user.tf (a plan defect, never a local widening)."
-        if [ "${OTL_OPS_VERBS_TRANSPORT:-}" != "execute_api" ]; then
+        transport="$(cd "$REPO_ROOT" && "$REPO_ROOT/bin/venv-python" -c 'from src.common.ducklake_reader_client import api_transport; print(api_transport())' 2>&1)" || transport=""
+        if [ "$transport" != "True" ]; then
             log "WARNING: OTL_OPS_VERBS_TRANSPORT is not execute_api -- the DuckLake clients will try the Function URLs the proxy cannot sign."
             log "  Set it in the environment's env-var field (deploy-paths.yaml admin_out_of_band.agent_session_identity)."
         fi

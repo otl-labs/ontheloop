@@ -383,7 +383,7 @@ def _check_gate_rows(body: ProjectConfigurationBody, root: Path) -> list[str]:
             out.append(f"{rel} does not parse ({exc}); a gates key there would go unread")
         else:
             if unread and isinstance(parsed, dict) and "gates" in parsed:
-                out.append(f"{rel} sets a gate no reader reads (T4.24 c16 moves the reader first)")
+                out.append(f"{rel} sets a gate no reader reads (T4.40 c33 moves the reader first)")
     return out
 
 
