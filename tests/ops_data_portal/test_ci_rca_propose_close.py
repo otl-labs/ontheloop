@@ -498,3 +498,11 @@ class TestWarnModeRejectMarker:
             "reasons": ["schema_deficiency", "bundle_absent"],
             "mode_at_write": "warn",
         }
+
+
+def test_close_proposed_command_names_verdict_and_approval_ref() -> None:
+    import scripts.ops_data_portal as p
+
+    cmd = p.propose_or_close_rec("rec-001", "superseded", "replaced by rec-9", deterministic=False)
+    assert cmd is not None
+    assert "--closure-verdict superseded" in cmd and "--closure-approval-ref" in cmd

@@ -79,7 +79,18 @@ class TestCLI:
         ):
             from scripts.ops_data_portal import main
 
-            rc = main(["--update-rec", "rec-042", "--status", "closed"])
+            rc = main(
+                [
+                    "--update-rec",
+                    "rec-042",
+                    "--status",
+                    "closed",
+                    "--closure-verdict",
+                    "superseded",
+                    "--closure-approval-ref",
+                    "chat-ok-1",
+                ]
+            )
 
         assert rc == 0
         captured = capsys.readouterr()
@@ -324,7 +335,20 @@ class TestCLI:
         ):
             from scripts.ops_data_portal import main
 
-            rc = main(["--update-rec", "rec-042", "--status", "closed", "--priority", "High"])
+            rc = main(
+                [
+                    "--update-rec",
+                    "rec-042",
+                    "--status",
+                    "closed",
+                    "--closure-verdict",
+                    "superseded",
+                    "--closure-approval-ref",
+                    "chat-ok-1",
+                    "--priority",
+                    "High",
+                ]
+            )
 
         assert rc == 0
         out = capsys.readouterr().out
@@ -380,9 +404,10 @@ class TestCLI:
         assert "ERROR" not in capsys.readouterr().err
 
     def test_cli_update_rec_flag_dest_classification_is_exhaustive(self) -> None:
-        """Every dest in the two rec argument groups is classified by exactly one of the THREE
-        tables (threaded | rejected | kwarged) -- pairwise disjoint, and their union is exhaustive."""
+        """Every dest in the two rec argument groups is classified by exactly one of the FOUR
+        tables (threaded | rejected | kwarged | basis flags) -- pairwise disjoint, and their union is exhaustive."""
         from scripts.ops_portal.cli import (
+            _UPDATE_REC_BASIS_FLAGS,
             _UPDATE_REC_FIELD_MAP,
             _UPDATE_REC_KWARG_MAP,
             _UPDATE_REC_REJECTIONS,
@@ -397,7 +422,7 @@ class TestCLI:
 
         threaded = set(_UPDATE_REC_FIELD_MAP)
         rejected = set(_UPDATE_REC_REJECTIONS)
-        kwarged = set(_UPDATE_REC_KWARG_MAP)
+        kwarged = set(_UPDATE_REC_KWARG_MAP) | set(_UPDATE_REC_BASIS_FLAGS)
 
         assert threaded & rejected == set(), f"overlap between threaded and rejected: {threaded & rejected}"
         assert threaded & kwarged == set(), f"overlap between threaded and kwarged: {threaded & kwarged}"
@@ -492,3 +517,32 @@ def test_rec_enum_choices_read_the_contract() -> None:
         parser = _build_parser()
     choices = {a.dest: a.choices for a in parser._actions if a.dest in ("effort", "priority", "risk", "status")}
     assert choices == {"effort": ["Q"], "priority": ["Urgent"], "risk": ["extreme"], "status": ["open", "parked"]}
+
+
+def test_update_rec_close_requires_closure_verdict(capsys: pytest.CaptureFixture) -> None:
+    """A close with no --closure-verdict exits 1 naming the flag and never writes; with a verdict and an approval
+    ref it reaches update_rec with the basis suffixed onto the resolution (rec-3096)."""
+    from scripts.ops_data_portal import main
+
+    with patch("scripts.ops_data_portal.update_rec") as mock_facade:
+        rc = main(["--update-rec", "rec-042", "--status", "closed"])
+    assert rc == 1
+    assert "--closure-verdict" in capsys.readouterr().err
+    assert not mock_facade.called
+
+    with patch("scripts.ops_data_portal.update_rec") as mock_facade:
+        rc = main(
+            [
+                "--update-rec",
+                "rec-042",
+                "--status",
+                "closed",
+                "--closure-verdict",
+                "superseded",
+                "--closure-approval-ref",
+                "ok-1",
+            ]
+        )
+    assert rc == 0
+    updates = mock_facade.call_args.args[1]
+    assert updates["resolution"] == "[closure_verdict=superseded; approval_ref=ok-1]"
