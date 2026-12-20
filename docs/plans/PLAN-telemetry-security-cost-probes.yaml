@@ -1,0 +1,322 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: telemetry-security-cost-probes
+intent: >-
+  Five more machine filers write, as each rec's acceptance, a read-only --assert probe registered on their source and
+  read through registered_probe, so the closable acceptance rule (rec-6320) admits them: the three telemetry_verify
+  filers outside telemetry_verify (transcript capture verify, the Lambda telemetry causal chain and golden gates), the
+  security-detector liveness probe and the monthly cost check, which also stops pointing its acceptance at a temporary
+  CI file (rec-2474). Each probe re-runs a check that already exists. This is C1 of rec-6346's split; C2 (rec-6400)
+  covers the budget, warn-period audit and CI fallback filers and empties PENDING_FILERS.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-telemetry-security-cost-probes.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6399 (Medium, ws-release-prep), child C1 of rec-6346's split
+  (2026-12-20), itself the last child of rec-6321's split of rec-4001. No tier_item is targeted and no exit criterion
+  closes.
+closes_criteria: []
+cites: [dec:103, dec:201, dec:293, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: config/agent/data_quality/source_registry.yaml
+    action: Modify
+    purpose: >-
+      Five new acceptance_probes. telemetry_verify gains three beside its monitor and owners probes:
+      "AWS_PROFILE=agent_platform bin/venv-python -m scripts.telemetry_capture verify --no-alarms --assert-class-zero",
+      "AWS_PROFILE=agent_platform bin/venv-python -m scripts.ducklake_smoke.lambda_telemetry_causal_chain --no-alarms
+      --assert-pass" and "AWS_PROFILE=agent_platform bin/venv-python -m scripts.ducklake_smoke.lambda_telemetry_golden_gates
+      --no-alarms --assert-zero-mismatches" (tokens distinct from --assert-zero and --assert-green, so rec-6344's
+      one-token-per-source rule holds). security_detector_stale gains ["bin/venv-python -m scripts.ci.security_detector_probe
+      --assert-healthy"]; cost_reconciliation gains ["bin/venv-python -m scripts.cost_reconciliation --assert-clear"].
+      Every prefix carries its read-only flag (--no-alarms) ahead of the token. No canonical_id changes.
+  - file: tests/checks/ops_governance/test_check_source_registry.py
+    action: Modify
+    purpose: >-
+      test_real_registry_acceptance_probes_are_well_formed's printed count moves from "19 acceptance probe(s) checked"
+      to "24 acceptance probe(s) checked" and its docstring's "nineteen" to "twenty-four". No new node.
+  - file: scripts/telemetry_capture/__main__.py
+    action: Modify
+    purpose: >-
+      The verify subparser's --assert-zero gains the alias --assert-class-zero (one add_argument, same dest), because
+      telemetry_verify's monitor probe already owns the token --assert-zero on the same source. --assert-zero keeps
+      working: 11 open telemetry_verify recs store it. The usage docstring names both spellings.
+  - file: scripts/telemetry_capture/verify.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: >-
+      acceptance_for(cls) returns registered_probe("telemetry_verify", "--assert-class-zero") followed by the class and
+      the existing --tree "$(ls -t ~/.claude/projects/*/*.jsonl | head -1)" argument as trailing tokens (the registered
+      prefix must come first). Function-local import. The function must not grow: the file is at 498 SLOC.
+  - file: tests/telemetry_capture/test_main.py
+    action: Modify
+    purpose: >-
+      Add test_assert_class_zero_is_an_alias_of_assert_zero: for a positive, a clean and a skipped verify result,
+      --assert-class-zero and --assert-zero give the same exit (1, 0, 2). The existing --assert-zero nodes are untouched.
+  - file: tests/telemetry_capture/test_verify.py
+    action: Modify
+    purpose: >-
+      The two acceptance pins follow the new form: line 253's endswith("--assert-zero verify_incomplete") becomes a check
+      that the stored acceptance starts with registered_probe("telemetry_verify", "--assert-class-zero") and names the
+      class; line 426's endswith(f"--no-alarms --assert-zero {cls}") becomes the same prefix check plus the class and
+      --tree as trailing tokens. These are planned changes (weakening_dispositions).
+  - file: scripts/ducklake_smoke/lambda_telemetry_causal_chain.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: >-
+      Delete the module constants ACCEPTANCE and ACCEPTANCE_PRIOR (once the probe is registered, rec-6344's restate scan
+      flags a constant holding the probe module and its token). acceptance_for(cls) returns
+      registered_probe("telemetry_verify", "--assert-pass"), plus " --require-prior" for causal_chain_post_persist_loss.
+      Function-local import (the registry is never read at import).
+  - file: scripts/ducklake_smoke/lambda_telemetry_golden_gates.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: >-
+      Replace the module constant ACCEPTANCE with acceptance() returning registered_probe("telemetry_verify",
+      "--assert-zero-mismatches"); the raise_alarms call passes acceptance_for=lambda _cls: acceptance(). Function-local
+      import.
+  - file: tests/ducklake_neon_smoke_test/test_lambda_telemetry_golden_gates.py
+    action: Modify
+    purpose: >-
+      Line 283 reads gates.acceptance() in place of gates.ACCEPTANCE; the assertions on the command stay.
+  - file: tests/telemetry_verify/test_alarms.py
+    action: Modify
+    purpose: >-
+      Line 131's golden-gates row reads golden.acceptance() in place of golden.ACCEPTANCE; same assertion. (The causal
+      chain tests read acceptance_for, whose signature is unchanged, so that test file needs no edit.)
+  - file: scripts/ci/security_detector_probe.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: >-
+      New --assert-healthy flag. The parser refuses it (exit 2) together with --bootstrap-window (exits 0 on failures),
+      --file-on-transition (writes) or --subscription-only (narrows the check), since trailing tokens are admitted after
+      a registered prefix. check() keeps its signature; a new check_with_reads(...) returns (failures, unreadable), where
+      unreadable is set by _leg and the identity step when an AWS read raised (a flag, never a match on message text),
+      and check() returns its failures. Under --assert-healthy: client construction failing (including the no-region
+      SystemExit) -> UNMEASURABLE, exit 2; any unreadable leg -> exit 2; failures -> 1; none -> 0. It never files.
+      build_rec_fields writes registered_probe(REC_SOURCE, "--assert-healthy") + " --profile agent_platform_admin"
+      (trailing token). Function-local import. The scheduled workflow call is unchanged.
+  - file: tests/test_security_detector_probe.py
+    action: Modify
+    purpose: >-
+      Add TestAssertHealthy: test_healthy_exits_zero, test_failures_exit_one, test_unreadable_leg_is_unmeasurable (a
+      leg raising -> 2, never 1), test_client_construction_failure_is_unmeasurable, test_refuses_writer_and_narrowing_flags
+      (each of the three flags with --assert-healthy -> 2, nothing filed), test_never_files (rec_filer never called);
+      and test_acceptance_is_the_registered_probe.
+  - file: scripts/cost_reconciliation.py
+    action: Modify
+    new_imports: [scripts.ops_portal.acceptance_lint]
+    purpose: >-
+      Extract alarm_conditions(snapshot, config, telemetry) -> list[TriggerResult] (today's inline list in reconcile:
+      the invoice triggers plus the discrepancy trigger when telemetry supplies one), called by reconcile() (behaviour
+      unchanged) and by the probe, so both use one predicate. build_rec_fields(trigger, month) drops snapshot_path;
+      acceptance is registered_probe(SOURCE, "--assert-clear") + " " + trigger.key: no path and no month, because the rec
+      stays open across months and closes on a later month's run (rec-2474). Callers and the dry-run printout follow.
+      CLI: --invoice stops being required; --assert-clear KEY evaluates the snapshot given with --invoice for --month
+      (default the previous month): 0 when KEY is among the evaluated conditions and not tripped, 1 when tripped, 2
+      (UNMEASURABLE) when no snapshot is given, it is unreadable or fails the schema, its month differs from the
+      evaluated month, KEY is unknown, or KEY is the discrepancy trigger while telemetry is absent; any exception -> 2.
+      --assert-clear is refused (exit 2) with --dry-run, --report-out or --config. Output is the key and a verdict word
+      only (no measured value or dollar figure: the workflow tees stdout to the public step summary). Without
+      --assert-clear and without --invoice the CLI exits 2 with a usage message. It never reads the reader or writes.
+  - file: tests/test_cost_reconciliation.py
+    action: Modify
+    purpose: >-
+      Add TestReconcileDedupe::test_acceptance_command_has_no_ephemeral_invoice_path (rec-2474's own acceptance node:
+      the acceptance has no path, no --month, and is registered_probe(SOURCE, "--assert-clear") plus the key) and
+      TestAssertClear: test_clear_key_exits_zero, test_tripped_key_exits_one, test_no_snapshot_is_unmeasurable,
+      test_month_mismatch_or_unknown_key_is_unmeasurable, test_discrepancy_without_telemetry_is_unmeasurable,
+      test_refuses_writer_flags, test_output_has_no_figures, test_probe_and_reconcile_share_alarm_conditions. It is the
+      module's mirror test, so the coverage gate measures the probe here (367 SLOC; the additions stay under 500).
+  - file: tests/ops_portal/test_acceptance_closable.py
+    action: Modify
+    purpose: >-
+      Add C1_SITES, rows of (source, token, sample): telemetry_verify --assert-class-zero (verify.acceptance_for),
+      telemetry_verify --assert-pass for one plain causal class and for causal_chain_post_persist_loss,
+      telemetry_verify --assert-zero-mismatches (gates.acceptance()), security_detector_stale --assert-healthy
+      (build_rec_fields) and cost_reconciliation --assert-clear (build_rec_fields over a sample trigger): six rows.
+      CONFORMING_SITES spreads [(source, sample) for source, _token, sample in C1_SITES] (29 rows). New node
+      test_telemetry_security_and_cost_templates_are_closable, parametrized over C1_SITES: each sample passes
+      lint_acceptance_command(..., closable_for_source=source) and starts with registered_probe(source, token).
+      PENDING_FILERS drops scripts/telemetry_capture/verify.py, the two ducklake_smoke telemetry modules,
+      scripts/ci/security_detector_probe.py and scripts/cost_reconciliation.py (four left).
+  - file: ontheloop/verification_registry/entries/machine-filer-acceptance-closable.yaml
+    action: Modify
+    purpose: >-
+      Its expected count follows the table: '32 passed' (23 conforming rows + 9 pending paths) becomes '33 passed' (29 +
+      4). The build re-runs the record's command after VP 1 and pins the printed count.
+  - file: ontheloop/verification_registry/entries/registered-probe-helper.yaml
+    action: Modify
+    purpose: >-
+      Same table: '33 passed' (1 helper node + 23 + 9) becomes '34 passed' (1 + 29 + 4). The build re-runs the command
+      and pins the printed count.
+bundled_recommendations: [rec-6399, rec-2474]
+followon_recs: [rec-6401]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "The five filers' new recs carry a registered --assert probe for their source, read through registered_probe, and pass the closable rule."
+  - "The security and cost probes exit 0 when the existing check passes, 1 when it fails, and 2 when it cannot measure; neither writes nor files."
+  - "The cost acceptance carries no file path and no month (rec-2474), and the probe and reconcile() share one alarm_conditions derivation."
+  - "--assert-zero keeps working for stored telemetry recs; --assert-class-zero is its alias; PENDING_FILERS lists four paths."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The five filers write their registered probes and pass the closable rule.
+    command: bin/venv-python -m pytest "tests/ops_portal/test_acceptance_closable.py::test_telemetry_security_and_cost_templates_are_closable" -q
+    expected: exit 0; red before (node absent; no probes registered for these tokens)
+    fix_if: a row fails; fix the probe, the registry entry or the filer, never the row's expected source or token
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: telemetry-security-cost-closable
+  - step: 2
+    phase: pre-deploy
+    action: The security probe follows check()'s verdict and reads failures as unmeasurable.
+    command: bin/venv-python -m pytest "tests/test_security_detector_probe.py::TestAssertHealthy" -q
+    expected: exit 0; red before (class absent; --assert-healthy is not a known argument)
+    fix_if: a node fails; fix the probe, never the expected exit code
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: security-detector-assert-healthy
+  - step: 3
+    phase: pre-deploy
+    action: The cost probe shares reconcile's conditions, and the acceptance has no ephemeral path.
+    command: >-
+      bin/venv-python -m pytest "tests/test_cost_reconciliation.py::TestAssertClear"
+      "tests/test_cost_reconciliation.py::TestReconcileDedupe::test_acceptance_command_has_no_ephemeral_invoice_path" -q
+    expected: exit 0; red before (class and node absent; --assert-clear is not a known argument)
+    fix_if: a node fails
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: cost-reconciliation-assert-clear
+  - step: 4
+    phase: pre-deploy
+    action: The telemetry capture alias exits as --assert-zero does.
+    command: bin/venv-python -m pytest "tests/telemetry_capture/test_main.py::test_assert_class_zero_is_an_alias_of_assert_zero" -q
+    expected: exit 0; red before (node absent; unknown argument)
+    fix_if: the node fails
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: telemetry-capture-assert-class-zero
+  - step: 5
+    phase: pre-deploy
+    action: The suites of every changed module and of the closable rule pass.
+    command: >-
+      bin/venv-python -m pytest tests/ops_portal/test_acceptance_closable.py tests/checks/ops_governance/test_check_source_registry.py
+      tests/telemetry_capture tests/ducklake_neon_smoke_test/test_lambda_telemetry_golden_gates.py
+      tests/ducklake_neon_smoke_test/test_lambda_telemetry_causal_chain.py tests/ducklake_neon_smoke_test/test_lambda_telemetry_causal_chain_prior.py
+      tests/telemetry_verify tests/test_security_detector_probe.py tests/test_security_detector_liveness_workflow.py
+      tests/test_cost_reconciliation.py tests/ops_data_portal/test_acceptance_lint.py -q
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never a pinned assertion other than those scope names (registry count 19 -> 24, record counts 32 -> 33 and 33 -> 34, the two test_verify acceptance pins, the two golden-gates ACCEPTANCE readers)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-4 graduate the new behaviour.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: config/agent/data_quality/source_registry.yaml
+    behavior: the five new probes are what the filers write, so those filers pass the rule
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_telemetry_security_and_cost_templates_are_closable
+    red_green_expectation: red before (no probes registered for these tokens), green after
+  - source: scripts/telemetry_capture/__main__.py
+    behavior: --assert-class-zero is an alias of --assert-zero
+    verification_step: 4
+    test_selector: tests/telemetry_capture/test_main.py::test_assert_class_zero_is_an_alias_of_assert_zero
+    red_green_expectation: red before (unknown argument), green after
+  - source: scripts/telemetry_capture/verify.py
+    behavior: the acceptance is the registered alias probe with the class and tree trailing
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_telemetry_security_and_cost_templates_are_closable
+    red_green_expectation: red before (unregistered token), green after
+  - source: scripts/ducklake_smoke/lambda_telemetry_causal_chain.py
+    behavior: the acceptance is the registered probe, with --require-prior for the post-persist class
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_telemetry_security_and_cost_templates_are_closable
+    red_green_expectation: red before (unregistered token), green after
+  - source: scripts/ducklake_smoke/lambda_telemetry_golden_gates.py
+    behavior: the acceptance is the registered probe
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_telemetry_security_and_cost_templates_are_closable
+    red_green_expectation: red before (unregistered token), green after
+  - source: scripts/ci/security_detector_probe.py
+    behavior: --assert-healthy exits 0/1/2 on check()'s verdict and read failures, refuses writer flags and never files
+    verification_step: 2
+    test_selector: tests/test_security_detector_probe.py::TestAssertHealthy::test_unreadable_leg_is_unmeasurable
+    red_green_expectation: red before (unknown argument), green after
+  - source: scripts/cost_reconciliation.py
+    behavior: --assert-clear exits on the shared alarm conditions and the acceptance has no path or month
+    verification_step: 3
+    test_selector: tests/test_cost_reconciliation.py::TestReconcileDedupe::test_acceptance_command_has_no_ephemeral_invoice_path
+    red_green_expectation: red before (the acceptance carries the temporary snapshot path), green after
+  - source: ontheloop/verification_registry/entries/machine-filer-acceptance-closable.yaml
+    behavior: the record's expected count follows the closable table (29 conforming rows + 4 pending paths)
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_telemetry_security_and_cost_templates_are_closable
+    red_green_expectation: red before (the record pins 32 passed while the table yields 33), green after
+  - source: ontheloop/verification_registry/entries/registered-probe-helper.yaml
+    behavior: the record's expected count follows the closable table (1 helper node + 29 + 4)
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py::test_telemetry_security_and_cost_templates_are_closable
+    red_green_expectation: red before (the record pins 33 passed while its command prints 34), green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/telemetry_capture/test_verify.py::test_a_persistent_non_completion_files_one_incomplete_alarm"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/telemetry_capture/test_verify.py::test_acceptance_is_the_verify_command_for_the_class"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+constraints:
+  - "Both sibling builds are on main (rec-6344 #3127, rec-6345 #3136): registered_probe, SELF_CLOSING_SITES, the 19-probe count and the 23-row table exist. The build recounts each before editing; a different start stops the build as a plan defect, never a silent re-pin."
+  - "Every registry read goes through registered_probe; no direct open of source_registry.yaml, no fallback literal."
+  - "Every probe is read-only: no portal write, no file_rec/update_rec, no reader read for the cost probe, no S3 or warehouse write. A probe that cannot measure exits 2 and says UNMEASURABLE; it never reads absence or a read error as clear."
+  - "Stored recs are not rewritten: --assert-zero keeps working for the 11 open telemetry_verify recs that store it; no open cost or security rec exists."
+  - "No new source, no change to the closable rule or its binding (rec-6322), no workflow edit (cost-reconciliation.yml, security-detector-liveness.yml, telemetry workflows stay as they are)."
+  - "Decision 293: no new boto3 import. security_detector_probe.py keeps its existing legacy-exception boto3 use; cost_reconciliation.py gains none (the probe evaluates a file it is given)."
+  - "SLOC: scripts/telemetry_capture/verify.py (498) must not grow; measured with validate_sloc_limits (bin/venv-python -m scripts.validate --pre). Crossing 500 stops the build as a plan defect, never a budget raise."
+  - "No rescue agents or workaround loops (Decision 55)."
+  - "Decision 244 cl.4 deferral: both exact-count records (machine-filer-acceptance-closable, registered-probe-helper) keep their count form here; rec-6400, which empties PENDING_FILERS, moves both to non-count claims."
+context:
+  - "Decision-scout: pending (round 1 runs on the draft PR, per rec-6351)."
+  - "Split (2026-12-20, operator card 'Split the last writer acceptance plan into two plans?', answer 'Two plans, in order'): rec-6346 -> rec-6399 (this plan, C1) then rec-6400 (C2). 'Write the plan' for rec-6321's three plans given 2026-12-18 14:05Z. Approach and blind consult (Fable): project shared folder writer-acceptance/rec-6346 (APPROACH.md, advisor-brief/ADVICE.md)."
+  - "Cost probe input (operator card 2026-12-20, 'How should the cost check's acceptance read the monthly invoice?', answer 'File now, warehouse later'): the probe evaluates a snapshot given with --invoice, so cost_reconciliation.py gains no vendor SDK (Decision 293), no aws CLI subprocess (rec-5816) and no config copy of the invoice location (Decision 301 cl.4). Follow-on rec-6401 loads invoices into the warehouse behind a named read verb; then the probe reads it when no --invoice is given, with no stored acceptance rewrite. rec-6359 (invoice location copy) stays open for rec-6401 to settle."
+  - "Closure reality: these sources do not close their own recs except cost (its monthly run closes on clear). The trailer gate's no-network sandbox records any non-zero exit, 2 included, as fails: a refusal, never a wrong close. These recs keep closing by hand or by the cost sensor (residual owned by rec-3999)."
+  - "Telemetry token collision: telemetry_verify's monitor probe owns --assert-zero; scripts.telemetry_capture verify used the same token, so it gets the alias --assert-class-zero and the registry carries that. --assert-zero-mismatches and --assert-pass are distinct whole tokens."
+  - "Candidate (not fixed here): telemetry_capture's acceptance picks whatever transcript is newest on the running machine (--tree \"$(ls -t ...)\"), the same class of defect as rec-2474. Filed as a follow-on at build if still present."
+  - "Graduated shards kept unchanged (their nodes keep passing; none removed or renamed): actions-capacity-evaluator-and-steps, backlog-health-package-suite, capture-runner-waits-for-its-witness, closable-acceptance-rule, golden-replay-asserts-catalog-before-registration, producer-rec-templates-clear-glossary, recs-consumers-read-live-rows, registered-probe-not-restated, rule-grammar-advisory-leg, security-detector-probe-fails-closed, self-closing-sensor-probes-closable, source-registry-guard-producer-scan, source-registry-probe-shape (count node pinned in scope), source-registry-probe-token-unique, telemetry-golden-replay-over-fakes, telemetry-read-clients-build-the-routed-reader, telemetry-verify-alarm-handoff, telemetry-verify-cli-counts-only, telemetry-verify-never-gates-capture, telemetry-verify-orphans-rows-and-alarms, turn-capture-hook-labels."
+  - "Graduated shards edited: machine-filer-acceptance-closable (32 -> 33) and registered-probe-helper (33 -> 34), scope rows; the build re-runs both commands and pins the printed counts."
+  - "Overlaps (rebase-level): rec-6400 edits the same test_acceptance_closable.py, source_registry.yaml and graduated records next; rec-6359 (invoice prefix copy) stays open for rec-6401; rec-6322 binds the rule at the writer later."
+  - "red_overlap at plan write (2026-12-20T16:5xZ): verdict blocked by the SLO-breached reds rec-6261 and rec-6361 (no shared paths). Deferral: this plan neither touches nor worsens them. The build re-runs red_overlap at start and waits for them to close or the operator's override, recording which."
+  - "No Lambda-packaged file (scripts/** and config/agent/** here are never bundled), no gated wording, no Decision drafted."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Re-run red_overlap, plan_obligations and the import-closure guards (validate_pre_glob_closure, validate_sandbox_runner_test_deps) and each touched package's boundary test before any edit; record results in the report."
+  - "source_registry.yaml probes per scope[0]; the probe-count pin per scope[1]."
+  - "Telemetry: alias, acceptance functions and readers per scope[2]-[9]; run VP 4."
+  - "Security probe and tests per scope[10]-[11]; run VP 2."
+  - "Cost probe and tests per scope[12]-[13]; run VP 3."
+  - "test_acceptance_closable.py and both graduated records per scope[14]-[16]; run VP 1, then VP 5."
+  - "Graduated shards for VP 1-4 beside the existing ones."
+  - "CLOSURE (implement skill Commit Flows; docs/contracts/git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-6399, rec-2474; rebase on origin/main; VP 6; push; open the PR; code review on the final head; merge with bin/venv-python -m scripts.session.merge_pr on code review PROCEED and green CI, Resolves: rec-6399, rec-2474 in the squash body."
+  - "Report: what was implemented, verification results"
+rollback: Revert the build PR; stored recs keep their old commands, which still run (--assert-zero is unchanged).
