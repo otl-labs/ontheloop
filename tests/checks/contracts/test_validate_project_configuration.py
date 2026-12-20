@@ -19,7 +19,7 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.contracts.validate_project_configuration import validate_project_configuration
-from scripts.session.merge_checks import verdict_app_id
+from scripts.session.merge_checks import positive_int_row
 
 _REPO = Path(__file__).resolve().parents[3]
 _CONTRACT = "docs/contracts/project-configuration.yaml"
@@ -391,7 +391,7 @@ def test_rejects_unreadable_persona_registry(root: Path, capsys: pytest.CaptureF
     _expect_failure(root, capsys, "executor-personas.yaml cannot be read for rule (l)")
 
 
-_APP_ROW = "gates.verdict_app.app_id"
+_ID_ROWS = ("gates.verdict_app.app_id", "gates.agent_user.id")
 
 
 def test_real_contract_passes_rule_m(root: Path) -> None:
@@ -399,35 +399,38 @@ def test_real_contract_passes_rule_m(root: Path) -> None:
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
     assert failed == []
-    data = yaml.safe_load((root / _CONTRACT).read_text(encoding="utf-8"))
-    app_id = verdict_app_id((root / _CONTRACT).read_text(encoding="utf-8"))
-    assert isinstance(app_id, int) and app_id > 0
-    assert _row(data, _APP_ROW)["defaults"] == {"local": app_id, "cloud": app_id}
+    text = (root / _CONTRACT).read_text(encoding="utf-8")
+    data = yaml.safe_load(text)
+    for row_id in _ID_ROWS:
+        value = positive_int_row(text, row_id)
+        assert isinstance(value, int) and value > 0
+        assert _row(data, row_id)["defaults"] == {"local": value, "cloud": value}
 
 
-def _drop_app_row(d: dict[str, Any]) -> None:
-    d["settings"].remove(_row(d, _APP_ROW))
-
-
+@pytest.mark.parametrize("row_id", _ID_ROWS)
 @pytest.mark.parametrize(
     ("mutate", "needle"),
     [
-        (_drop_app_row, "gates.verdict_app.app_id row is missing"),
-        (lambda d: _row(d, _APP_ROW).update(kind="machine"), "must be kind project with a null variable"),
-        (lambda d: _row(d, _APP_ROW).update(variable="OTL_APP"), "must be kind project with a null variable"),
-        (lambda d: _row(d, _APP_ROW).update(defaults={"local": 5, "cloud": None}), "must be equal"),
-        (lambda d: _row(d, _APP_ROW).update(defaults={"local": "7", "cloud": "7"}), "null or a positive integer"),
-        (lambda d: _row(d, _APP_ROW).update(defaults={"local": True, "cloud": True}), "null or a positive integer"),
-        (lambda d: _row(d, _APP_ROW).update(defaults={"local": 0, "cloud": 0}), "null or a positive integer"),
-        (lambda d: _row(d, _APP_ROW).update(defaults={"local": -3, "cloud": -3}), "null or a positive integer"),
+        (lambda d, r: d["settings"].remove(_row(d, r)), "{row} row is missing"),
+        (lambda d, r: _row(d, r).update(kind="machine"), "must be kind project with a null variable"),
+        (lambda d, r: _row(d, r).update(variable="OTL_APP"), "must be kind project with a null variable"),
+        (lambda d, r: _row(d, r).update(defaults={"local": 5, "cloud": None}), "must be equal"),
+        (lambda d, r: _row(d, r).update(defaults={"local": "7", "cloud": "7"}), "null or a positive integer"),
+        (lambda d, r: _row(d, r).update(defaults={"local": True, "cloud": True}), "null or a positive integer"),
+        (lambda d, r: _row(d, r).update(defaults={"local": 0, "cloud": 0}), "null or a positive integer"),
+        (lambda d, r: _row(d, r).update(defaults={"local": -3, "cloud": -3}), "null or a positive integer"),
     ],
     ids=["missing", "kind", "variable", "split", "string", "bool", "zero", "negative"],
 )
-def test_rule_m_rejects_a_bad_verdict_app_row(
-    root: Path, capsys: pytest.CaptureFixture[str], mutate: Callable[[dict[str, Any]], None], needle: str
+def test_rule_m_rejects_a_bad_id_row(
+    root: Path,
+    capsys: pytest.CaptureFixture[str],
+    mutate: Callable[[dict[str, Any], str], None],
+    needle: str,
+    row_id: str,
 ) -> None:
-    _mutate(root, mutate)
-    _expect_failure(root, capsys, needle)
+    _mutate(root, lambda d: mutate(d, row_id))
+    _expect_failure(root, capsys, needle.format(row=row_id))
 
 
 def _set_files(**values: Any) -> Callable[[dict[str, Any]], None]:

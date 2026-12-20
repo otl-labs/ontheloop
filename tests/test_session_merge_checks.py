@@ -228,6 +228,22 @@ def _row(defaults: str) -> str:
     return f"  - id: gates.verdict_app.app_id\n    defaults: {defaults}\n"
 
 
+def test_positive_int_row_reads_the_agent_user_row() -> None:
+    def agent(defaults: str) -> str:
+        return f"settings:\n  - id: {mc.AGENT_USER_ROW}\n    defaults: {defaults}\n"
+
+    assert mc.positive_int_row(agent("{local: null, cloud: null}"), mc.AGENT_USER_ROW) is None
+    assert mc.positive_int_row(agent("{local: 42, cloud: 42}"), mc.AGENT_USER_ROW) == 42
+    dup = agent("{local: 1, cloud: 1}") + agent("{local: 1, cloud: 1}")[len("settings:\n") :]
+    assert mc.positive_int_row(dup, mc.AGENT_USER_ROW) == f"{mc.AGENT_USER_ROW} appears more than once"
+    both = agent("{local: 42, cloud: 42}") + f"  - id: {mc.VERDICT_APP_ROW}\n    defaults: {{local: 7, cloud: 7}}\n"
+    assert mc.positive_int_row(both, mc.AGENT_USER_ROW) == 42
+    assert mc.positive_int_row(both, mc.VERDICT_APP_ROW) == 7
+    assert mc.positive_int_row(_cfg("  - id: other\n"), mc.AGENT_USER_ROW) is None
+    twice = _cfg(_row("{local: 1, cloud: 1}") + _row("{local: 1, cloud: 1}"))
+    assert mc.verdict_app_id(twice) == "gates.verdict_app.app_id appears more than once"
+
+
 def test_verdict_app_id_reads_the_row() -> None:
     assert mc.verdict_app_id(_cfg("  - id: other\n")) is None
     assert mc.verdict_app_id(_cfg(_row("{local: null, cloud: null}"))) is None

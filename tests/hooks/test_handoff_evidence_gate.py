@@ -78,15 +78,11 @@ def _write_real_evidence(worktree: Path) -> None:
     from scripts.checks import validation_result
 
     path = validation_result.evidence_path_for(worktree)
-    orig_root = validation_result._common.ROOT
-    try:
-        validation_result._common.ROOT = worktree
+    with patch("scripts.checks._common.ROOT", worktree):
         validation_result.clear(path)
         validation_result.write_completed_visible(
             started_at=validation_result.utc_now(), exit_code=0, failed_checks=[], path=path
         )
-    finally:
-        validation_result._common.ROOT = orig_root
 
 
 def _run_adapter(payload: dict) -> tuple[int, str, str]:
@@ -191,15 +187,11 @@ class TestAdapterRouting:
         from scripts.checks import validation_result
 
         path = validation_result.evidence_path_for(wt)
-        orig_root = validation_result._common.ROOT
-        try:
-            validation_result._common.ROOT = wt
+        with patch("scripts.checks._common.ROOT", wt):
             validation_result.clear(path)
             validation_result.write_completed_visible(
                 started_at=validation_result.utc_now(), exit_code=1, failed_checks=["x"], path=path
             )
-        finally:
-            validation_result._common.ROOT = orig_root
 
         payload = {"tool_name": "Bash", "tool_input": {"command": f"git -C {wt} push -u origin HEAD"}}
         rc, out, err = _run_adapter(payload)

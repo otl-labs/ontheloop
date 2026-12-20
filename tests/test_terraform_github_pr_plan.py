@@ -449,6 +449,21 @@ class TestPlanReport:
         assert rep.drift == ["github_repository.drifted"] and rep.change == 0 and rep.verdict == "NO_CHANGES"
         assert "github_repository.drifted" in rpt.render(rep, "s", "u", 0)
 
+    def test_drift_rows_print_attribute_names(self) -> None:
+        plan = _plan(
+            resource_drift=[
+                {
+                    "address": "github_repository.addr",
+                    "change": {"before": {"a": SENTINEL, "b": 1}, "after": {"a": "x", "b": 2}},
+                },
+                {"address": "github_repository.addr2", "change": {"before": {"a": SENTINEL}, "after": {"a": SENTINEL}}},
+            ]
+        )
+        text = _text(plan, _vis())
+        assert "`github_repository.addr` (a, b)" in text
+        assert "`github_repository.addr2` (no attribute names)" in text
+        assert "drift=2" in text and SENTINEL not in text
+
     def test_data_mode_ignored(self) -> None:
         assert rpt.classify(_plan(_rc("data.x.y", ["update"], {"a": 1}, {"a": 2}, mode="data")), _vis()).rows == []
 

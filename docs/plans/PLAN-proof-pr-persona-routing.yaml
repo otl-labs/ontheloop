@@ -1,0 +1,237 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: proof-pr-persona-routing
+intent: >-
+  A proof-only pull request (every changed path matches the post-merge proof grammar
+  ^docs/plans/proof/[a-z0-9][a-z0-9-]*[.]yaml$) routes no verdict persona and needs no persona check to merge. Today
+  merge_checks.pr_class calls any docs/plans/-only diff "plan", so route() gives a proof PR decision_scout and
+  plan_critic, which cannot judge it (rescout marks decision_scout no_plans and critique_coupling blocks plan_critic,
+  which posts "re-scout required"),
+  persona-verdict-gate fails on plan_critic, and the session merge gate (.claude/hooks/merge_gate.py) requires the
+  plan_critic check too, so every proof PR needs an operator bypass (rec-6406). One shared class in merge_checks,
+  read by both the Actions router and the session merge gate, gives proof-only diffs no persona set; every other diff
+  keeps today's class.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: false
+plan_path: docs/plans/PLAN-proof-pr-persona-routing.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6406 (High, ws-agents-in-github), a residual of rec-6356 (the
+  always-present persona-verdict-gate) under T4.32 c5 (met). No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:229, dec:264, dec:307]
+amends: []
+introduces: []
+scope:
+  - file: scripts/session/merge_checks.py
+    action: Modify
+    purpose: >-
+      New public persona_class(changed: Iterable[str] | None) -> str: "proof" when changed is non-empty and every path
+      matches trailer_closure_gate.PROOF_PATH_RE with fullmatch, never match (the post-merge-proof.yaml proof_path
+      grammar, imported, never copied; fullmatch, so the contract grammar never admits a path with a trailing
+      newline); otherwise pr_class(changed) unchanged. A deletion of a proof file and a rename
+      between two proof paths are in the carve-out; a rename from any other path is not (route's path_set keeps
+      previous_filename and the gate's git diff uses --no-renames, so the old path stays in the set). PERSONA_CLASSES gains no "proof" persona, so persona_checks(...,
+      "proof") is [] by construction. pr_class, confined_to_plans and every other caller stay as they are. The module
+      docstring's class sentence names the third value.
+    new_imports: [scripts.ops_portal.trailer_closure_gate]
+  - file: scripts/personas/route.py
+    action: Modify
+    purpose: >-
+      route() reads merge_checks.persona_class(paths) in place of pr_class(paths); a "proof" class yields an empty
+      persona set, so a proof-only head routes nothing, rescout and critique_coupling see no covered persona, and
+      gate_check.inputs reads applicable none (gate success "no persona applies"). Unknown-diff and fixture branches
+      unchanged.
+    new_imports: []
+  - file: .claude/hooks/merge_gate.py
+    action: Modify
+    purpose: >-
+      _persona_leg_app's return reads merge_checks.persona_class(changed) in place of pr_class(changed) (one call, no
+      SLOC growth), so merge_pr and the MCP merge tools stop requiring persona-verdict/plan_critic on a proof-only PR.
+      Hook code: the build merge needs Benjamin's word on the final diff.
+    new_imports: []
+  - file: tests/personas/test_route.py
+    action: Modify
+    purpose: >-
+      rec-6406 acceptance node test_a_proof_only_diff_does_not_make_plan_critic_applicable: with the bound fixture and
+      a base configuration whose plan_critic row reads actions, route() of one added docs/plans/proof/x.yaml returns []
+      and gate_check.inputs over that diff reads applicable []; an off-grammar sibling (docs/plans/proof/X.txt) and a
+      proof file plus docs/plans/PLAN-x.yaml added keep the plan set.
+  - file: tests/test_session_merge_checks.py
+    action: Modify
+    purpose: >-
+      test_persona_class_sorts_proof_only_diffs: proof-only (one and two files) -> proof; proof plus PLAN -> plan;
+      proof plus scripts/a.py -> code; off-grammar proof-directory paths (nested, upper case, non-yaml) -> plan; empty
+      and None -> code; a proof-path deletion and a rename between proof paths -> proof; a rename into
+      docs/plans/proof/ from scripts/x.py (both paths in the set) -> code; persona_checks with every row actions
+      returns [] for proof.
+  - file: tests/hooks/test_merge_gate_persona_leg.py
+    action: Modify
+    purpose: >-
+      test_plan_critic_check_is_not_required_on_a_proof_only_pr: main sets plan_critic actions; a PR adding only
+      docs/plans/proof/x.yaml passes the persona leg with no plan_critic check; the existing plans-only PLAN node keeps
+      requiring it. This suite and its siblings run merge_gate.py from a copied fixture project, so it needs the
+      fixture row below.
+  - file: tests/fixtures/merge_overlap_repos.py
+    action: Modify
+    purpose: >-
+      install_project copies the new import closure of merge_checks into the fixture project:
+      scripts/ops_portal/__init__.py, scripts/ops_portal/trailer_closure_gate.py and scripts/paths/__init__.py,
+      contracts.py, roles.py, roots.py (stdlib and PyYAML only), with __init__.py for scripts/ops_portal and
+      scripts/paths copied, not touched. Without it every shim case in tests/hooks/test_merge_gate*.py exits 2
+      ("merge-gate unavailable") once merge_checks imports trailer_closure_gate (plan-critique round 1, 5d).
+bundled_recommendations: [rec-6406]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - route() returns no persona for a diff whose every path matches the proof grammar, and the gate inputs read applicable none.
+  - The session merge gate requires no persona check on such a diff while plan_critic reads actions on main.
+  - Every other diff (plans-only with a PLAN file, code, mixed, off-grammar paths under docs/plans/proof/, unknown) routes and gates as before.
+  - After merge, a proof-only PR head gets persona-verdict-gate success with applicable none and no plan_critic check.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6406 acceptance and the new class nodes.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/personas/test_route.py::test_a_proof_only_diff_does_not_make_plan_critic_applicable"
+      "tests/test_session_merge_checks.py::test_persona_class_sorts_proof_only_diffs"
+      "tests/hooks/test_merge_gate_persona_leg.py::test_plan_critic_check_is_not_required_on_a_proof_only_pr" -q
+    expected: exit 0; red before (persona_class absent, proof diff routes the plan set)
+    expected_literals:
+      - 3 passed
+    fix_if: a node fails; fix the code, never the node
+    hermetic: true
+    after_merge: false
+    after_merge_reason: null
+    graduation: graduate
+    graduation_check_id: proof-only-diff-routes-no-persona
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Existing routing, class, gate and merge-gate suites unchanged in behaviour; the merge-gate suites run
+      merge_checks from the fixture project, which carries the new import closure through install_project (scope row
+      tests/fixtures/merge_overlap_repos.py).
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_route.py tests/personas/test_route_plan_critic.py
+      tests/personas/test_route_trigger.py tests/personas/test_route_move_pairs.py tests/personas/test_gate_audit.py
+      tests/test_session_merge_checks.py tests/hooks/test_merge_gate.py tests/hooks/test_merge_gate_persona_leg.py
+      tests/hooks/test_merge_gate_persona_check_origin.py tests/hooks/test_merge_gate_deadline.py -q
+    expected: exit 0
+    fix_if: an existing node fails; fix the code, never the pinned assertion
+    hermetic: false
+    after_merge: false
+    after_merge_reason: null
+    graduation: waive
+    graduation_waiver_reason: These suites already run in the fast and full tiers; step 1 graduates the new behaviour.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    after_merge: false
+    after_merge_reason: null
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 4
+    phase: post-deploy
+    action: >-
+      Live: on a proof-only PR head pushed after the implementation merge (this plan's own proof PR's first head
+      qualifies), read the verdict App's persona-verdict-gate check and the head's persona-verdict/plan_critic check.
+    command: >-
+      gh api "repos/otl-labs/ontheloop/commits/<proof-only head>/check-runs?filter=all&per_page=100" --jq
+      '.check_runs[] | select(.name|startswith("persona-verdict")) | [.name, .conclusion, .app.id, .html_url,
+      (.output.summary // "" | split("\n") | last)] | @tsv'
+    expected: >-
+      persona-verdict-gate from the gates.verdict_app.app_id App concludes success and its last summary line reads
+      persona-gate applicable=none refusal=none; no persona-verdict/plan_critic or persona-verdict/decision_scout check
+      on that head
+    fix_if: a plan persona check appears or the gate fails; RCA the routed head (the run's route step log), never re-run to green
+    hermetic: false
+    after_merge: true
+    after_merge_reason: The router runs from main's checkout (persona-verdict.yml main/scripts/personas/run.py), so only a head after the merge exercises it.
+    after_merge_due_days: 7
+test_obligations:
+  - source: scripts/session/merge_checks.py
+    behavior: persona_class gives proof only for an all-proof-grammar diff and pr_class's answer otherwise
+    verification_step: 1
+    test_selector: tests/test_session_merge_checks.py::test_persona_class_sorts_proof_only_diffs
+    red_green_expectation: red before (persona_class absent), green after
+  - source: scripts/personas/route.py
+    behavior: a proof-only diff routes no persona and the gate inputs read applicable none
+    verification_step: 1
+    test_selector: tests/personas/test_route.py::test_a_proof_only_diff_does_not_make_plan_critic_applicable
+    red_green_expectation: red before (routes decision_scout and plan_critic), green after
+  - source: .claude/hooks/merge_gate.py
+    behavior: the persona leg requires no plan_critic check on a proof-only PR
+    verification_step: 1
+    test_selector: tests/hooks/test_merge_gate_persona_leg.py::test_plan_critic_check_is_not_required_on_a_proof_only_pr
+    red_green_expectation: red before (plan_critic check required), green after
+constraints:
+  - pr_class, push_scope.confined_to_plans and gate_audit stay unchanged (fast-tier selection, ci_rca range context and the dual-run plan_pr population read them).
+  - The proof grammar is imported from trailer_closure_gate.PROOF_PATH_RE, never restated.
+  - Only full-grammar proof paths leave the plan class; approved-text sidecar-only and plan-deletion diffs keep today's routing (out of scope).
+  - No change to persona-dual-run.yaml, project-configuration.yaml or any persona contract.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Operator sign-off: Benjamin said write the plan on 2026-12-20 18:24Z after asking whether the carve-out can be abused. Answer recorded: the carve-out is the exact proof grammar on every path; the residual is a fabricated PASS row (validate_post_merge_proof checks the evidence_url shape, never the run it names), which this plan does not change but which loses the accidental human look the bypass merge gave; that verifier is rec-6413 (Medium, filed and read back 2026-12-20), not folded here at his choice."
+  - "Cause traced 2026-12-20: merge_checks.py:145 pr_class -> push_scope.confined_to_plans (any docs/plans/ prefix); route.py:200; rescout.py decide() early no_plans; gate_check.inputs applicable = routes with an actions source (plan_critic); merge_gate.py:346 persona_checks(sources, pr_class(changed)). Seen on PR 3140 (head 6b366343) and PR 3096."
+  - "Blind consult 2026-12-20 (/mnt/project-files/proof-pr-persona-routing/advisor-brief/ADVICE.md): adopt no persona for proof-only diffs (code_reviewer runs there would be unpaired: its dual-run unit excludes plans-confined PRs); adopt one shared predicate read by route() and the merge gate (a route()-only fix still leaves merge_pr refusing); adopt full-grammar match, not prefix; leave sidecar-only and deletion diffs (a sidecar is a scout fingerprint input)."
+  - "closes_criteria is [] deliberately: rec-6406 is an ad_hoc_rec residual; T4.32 c5 is already met and T4.29's open criteria keep their own closers."
+  - "A proof diff that also edits a PLAN file or the roadmap is not proof-only and keeps today's class (plan or code)."
+  - "Registry shards kept, not edited (their nodes stay): decision-scout-add-route-units, merge-checks-persona-functions, merge-checks-verdict-app-pin, merge-checks-verdicts, merge-gate-persona-leg, persona-verdict-fallback-run-units, persona-verdict-fixture-run-units, persona-verdict-scout-carry-units, plan-critic-draft-route-units."
+  - "Size: tests/personas/test_route.py has 34 SLOC headroom (466 of 500 at planning); keep the acceptance node under about 25 lines, or put shared fixture text in the existing helpers; never a raise."
+  - "Unbuilt plans sharing files (plan_obligations): PLAN-agent-own-github-login (merge_checks.py, test_session_merge_checks.py), PLAN-declared-folder-move-listing (route.py), PLAN-persona-chain-onto-resolver (route.py, test_route.py, test_session_merge_checks.py): whichever builds second rebases."
+  - "Selection budget (2026-12-20, scope's three source files): n_selected 80, predicted outcome breadth_waived, declared here; no escalation to --all-files."
+  - "red_overlap at plan write (2026-12-20T18:0xZ): blocked by SLO-breached red rec-6361 (telemetry arrival, squash trailer typo; shared paths none). Deferral: this plan neither touches nor worsens it; its repair stays with its owner."
+  - "Decision-scout round 1 FLAGS_FOUND. CITE: 229 (cl.4: scout and critic serve plan PRs; a proof-only PR is not one), 264 (cl.4: a persona check is required on the PRs that persona serves; cl.3 fail closed kept: an empty or None changed set still falls to pr_class's code class, pinned by the class node). RELATED: 271, 205, 296, 288, 262, 245, 201, 181/187, 117/185, 231, 128, 55. No SPIRIT flags. Decisions triaged: 256 of 256. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 3/5."
+  - "Scout NOTE 235 (round 1) and NOTE 307 (round 2) folded: dropping the persona-check requirement for proof-only PRs from the session merge gate relaxes a Decision 264 gate for one PR class, which Decision 307 cl.4 routes through Decision 235's gate. That gate (235 cl.1, a human-confirmed plan naming the change) is met here: this plan names the relaxation (acceptance_criteria 1-2), Benjamin confirmed it with write the plan after asking whether it could be abused (sign-off line above), and the build merge needs his word on the final merge_gate.py diff. At build it is a planned-change disposition citing acceptance_criteria 1-2. Its practical effect is nil (on a proof-only diff the plan set examines nothing: rescout no_plans, critique_coupling needs one plan path; Decision 170), and the 235 cl.5 floor is out of reach (no full-grammar proof path matches a Decision 117 boundary_patterns row)."
+  - "Decision-scout round 2 (scope gained the fixture row) FLAGS_FOUND. CITE adds 307 (cl.4, above). NOTE 307 folded above. No SPIRIT flags. Decisions triaged: 256 of 256. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 3/5."
+  - "plan_critic post-merge sample (persona-dual-run.yaml samples.plan_critic) is unaffected: proof PRs never carried a valid critic verdict (each was re-scout required), and gate_audit's class label stays plan, which only counts."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8de9a3f3eb9d5a04ae290736df36ce28c1c5af913ec0ef1a13bb60187d1ef969"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a5aef6ada27fd306eba52a5b0a75c67a8e7d9f108bf0fefe1b24477d4c76ff69"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156336425153
+    blocking: 2
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: "5d:scope[0].new_imports", anchor: "scope[0].new_imports", severity: blocking, origin: mechanical, disposition: fixed, subject: "merge_checks' new import closure is copied into the merge-gate fixture project (new scope row tests/fixtures/merge_overlap_repos.py)"}
+      - {id: "5d:verification_plan[2]", anchor: "verification_plan[2]", severity: blocking, origin: mechanical, disposition: fixed, subject: "VP2 names the fixture obligation it depends on"}
+      - {id: "5d:intent", anchor: "intent", severity: nit, origin: mechanical, disposition: applied-wording, subject: "intent names rescout for decision_scout and critique_coupling for plan_critic"}
+      - {id: "11:acceptance_criteria[0]", anchor: "acceptance_criteria[0]", severity: nit, origin: judgement, disposition: fixed, subject: "deletion, proof-to-proof rename and rename-into-proof rows pinned in the class node and scope[0]"}
+      - {id: "12l:phase", anchor: "phase", severity: nit, origin: judgement, disposition: applied-wording, subject: "context says closes_criteria is [] deliberately"}
+      - {id: "5d:fullmatch", anchor: "scope[0].purpose", severity: nit, origin: mechanical, disposition: fixed, subject: "persona_class uses fullmatch on PROOF_PATH_RE (revision list item 3)"}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156344462339
+    blocking: 0
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: "5d:scope[0].purpose", anchor: "scope[0].purpose", severity: nit, origin: judgement, disposition: applied-wording, subject: "fullmatch rationale is that the contract grammar never admits a trailing-newline path, not router/gate divergence"}
+      - {id: "12n:scope[3].file", anchor: "scope[3].file", severity: nit, origin: judgement, disposition: build-note, subject: "acceptance node uses the _f/_route helpers and route.gate_check, config as one yaml.safe_dump over PERSONA_CLASSES; re-measure test_route.py <= 500 SLOC before committing"}
+      - {id: "12c:verification_plan[1]", anchor: "verification_plan[1]", severity: nit, origin: judgement, disposition: build-note, subject: "also run tests/hooks/test_merge_gate_shim.py, tests/hooks/test_merge_requires_green_checks.py and tests/checks/prose/test_s1_concurrent_merge_premerge.py with VP 2 (they share install_project)"}
+      - {id: "5b:context[7]", anchor: "context[7]", severity: nit, origin: mechanical, disposition: build-note, subject: "re-run plan_obligations at build start and rebase on whichever unbuilt same-file plan has merged"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/session/merge_checks.py persona_class and tests/test_session_merge_checks.py node; run it.
+  - scripts/personas/route.py and the tests/personas/test_route.py acceptance node; run it.
+  - .claude/hooks/merge_gate.py and the tests/hooks/test_merge_gate_persona_leg.py node; run VP 1 and VP 2.
+  - Add the graduated shard for VP 1 under ontheloop/verification_registry/entries/.
+  - "CLOSURE (implement skill Commit Flows, proof-gated): set implementation_declared: true; no Resolves trailer on the build (it rides the first all-PASS proof PR); VP 3; push; PR; code review; merge on green and code review PROCEED after Benjamin's final-diff word on the hook file."
+  - "After merge: open the proof PR for VP 4 (its own first head is the evidence); its merge through merge_pr with no bypass is the end-to-end check."
+  - "Report: what was implemented, verification results"

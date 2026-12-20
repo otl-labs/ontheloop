@@ -30,6 +30,7 @@ FINGERPRINT_PERSONAS = frozenset({"decision_scout"})
 TRIGGER_KEYED_PERSONAS = frozenset({"decision_scout", "plan_critic"})
 SOURCES = ("in_session", "actions")
 VERDICT_APP_ROW = "gates.verdict_app.app_id"
+AGENT_USER_ROW = "gates.agent_user.id"
 _ROW_ID = re.compile(r"^gates\.([A-Za-z0-9_]+)\.verdict_source$")
 
 
@@ -158,8 +159,8 @@ def _positive_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def verdict_app_id(config_text: str) -> int | None | str:
-    """The gates.verdict_app.app_id row's id (a positive int), None (no row or null), or a reason string."""
+def positive_int_row(config_text: str, row_id: str) -> int | None | str:
+    """A gates row's id (a positive int), None (no row or null), or a reason string."""
     try:
         data = yaml.safe_load(config_text)
     except yaml.YAMLError as exc:
@@ -167,20 +168,25 @@ def verdict_app_id(config_text: str) -> int | None | str:
     settings = data.get("settings") if isinstance(data, dict) else None
     if not isinstance(settings, list):
         return "the configuration has no settings list"
-    rows = [r.get("defaults") for r in settings if isinstance(r, dict) and r.get("id") == VERDICT_APP_ROW]
+    rows = [r.get("defaults") for r in settings if isinstance(r, dict) and r.get("id") == row_id]
     if not rows:
         return None
     if len(rows) > 1:
-        return f"{VERDICT_APP_ROW} appears more than once"
+        return f"{row_id} appears more than once"
     defaults = rows[0] if isinstance(rows[0], dict) else {}
     local, cloud = defaults.get("local"), defaults.get("cloud")
     if local != cloud or type(local) is not type(cloud):
-        return f"{VERDICT_APP_ROW} defaults.local differs from defaults.cloud"
+        return f"{row_id} defaults.local differs from defaults.cloud"
     if local is None:
         return None
     if not _positive_int(local):
-        return f"{VERDICT_APP_ROW} is not a positive integer or null"
+        return f"{row_id} is not a positive integer or null"
     return int(local)
+
+
+def verdict_app_id(config_text: str) -> int | None | str:
+    """The gates.verdict_app.app_id row's id (a positive int), None (no row or null), or a reason string."""
+    return positive_int_row(config_text, VERDICT_APP_ROW)
 
 
 def app_id_changed(base: int | None, head: int | None) -> bool:
