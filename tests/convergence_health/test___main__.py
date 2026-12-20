@@ -495,3 +495,37 @@ class TestDispatch:
     def test_dispatch_integrity_probe_returns_probe_code(self, code: int) -> None:
         with patch("scripts.convergence_health.dispatch_integrity.probe", return_value=code):
             assert _dispatch(["--dispatch-integrity-probe", "off_register_run"]) == code
+
+
+class TestAssertProbeRoutes:
+    def test_assert_converged_routes_with_a_client(self) -> None:
+        with (
+            patch("boto3.Session") as session,
+            patch("scripts.convergence_health.assert_probes.main_assert_converged", return_value=1) as probe,
+            patch("scripts.convergence_health.__main__.main") as main,
+            patch("scripts.convergence_health.__main__.escalate") as esc,
+            patch("scripts.convergence_health.escalate.run_episode") as episode,
+        ):
+            assert _dispatch(["--assert-converged"]) == 1
+        probe.assert_called_once_with(s3_client=session.return_value.client.return_value)
+        main.assert_not_called()
+        esc.assert_not_called()
+        episode.assert_not_called()
+
+    def test_client_construction_failure_is_unmeasurable(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with patch("boto3.Session", side_effect=RuntimeError("no creds")):
+            assert _dispatch(["--assert-converged"]) == 2
+        assert "UNMEASURABLE" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ("argv", "channel"),
+        [
+            (["--assert-no-drift", "ducklake"], "ducklake"),
+            (["--assert-no-drift", "prod"], "prod"),
+            (["--assert-no-drift"], None),
+        ],
+    )
+    def test_assert_no_drift_routes_the_channel(self, argv: list[str], channel: str | None) -> None:
+        with patch("scripts.convergence_health.assert_probes.main_assert_no_drift", return_value=0) as probe:
+            assert _dispatch(argv) == 0
+        probe.assert_called_once_with(channel)

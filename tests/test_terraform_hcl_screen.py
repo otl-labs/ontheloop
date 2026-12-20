@@ -396,6 +396,14 @@ class TestGithubRoot:
     def test_github_red_cases(self, text: str) -> None:
         assert _gh_rules({"x.tf": text})
 
+    def test_collaborator_resource_type_passes_the_github_screen(self) -> None:
+        from scripts.ci import terraform_hcl_screen_policy as policies
+
+        text = 'resource "github_repository_collaborator" "agent" {\n  username = "x"\n}\n'
+        assert _gh_rules({"collaborators.tf": text}) == set()
+        personal = policies.POLICIES["terraform/personal"]
+        assert {r for r, _f, _l in screen.screen_tree({"collaborators.tf": text}, personal)}
+
     def test_provider_block_is_allowed_only_in_main_tf(self) -> None:
         assert _gh_rules({"main.tf": 'provider "github" {\n}\n'}) == set()
         assert _gh_rules({"other.tf": 'provider "github" {\n}\n'}) == {"toplevel_block"}

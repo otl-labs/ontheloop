@@ -178,6 +178,7 @@ entries:
     description: "CD-convergence staleness escalation sensor (CD.35 Wave 6 / T2.35): fires when the sandbox convergence record has been red longer than the configured threshold, when a terraform-apply-sandbox gated-apply job has been waiting on the tf-gated-apply Environment beyond threshold (independent of the record's own colour -- a routed gated-apply deliberately leaves the record green while it waits), or when a green record carries an unapplied terraform/personal/ backlog that has persisted past STALE_GREEN_BACKLOG_THRESHOLD_HOURS"
     signal_interpretation: "Persistence escalation -- one rec per episode across three conditions (deduped: update_rec on subsequent over-threshold ticks; no duplicate filing): persistently-red, stuck-approval, and stale-green-backlog. Volume tracks how often the convergence pipeline stalls without self-clearing, including the green-but-stuck blind spot a red-only check would miss. Each rec closes automatically on the condition that resolves it (next sensor tick runs update_rec --status closed): approvals-clear for the stuck-approval condition, backlog-drained for the stale-green-backlog condition, or record-returns-to-green for the persistently-red condition. A rec from this source does NOT hard-block the /plan queue (priority=High, not source=ci_rca/priority=critical); it escalates visibly without wedging planning."
     added_date: '2026-06-27'
+    acceptance_probes: ["bin/venv-python -m scripts.convergence_health --assert-converged"]
 
   - canonical_id: ci_rca_evidence_dispute
     description: "Typed dispute path against an existing source=ci_rca rec: routes agent/bundle disagreement through /plan human review (Decision 72) rather than a silent agent override. Filed when the ci-rca agent's detection_gap cross-check disagrees with the deterministic evidence bundle on earliest_viable_gate or actual_gate_that_caught_it (INTENT Section 2 / Section 4 check 8)."
@@ -204,6 +205,7 @@ entries:
     description: "DuckLake Lambda code-drift sensor (T2.38 / Decision 125/126): runs on the convergence-health cron and compares each deploy-records/ducklake/<function>.json's recorded source_git_sha against the latest main commit touching ducklake source paths, for all four DuckLake functions (writer, reader, maintenance, catalog-dr)."
     signal_interpretation: "Alarm-not-gate (Decision 55) -- one deduped rec per drift episode (update_rec on persistence; no duplicate filing), mirroring the tf_convergence_stale pattern. Volume tracks how often the governed deploy channel's live code falls behind main (e.g. a bootstrap-window no-op deploy, a failed governed run). The rec closes automatically when every function's deploy record matches the latest ducklake-source commit (next sensor tick runs update_rec --status closed). Priority High, not source=ci_rca -- does NOT hard-block the /plan queue."
     added_date: '2026-07-13'
+    acceptance_probes: ["bin/venv-python -m scripts.convergence_health --assert-no-drift ducklake"]
 
   - canonical_id: reconcile_starved
     description: "Decision 162 / rec-2664: filed by reconcile.yml's file-reconcile-starved-rec job when the reconcile.yml subagent plan reviewer STARVED (max-turns/no-verdict/API-exhausted after the same-budget retry) while re-applying a previously red sandbox commit -- the observability gap the STARVED-skips-the-write anti-masking path (Decision 55, T2.39 c3) would otherwise leave silent on the Reconcile heal-button path."
@@ -214,6 +216,7 @@ entries:
     description: "Prod-class Lambda code-drift sensor (T2.43 / Decision 125/126): runs on the convergence-health cron and compares each deploy-records/prod/<function>.json's recorded source_git_sha against the latest main commit touching prod source paths, for the prod-class function (workflow-dispatcher)."
     signal_interpretation: "Alarm-not-gate (Decision 55) -- one deduped rec per drift episode (update_rec on persistence; no duplicate filing), mirroring the ducklake_code_drift pattern. Volume tracks how often the governed deploy channel's live code falls behind main (e.g. a bootstrap-window no-op deploy, a failed governed run, or a workflow_dispatch recovery deploy stamping a sha that postdates the latest source change). The rec closes automatically once every function's deploy record reaches the latest prod-source commit under the reachability oracle (next sensor tick runs update_rec --status closed). Priority High, not source=ci_rca -- does NOT hard-block the /plan queue."
     added_date: '2026-08-18'
+    acceptance_probes: ["bin/venv-python -m scripts.convergence_health --assert-no-drift prod"]
 
   - canonical_id: executor-hotfix
     description: "Filed by the retired executor's file_hotfix_rec() (deleted by rec-5868) when the autonomous executor applies a mid-flight hotfix to a rec's own working branch during execution."
@@ -269,23 +272,27 @@ entries:
 
   - canonical_id: backlog_health_vacuous_probe
     description: "scripts.backlog_health scheduled monitor (PLAN-backlog-health-detection, Decision 62 2026-06-16 amendment / CD.12): class 1 -- an open rec whose acceptance command exits 0 under probe.py's sandboxed isolation but no commit has touched rec.file since the rec's creation."
-    signal_interpretation: "A probe pass here proves nothing -- the target never changed, so the acceptance command was vacuously satisfied rather than verifying a real fix. Alarm-not-gate: one deduped rec per episode (rec_episode.run_episode), never auto-closed, never touches an individual backlog rec by id. Volume tracks how many open recs' acceptance commands are stale-but-passing; the corrective action is per-rec triage in /plan, not automated repair."
+    signal_interpretation: "A probe pass here proves nothing -- the target never changed, so the acceptance command was vacuously satisfied rather than verifying a real fix. Alarm-not-gate: one deduped rec per episode (rec_episode.run_episode), closed by the class rollup when its finding count reaches zero, never touches an individual backlog rec by id. Volume tracks how many open recs' acceptance commands are stale-but-passing; the corrective action is per-rec triage in /plan, not automated repair."
     added_date: '2026-09-07'
+    acceptance_probes: ["bin/venv-python -m scripts.backlog_health escalate --dry-run --assert-clear backlog_health_vacuous_probe"]
 
   - canonical_id: backlog_health_acceptance_quality
     description: "scripts.backlog_health scheduled monitor: class 2 -- an open rec whose acceptance command is either lint-rejected (the same banned-pattern shape validate_recommendations_schema.py already rejects: an unquoted 'python -c' one-liner, or a bare --pre flag) or non-discriminating (no construct whose outcome could ever differ between a fixed and a broken tree)."
     signal_interpretation: "Low-quality acceptance commands erode the recommendation backlog's own self-verification value. Alarm-not-gate, one deduped rec per episode; volume tracks how many open recs carry an acceptance command that cannot actually discriminate pass from fail."
     added_date: '2026-09-07'
+    acceptance_probes: ["bin/venv-python -m scripts.backlog_health escalate --dry-run --assert-clear backlog_health_acceptance_quality"]
 
   - canonical_id: backlog_health_dependency_ref
     description: "scripts.backlog_health scheduled monitor: class 3 -- an open rec whose `dependencies` array carries a malformed entry (not a bare rec-<digits> string) or a dangling one (well-shaped but naming an id absent from the known corpus)."
     signal_interpretation: "Measured empty on the open backlog by design (Bundle 1 / #1007's write-time array_element_format prospectively guards the malformed arm) -- an empty finding set here is a clean pass, not evidence the detector is inert. Alarm-not-gate, one deduped rec per episode when non-empty."
     added_date: '2026-09-07'
+    acceptance_probes: ["bin/venv-python -m scripts.backlog_health escalate --dry-run --assert-clear backlog_health_dependency_ref"]
 
   - canonical_id: backlog_health_premise_dead
     description: "scripts.backlog_health scheduled monitor: class 4 -- an open rec whose rec_relevance.py verdict is stale_target (its target file no longer exists; split at the Decision 64 2026-05-01 bootstrap-cohort anchor) or duplicate (title Jaccard >= 0.7 against another open rec on the same file)."
     signal_interpretation: "Composes scripts.rec_relevance.py (Decision 103: THE relevance evaluator) rather than re-deriving it. Alarm-not-gate, one deduped rec per episode; volume tracks how much of the open backlog has decayed since its premise was written or duplicated another entry."
     added_date: '2026-09-07'
+    acceptance_probes: ["bin/venv-python -m scripts.backlog_health escalate --dry-run --assert-clear backlog_health_premise_dead"]
 
   - canonical_id: security_detector_stale
     description: "Liveness probe of the platform-security-* IAM-change detector (rec-4044, Decision 202): security-detector-liveness.yml runs scripts.ci.security_detector_probe hourly and fails when a detector alarm is missing, disabled or not targeting the alerts topic, the IAM-event heartbeat alarm is not OK, a detector alarm recorded a failed action in the last 25 hours, the alerts topic carries a KMS key or a Deny policy statement, or no email subscription is confirmed."
@@ -327,7 +334,9 @@ entries:
     description: "Append-only census filer (rec-5410, Decision 177): decision-census.yml's file-recs job turns a census --result into one rec per merge that rewrote ratified Decision lines (token merge=<sha> on the context's first line) plus one ledger-defect rollup (census_class=ledger_defect)."
     signal_interpretation: "Alarm-not-gate (Decision 55, Decision 83) -- one Medium rec per offending merge and one ledger rollup, updated only when the finding changes and closed by the census once the merge is acknowledged in config/agent/decision_census.yaml; a rec closed early is re-filed on the next run. Volume tracks rewrites of ratified lines and should be zero. Not source=ci_rca -- does NOT hard-block the /plan queue."
     added_date: '2026-11-19'
-    acceptance_probes: ["bin/venv-python -m scripts.checks.decisions.append_only_census_recs --assert-ledger-clean"]
+    acceptance_probes:
+      - "bin/venv-python -m scripts.checks.decisions.append_only_census_recs --assert-ledger-clean"
+      - "bin/venv-python -m scripts.checks.decisions.append_only_census_recs --assert-merge-acknowledged"
 
   - canonical_id: feedback_loop
     description: "Feedback-loop detector drafts (PLAN-friction-daily-detector): the daily friction detector drafts recs and never files them; at the read_all rung the operator files each accepted draft, and records a rejected one as declined (or a covered one as superseded, naming the covering rec) so the detector lists it as decided; drafts are filed only after the operator's label verdicts on the review sheet at that classifier_version (pilot pwi-friction-classifier c3's order); the loop filer (wave 3) files under this same source."

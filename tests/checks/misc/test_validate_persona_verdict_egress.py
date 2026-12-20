@@ -15,7 +15,7 @@ from scripts.checks.misc import validate_persona_verdict_egress as v
 
 LIVE = Path(_common.ROOT)
 KEYED = ".github/workflows/persona-verdict-keyed.yml"
-SHA = "1d88384fd173af6ecb012dfd0264a306b711241a"  # pragma: allowlist secret
+SHA = "a0aec960f8e7f7f2a0335a089fb53d28a4bedeab"  # pragma: allowlist secret
 CHECKOUT = "actions/checkout@" + "a" * 40
 SELF_CHECK = v.RUN_PREFIX + "egress-self-check"
 Docs = dict[str, Any]
@@ -447,6 +447,13 @@ def test_a_refusal_row_with_the_anthropic_host_is_red(tmp_path: Path) -> None:
 def test_the_live_tree_is_green() -> None:
     problems, examined = v.check_tree(LIVE)
     assert problems == [] and examined >= 4
+
+
+def test_filter_pin_is_a_default_route_interface_release() -> None:
+    filt = yaml.safe_load((LIVE / "config" / "persona_verdict_egress.yaml").read_text(encoding="utf-8"))["filter"]
+    assert (filt["sha"], filt["version"]) == (SHA, "v2.24.0")
+    agent = "21d86ce20f85e638be45577c89008a55cad976515dd2a784cfd0ee6389be5445"  # pragma: allowlist secret
+    assert filt["agent_sha256"] == agent
 
 
 def test_the_good_tree_passes(tmp_path: Path) -> None:
