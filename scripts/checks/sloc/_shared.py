@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Iterator
 
 from scripts.checks import _common
-from scripts.checks.sloc.limit import SLOC_LIMIT as _SLOC_LIMIT
+from scripts.checks.sloc.limit import SLOC_LIMIT as _SLOC_LIMIT  # noqa: F401
 
 _CC_LIMIT = 20
 _WAIVER_PATTERN = re.compile(r"#\s*complexity-waiver:\s*decision-43")
