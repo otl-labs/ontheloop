@@ -19,7 +19,7 @@ from typing import Any
 import jsonschema
 
 from scripts.persona_contracts import findings
-from scripts.personas import app_token, execute, findings_record, override, rescout, resolve_pr
+from scripts.personas import app_token, execute, findings_record, gate_check, override, rescout, resolve_pr
 
 SUCCESS_VERDICTS = frozenset({"NO_FLAGS", "FLAGS_FOUND", "PROCEED"})
 FAILURE_VERDICTS = frozenset({"BLOCK", "REVISE"})
@@ -486,6 +486,9 @@ def post_all(
     root: Path, work: Path, repo: str, read_token: str | None, sleep: Callable[[float], None] = time.sleep
 ) -> list[str]:
     bodies = plan_all(root, work, repo, read_token)
+    gate = gate_check.planned(work, repo, read_token, bodies)
+    if gate is not None:
+        bodies = [*bodies, gate]
     if not bodies:
         return []
     expected = override.app_id()

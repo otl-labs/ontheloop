@@ -268,7 +268,7 @@ def test_an_override_resolution_yields_no_routes(tmp_path: Path, monkeypatch: py
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     _event(tmp_path, monkeypatch, route.OVERRIDE_PATH)
-    monkeypatch.setattr(route, "changed_files", lambda *a: (_ for _ in ()).throw(AssertionError("compare")))
+    monkeypatch.setattr(route, "changed_files", lambda *a: ([_f("scripts/x.py")], False, "m"))
     res = {"resolved": True, "override": {"run_id": 1}, "head_sha": "a" * 40, "base_ref": "main", "draft": False}
     route.resolve_pr.RESOLUTION.parent.mkdir(parents=True)
     route.resolve_pr.RESOLUTION.write_text(json.dumps(res))

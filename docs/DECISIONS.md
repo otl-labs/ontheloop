@@ -14998,6 +14998,8 @@ OIDC CI), `docs/contracts/environment-taxonomy.md`, `docs/INTENT-ci-cd-architect
 
 **Related:** Decision 89 (Branch Protection), 73, 60, 67, 44, 23, 25, 58, 55; CD.20, CD.21.
 
+> **Update (2026-12-20, PLAN-merge-pr-instructions):** The merges in clauses 3 and 4, and the squash transport in the Amends line, are sent with scripts.session.merge_pr (Decision 264's 2026-12-19 Update); every other GitHub operation in those clauses is unchanged.
+
 ## Decision 75: Frame-Lock Anti-Pattern in Architectural Planning (Decided)
 
 **Status:** Decided
