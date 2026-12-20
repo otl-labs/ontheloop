@@ -34,11 +34,15 @@ scope:
       allowed verdicts from docs/contracts/recommendation-relevance.yaml (the new cli_close_basis key: the
       close_proposed verdicts by reference, plus operator_declined), never a second copy. Public
       cli_close_basis(rec_id: str, status: Optional[str], resolution: Optional[str], closure_verdict: Optional[str],
-      verdict_run: Optional[int], approval_ref: Optional[str], *, read_verdict=read_run_verdict) -> CloseBasis
-      (frozen: resolution: Optional[str], update_kwargs: dict). Rules, each refusal a ValueError naming the missing
+      verdict_run: Optional[int], approval_ref: Optional[str], *, read_verdict: Optional[Callable] = None) -> CloseBasis
+      (frozen: resolution: Optional[str], update_kwargs: dict). The reader is late-bound: the module imports
+      scripts.ops_portal.trailer_run_verdict and, when read_verdict is None, calls
+      trailer_run_verdict.read_run_verdict at call time, so a test patching
+      scripts.ops_portal.trailer_run_verdict.read_run_verdict reaches main()'s path (no import-time default). This row
+      rests on rec-6379's build (that module is absent on main at planning). Rules, each refusal a ValueError naming the missing
       or misused flag: (1) status not in closure_gate.bound_statuses(): any of the three flags is refused ("applies
       only to a close"); returns resolution unchanged and no kwargs. (2) status bound: --closure-verdict is required
-      and must be in close_verdicts(); --resolution is required. (3) satisfied with --verdict-run: read_verdict(rec_id,
+      and must be in close_verdicts(); --resolution stays optional, as today. (3) satisfied with --verdict-run: read_verdict(rec_id,
       verdict_run); a refusal is raised as its text; a record whose verdict is not holds is refused ("fails never
       closes; unmeasurable or out_of_grammar: strengthen the acceptance and re-run, ci-rca-lifecycle.yaml
       manual_route"). That refusal is a derived pre-check for a clearer message, never authoritative (Decision 65's
@@ -50,7 +54,9 @@ scope:
       token with no whitespace, at most 200 characters; an unverified attribution, checked for shape only, whose
       verification needs the actor identity scheme rec-6347 owns); --verdict-run is refused for a verdict other than
       satisfied. (5) The returned resolution is the caller's text plus " [closure_verdict=<v>; verdict_run=<run url>]"
-      or " [closure_verdict=<v>; approval_ref=<ref>]". The rule reads no rec row: it binds on the requested status,
+      or " [closure_verdict=<v>; approval_ref=<ref>]"; with no --resolution, the bracketed basis alone (no leading
+      space) is the resolution. So a bound close always writes resolution, and the CLI's "Updated <rec>: ..." line
+      names it. The rule reads no rec row: it binds on the requested status,
       so a re-close of an already closed rec names a verdict too.
     new_imports: [scripts.ops_portal.trailer_run_verdict]
   - file: scripts/ops_portal/cli.py
@@ -60,16 +66,19 @@ scope:
       classification table, _UPDATE_REC_BASIS_FLAGS, lists their dests (consumed by closure_verdict, never threaded
       into update_rec as fields or kwargs); the module docstring's write-fidelity paragraph says four tables. Before
       update_rec, main() calls cli_close_basis(args.update_rec, updates.get("status"), updates.get("resolution"),
-      ...), puts the returned resolution into updates when it is not None and merges update_kwargs into kwargs; a
-      ValueError takes the existing invalid_update path (ERROR line, exit 1, no write). About +20 SLOC against 71
+      ...) after the _UPDATE_REC_REJECTIONS check and the at-least-one-field check and before update_rec (so a
+      rejected flag still prints its own error first), puts the returned resolution into updates when it is not None
+      and merges update_kwargs into kwargs; a ValueError takes the existing invalid_update path (ERROR line, exit 1,
+      no write). A non-integer --verdict-run is argparse's usage error (exit 2), before main() runs. About +20 SLOC against 71
       headroom (429 of 500 at planning).
     new_imports: [scripts.ops_portal.closure_verdict]
   - file: scripts/ops_portal/closure_refusal.py
     action: Modify
     purpose: >-
-      The shared hand-close command helper (added by rec-4770's build) appends the basis: "--closure-verdict
-      satisfied --verdict-run <run id>" when run_url is a GitHub Actions run URL (the id is its last path segment),
-      else "--closure-verdict satisfied --closure-approval-ref <operator approval ref>" (merge_step recover's prose
+      The shared hand-close command helper (added by rec-4770's build; this row rests on that build, absent on main at
+      planning) appends the basis: "--closure-verdict satisfied --verdict-run <run id>" when run_url parses as an
+      http(s) URL whose last path segment is all digits (that segment is the id, so the existing fixture
+      https://x/runs/1 gives --verdict-run 1), else "--closure-verdict satisfied --closure-approval-ref <operator approval ref>" (merge_step recover's prose
       run_url). report_closure_refusal gains a run_url parameter so its printed command can name the run; its other
       printed lines stay byte-identical.
     new_imports: []
@@ -83,8 +92,8 @@ scope:
     purpose: >-
       propose_or_close_rec's printed close_proposed command gains "--closure-verdict {verdict} --closure-approval-ref
       <operator approval ref>", and the module docstring's --update-rec close example gains the same two flags.
-      String edits only: 495 SLOC of 500 at planning, so the build keeps the line count (measure before and after;
-      decompose rather than raise if it crosses 500).
+      String edits only: 495 SLOC of 500 at planning; ruff's 127-character line length forces a wrap, so expect +1 to
+      +2 lines (496-497 of 500). Measure before and after; decompose rather than raise if it crosses 500.
     new_imports: []
   - file: scripts/preflight/ci_rca_signals.py
     action: Modify
@@ -119,7 +128,9 @@ scope:
   - file: docs/contracts/ci-rca-lifecycle.yaml
     action: Modify
     purpose: >-
-      closure_dependency.manual_route: both close commands it teaches gain their basis flags (the hand close after a
+      closure_dependency.manual_route and closure_dependency.rec_2923_precedent: every close command they teach gains
+      its basis flags (the precedent's --status closed close names --closure-verdict satisfied
+      --closure-approval-ref) (the hand close after a
       Decision 186 refusal or a holds transport error names --closure-verdict satisfied --verdict-run <run id>; the
       generic close names --closure-verdict and --closure-approval-ref), and the rec-4770 parenthetical that names
       rec-3096 as owner of the CLI's verdict-less close now says the CLI requires a closure verdict (rec-3096), with
@@ -135,13 +146,18 @@ scope:
       rec-3096's acceptance node, module-level test_update_rec_close_requires_closure_verdict (a --status closed
       with no --closure-verdict exits 1, names the flag on stderr and never calls update_rec; with --closure-verdict
       superseded and --closure-approval-ref it reaches update_rec with the suffixed resolution). The existing CLI
-      close tests (lines ~82, ~278, ~327) gain --closure-verdict superseded --closure-approval-ref <ref> and keep
-      their assertions; the classification test covers four tables.
+      close tests that reach update_rec (lines ~82 and ~327) gain --closure-verdict superseded --closure-approval-ref
+      <ref> and keep their assertions (they assert the rec id, priority and status appear, which still hold); the
+      rejected-flag helper (~278) and the --dry-run node (~201) are refused before the rule runs and are unchanged;
+      the classification test covers four tables.
   - file: tests/ops_data_portal/test_cli_status_lines.py
     action: Modify
     purpose: >-
-      Its three --status closed invocations gain --closure-verdict superseded --closure-approval-ref <ref>; their
-      status-line assertions are unchanged.
+      Its three --status closed invocations (test_update_rec_done, test_update_rec_validation_error_emits_failed,
+      test_update_rec_writer_error_emits_failed_and_raises) gain --closure-verdict superseded --closure-approval-ref
+      <ref>; their status-line assertions are unchanged. test_update_rec_done's expected stdout becomes
+      "Updated rec-1: resolution, status\n", because a bound close now always writes the basis into resolution (an
+      expected-text update that follows the new behaviour, not a weakened assertion).
   - file: tests/ops_data_portal/test_closure_verdict.py
     action: Create
     purpose: >-
@@ -150,7 +166,8 @@ scope:
       test_satisfied_run_fails_refused, test_satisfied_run_refusal_text_raised, test_semantic_verdict_needs_approval_ref,
       test_one_basis_only, test_resolution_carries_verdict_and_basis, test_verdicts_read_from_relevance_contract, and
       test_cli_satisfied_close_lands_through_update_rec (the CLI with a fake reader result and only
-      _fetch_rec_from_reader and _ducklake_write patched closes a rec through update_rec's real acceptance gate, and a
+      _fetch_rec_from_reader, _ducklake_write and scripts.ops_portal.trailer_run_verdict.read_run_verdict patched
+      closes a rec through update_rec's real acceptance gate, and a
       record keyed to another acceptance is refused by that gate).
   - file: tests/ci_rca/test_trailer_refusal_next_step.py
     action: Modify
@@ -319,6 +336,21 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b299538fe7b887d2cc04600172fe57a29286a1090dc5af702548e879576f0cd8"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c2ad9085a3437f4defcc528ed37e246d8564d416030d5934c93194ae59937868"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156041919505
+    findings:
+      - {id: "5d:scope[0]", severity: blocking, origin: judgement, anchor: "scope[0]", subject: "--resolution stays optional; the basis alone is the resolution when absent; status-line stdout expectation updated", disposition: fixed}
+      - {id: "5d:scope[14]", severity: blocking, origin: judgement, anchor: "scope[14]", subject: "reader late-bound through the module; the CLI node patches scripts.ops_portal.trailer_run_verdict.read_run_verdict", disposition: fixed}
+      - {id: "5d:scope[13]", severity: nit, origin: judgement, anchor: "scope[2]", subject: "run-URL predicate pinned: http(s) URL whose last path segment is all digits", disposition: fixed}
+      - {id: "5d:scope[2]", severity: nit, origin: mechanical, anchor: "scope[2]", subject: "rows name the rec-4770 and rec-6379 builds they rest on; the first execution step waits for both", disposition: fixed}
+      - {id: "5d:scope[4]", severity: nit, origin: mechanical, anchor: "scope[4]", subject: "ops_data_portal.py expects +1 to +2 wrapped lines (496-497 of 500)", disposition: fixed}
+      - {id: "5d:scope[8]", severity: nit, origin: judgement, anchor: "scope[8]", subject: "rec_2923_precedent's taught close also gains its basis flags", disposition: fixed}
+      - {id: "5d:scope[1]", severity: nit, origin: mechanical, anchor: "scope[1]", subject: "rule called after the rejection and at-least-one-field checks; non-integer --verdict-run is argparse exit 2", disposition: fixed}
+      - {id: "10:context", severity: nit, origin: judgement, anchor: "context", subject: "build confirms the posture card answer and re-runs red_overlap before its first commit", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -326,6 +358,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
+  - "Start only once rec-4770's and rec-6379's builds are merged (scope[0] imports the reader and scope[2] edits rec-4770's helper; VP 1-2 cannot run before both). Confirm the operator posture card's answer (context) and re-run scripts.ci_rca.red_overlap first; an answer other than the recommended option is a plan defect for the coordinator."
   - "Tests per scope[10]-scope[15]; then closure_verdict.py and cli.py per scope[0]-scope[1]; run VP 1-2."
   - "Printed commands per scope[2]-scope[6]; run VP 2-3."
   - "Contracts per scope[7]-scope[8]; run VP 4."
