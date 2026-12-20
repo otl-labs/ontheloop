@@ -41,8 +41,9 @@ scope:
       rec_relevance.implement_recheck precedent). A static import would put scripts.rec_trailer_acceptance and
       scripts.backlog_health.probe in scripts.ops_data_portal's import closure, which arms
       validate_sandbox_runner_test_deps on the ci-rca.yml, ci-rca-smoke.yml and terraform-drift.yml jobs that run the
-      portal on requirements.txt alone, and widens the pre_globs closure of five gated --pre entries
-      (validate_plan_scope_closure). import_module returns the same module object, so a test patching
+      portal on requirements.txt alone, and widens the pre_glob closure validate_pre_glob_closure checks. Both guards
+      walk scripts.dependency_graph.import_subgraph; the import_module literal still appears in the default graph as a
+      patch_string edge, which neither guard walks. import_module returns the same module object, so a test patching
       scripts.ops_portal.trailer_run_verdict.read_run_verdict still reaches main()'s path. rec-6379's reader is
       merged (#3133). Rules, each refusal a ValueError naming the missing
       or misused flag: (1) status not in closure_gate.bound_statuses(): any of the three flags is refused ("applies
@@ -62,14 +63,17 @@ scope:
       also refuses a record whose rec_id is not the rec being closed, but the acceptance re-key is unchecked. That
       re-close gap is a declared residual (scope[7]), owned by rec-3999. An integer --verdict-run that names no usable
       run (0, negative, absent, not a main push run of ci.yml, or no census entry for the rec) comes back as the
-      reader's refusal and is raised the same way (invalid_update, exit 1). --closure-approval-ref with --verdict-run is refused (one basis).
+      reader's refusal and is raised the same way (invalid_update, exit 1). Covering-run limit: for a run whose census
+      binds an earlier merge's range (Decision 254), a static record's sha is the run head while rv.closing_sha is the
+      group's closing sha, so update_rec's sha arm refuses it; that fails closed, as the trailer job does, and the gate's
+      refusal text is the operator's signal to use the merge's own run. --closure-approval-ref with --verdict-run is refused (one basis).
       (4) satisfied without --verdict-run, and every other verdict: --closure-approval-ref is required (a non-empty
       token with no whitespace, at most 200 characters; an unverified attribution, checked for shape only, whose
       verification needs the actor identity scheme rec-6347 owns); --verdict-run is refused for a verdict other than
       satisfied. (5) The returned resolution is the caller's text plus " [closure_verdict=<v>; verdict_run=<run url>]"
       or " [closure_verdict=<v>; approval_ref=<ref>]"; with no --resolution, the bracketed basis alone (no leading
       space) is the resolution. So a bound close always writes resolution, and the CLI's "Updated <rec>: ..." line
-      names it. The rule reads no rec row: it binds on the requested status,
+      names the resolution field. The rule reads no rec row: it binds on the requested status,
       so a re-close of an already closed rec names a verdict too.
     new_imports: []
   - file: scripts/ops_portal/cli.py
@@ -188,8 +192,9 @@ scope:
       Unit nodes over cli_close_basis with read_verdict injected: test_non_close_refuses_basis_flags,
       test_unknown_verdict_refused, test_satisfied_run_holds_passes_record_and_census_sha,
       test_satisfied_run_fails_refused, test_satisfied_run_refusal_text_raised, test_semantic_verdict_needs_approval_ref, test_operator_declined_requires_declined_status, test_portal_closure_excludes_reader
-      (scripts.dependency_graph's forward closure of scripts.ops_data_portal holds neither
-      scripts.ops_portal.trailer_run_verdict nor scripts.backlog_health.probe), test_unusable_run_id_refused (a reader
+      (forward_closure(import_subgraph(build_graph()), 'scripts.ops_data_portal') from scripts.dependency_graph, the
+      import-kind view both guards take, holds neither scripts.ops_portal.trailer_run_verdict nor
+      scripts.backlog_health.probe), test_unusable_run_id_refused (a reader
       refusal for run id 0 raises ValueError with the reader's text), test_reclose_refuses_record_for_another_rec,
       test_one_basis_only, test_resolution_carries_verdict_and_basis, test_verdicts_read_from_relevance_contract, and
       test_cli_satisfied_close_lands_through_update_rec (the CLI with a fake reader result and only
@@ -247,14 +252,16 @@ verification_plan:
   - step: 2
     phase: pre-deploy
     action: >-
-      The rule's unit nodes and the printed-command nodes. hermetic: false under carve-out (iii):
-      test_ci_rca_propose_close.py is duckdb-guarded, and test_closure_verdict.py's CLI node drives update_rec.
+      The rule's unit nodes and the printed-command nodes. hermetic: false under carve-out (iii)
+      (test_ci_rca_propose_close.py is duckdb-guarded) and carve-out (v) (test_closure_verdict.py is a whole file
+      this plan creates).
     command: >-
       bin/venv-python -m pytest tests/ops_data_portal/test_closure_verdict.py
       "tests/ci_rca/test_trailer_refusal_next_step.py::test_recover_refusal_prints_approval_ref_basis"
+      "tests/ci_rca/test_trailer_refusal_next_step.py::test_refusal_with_holds_verdict_prints_annotation_and_next_command"
       "tests/ops_data_portal/test_ci_rca_propose_close.py::test_close_proposed_command_names_verdict_and_approval_ref"
       "tests/test_ci_rca_signals_close_command.py::test_likely_resolved_command_names_closure_verdict" -q
-    expected: exit 0; red before (the module, the file and the nodes are absent on main)
+    expected: exit 0; red before (the module, the new file and the new nodes are absent on main, and the extended holds node asserts a --verdict-run main never prints)
     fix_if: a node fails; fix the code, never the expected text
     hermetic: false
     expected_literals: []
@@ -288,7 +295,7 @@ verification_plan:
     hermetic: true
     expected_literals: []
     graduation: waive
-    graduation_waiver_reason: a text-presence probe on prose whose behaviour VP 1-2 guard (precedent PLAN-trailer-fallback-verdict-bound VP 3)
+    graduation_waiver_reason: the contract and orient.md prose is only checkable by a text probe; the behaviour it teaches is guarded by VP 1-2 (precedent PLAN-trailer-fallback-verdict-bound VP 3)
   - step: 5
     phase: pre-deploy
     action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
@@ -317,8 +324,8 @@ test_obligations:
   - source: scripts/ops_portal/ci_rca_lifecycle.py
     behavior: the refusal next step receives the run url
     verification_step: 2
-    test_selector: tests/ci_rca/test_trailer_refusal_next_step.py::test_recover_refusal_prints_approval_ref_basis
-    red_green_expectation: red before, green after
+    test_selector: tests/ci_rca/test_trailer_refusal_next_step.py::test_refusal_with_holds_verdict_prints_annotation_and_next_command
+    red_green_expectation: red before (the extended node asserts --verdict-run <id> from the https run url, which main never prints), green after
   - source: scripts/ops_data_portal.py
     behavior: the close_proposed command names the verdict and an approval ref
     verification_step: 2
@@ -465,6 +472,21 @@ gate_rounds:
       - {id: "6:context", severity: nit, origin: judgement, anchor: "context", subject: "PR body and handoff name git-ops.yaml residual (i) for rec-3999", disposition: build-note}
       - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "build report confirms rec-3096's acceptance and the three workflows' install lines", disposition: build-note}
       - {id: "5d:scope[9]", severity: nit, origin: mechanical, anchor: "scope[9]", subject: "test_cli.py nodes located by name; line numbers are approximate", disposition: build-note}
+  - gate: plan-critique
+    round: 7
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156063321158
+    findings:
+      - {id: "5d:scope[11]", severity: blocking, origin: judgement, anchor: "scope[10]", subject: "the closure node asserts over import_subgraph, the view both guards take; scope[0] notes the patch_string edge", disposition: fixed}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0]", subject: "the widening guard is validate_pre_glob_closure", disposition: fixed}
+      - {id: "5d:scope[0].updated_line", severity: nit, origin: judgement, anchor: "scope[0]", subject: "the Updated line names the resolution field", disposition: fixed}
+      - {id: "5d:scope[0].range_case", severity: nit, origin: judgement, anchor: "scope[0]", subject: "covering-run limit stated: fails closed at update_rec's sha arm", disposition: fixed}
+      - {id: "12c-1:test_obligations[3]", severity: nit, origin: judgement, anchor: "test_obligations[3]", subject: "the run_url forwarding obligation points at the extended holds node, now in VP 2", disposition: fixed}
+      - {id: "12o:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "VP 2 cites carve-outs (iii) and (v); VP 4 waiver restated", disposition: fixed}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "execution_steps", subject: "build re-runs plan_obligations and red_overlap before its first commit", disposition: build-note}
+      - {id: "6:context.git_ops_residual", severity: nit, origin: judgement, anchor: "context", subject: "PR body and handoff name git-ops.yaml residual (i) for rec-3999", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
