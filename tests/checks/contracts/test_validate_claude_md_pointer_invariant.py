@@ -11,6 +11,7 @@ from scripts.checks.contracts.validate_claude_md_pointer_invariant import (
     check_folder_rule_pairs,
     validate_claude_md_pointer_invariant,
 )
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 
 class TestClaudeMdPointerInvariant:
@@ -52,24 +53,23 @@ class TestPointerInvariantFailureEmission:
     def _run(root: Path) -> list[str]:
         failed: list[str] = []
         with (
-            patch("scripts.checks.contracts.validate_claude_md_pointer_invariant._common.ROOT", root),
             patch("scripts.checks.contracts.validate_claude_md_pointer_invariant._tracked_entries", return_value=[]),
         ):
             validate_claude_md_pointer_invariant(failed)
         return failed
 
-    def test_divergent_root_claude_md_appends_a_failure(self, tmp_path: Path) -> None:
-        (tmp_path / "CLAUDE.md").write_text("@AGENTS.md\nstray content\n", encoding="utf-8")
-        assert self._run(tmp_path) == ["CLAUDE.md pointer invariant"]
+    def test_divergent_root_claude_md_appends_a_failure(self, fixture_project: Path) -> None:  # noqa: F811
+        (fixture_project / "CLAUDE.md").write_text("@AGENTS.md\nstray content\n", encoding="utf-8")
+        assert self._run(fixture_project) == ["CLAUDE.md pointer invariant"]
 
-    def test_missing_root_claude_md_appends_a_failure(self, tmp_path: Path) -> None:
+    def test_missing_root_claude_md_appends_a_failure(self, fixture_project: Path) -> None:  # noqa: F811
         """No CLAUDE.md at all: the helper's OSError arm returns False and the wrapper must still
         append, not merely print."""
-        assert self._run(tmp_path) == ["CLAUDE.md pointer invariant"]
+        assert self._run(fixture_project) == ["CLAUDE.md pointer invariant"]
 
-    def test_clean_root_claude_md_appends_nothing(self, tmp_path: Path) -> None:
-        (tmp_path / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
-        assert self._run(tmp_path) == []
+    def test_clean_root_claude_md_appends_nothing(self, fixture_project: Path) -> None:  # noqa: F811
+        (fixture_project / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+        assert self._run(fixture_project) == []
 
 
 class TestPointerInvariantAccountingDeclaration:
@@ -81,24 +81,23 @@ class TestPointerInvariantAccountingDeclaration:
             (root / "CLAUDE.md").write_text(content, encoding="utf-8")
         registry.pop_declaration()
         with (
-            patch("scripts.checks.contracts.validate_claude_md_pointer_invariant._common.ROOT", root),
             patch("scripts.checks.contracts.validate_claude_md_pointer_invariant._tracked_entries", return_value=[]),
         ):
             validate_claude_md_pointer_invariant([])
         return registry.pop_declaration()
 
-    def test_clean_run_declares_one_examined_file(self, tmp_path: Path) -> None:
-        declaration = self._declare(tmp_path, "@AGENTS.md\n")
+    def test_clean_run_declares_one_examined_file(self, fixture_project: Path) -> None:  # noqa: F811
+        declaration = self._declare(fixture_project, "@AGENTS.md\n")
         assert declaration is not None
         assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 1, "claude_md_files")
 
-    def test_failing_run_still_declares_the_examined_file(self, tmp_path: Path) -> None:
-        declaration = self._declare(tmp_path, "@AGENTS.md\nstray content\n")
+    def test_failing_run_still_declares_the_examined_file(self, fixture_project: Path) -> None:  # noqa: F811
+        declaration = self._declare(fixture_project, "@AGENTS.md\nstray content\n")
         assert declaration is not None
         assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 1, "claude_md_files")
 
-    def test_missing_file_run_still_declares_the_examined_file(self, tmp_path: Path) -> None:
-        declaration = self._declare(tmp_path, None)
+    def test_missing_file_run_still_declares_the_examined_file(self, fixture_project: Path) -> None:  # noqa: F811
+        declaration = self._declare(fixture_project, None)
         assert declaration is not None
         assert declaration.count == 1
 
