@@ -58,7 +58,9 @@ scope:
       not bind <rec>'s junit verdict (covers=<value>); find its covering run with bin/venv-python -m
       scripts.ci.trailer_range covering --sha <merge sha>", and otherwise closing_sha is the sha of the group that
       holds rec_id. close_groups prints its own TRAILER-RANGE deferral lines with print(); the reader calls it under
-      contextlib.redirect_stdout(sys.stderr), so those lines go to stderr and stdout carries only the CLI's JSON.
+      contextlib.redirect_stdout(sys.stderr) with GITHUB_STEP_SUMMARY removed from the environment for the call (it
+      would otherwise append them to a step summary), so those lines go to stderr and stdout carries only the CLI's
+      JSON.
       Then records =
       rec_trailer_acceptance.rejoin(census_doc, verdict_doc, junit_doc) and record = records.get(rec_id); no record
       is refusal "no clean verdict record for <rec> in run <run_id>" (rejoin dropped a stale or tampered one). A
@@ -66,7 +68,10 @@ scope:
       step (1) has read the run. The
       result carries whatever verdict the record holds: the caller decides what a verdict permits. Transport is a
       small Protocol (get_json(url) and get_bytes(url) returning status plus body, and a redirect-aware variant) so
-      tests inject a fake; the default uses urllib with the standard library only. CLI: `bin/venv-python -m
+      tests inject a fake; the default uses urllib with the standard library only. The two shipped artifact fetches
+      (scripts/personas/telemetry_send.py's _fetch_redirect/_fetch_body and
+      scripts/convergence_health/budget_ingest.py's _AuthStrippingRedirectHandler) are not imported: one is persona code and both are private to their modules; this Transport is the
+      same idiom (no Authorization header on the signed-URL hop) behind an injectable seam. CLI: `bin/venv-python -m
       scripts.ops_portal.trailer_run_verdict --rec <rec-id> --run <run-id>` prints the RunVerdict as one JSON object
       on stdout (nothing else goes to stdout) and exits 0 when a record was found, 1 on a refusal.
     new_imports: [scripts.rec_trailer_acceptance, scripts.ci.trailer_range, scripts.repo_identity]
@@ -76,7 +81,8 @@ scope:
       One coupling row, the next free PC id, ports [verdict_plane, ops_verbs], location
       scripts/ops_portal/trailer_run_verdict.py: a session's verdict-bound hand
       close reads its Decision 201 record from the github_actions verdict_plane adapter's run artifacts, which keep one
-      day; another verdict plane needs its own record source (Decision 212 cl.3). status accepted, owning_item
+      day, and that record gates an ops_verbs write (rec-3096's update_rec close), so ops_verbs is the companion
+      port; another verdict plane needs its own record source (Decision 212 cl.3). status accepted, owning_item
       dec-184 (Decision 184 cl.3 keeps GitHub Actions the verdict plane in all modes, PC-02's holder; Decision 201
       cl.4 puts the verdict's computation in those CI jobs). No verb is added to verdict_plane: its verbs_status is
       provisional and T4.24 c14's conformance suite settles the verb list. Plus a terse amendment_log row
@@ -98,8 +104,9 @@ scope:
       entry in a census whose covers is False gives the covering-run refusal; a static-routed rec in the same run
       still returns its record), test_closing_sha_comes_from_census (a range entry's closing_sha is the census
       entry's, not the record's or the run head), test_cli_stdout_is_one_json_object (the CLI in the non-covering
-      case, where close_groups announces a deferral: stdout parses as exactly one JSON object and the deferral line is
-      on stderr), test_module_never_writes (the module's source imports neither scripts.ops_data_portal nor any
+      case, where close_groups announces a deferral: stdout parses as exactly one JSON object, the deferral line is
+      on stderr, and a GITHUB_STEP_SUMMARY file set in the test stays empty), test_failed_github_read_refused (an
+      HTTP 500 on the run read and an over-cap archive body each give a refusal, never an exception), test_module_never_writes (the module's source imports neither scripts.ops_data_portal nor any
       writer client and names no update_rec or file_rec). The fake transport's payloads use the keys GitHub's REST
       documentation gives for a workflow run (path, event, head_branch, head_sha, repository.full_name,
       repository.default_branch), an artifacts listing (name, id, expired, created_at) and the artifact zip route.
@@ -127,7 +134,8 @@ verification_plan:
       "tests/ops_data_portal/test_trailer_run_verdict.py::test_non_covering_run_refuses_junit_rec"
       "tests/ops_data_portal/test_trailer_run_verdict.py::test_closing_sha_comes_from_census"
       "tests/ops_data_portal/test_trailer_run_verdict.py::test_cli_stdout_is_one_json_object"
-      "tests/ops_data_portal/test_trailer_run_verdict.py::test_module_never_writes" -q
+      "tests/ops_data_portal/test_trailer_run_verdict.py::test_module_never_writes"
+      "tests/ops_data_portal/test_trailer_run_verdict.py::test_failed_github_read_refused" -q
     expected: exit 0; red before (the module and the test file are absent on main)
     fix_if: a node fails; fix trailer_run_verdict.py, never the expected values
     hermetic: true
@@ -188,6 +196,21 @@ test_obligations:
     verification_step: 1
     test_selector: tests/ops_data_portal/test_trailer_run_verdict.py::test_non_main_push_run_refused
     red_green_expectation: red before (module and file absent), green after
+  - source: scripts/ops_portal/trailer_run_verdict.py
+    behavior: a junit-routed rec in a run that does not cover its merge gets the covering-run refusal
+    verification_step: 1
+    test_selector: tests/ops_data_portal/test_trailer_run_verdict.py::test_non_covering_run_refuses_junit_rec
+    red_green_expectation: red before (module and file absent), green after
+  - source: scripts/ops_portal/trailer_run_verdict.py
+    behavior: expired artifacts give the re-run refusal
+    verification_step: 1
+    test_selector: tests/ops_data_portal/test_trailer_run_verdict.py::test_expired_artifacts_refuse_with_rerun
+    red_green_expectation: red before (module and file absent), green after
+  - source: scripts/ops_portal/trailer_run_verdict.py
+    behavior: the CLI's stdout is one JSON object
+    verification_step: 1
+    test_selector: tests/ops_data_portal/test_trailer_run_verdict.py::test_cli_stdout_is_one_json_object
+    red_green_expectation: red before (module and file absent), green after
   - source: docs/contracts/ports.yaml
     behavior: the coupling row names the new adapter and its owner
     verification_step: 2
@@ -225,6 +248,18 @@ gate_rounds:
       - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "VP 2 grep names status accepted and owning_item dec-184", disposition: fixed}
       - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the no-write claim gets test_module_never_writes", disposition: fixed}
       - {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context", subject: "fixtures use GitHub's documented payload keys; PR body records what VP 3 observed", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156020419480
+    findings:
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0]", subject: "GITHUB_STEP_SUMMARY removed for the close_groups call; the stdout node asserts it stays empty", disposition: applied-wording}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations", subject: "obligations added for the covering-run, expired-artifact and stdout nodes", disposition: applied-wording}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "test_failed_github_read_refused covers an HTTP failure and an over-cap body", disposition: applied-wording}
+      - {id: "6:scope[1]", severity: nit, origin: judgement, anchor: "scope[1]", subject: "the row says why ops_verbs is the companion port", disposition: applied-wording}
+      - {id: "6:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0]", subject: "scope names the shipped fetch helpers and why a fresh Transport is used", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -234,7 +269,7 @@ pre_implementation_checklist:
 execution_steps:
   - "Tests per scope[2], then scripts/ops_portal/trailer_run_verdict.py per scope[0]; run VP 1."
   - "The ports.yaml coupling row per scope[1]; run the ports contract check (validate_ports_contract) and VP 2."
-  - "Graduate VP 1 as one command_exit_zero shard under ontheloop/verification_registry/entries/ carrying the full twelve-selector pytest command."
+  - "Graduate VP 1 as one command_exit_zero shard under ontheloop/verification_registry/entries/ carrying the full thirteen-selector pytest command."
   - "VP 3 from the build session; record its run id and rec id, or why it was not run, in the PR body."
   - "CLOSURE (implement skill Commit Flows; git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-6379; full gate; push; PR; code review on the final head; merge with Resolves: rec-6379 through scripts.session.merge_pr."
   - "Report: what was implemented, verification results"
