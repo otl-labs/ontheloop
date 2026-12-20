@@ -43,11 +43,12 @@ scope:
       or misused flag: (1) status not in closure_gate.bound_statuses(): any of the three flags is refused ("applies
       only to a close"); returns resolution unchanged and no kwargs. (2) status bound: --closure-verdict is required
       and must be in close_verdicts(); --resolution stays optional, as today. (3) satisfied with --verdict-run: read_verdict(rec_id,
-      verdict_run); a refusal is raised as its text; a record whose verdict is not holds is refused ("fails never
+      verdict_run), which returns a RunVerdict (record, closing_sha, head_sha, run_url, refusal) and never raises:
+      when rv.refusal is set it is raised as ValueError(rv.refusal), keeping the reader's re-run advice; a record whose verdict is not holds is refused ("fails never
       closes; unmeasurable or out_of_grammar: strengthen the acceptance and re-run, ci-rca-lifecycle.yaml
       manual_route"). That refusal is a derived pre-check for a clearer message, never authoritative (Decision 65's
       2026-10-16 precedent): update_rec's assert_acceptance_verdict stays the one enforcement site (Decision 201 cl.2)
-      and re-checks every record the CLI passes. Otherwise update_kwargs = {acceptance_verdict: record, closing_sha: the reader's census
+      and re-checks every record the CLI passes. Otherwise update_kwargs = {acceptance_verdict: rv.record, closing_sha: rv.closing_sha, the census
       closing_sha}, so update_rec's assert_acceptance_verdict re-checks the record against the rec's current
       acceptance and that sha before the write. --closure-approval-ref with --verdict-run is refused (one basis).
       (4) satisfied without --verdict-run, and every other verdict: --closure-approval-ref is required (a non-empty
@@ -79,8 +80,9 @@ scope:
       planning) appends the basis: "--closure-verdict satisfied --verdict-run <run id>" when run_url parses as an
       http(s) URL whose last path segment is all digits (that segment is the id, so the existing fixture
       https://x/runs/1 gives --verdict-run 1), else "--closure-verdict satisfied --closure-approval-ref <operator approval ref>" (merge_step recover's prose
-      run_url). report_closure_refusal gains a run_url parameter so its printed command can name the run; its other
-      printed lines stay byte-identical.
+      run_url). _hand_close_command takes an optional run_url, and both report_closure_refusal (which gains a run_url
+      parameter) and report_transport_error pass theirs: an https run URL parses to the id, prose falls to the
+      approval-ref form. Their other printed lines stay byte-identical.
     new_imports: []
   - file: scripts/ops_portal/ci_rca_lifecycle.py
     action: Modify
@@ -191,7 +193,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - "An --update-rec into closed, declined or superseded without --closure-verdict exits 1 before any write, naming the flag."
   - "A satisfied close with --verdict-run closes only on that run's holds record, re-checked by update_rec's acceptance gate against the census closing sha; any other verdict, or satisfied without a run, needs --closure-approval-ref."
-  - "The resolution records the verdict and its basis, and every printed or taught close command carries the flags."
+  - "The resolution records the verdict and its basis, and every printed or taught close command in scripts/, docs/contracts/ and .claude/commands/orient.md carries the flags (the historical docs/plans corpus is not touched)."
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -238,7 +240,7 @@ verification_plan:
     hermetic: false
     expected_literals: []
     graduation: waive
-    graduation_waiver_reason: these suites already run in the fast tier through their own registry entries; a shard would duplicate them
+    graduation_waiver_reason: these suites run through their own registry entries in the full tier (duckdb-guarded, carve-out (iii)); a shard would duplicate them
   - step: 4
     phase: pre-deploy
     action: The contracts and orient.md teach the flags.
@@ -332,6 +334,7 @@ context:
   - "Adjacent recs, not bundled: rec-3687 (the same LIKELY RESOLVED command also wants a --closure-artifact hint; whichever lands second keeps both), rec-6387 (closure_refusal helper flags keyword-only, after rec-4770's build), rec-3099 (re-pointing a closed rec's file field), rec-6381 (follow-on)."
   - "Decision-scout round 1 FLAGS_FOUND. CITE: Decision 103, 201 (cl.2-3), 186 (cl.3, reversal condition (d)), 55, plus added 181 (cl.2) and 210 (cl.1, cl.3). CONTRADICT NOTE Decision 201 cl.2: the CLI's non-holds refusal looked like a second enforcement site; fixed (scope[0] names it a derived pre-check, update_rec the one enforcement site). CONTRADICT NOTE Decision 210 cl.1: a row-decidable rule held only in the CLI; fixed (scope[7] frames it as a CLI-interface rule and records the cl.3 exemption with reason and owner rec-3999, plus the Decision 181 per-surface statement). SPIRIT NOTE Decision 103: the approval reference is shape-checked only, so it is an attribution, not a verified approval; fixed in wording (unverified attribution, verification owned by rec-6347); the operator posture card stays the deciding input. Intent narrowed to CLI closes (Decision 269). Decisions triaged: 256 of 256. Roadmap items intersected: 13; CONFLICT: 0; RELATED: 13. Serves: NS.6 4/5."
   - "Decision-scout round 2 FLAGS_FOUND (both round 1 contradictions resolved; CITE 103, 201, 186, 210, 181, 55, matching cites). SPIRIT NOTE NS.5 (carrier Decision 210 cl.3): the exemption had a reason and owner but no review_by or trigger; fixed in scope[7] (trigger rec-3999's build, review_by 2027-03-31, NS.5's failure signal named as the accepted residual). Decisions triaged: 256 of 256. Roadmap items intersected: 13; CONFLICT: 0; RELATED: 13. Serves: NS.6 4/5."
+  - "docs/contracts/git-ops.yaml residual (i) still says the hand close after a Decision 186 refusal supplies no verdict record and names orient.md and manual_route as the non-trailer surfaces; after this build those surfaces teach the basis flags. That file is NEAR_CAP and its residual (i) rewrite is rec-3999's plan (the last of this series), so it is not edited here."
   - "Split (first, by the planner, 2026-12-20): rec-6379 (the reader) and rec-6381 (CLI --priority on a ci_rca rec must equal its derived priority; rec-3096's context names priority, but its acceptance tests only the close and the priority rule needs a row read this rule does not)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b299538fe7b887d2cc04600172fe57a29286a1090dc5af702548e879576f0cd8"}
@@ -351,6 +354,19 @@ gate_rounds:
       - {id: "5d:scope[8]", severity: nit, origin: judgement, anchor: "scope[8]", subject: "rec_2923_precedent's taught close also gains its basis flags", disposition: fixed}
       - {id: "5d:scope[1]", severity: nit, origin: mechanical, anchor: "scope[1]", subject: "rule called after the rejection and at-least-one-field checks; non-integer --verdict-run is argparse exit 2", disposition: fixed}
       - {id: "10:context", severity: nit, origin: judgement, anchor: "context", subject: "build confirms the posture card answer and re-runs red_overlap before its first commit", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156044777907
+    findings:
+      - {id: "12o:verification_plan[2].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "VP 3 waiver names the full tier (duckdb-guarded suites)", disposition: applied-wording}
+      - {id: "5d:scope[0].read_verdict_contract", severity: nit, origin: judgement, anchor: "scope[0]", subject: "scope names the RunVerdict fields: refusal raised as ValueError, record and closing_sha passed", disposition: applied-wording}
+      - {id: "5d:scope[2].transport_error_run_url", severity: nit, origin: judgement, anchor: "scope[2]", subject: "the helper takes run_url and report_transport_error passes its own", disposition: applied-wording}
+      - {id: "6:scope[8].git_ops_residual", severity: nit, origin: judgement, anchor: "context", subject: "git-ops.yaml residual (i) rewrite left to rec-3999's plan, noted in context", disposition: applied-wording}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "criterion 3 scoped to scripts/, docs/contracts/ and orient.md", disposition: applied-wording}
+      - {id: "5d:execution_steps[2].scope_indices", severity: nit, origin: mechanical, anchor: "execution_steps", subject: "test rows are scope[9]-scope[14] (0-based)", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -359,7 +375,7 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - "Start only once rec-4770's and rec-6379's builds are merged (scope[0] imports the reader and scope[2] edits rec-4770's helper; VP 1-2 cannot run before both). Confirm the operator posture card's answer (context) and re-run scripts.ci_rca.red_overlap first; an answer other than the recommended option is a plan defect for the coordinator."
-  - "Tests per scope[10]-scope[15]; then closure_verdict.py and cli.py per scope[0]-scope[1]; run VP 1-2."
+  - "Tests per scope[9]-scope[14]; then closure_verdict.py and cli.py per scope[0]-scope[1]; run VP 1-2."
   - "Printed commands per scope[2]-scope[6]; run VP 2-3."
   - "Contracts per scope[7]-scope[8]; run VP 4."
   - "Graduate VP 1 and VP 2 as command_exit_zero shards carrying their full commands."
