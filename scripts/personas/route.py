@@ -197,7 +197,7 @@ def route(
     if unknown:
         sets = _persona_set("plan") | _persona_set("code")
     else:
-        klass = merge_checks.pr_class(paths)
+        klass = merge_checks.persona_class(paths)
         sets = _persona_set(klass)
         plans = plan_files(files)
         permitted = permitted_fields(root)

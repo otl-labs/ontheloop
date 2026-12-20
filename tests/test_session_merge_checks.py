@@ -170,6 +170,21 @@ def test_pr_class() -> None:
     assert mc.pr_class(None) == "code"
 
 
+def test_persona_class_sorts_proof_only_diffs() -> None:
+    proof = "docs/plans/proof/x-1.yaml"
+    assert mc.persona_class([proof]) == "proof"
+    assert mc.persona_class([proof, "docs/plans/proof/y.yaml"]) == "proof"
+    assert mc.persona_class([proof, "docs/plans/PLAN-x.yaml"]) == "plan"
+    assert mc.persona_class([proof, "scripts/a.py"]) == "code"
+    for bad in ("docs/plans/proof/a/b.yaml", "docs/plans/proof/X.yaml", "docs/plans/proof/x.txt", "docs/plans/proof/x.yaml\n"):
+        assert mc.persona_class([bad]) == "plan"
+    assert mc.persona_class([]) == "code" and mc.persona_class(None) == "code"
+    assert mc.persona_class(["docs/plans/proof/gone.yaml", proof]) == "proof"
+    assert mc.persona_class([proof, "scripts/x.py"]) == "code"
+    every = mc.verdict_sources(_config(scout="actions", critic="actions"))
+    assert mc.persona_checks(every, "proof") == []
+
+
 def test_persona_checks_per_class() -> None:
     both = mc.verdict_sources(_config(scout="actions", critic="actions"))
     assert mc.persona_checks(both, "plan") == ["persona-verdict/decision_scout", "persona-verdict/plan_critic"]
