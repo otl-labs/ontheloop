@@ -181,3 +181,9 @@ def test_build_fields_pass_the_portal_write_gate() -> None:
         fields = alarm._fields(cls, ctx)
         assert fields["automatable"] is False and len(fields["title"]) >= 10
         assert_portal_gate_clean("ops_recommendations", fields, insert=True)
+
+
+def test_breach_title_names_no_job() -> None:
+    title = alarm._fields("capacity_breach", "class=capacity_breach")["title"]
+    assert "main-validate" not in title
+    assert CONTRACT.trigger.queue_p90.job.job not in title

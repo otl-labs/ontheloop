@@ -18,7 +18,8 @@ def test_real_contract_loads() -> None:
     assert c.cap.concurrent_jobs == 20
     assert c.slot_threshold == 16
     assert c.queue_threshold_s == 300
-    assert c.trigger.queue_p90.job.job == "main-validate"
+    assert c.trigger.queue_p90.job.job == "pr-validate"
+    assert c.trigger.queue_p90.job.event == "pull_request"
     assert c.validity.min_queue_samples_per_hour == 10
     assert (c.validity.pooled_min_samples_24h, c.validity.pooled_min_samples_168h) == (10, 20)
     assert c.validity.min_evaluated_hours_24h == 12

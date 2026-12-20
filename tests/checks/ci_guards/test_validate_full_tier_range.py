@@ -15,6 +15,7 @@ from scripts.paths import role_rel
 REAL_ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = Path("docs/contracts/full-tier-range.yaml")
 TAXONOMY = Path(role_rel("ci_rca_taxonomy_instance"))
+SOURCES = Path(role_rel("source_registry"))
 LABEL = "Full-tier range contract"
 
 
@@ -23,7 +24,7 @@ def _tree(
     contract_edit: tuple[str, str] | None = None,
     taxonomy_edit: tuple[str, str] | None = None,
 ) -> Path:
-    for rel, edit in ((CONTRACT, contract_edit), (TAXONOMY, taxonomy_edit)):
+    for rel, edit in ((CONTRACT, contract_edit), (TAXONOMY, taxonomy_edit), (SOURCES, None)):
         text = (REAL_ROOT / rel).read_text(encoding="utf-8")
         if edit:
             assert edit[0] in text
@@ -104,6 +105,56 @@ def test_missing_trailer_census_fails(tmp_path: Path) -> None:
     text = (root / CONTRACT).read_text(encoding="utf-8")
     (root / CONTRACT).write_text(text.replace("trailer_census:", "trailer_census_removed:"), encoding="utf-8")
     assert _run(root) == [LABEL]
+
+
+def test_vehicle_drift_is_red(tmp_path: Path) -> None:
+    edits = [
+        ("  group: main-pipeline", "  group: main-pipe"),
+        ("    artifact: full-tier-range", "    artifact: full-tier-rec"),
+        ("    env: FULL_TIER_RANGE_RECORD", "    env: FULL_TIER_RECORD"),
+        ("    source: full_tier_batch_alarm", "    source: full_tier_alarm"),
+        ("classes: [batch_aborted, last_green_stale]", "classes: [batch_aborted]"),
+        ("stale_after_hours: 6", "stale_after_hours: 5"),
+        ("stale_after_hours: 6", "stale_after_hours: '6'"),
+        ("fields: [head, prev,", "fields: [prev, head,"),
+    ]
+    for i, edit in enumerate(edits):
+        assert _run(_tree(tmp_path / str(i), edit)) == [LABEL], edit
+
+
+def test_vehicle_reordered_classes_pass(tmp_path: Path) -> None:
+    edit = ("classes: [batch_aborted, last_green_stale]", "classes: [last_green_stale, batch_aborted]")
+    assert _run(_tree(tmp_path, edit)) == []
+
+
+def test_vehicle_source_absent_from_registry_is_red(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    text = (root / SOURCES).read_text(encoding="utf-8")
+    (root / SOURCES).write_text(text.replace("canonical_id: full_tier_batch_alarm", "canonical_id: other"), encoding="utf-8")
+    assert _run(root) == [LABEL]
+
+
+def test_missing_vehicle_is_red(tmp_path: Path) -> None:
+    edits = [
+        ("\nvehicle:\n", "\nvehicle_removed:\n"),
+        ("\nvehicle:\n  group: main-pipeline", "\nvehicle: []\n_x:\n  group: main-pipeline"),
+        ("  record:\n    artifact:", "  record: 1\n  _r:\n    artifact:"),
+        ("  alarms:\n    source:", "  alarms: 1\n  _a:\n    source:"),
+        ("classes: [batch_aborted, last_green_stale]", "classes:"),
+        ("classes: [batch_aborted, last_green_stale]", "classes: 7"),
+    ]
+    for i, edit in enumerate(edits):
+        assert _run(_tree(tmp_path / str(i), edit)) == [LABEL], edit
+
+
+def test_unreadable_source_registry_is_red(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / SOURCES).unlink()
+    assert _run(root) == [LABEL]
+
+
+def test_list_valued_source_is_red_not_a_crash(tmp_path: Path) -> None:
+    assert _run(_tree(tmp_path, ("    source: full_tier_batch_alarm", "    source: [full_tier_batch_alarm]"))) == [LABEL]
 
 
 def test_pre_globs_name_the_instance_role() -> None:
