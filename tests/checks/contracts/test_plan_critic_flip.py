@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from scripts.checks.verification import proof_file
 from scripts.personas.dual_run import registration
 from scripts.session import merge_checks as mc
 
@@ -84,11 +85,25 @@ def test_t4_29_records_the_discretion_flip() -> None:
     assert item["status"] == "in_progress"
     for cid in ("c1", "c2", "c4", "c5"):
         assert crit[cid]["status"] == "met" and crit[cid]["met_by"] == "plan-critic-flip", cid
-    assert crit["c3"]["status"] == "open" and crit["c6"]["status"] == "open"
+    assert crit["c6"]["status"] == "open"
+    if _turn_budget_proof_is_all_pass():
+        assert crit["c3"]["status"] == "met" and crit["c3"]["met_by"] == "plan-critic-turn-budget"
+    else:
+        assert crit["c3"]["status"] == "open"
     assert "rec-6256" in crit["c3"]["text"]
     c4_text = crit["c4"]["text"]
     assert "rec-6253" in c4_text and "discretion" in c4_text and "CAP_READBACK_FIGURES" not in c4_text
     assert "samples.plan_critic" in crit["c6"]["text"]
+
+
+def _turn_budget_proof_is_all_pass() -> bool:
+    slug = "plan-critic-turn-budget"
+    proof_path = _REPO / proof_file.proof_rel(slug)
+    if not proof_path.exists():
+        return False
+    proof, _error = proof_file.parse(proof_path.read_text(encoding="utf-8"))
+    plan = yaml.safe_load(_text(proof_file.plan_rel(slug)))
+    return proof_file.all_pass(proof, proof_file.gated_steps(plan))
 
 
 def _items(node: object) -> list[dict]:
