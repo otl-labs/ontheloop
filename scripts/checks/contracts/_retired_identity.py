@@ -56,7 +56,7 @@ SWEEP_PINS: dict[str, str] = {
     "packages/ontheloop-rs/Cargo.toml": "descriptive_literals",
     "packages/ontheloop-rs/src/lib.rs": "descriptive_literals",
     "scripts/checks/hygiene/validate_licence_consistency.py": "descriptive_literals",
-    "terraform/github/CLAUDE.md": "descriptive_literals",
+    "terraform/github/AGENTS.md": "descriptive_literals",
     "tests/checks/ci_guards/test_validate_dependabot_automation.py": "dependabot_repository_guard",
     "tests/test_ontheloop_placeholder_packages.py": "descriptive_literals",
 }
@@ -145,6 +145,19 @@ def _scan(repo_root: Path, failed: list[str]) -> dict[str, int] | None:
     return hits
 
 
+def _covered_by_sibling_copy(path: str, sweep: dict[str, str], repo_root: Path) -> bool:
+    """A folder CLAUDE.md byte-identical to its pinned sibling AGENTS.md is covered by that pin (interim, rec-6377)."""
+    if not path.endswith("/CLAUDE.md"):
+        return False
+    sibling = path[: -len("CLAUDE.md")] + "AGENTS.md"
+    if sibling not in sweep:
+        return False
+    try:
+        return (repo_root / path).read_bytes() == (repo_root / sibling).read_bytes()
+    except OSError:
+        return False
+
+
 def _evaluate_descriptive_literals(contract: dict, repo_root: Path, failed: list[str]) -> None:
     _row_rec_ok(contract, "descriptive_literals", failed)
     _no_pins_at_predecessor_removed("descriptive_literals", contract, failed, repo_root)
@@ -158,6 +171,8 @@ def _evaluate_descriptive_literals(contract: dict, repo_root: Path, failed: list
     files, prefixes = _exempt(contract)
     for path, line in sorted(hits.items()):
         if path in files or path.startswith(prefixes) or path in sweep or path in SURVIVOR_PINS:
+            continue
+        if _covered_by_sibling_copy(path, sweep, repo_root):
             continue
         failed.append(f"{_LABEL}: {path}:{line} names the retired identity but is in neither SWEEP_PINS nor SURVIVOR_PINS")
     for kind, pins in (("sweep", sweep), ("survivor", SURVIVOR_PINS)):

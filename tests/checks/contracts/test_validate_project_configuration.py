@@ -36,7 +36,7 @@ _COPIED = (
     "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
     "docs/DECISIONS.md",
     "docs/DECISIONS_ARCHIVE.md",
-    "scripts/CLAUDE.md",
+    "scripts/AGENTS.md",
 )
 _TOUCHED = (".claude/settings.json", ".claude/hooks/merge_gate.py")
 
@@ -273,7 +273,7 @@ def test_rejects_semantics_key_naming_no_field(root: Path, capsys: pytest.Captur
 
 # (j) ambient trigger
 def test_rejects_ambient_trigger_without_contract_pointer(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    claude_md = root / "scripts/CLAUDE.md"
+    claude_md = root / "scripts/AGENTS.md"
     claude_md.write_text(
         claude_md.read_text(encoding="utf-8").replace("docs/contracts/project-configuration.yaml", "docs/contracts/gone.yaml"),
         encoding="utf-8",

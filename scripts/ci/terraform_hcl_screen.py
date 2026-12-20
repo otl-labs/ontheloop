@@ -36,7 +36,7 @@ def _package_resolves_under_root() -> bool:
 
 _PERSONAL = policies.default()
 MAIN_ONLY_FILES = _PERSONAL.main_only_files
-DOC_FILES = frozenset({"README.md", "CLAUDE.md"})
+DOC_FILES = frozenset({"README.md", "CLAUDE.md", "AGENTS.md"})
 ALLOWED_DATA_TYPES = _PERSONAL.data_types
 ALLOWED_RESOURCE_TYPES = _PERSONAL.resource_types
 ALLOWED_FUNCTIONS = _PERSONAL.functions

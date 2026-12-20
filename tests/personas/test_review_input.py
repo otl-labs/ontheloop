@@ -22,7 +22,7 @@ CONTEXT_PATH = "docs/PROJECT_CONTEXT.md"
 ARCHIVE_PATH = "docs/DECISIONS_ARCHIVE.md"
 SCOPE_PATH = "docs/contracts/implement-scope-boundary.yaml"
 DEPLOY_PATH = "docs/contracts/deploy-paths.yaml"
-GUIDANCE_PATH = "tests/CLAUDE.md"
+GUIDANCE_PATH = "tests/AGENTS.md"
 CONFIG_PATH = "docs/contracts/project-configuration.yaml"
 PLAN_REL = "docs/plans/PLAN-sample.yaml"
 TWO_ASSERTS = "def test_x():\n    assert 1 == 1\n    assert 2 == 2\n"
@@ -409,3 +409,9 @@ def test_moved_entry_is_not_read_as_a_file(tmp_path: Path, monkeypatch: pytest.M
     assert "=== data/" not in body["review_scope_files"]
     assert "data/old" not in body["weakening_candidates"] and "data/new" not in body["weakening_candidates"]
     assert "data/new" not in body["reference_hits"] and "data/old" not in body["reference_hits"]
+
+
+def test_live_tests_guidance_section_is_non_empty() -> None:
+    text = (ROOT / review_input.TESTS_GUIDANCE).read_text(encoding="utf-8")
+    sections = [review_input._section(text, header) for header in review_input.GUIDANCE_SECTIONS]
+    assert all(sections)

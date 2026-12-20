@@ -127,5 +127,5 @@ class TestWorkflowAndTaxonomy:
         assert "terraform/bootstrap" in flat and "terraform/github" not in flat
 
     def test_claude_md_pointer(self) -> None:
-        text = (REPO_ROOT / "terraform" / "github" / "CLAUDE.md").read_text(encoding="utf-8")
+        text = (REPO_ROOT / "terraform" / "github" / "AGENTS.md").read_text(encoding="utf-8")
         assert ".github/workflows/terraform-github-plan.yml" in text

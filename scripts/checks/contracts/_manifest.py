@@ -78,6 +78,8 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "CLAUDE.md",
+            "**/CLAUDE.md",
+            "**/AGENTS.md",
             "scripts/checks/contracts/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
@@ -352,6 +354,7 @@ ENTRIES: tuple[Entry, ...] = (
             "ontheloop/*.yaml",
             "docs/contracts/ports.yaml",
             "scripts/CLAUDE.md",
+            "scripts/AGENTS.md",
             "scripts/settings/**",
             "docs/contracts/decision-entry.yaml",
             "docs/ROADMAP-PLATFORM.yaml",

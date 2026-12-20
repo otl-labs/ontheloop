@@ -10,7 +10,7 @@ from scripts.checks.contracts.validate_terraform_personal_cd import validate_ter
 
 _CONTRACT_REL_PATH = "docs/contracts/terraform-personal-cd.yaml"
 _SIBLING_REL_PATH = "docs/contracts/terraform-cc-web-operations.yaml"
-_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/CLAUDE.md"
+_TERRAFORM_CLAUDE_MD_REL_PATH = "terraform/AGENTS.md"
 
 
 def _write_repo(

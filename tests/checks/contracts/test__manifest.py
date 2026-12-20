@@ -66,9 +66,11 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/checks/_common.py",
         "scripts/checks/registry.py",
     ),
-    # Reads root CLAUDE.md only -- AGENTS.md is the pointer TARGET, never opened by this check.
+    # Reads root CLAUDE.md and every folder CLAUDE.md / AGENTS.md pair (interim pairing guard, rec-6377).
     "validate_claude_md_pointer_invariant": (
         "CLAUDE.md",
+        "terraform/github/CLAUDE.md",
+        "terraform/github/AGENTS.md",
         "scripts/checks/contracts/validate_claude_md_pointer_invariant.py",
         "scripts/checks/_common.py",
         "scripts/checks/registry.py",
