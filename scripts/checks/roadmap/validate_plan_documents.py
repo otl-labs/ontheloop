@@ -93,6 +93,8 @@ def _changed_sidecar_digest(slug: str, base: str) -> str | None:
     """The approved-text digest of docs/plans/approved/<slug>.yaml when this diff adds or changes it, else None."""
     from scripts.roadmap import approved_text  # noqa: PLC0415
 
+    if not _has_sidecar(slug):
+        return None
     if approved_text.sidecar_state(slug, _common.ROOT, base) not in ("added", "changed"):
         return None
     return approved_text.digest(approved_text.load_sidecar(slug, _common.ROOT))

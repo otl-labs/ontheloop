@@ -52,26 +52,6 @@ _RESOLUTION_PENDING_CODIFICATION = (
     "the marker escalated to a genuine red past its bounded age; episode resolved either way."
 )
 
-# Per-condition lint-valid acceptance probes (Decision 103 [NOTE]: these are live AWS/gh probes
-# because no repo-local command can express "the convergence record returned to green"). Each
-# is a static shell command -- credentials-bearing but syntactically real, never prose.
-_ACCEPTANCE_STUCK_APPROVAL = (
-    "gh api 'repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs"
-    "?status=waiting' --jq '.total_count' | grep -qx 0"
-)
-_ACCEPTANCE_STALE_GREEN_BACKLOG = (
-    "aws s3 cp s3://agent-platform-data-lake/convergence/personal/sandbox.json - --profile agent_platform "
-    '| grep -q "$(git rev-parse origin/main)"'
-)
-_ACCEPTANCE_PERSISTENTLY_RED = (
-    "aws s3 cp s3://agent-platform-data-lake/convergence/personal/sandbox.json - --profile agent_platform "
-    '| grep -q \'"status": "green"\''
-)
-_ACCEPTANCE_PENDING_CODIFICATION = (
-    "aws s3 cp s3://agent-platform-data-lake/convergence/personal/sandbox.json - --profile agent_platform "
-    "| grep -qv pending_codification"
-)
-
 
 def _condition_for_verdict(verdict: HealthVerdict) -> str:
     """Classify which of the FOUR escalation conditions this verdict represents.
@@ -189,11 +169,9 @@ def _build_rec_fields(verdict: HealthVerdict, condition: str) -> dict[str, Any]:
         "stale_green_backlog": _TITLE_STALE_GREEN_BACKLOG,
         "pending_codification": _TITLE_PENDING_CODIFICATION,
     }.get(condition, _TITLE_PERSISTENTLY_RED)
-    acceptance = {
-        "stuck_approval": _ACCEPTANCE_STUCK_APPROVAL,
-        "stale_green_backlog": _ACCEPTANCE_STALE_GREEN_BACKLOG,
-        "pending_codification": _ACCEPTANCE_PENDING_CODIFICATION,
-    }.get(condition, _ACCEPTANCE_PERSISTENTLY_RED)
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    acceptance = registered_probe("tf_convergence_stale", "--assert-converged")
     return {
         "title": title,
         "file": ".github/workflows/convergence-health.yml",
@@ -206,6 +184,35 @@ def _build_rec_fields(verdict: HealthVerdict, condition: str) -> dict[str, Any]:
         "context": _build_context(verdict, condition),
         "acceptance": acceptance,
     }
+
+
+def over_threshold(verdict: HealthVerdict, threshold_hours: float = RED_AGE_THRESHOLD_HOURS) -> bool:
+    """True when any of the five escalation triggers holds: the file/update decision escalate() makes and
+    the registered --assert-converged probe both read this one predicate."""
+    stuck_approval_trigger = bool(verdict.stuck_approvals)
+    red_age_trigger = verdict.status == "red" and verdict.red_age_hours >= threshold_hours
+    # Decision 190: a RED record with a non-zero unapplied backlog trips over_threshold on IMPACT,
+    # not only on age -- assess.py already raises severity for this shape, but Decision 154 point
+    # 7 states severity "files nothing on its own" (escalate.py had zero severity references
+    # before this). Without this trigger the 2026-09-13 incident's real harm (three applies
+    # refused, 2.6h, zero recs filed) stays unfixed even after assess.py's severity fix.
+    red_blocked_apply_backlog_trigger = verdict.status == "red" and verdict.unapplied_backlog > 0
+    stale_green_backlog_trigger = (
+        verdict.status == "green"
+        and verdict.unapplied_backlog > 0
+        and verdict.record_age_hours >= STALE_GREEN_BACKLOG_THRESHOLD_HOURS
+    )
+    # Decision 190: unconditional -- the marker's OWN bounded-age escalation lives in
+    # scripts.ci.convergence_classify (the drift workflow's stdlib delegate), not here. This
+    # ticket only tracks operator visibility of the episode while it is open.
+    pending_codification_trigger = bool(verdict.pending_codification)
+    return (
+        stuck_approval_trigger
+        or red_age_trigger
+        or red_blocked_apply_backlog_trigger
+        or stale_green_backlog_trigger
+        or pending_codification_trigger
+    )
 
 
 def escalate(
@@ -239,30 +246,6 @@ def escalate(
         {"action": "file"|"update"|"unchanged"|"close"|"none"|"skipped"|"skipped_suppressed",
          "rec_id": str|None}
     """
-    stuck_approval_trigger = bool(verdict.stuck_approvals)
-    red_age_trigger = verdict.status == "red" and verdict.red_age_hours >= threshold_hours
-    # Decision 190: a RED record with a non-zero unapplied backlog trips over_threshold on IMPACT,
-    # not only on age -- assess.py already raises severity for this shape, but Decision 154 point
-    # 7 states severity "files nothing on its own" (escalate.py had zero severity references
-    # before this). Without this trigger the 2026-09-13 incident's real harm (three applies
-    # refused, 2.6h, zero recs filed) stays unfixed even after assess.py's severity fix.
-    red_blocked_apply_backlog_trigger = verdict.status == "red" and verdict.unapplied_backlog > 0
-    stale_green_backlog_trigger = (
-        verdict.status == "green"
-        and verdict.unapplied_backlog > 0
-        and verdict.record_age_hours >= STALE_GREEN_BACKLOG_THRESHOLD_HOURS
-    )
-    # Decision 190: unconditional -- the marker's OWN bounded-age escalation lives in
-    # scripts.ci.convergence_classify (the drift workflow's stdlib delegate), not here. This
-    # ticket only tracks operator visibility of the episode while it is open.
-    pending_codification_trigger = bool(verdict.pending_codification)
-    over_threshold = (
-        stuck_approval_trigger
-        or red_age_trigger
-        or red_blocked_apply_backlog_trigger
-        or stale_green_backlog_trigger
-        or pending_codification_trigger
-    )
 
     def _build_fields() -> dict[str, Any]:
         condition = _condition_for_verdict(verdict)
@@ -283,7 +266,7 @@ def escalate(
 
     return run_episode(
         source="tf_convergence_stale",
-        over_threshold=over_threshold,
+        over_threshold=over_threshold(verdict, threshold_hours),
         build_fields=_build_fields,
         build_update=_build_update,
         build_close=_build_close,

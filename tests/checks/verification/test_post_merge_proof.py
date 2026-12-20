@@ -257,3 +257,59 @@ def test_gated_rec_closure_step_has_a_passable_route():
     named = dict(proving, command=proving["command"] + " rec-1")
     message = pmp.circular_steps(dict(data, verification_plan=[named]))[0]
     assert "drop any rec-closed read" in message
+
+
+def test_parse_plan_text_routes_tab_text_to_the_pure_loader(monkeypatch):
+    for text in ("a:\tb", "a: b\t", "a: 1\t# c", "a: [1,\t2]"):
+        with pytest.raises(yaml.YAMLError):
+            yaml.safe_load(text)
+        with pytest.raises(yaml.YAMLError):
+            pmp.parse_plan_text(text)
+    assert any(_parses(t) for t in ("a:\tb", "a: b\t", "a: 1\t# c", "a: [1,\t2]"))
+
+    def boom(_text):
+        raise AssertionError("pure loader used for tab-free text")
+
+    monkeypatch.setattr(yaml, "safe_load", boom)
+    assert pmp.parse_plan_text("a: [1, 2]\n") == {"a": [1, 2]}
+
+
+def _parses(text):
+    try:
+        pmp.contract_rules.parse_yaml(text)
+    except yaml.YAMLError:
+        return False
+    return True
+
+
+def test_plan_logs_equal_the_per_path_logs_in_one_git_call(tmp_path, monkeypatch):
+    repo, _build = pr.make_built_repo(tmp_path, monkeypatch)
+    other, wide, moved = "docs/plans/PLAN-other.yaml", "docs/plans/PLAN-\u00e9t\u00e9.yaml", "docs/plans/PLAN-moved.yaml"
+    fx.write(repo, other, "a: 1\n")
+    fx.write(repo, wide, "a: 1\n")
+    pr.commit(repo, "two plans")
+    fx.git(repo, "mv", other, moved)
+    pr.commit(repo, "rename a plan")
+    fx.branch(repo, "side")
+    fx.write(repo, wide, "a: 2\n")
+    pr.commit(repo, "side edit")
+    fx.git(repo, "checkout", "-q", "main")
+    fx.write(repo, pr.PLAN, fx.git(repo, "show", "HEAD:" + pr.PLAN) + "# note\n")
+    pr.commit(repo, "main edit")
+    fx.git(repo, "merge", "--no-ff", "-q", "-m", "merge side", "side")
+    paths = [pr.PLAN, other, moved, wide]
+    calls = []
+    real = pmp._git
+    monkeypatch.setattr(pmp, "_git", lambda root, *a: calls.append(a) or real(root, *a))
+    logs = pmp.plan_logs(paths, repo, "HEAD")
+    assert len(calls) == 1
+    for path in paths:
+        want = fx.git(repo, "-c", "core.quotePath=false", "log", "--first-parent", "--format=%H", "HEAD", "--", path).split()
+        assert logs[path] == want
+    shas = logs[pr.PLAN]
+    assert pmp.implementation_flip(pr.PLAN, repo, "HEAD", shas) == pmp.implementation_flip(pr.PLAN, repo, "HEAD")
+    monkeypatch.setattr(yaml, "safe_load", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("pure")))
+    assert pmp.implementation_flip(pr.PLAN, repo, "HEAD", shas) is not None
+    assert pmp.plan_logs(paths, repo, "no-such-ref") is None
+    calls.clear()
+    assert pmp.plan_logs([], repo, "HEAD") == {} and calls == []

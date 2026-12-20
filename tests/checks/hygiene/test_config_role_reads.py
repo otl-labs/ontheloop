@@ -187,7 +187,6 @@ def test_folder_role_join_to_own_role_counts(tmp_path: Path, spelling: str) -> N
 REPLACED = {
     "agents": "config/agents.yaml",
     "arrival": "config/telemetry/arrival.yaml",
-    "aws_region": "config/aws-region",
     "capture": "config/telemetry/capture.yaml",
     "ci_rca_coverage": "ontheloop/ci_rca/coverage.yaml",
     "ci_rca_taxonomy_instance": "ontheloop/ci_rca/taxonomy.yaml",
@@ -248,7 +247,8 @@ def test_current_homes_name_roles() -> None:
     body = yaml.safe_load((_REPO / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"))
     settings = body["files"]["project_file"]
     instance = settings.rsplit("/", 1)[0] + "/"
-    homes = sorted({h for h in _homes(body) if h != settings and h.startswith(("config/", instance))})
+    clone = body["files"]["local_root"].rstrip("/") + "/config.yaml"
+    homes = sorted({h for h in _homes(body) if h not in (settings, clone) and h.startswith(("config/", instance))})
     rels = {role_rel(r.name).rstrip("/") for r in role_table().values() if r.root in ("project", "instance")}
     assert homes and [h for h in homes if h.rstrip("/") not in rels] == []
 

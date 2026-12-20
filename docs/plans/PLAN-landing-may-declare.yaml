@@ -1,0 +1,177 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: landing-may-declare
+intent: >-
+  rec-6236 (duplicates rec-6212, rec-6175): approved_text._landing_ok refuses a landing commit C when the plan is
+  implementation_declared at C, but a build commit lands the plan's approved words and sets implementation_declared in
+  one commit, so every later proof PR of a plan with a sidecar gets a false "no landing commit" from merge_step
+  premerge and `approved_text verify` (PRs 2938, 2976, 3096). The guard moves from C to C^: C qualifies when the plan
+  was undeclared before C, so C may declare it; a plan declared before C still gives no landing. git-ops.yaml
+  approved_text_binding's LANDED sentence says so through the approved-text sidecar.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-landing-may-declare.yaml
+phase: >-
+  ad_hoc_rec (no tier_item claimed, so the Tier Item Freshness Gate is skipped). Executes rec-6236 (Medium) and its
+  duplicates rec-6212 and rec-6175 (Medium, acceptance set to rec-6236's node 2026-12-19, read back). Closes no
+  roadmap criterion.
+closes_criteria: []
+cites: [dec:181, dec:235, dec:246, dec:279]
+amends: []
+introduces: []
+scope:
+  - file: scripts/roadmap/approved_text.py
+    action: Modify
+    purpose: >-
+      _landing_ok reads the plan's implementation_declared at f"{sha}^" instead of at sha (one line); every other
+      landing guard (one first-parent commit, the same C for every candidate file, exact words, a scope file beyond the
+      bound files, plan and sidecar, sidecar approved words unchanged) is unchanged. Outcomes at C^: a plan absent or
+      unparseable there reads as not declared, so C may qualify (as at C today); implementation_declared true there
+      gives no landing; any other value counts as not declared. Further verify_landed edge cases stay with rec-5469.
+  - file: tests/test_approved_text.py
+    action: Modify
+    purpose: >-
+      Add test_landing_commit_may_also_declare_implementation (C lands the words and sets implementation_declared true:
+      verify_landed returns {doc.md: C} and no message). Replace test_a_plan_declared_at_c_gives_no_landing with
+      test_a_plan_declared_before_c_gives_no_landing (a commit declares the plan, then C lands the words and touches
+      src.py: no landing and "no landing commit" in the messages). Helpers _plan_text, _commit, _landed_repo are reused.
+  - file: docs/contracts/git-ops.yaml
+    action: Modify
+    purpose: >-
+      Exactly the sidecar's three blocks: the tightened LANDED sentence ("the plan undeclared before C"), the stale
+      handoff_sequence sentence "Not extended to the automated executor." dropped (the executor was deleted, rec-5868),
+      and an amendment_log row. 54513 -> 54538 bytes, within its 54542 budget (config/structural_size_budgets.yaml).
+  - file: docs/plans/approved/landing-may-declare.yaml
+    action: Create
+    purpose: "Approved-text sidecar for the git-ops.yaml blocks (gated: approval-routing.yaml gated.yaml_keys approved_text_binding binds the whole file)."
+bundled_recommendations: [rec-6236, rec-6212, rec-6175]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "tests/test_approved_text.py::test_landing_commit_may_also_declare_implementation passes (rec-6236 acceptance; rec-6212 and rec-6175 carry the same node)."
+  - "verify_landed still returns no landing when the plan was declared before C (test_a_plan_declared_before_c_gives_no_landing), and every other existing tests/test_approved_text.py node passes unedited."
+  - "docs/contracts/git-ops.yaml carries exactly the sidecar's words (validate_merge_step leg A at the build) and stays within 54542 bytes and 500 effective lines."
+  - "On origin/main after the merge, `approved_text verify --slug gh-merge-gate` prints APPROVED-TEXT LANDED docs/DECISIONS.md and APPROVED-TEXT OK (the PR 3096 case; a moment claim no step replays)."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec-6236 acceptance node passes; it fails before the change.
+    command: bin/venv-python -m pytest tests/test_approved_text.py::test_landing_commit_may_also_declare_implementation -q
+    expected: 1 passed (before the change it fails with landed == {} and "no landing commit").
+    fix_if: The node fails, is skipped or is missing; fix _landing_ok, never the assertion.
+    hermetic: true
+    expected_literals:
+      - 1 passed
+    graduation: waive
+    graduation_waiver_reason: Covered by the existing whole-file graduated shard approved-text-tests (node_id tests/test_approved_text.py).
+  - step: 2
+    phase: pre-deploy
+    action: The whole approved-text suite, the kept refusal included, and the merge-step legs that call verify_landed.
+    command: >-
+      bin/venv-python -m pytest tests/test_approved_text.py tests/checks/verification/test_validate_merge_step.py
+      tests/test_session_merge_step.py -q
+    expected: All pass, none failed or skipped; test_a_plan_declared_before_c_gives_no_landing passes.
+    fix_if: A node fails; fix the code, never relax a refusal.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: tests/test_approved_text.py is graduated whole (approved-text-tests); the other two files already run in pr-validate's selection and the full tier.
+  - step: 3
+    phase: pre-deploy
+    action: Approved text placed word for word (a local, read-only git command; no credential or network).
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug landing-may-declare
+    expected: APPROVED-TEXT OK (on the build branch, with the plan PR's sidecar on its base).
+    fix_if: APPROVED-TEXT MISMATCH; re-place the blocks from the sidecar, never edit the sidecar in the build.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A moment claim on the build branch that duplicates validate_merge_step's approved-text leg, which runs in PR CI.
+  - step: 4
+    phase: pre-deploy
+    action: The three false-refusal cases now resolve their build commit on the branch (local, read-only git commands; no credential or network).
+    command: >-
+      for s in gh-merge-gate agent-capture-decision staged-transcript-ingest; do bin/venv-python -m
+      scripts.roadmap.approved_text verify --slug "$s" --base origin/main | tail -2; done
+    expected: >-
+      Each slug prints APPROVED-TEXT LANDED docs/DECISIONS.md and APPROVED-TEXT OK, naming 8988ee86..., c95b19ba...
+      and 43028bba... in that order (probed 2026-12-19 with the one-line change on a scratch tree).
+    fix_if: Any MISMATCH; report to the planner with the printed message, never loosen another guard.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The full tier exits 0 and the validation result attests the current HEAD's tree.
+    fix_if: Any failure; fix and rerun the full tier from the start.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/roadmap/approved_text.py
+    behavior: a landing commit that also sets implementation_declared counts as the landing
+    verification_step: 1
+    test_selector: tests/test_approved_text.py::test_landing_commit_may_also_declare_implementation
+    red_green_expectation: red before (the plan is declared at C, so no landing), green after
+  - source: scripts/roadmap/approved_text.py
+    behavior: a plan declared before C still gives no landing
+    verification_step: 2
+    test_selector: tests/test_approved_text.py::test_a_plan_declared_before_c_gives_no_landing
+    red_green_expectation: the node is new; the refusal it pins holds before (read at C) and after (read at C^)
+  - source: docs/contracts/git-ops.yaml
+    behavior: approved_text_binding's LANDED sentence, the handoff_sequence sentence and the amendment row carry exactly the sidecar's words
+    verification_step: 3
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug landing-may-declare
+    waiver_reason: Contract prose bound word for word by the approved-text sidecar; validate_merge_step's approved-text leg and validate_contract_drift are the standing guards, and the behaviour it states is pinned by the two approved_text.py nodes above.
+weakening_dispositions:
+  - candidate: "[test-removed] tests/test_approved_text.py::test_a_plan_declared_at_c_gives_no_landing"
+    disposition: planned-change
+    cite: "test_obligations[1]"
+constraints:
+  - "Only the declared-at reference point moves (C to C^); no other landing guard changes, and verify (the strict check used at build, rebase and wording-check time) is untouched."
+  - "Never weaken a test to get green (Decision 235): the removed node is replaced by test_a_plan_declared_before_c_gives_no_landing, which keeps the refusal for a plan declared before its words landed; the operator confirmed the replacement with \"write the plan\" (2026-12-19 22:16Z)."
+  - "git-ops.yaml changes only by the sidecar's blocks; no budget raise (Decision 275)."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Decision-scout round 2 NO_FLAGS. CITE 181, 235, 246, 279; CONTRADICT none. Decisions triaged: 256 of 256. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 3/5."
+  - "Decision-scout round 1 FLAGS_FOUND (draft scope, sidecar then named approved-text-landing-declares). CITE 246, 279, 181; plan also cites 235. NOTE 235 (removed test is a weakening candidate) folded: weakening_dispositions row plus the replacement node and constraint 2, confirmed by the operator. NOTE 275 (relief order) folded: amendment_compact on git-ops.yaml selects no row (compactable=0, 2026-12-19), so the trims are in the sidecar: tightened LANDED wording and the stale executor sentence. Decisions triaged: 256 of 256. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 3/5."
+  - "Cause and scope: only merge_step premerge (_approved_text) and the approved_text verify CLI refused; pr-validate never did (validate_merge_step reads the sidecar only on the PR that flips implementation_declared). Under the C^ guard the only commit newly admitted is the one that declares the plan. rec-5469 (other verify_landed edge cases) is not bundled."
+  - "Probe 2026-12-19 on main a22526ce with the one-line change: gh-merge-gate, agent-capture-decision and staged-transcript-ingest print LANDED + OK (VP 4); without it each prints no landing commit."
+  - "Operator: Benjamin wants the root fix, not admin-bypass merges (2026-12-19 22:06Z); approach and test replacement confirmed with \"write the plan\" (2026-12-19 22:16Z). Gated wording is approved on GitHub through the approval run (Decision 246)."
+  - "Related-work check (scripts.ci_rca.red_overlap, 2026-12-19 22:3xZ): blocked by rec-6361 (slo_breached, telemetry arrival red), shared files none. Deferral rationale: rec-6361 is not this plan's repair and touches no scope file; build dispatch under red-main-recovery.yaml halt rule 1 is the coordinator's call."
+  - "Overlap: PLAN-approved-text-resolver (unbuilt) also scopes approved_text.py and tests/test_approved_text.py; whichever builds second updates from main. git-ops.yaml is NEAR_CAP (486 of 500 effective lines; +1 row here)."
+  - "Closure: the build PR declares the plan and carries Resolves: rec-6236, rec-6212, rec-6175 (all three accept on the same node). No after-merge step, so no proof PR."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:746622d62a6e3ba7bd0c58b804780519083114afff57e367c1b8be6cdff3def8"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:d3d374640680401b4524fba2d94cc667f4b6a0af4fa63f1519e9a20f83613d0a"}
+  - {gate: wording-check, round: 1, verdict: FAIL, digest: 917edbb5c75b006f32391f97ed0b0cb3d2a4456c3ca5edb7068e41b8bb2bdeec, base: 40e68f5ee78f7bc4f8a6a33a0a6852a94f3d6bfd, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: PASS, digest: 917edbb5c75b006f32391f97ed0b0cb3d2a4456c3ca5edb7068e41b8bb2bdeec, base: 40e68f5ee78f7bc4f8a6a33a0a6852a94f3d6bfd, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/155973107749
+    category_consistency: []
+    findings:
+      - {id: "5c:scope[scripts/roadmap/approved_text.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/approved_text.py].purpose", subject: "outcomes at C^ (absent, unparseable, other values) stated; further edges to rec-5469", disposition: applied-wording}
+      - {id: "5c:verification_plan[step=3].command", severity: nit, origin: judgement, anchor: "verification_plan[step=3].command", subject: "VP 3 and VP 4 say they are local read-only git commands", disposition: applied-wording}
+      - {id: "5d:verification_plan[step=4].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=4].expected", subject: "build records the shas VP 4 prints; a sha difference alone is no defect", disposition: build-note}
+      - {id: "5d:verification_plan[step=5].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=5].expected", subject: "VP 2 run with origin/main fetched (env-gated skip); full-tier result recorded", disposition: build-note}
+      - {id: "12n:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "build checks wc -c git-ops.yaml at most 54542 before VP 3", disposition: build-note}
+      - {id: "12o:verification_plan[step=3].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[step=3].graduation_waiver_reason", subject: "waive reason names the moment-claim duplicate of the PR CI leg", disposition: applied-wording}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "after-merge criterion drops the sha and says no step replays it", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[1].red_green_expectation", severity: nit, origin: judgement, anchor: "test_obligations[1].red_green_expectation", subject: "obligation 2 says the node is new and the refusal holds before and after", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "scripts/roadmap/approved_text.py: the one-line change in _landing_ok. tests/test_approved_text.py: add the acceptance node and replace the declared-at-C node per scope. Run VP 1 and VP 2. In the build PR, add to this plan a weakening_dispositions row: candidate \"[test-removed] tests/test_approved_text.py::test_a_plan_declared_at_c_gives_no_landing\", disposition planned-change, cite \"test_obligations[1]\" (operator-confirmed replacement, constraint 2)."
+  - "Place the sidecar's three blocks in docs/contracts/git-ops.yaml, filling {{DATE}} with the build date; check wc -c is at most 54542; run VP 3 and VP 4."
+  - "CLOSURE (implement skill Commit Flows): set implementation_declared: true; commit with Resolves: rec-6236, rec-6212, rec-6175; VP 5; push; open the PR; code review; merge on green and code review PROCEED with bin/venv-python -m scripts.session.merge_pr, premerge before and readback after."
+  - "Build notes (plan-critique round 1 PROCEED): (1) VP 4: record the shas the run prints; a different sha alone is not a defect, a MISMATCH is. (2) VP 2: test_validate_merge_step.py::test_real_tree_run_passes skips when origin/main is unreachable; run VP 2 with origin/main fetched and record any skip. (3) Place the LANDED after-block wrapped as in the sidecar and run wc -c docs/contracts/git-ops.yaml before VP 3 (at most 54542; the critic recounts about 54539). (4) Record the full-tier result in the build report."
+  - "Report: what was implemented and the VP results; tell the coordinator the merge sha."
+implementation_declared: true
+rollback: Revert the build PR; proof PRs of sidecar plans again print the false "no landing commit" and merge by operator.

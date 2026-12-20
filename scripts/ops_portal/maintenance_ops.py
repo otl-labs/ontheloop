@@ -23,6 +23,10 @@ from src.schemas.rec import RecRecord
 
 logger = logging.getLogger(__name__)
 
+SELFTEST_ROUNDTRIP_ACCEPTANCE = (
+    "bin/venv-python -m pytest tests/ops_data_portal/test_maintenance.py::TestSelftests::test_selftest_roundtrip_ducklake -q"
+)
+
 
 def selftest_read(table: str = "ops_recommendations", profile: Optional[str] = None) -> dict:
     """Read a sample row from *table* via the ACTIVE backend's reader (VP14 rollback rehearsal).
@@ -66,7 +70,7 @@ def selftest_roundtrip(profile: Optional[str] = None) -> dict:
             "Selftest roundtrip probe written by --selftest-roundtrip to prove the active backend's "
             "write+read path end-to-end at cutover sign-off (VP15). Safe to ignore/purge."
         ),
-        "acceptance": "grep -q selftest-roundtrip logs/.recommendations-log.jsonl",
+        "acceptance": SELFTEST_ROUNDTRIP_ACCEPTANCE,
         "created_timestamp": now_iso,
         "last_updated_timestamp": now_iso,
     }

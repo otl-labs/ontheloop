@@ -184,6 +184,13 @@ def _closure_view(root: Path) -> nx.DiGraph:
     return import_subgraph(build_graph(repo_root=root))
 
 
+def _reachable_view(root: Path) -> nx.DiGraph:
+    """The import view parsed only over the modules the gated Entries reach (no full graph build)."""
+    from scripts.dependency_graph import reachable_import_view  # noqa: PLC0415
+
+    return reachable_import_view(root, [e.module for e in _gated_entries()], _PRUNED_EDGES)
+
+
 def _closure_modules(view: nx.DiGraph, module: str) -> set[str]:
     """REFLEXIVE transitive closure of `module` over `view`, minus `_PRUNED_EDGES`.
 

@@ -132,7 +132,7 @@ the event-driven flow from `docs/contracts/git-ops.yaml`:
 4. `mcp__github__subscribe_pr_activity(...)` and end the turn -- CI completion arrives as a
    webhook event.
 5. On green wake: confirm check runs via `mcp__github__pull_request_read`, then
-   `mcp__github__merge_pull_request(..., merge_method="squash")` +
+   `bin/venv-python -m scripts.session.merge_pr --pr N --sha <head>` +
    `mcp__github__unsubscribe_pr_activity(...)`.
 
 ## Step 9: Confirm and Hand Off

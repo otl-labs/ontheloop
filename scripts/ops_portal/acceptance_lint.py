@@ -161,6 +161,11 @@ def registered_probe_error(probe: object) -> Optional[str]:
     return None
 
 
+def probe_assert_tokens(probe: str) -> frozenset[str]:
+    """The --assert-<name> tokens of a well-formed probe's one control segment."""
+    return frozenset(t for t in _control_segments(probe)[0] if _ASSERT_FLAG_RE.match(t))
+
+
 _PYTHON_RE = re.compile(r"^(?:python|python3(?:\.\d+)?|venv-python)$")
 
 
@@ -195,6 +200,17 @@ def _registered_probes(source: str) -> tuple[str, ...]:
                 return ()
             return tuple(p for p in probes if registered_probe_error(p) is None)
     return ()
+
+
+def registered_probe(source: str, assert_token: str) -> str:
+    """The one registered probe of `source` whose single control segment carries `assert_token` as a whole token.
+    Raises ValueError (naming source, token and match count) unless exactly one matches; never a fallback."""
+    matches = [p for p in _registered_probes(source) if assert_token in _control_segments(p)[0]]
+    if len(matches) != 1:
+        raise ValueError(
+            f"registered_probe: source {source!r} has {len(matches)} registered probe(s) carrying {assert_token!r}, expected 1"
+        )
+    return matches[0]
 
 
 def _starts_with_registered_probe(cmd: str, source: str) -> bool:

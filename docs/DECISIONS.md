@@ -6619,6 +6619,8 @@ conditions:
 
 > **Amended by Decision 300 (2026-12-06):** Clause 4 does not reach session_capture: its adapter follows each session's evidence, so `otl init` writes none for it (Decision 300 cl.4).
 
+> **Update (2026-12-17):** Clause 7's first move is made: the region is clouds.aws.region in ontheloop/project.yaml and config/aws-region is gone (rec-5587, T4.40 c30). T4.40 c22 created `ontheloop/`, so read "once T4.24 creates `ontheloop/`" as done; T4.40 c33 moves the remaining rows.
+
 ---
 
 ## Decision 222: The smoke catalog's owner-login table step may add a declared nullable column an existing telemetry table lacks (amends Decision 216 clauses 2 and 3) (Decided)
@@ -14997,6 +14999,8 @@ OIDC CI), `docs/contracts/environment-taxonomy.md`, `docs/INTENT-ci-cd-architect
 **Deferred follow-up:** GitHub-native auto-merge (container fully out of the merge loop) is the robustness ceiling for the lost-webhook case; unblocked by Decision 83 (branch protection active, CD.20 applied 2026-06-08). Implementation is a follow-on task (configure GitHub-native auto-merge on the PR).
 
 **Related:** Decision 89 (Branch Protection), 73, 60, 67, 44, 23, 25, 58, 55; CD.20, CD.21.
+
+> **Update (2026-12-20, PLAN-merge-pr-instructions):** The merges in clauses 3 and 4, and the squash transport in the Amends line, are sent with scripts.session.merge_pr (Decision 264's 2026-12-19 Update); every other GitHub operation in those clauses is unchanged.
 
 ## Decision 75: Frame-Lock Anti-Pattern in Architectural Planning (Decided)
 

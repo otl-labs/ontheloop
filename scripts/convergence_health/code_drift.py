@@ -200,26 +200,9 @@ def _build_ducklake_drift_context(stale_functions: list[str], latest_sha: str, n
     )
 
 
-def _build_drift_acceptance(stale_functions: list[str], latest_sha: str, channel: str) -> str:
-    """Chain a reachability probe per stale function (Decision 103): the deterministic
-    satisfaction oracle (scripts.rec_relevance) runs this same acceptance command, so it must
-    encode the same reachability check the sensor itself now uses -- not a bare equality grep
-    against `latest_sha`, which a later correct redeploy (e.g. a subsequent workflow_dispatch run
-    off a newer commit) would fail even though the drift is genuinely resolved. Extracts the
-    current deploy record's source_git_sha and asserts it is a git-ancestor of (or equal to)
-    `latest_sha` via the same `git merge-base --is-ancestor` idiom used elsewhere in this repo
-    for reachability checks (e.g. scripts/ops_portal/ci_rca_lifecycle.py). `test -n "$sha"` guards against an empty extraction
-    (missing/malformed record) silently short-circuiting to a false pass.
-    """
-    return " && ".join(
-        f"sha=$(aws s3 cp s3://agent-platform-data-lake/deploy-records/{channel}/{fn}.json - "
-        f'--profile agent_platform | grep -oE \'"source_git_sha":[[:space:]]*"[0-9a-f]{{40}}"\' '
-        f'| grep -oE \'[0-9a-f]{{40}}\') && test -n "$sha" && git merge-base --is-ancestor {latest_sha} "$sha"'
-        for fn in sorted(stale_functions)
-    )
-
-
 def _build_ducklake_drift_rec_fields(stale_functions: list[str], latest_sha: str, note: str = "") -> dict[str, Any]:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
     return {
         "title": "DuckLake Lambda code drift -- deployed code stale vs latest main",
         "file": ".github/workflows/deploy-ducklake-lambdas.yml",
@@ -230,8 +213,44 @@ def _build_ducklake_drift_rec_fields(stale_functions: list[str], latest_sha: str
         "risk": "medium",
         "verification_tier": "V2",
         "context": _build_ducklake_drift_context(stale_functions, latest_sha, note),
-        "acceptance": _build_drift_acceptance(stale_functions, latest_sha, "ducklake"),
+        "acceptance": registered_probe("ducklake_code_drift", "--assert-no-drift"),
     }
+
+
+def _default_git_runner(cmd: list[str]) -> str:
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return result.stdout.strip()
+
+
+def ducklake_stale_functions(
+    git_runner: Optional[Callable[[list[str]], str]] = None,
+    s3_client: Any = None,
+    profile: Optional[str] = None,
+    target_resolver: Optional[Callable[[], Optional[str]]] = None,
+) -> tuple[list[str], str, str]:
+    """(stale DuckLake functions, reference sha, note): the derivation the sensor and the --assert-no-drift probe share."""
+    from scripts.build_lambda_config import _build_ducklake_function_zip_keys  # noqa: PLC0415
+    from scripts.build_lambda_deploy import read_deploy_record  # noqa: PLC0415
+
+    if s3_client is None:
+        import boto3  # noqa: PLC0415
+
+        s3_client = boto3.Session(profile_name=profile).client("s3")
+    runner = git_runner or _default_git_runner
+    _assert_full_history(runner)
+    return _stale_functions(
+        list(_build_ducklake_function_zip_keys()),
+        lambda fn: read_deploy_record(fn, s3_client=s3_client),
+        runner,
+        DUCKLAKE_SOURCE_PATHSPECS,
+        target_resolver,
+    )
 
 
 def detect_ducklake_code_drift(
@@ -263,33 +282,7 @@ def detect_ducklake_code_drift(
     Returns:
         {"action": "file"|"update"|"unchanged"|"close"|"none"|"skipped", "rec_id": str|None}
     """
-    from scripts.build_lambda_config import _build_ducklake_function_zip_keys  # noqa: PLC0415
-    from scripts.build_lambda_deploy import read_deploy_record  # noqa: PLC0415
-
-    if s3_client is None:
-        import boto3  # noqa: PLC0415
-
-        s3_client = boto3.Session(profile_name=profile).client("s3")
-
-    def _default_runner(cmd: list[str]) -> str:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        return result.stdout.strip()
-
-    runner = git_runner or _default_runner
-    _assert_full_history(runner)
-    stale_functions, latest_sha, note = _stale_functions(
-        list(_build_ducklake_function_zip_keys()),
-        lambda fn: read_deploy_record(fn, s3_client=s3_client),
-        runner,
-        DUCKLAKE_SOURCE_PATHSPECS,
-        target_resolver,
-    )
+    stale_functions, latest_sha, note = ducklake_stale_functions(git_runner, s3_client, profile, target_resolver)
 
     def _build_fields() -> dict[str, Any]:
         return _build_ducklake_drift_rec_fields(stale_functions, latest_sha, note)
@@ -363,6 +356,8 @@ def _build_prod_drift_context(stale_functions: list[str], latest_sha: str, note:
 
 
 def _build_prod_drift_rec_fields(stale_functions: list[str], latest_sha: str, note: str = "") -> dict[str, Any]:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
     return {
         "title": "Prod-class Lambda code drift -- deployed code stale vs latest main",
         "file": ".github/workflows/deploy-prod-lambdas.yml",
@@ -373,8 +368,33 @@ def _build_prod_drift_rec_fields(stale_functions: list[str], latest_sha: str, no
         "risk": "medium",
         "verification_tier": "V2",
         "context": _build_prod_drift_context(stale_functions, latest_sha, note),
-        "acceptance": _build_drift_acceptance(stale_functions, latest_sha, "prod"),
+        "acceptance": registered_probe("prod_code_drift", "--assert-no-drift"),
     }
+
+
+def prod_stale_functions(
+    git_runner: Optional[Callable[[list[str]], str]] = None,
+    s3_client: Any = None,
+    profile: Optional[str] = None,
+    target_resolver: Optional[Callable[[], Optional[str]]] = None,
+) -> tuple[list[str], str, str]:
+    """(stale prod-class functions, reference sha, note): the derivation the sensor and the --assert-no-drift probe share."""
+    from scripts.build_lambda_config import _build_prod_function_names  # noqa: PLC0415
+    from scripts.build_lambda_deploy import read_deploy_record  # noqa: PLC0415
+
+    if s3_client is None:
+        import boto3  # noqa: PLC0415
+
+        s3_client = boto3.Session(profile_name=profile).client("s3")
+    runner = git_runner or _default_git_runner
+    _assert_full_history(runner)
+    return _stale_functions(
+        _build_prod_function_names(),
+        lambda fn: read_deploy_record(fn, s3_client=s3_client, channel="prod"),
+        runner,
+        PROD_SOURCE_PATHSPECS,
+        target_resolver,
+    )
 
 
 def detect_prod_code_drift(
@@ -395,33 +415,7 @@ def detect_prod_code_drift(
     Returns:
         {"action": "file"|"update"|"unchanged"|"close"|"none"|"skipped", "rec_id": str|None}
     """
-    from scripts.build_lambda_config import _build_prod_function_names  # noqa: PLC0415
-    from scripts.build_lambda_deploy import read_deploy_record  # noqa: PLC0415
-
-    if s3_client is None:
-        import boto3  # noqa: PLC0415
-
-        s3_client = boto3.Session(profile_name=profile).client("s3")
-
-    def _default_runner(cmd: list[str]) -> str:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        return result.stdout.strip()
-
-    runner = git_runner or _default_runner
-    _assert_full_history(runner)
-    stale_functions, latest_sha, note = _stale_functions(
-        _build_prod_function_names(),
-        lambda fn: read_deploy_record(fn, s3_client=s3_client, channel="prod"),
-        runner,
-        PROD_SOURCE_PATHSPECS,
-        target_resolver,
-    )
+    stale_functions, latest_sha, note = prod_stale_functions(git_runner, s3_client, profile, target_resolver)
 
     def _build_fields() -> dict[str, Any]:
         return _build_prod_drift_rec_fields(stale_functions, latest_sha, note)

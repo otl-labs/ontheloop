@@ -32,7 +32,7 @@ plan from CloudShell (`deploy-paths.yaml` `admin_out_of_band.bootstrap_ci_apply`
 Create the state bucket once:
 
 ```bash
-B=agent-platform-bootstrap-tfstate; P=agent_platform_admin; R=$(tr -d '[:space:]' < config/aws-region)
+B=agent-platform-bootstrap-tfstate; P=agent_platform_admin; R=$(python3 -I scripts/settings/read_setting.py ontheloop/project.yaml clouds.aws.region)
 aws s3api create-bucket --bucket $B --region $R --create-bucket-configuration LocationConstraint=$R --profile $P
 aws s3api put-bucket-versioning --bucket $B --versioning-configuration Status=Enabled --profile $P
 aws s3api put-bucket-encryption --bucket $B --profile $P --server-side-encryption-configuration \
@@ -47,11 +47,10 @@ SIT (rec-5027's apply): `B=...-sit`, `P` = the SIT account's own admin profile (
 ### 2. Initialise
 
 ```bash
-terraform -chdir=terraform/bootstrap init \
-  -backend-config="region=$(tr -d '[:space:]' < config/aws-region)"
+terraform -chdir=terraform/bootstrap init -backend-config="region=$R"
 ```
 
-Region and re-init rule: `docs/contracts/terraform-cc-web-operations.yaml` `provider_init_and_mirror.backend_region`.
+Region and re-init rule: `terraform-cc-web-operations.yaml` `provider_init_and_mirror.backend_region`.
 
 ### 3. Prepare variables
 

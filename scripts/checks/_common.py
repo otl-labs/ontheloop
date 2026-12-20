@@ -22,7 +22,9 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -271,7 +273,7 @@ def load_plan(rel_path: str, root: Path):
             _sys.path.remove(root_str)
 
 
-def _plan_declared_at_ref(plan_rel: str, root: Path, ref: str) -> bool:
+def _plan_declared_at_ref(plan_rel: str, root: Path, ref: str, parse: Callable[[str], Any] = yaml.safe_load) -> bool:
     """Whether `implementation_declared` reads true for `plan_rel` at git ref `ref`.
 
     Mirrors check_graduation_guard.py:98-105's `git show` + returncode-!=0-is-empty-baseline
@@ -282,7 +284,7 @@ def _plan_declared_at_ref(plan_rel: str, root: Path, ref: str) -> bool:
     if result.returncode != 0:
         return False
     try:
-        data = yaml.safe_load(result.stdout)
+        data = parse(result.stdout)
     except yaml.YAMLError:
         return False
     return isinstance(data, dict) and bool(data.get("implementation_declared"))

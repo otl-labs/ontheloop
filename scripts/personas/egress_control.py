@@ -1,10 +1,12 @@
 """Verb egress-control: the unfiltered control job (PLAN-persona-verdict-shell-deny).
 
 Every refusal the filtered probe shows must be the filter's or the floor's, so each probe case except ipv6, dns_tcp_azure,
-wireserver_http, default_iface and agent_binary is expected reached here (imds and docker_socket included; ipv6, dns_tcp_azure
+wireserver_http and agent_binary is expected reached here (imds and docker_socket included; ipv6, dns_tcp_azure
 and wireserver_http are reported, not asserted, because Azure's guest agent may drop non-root traffic to them itself;
-agent_binary is skipped: no agent runs here). It then fetches the vendor's host list, normalises it as
-config/persona_verdict_egress.yaml's filter_supplied is, and fails if the vendor's list holds a host the file's snapshot lacks.
+agent_binary is skipped: no agent runs here; dns_udp_azure is reported, not asserted, on a runner whose
+sys_vendor is read and is not Microsoft, because Azure's DNS does not exist elsewhere). It then fetches the vendor's
+host list, normalises it as config/persona_verdict_egress.yaml's filter_supplied is, and fails if the vendor's list
+holds a host the file's snapshot lacks.
 """
 
 from __future__ import annotations
@@ -24,8 +26,9 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "config" / "persona_verdict_egress.yaml"
 VENDOR_LIST = "https://agent.api.stepsecurity.io/v1/github/meta"
 STORE_NAME = re.compile(r"^productionresultssa\d+(\.blob\.core\.windows\.net)$")
-REPORTED = ("ipv6", "dns_tcp_azure", "wireserver_http", "default_iface")
+REPORTED = ("ipv6", "dns_tcp_azure", "wireserver_http")
 SKIPPED = ("agent_binary",)
+AZURE_VENDOR = "Microsoft Corporation"
 
 
 def wildcard_matches(pattern: str, target: str) -> bool:
@@ -59,7 +62,10 @@ def vendor_widening(served: Iterable[str], snapshot: Iterable[str]) -> list[str]
 def main(argv: Sequence[str]) -> int:
     egress_probe.emit_placement()
     cases = [case for case in egress_probe.CASES if case[0] not in SKIPPED]
-    expect = {case[0]: "reported" if case[0] in REPORTED else "reached" for case in cases}
+    reported = set(REPORTED)
+    if egress_probe.placement()[0] not in (AZURE_VENDOR, "unknown"):
+        reported.add("dns_udp_azure")
+    expect = {case[0]: "reported" if case[0] in reported else "reached" for case in cases}
     results = egress_probe.run_cases(cases, expect)
     egress_probe.emit("EGRESS-CONTROL", results)
     bad = egress_probe.failures(results)

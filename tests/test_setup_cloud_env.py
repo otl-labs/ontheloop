@@ -11,6 +11,8 @@ from pathlib import Path
 import botocore.session
 import pytest
 
+from scripts.settings import load
+
 SETUP_SCRIPT = Path("bin/setup-cloud-env.sh")
 
 
@@ -149,7 +151,7 @@ def test_header_template_has_no_static_key_and_current_path() -> None:
     assert "cd /home/user/ontheloop && bash bin/setup-cloud-env.sh" in script
     header = "\n".join(_header_block(script, "# AWS credentials", "# DEV environment"))
     hosts = set(re.findall(r"[a-z0-9.-]+\.amazonaws\.com", header))
-    region = (Path("config") / "aws-region").read_text(encoding="utf-8").strip()
+    region = load(Path(__file__).resolve().parents[1], env={}).get("clouds.aws.region").value
     assert f"sts.{region}.amazonaws.com" in hosts
     assert "/agent-platform/ducklake/api_url/ops/reader" in header
     assert "s3." not in header and "on.aws" not in header and "*." not in header
