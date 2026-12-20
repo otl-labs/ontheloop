@@ -109,12 +109,12 @@ class TestCheckSourceRegistry:
         assert "brainstorm acceptance_probes[-]" in out
 
     def test_real_registry_acceptance_probes_are_well_formed(self, capsys) -> None:
-        """The repository registry passes the probe shape check and carries the eleven registered probes."""
+        """The repository registry passes the probe shape check and carries the nineteen registered probes."""
 
         failed: list[str] = []
         check_source_registry(failed)
         assert failed == []
-        assert "11 acceptance probe(s) checked" in capsys.readouterr().out
+        assert "19 acceptance probe(s) checked" in capsys.readouterr().out
 
     def test_repeated_assert_token_on_one_source_fails(self, fixture_project: Path, capsys) -> None:
         """Two probes on one entry sharing an --assert token fail; two distinct tokens pass."""

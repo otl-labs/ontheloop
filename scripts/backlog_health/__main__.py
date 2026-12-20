@@ -2,7 +2,7 @@
 
     python -m scripts.backlog_health census  [--dry-run] [--artifact-dir PATH]
     python -m scripts.backlog_health probe   [--dry-run] [--artifact-dir PATH]
-    python -m scripts.backlog_health escalate [--dry-run] [--artifact-dir PATH]
+    python -m scripts.backlog_health escalate [--dry-run] [--artifact-dir PATH] [--assert-clear SOURCE]
 
 Three subcommands mirroring the workflow's three jobs (census -> probe -> escalate), handed off
 via a JSON artifact under --artifact-dir (default: a temp dir) -- the local stand-in for the
@@ -89,7 +89,26 @@ def cmd_probe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _assert_clear(args: argparse.Namespace) -> int:
+    """`escalate --assert-clear SOURCE`: 0 when SOURCE's finding count is zero (the class rollup's close condition), 1
+    otherwise, 2 (UNMEASURABLE) when any read fails. Dry run only: nothing is written."""
+    try:
+        census_result = _read_json(args.artifact_dir / _CENSUS_ARTIFACT)
+        probe_artifact = _read_json(args.artifact_dir / _PROBE_ARTIFACT)
+        probe_verdicts = escalate_mod.rejoin_probe_verdicts(census_result, probe_artifact)
+        classification = classify_mod.classify_all(census_result, probe_verdicts)
+        results = escalate_mod.run_all_episodes(census_result, classification, census_mod.read_open_recs(), dry_run=True)
+        count = results[args.assert_clear]["count"]
+    except Exception as exc:  # noqa: BLE001
+        print(f"[backlog_health] UNMEASURABLE: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    print(f"{args.assert_clear}: {count} findings")
+    return 0 if count == 0 else 1
+
+
 def cmd_escalate(args: argparse.Namespace) -> int:
+    if args.assert_clear:
+        return _assert_clear(args)
     census_result = _read_json(args.artifact_dir / _CENSUS_ARTIFACT)
     probe_artifact = _read_json(args.artifact_dir / _PROBE_ARTIFACT)
     probe_verdicts = escalate_mod.rejoin_probe_verdicts(census_result, probe_artifact)
@@ -120,6 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
     for name, handler in (("census", cmd_census), ("probe", cmd_probe), ("escalate", cmd_escalate)):
         sub = subparsers.add_parser(name, parents=[common])
         sub.set_defaults(handler=handler)
+        if name == "escalate":
+            sub.add_argument("--assert-clear", choices=escalate_mod.ALL_SOURCES, default=None, metavar="SOURCE")
     return parser
 
 

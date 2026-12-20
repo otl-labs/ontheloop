@@ -140,6 +140,53 @@ def test_closable_rule_test_keeps_the_lint_leash() -> None:
     assert "tests/ops_portal/test_acceptance_closable.py" in load_capabilities()["boundary_patterns"]
 
 
+def _lazy(module: str, attr: str):
+    return lambda: getattr(__import__(module, fromlist=["x"]), attr)
+
+
+def _tf_acceptance() -> str:
+    import importlib
+
+    tf_escalate = importlib.import_module("scripts.convergence_health.escalate")
+    from scripts.convergence_health.assess import HealthVerdict
+
+    verdict = HealthVerdict(status="red", red_age_hours=9.0, unapplied_backlog=0, severity="high")
+    return tf_escalate._build_rec_fields(verdict, "persistently_red")["acceptance"]
+
+
+def _drift_acceptance(builder: str) -> str:
+    from scripts.convergence_health import code_drift
+
+    return getattr(code_drift, builder)(["fn-a", "fn-b"], "c" * 40)["acceptance"]
+
+
+def _backlog_acceptance(source: str) -> str:
+    from scripts.backlog_health import escalate as bh_escalate
+
+    return bh_escalate._acceptance_for(source)
+
+
+SELF_CLOSING_SITES = [
+    ("tf_convergence_stale", "--assert-converged", _tf_acceptance),
+    ("ducklake_code_drift", "--assert-no-drift", lambda: _drift_acceptance("_build_ducklake_drift_rec_fields")),
+    ("prod_code_drift", "--assert-no-drift", lambda: _drift_acceptance("_build_prod_drift_rec_fields")),
+    (
+        "decision_census",
+        "--assert-merge-acknowledged",
+        lambda: __import__("scripts.checks.decisions.append_only_census_recs", fromlist=["x"]).acceptance_for("a" * 40),
+    ),
+    *(
+        (source, "--assert-clear", lambda source=source: _backlog_acceptance(source))
+        for source in (
+            "backlog_health_vacuous_probe",
+            "backlog_health_acceptance_quality",
+            "backlog_health_dependency_ref",
+            "backlog_health_premise_dead",
+        )
+    ),
+]
+
+
 CONFORMING_SITES = [
     ("code-smell", lambda: __import__("scripts.checks.hygiene.derived_list_recs", fromlist=["x"]).acceptance_for("a/b.py")),
     (
@@ -168,6 +215,7 @@ CONFORMING_SITES = [
     ("manual", lambda: __import__("scripts.ducklake_smoke.lambda_ops_gates", fromlist=["x"]).READ_YOUR_WRITE_ACCEPTANCE),
     ("manual", lambda: __import__("scripts.ducklake_smoke.lambda_ops_gates", fromlist=["x"]).ROW_RULES_ACCEPTANCE),
     ("manual", lambda: __import__("scripts.ops_portal.maintenance_ops", fromlist=["x"]).SELFTEST_ROUNDTRIP_ACCEPTANCE),
+    *[(source, sample) for source, _token, sample in SELF_CLOSING_SITES],
 ]
 
 
@@ -191,17 +239,23 @@ def test_machine_filer_templates_are_closable(source: str, sample) -> None:
     assert ok, msg
 
 
+@pytest.mark.parametrize(
+    ("source", "token", "sample"), SELF_CLOSING_SITES, ids=[f"{s}-{i}" for i, (s, _t, _f) in enumerate(SELF_CLOSING_SITES)]
+)
+def test_self_closing_sensor_templates_are_closable(source: str, token: str, sample) -> None:
+    text = sample()
+    ok, msg = lint_acceptance_command(text, closable_for_source=source)
+    assert ok, msg
+    assert text.startswith(registered_probe(source, token))
+
+
 PENDING_FILERS: tuple[str, ...] = (
     "scripts/checks/_budget_recs.py",
     "scripts/convergence_health/budget_ingest.py",
-    "scripts/checks/decisions/append_only_census_recs.py",
-    "scripts/backlog_health/escalate.py",
     "scripts/ops_portal/ci_rca_runtime.py",
     "scripts/ci_rca/fallback.py",
     "scripts/ci/security_detector_probe.py",
-    "scripts/convergence_health/code_drift.py",
     "scripts/cost_reconciliation.py",
-    "scripts/convergence_health/escalate.py",
     "scripts/telemetry_capture/verify.py",
     "scripts/ducklake_smoke/lambda_telemetry_causal_chain.py",
     "scripts/ducklake_smoke/lambda_telemetry_golden_gates.py",

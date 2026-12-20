@@ -1,7 +1,8 @@
 """CLI entry point for the convergence-health sensor (called by convergence-health.yml).
 
 Preserves `python -m scripts.convergence_health [--ducklake-drift|--prod-drift|--budget-ingest
-[--dry-run]|--sensor-liveness|--liveness-probe [workflow]|--dispatch-integrity-probe [check]]`. Part of the
+[--dry-run]|--sensor-liveness|--liveness-probe [workflow]|--dispatch-integrity-probe [check]|--assert-converged|
+--assert-no-drift <ducklake|prod>]`. Part of the
 scripts.convergence_health package -- see scripts/convergence_health/__init__.py for the full
 public surface.
 """
@@ -19,7 +20,10 @@ from scripts.convergence_health.approvals import (
 )
 from scripts.convergence_health.assess import assess_health
 from scripts.convergence_health.budget_ingest import ingest_budget_breaches
-from scripts.convergence_health.code_drift import detect_ducklake_code_drift, detect_prod_code_drift
+from scripts.convergence_health.code_drift import (
+    detect_ducklake_code_drift,
+    detect_prod_code_drift,
+)
 from scripts.convergence_health.escalate import escalate
 from scripts.convergence_health.record import derive_red_since, read_convergence_record
 from scripts.convergence_health.sensor_liveness import detect_stale_loops, stale_peers_for_probe
@@ -177,8 +181,28 @@ _LIVENESS_FLAGS = ("--liveness-probe", "--assert-liveness")
 _DISPATCH_FLAGS = ("--dispatch-integrity-probe", "--assert-dispatch-integrity")
 
 
+def _route_assert_converged(profile: Optional[str] = None) -> int:
+    from scripts.convergence_health import assert_probes  # noqa: PLC0415
+
+    try:
+        import boto3  # noqa: PLC0415
+
+        client = boto3.Session(profile_name=profile).client("s3")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[convergence_health] UNMEASURABLE: {type(exc).__name__}: {exc}")
+        return 2
+    return assert_probes.main_assert_converged(s3_client=client)
+
+
 def _dispatch(argv: list[str]) -> int:
     """Route a bare argv (flags only, no argparse) to the matching sensor entry point."""
+    if "--assert-converged" in argv:
+        return _route_assert_converged()
+    if "--assert-no-drift" in argv:
+        from scripts.convergence_health import assert_probes  # noqa: PLC0415
+
+        rest = [a for a in argv[argv.index("--assert-no-drift") + 1 :] if not a.startswith("--")]
+        return assert_probes.main_assert_no_drift(rest[0] if rest else None)
     if "--ducklake-drift" in argv:
         return main_ducklake_drift()
     if "--prod-drift" in argv:
