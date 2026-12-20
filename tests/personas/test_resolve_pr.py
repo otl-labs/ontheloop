@@ -86,8 +86,52 @@ def test_query_names_the_head_owner_and_branch(monkeypatch: pytest.MonkeyPatch) 
 def test_allowlist_is_a_live_role_read_and_fails_closed(
     monkeypatch: pytest.MonkeyPatch, role: str | int | None, expected: bool
 ) -> None:
+    monkeypatch.setattr(resolve_pr, "agent_user_id", lambda: 12345)
     monkeypatch.setattr(resolve_pr, "request", _fake([_row()], role=role))
     assert resolve_pr.resolve(_event(), REPO, "t")["allowlisted"] is expected
+
+
+def test_configured_agent_login_author_is_allowlisted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(resolve_pr, "agent_user_id", lambda: 9)
+    monkeypatch.setattr(resolve_pr, "request", _fake([_row()], role="write"))
+    assert resolve_pr.resolve(_event(), REPO, "t")["allowlisted"] is True
+
+
+@pytest.mark.parametrize(
+    ("role", "configured"),
+    [("read", 9), ("none", 9), (403, 9), (None, 9), ("write", 10), ("write", None)],
+    ids=["read", "none", "403", "error", "other-id", "no-row"],
+)
+def test_agent_admission_needs_the_id_and_a_write_role(
+    monkeypatch: pytest.MonkeyPatch, role: str | int | None, configured: int | None
+) -> None:
+    monkeypatch.setattr(resolve_pr, "agent_user_id", lambda: configured)
+    monkeypatch.setattr(resolve_pr, "request", _fake([_row()], role=role))
+    assert resolve_pr.resolve(_event(), REPO, "t")["allowlisted"] is False
+
+
+def test_agent_user_id_reads_the_row_and_fails_closed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from scripts.paths import contract_rel
+
+    cfg = tmp_path / contract_rel("project-configuration.yaml")
+    cfg.parent.mkdir(parents=True)
+    row = "settings:\n  - id: gates.agent_user.id\n    defaults: {local: %s, cloud: %s}\n"
+    for text, expected in (
+        (row % (42, 42), 42),
+        (row % ("null", "null"), None),
+        ("settings:\n  - id: other\n", None),
+        (row % (1, 1) + row.split("settings:\n")[1] % (1, 1), None),
+        (row % ("'7'", "'7'"), None),
+    ):
+        cfg.write_text(text, encoding="utf-8")
+        assert resolve_pr.agent_user_id(tmp_path) == expected
+    cfg.unlink()
+    assert resolve_pr.agent_user_id(tmp_path) is None
+    workspace = tmp_path / "ws"
+    (workspace / "main" / cfg.parent.relative_to(tmp_path)).mkdir(parents=True)
+    (workspace / "main" / cfg.relative_to(tmp_path)).write_text(row % (5, 5), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(workspace))
+    assert resolve_pr.agent_user_id() == 5
 
 
 def test_main_writes_resolution_log_line_and_output(
