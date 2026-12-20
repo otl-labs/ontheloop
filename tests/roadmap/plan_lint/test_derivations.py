@@ -70,12 +70,6 @@ class TestPreGlobClosure:
         result = _derive(tmp_path, fx.make_plan((_MODULE, "Modify", "p")), report=True)
         assert any(_MODULE in line and "validate_thing" in line for line in result.advisory)
 
-    def test_undeclared_reach_never_builds_the_full_graph(self, tmp_path: Path) -> None:
-        fx.write_closure_repo(tmp_path)
-        with patch("scripts.dependency_graph.build_graph", side_effect=AssertionError("built")):
-            result = _derive(tmp_path, fx.make_plan((_MODULE, "Modify", "p")), report=True)
-        assert any("validate_thing" in line for line in result.advisory)
-
 
 class TestAccountingBaseline:
     def test_baselined_module_modify_requires_the_baseline_file(self, tmp_path: Path) -> None:
@@ -237,3 +231,10 @@ def test_report_false_runs_no_advisory_row(tmp_path: Path) -> None:
             _derive(tmp_path, fx.make_plan(("scripts/big.py", "Modify", "p"), bundled_recommendations=["rec-1"])).advisory
             == []
         )
+
+
+def test_undeclared_reach_never_builds_the_full_graph(tmp_path: Path) -> None:
+    fx.write_closure_repo(tmp_path)
+    with patch("scripts.dependency_graph.build_graph", side_effect=AssertionError("built")):
+        result = _derive(tmp_path, fx.make_plan((_MODULE, "Modify", "p")), report=True)
+    assert any("validate_thing" in line for line in result.advisory)
