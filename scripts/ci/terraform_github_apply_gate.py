@@ -39,6 +39,7 @@ _core = _report._core
 
 GATE_TYPES = frozenset(
     {
+        "github_repository_collaborator",
         "github_repository_environment",
         "github_repository_environment_deployment_policy",
         "github_actions_repository_permissions",
@@ -82,6 +83,7 @@ ALLOWLIST = {
         "branch_pattern": a.get("branch_pattern"),
     },
     RULESET: lambda a: {"enforcement": a.get("enforcement")},
+    "github_repository_collaborator": lambda a: {"username": a.get("username"), "permission": a.get("permission")},
     "github_actions_repository_permissions": lambda a: {
         "enabled": a.get("enabled"),
         "allowed_actions": a.get("allowed_actions"),
