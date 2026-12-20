@@ -280,7 +280,7 @@ def test_version_skew_skips_without_alarms(
 
 
 def test_assert_zero_mismatches_parses_and_lints_as_decidable() -> None:
-    command = gates.ACCEPTANCE
+    command = gates.acceptance()
     assert lint_acceptance_command(command, require_decidable=True) == (True, None)
     args = gates.parser().parse_args(shlex.split(command.split("lambda_telemetry_golden_gates", 1)[1]))
     assert args.no_alarms and args.assert_zero_mismatches

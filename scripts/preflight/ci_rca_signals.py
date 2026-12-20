@@ -561,6 +561,7 @@ def print_ci_rca_recs(recs: list[dict], correlation: dict[str, list[dict]] | Non
             print(
                 f"    -> bin/venv-python -m scripts.ops_data_portal --update-rec {rec_id}"
                 ' --status closed --resolution "Verified resolved by main commit"'
+                " --closure-verdict satisfied --closure-approval-ref <operator approval ref>"
             )
 
     if unresolved:

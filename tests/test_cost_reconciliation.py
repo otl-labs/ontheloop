@@ -21,6 +21,7 @@ from scripts.cost_reconciliation import (
     _previous_month,
     _price_change_factor,
     _validate_rec_payload,
+    alarm_conditions,
     build_rec_fields,
     build_report,
     compute_discrepancy,
@@ -233,6 +234,17 @@ class TestReconcileDedupe:
         assert any("invoice_vs_telemetry_discrepancy" in k for k in keys)
         assert len(result["would_file"]) == 3
 
+    def test_acceptance_command_has_no_ephemeral_invoice_path(self) -> None:
+        """rec-2474: the stored acceptance carries no snapshot path and no month; it is the registered probe plus the key."""
+        from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+        trigger = TriggerResult(
+            key="s3_share_of_bill", label="S3 share", tripped=True, measured=60.0, threshold=50.0, unit="%"
+        )
+        acceptance = build_rec_fields(trigger, "2026-06")["acceptance"]
+        assert acceptance == f"{registered_probe('cost_reconciliation', '--assert-clear')} s3_share_of_bill"
+        assert ".json" not in acceptance and "--month" not in acceptance and "--invoice" not in acceptance
+
     def test_live_mode_files_rec_for_tripped_discrepancy(self) -> None:
         with (
             patch(
@@ -254,14 +266,12 @@ class TestReconcileDedupe:
         s3_fields = build_rec_fields(
             TriggerResult(key="s3_share_of_bill", label="S3 share", tripped=True, measured=60.0, threshold=50.0, unit="%"),
             "2026-06",
-            str(TRIPPED),
         )
         pool_fields = build_rec_fields(
             TriggerResult(
                 key="anthropic_pool_utilisation", label="Pool util", tripped=True, measured=85.0, threshold=70.0, unit="%"
             ),
             "2026-06",
-            str(TRIPPED),
         )
         assert "Anthropic API key" not in s3_fields["context"]
         assert "S3 storage growth" in s3_fields["context"]
@@ -287,7 +297,6 @@ class TestReconcileDedupe:
         fields = build_rec_fields(
             TriggerResult(key="s3_share_of_bill", label="S3 share", tripped=True, measured=60.0, threshold=50.0, unit="%"),
             "2026-06",
-            str(TRIPPED),
         )
         fields["acceptance"] = 'python -c "import os"'
         with pytest.raises(ValueError):
@@ -297,7 +306,6 @@ class TestReconcileDedupe:
         fields = build_rec_fields(
             TriggerResult(key="s3_share_of_bill", label="S3 share", tripped=True, measured=60.0, threshold=50.0, unit="%"),
             "2026-06",
-            str(TRIPPED),
         )
         _validate_rec_payload(fields)  # must not raise
 
@@ -307,7 +315,6 @@ class TestReconcileDedupe:
         fields = build_rec_fields(
             TriggerResult(key="s3_share_of_bill", label="S3 share", tripped=True, measured=60.0, threshold=50.0, unit="%"),
             "2026-06",
-            str(TRIPPED),
         )
         with pytest.raises(ValueError, match="at least 80 stripped characters"):
             _validate_rec_payload({**fields, "context": "too short"})
@@ -318,7 +325,6 @@ class TestReconcileDedupe:
         fields = build_rec_fields(
             TriggerResult(key="s3_share_of_bill", label="S3 share", tripped=True, measured=60.0, threshold=50.0, unit="%"),
             "2026-06",
-            str(TRIPPED),
         )
         with pytest.raises(ValueError, match="cost-rec template has advisory lint results: title glossary_lint finding"):
             _validate_rec_payload({**fields, "title": "Fix the platform runner for retries"})
@@ -478,5 +484,56 @@ class TestCLI:
         exit_code = main(["--invoice", str(missing), "--month", "2026-06", "--dry-run"])
         assert exit_code == 1
 
+    def test_main_without_invoice_or_assert_clear_is_a_usage_error(self, capsys: pytest.CaptureFixture) -> None:
+        assert main(["--month", "2026-06"]) == 2
+        assert "usage" in capsys.readouterr().err
+
     def test_module_entrypoint_invocable(self) -> None:
         assert callable(main)
+
+
+class TestAssertClear:
+    def test_clear_key_exits_zero(self, capsys: pytest.CaptureFixture) -> None:
+        assert main(["--assert-clear", "s3_share_of_bill", "--invoice", str(CLEAN), "--month", "2026-06"]) == 0
+        assert capsys.readouterr().out.strip() == "s3_share_of_bill CLEAR"
+
+    def test_tripped_key_exits_one(self, capsys: pytest.CaptureFixture) -> None:
+        assert main(["--assert-clear", "s3_share_of_bill", "--invoice", str(TRIPPED), "--month", "2026-06"]) == 1
+        assert capsys.readouterr().out.strip() == "s3_share_of_bill TRIPPED"
+
+    def test_no_snapshot_is_unmeasurable(self) -> None:
+        assert main(["--assert-clear", "s3_share_of_bill", "--month", "2026-06"]) == 2
+
+    def test_month_mismatch_or_unknown_key_is_unmeasurable(self, tmp_path: Path) -> None:
+        assert main(["--assert-clear", "s3_share_of_bill", "--invoice", str(CLEAN), "--month", "2026-07"]) == 2
+        assert main(["--assert-clear", "no_such_key", "--invoice", str(CLEAN), "--month", "2026-06"]) == 2
+        bad = tmp_path / "bad.json"
+        bad.write_text("{}", encoding="utf-8")
+        assert main(["--assert-clear", "s3_share_of_bill", "--invoice", str(bad), "--month", "2026-06"]) == 2
+
+    def test_discrepancy_without_telemetry_is_unmeasurable(self) -> None:
+        argv = ["--assert-clear", "invoice_vs_telemetry_discrepancy", "--invoice", str(CLEAN), "--month", "2026-06"]
+        assert main(argv) == 2
+        with patch(
+            "scripts.cost_reconciliation.load_telemetry_cost", return_value=TelemetryCost(month="2026-06", est_cost_usd=100.0)
+        ):
+            assert main(argv) in (0, 1)
+
+    @pytest.mark.parametrize("flag", [["--dry-run"], ["--report-out", "x.md"], ["--config", "x.yaml"]])
+    def test_refuses_writer_flags(self, flag: list[str]) -> None:
+        argv = ["--assert-clear", "s3_share_of_bill", "--invoice", str(CLEAN), "--month", "2026-06", *flag]
+        assert main(argv) == 2
+
+    def test_output_has_no_figures(self, capsys: pytest.CaptureFixture) -> None:
+        main(["--assert-clear", "s3_share_of_bill", "--invoice", str(TRIPPED), "--month", "2026-06"])
+        out = capsys.readouterr().out
+        assert not any(ch.isdigit() for ch in out.replace("s3_share_of_bill", "")) and "$" not in out
+
+    def test_probe_and_reconcile_share_alarm_conditions(self) -> None:
+        conditions = alarm_conditions(_load(TRIPPED), load_config(), None)
+        with (
+            patch("scripts.ops_data_portal.file_rec", return_value="rec-1"),
+            patch("scripts.cost_reconciliation.find_open_cost_rec_for", return_value=None),
+        ):
+            result = reconcile(str(TRIPPED), "2026-06", dry_run=False)
+        assert result["triggers"] == [c.key for c in conditions if c.tripped]

@@ -56,6 +56,7 @@ def test_refusal_with_holds_verdict_prints_annotation_and_next_command(capsys) -
     assert f"::warning title=Decision 186 closure refusal::rec-1 left OPEN after its fix {_FIX} merged" in out
     assert "rec-autoclose: next step for rec-1:" in out
     assert f"--closure-fix-sha {_FIX}" in out and "--status closed" in out
+    assert "--closure-verdict satisfied --verdict-run 1" in out
 
 
 def test_refusal_without_holds_verdict_prints_no_close_command(capsys) -> None:
@@ -88,3 +89,24 @@ def test_summary_mirror_writes_when_env_set(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(path))
     closure_refusal.mirror_refusal_to_step_summary("H", "M")
     assert "## H" in path.read_text(encoding="utf-8")
+
+
+def test_recover_refusal_prints_approval_ref_basis(capsys) -> None:
+    from scripts.ops_data_portal import ClosureArtifactRequired
+
+    row = {"status": "open", "source": "ci_rca", "acceptance": _ACCEPTANCE}
+    with (
+        patch("scripts.ops_data_portal.update_rec", side_effect=ClosureArtifactRequired("no artifact")),
+        patch("scripts.ops_portal.ci_rca_lifecycle.stamp_fixed_by_sha", lambda *a, **k: None),
+    ):
+        close_recs_from_trailer(
+            ["rec-1"],
+            _FIX,
+            "recover: merge_step recover",
+            {"rec-1": row},
+            acceptance_verdicts={"rec-1": _verdict()},
+            require_acceptance_verdict=False,
+        )
+    out = capsys.readouterr().out
+    assert "--closure-verdict satisfied --closure-approval-ref <operator approval ref>" in out
+    assert "--verdict-run" not in out
