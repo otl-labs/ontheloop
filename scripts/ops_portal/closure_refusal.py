@@ -35,6 +35,7 @@ def report_closure_refusal(
     verdict: Optional[dict],
     existing: Optional[dict],
     stamp: Callable[[str, str], None],
+    run_url: str = "",
 ) -> None:
     marker = f"{ESCAPE_CLOSURE_REFUSAL_MARKER}: {rec_id} left OPEN -- {exc}"
     print(marker)
@@ -49,7 +50,9 @@ def report_closure_refusal(
     if closure_gate.holds_record_for(verdict, rec_id, row.get("acceptance")):
         print(
             f"rec-autoclose: next step for {rec_id}: "
-            + _hand_close_command(rec_id, fix_sha, "Decision 186 artifact stamped by hand after trailer refusal", True, True)
+            + _hand_close_command(
+                rec_id, fix_sha, "Decision 186 artifact stamped by hand after trailer refusal", True, True, run_url
+            )
         )
     else:
         shown = (verdict or {}).get("verdict") or "absent"
@@ -58,7 +61,17 @@ def report_closure_refusal(
         )
 
 
-def _hand_close_command(rec_id: str, fix_sha: str, why: str, with_fix_sha: bool, with_artifact: bool) -> str:
+def _basis_flags(run_url: str) -> str:
+    """The closure basis (rec-3096): a main CI run id when run_url is an http(s) URL ending in digits, else an approval ref."""
+    last = run_url.rstrip("/").rsplit("/", 1)[-1]
+    if run_url.startswith(("https://", "http://")) and last.isdigit():
+        return f"--closure-verdict satisfied --verdict-run {last}"
+    return "--closure-verdict satisfied --closure-approval-ref <operator approval ref>"
+
+
+def _hand_close_command(
+    rec_id: str, fix_sha: str, why: str, with_fix_sha: bool, with_artifact: bool, run_url: str = ""
+) -> str:
     cmd = (
         f"bin/venv-python -m scripts.ops_data_portal --update-rec {rec_id} --status closed "
         f'--resolution "Fixed by {fix_sha}; {why}"'
@@ -68,9 +81,12 @@ def _hand_close_command(rec_id: str, fix_sha: str, why: str, with_fix_sha: bool,
         cmd += " --closure-artifact <kind:ref the fix added or changed>"
         if with_fix_sha:
             cmd += f" --closure-fix-sha {fix_sha}"
+        cmd += f" {_basis_flags(run_url)}"
         cmd += f' (or --closure-waiver-category <{waivers}> --closure-waiver-reason "<proof>")'
-    elif with_fix_sha:
-        cmd += f" --closure-fix-sha {fix_sha}"
+    else:
+        if with_fix_sha:
+            cmd += f" --closure-fix-sha {fix_sha}"
+        cmd += f" {_basis_flags(run_url)}"
     return cmd
 
 
@@ -94,7 +110,9 @@ def report_transport_error(
         stampable = closure_gate.closure_stamps_applicable(ctx_raw)
         escape = stampable and closure_gate.is_escape_classified(closure_gate.parse_context_json(ctx_raw))
         why = "closed by hand after the trailer job's writer error"
-        print(f"rec-autoclose: next step for {rec_id}: " + _hand_close_command(rec_id, fix_sha, why, stampable, escape))
+        print(
+            f"rec-autoclose: next step for {rec_id}: " + _hand_close_command(rec_id, fix_sha, why, stampable, escape, run_url)
+        )
         if not stampable and row.get("source") == "ci_rca":
             print(
                 f'rec-autoclose: then stamp {rec_id}: bin/venv-python -c "from scripts.ops_portal.ci_rca_lifecycle '

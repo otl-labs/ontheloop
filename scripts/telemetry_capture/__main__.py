@@ -2,7 +2,8 @@
 
 run (silent, exit 0 always); ci-pass --manifest ... (the Actions final pass, PLAN-telemetry-claude-p-capture-adapter);
 pass --tree [--final]; status --tree; probe --tree [--require t1,t2]; observe --tree;
-mark --tree; clear-halt --tree; verify --tree [--no-alarms] [--assert-zero CLASS]; register --project-ref --name --remote.
+mark --tree; clear-halt --tree; verify --tree [--no-alarms] [--assert-zero|--assert-class-zero CLASS];
+register --project-ref --name --remote.
 No sweep exists: a pass starts on a tree only through its own hook or an explicit --tree. Operator output is counts and fixed
 tokens, never content or credentials.
 """
@@ -68,7 +69,7 @@ def _parser() -> argparse.ArgumentParser:
         if name == "verify":
             cmd.add_argument("--session-id", default=None)
             cmd.add_argument("--no-alarms", action="store_true")
-            cmd.add_argument("--assert-zero", default=None)
+            cmd.add_argument("--assert-zero", "--assert-class-zero", dest="assert_zero", default=None)
     ci_pass.add_arguments(sub.add_parser("ci-pass"))
     register = sub.add_parser("register")
     register.add_argument("--project-ref", required=True)

@@ -187,6 +187,47 @@ SELF_CLOSING_SITES = [
 ]
 
 
+def _cost_acceptance() -> str:
+    from scripts.cost_reconciliation import TriggerResult, build_rec_fields
+
+    trigger = TriggerResult(key="s3_share_of_bill", label="S3 share", tripped=True, measured=60.0, threshold=50.0, unit="%")
+    return build_rec_fields(trigger, "2026-06")["acceptance"]
+
+
+C1_SITES = [
+    (
+        "telemetry_verify",
+        "--assert-class-zero",
+        lambda: __import__("scripts.telemetry_capture.verify", fromlist=["x"]).acceptance_for("column_mismatch"),
+    ),
+    (
+        "telemetry_verify",
+        "--assert-pass",
+        lambda: __import__("scripts.ducklake_smoke.lambda_telemetry_causal_chain", fromlist=["x"]).acceptance_for(
+            "causal_chain_persist_loss"
+        ),
+    ),
+    (
+        "telemetry_verify",
+        "--assert-pass",
+        lambda: __import__("scripts.ducklake_smoke.lambda_telemetry_causal_chain", fromlist=["x"]).acceptance_for(
+            "causal_chain_post_persist_loss"
+        ),
+    ),
+    (
+        "telemetry_verify",
+        "--assert-zero-mismatches",
+        lambda: __import__("scripts.ducklake_smoke.lambda_telemetry_golden_gates", fromlist=["x"]).acceptance(),
+    ),
+    (
+        "security_detector_stale",
+        "--assert-healthy",
+        lambda: __import__("scripts.ci.security_detector_probe", fromlist=["x"]).build_rec_fields(["x"])["acceptance"],
+    ),
+    ("cost_reconciliation", "--assert-clear", _cost_acceptance),
+]
+
+
 CONFORMING_SITES = [
     ("code-smell", lambda: __import__("scripts.checks.hygiene.derived_list_recs", fromlist=["x"]).acceptance_for("a/b.py")),
     (
@@ -216,6 +257,7 @@ CONFORMING_SITES = [
     ("manual", lambda: __import__("scripts.ducklake_smoke.lambda_ops_gates", fromlist=["x"]).ROW_RULES_ACCEPTANCE),
     ("manual", lambda: __import__("scripts.ops_portal.maintenance_ops", fromlist=["x"]).SELFTEST_ROUNDTRIP_ACCEPTANCE),
     *[(source, sample) for source, _token, sample in SELF_CLOSING_SITES],
+    *[(source, sample) for source, _token, sample in C1_SITES],
 ]
 
 
@@ -249,16 +291,19 @@ def test_self_closing_sensor_templates_are_closable(source: str, token: str, sam
     assert text.startswith(registered_probe(source, token))
 
 
+@pytest.mark.parametrize(("source", "token", "sample"), C1_SITES, ids=[f"{s}-{i}" for i, (s, _t, _f) in enumerate(C1_SITES)])
+def test_telemetry_security_and_cost_templates_are_closable(source: str, token: str, sample) -> None:
+    text = sample()
+    ok, msg = lint_acceptance_command(text, closable_for_source=source)
+    assert ok, msg
+    assert text.startswith(registered_probe(source, token))
+
+
 PENDING_FILERS: tuple[str, ...] = (
     "scripts/checks/_budget_recs.py",
     "scripts/convergence_health/budget_ingest.py",
     "scripts/ops_portal/ci_rca_runtime.py",
     "scripts/ci_rca/fallback.py",
-    "scripts/ci/security_detector_probe.py",
-    "scripts/cost_reconciliation.py",
-    "scripts/telemetry_capture/verify.py",
-    "scripts/ducklake_smoke/lambda_telemetry_causal_chain.py",
-    "scripts/ducklake_smoke/lambda_telemetry_golden_gates.py",
 )
 
 
