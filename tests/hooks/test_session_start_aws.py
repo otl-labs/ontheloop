@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -42,7 +43,7 @@ def _run(
     root = tmp_path / "repo"
     (root / "bin").mkdir(parents=True)
     if project is not None:
-        answer = _LOADER_ANSWER.format(python=_REPO / ".venv/bin/python", repo=_REPO, project=project)
+        answer = _LOADER_ANSWER.format(python=sys.executable, repo=_REPO, project=project)
     else:
         answer = _ENV_ANSWER
     helper_body = helper_body.replace(_STUB_ANSWER, answer)
