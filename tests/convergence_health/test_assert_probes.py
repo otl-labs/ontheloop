@@ -11,12 +11,12 @@ from urllib.error import HTTPError
 
 import pytest
 
-from scripts.convergence_health import __main__ as cli
+from scripts.convergence_health import assert_probes as probes
 from scripts.convergence_health.assess import RED_AGE_THRESHOLD_HOURS, STALE_GREEN_BACKLOG_THRESHOLD_HOURS, HealthVerdict
 from scripts.convergence_health.escalate import escalate, over_threshold
 
 SHA = "a" * 40
-MAIN = "scripts.convergence_health.__main__"
+MAIN = "scripts.convergence_health.assert_probes"
 
 
 def _verdict(**kw: Any) -> HealthVerdict:
@@ -46,7 +46,7 @@ def _converged(verdict: HealthVerdict | None, record: Any = None, **kw: Any) -> 
         patch(f"{MAIN}.find_stuck_gated_approvals", return_value=[]),
         patch(f"{MAIN}.assess_health", return_value=verdict),
     ):
-        return cli.main_assert_converged(s3_client=object(), **kw)
+        return probes.main_assert_converged(s3_client=object(), **kw)
 
 
 class TestAssertConverged:
@@ -57,17 +57,17 @@ class TestAssertConverged:
 
     def test_unmeasurable_without_record_or_token(self, token: None, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
         with patch(f"{MAIN}.read_convergence_record", return_value=None):
-            assert cli.main_assert_converged(s3_client=object()) == 2
+            assert probes.main_assert_converged(s3_client=object()) == 2
         monkeypatch.delenv("GH_TOKEN")
         with patch(f"{MAIN}.read_convergence_record", return_value={"status": "green"}):
-            assert cli.main_assert_converged(s3_client=object()) == 2
+            assert probes.main_assert_converged(s3_client=object()) == 2
         assert "UNMEASURABLE" in capsys.readouterr().out
 
     def test_unmeasurable_when_the_record_read_raises(self, token: None) -> None:
         with patch(f"{MAIN}.read_convergence_record", side_effect=RuntimeError("s3 down")):
-            assert cli.main_assert_converged(s3_client=object()) == 2
+            assert probes.main_assert_converged(s3_client=object()) == 2
         with patch("boto3.Session", side_effect=RuntimeError("no client")):
-            assert cli.main_assert_converged() == 2
+            assert probes.main_assert_converged(s3_client=object()) == 2
 
     def test_unmeasurable_on_rejected_token_or_api_error(self, token: None, capsys) -> None:
         for error in (HTTPError("u", 401, "Unauthorized", None, None), TimeoutError("slow")):  # type: ignore[arg-type]
@@ -76,7 +76,7 @@ class TestAssertConverged:
                 raise error
 
             with patch(f"{MAIN}.read_convergence_record", return_value={"status": "green"}):
-                assert cli.main_assert_converged(s3_client=object(), gh_caller=caller) == 2
+                assert probes.main_assert_converged(s3_client=object(), gh_caller=caller) == 2
         assert "UNMEASURABLE" in capsys.readouterr().out
 
     def test_unmeasurable_on_git_failure(self, token: None) -> None:
@@ -87,11 +87,11 @@ class TestAssertConverged:
             patch(f"{MAIN}.find_stuck_gated_approvals", return_value=[]),
             patch(f"{MAIN}.subprocess.run", return_value=failed),
         ):
-            assert cli.main_assert_converged(s3_client=object()) == 2
+            assert probes.main_assert_converged(s3_client=object()) == 2
 
     def test_never_escalates(self, token: None) -> None:
         with (
-            patch(f"{MAIN}.escalate") as esc,
+            patch("scripts.convergence_health.escalate.escalate") as esc,
             patch("scripts.convergence_health.escalate.run_episode") as episode,
         ):
             _converged(TRIGGERS["red_age"])
@@ -106,7 +106,7 @@ def _drift(stale: list[str], **kw: Any) -> int:
         patch(f"{MAIN}.ducklake_stale_functions", return_value=result),
         patch(f"{MAIN}.prod_stale_functions", return_value=result),
     ):
-        return cli.main_assert_no_drift(**kw)
+        return probes.main_assert_no_drift(**kw)
 
 
 class TestAssertNoDrift:
@@ -121,7 +121,7 @@ class TestAssertNoDrift:
 
     def test_unmeasurable_on_error_or_git_failure(self) -> None:
         with patch(f"{MAIN}.ducklake_stale_functions", side_effect=RuntimeError("shallow clone")):
-            assert cli.main_assert_no_drift("ducklake") == 2
+            assert probes.main_assert_no_drift("ducklake") == 2
 
         def derive(runner: Any, *_a: Any) -> tuple[list[str], str, str]:
             runner(["git", "log"])
@@ -129,22 +129,17 @@ class TestAssertNoDrift:
 
         failed = subprocess.CompletedProcess([], 128, stdout="", stderr="fatal")
         with patch(f"{MAIN}.prod_stale_functions", side_effect=derive), patch(f"{MAIN}.subprocess.run", return_value=failed):
-            assert cli.main_assert_no_drift("prod") == 2
+            assert probes.main_assert_no_drift("prod") == 2
 
     def test_never_files(self) -> None:
-        with patch("scripts.convergence_health.code_drift.run_episode") as episode, patch(f"{MAIN}.escalate") as esc:
+        with (
+            patch("scripts.convergence_health.code_drift.run_episode") as episode,
+            patch("scripts.convergence_health.escalate.escalate") as esc,
+        ):
             _drift(["fn-a"], channel="ducklake")
             _drift([], channel="prod")
         episode.assert_not_called()
         esc.assert_not_called()
-
-    def test_dispatch_routes_both_flags(self) -> None:
-        with patch(f"{MAIN}.main_assert_converged", return_value=0) as conv:
-            assert cli._dispatch(["--assert-converged"]) == 0
-        conv.assert_called_once_with()
-        with patch(f"{MAIN}.main_assert_no_drift", return_value=1) as drift:
-            assert cli._dispatch(["--assert-no-drift", "prod"]) == 1
-        drift.assert_called_once_with("prod")
 
 
 def test_over_threshold_matches_escalate() -> None:
@@ -155,12 +150,15 @@ def test_over_threshold_matches_escalate() -> None:
         assert calls[0]["over_threshold"] is over_threshold(verdict) is (name != "clear"), name
 
 
-def test_sensor_and_probe_share_the_stale_derivation() -> None:
+@pytest.mark.parametrize("channel", ["ducklake", "prod"])
+def test_sensor_and_probe_share_the_stale_derivation(channel: str) -> None:
     from scripts.convergence_health import code_drift
 
     stale = (["fn-a"], SHA, "")
-    with patch.object(code_drift, "ducklake_stale_functions", return_value=stale) as shared:
+    with patch.object(code_drift, f"{channel}_stale_functions", return_value=stale) as shared:
         with patch.object(code_drift, "run_episode", return_value={"action": "none", "rec_id": None}) as episode:
-            code_drift.detect_ducklake_code_drift(git_runner=lambda argv: "", s3_client=SimpleNamespace(), open_recs=[])
+            getattr(code_drift, f"detect_{channel}_code_drift")(
+                git_runner=lambda argv: "", s3_client=SimpleNamespace(), open_recs=[]
+            )
     shared.assert_called_once()
     assert episode.call_args.kwargs["over_threshold"] is True

@@ -9,13 +9,10 @@ public surface.
 
 from __future__ import annotations
 
-import os
-import subprocess
-from typing import Any, Callable, Optional
+from typing import Optional
 
 from scripts.convergence_health import dispatch_integrity
 from scripts.convergence_health.approvals import (
-    _make_github_caller,
     diagnose_stuck_approvals,
     find_reconcile_runs_since,
     find_stuck_gated_approvals,
@@ -26,10 +23,8 @@ from scripts.convergence_health.budget_ingest import ingest_budget_breaches
 from scripts.convergence_health.code_drift import (
     detect_ducklake_code_drift,
     detect_prod_code_drift,
-    ducklake_stale_functions,
-    prod_stale_functions,
 )
-from scripts.convergence_health.escalate import escalate, over_threshold
+from scripts.convergence_health.escalate import escalate
 from scripts.convergence_health.record import derive_red_since, read_convergence_record
 from scripts.convergence_health.sensor_liveness import detect_stale_loops, stale_peers_for_probe
 
@@ -182,114 +177,32 @@ def main_liveness_probe(workflow: Optional[str] = None, leg: str = "cadence") ->
     return 0
 
 
-_UNMEASURABLE = "[convergence_health] UNMEASURABLE"
-
-
-def _recording_git_runner(failures: list[str]) -> Callable[[list[str]], str]:
-    """A git runner that records every non-zero exit, so a failed read is never mistaken for an empty result."""
-
-    def _run(cmd: list[str]) -> str:
-        done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)  # noqa: S603
-        if done.returncode != 0:
-            failures.append(f"{' '.join(cmd[:3])} exited {done.returncode}")
-        return done.stdout.strip()
-
-    return _run
-
-
-def main_assert_converged(
-    profile: Optional[str] = None,
-    *,
-    s3_client: Any = None,
-    gh_caller: Optional[Callable[[str], Any]] = None,
-    git_runner: Optional[Callable[[list[str]], str]] = None,
-) -> int:
-    """`--assert-converged` acceptance probe: 0 when escalate()'s own predicate holds no trigger (the close leg's
-    condition), 1 while one holds, 2 when any read fails. Read-only: never escalates or files."""
-    try:
-        if s3_client is None:
-            import boto3  # noqa: PLC0415
-
-            s3_client = boto3.Session(profile_name=profile).client("s3")
-        record = read_convergence_record(s3_client)
-        if record is None:
-            print(f"{_UNMEASURABLE}: no convergence record")
-            return 2
-        token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
-        if not token:
-            print(f"{_UNMEASURABLE}: neither GH_TOKEN nor GITHUB_TOKEN is set")
-            return 2
-        base_caller = gh_caller or _make_github_caller(token)
-        api_errors: list[BaseException] = []
-
-        def _caller(url: str) -> Any:
-            try:
-                return base_caller(url)
-            except Exception as exc:
-                api_errors.append(exc)
-                raise
-
-        stuck = find_stuck_gated_approvals(gh_caller=_caller)
-        git_failures: list[str] = []
-        verdict = assess_health(record, stuck_approvals=stuck, git_runner=git_runner or _recording_git_runner(git_failures))
-        if api_errors or git_failures:
-            print(f"{_UNMEASURABLE}: {[str(e) for e in api_errors] + git_failures}")
-            return 2
-    except Exception as exc:  # noqa: BLE001
-        print(f"{_UNMEASURABLE}: {type(exc).__name__}: {exc}")
-        return 2
-    if over_threshold(verdict):
-        print(
-            f"[convergence_health] assert_converged NOT CONVERGED: status={verdict.status} "
-            f"red_age_hours={verdict.red_age_hours} unapplied_backlog={verdict.unapplied_backlog} "
-            f"stuck_approvals={len(verdict.stuck_approvals)} pending_codification={bool(verdict.pending_codification)}"
-        )
-        return 1
-    print("[convergence_health] assert_converged OK")
-    return 0
-
-
-def main_assert_no_drift(
-    channel: Optional[str],
-    profile: Optional[str] = None,
-    *,
-    s3_client: Any = None,
-    git_runner: Optional[Callable[[list[str]], str]] = None,
-    target_resolver: Optional[Callable[[], Optional[str]]] = None,
-) -> int:
-    """`--assert-no-drift <ducklake|prod>` acceptance probe: 0 when the channel's stale list is empty, 1 naming the
-    stale functions, 2 for a missing or unknown channel or any failed read. Read-only."""
-    derive = {"ducklake": ducklake_stale_functions, "prod": prod_stale_functions}.get(channel or "")
-    if derive is None:
-        print(f"{_UNMEASURABLE}: channel {channel!r} is not ducklake or prod")
-        return 2
-    git_failures: list[str] = []
-    try:
-        stale, _sha, _note = derive(git_runner or _recording_git_runner(git_failures), s3_client, profile, target_resolver)
-    except Exception as exc:  # noqa: BLE001
-        print(f"{_UNMEASURABLE}: {type(exc).__name__}: {exc}")
-        return 2
-    if git_failures:
-        print(f"{_UNMEASURABLE}: {git_failures}")
-        return 2
-    if stale:
-        print(f"[convergence_health] assert_no_drift STALE ({channel}): {sorted(stale)}")
-        return 1
-    print(f"[convergence_health] assert_no_drift OK ({channel})")
-    return 0
-
-
 _LIVENESS_FLAGS = ("--liveness-probe", "--assert-liveness")
 _DISPATCH_FLAGS = ("--dispatch-integrity-probe", "--assert-dispatch-integrity")
+
+
+def _route_assert_converged(profile: Optional[str] = None) -> int:
+    from scripts.convergence_health import assert_probes  # noqa: PLC0415
+
+    try:
+        import boto3  # noqa: PLC0415
+
+        client = boto3.Session(profile_name=profile).client("s3")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[convergence_health] UNMEASURABLE: {type(exc).__name__}: {exc}")
+        return 2
+    return assert_probes.main_assert_converged(s3_client=client)
 
 
 def _dispatch(argv: list[str]) -> int:
     """Route a bare argv (flags only, no argparse) to the matching sensor entry point."""
     if "--assert-converged" in argv:
-        return main_assert_converged()
+        return _route_assert_converged()
     if "--assert-no-drift" in argv:
+        from scripts.convergence_health import assert_probes  # noqa: PLC0415
+
         rest = [a for a in argv[argv.index("--assert-no-drift") + 1 :] if not a.startswith("--")]
-        return main_assert_no_drift(rest[0] if rest else None)
+        return assert_probes.main_assert_no_drift(rest[0] if rest else None)
     if "--ducklake-drift" in argv:
         return main_ducklake_drift()
     if "--prod-drift" in argv:
