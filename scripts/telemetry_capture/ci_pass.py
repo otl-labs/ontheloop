@@ -23,13 +23,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from scripts.paths import roots
+from scripts.settings import schema
 from scripts.telemetry_capture import switch
 from scripts.telemetry_capture.runner import ClientFactory, run_pass
 from scripts.telemetry_capture.transport import Budget
 from src.turn_capture.host_run import ACTIONS_EVENTS, SCHEMA_VERSION, valid_host_facts, valid_project_ref
-from src.turn_capture.transcript import HOST_RUN_FILE, PIN_FLAG, PIN_SCRIPT_STEM, hook_script, unquoted
+from src.turn_capture.transcript import HOST_RUN_FILE
 
-SETTINGS_FILE = Path(".claude") / "settings.json"
 DEFAULT_BUDGET_S = 180.0
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _STARTED = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")
@@ -83,19 +84,20 @@ def read_manifests(patterns: list[str], diag: Counter[str]) -> list[Attempt]:
 
 
 def project_ref_home(repo_root: Path) -> str | None:
-    """Decision 224: project.ref's one home is the --project-ref flag of the SessionStart pin hook in .claude/settings.json."""
-    text, _ = switch.read_repo_file(repo_root, SETTINGS_FILE)
+    """Decision 224: project.ref's one home is files.project_file; any validation failure turns the ref off."""
     try:
-        groups = json.loads(text)["hooks"]["SessionStart"] if text is not None else []
-        commands = [h.get("command") for group in groups for h in group.get("hooks", [])]
-    except (ValueError, KeyError, TypeError, AttributeError):
+        release = roots.release_root()
+        rel = Path(roots._files(release).project_file)
+        text, _ = switch.read_repo_file(repo_root, rel)
+        if text is None:
+            return None
+        data, findings = schema.parse_text(text, rel.as_posix())
+        if findings or schema.validate_document(data, "project_file", schema.load_schema(release))[0]:
+            return None
+        ref = data["project"]["ref"]
+    except (roots.ProjectRootNotFound, schema.SettingsError, KeyError, TypeError):
         return None
-    refs = []
-    for command in commands:
-        stem, tokens = hook_script(command)
-        if stem == PIN_SCRIPT_STEM:
-            refs += [unquoted(t[len(PIN_FLAG) :]) for t in tokens if t.startswith(PIN_FLAG)]
-    return refs[0] if len(refs) == 1 and valid_project_ref(refs[0]) else None
+    return ref if isinstance(ref, str) and valid_project_ref(ref) else None
 
 
 def _facts(args: argparse.Namespace) -> dict[str, Any]:

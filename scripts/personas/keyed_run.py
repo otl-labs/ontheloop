@@ -27,7 +27,7 @@ from scripts.personas import execute, oidc_assume, telemetry_rows
 from scripts.personas.keyed_reads import MAX_READS, not_examined, reads  # noqa: F401 - MAX_READS stays an attribute
 from scripts.personas.keyed_sequence import SELECTOR, retry_ordinal
 from src.persona_hosts import image_pin
-from src.turn_capture import host_run, refs, transcript
+from src.turn_capture import host_run, refs
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV_SUFFIX = ":environment:persona-verdict"
@@ -36,7 +36,6 @@ INFERENCE_PROVIDER = "docs/contracts/inference-provider.yaml"
 PROJECT_CONFIGURATION = "docs/contracts/project-configuration.yaml"
 KEY_ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
 JOB_ROLES = {"run": "primary", "run-fallback": "warm_fetched_escape_hatch"}
-SETTINGS = Path(".claude") / "settings.json"
 TREE_CHUNK = 1 << 20
 ROUTE = re.compile(r"^[a-z][a-z0-9_]*$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -300,18 +299,15 @@ def request_main(argv: Sequence[str] = ()) -> int:
 
 
 def project_ref(root: Path) -> str | None:
-    """Decision 224: project.ref's one home is the --project-ref flag of the SessionStart pin hook in .claude/settings.json."""
-    doc = _json(root / SETTINGS)
+    """Decision 224: project.ref's one home is the settings file (files.project_file), read through scripts.settings."""
+    from scripts.paths import ProjectRootNotFound  # noqa: PLC0415 - persona-request's import cost stays unchanged
+    from scripts.settings import SettingsError, load  # noqa: PLC0415
+
     try:
-        commands = [h.get("command") for g in doc["hooks"]["SessionStart"] for h in g.get("hooks", [])]
-    except (KeyError, TypeError, AttributeError):
+        ref = load(root, substrate="ci").get("project.ref").value
+    except (SettingsError, ProjectRootNotFound, OSError, ValueError):
         return None
-    refs: list[str] = []
-    for command in commands:
-        stem, tokens = transcript.hook_script(command)
-        if stem == transcript.PIN_SCRIPT_STEM:
-            refs += [transcript.unquoted(t[len(transcript.PIN_FLAG) :]) for t in tokens if t.startswith(transcript.PIN_FLAG)]
-    return refs[0] if len(refs) == 1 and host_run.valid_project_ref(refs[0]) else None
+    return ref if isinstance(ref, str) and host_run.valid_project_ref(ref) else None
 
 
 def checked_out_sha(root: Path) -> str | None:

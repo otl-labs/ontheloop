@@ -148,6 +148,7 @@ def install_api(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
     monkeypatch.setattr(ts, "_fetch_redirect", fake.fetch_redirect)
     monkeypatch.setattr(ts, "_fetch_body", fake.fetch_body)
     monkeypatch.setattr(ts, "_utcnow", lambda: NOW)
+    monkeypatch.setattr(ts, "project_ref_home", lambda root: "project")
     monkeypatch.setattr(ts.time, "sleep", lambda _s: None)
     return fake
 
