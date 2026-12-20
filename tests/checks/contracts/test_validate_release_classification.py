@@ -471,3 +471,51 @@ def test_destinations_live_table() -> None:
     failed: list[str] = []
     mod.validate_release_classification(failed)
     assert [f for f in failed if "destinations" in f] == []
+
+
+SH = {**HOMES, "stays": {"to": "x", "holds_settings": False}}
+FILES = ["config/a.yaml", "config/b.yaml", "config/c.yaml"]
+
+
+def led(paths: dict[str, Any], homes: Any = None) -> str:
+    return dest(paths, SH if homes is None else homes)
+
+
+def rise(tmp_path: Path, head: dict[str, Any], base: dict[str, Any], files: list[str] = FILES, **kw: Any) -> list[str]:
+    return run(tmp_path, led(head), files, base_text=led(base), **kw)
+
+
+def test_destinations_count_rise_against_base_fails(tmp_path: Path) -> None:
+    base = {"instance": ["config/a.yaml"], "stays": ["config/b.yaml", "config/c.yaml"]}
+    new = {"instance": ["config/a.yaml", "config/d.yaml"], "stays": ["config/b.yaml", "config/c.yaml"]}
+    failed = rise(tmp_path, new, base, [*FILES, "config/d.yaml"])
+    assert len(failed) == 1 and "rose from 1 at the base to 2" in failed[0] and "stays" in failed[0]
+    two_parts = {"instance": ["config/a.yaml", "config/b.yaml", "config/c.yaml"]}
+    assert len(rise(tmp_path, two_parts, {"instance": ["config/a.yaml"], "stays": ["config/b.yaml"]}, FILES)) == 1
+
+
+def test_destinations_count_neutral_changes_pass(tmp_path: Path) -> None:
+    base = {"instance": ["config/a.yaml"], "stays": ["config/b.yaml"]}
+    assert rise(tmp_path, {"instance": ["config/b.yaml"], "stays": ["config/a.yaml"]}, base, FILES[:2]) == []
+    assert rise(tmp_path, {"instance": ["config/a.yaml"], "stays": ["config/b.yaml", "config/c.yaml"]}, base) == []
+    assert rise(tmp_path, {"instance": ["config/a.yaml", "config/b.yaml"]}, base, FILES[:2]) == []
+
+
+def test_destinations_count_ignores_file_under_directory_entry(tmp_path: Path) -> None:
+    base = {"instance": ["config/d/"], "stays": ["config/b.yaml"]}
+    assert rise(tmp_path, base, base, ["config/d/x.yaml", "config/d/y.yaml", "config/b.yaml"]) == []
+
+
+def test_destinations_count_skips_without_base(tmp_path: Path) -> None:
+    head = {"instance": ["config/a.yaml", "config/b.yaml"], "stays": ["config/c.yaml"]}
+    small = {"instance": ["config/a.yaml"], "stays": ["config/b.yaml", "config/c.yaml"]}
+    assert run(tmp_path, led(head), FILES) == []
+    for odd in ({"homes": SH}, {"homes": SH, "paths": []}, {"homes": SH, "paths": {"instance": "config/a.yaml"}}):
+        assert run(tmp_path, led(head), FILES, base_text=mk({"config/": RO}, {}, destinations=odd)) == []
+    bad = {"instance": [["config/a.yaml"]], "stays": ["config/c.yaml"]}
+    assert len(run(tmp_path, led(bad), FILES, base_text=led(small))) == 1
+    nodest = mk({"config/": RO}, {})
+    assert run(tmp_path, led(head), FILES, base_text=nodest.replace("destinations", "other")) == []
+    no_stays_homes = {"instance": HOMES["instance"], "settings": HOMES["settings"]}
+    failed = run(tmp_path, led(small, no_stays_homes), FILES, base_text=led(small))
+    assert any("no 'stays' home" in f for f in failed)
