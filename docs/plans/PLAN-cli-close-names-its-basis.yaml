@@ -1,0 +1,324 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: cli-close-names-its-basis
+intent: >-
+  The ops data portal CLI no longer closes a rec on free text. Any --update-rec whose --status is closed, declined or
+  superseded must name a closure verdict (--closure-verdict) from the recommendation-relevance contract, and the
+  verdict must carry its basis: a 'satisfied' close carries the Decision 201 holds record a main CI run computed
+  (--verdict-run <run id>, read through rec-6379's reader and re-checked by update_rec's own acceptance gate) or an
+  operator approval reference (--closure-approval-ref); every other verdict carries an approval reference. The verdict
+  and its basis are written into the resolution, so a later reader can see why each CLI close happened. Every printed or
+  taught close command gains the flags, so the sanctioned hand closes still work (rec-3096). The rule runs in the
+  CLI process: a direct update_rec call from Python still closes without it, and the machine closers that do so are
+  pinned by rec-3999's census test, not changed here.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: false
+plan_path: docs/plans/PLAN-cli-close-names-its-basis.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-3096 (High, ws-release-prep, taken from the Agents in GitHub offer
+  2026-12-18), third of four plans that make hand and sweep closes verdict-bound (rec-4770 and rec-6379 plans first,
+  rec-3999 after). No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:103, dec:201, dec:186, dec:55, dec:181, dec:210]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ops_portal/closure_verdict.py
+    action: Create
+    purpose: >-
+      The CLI close rule, kept out of update_rec (scripts/ops_data_portal.py has no SLOC headroom, and a rule inside
+      update_rec would amend Decision 201 cl.2 and break every machine closer at once). close_verdicts() reads the
+      allowed verdicts from docs/contracts/recommendation-relevance.yaml (the new cli_close_basis key: the
+      close_proposed verdicts by reference, plus operator_declined), never a second copy. Public
+      cli_close_basis(rec_id: str, status: Optional[str], resolution: Optional[str], closure_verdict: Optional[str],
+      verdict_run: Optional[int], approval_ref: Optional[str], *, read_verdict=read_run_verdict) -> CloseBasis
+      (frozen: resolution: Optional[str], update_kwargs: dict). Rules, each refusal a ValueError naming the missing
+      or misused flag: (1) status not in closure_gate.bound_statuses(): any of the three flags is refused ("applies
+      only to a close"); returns resolution unchanged and no kwargs. (2) status bound: --closure-verdict is required
+      and must be in close_verdicts(); --resolution is required. (3) satisfied with --verdict-run: read_verdict(rec_id,
+      verdict_run); a refusal is raised as its text; a record whose verdict is not holds is refused ("fails never
+      closes; unmeasurable or out_of_grammar: strengthen the acceptance and re-run, ci-rca-lifecycle.yaml
+      manual_route"). That refusal is a derived pre-check for a clearer message, never authoritative (Decision 65's
+      2026-10-16 precedent): update_rec's assert_acceptance_verdict stays the one enforcement site (Decision 201 cl.2)
+      and re-checks every record the CLI passes. Otherwise update_kwargs = {acceptance_verdict: record, closing_sha: the reader's census
+      closing_sha}, so update_rec's assert_acceptance_verdict re-checks the record against the rec's current
+      acceptance and that sha before the write. --closure-approval-ref with --verdict-run is refused (one basis).
+      (4) satisfied without --verdict-run, and every other verdict: --closure-approval-ref is required (a non-empty
+      token with no whitespace, at most 200 characters; an unverified attribution, checked for shape only, whose
+      verification needs the actor identity scheme rec-6347 owns); --verdict-run is refused for a verdict other than
+      satisfied. (5) The returned resolution is the caller's text plus " [closure_verdict=<v>; verdict_run=<run url>]"
+      or " [closure_verdict=<v>; approval_ref=<ref>]". The rule reads no rec row: it binds on the requested status,
+      so a re-close of an already closed rec names a verdict too.
+    new_imports: [scripts.ops_portal.trailer_run_verdict]
+  - file: scripts/ops_portal/cli.py
+    action: Modify
+    purpose: >-
+      Three --update-rec flags: --closure-verdict, --verdict-run (int) and --closure-approval-ref. A fourth
+      classification table, _UPDATE_REC_BASIS_FLAGS, lists their dests (consumed by closure_verdict, never threaded
+      into update_rec as fields or kwargs); the module docstring's write-fidelity paragraph says four tables. Before
+      update_rec, main() calls cli_close_basis(args.update_rec, updates.get("status"), updates.get("resolution"),
+      ...), puts the returned resolution into updates when it is not None and merges update_kwargs into kwargs; a
+      ValueError takes the existing invalid_update path (ERROR line, exit 1, no write). About +20 SLOC against 71
+      headroom (429 of 500 at planning).
+    new_imports: [scripts.ops_portal.closure_verdict]
+  - file: scripts/ops_portal/closure_refusal.py
+    action: Modify
+    purpose: >-
+      The shared hand-close command helper (added by rec-4770's build) appends the basis: "--closure-verdict
+      satisfied --verdict-run <run id>" when run_url is a GitHub Actions run URL (the id is its last path segment),
+      else "--closure-verdict satisfied --closure-approval-ref <operator approval ref>" (merge_step recover's prose
+      run_url). report_closure_refusal gains a run_url parameter so its printed command can name the run; its other
+      printed lines stay byte-identical.
+    new_imports: []
+  - file: scripts/ops_portal/ci_rca_lifecycle.py
+    action: Modify
+    purpose: >-
+      close_recs_from_trailer passes run_url to report_closure_refusal (no SLOC growth beyond the argument).
+    new_imports: []
+  - file: scripts/ops_data_portal.py
+    action: Modify
+    purpose: >-
+      propose_or_close_rec's printed close_proposed command gains "--closure-verdict {verdict} --closure-approval-ref
+      <operator approval ref>", and the module docstring's --update-rec close example gains the same two flags.
+      String edits only: 495 SLOC of 500 at planning, so the build keeps the line count (measure before and after;
+      decompose rather than raise if it crosses 500).
+    new_imports: []
+  - file: scripts/preflight/ci_rca_signals.py
+    action: Modify
+    purpose: >-
+      The LIKELY RESOLVED printed command gains "--closure-verdict satisfied --closure-approval-ref <operator approval
+      ref>" (a commit-correlation satisfied is semantic, Decision 103). About 492 of 500 SLOC at planning: string
+      edit only, at most one added line.
+    new_imports: []
+  - file: .claude/commands/orient.md
+    action: Modify
+    purpose: >-
+      The ci_rca_likely_resolved_recs row's close command gains the same two flags. Measured-only prose; keep growth
+      small.
+  - file: docs/contracts/recommendation-relevance.yaml
+    action: Modify
+    purpose: >-
+      New top-level key cli_close_basis: the CLI refuses an --update-rec into a bound status without
+      --closure-verdict; allowed verdicts are closure_split.close_proposed.verdicts plus operator_declined (an
+      operator's choice not to do the rec, which no relevance signal yields); satisfied carries a main CI run's holds
+      record (--verdict-run, rec-6379's reader, re-checked by update_rec) or an operator approval reference; every
+      other verdict carries an approval reference; the verdict and basis are appended to the resolution; the rule is
+      client-side. It is a CLI-interface rule, not a write-time data rule: Decision 210 cl.3's exemption is recorded
+      beside it (reason: a write-time rule would refuse every machine closer at once and amend Decision 201 cl.2;
+      owning rec rec-3999). Per surface (Decision 181 cl.2): the CLI is enforced by
+      tests/ops_data_portal/test_cli.py::test_update_rec_close_requires_closure_verdict; a direct update_rec call is an
+      unenforced residual owned by rec-3999 (Decision 186 reversal condition (d)'s gap; the machine closers are pinned
+      by rec-3999's census test). The approval reference is an unverified attribution (shape only); verifying it is
+      rec-6347's. close_proposed's condition line names the flags in its printed command. A terse
+      amendment_log row naming this plan. 162 of 500 effective lines at planning.
+  - file: docs/contracts/ci-rca-lifecycle.yaml
+    action: Modify
+    purpose: >-
+      closure_dependency.manual_route: both close commands it teaches gain their basis flags (the hand close after a
+      Decision 186 refusal or a holds transport error names --closure-verdict satisfied --verdict-run <run id>; the
+      generic close names --closure-verdict and --closure-approval-ref), and the rec-4770 parenthetical that names
+      rec-3096 as owner of the CLI's verdict-less close now says the CLI requires a closure verdict (rec-3096), with
+      the direct update_rec residual still owned by rec-3999. A terse amendment_log row. NEAR_CAP (481 of 500
+      effective lines and 44,640 of 49,152 bytes at planning, before rec-4770's build adds its rows): measure against
+      main at build time with scripts.checks.structural._classify.effective_lines and raw bytes; if the edit would
+      cross either cap, the relief step first compacts this file's full amendment_log rows to terse rows
+      (contract-population.yaml amendment_log_retention), then defers detail to this plan by citation; never a raise,
+      and pointer keys (status, residual_owner, flips_to_hard_fail_when) are never compacted away.
+  - file: tests/ops_data_portal/test_cli.py
+    action: Modify
+    purpose: >-
+      rec-3096's acceptance node, module-level test_update_rec_close_requires_closure_verdict (a --status closed
+      with no --closure-verdict exits 1, names the flag on stderr and never calls update_rec; with --closure-verdict
+      superseded and --closure-approval-ref it reaches update_rec with the suffixed resolution). The existing CLI
+      close tests (lines ~82, ~278, ~327) gain --closure-verdict superseded --closure-approval-ref <ref> and keep
+      their assertions; the classification test covers four tables.
+  - file: tests/ops_data_portal/test_cli_status_lines.py
+    action: Modify
+    purpose: >-
+      Its three --status closed invocations gain --closure-verdict superseded --closure-approval-ref <ref>; their
+      status-line assertions are unchanged.
+  - file: tests/ops_data_portal/test_closure_verdict.py
+    action: Create
+    purpose: >-
+      Unit nodes over cli_close_basis with read_verdict injected: test_non_close_refuses_basis_flags,
+      test_unknown_verdict_refused, test_satisfied_run_holds_passes_record_and_census_sha,
+      test_satisfied_run_fails_refused, test_satisfied_run_refusal_text_raised, test_semantic_verdict_needs_approval_ref,
+      test_one_basis_only, test_resolution_carries_verdict_and_basis, test_verdicts_read_from_relevance_contract, and
+      test_cli_satisfied_close_lands_through_update_rec (the CLI with a fake reader result and only
+      _fetch_rec_from_reader and _ducklake_write patched closes a rec through update_rec's real acceptance gate, and a
+      record keyed to another acceptance is refused by that gate).
+  - file: tests/ci_rca/test_trailer_refusal_next_step.py
+    action: Modify
+    purpose: >-
+      The holds-verdict refusal node also asserts "--closure-verdict satisfied --verdict-run <id>" in the printed
+      command for a run URL, and a new node test_recover_refusal_prints_approval_ref_basis asserts the approval-ref
+      form for merge_step recover's prose run_url.
+  - file: tests/ops_data_portal/test_ci_rca_propose_close.py
+    action: Modify
+    purpose: >-
+      A new node test_close_proposed_command_names_verdict_and_approval_ref asserts the printed proposal carries
+      --closure-verdict <verdict> and --closure-approval-ref.
+  - file: tests/test_ci_rca_signals_close_command.py
+    action: Create
+    purpose: >-
+      test_likely_resolved_command_names_closure_verdict: the LIKELY RESOLVED block's printed command carries
+      --closure-verdict satisfied and --closure-approval-ref.
+bundled_recommendations: [rec-3096]
+followon_recs: [rec-6381]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "An --update-rec into closed, declined or superseded without --closure-verdict exits 1 before any write, naming the flag."
+  - "A satisfied close with --verdict-run closes only on that run's holds record, re-checked by update_rec's acceptance gate against the census closing sha; any other verdict, or satisfied without a run, needs --closure-approval-ref."
+  - "The resolution records the verdict and its basis, and every printed or taught close command carries the flags."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-3096's acceptance (its grep and its node).
+    command: >-
+      grep -q 'closure_verdict' scripts/ops_portal/cli.py && bin/venv-python -m pytest
+      tests/ops_data_portal/test_cli.py::test_update_rec_close_requires_closure_verdict -q
+    expected: exit 0; red before (no closure_verdict in cli.py and no such node on main)
+    fix_if: the node fails; fix cli.py or closure_verdict.py, never the expectation
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: cli-close-names-its-basis
+  - step: 2
+    phase: pre-deploy
+    action: The rule's unit nodes and the printed-command nodes.
+    command: >-
+      bin/venv-python -m pytest tests/ops_data_portal/test_closure_verdict.py
+      "tests/ci_rca/test_trailer_refusal_next_step.py::test_recover_refusal_prints_approval_ref_basis"
+      "tests/ops_data_portal/test_ci_rca_propose_close.py::test_close_proposed_command_names_verdict_and_approval_ref"
+      "tests/test_ci_rca_signals_close_command.py::test_likely_resolved_command_names_closure_verdict" -q
+    expected: exit 0; red before (the module, the file and the nodes are absent on main)
+    fix_if: a node fails; fix the code, never the expected text
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: cli-close-basis-rules
+  - step: 3
+    phase: pre-deploy
+    action: Existing CLI, status-line, refusal, propose and relevance suites pass with the added flags.
+    command: >-
+      bin/venv-python -m pytest tests/ops_data_portal/test_cli.py tests/ops_data_portal/test_cli_status_lines.py
+      tests/ci_rca/test_trailer_refusal_next_step.py tests/ops_data_portal/test_ci_rca_propose_close.py
+      tests/test_rec_relevance.py tests/ci_rca/test_close_recs_from_trailer.py -q
+    expected: exit 0
+    fix_if: an existing node fails for a reason other than the new required flags; fix the code
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: these suites already run in the fast tier through their own registry entries; a shard would duplicate them
+  - step: 4
+    phase: pre-deploy
+    action: The contracts and orient.md teach the flags.
+    command: >-
+      grep -q "cli_close_basis:" docs/contracts/recommendation-relevance.yaml &&
+      grep -q "closure-verdict satisfied --verdict-run" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -q "closure-approval-ref" .claude/commands/orient.md
+    expected: exit 0; red before (none of the three on main)
+    fix_if: a grep fails; the wording is missing
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a text-presence probe on prose whose behaviour VP 1-2 guard (precedent PLAN-trailer-fallback-verdict-bound VP 3)
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and rebase and before the push (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/ops_portal/cli.py
+    behavior: a close with no closure verdict is refused before any write
+    verification_step: 1
+    test_selector: tests/ops_data_portal/test_cli.py::test_update_rec_close_requires_closure_verdict
+    red_green_expectation: red before (no such node or flag on main), green after
+  - source: scripts/ops_portal/closure_verdict.py
+    behavior: a satisfied close with a run passes the holds record and the census closing sha to update_rec
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_closure_verdict.py::test_satisfied_run_holds_passes_record_and_census_sha
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/ops_portal/closure_refusal.py
+    behavior: the recover-path hand close names the approval-ref basis
+    verification_step: 2
+    test_selector: tests/ci_rca/test_trailer_refusal_next_step.py::test_recover_refusal_prints_approval_ref_basis
+    red_green_expectation: red before (no basis flags printed on main), green after
+  - source: scripts/ops_portal/ci_rca_lifecycle.py
+    behavior: the refusal next step receives the run url
+    verification_step: 2
+    test_selector: tests/ci_rca/test_trailer_refusal_next_step.py::test_recover_refusal_prints_approval_ref_basis
+    red_green_expectation: red before, green after
+  - source: scripts/ops_data_portal.py
+    behavior: the close_proposed command names the verdict and an approval ref
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_ci_rca_propose_close.py::test_close_proposed_command_names_verdict_and_approval_ref
+    red_green_expectation: red before, green after
+  - source: scripts/preflight/ci_rca_signals.py
+    behavior: the LIKELY RESOLVED command names the verdict and an approval ref
+    verification_step: 2
+    test_selector: tests/test_ci_rca_signals_close_command.py::test_likely_resolved_command_names_closure_verdict
+    red_green_expectation: red before (file absent), green after
+  - source: docs/contracts/recommendation-relevance.yaml
+    behavior: the rule's contract home exists
+    verification_step: 4
+    command: >-
+      grep -q "cli_close_basis:" docs/contracts/recommendation-relevance.yaml &&
+      grep -q "closure-verdict satisfied --verdict-run" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -q "closure-approval-ref" .claude/commands/orient.md
+    red_green_expectation: red before, green after
+  - source: docs/contracts/ci-rca-lifecycle.yaml
+    behavior: manual_route teaches the basis flags
+    verification_step: 4
+    command: >-
+      grep -q "cli_close_basis:" docs/contracts/recommendation-relevance.yaml &&
+      grep -q "closure-verdict satisfied --verdict-run" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -q "closure-approval-ref" .claude/commands/orient.md
+    red_green_expectation: red before, green after
+  - source: .claude/commands/orient.md
+    behavior: the likely-resolved row teaches the basis flags
+    verification_step: 4
+    command: >-
+      grep -q "cli_close_basis:" docs/contracts/recommendation-relevance.yaml &&
+      grep -q "closure-verdict satisfied --verdict-run" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -q "closure-approval-ref" .claude/commands/orient.md
+    red_green_expectation: red before, green after
+constraints:
+  - "Decision 201 is not amended: update_rec still treats an absent record as a no-op (cl.2); the CLI supplies a record only for a satisfied close with --verdict-run, and update_rec's own gate re-checks it."
+  - "Decision 186 is not weakened: the closure_* flags and the artifact obligation are unchanged."
+  - "No machine closer, no update_rec signature and no Python caller of update_rec changes (rec-3999 pins them)."
+  - "scripts/rec_trailer_acceptance.py cmd_close is not edited (rec-5998, ws-ci-reform)."
+  - "No new CI job or step."
+context:
+  - "Build order: after rec-4770's build (closure_refusal's shared helper and manual_route case (1)) and rec-6379's build (the reader)."
+  - "Operator posture for closes no machine checks: card 2026-12-19 (cmsg_019GBYnhojQGNk2utARyFZJhQismsD7xgeq8kUtrzM6H86), recommended option 'record your chat OK as a reference'. PENDING at plan write; this plan follows the recommended option."
+  - "Approach and blind consult: /mnt/project-files/ci-red-closure/APPROACH-plan2.md and plan2-brief/ADVICE.md (Q2 siting: CLI helper, not update_rec; Q2 junit: a GitHub reader, rec-6379; Q4: machine closers a pinned residual in rec-3999)."
+  - "red_overlap at planning: blocked by two reds past their repair SLO, rec-6261 (103.7 h) and rec-6361 (31.2 h), both product_regression, shared files none. Deferral: this plan repairs neither and touches none of their files; Benjamin deferred rec-6361 on 2026-12-20; red_overlap is a build-start check (Decision 254), so the build re-runs it."
+  - "Unbuilt plans scoping the same files (plan_obligations at planning): PLAN-trailer-fallback-verdict-bound.yaml (rec-4770; ci-rca-lifecycle.yaml, ci_rca_lifecycle.py, closure_refusal.py; builds first, this plan depends on it), PLAN-ci-rca-taxonomy-split.yaml (ci-rca-lifecycle.yaml) and PLAN-preflight-reads-through-resolver.yaml (ci_rca_signals.py); whichever builds second rebases."
+  - "Graduated shards naming the edited test files are kept unchanged (their node ids survive; the close tests only gain flags): cli-repair-dependency-tokens-verb, portal-cli-dry-run-rejected-outside-purge, portal-cli-file-rec-risk-optional, portal-cli-update-rec-field-fidelity, status-line-cli-emitters, trailer-refusal-next-step."
+  - "Adjacent recs, not bundled: rec-3687 (the same LIKELY RESOLVED command also wants a --closure-artifact hint; whichever lands second keeps both), rec-6387 (closure_refusal helper flags keyword-only, after rec-4770's build), rec-3099 (re-pointing a closed rec's file field), rec-6381 (follow-on)."
+  - "Decision-scout round 1 FLAGS_FOUND. CITE: Decision 103, 201 (cl.2-3), 186 (cl.3, reversal condition (d)), 55, plus added 181 (cl.2) and 210 (cl.1, cl.3). CONTRADICT NOTE Decision 201 cl.2: the CLI's non-holds refusal looked like a second enforcement site; fixed (scope[0] names it a derived pre-check, update_rec the one enforcement site). CONTRADICT NOTE Decision 210 cl.1: a row-decidable rule held only in the CLI; fixed (scope[7] frames it as a CLI-interface rule and records the cl.3 exemption with reason and owner rec-3999, plus the Decision 181 per-surface statement). SPIRIT NOTE Decision 103: the approval reference is shape-checked only, so it is an attribution, not a verified approval; fixed in wording (unverified attribution, verification owned by rec-6347); the operator posture card stays the deciding input. Intent narrowed to CLI closes (Decision 269). Decisions triaged: 256 of 256. Roadmap items intersected: 13; CONFLICT: 0; RELATED: 13. Serves: NS.6 4/5."
+  - "Split (first, by the planner, 2026-12-20): rec-6379 (the reader) and rec-6381 (CLI --priority on a ci_rca rec must equal its derived priority; rec-3096's context names priority, but its acceptance tests only the close and the priority rule needs a row read this rule does not)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b299538fe7b887d2cc04600172fe57a29286a1090dc5af702548e879576f0cd8"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Tests per scope[10]-scope[15]; then closure_verdict.py and cli.py per scope[0]-scope[1]; run VP 1-2."
+  - "Printed commands per scope[2]-scope[6]; run VP 2-3."
+  - "Contracts per scope[7]-scope[8]; run VP 4."
+  - "Graduate VP 1 and VP 2 as command_exit_zero shards carrying their full commands."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): set implementation_declared: true; commit with Resolves: rec-3096; full gate; push; PR; code review on the final head; merge with Resolves: rec-3096 through scripts.session.merge_pr."
+  - "Report: what was implemented, verification results"
+rollback: Revert the build PR; the CLI returns to accepting a verdict-less close and the printed commands lose the flags.
