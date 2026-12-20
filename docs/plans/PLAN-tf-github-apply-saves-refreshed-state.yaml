@@ -1,0 +1,233 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: tf-github-apply-saves-refreshed-state
+intent: >-
+  Every terraform/github CI apply ends by saving a refresh of state taken by the apply App, and the operator can
+  dispatch the same approved apply job to save a refresh when only drift remains, so drift on unmanaged fields and on
+  objects an apply just created stops lingering in every later plan; real drift on a managed field still shows as a
+  planned change or a NOT_CONVERGED failure, never silently.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-tf-github-apply-saves-refreshed-state.yaml
+phase: >-
+  ad_hoc_rec: rec-6411 (Medium, ws-agents-in-github), step 2 of 3 of the zero-drift split of rec-6405 (Benjamin chose
+  the split 2026-12-20 18:18Z): rec-6410 names (merged #3151, 99e21c64) -> rec-6411 this -> rec-6412 known-gap list
+  and fail rule. terraform/github is CI-applied under T2.22 / Decision 248; no exit criterion closes here.
+closes_criteria: []
+cites: [dec:248]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ci/terraform_github_apply.sh
+    action: Modify
+    purpose: >-
+      After the gate check: apply plan.bin only when the check printed CHECKED (TF_GITHUB_APPLY_NOTHING no longer
+      exits early). Then, in every run that reached the check: terraform plan -refresh-only -input=false -no-color
+      -out=refresh.bin (step refresh-plan), show -json refresh.bin to a RUNNER_TEMP file (step refresh-show), run the
+      gate's refresh subcommand on it, and only when it prints TF_GITHUB_APPLY_REFRESH (not
+      TF_GITHUB_APPLY_REFRESH_NOTHING) terraform apply refresh.bin (step refresh-apply) and print
+      TF_GITHUB_APPLY_REFRESHED drift=N. Then the existing clean re-plan with -detailed-exitcode, CONVERGED or
+      NOT_CONVERGED. A gate refusal prints its marker and exits 1 before refresh-apply. refresh.bin and the refresh JSON
+      join the cleanup trap's rm list. The token, logging and quiet_run rules are unchanged.
+  - file: scripts/ci/terraform_github_apply_gate.py
+    action: Modify
+    purpose: >-
+      New subcommand refresh --plan-json P [--summary S]: reads a refresh-only plan JSON. Refuses (exit 1,
+      TF_GITHUB_APPLY_REFRESH_REFUSED <reason> <address>) when rows(plan) is non-empty (a refresh-only plan must carry
+      no resource change) or a resource_drift entry's actions include delete (a resource gone outside Terraform is
+      never dropped from state by a refresh; the operator handles it by hand). Otherwise prints
+      TF_GITHUB_APPLY_REFRESH_NOTHING when resource_drift is empty, else TF_GITHUB_APPLY_REFRESH drift=N, and appends
+      to the summary a table of each drifted address with its attribute names from plan_names_core.drift_rows (names
+      only, never values). Docstring lists the fourth subcommand. Unreadable JSON fails closed as the others do.
+  - file: .github/workflows/terraform-github-apply.yml
+    action: Modify
+    purpose: >-
+      workflow_dispatch gains input refresh_state (type boolean, default false, description: ask for the apply
+      approval even when the preview finds no change, so the apply job saves refreshed state). The preview's gate step
+      takes it through env REFRESH_STATE and counts it as a dispatch input (dispatched=true when it is "true"), so
+      has_changes is true and the apply job asks for the usual tf-gated-apply approval. Header comment: the apply job
+      ends by saving a refresh-only plan's state before its clean re-plan, and refresh_state is the heal for drift-only
+      previews. No other key, job, permission or step changes.
+  - file: tests/test_terraform_github_apply_script.py
+    action: Modify
+    purpose: >-
+      The terraform stub tells plan -refresh-only -out=refresh.bin (refresh-plan) from plan -out=plan.bin, shows
+      TF_STUB_REFRESH_PLAN for refresh.bin (default {"resource_changes": [], "resource_drift": []}) and logs apply
+      refresh.bin as refresh-apply. New node test_apply_persists_refreshed_state_before_the_clean_replan (rec-6411's
+      acceptance): with one drift entry the calls run plan-out, show, apply, refresh-plan, show, refresh-apply, replan
+      in that order and stdout ends TF_GITHUB_APPLY_REFRESHED drift=1 then TF_GITHUB_APPLY_CONVERGED. Further nodes: an
+      empty admin plan with drift saves the refresh and re-plans without applying plan.bin; no drift skips
+      refresh-apply but still re-plans; a refused refresh plan (a delete drift) never runs refresh-apply and revokes;
+      refresh-plan and refresh-apply failures stop with TF_GITHUB_APPLY_TERRAFORM_FAILED and revoke. The existing
+      order and empty-plan nodes are updated to the new sequence; the confinement assertions also cover refresh.bin.
+  - file: tests/test_terraform_github_apply_refresh.py
+    action: Create
+    purpose: >-
+      Unit nodes for the gate's refresh subcommand (no drift, drift with names and a sentinel value absent from stdout
+      and summary, a resource change refused, a delete drift refused, unreadable JSON) and one workflow node: the
+      dispatch input refresh_state is boolean with default false, reaches the preview's gate step only through env
+      REFRESH_STATE, and running that step's dispatched computation with REFRESH_STATE=true and no other input sets
+      dispatched=true (false when unset). A new file because tests/test_terraform_github_apply_gate.py is at about
+      470 of 500 SLOC.
+bundled_recommendations: [rec-6411]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    None new: github-settings-apply already reads and writes terraform/github's state and lock (Decision 248 cl.4,
+    validate_github_settings_apply _APPLY_GRANTS), which a refresh-only apply needs. No IAM, role, Environment or
+    terraform/github resource changes.
+acceptance_criteria:
+  - >-
+    rec-6411's acceptance holds: bin/venv-python -m pytest
+    tests/test_terraform_github_apply_script.py::test_apply_persists_refreshed_state_before_the_clean_replan -q
+  - The apply fence, gate, script and report suites pass (VP 2).
+  - >-
+    After the merge, an operator-approved dispatch with refresh_state=true runs the apply job to a saved refresh (or
+    REFRESH_NOTHING) and TF_GITHUB_APPLY_CONVERGED (VP 4), and the next preview's drift rows are recorded (VP 5).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new nodes pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_terraform_github_apply_script.py::test_apply_persists_refreshed_state_before_the_clean_replan
+      tests/test_terraform_github_apply_refresh.py -q
+    expected: exit 0, every selected node passes
+    fix_if: a node fails or is missing; fix the source or create the node, never loosen an assertion (Decision 235)
+    hermetic: true
+    expected_literals: ["passed"]
+    graduation: graduate
+    graduation_check_id: tf-github-apply-saves-refreshed-state-units
+  - step: 2
+    phase: pre-deploy
+    action: The suites over the apply script, gate, workflow fence and report pass.
+    command: >-
+      bin/venv-python -m pytest tests/test_terraform_github_apply_script.py tests/test_terraform_github_apply_gate.py
+      tests/test_terraform_github_apply_refresh.py tests/checks/ci_guards/test_validate_github_settings_apply.py
+      tests/checks/ci_guards/test_validate_trusted_plan_environment.py tests/test_terraform_github_pr_plan.py
+      tests/test_plan_names_core.py -q
+    expected: exit 0, no failures
+    fix_if: an existing node fails; fix the source, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites; the durable cover is the full tier (VP 3) and VP 1's shard
+  - step: 3
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      a whole full-tier run; graduate steps may not invoke scripts.validate (recursion refusal), and VP 1 carries the
+      durable regression
+  - step: 4
+    phase: post-deploy
+    action: >-
+      Benjamin dispatches terraform-github-apply from main with refresh_state=true and approves its tf-gated-apply job
+      (an admin step: his approval of that run, named here). Read the apply job's log.
+    command: >-
+      : "${RUN_ID:?set RUN_ID to the refresh_state dispatch run}" && J=$(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/jobs?per_page=20" --jq '.jobs[] | select(.name == "apply") | .id')
+      && L=$(gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs) && printf '%s\n' "$L" | grep -oE
+      'TF_GITHUB_APPLY_(CHECKED|NOTHING|REFRESH_NOTHING|REFRESHED|REFRESH_REFUSED|CONVERGED|NOT_CONVERGED|TERRAFORM_FAILED)[^\r]*'
+      && printf '%s\n' "$L" | grep -q TF_GITHUB_APPLY_CONVERGED && printf '%s\n' "$L" | grep -qE
+      'TF_GITHUB_APPLY_(REFRESHED|REFRESH_NOTHING)'
+    expected: >-
+      exit 0; the log shows TF_GITHUB_APPLY_NOTHING (or CHECKED if a change was pending), then either
+      TF_GITHUB_APPLY_REFRESHED drift=N or TF_GITHUB_APPLY_REFRESH_NOTHING, then TF_GITHUB_APPLY_CONVERGED. The markers,
+      N and the summary's drifted names are recorded in docs/plans/proof/tf-github-apply-saves-refreshed-state.yaml.
+    fix_if: >-
+      REFRESH_REFUSED - read its reason and address (a resource deleted outside Terraform goes to the operator by hand);
+      TERRAFORM_FAILED step=refresh-plan or refresh-apply - read the failure class, file a rec, never retry blind;
+      NOT_CONVERGED - a managed field changed; report it to Benjamin, never accept it into state.
+    hermetic: false
+    after_merge: true
+    after_merge_reason: The refresh-only apply runs only in the post-merge apply job behind the operator's approval.
+    after_merge_due_days: 3
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Read the drift line of the first terraform-github-apply preview that starts after VP 4's run (a push or dispatch
+      from main) and compare it with run 50681216674's rows.
+    command: >-
+      : "${NEXT_RUN_ID:?set NEXT_RUN_ID to the first terraform-github-apply run after VP 4}" && J=$(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$NEXT_RUN_ID/jobs?per_page=20" --jq '.jobs[] | select(.name == "preview")
+      | .id') && L=$(gh api repos/otl-labs/ontheloop/actions/jobs/$J/logs) && printf '%s\n' "$L" | grep -o
+      'TF_GITHUB_PLAN_REPORT .*' && (printf '%s\n' "$L" | grep -o 'Drift detected outside Terraform: .*' || echo
+      drift_line=none)
+    expected: >-
+      exit 0; the machine line and the drift line (or drift_line=none) are recorded in the proof file. Expected
+      (inferred, not proven): only github_repository.this (merge-settings names) and
+      github_repository_ruleset.main_protection (bypass_actors, etag) remain, because they drift right after every
+      apply and so come from what the read-only plan App can read, not from stale state; rec-6407 owns the ruleset row
+      and rec-6412 files the repository row's removal rec. Any other row still present is a heal this plan failed to
+      give, and the proof session files a rec for it.
+    fix_if: >-
+      an address other than those two is listed - read its names, check VP 4 saved a refresh, file a rec naming the
+      address and names.
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Needs a read-only preview that runs after VP 4's saved refresh.
+    after_merge_due_days: 7
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/ci/terraform_github_apply.sh
+    behavior: every apply run saves a refresh-only plan's state before its clean re-plan, and skips it when nothing drifted
+    verification_step: 1
+    test_selector: tests/test_terraform_github_apply_script.py::test_apply_persists_refreshed_state_before_the_clean_replan
+    red_green_expectation: red before (main runs no refresh-plan or refresh-apply), green after
+  - source: scripts/ci/terraform_github_apply_gate.py
+    behavior: refresh refuses a resource change or a delete drift and reports drifted names only
+    verification_step: 1
+    test_selector: tests/test_terraform_github_apply_refresh.py
+    red_green_expectation: red before (no refresh subcommand, argparse exit 2), green after
+  - source: .github/workflows/terraform-github-apply.yml
+    behavior: a refresh_state dispatch asks for the apply approval even when nothing would change
+    verification_step: 1
+    test_selector: tests/test_terraform_github_apply_refresh.py
+    red_green_expectation: red before (no refresh_state input), green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The apply job handles one Terraform root per run and takes no items from a source; this change adds one state
+    refresh to that run.
+constraints:
+  - "Decision 248 cl.3: the apply still applies only reviewed changes; a refresh-only plan carries no resource change (the gate refuses one that does), and the run still re-plans and fails unless clean."
+  - "Real drift on a managed field is never silently accepted: in a no-change run it cannot occur (it would plan as an update), and after an apply the clean re-plan catches it as NOT_CONVERGED."
+  - "Names only, never values (Decision 238 cl.4; public repository, Decision 290 cl.2): the refresh summary uses plan_names_core.drift_rows."
+  - "No new credential or permission: the read-only plan App stays read-only and the preview stays -lock=false; only the apply job, behind tf-gated-apply, writes state."
+  - "Never edit terraform/github, terraform/github/CLAUDE.md (gated wording), plan_names_core.py, the report, terraform-github-plan.yml or validate_github_settings_apply.py; rec-6412 owns the known-gap list and fail rule."
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Design inputs: rec-6411 context (names from rec-6410 VP 4, run 50681216674); blind consult /mnt/project-files/zero-drift-tf-github/advisor-brief/ADVICE.md (F2: refresh-only apply after the apply, before the clean re-plan; a gated refresh-only dispatch for no-change drift)."
+  - "Why the standing rows will not clear (inferred): applying a saved plan already saves the plan-time refresh (pypi's row cleared after the unrelated 2026-12-20 17:36Z apply), yet the repository merge-settings row and the ruleset row appear right after every apply since 2026-10-16. So the read-only plan App reads those fields differently from the apply App (proven for bypass_actors, rec-6407). VP 5 records it."
+  - "Post-create rows: an apply writes a created object's state from the create response; the next read differs until another apply (six cycles 2026-11-07..12-20). The in-apply refresh re-reads it with the apply App; whether GitHub settles within seconds is unproven until VP 5 or the next creating apply."
+  - "Decision-scout: pending (round 1)."
+  - "Graduated shard terraform-github-apply-script (node_id tests/test_terraform_github_apply_script.py, the whole file) is kept unchanged: the file stays and its updated nodes run under it; the new nodes also join this plan's own shard (VP 1)."
+  - "Code-owned: terraform_github_apply.sh, terraform_github_apply_gate.py and the workflow are in .github/CODEOWNERS and validate_github_settings_apply OWNED, so the build merge needs Benjamin's word on the final diff."
+  - "VP 4 is an admin step: Benjamin dispatches and approves; auto mode refused an agent dispatch of this workflow on 2026-12-20."
+  - "red_overlap 2026-12-20 (main 99e21c64): blocked by halt rule 1, slo_breached rec-6261 (transcript ingest accounting; fixed #3081 and proven #3140, closure awaits a full-tier main run) and rec-6361 (telemetry arrival red); this plan bundles neither and shares no file with them. Deferral: the plan PR proceeds; the build defers rec-6361 under Benjamin's standing 2026-12-20 00:03Z ruling, re-runs red_overlap --plan before starting, and asks the coordinator about rec-6261 if it still blocks (Decision 226, red-main-recovery.yaml slo_clock)."
+  - "rec-6412 (after this build) names this plan's refresh_state dispatch in its failure message as the heal for drift-only previews."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/test_terraform_github_apply_script.py and tests/test_terraform_github_apply_refresh.py -- add the nodes; run each red against main first.
+  - scripts/ci/terraform_github_apply_gate.py -- the refresh subcommand as scope says.
+  - scripts/ci/terraform_github_apply.sh -- apply only on CHECKED, then refresh-plan, refresh-show, gate refresh, refresh-apply when drift, then the clean re-plan.
+  - .github/workflows/terraform-github-apply.yml -- refresh_state input, REFRESH_STATE env on the gate step, dispatched computation, header comment.
+  - ontheloop/verification_registry/entries/tf-github-apply-saves-refreshed-state-units.yaml -- the graduate shard for VP 1 (sanctioned path, no scope row).
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the build commit; applies stop saving a refresh and refresh_state disappears. State saved by a refresh needs
+  no rollback: it holds what GitHub reported, and the next plan reads GitHub again.
