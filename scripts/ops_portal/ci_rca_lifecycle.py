@@ -18,7 +18,6 @@ import logging
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from scripts.checks.verification import proof_file
@@ -31,6 +30,7 @@ from scripts.ops_portal.closure_refusal import (
     report_closure_refusal,
     report_transport_error,
 )
+from scripts.ops_portal.inactivity_predicate import is_inactive  # noqa: F401 -- re-exported for the sweep and tests
 from scripts.ops_portal.trailer_closure_gate import merge_leg_refuses
 from scripts.paths import current
 
@@ -62,10 +62,6 @@ _CLASSIFY_REGRESSION = "regression"
 
 # Flake escalation: a chain reaching this length is a recurring flake, not a fresh incident.
 _FLAKE_CHAIN_LENGTH = 3
-
-# Timestamp-based inactivity-close bounds (purely deterministic; Decision 103 boundary).
-_INACTIVITY_WINDOW_DAYS = 30
-_INACTIVITY_MIN_AGE_DAYS = 14
 
 
 @dataclass(frozen=True)
@@ -323,45 +319,6 @@ def check_flake_escalation(fingerprint: str, profile: Optional[str] = None) -> b
     """True when the fingerprint's chain has reached (or exceeds) the flake-escalation length --
     the caller should tag flaky + quarantine instead of filing another fresh critical."""
     return len(resolve_chain(fingerprint, profile=profile)) >= _FLAKE_CHAIN_LENGTH
-
-
-def is_inactive(
-    context_v2_json: dict,
-    created_timestamp: str,
-    *,
-    inactivity_window_days: int = _INACTIVITY_WINDOW_DAYS,
-    min_age_days: int = _INACTIVITY_MIN_AGE_DAYS,
-    now: Optional[datetime] = None,
-) -> bool:
-    """Purely TIMESTAMP-based deterministic inactivity predicate (Decision 103 boundary: a
-    recorded proof licenses a direct close, no run-history data source needed).
-
-    True iff BOTH: (a) last_seen (falling back to created_timestamp) is older than
-    `inactivity_window_days`, AND (b) the rec's created-age is >= `min_age_days`. Both bounds
-    must hold -- a rec that is merely old-since-last-seen but was only just created stays open
-    (the age floor guards against closing something that never had a chance to recur yet).
-    """
-    reference = now if now is not None else datetime.now(timezone.utc)
-    last_seen_raw = context_v2_json.get("last_seen") or created_timestamp
-    last_seen = _parse_ts(last_seen_raw)
-    created = _parse_ts(created_timestamp)
-    if last_seen is None or created is None:
-        return False
-    inactive_enough = (reference - last_seen) > timedelta(days=inactivity_window_days)
-    old_enough = (reference - created) >= timedelta(days=min_age_days)
-    return inactive_enough and old_enough
-
-
-def _parse_ts(raw: str) -> Optional[datetime]:
-    if not raw:
-        return None
-    try:
-        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
 
 
 # --- escape-attribution (Decision 135 selection-manifest diff) -----------------------------
