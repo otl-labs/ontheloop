@@ -38,7 +38,8 @@ scope:
     branch as today.'
 - file: bin/sync-terraform-assets.sh
   action: Modify
-  purpose: 'Mirror mode only: before the first aws call, PROFILE comes from `bin/venv-python -m scripts.aws_identity profile-name
+  purpose: 'Mirror mode only: after the `: >"$LOG_FILE.new"` line (so finish_failure''s mv has a file) and before NAMESPACES
+    and sync_mirror, PROFILE comes from `bin/venv-python -m scripts.aws_identity profile-name
     --pinned` (stderr to ERR_FILE). A non-zero exit, a missing venv or an empty name ends the run through finish_failure with
     a new class NO_PROFILE and makes no aws call; never a literal fallback and never a profile-less call. aws s3 sync passes
     --profile "$PROFILE". Header line 5 names the pinned configured profile (clouds.aws.profile; AWS_PROFILE ignored). --tfvars
@@ -52,15 +53,17 @@ scope:
 - file: tests/settings/test_aws_profile_setting.py
   action: Modify
   purpose: 'Two nodes in the chain''s module. test_profile_row_resolved_through_the_loader (rec-6317''s acceptance): the live row
-    reads status resolved and current_home equals the source path load(env={}) reports for clouds.aws.profile on the checkout,
-    whose winning layer is project_file and whose value is non-empty. test_no_bash_reader_holds_the_profile_name: the configured
+    reads status resolved and current_home equals the project_file layer''s source for clouds.aws.profile under load(env={})
+    on the checkout, made relative to the project root (Path(source).relative_to(root); Resolved.source is absolute), with
+    winning layer project_file and a non-empty value. test_no_bash_reader_holds_the_profile_name: the configured
     name (read through load, never retyped) appears in neither .claude/hooks/session_start_aws.sh nor bin/sync-terraform-assets.sh
     as a :- default or a --profile operand.'
 - file: tests/test_aws_identity.py
   action: Modify
   purpose: 'New nodes: test_profile_name_prints_the_resolved_name (AWS_PROFILE set -> that name on stdout);
     test_profile_name_pinned_prints_the_pinned_name (pinned_profile patched to a fixture name while AWS_PROFILE names another
-    -> the fixture name); test_profile_name_failure_prints_the_class_only (AdminProfileRefused -> exit 1, stderr names the class,
+    -> the fixture name); test_profile_name_none_prints_an_empty_line (resolver returns None -> stdout is one empty line, exit 0);
+    test_profile_name_failure_prints_the_class_only (AdminProfileRefused -> exit 1, stderr names the class,
     stdout empty).'
 - file: tests/hooks/test_session_start_aws.py
   action: Modify
@@ -78,6 +81,7 @@ scope:
     and fails only the -c mask call.'
 bundled_recommendations:
 - rec-6329
+- rec-6317
 followon_recs: []
 infrastructure_dependencies:
 - 'None: no Terraform, IAM or Lambda-packaged file (scripts/aws_identity.py is in no Lambda manifest; scripts/aws_profile.py
@@ -96,7 +100,8 @@ verification_plan:
   action: The acceptance node, the new nodes and the changed existing nodes pass, each named by node selector.
   command: bin/venv-python -m pytest tests/settings/test_aws_profile_setting.py::test_profile_row_resolved_through_the_loader
     tests/settings/test_aws_profile_setting.py::test_no_bash_reader_holds_the_profile_name tests/test_aws_identity.py::test_profile_name_prints_the_resolved_name
-    tests/test_aws_identity.py::test_profile_name_pinned_prints_the_pinned_name tests/test_aws_identity.py::test_profile_name_failure_prints_the_class_only
+    tests/test_aws_identity.py::test_profile_name_pinned_prints_the_pinned_name tests/test_aws_identity.py::test_profile_name_none_prints_an_empty_line
+    tests/test_aws_identity.py::test_profile_name_failure_prints_the_class_only
     tests/hooks/test_session_start_aws.py::test_reports_session_user tests/hooks/test_session_start_aws.py::test_hook_labels_the_resolved_profile
     tests/test_sync_terraform_assets.py::test_mirror_sync_runs_as_platform_dev_whatever_the_ambient_profile tests/test_sync_terraform_assets.py::test_no_profile_makes_no_aws_call
     tests/test_sync_terraform_assets.py::test_admin_profile_in_a_settings_layer_makes_no_aws_call tests/test_sync_terraform_assets.py::test_error_line_withheld_when_the_shared_mask_is_unavailable
@@ -147,6 +152,11 @@ test_obligations:
   test_selector: tests/test_aws_identity.py::test_profile_name_pinned_prints_the_pinned_name
   red_green_expectation: red before (no profile-name subcommand), green after
 - source: scripts/aws_identity.py
+  behavior: no resolved profile prints one empty line and exits 0 (the default chain)
+  verification_step: 1
+  test_selector: tests/test_aws_identity.py::test_profile_name_none_prints_an_empty_line
+  red_green_expectation: red before (no profile-name subcommand), green after
+- source: scripts/aws_identity.py
   behavior: a resolution failure prints the class only and exits 1
   verification_step: 1
   test_selector: tests/test_aws_identity.py::test_profile_name_failure_prints_the_class_only
@@ -184,7 +194,8 @@ constraints:
   src/**).
 - Leave bin/setup-cloud-env.sh (pasted into the environment's setup field), the agent_platform_admin name in --tfvars mode and
   in session_start_terraform_assets.sh (its home is protected-actions.yaml admin_profiles), the user/agent-platform-session grep,
-  the bucket name, emitted command strings and prose (AGENTS.md, rec-6330) alone.
+  the bucket name, and command strings emitted in prose surfaces (AGENTS.md and the other rec-6330 files) alone; the hook''s
+  own rerun hint is in scope.
 - Never weaken an assertion to pass (Decision 235); the argv and ambient-profile rewrites are planned changes.
 context:
 - 'Decision scout r1 FLAGS_FOUND (fp v1:8052ceba). CITE 224, 235, 256, 301. Decisions triaged: 256 of 256. Roadmap items intersected:
@@ -230,8 +241,8 @@ execution_steps:
 - 'Tests: the acceptance node, the bash-literal node, the new nodes and the planned-change rewrites.'
 - 'Execute the Verification Plan steps 1 and 2; loop until pass (Decision 55).'
 - Full tier per handoff_policy; code review on the final head (verdict lane per gates.code_reviewer.verdict_source); Benjamin's
-  final-diff OK for the hook; merge under the coordinator's standing authorisation. Resolves rec-6329 on the build merge;
-  rec-6317 then closes on its acceptance node.
+  final-diff OK for the hook; merge under the coordinator's standing authorisation. The squash body carries the Resolves trailer for rec-6329 and rec-6317 on the
+  build merge (rec-6317's acceptance node lands here and every other child has closed by then).
 - 'Report: what was implemented, verification results'
 rollback: Revert the build commit; the bash readers hold the literal again and the row reads open.
 gate_rounds:
@@ -239,3 +250,16 @@ gate_rounds:
   round: 1
   verdict: FLAGS_FOUND
   scout_input_fingerprint: v1:8052cebac04a008376a02f2becc9c04972731f98c335a373817cddb0cb2dc6eb
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/156064708393
+  blocking: 1
+  nits: 5
+  findings:
+  - {id: '12k:bundled_recommendations', severity: blocking, origin: mechanical, anchor: bundled_recommendations, subject: 'rec-6317 bundled; execution step names Resolves rec-6329, rec-6317', disposition: fixed}
+  - {id: '5d:scope[tests/settings/test_aws_profile_setting.py].purpose', severity: nit, origin: judgement, anchor: 'scope[tests/settings/test_aws_profile_setting.py].purpose', subject: 'Compare current_home with the source made relative to the root', disposition: fixed}
+  - {id: '5d:verification_plan[1]', severity: nit, origin: judgement, anchor: 'verification_plan[1]', subject: 'Empty-result node added and named in step 1', disposition: fixed}
+  - {id: '6:cites', severity: nit, origin: judgement, anchor: cites, subject: 'Cite rec-6326''s Decision after its build (context already says re-scout)', disposition: build-note}
+  - {id: '5d:scope[bin/sync-terraform-assets.sh].purpose', severity: nit, origin: judgement, anchor: 'scope[bin/sync-terraform-assets.sh].purpose', subject: 'Profile read placed after the LOG_FILE.new line', disposition: fixed}
+  - {id: '5c:constraints[3]', severity: nit, origin: judgement, anchor: 'constraints[3]', subject: 'Constraint covers prose surfaces; the hook rerun hint is in scope', disposition: fixed}
