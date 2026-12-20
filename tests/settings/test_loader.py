@@ -82,8 +82,8 @@ def test_precedence_flag_over_env_over_file(fixture_project: Path) -> None:  # n
     _clone(fixture_project, "ports: {ops_verbs: {function_url: {transport: function_url}}}\n")
     assert load(env={}).get(key).layer == "clone_file"
     (fixture_project / "ontheloop" / ".local" / "config.yaml").unlink()
-    with pytest.raises(SettingsError, match="ports.ops_verbs.function_url.transport"):
-        load(env={}).get(key)
+    got = load(env={}).get(key)
+    assert (got.value, got.layer) == ("function_url", "built_in_default")
 
     advisory = "gates.plan_critic.advisory_runs"
     assert load(env={}).get(advisory).layer == "built_in_default"

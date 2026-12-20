@@ -5,7 +5,9 @@ Fails on: a parse or unknown-key error; a ledger row whose unit or source is out
 row without analog jobs or an assumed row without job_minutes_per_unit; a queue, analog or live_signal workflow path that
 does not exist under .github/workflows/, or a job name (other than "*") the workflow does not define (the API reports the
 display name, so a job declaring name: other than its id fails too); an item id that is neither rec-NNNN nor a tier_item
-in the roadmap or its archive; a slot_demand threshold at or above the cap; duplicate ledger ids; an alarm source not
+in the roadmap or its archive; a slot_demand threshold at or above the cap, or a cap that is absent or invalid (the setting
+ports.verdict_plane.github_actions.concurrent_job_cap in ontheloop/project.yaml: an absent key, a non-integer, an unparseable
+file, an unreadable registry or a missing project root each yield the one finding); duplicate ledger ids; an alarm source not
 registered in config/agent/data_quality/source_registry.yaml.
 """
 
@@ -18,7 +20,14 @@ import yaml
 from pydantic import ValidationError
 
 from scripts.checks import _common, registry
-from scripts.ci.actions_capacity_contract import CONTRACT_BASENAME, Contract, JobRef, load_contract
+from scripts.ci.actions_capacity_contract import (
+    CAP_SETTING,
+    CONTRACT_BASENAME,
+    Contract,
+    JobRef,
+    concurrent_job_cap,
+    load_contract,
+)
 from scripts.paths import role_rel
 
 _CHECK_LABEL = "Actions capacity contract"
@@ -72,8 +81,11 @@ def _registered_sources(root: Path) -> set[str]:
 
 def _findings(contract: Contract, root: Path) -> list[str]:
     findings: list[str] = []
-    if contract.trigger.slot_demand.threshold >= contract.cap.concurrent_jobs:
-        findings.append("trigger.slot_demand.threshold is at or above cap.concurrent_jobs")
+    cap = concurrent_job_cap(root)
+    if cap is None:
+        findings.append(f"the concurrent-job cap is absent or invalid: set {CAP_SETTING} in ontheloop/project.yaml")
+    elif contract.trigger.slot_demand.threshold >= cap:
+        findings.append(f"trigger.slot_demand.threshold is at or above the cap setting {CAP_SETTING}")
     ids = [r.id for r in contract.ledger.rows]
     findings += [f"duplicate ledger id {i}" for i in sorted({i for i in ids if ids.count(i) > 1})]
     known = _item_ids(root)

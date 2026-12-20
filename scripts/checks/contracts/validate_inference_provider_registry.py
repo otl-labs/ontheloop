@@ -124,7 +124,7 @@ def _project_file_findings(failed: list[str], target_dir: Path, project_configur
     if isinstance(project, dict) and "capability_class" in project:
         failed.append(
             f"Inference-provider registry: capability_class leg: {path} sets project.capability_class while the rows' "
-            "current_home is null; T4.24 c16 moves the reader first"
+            "current_home is null; T4.40 c33 moves the reader first"
         )
 
 
