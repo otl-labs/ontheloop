@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # SessionStart capture pin hook (PLAN-telemetry-capture-hooks rule HK-2; rule PV-1 of PLAN-telemetry-capture-producer-fixes).
 #
-# Registered as `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_log_turn.sh" --project-ref=<ref>` on every
-# SessionStart source (startup, resume, clear, compact, fork). Its exit-0 stderr line makes Claude Code record a
-# SessionStart hook attachment whose stderr carries the checkout facts line (rule PV-1) and, for exactly one well-formed
-# --project-ref flag, a second 'capture pin project_ref=<ref>' line (rule PW-1, read by rule P-2): Claude Code 2.1.317
-# records a label instead of the command in cloud sessions, so the parser reads the stderr, never the command field.
+# Registered as `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_log_turn.sh"` on every SessionStart source (startup,
+# resume, clear, compact, fork). Its exit-0 stderr line makes Claude Code record a SessionStart hook attachment whose stderr
+# carries the checkout facts line (rule PV-1) and, when ontheloop/project.yaml holds a well-formed project.ref, a second
+# 'capture pin project_ref=<ref>' line (rule PW-1, read by rule P-2): Claude Code 2.1.317 records a label instead of the
+# command in cloud sessions, so the parser reads the stderr, never the command field. The ref is read by
+# scripts/settings/read_setting.py (stdlib, exit 2 is a definitive no); an old --project-ref argument is ignored. The
+# interpreter is bin/venv-python, then python3, then python: SessionStart can run before the venv exists (bin/venv-python
+# then exits 1), the one pre-venv exception to the bin/venv-python rule.
 # src/turn_capture/transcript.py's project_ref_pin and src/turn_capture/provenance.py read them from that attachment.
 # It reads no stdin, writes no file, never refreshes or locks the git index and never starts a capture pass, so a fork is
 # first captured only after its own fork attachment exists. Nothing on stdout (that becomes context). Exits 0 on every path.
@@ -99,12 +102,22 @@ if [[ -n "$repo" ]] && command -v git >/dev/null 2>&1; then
 fi
 ref_re='^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$'
 ref_line=""
-refs=()
-for arg in "$@"; do
-    if [[ "$arg" == --project-ref=* ]]; then refs+=("${arg#--project-ref=}"); fi
-done
-if [[ "${#refs[@]}" -eq 1 && "${refs[0]}" =~ $ref_re ]]; then
-    ref_line="[session_start_log_turn] capture pin project_ref=${refs[0]}"
+ref_value=""
+read_ref() {
+    local candidate out rc
+    for candidate in "$repo/bin/venv-python" python3 python; do
+        if [[ "$candidate" != /* ]]; then candidate="$(command -v "$candidate" 2>/dev/null)" || continue; fi
+        [[ -x "$candidate" ]] || continue
+        out="$(bounded "$candidate" -I "$repo/scripts/settings/read_setting.py" "$repo/ontheloop/project.yaml" project.ref 2>/dev/null)"
+        rc=$?
+        if ((rc == 0)); then ref_value="$out"; return 0; fi
+        if ((rc == 2)); then return 0; fi
+    done
+    return 0
+}
+if [[ -n "$repo" ]]; then read_ref; fi
+if [[ "$ref_value" =~ $ref_re ]]; then
+    ref_line="[session_start_log_turn] capture pin project_ref=${ref_value}"
 fi
 {
     printf '%s\n' "[session_start_log_turn] capture pin checkout=${checkout} base=${base} dirty=${dirty}"

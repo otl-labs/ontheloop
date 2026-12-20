@@ -77,11 +77,12 @@ def test_gating_keeps_what_the_capture_parser_reads() -> None:
             assert not token.strip("\"'").endswith((".py", ".sh")), token
     for _, command in _commands(_settings()["hooks"]):
         assert hook_name({"command": mod.gated(command)}) == hook_name({"command": command})
-    pin = next(c for e, c in _commands(_settings()["hooks"]) if e == "SessionStart" and "--project-ref=" in c)
+    pin = next(c for e, c in _commands(_settings()["hooks"]) if e == "SessionStart" and "session_start_log_turn" in c)
     assert '"$CLAUDE_PROJECT_DIR/.claude/hooks/' in pin
     attachment = {"type": "hook_success", "hookName": "SessionStart:startup", "hookEvent": "SessionStart"}
     record: dict[str, Any] = {"type": "attachment", "uuid": "h1", "timestamp": "2026-01-01T00:00:00.000Z"}
-    record["attachment"] = {**attachment, "command": mod.gated(pin)}
+    ref_stderr = "[session_start_log_turn] capture pin project_ref=ontheloop\n"
+    record["attachment"] = {**attachment, "command": mod.gated(pin), "stderr": ref_stderr}
     prompt = {"type": "user", "uuid": "u1", "timestamp": "2026-01-01T00:00:01.000Z", "message": {"content": "hi"}}
     body = "".join(json.dumps(r) + "\n" for r in (record, prompt))
     assert project_ref_pin(MemTree({f"{SID}.jsonl": body})) == "ontheloop"

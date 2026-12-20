@@ -383,3 +383,23 @@ def _stage_put_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(keyed_run, "assume_role", refuse)
     seen.clear()
     assert keyed_run.stage_put({}, "r", "b", "k", b"x", "P") == "assume" and not seen
+
+
+def test_project_ref_reads_the_settings_file(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / "ontheloop").mkdir(parents=True)
+    (root / ".claude").mkdir()
+    (root / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {"hooks": {"SessionStart": [{"hooks": [{"command": "bash x/session_start_log_turn.sh --project-ref=flag/ref"}]}]}}
+        )
+    )
+    project = root / "ontheloop" / "project.yaml"
+    project.write_text("schema_version: 1\nclouds:\n  aws:\n    region: eu-west-2\n", encoding="utf-8")
+    assert keyed_run.project_ref(root) is None
+    project.write_text("schema_version: 1\nproject:\n  ref: example/project\n", encoding="utf-8")
+    assert keyed_run.project_ref(root) == "example/project"
+    project.write_text("schema_version: 1\nproject:\n  ref: has space\n", encoding="utf-8")
+    assert keyed_run.project_ref(root) is None
+    project.write_text("schema_version: 1\nproject: [\n", encoding="utf-8")
+    assert keyed_run.project_ref(root) is None
