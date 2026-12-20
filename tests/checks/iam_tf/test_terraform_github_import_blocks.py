@@ -54,7 +54,13 @@ _GATED_ENVS_MAIN_ONLY_REASON = (
     "created by the approved terraform-github-apply.yml dispatch naming it in gate_change"
     " (PLAN-pypi-and-gated-apply-environments, VP 6); the remote object does not exist before it"
 )
+_AGENT_COLLABORATOR_REASON = (
+    "created by the approved terraform-github-apply.yml dispatch naming it in gate_change "
+    "(PLAN-agent-own-github-login, VP 11); the remote object does not exist before it"
+)
+
 EXEMPT: dict[str, str] = {
+    "github_repository_collaborator.agent": _AGENT_COLLABORATOR_REASON,
     "github_repository_environment_deployment_policy.tf_gated_apply_main": _GATED_ENVS_MAIN_ONLY_REASON,
     "github_repository_environment_deployment_policy.pypi_main": _GATED_ENVS_MAIN_ONLY_REASON,
     "github_repository_environment.approved_text": _APPROVED_TEXT_REASON,
