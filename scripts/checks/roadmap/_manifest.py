@@ -189,6 +189,9 @@ ENTRIES: tuple[Entry, ...] = (
         attr="validate_plan_scope_closure",
         pre=True,
         pre_globs=(
+            "scripts/test_coverage_checker.py",
+            "scripts/checks/misc/coverage_baseline.py",
+            "scripts/checks/_process_group.py",
             "scripts/checks/_decision_chain.py",
             "docs/plans/**",
             "docs/contracts/plan-obligations.yaml",

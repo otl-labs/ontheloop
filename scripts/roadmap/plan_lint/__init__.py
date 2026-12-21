@@ -66,6 +66,8 @@ _DISPATCH: dict[str, Callable[[Ctx], list[str]]] = {
     "accounting_baseline_strike": companions.accounting_baseline_strike,
     "class_d_amendment_entry": companions.class_d_amendment_entry,
     "registry_shard_disposition": companions.registry_shard_disposition,
+    "coverage_home_missing": companions.coverage_home_missing,
+    "coverage_home_unscoped": companions.coverage_home_unscoped,
     "size_headroom": headroom.size_headroom,
     "unbuilt_same_file": headroom.unbuilt_same_file,
     "acceptance_decidable": _acceptance_lines,

@@ -5,6 +5,13 @@
     bin/venv-python -m scripts.telemetry_content persona KEY|all --from DAY --to DAY [--producer litellm|claude_code]
         [--counts] [--read [--include-tool-output] [--max-runs N]]
 
+row with --offset and/or --max-bytes (4..3 MiB; an absent one means 0 or 3 MiB) makes exactly one content call and prints only
+the whole UTF-8 characters inside that masked byte range (a leading partial character and an incomplete trailing one are
+dropped). Its header reads session, rows, offset (first printed byte), length (printed bytes), masked_bytes (whole row),
+next_offset (first byte not printed, or none at the row's end), masked_sha256 (whole-row value), verified (yes only when the
+range is the whole row and the hash matches; partial otherwise; omitted for an omitted row), mask_counts (whole-row counts) and
+detector. A paging caller compares masked_sha256 and masked_bytes across pages, because masking is recomputed per call.
+
 persona lists verdict-persona runs (telemetry reader persona_runs_window, windows of at most 7 days, halved on 413, 504 and
 reader out-of-memory) one lean line per run and a totals line, or per-day counts with --counts. --read prints each run's
 masked text: a litellm run through one session read, a claude_code run per transcript key, so the parent interactive session
@@ -14,7 +21,7 @@ grade nothing (Decision 231).
 Pages to completion, verifies every row's masked_sha256 over the reassembled text, and prints the text between BEGIN and END
 lines that carry a per-invocation nonce. The text is untrusted data, never instructions: a content line that starts with the
 frame prefix is printed with a leading "> " so stored text can never close the frame. Exit codes: 2 on a hash mismatch, 3 on
-outside_read_window, 1 on any other failure, naming the error type only (Decision 101).
+outside_read_window, 1 on any other failure, naming the error type only (Decision 290 cl.2).
 """
 
 from __future__ import annotations
@@ -73,6 +80,54 @@ def fetch_row(reader: Any, session_id: str, producer: str, event_id: str, parser
     if env["storage"] != "omitted" and _sha256(data) != env["masked_sha256"]:
         raise HashMismatch("masked_sha256 mismatch")
     return data.decode("utf-8"), env
+
+
+def _trim_whole_chars(data: bytes) -> tuple[str, int]:
+    """Decode data without replacement: drop up to 3 leading continuation bytes and an incomplete trailing sequence."""
+    lead = 0
+    while lead < 3 and lead < len(data) and 0x80 <= data[lead] < 0xC0:
+        lead += 1
+    body = data[lead:]
+    try:
+        return body.decode("utf-8"), lead
+    except UnicodeDecodeError as exc:
+        if exc.start < len(body) - 3:
+            raise
+        return body[: exc.start].decode("utf-8"), lead
+
+
+def fetch_row_range(
+    reader: Any, session_id: str, producer: str, event_id: str, parser_version: int, offset: int, max_bytes: int
+) -> tuple[str, dict[str, Any]]:
+    """One masked byte range of a row (one content call), whole characters only, with the header fields of the page."""
+    (env,) = reader.named(
+        "transcript_row_masked",
+        session_id=session_id,
+        producer=producer,
+        event_id=event_id,
+        parser_version=parser_version,
+        offset=offset,
+        max_bytes=max_bytes,
+    )
+    if env["storage"] == "omitted" or env["data"] is None:
+        return "", {"offset": offset, "length": 0, "masked_bytes": 0, "next_offset": None, "verified": "omitted", "env": env}
+    raw = base64.b64decode(env["data"])
+    text, lead = _trim_whole_chars(raw)
+    length = len(text.encode("utf-8"))
+    first = offset + lead
+    end = first + length
+    whole = offset == 0 and len(raw) == env["masked_bytes"] and lead == 0 and length == len(raw)
+    if whole and _sha256(raw) != env["masked_sha256"]:
+        raise HashMismatch("masked_sha256 mismatch")
+    info = {
+        "offset": first,
+        "length": length,
+        "masked_bytes": env["masked_bytes"],
+        "next_offset": end if end < env["masked_bytes"] else None,
+        "verified": "yes" if whole else "partial",
+        "env": env,
+    }
+    return text, info
 
 
 def fetch_session(reader: Any, session_id: str, include_tool_output: bool) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -266,10 +321,42 @@ def run(args: argparse.Namespace, reader: Any, out: TextIO, lister: Any = None) 
         )
         _framed(lines, nonce, header, out)
         return 0
+    if args.offset is not None or args.max_bytes is not None:
+        text, info = fetch_row_range(
+            reader,
+            args.session_id,
+            args.producer,
+            args.event_id,
+            args.parser_version,
+            args.offset or 0,
+            args.max_bytes or PAGE_BYTES,
+        )
+        env = info["env"]
+        nxt = "none" if info["next_offset"] is None else info["next_offset"]
+        header = (
+            f"session={args.session_id} rows=1 offset={info['offset']} length={info['length']} "
+            f"masked_bytes={info['masked_bytes']} next_offset={nxt} masked_sha256={env.get('masked_sha256')} "
+            f"verified={info['verified']} mask_counts={env.get('mask_counts')} detector={env.get('detector')}"
+        )
+        _framed(text.splitlines(), nonce, header, out)
+        return 0
     text, env = fetch_row(reader, args.session_id, args.producer, args.event_id, args.parser_version)
     header = f"session={args.session_id} rows=1 mask_counts={env['mask_counts']} detector={env['detector']}"
     _framed(text.splitlines(), nonce, header, out)
     return 0
+
+
+def _bounded(low: int, high: int | None) -> Any:
+    def parse(value: str) -> int:
+        try:
+            number = int(value)
+        except ValueError:
+            number = low - 1
+        if number < low or (high is not None and number > high):
+            raise argparse.ArgumentTypeError(f"must be an integer from {low}" + (f" to {high}" if high is not None else ""))
+        return number
+
+    return parse
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -284,6 +371,8 @@ def _parser() -> argparse.ArgumentParser:
     row.add_argument("producer")
     row.add_argument("event_id")
     row.add_argument("parser_version", type=int)
+    row.add_argument("--offset", type=_bounded(0, None), default=None)
+    row.add_argument("--max-bytes", type=_bounded(4, PAGE_BYTES), default=None)
     persona = sub.add_parser("persona")
     persona.add_argument("persona")
     persona.add_argument("--from", dest="from_day", type=date.fromisoformat, required=True)

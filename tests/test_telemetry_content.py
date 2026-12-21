@@ -39,14 +39,21 @@ def _item(i: int, text: str | None, **over: Any) -> dict[str, Any]:
 
 
 class Fake:
-    def __init__(self, items: list[dict[str, Any]], limit: int | None = None, row_texts: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        items: list[dict[str, Any]],
+        limit: int | None = None,
+        row_texts: dict[str, str] | None = None,
+        honour_max_bytes: bool = False,
+    ) -> None:
         self.items, self.limit, self.row_texts, self.calls = items, limit, row_texts or {}, []
+        self.honour_max_bytes = honour_max_bytes
 
     def named(self, verb: str, **p: Any) -> list[dict[str, Any]]:
         self.calls.append((verb, p))
         if verb == "transcript_row_masked":
             data = self.row_texts[p["event_id"]].encode()
-            page = data[p["offset"] : p["offset"] + 4]
+            page = data[p["offset"] : p["offset"] + (p["max_bytes"] if self.honour_max_bytes else 4)]
             return [
                 {
                     "storage": "inline",
@@ -137,6 +144,71 @@ def test_frame_carries_a_nonce_and_stored_frame_lines_are_escaped() -> None:
 def test_row_command_reassembles_pages() -> None:
     code, out = _run(["row", SID, "claude_code", "E0", "3"], Fake([], row_texts={"E0": "abcdefghij"}))
     assert code == 0 and "abcdefghij" in out
+
+
+def test_row_byte_range_prints_whole_characters_and_paging_header() -> None:
+    text = "ab\u00e9\u20ac\U0001f600cd"
+    fake = Fake([], row_texts={"E0": text}, honour_max_bytes=True)
+    row = ["row", SID, "claude_code", "E0", "3"]
+    code, out = _run(row + ["--offset", "3", "--max-bytes", "5"], fake)
+    head = out.splitlines()[1]
+    assert code == 0 and len(fake.calls) == 1 and fake.calls[0][1]["offset"] == 3 and fake.calls[0][1]["max_bytes"] == 5
+    assert out.splitlines()[2] == "\u20ac"
+    assert "offset=4 length=3 masked_bytes=13 next_offset=7" in head and "verified=partial" in head
+    assert hashlib.sha256(text.encode()).hexdigest() in head
+    _, out2 = _run(row + ["--offset", "7", "--max-bytes", "100"], fake)
+    assert out2.splitlines()[2] == "\U0001f600cd" and "offset=7 length=6" in out2.splitlines()[1]
+    assert "next_offset=none" in out2.splitlines()[1]
+
+
+def test_row_full_range_verifies_hash_and_partial_reports_partial() -> None:
+    fake = Fake([], row_texts={"E0": "abcdefgh"}, honour_max_bytes=True)
+    row = ["row", SID, "claude_code", "E0", "3"]
+    code, out = _run(row + ["--max-bytes", "100"], fake)
+    assert code == 0 and "verified=yes" in out.splitlines()[1] and "abcdefgh" in out
+    code, out = _run(row + ["--offset", "0", "--max-bytes", "4"], fake)
+    assert code == 0 and "verified=partial" in out.splitlines()[1] and "next_offset=4" in out.splitlines()[1]
+    bad = Fake([], row_texts={"E0": "abcdefgh"}, honour_max_bytes=True)
+    orig = bad.named
+    bad.named = lambda verb, **p: [{**orig(verb, **p)[0], "masked_sha256": "1" * 64}]  # type: ignore[method-assign]
+    assert _run(row + ["--max-bytes", "100"], bad)[0] == 2
+    assert _run(row + ["--offset", "1", "--max-bytes", "4"], bad)[0] == 0
+
+
+def test_row_range_omitted_row_and_invalid_bytes() -> None:
+    row = ["row", SID, "claude_code", "E0", "3", "--max-bytes", "8"]
+
+    class Omitted(Fake):
+        def named(self, verb: str, **p: Any) -> list[dict[str, Any]]:
+            return [{"storage": "omitted", "data": None, "length": 0, "masked_bytes": 0, "masked_sha256": None}]
+
+    code, out = _run(row, Omitted([]))
+    assert code == 0 and "length=0 masked_bytes=0 next_offset=none" in out and "verified=omitted" in out
+
+    class Garbled(Fake):
+        def named(self, verb: str, **p: Any) -> list[dict[str, Any]]:
+            return [
+                {
+                    "storage": "inline",
+                    "length": 8,
+                    "masked_bytes": 9,
+                    "masked_sha256": "0" * 64,
+                    "mask_counts": {},
+                    "data": base64.b64encode(b"ab\xffcdefg").decode(),
+                }
+            ]
+
+    assert _run(row, Garbled([]))[0] == 1
+
+
+def test_row_range_flags_are_bounded(capsys: pytest.CaptureFixture[str]) -> None:
+    fake = Fake([], row_texts={"E0": "abcdefgh"}, honour_max_bytes=True)
+    row = ["row", SID, "claude_code", "E0", "3"]
+    for bad in (["--offset", "-1"], ["--max-bytes", "3"], ["--max-bytes", str(cli.PAGE_BYTES + 1)], ["--offset", "x7secret"]):
+        with pytest.raises(SystemExit):
+            _run(row + bad, fake)
+    err = capsys.readouterr().err
+    assert fake.calls == [] and "x7secret" not in err and "must be an integer" in err
 
 
 def test_exit_codes_and_value_free_errors(capsys: pytest.CaptureFixture[str]) -> None:
