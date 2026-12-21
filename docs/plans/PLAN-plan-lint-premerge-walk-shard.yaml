@@ -1,0 +1,269 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: plan-lint-premerge-walk-shard
+intent: >-
+  A plan whose pre-merge verification step asserts a registry shard that only its own graduation walk writes is refused at
+  plan time by a deterministic plan_lint row, so the build never stalls at its own verification gate and no critic has to
+  remember the rule (rec-6284).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-plan-lint-premerge-walk-shard.yaml
+phase: >-
+  ad_hoc_rec (soft-warn category ad_hoc_rec; rec-6284, Medium, ws-agents-in-github, filed from the 2026-12-16 blind judge
+  pass on plan_critic misses). Names no tier_item, so the Tier Item Freshness Gate is skipped. No exit criterion closed.
+  Python check plus its contract row, no Lambda-packaged file, no deploy: V2. Blocked on: PLAN-coverage-home-scope-lint's
+  build (rec-6283), which edits the same plan_lint files; start this build only after that one merges.
+cites: [dec:132, dec:176]
+scope:
+  - file: scripts/roadmap/plan_lint/companions.py
+    action: Modify
+    purpose: >-
+      Add premerge_walk_shard(ctx): for each check_id a graduate step of the plan declares, flag every other step that is
+      not after_merge and whose command or expected_literals names it (the literal "admitted: <id>", or load_entries with
+      <id> as a quoted token), unless the shard exists on the base or the plan scopes it as a Create row. "admitted: <id>"
+      matches only at a token boundary (not <id>-2 or <id>_v2), and a quoted token is the whole quoted span. An absent or
+      malformed verification_plan or step (not a list, a non-mapping step, a non-str command, non-list expected_literals)
+      gives no line and never raises.
+  - file: scripts/roadmap/plan_lint/__init__.py
+    action: Modify
+    purpose: Register premerge_walk_shard in _DISPATCH and _DATA_ONLY_ROWS (it reads only the plan and committed files).
+  - file: docs/contracts/plan-obligations.yaml
+    action: Modify
+    purpose: >-
+      Add the derived_findings row premerge_walk_shard (gating: true; reads; finding) and a new amendment_log entry (Class
+      D contract; class_d_amendment_entry requires it).
+  - file: tests/roadmap/plan_lint/test_derivations.py
+    action: Modify
+    purpose: >-
+      Add test_premerge_step_asserting_walk_written_shard_is_flagged (rec-6284's acceptance node),
+      test_data_only_derive_evaluates_premerge_walk_shard, test_real_contract_premerge_walk_shard_row_is_gating, and the
+      pass, non-match and malformed-input cases listed in acceptance_criteria and scope[0].
+  - file: tests/fixtures/plan_lint_fixtures.py
+    action: Modify
+    purpose: Add premerge_walk_shard to ROWS (gating True) so the fixture contract carries the new row.
+  - file: tests/fixtures/plan_lint_ad90ac3a_plan.yaml
+    action: Create
+    purpose: >-
+      The whole PLAN-decomposed-sources-record-routing-only.yaml document at PR 2929 head ad90ac3a, copied verbatim (a
+      partial copy would be grandfathered by evaluate_plan), the miss this row must flag.
+bundled_recommendations: [rec-6284]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    plan_lint.derive on the ad90ac3a fixture plan over a root without the shard gives exactly two gating lines, one for
+    step 3 and one for step 5, each naming graduation-sources-route-to-test-packages and the three exits.
+  - The same plan gives no premerge_walk_shard line when steps 3 and 5 are post-deploy with after_merge true and an
+    after_merge_reason, when the shard file exists under the
+    registry's entries/ folder on the root, or when the plan's scope holds that shard path as a Create row.
+  - A shard under entries/deprecated/ does not count as existing; the graduating step itself, an id no graduate step
+    declares, a bare token (approved_text verify --slug <id>) and a shard-path-only mention give no line.
+  - validate_plan_scope_closure fails on a fixture plan whose graduate id has no shard on the real root, and passes the
+    verbatim ad90ac3a fixture there (its shard is on main today).
+  - >-
+    plan_lint.derive with data_only=True evaluates the row (no "not evaluated" line for it) and reads shard existence from
+    the root it is given, like registry_shard_disposition: on the ad90ac3a fixture over a shard-less root it gives the same
+    two lines.
+  - The repository's docs/contracts/plan-obligations.yaml declares premerge_walk_shard with gating true.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run rec-6284's acceptance node.
+    command: >-
+      bin/venv-python -m pytest
+      tests/roadmap/plan_lint/test_derivations.py::test_premerge_step_asserting_walk_written_shard_is_flagged -q
+    expected: One test passes.
+    expected_literals: ["1 passed"]
+    fix_if: The node fails, or passes with a derivation that does not read the ad90ac3a fixture.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: plan-lint-premerge-walk-shard
+  - step: 2
+    phase: pre-deploy
+    action: Run the plan_lint suite (pass, non-match and dispatch cases).
+    command: bin/venv-python -m pytest tests/roadmap/plan_lint/ -q
+    expected: All tests pass, none skipped.
+    fix_if: Any failure, or a skip. Runs locally as the build session's user via bin/venv-python; a timeout is a block.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Step 1's record carries the durable claim; the suite already runs in the fast tier by path.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      End to end through the registered check at the real root: a renamed graduate id with no shard fails
+      validate_plan_scope_closure; the verbatim ad90ac3a fixture passes because its shard is on main.
+    command: >-
+      bin/venv-python -c "import tempfile, pathlib, yaml; from scripts.checks.roadmap.validate_plan_scope_closure import
+      validate_plan_scope_closure as v; src = pathlib.Path('tests/fixtures/plan_lint_ad90ac3a_plan.yaml'); d =
+      pathlib.Path(tempfile.mkdtemp()); good = d / 'PLAN-good.yaml'; good.write_text(src.read_text()); bad = d /
+      'PLAN-bad.yaml'; bad.write_text(src.read_text().replace('graduation-sources-route-to-test-packages',
+      'no-such-shard-rec-6284')); f1 = []; v(f1, plan_paths=[good]); f2 = []; v(f2, plan_paths=[bad]); hits = [x for x
+      in f2 if 'no-such-shard-rec-6284' in x]; assert not [x for x in f1 if 'graduation walk' in x], f1; assert
+      len(hits) == 2, f2; print('E2E_OK')"
+    expected: The renamed plan gives two findings, the verbatim plan none from this row.
+    fix_if: >-
+      The bad plan gives other than two lines, or the good plan is flagged (base-existence exit broken). Fixture lacks
+      plan-level keys the check needs: add them to the fixture verbatim from ad90ac3a, never a hand-made value.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: Moment claim on main's registry (the good leg depends on that shard staying on main).
+  - step: 4
+    phase: pre-deploy
+    action: Fast tier on the committed tree.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exit 0.
+    fix_if: >-
+      Any red; an out-of-scope red is compared with origin/main and reported, never worked around. Runs locally as the
+      build session's user via bin/venv-python within the fast tier's own budget; a timeout is a block.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Invokes scripts.validate (recursion); not a standing guard.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier on the committed clean tree, backgrounded per AGENTS.md (2 h limit; a timeout is a block).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: Exit 0, then --verify-head attests the HEAD tree.
+    fix_if: Any red; an out-of-scope red is compared with origin/main and reported, never worked around.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Invokes scripts.validate (recursion); not a standing guard.
+test_obligations:
+  - source: scripts/roadmap/plan_lint/companions.py
+    behavior: A non-after_merge step naming a walk-only shard of the plan's own graduate step is flagged; the three exits pass.
+    verification_step: 1
+    test_selector: tests/roadmap/plan_lint/test_derivations.py::test_premerge_step_asserting_walk_written_shard_is_flagged
+    red_green_expectation: red before (node absent, no derivation), green after
+  - source: scripts/roadmap/plan_lint/__init__.py
+    behavior: The row is dispatched and runs on a data-only root.
+    verification_step: 2
+    test_selector: tests/roadmap/plan_lint/test_derivations.py::test_data_only_derive_evaluates_premerge_walk_shard
+    red_green_expectation: red before (no _DISPATCH entry; the data-only case reports not evaluated), green after
+  - source: docs/contracts/plan-obligations.yaml
+    behavior: The real contract declares premerge_walk_shard with gating true in derived_findings.rows.
+    verification_step: 2
+    test_selector: tests/roadmap/plan_lint/test_derivations.py::test_real_contract_premerge_walk_shard_row_is_gating
+    red_green_expectation: red before (row absent), green after
+constraints:
+  - >-
+    The derivation reads only the plan dict and committed files under the root (data-only); no git, subprocess or network,
+    so it gates (plan-obligations.yaml derived_findings.purpose).
+  - >-
+    Match only the two forms named in scope; never the shard path alone (touched-set allowlists, test ! -e and git mv
+    rename checks name it without needing it) and never a bare token (slug collisions).
+  - >-
+    No edit to .claude/skills/implement/SKILL.md or .claude/skills/planning/SKILL.md (both at their prose budgets); the
+    finding text itself names the exits.
+  - No persona, prompt or image change.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - >-
+    Miss: PR 2929 head ad90ac3a steps 3 and 5 assert graduation-sources-route-to-test-packages, which the /implement
+    graduation walk writes only after every pre-merge step passes (.claude/skills/implement/SKILL.md Verification
+    Graduation). In-session critic blocked; blind judge upheld (plan-critic-calibration judge-rulings-1214); DeepSeek
+    did not raise it, although plan_obligations output is in its input (scripts/personas/plan_input.py:224).
+  - >-
+    The merged #2929 plan kept the same step fields and reordered execution_steps prose instead; that shape is flagged
+    from now on (the base-existence exit is why the verbatim fixture passes at main today). Blind consult and
+    reconciliation: /mnt/project-files/plan-shard-before-walk-rec-6284/advisor-brief/ADVICE.md.
+  - >-
+    Exit by scope Create is proven: PLAN-preflight-context-docs-honesty hand-wrote three graduate shards before its VP and
+    its build reported their admission verdicts. Dated, non-gating measurement (2026-12-21, prototype matcher on main's
+    plans): 7 steps in 3 plans; the build re-measures rather than quoting it.
+  - >-
+    Gating rows go from 6 to 7: rec-6283's build adds two and first meets the gating-rows >= 6 disjunct (its plan
+    critique is that review). The 90-day age trigger has also fired (authored 2026-08-11); the contract review belongs
+    to its owner (human + plan-critique), not to this plan.
+  - >-
+    Graduated shard headroom-contract-bytes (names test_derivations.py) is kept: this plan only adds tests to that file.
+    No new first-party import in companions.py or __init__.py (stdlib re only). Unbuilt PLAN-ci-rca-taxonomy-split also
+    scopes plan-obligations.yaml; whichever builds second rebases (its edit is the registration_surfaces section).
+  - >-
+    Operator chose a gating row (not advisory) on this thread's decision card, 2026-12-21, against the blind advisor's
+    advisory recommendation; reconciliation in ADVICE.md above.
+  - >-
+    Same-file plan: PLAN-coverage-home-scope-lint (rec-6283, merged #3177, unbuilt) edits companions.py, __init__.py,
+    plan-obligations.yaml, plan_lint_fixtures.py and test_derivations.py too. rec-6284 now depends on rec-6283 (read back
+    2026-12-21): this build starts after that build merges and adds its row, entries and tests beside rec-6283's.
+  - >-
+    red_overlap 2026-12-21 exit 1 (blocked): slo_breached rec-6261, rec-6361, rec-6423, rec-6424; overlap rec-6426,
+    rec-6430, rec-6432 through transitive test selection only. Deferral: this plan edits none of their files and repairs
+    none of them; the build re-runs red_overlap and follows the halt rule then in force.
+  - >-
+    Decision-scout verdict + CITE list (verbatim decision ids): NO_FLAGS; CITE dec:132, dec:176. Decisions triaged: 257 of
+    257. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 3/5.
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: NO_FLAGS
+    scout_input_fingerprint: v1:34c3ea2e0203f69fbc3b8832804481dc72684fa48a01c07e95959d180411a438
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156924961715
+    findings:
+      - {id: "5d:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "gating rows restated as 6 -> 7 after rec-6283's build, which first meets the >= 6 disjunct", disposition: applied-wording}
+      - {id: "5d:scope[5].purpose", severity: nit, origin: mechanical, anchor: "scope[5].purpose", subject: "fixture is the whole ad90ac3a document verbatim, matching the execution step", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[1]", severity: nit, origin: judgement, anchor: "test_obligations[1].red_green_expectation", subject: "build: derive(data_only=True) on the ad90ac3a fixture, shard-less root, gives the two lines; assert the row id is in _DISPATCH and _DATA_ONLY_ROWS", disposition: build-note}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "build: absent/malformed verification_plan or step gives no lines, never raises; 'admitted: <id>' matches at a token boundary only (not <id>-2); a node for each", disposition: build-note}
+      - {id: "5c:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "steps 2 and 4 state local identity and that a timeout is a block", disposition: applied-wording}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "7-steps-in-3-plans figure marked dated and non-gating; build re-measures", disposition: applied-wording}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156938937682
+    findings:
+      - {id: "5d:execution_steps[2]", severity: blocking, origin: judgement, anchor: "execution_steps[2]", subject: "after_merge needs phase post-deploy and a reason (plan_document.py:96-99); remedy and acceptance_criteria[1] now say so", disposition: fixed}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "malformed-input and token-boundary rules folded into scope[0].purpose", disposition: applied-wording}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "data-only outcome stated in acceptance_criteria[4]: shard existence read from the given root", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[1]", severity: nit, origin: mechanical, anchor: "test_obligations[1].test_selector", subject: "selector names the data-only node; scope[3] lists it", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2].behavior", subject: "behaviour narrowed to the contract assertion; scope[3] names the node", disposition: applied-wording}
+      - {id: "9:phase", severity: nit, origin: judgement, anchor: "phase", subject: "phase names the rec-6283 build as the blocking precondition", disposition: applied-wording}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156946160868
+    findings:
+      - {id: "5d:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "build: diff the fetched ad90ac3a blob's verification_plan against main's copy before writing the fixture; if they differ, stop and report", disposition: build-note}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "build: after_merge stays the only step exit; a post-deploy step without after_merge still runs before the walk writes the shard", disposition: build-note}
+      - {id: "5c:verification_plan[0]", severity: nit, origin: judgement, anchor: "verification_plan[0]", subject: "build: time step 3 once against the 30 s per-step replay cap before committing", disposition: build-note}
+      - {id: "12c:verification_plan[1].expected", severity: nit, origin: mechanical, anchor: "verification_plan[1].expected", subject: "build: pytest's summary line prints the skipped count the operator reads; command kept", disposition: build-note}
+      - {id: "12c-1:test_obligations[1].verification_step", severity: nit, origin: mechanical, anchor: "test_obligations[1].verification_step", subject: "build: selector kept as written", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - >-
+    Precondition: PLAN-coverage-home-scope-lint's build is merged (rec-6283 closed or its build PR merged); start from
+    current main.
+  - >-
+    Write tests/fixtures/plan_lint_ad90ac3a_plan.yaml from git show
+    ad90ac3a0b39c1f33e5340a26fbaaff203925eb5:docs/plans/PLAN-decomposed-sources-record-routing-only.yaml (fetch it from
+    origin pull/2929/head if absent), keeping the whole document verbatim.
+  - >-
+    scripts/roadmap/plan_lint/companions.py -- add premerge_walk_shard per scope. Shard path is
+    role_rel("verification_registry") + "entries/<id>.yaml"; existence is that exact file under ctx.root (entries/deprecated/
+    never counts). Quoted token = the id between matching single or double quotes. One line per (step, id): "verification_plan
+    step <n> asserts shard <id>, which only the graduation walk writes after every pre-merge step passes; put <path> in
+    scope as Create, move the step to post-deploy with after_merge true and an after_merge_reason, or drop the
+    assertion".
+  - scripts/roadmap/plan_lint/__init__.py -- add the _DISPATCH and _DATA_ONLY_ROWS entries.
+  - >-
+    docs/contracts/plan-obligations.yaml -- add the row after registry_shard_disposition (gating: true, reads, finding) and
+    a terse one-line amendment_log entry (Decision 282 cl.4) dated the build day naming this plan and rec-6284.
+  - tests/fixtures/plan_lint_fixtures.py -- add "premerge_walk_shard" True to ROWS.
+  - tests/roadmap/plan_lint/test_derivations.py -- add the acceptance node (module level) and the cases in acceptance_criteria.
+  - Run ruff format on the changed Python files.
+  - Execute Verification Plan -- run each step in order; loop until pass; on unrecoverable failure stop and RCA (Decision 55).
+  - "Report: what was implemented, verification results. The squash body carries Resolves: rec-6284."

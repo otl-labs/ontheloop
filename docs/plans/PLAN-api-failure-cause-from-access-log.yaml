@@ -1,0 +1,477 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: api-failure-cause-from-access-log
+intent: >-
+  When an agent's call to the DuckLake REST API finally fails with an answer the Lambda did not type, the raised error
+  names the exact cause from API Gateway's own access log line for that request (status, error type, the Lambda's
+  integration status and error), found by the request id API Gateway returns on every answer, so no human has to read
+  the log to tell a throttle from a broken route.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-api-failure-cause-from-access-log.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6277 (Medium, ws-agents-in-github), rescoped 2026-12-21 by the
+  operator from a gateway-response 429 mapping to an agent read of the access log; follow-on of rec-5913. No
+  tier_item is targeted and no exit criterion closes.
+cites: [dec:55, dec:79, dec:128, dec:239, dec:255, dec:256, dec:257, dec:283, dec:290, dec:246, dec:293]
+scope:
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      Gated. The sidecar's dated Update note after Decision 256's Decision 270 amendment line (Decision 177;
+      decision-entry.yaml amendment_forms blockquote_update): clause 2's log reads add logs:FilterLogEvents on the
+      DuckLake API access log group and name its session consumer. No other Decision text changes.
+  - file: docs/plans/approved/api-failure-cause-from-access-log.yaml
+    action: Create
+    purpose: >-
+      The approved-text sidecar for the Decision 256 note (Decision 246); added by the plan PR, never edited by the
+      build.
+  - file: terraform/bootstrap/agent_session_user.tf
+    action: Modify
+    purpose: >-
+      agent_session_observe_statements gains one statement, Sid ApiAccessLogCauseRead: Action logs:FilterLogEvents
+      only, Resource the group ARN and "<arn>:*" of each aws_cloudwatch_log_group.agent_ducklake_api_access instance
+      (a for-expression, so SIT's count 0 grants nothing), with a comment naming its consumer
+      (src/common/ducklake_api_cause.py). The boundary is the concat of the grant locals, so it follows without an
+      edit. No other statement changes.
+  - file: src/common/ducklake_api_cause.py
+    action: Create
+    purpose: >-
+      The shared lookup. LOG_GROUP and REQUEST_ID_HEADER ("x-amzn-RequestId") constants; explainer(region, session)
+      returns explain(request_ids, started) -> str. explain keeps only UUID-shaped ids (requestId is
+      client-overridable), runs FilterLogEvents on LOG_GROUP with one OR'd JSON pattern over the ids, bounded to
+      [started - 60 s, now + 60 s], paginating on nextToken and re-polling every 3 s until at least one id is found or
+      a 20 s deadline. It projects status, errorType, integrationStatus, integrationError and resourcePath from the
+      newest matching line, never caller; each value is shape-checked and integrationError has any 12-digit run and
+      any arn: token redacted. Only integrationStatus 429 gets a label ("Lambda throttled: reserved concurrency
+      busy"); every other value is reported raw. No line by the deadline returns "API access log: no line yet for
+      request id(s) ... (delivery lag; look up later)". It is strictly best-effort: any exception returns "API access
+      log lookup failed: <exception class> <AWS error code>", never the exception message (an AccessDenied message
+      carries the caller ARN). It imports no boto3 or botocore (Decision 293 cl.2): the logs client comes from the
+      session passed in, and the error code is read from the exception's response attribute by duck typing.
+    new_imports: []
+  - file: src/common/ducklake_reader_retry.py
+    action: Modify
+    purpose: >-
+      New api_explainer(service, region, session) returns None unless service is "execute-api" and imports
+      ducklake_api_cause only past that check (the client is bundled where the module may not be). post_with_retries
+      takes explain=None, notes the start time, collects each answer's request id header, and on a final busy or
+      error answer whose body carries no error_type (the Lambda did not type it) appends "; <cause>" to the raised
+      exception's message and sets exc.api_cause. Typed answers (413, typed 504, the reader's own typed errors) and a
+      spent connection budget (no request id) are unchanged.
+    new_imports: [src.common.ducklake_api_cause]
+  - file: src/common/ducklake_reader_client.py
+    action: Modify
+    purpose: >-
+      _invoke passes explain=api_explainer(*signing_scope(url, self._region), session); ReaderBusyError's gateway-500
+      text drops its "rec-6277" pointer. ContentReader and TelemetryReader inherit _invoke, so all reader routes get
+      the lookup. Net SLOC at most +2 (Decision 128).
+    new_imports: [src.common.ducklake_reader_retry]
+  - file: scripts/ops_portal/writer_transport.py
+    action: Modify
+    purpose: >-
+      The writer loop collects each answer's request id and, on its final "failed (HTTP N)" raise for an answer
+      whose body carries no error_type, appends the same cause through api_explainer(service, region, session). The
+      409, 422 and OCC raises are unchanged.
+    new_imports: [src.common.ducklake_reader_retry]
+  - file: tests/test_ducklake_api_cause.py
+    action: Create
+    purpose: >-
+      rec-6277's acceptance (test_lookup_reports_cause_fields_without_caller) plus the throttle label, non-UUID ids
+      dropped, pagination to the deadline, the no-line message, best-effort failure without the message text,
+      integrationError redaction, and LOG_GROUP equal to the name in terraform/bootstrap/agent_ducklake_api.tf.
+      Fake logs client only; no network.
+  - file: tests/common/test_ducklake_reader_retry.py
+    action: Modify
+    purpose: >-
+      Loop cases: an untyped final failure appends the cause and sets api_cause; a typed one and a connection-budget
+      re-raise never call explain; api_explainer returns None for a Function URL service.
+  - file: tests/common/ducklake_reader_client/test_reader_busy.py
+    action: Modify
+    purpose: >-
+      Exhausted busy retries over the API route name the access-log cause with every attempt's request id passed;
+      the "rec-6277" assert goes.
+  - file: tests/ops_data_portal/test_writer_transport.py
+    action: Modify
+    purpose: A final untyped writer failure over the API route names the cause; a 409 or 422 never looks it up.
+  - file: tests/checks/iam_tf/test_agent_session_user.py
+    action: Modify
+    purpose: >-
+      New predicate and test: the session reads the API access log with logs:FilterLogEvents only, only on
+      aws_cloudwatch_log_group.agent_ducklake_api_access's ARNs; two red mutations (an added logs:GetLogEvents, a
+      wildcard group) join the mutation table.
+bundled_recommendations: [rec-6277]
+followon_recs: [rec-6444, rec-6445]
+infrastructure_dependencies:
+  - >-
+    terraform/bootstrap is admin-only (Decisions 257, 283 cl.3): the observe policy is attached to a user, not a
+    bounded role, so terraform-bootstrap-apply's preview ends CLOUDSHELL_REQUIRED and the operator applies from
+    CloudShell (VP 10) after merge.
+  - >-
+    Order: the code merges with the grant and is safe before the apply: until then a lookup answers "lookup failed:
+    ClientError AccessDeniedException" after the original error and never replaces it.
+  - The apply updates two agent-platform-session policies, so one platform-security-agent-session-iam-change alarm email is expected.
+acceptance_criteria:
+  - >-
+    A DuckLake API call that finally fails with an untyped answer raises an error whose message carries the access
+    log's status, errorType, integrationStatus, integrationError and resourcePath for that request, labels
+    integrationStatus 429 as a Lambda throttle, and never contains the caller ARN or an account id.
+  - >-
+    The lookup never hides the original failure: denied, failing or empty lookups append a one-line reason, and calls
+    signed for a Lambda Function URL (CI) make no lookup.
+  - agent-platform-session can run logs:FilterLogEvents on the API access log and nothing else new; logs:GetLogEvents on it is denied.
+  - A forced throttle on the content route yields a cause naming integrationStatus 429 from the live log.
+  - rec-6277's acceptance node passes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The lookup reports the cause fields, drops caller, labels only 429, paginates, and fails soft.
+    command: bin/venv-python -m pytest "tests/test_ducklake_api_cause.py::test_lookup_reports_cause_fields_without_caller" "tests/test_ducklake_api_cause.py::test_only_integration_status_429_is_labelled_throttle" "tests/test_ducklake_api_cause.py::test_non_uuid_request_ids_are_dropped" "tests/test_ducklake_api_cause.py::test_pagination_stops_at_the_deadline" "tests/test_ducklake_api_cause.py::test_no_line_yet_names_the_request_ids" "tests/test_ducklake_api_cause.py::test_lookup_failure_reports_code_never_message" "tests/test_ducklake_api_cause.py::test_integration_error_redacts_arns_and_account_ids" "tests/test_ducklake_api_cause.py::test_log_group_matches_terraform" -q
+    expected: exit 0; red before (module absent)
+    expected_literals:
+      - 8 passed
+    fix_if: caller or a 12-digit run reaches the output, or an exception escapes explain
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: api-failure-cause-lookup
+  - step: 2
+    phase: pre-deploy
+    action: The retry loop and the reader client attach the cause only to untyped final failures over the API (the writer's node runs in VP 4, as its file needs duckdb).
+    command: bin/venv-python -m pytest "tests/common/test_ducklake_reader_retry.py::test_loop_untyped_failure_names_api_cause" "tests/common/test_ducklake_reader_retry.py::test_loop_typed_failure_skips_lookup" "tests/common/test_ducklake_reader_retry.py::test_api_explainer_only_for_execute_api" "tests/common/ducklake_reader_client/test_reader_busy.py::test_busy_exhausted_names_api_cause" -q
+    expected: exit 0; red before (no explain hook)
+    expected_literals:
+      - 4 passed
+    fix_if: a typed or Function URL failure calls explain, or the cause replaces the original message
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: api-failure-cause-attached
+  - step: 3
+    phase: pre-deploy
+    action: The session grant is FilterLogEvents on the API access log only, and the session-user predicates stay red on mutation.
+    command: bin/venv-python -m pytest "tests/checks/iam_tf/test_agent_session_user.py::test_agent_session_reads_api_access_log_by_filter_only" "tests/checks/iam_tf/test_agent_session_user.py::test_agent_session_predicates_are_red_on_each_mutation" "tests/checks/iam_tf/test_agent_session_user.py::test_agent_session_grants_are_closed" -q
+    expected: exit 0; red before (no ApiAccessLogCauseRead statement)
+    fix_if: the statement grants another action or another group
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: agent-session-api-access-log-read
+  - step: 4
+    phase: pre-deploy
+    action: The writer names the cause on a final untyped failure (red before); existing reader, writer and session suites unchanged in behaviour (kept shards included); terraform text formatted; no vendor SDK import in the new or retry module.
+    command: bin/venv-python -m pytest "tests/ops_data_portal/test_writer_transport.py::TestDuckLakeTransportHelpers::test_ducklake_write_untyped_failure_names_api_cause" tests/common/ducklake_reader_client tests/common/test_ducklake_reader_retry.py tests/ops_data_portal/test_writer_transport.py tests/ops_data_portal/test_reader_transient.py tests/personas/test_dual_run_reader_resilience.py tests/checks/iam_tf/test_agent_session_user.py -q && terraform fmt -check terraform/bootstrap && echo FMT_OK && ! grep -nE "^\s*(import|from) (boto3|botocore)" src/common/ducklake_api_cause.py src/common/ducklake_reader_retry.py && echo NO_SDK_IMPORT
+    expected: exit 0, FMT_OK and NO_SDK_IMPORT
+    fix_if: any suite red, fmt lists a file, or a vendor SDK import is listed (Decision 293; move it behind the passed session)
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0
+    fix_if: any failing check
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: >-
+      ENVIRONMENT CHECK (deploy-paths.yaml admin_out_of_band.pre_merge_live_plan), operator-run in AWS CloudShell
+      as user/platform-breakglass, posted once the PR is CI green.
+    command: "( printf 'caller-arn check: '; aws sts get-caller-identity --query Arn --output text 2> /dev/null | grep -q ':user/platform-breakglass$' && echo ADMIN_CHAIN_OK || echo ADMIN_CHAIN_ABSENT )"
+    expected: caller-arn check, ADMIN_CHAIN_OK. The ARN itself is never printed.
+    fix_if: ADMIN_CHAIN_ABSENT; the operator signs in as the break-glass user and re-runs, and VP 7 waits.
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: pre-deploy
+    action: >-
+      PRE-MERGE GATE (ADMIN), operator-run in CloudShell after VP 6 at the PR's full CI-green head (the build fills
+      PR_HEAD_SHA; block adapted from PLAN-telemetry-content-reader-api-lock VP 6): fetch, screen (only
+      agent_session_user.tf changed under terraform/bootstrap, no provider, module, data source, provisioner or import
+      added), verified terraform install, tfvars from SSM, init, a read-only plan -lock=false. Names and counts only.
+    command: "( set -o pipefail; PR_HEAD_SHA=<full PR head sha>; W=\"${TMPDIR:-/tmp}/afc\"; L=\"$HOME/afc-tf.err\"; rm -rf \"$W\"; mkdir -p \"$W/bin\"; : > \"$L\"; trap 'rm -rf \"$W\"' EXIT; unset AWS_PROFILE; git init -q \"$W/repo\" 2>> \"$L\"; { git -C \"$W/repo\" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git +refs/heads/main:refs/o/main && git -C \"$W/repo\" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git \"$PR_HEAD_SHA\" && git -C \"$W/repo\" checkout -q --detach FETCH_HEAD; } 2>> \"$L\" || { echo CLONE_FAILED; exit 1; }; F=$(git -C \"$W/repo\" diff --name-only refs/o/main HEAD -- terraform/bootstrap ontheloop/project.yaml config/terraform-version 2>> \"$L\" | LC_ALL=C sort | tr '\\n' ' '); X=$(git -C \"$W/repo\" diff refs/o/main HEAD -- 'terraform/*.tf' 2>> \"$L\" | grep -E '^\\+' | grep -cE 'data \"(external|http)\"|provider \"|required_providers|module \"|provisioner|local-exec|^\\+\\s*(data|import|removed|check|terraform)\\b'); [ \"$F\" = \"terraform/bootstrap/agent_session_user.tf \" ] && [ \"$X\" = 0 ] || { echo SCREEN_REFUSED; exit 1; }; echo SCREEN_OK; R=$(python3 -I \"$W/repo/scripts/settings/read_setting.py\" \"$W/repo/ontheloop/project.yaml\" clouds.aws.region 2>> \"$L\") || { echo REGION_UNREADABLE; exit 1; }; export AWS_REGION=\"$R\" AWS_DEFAULT_REGION=\"$R\"; V=$(tr -d '[:space:]' < \"$W/repo/config/terraform-version\"); case \"$(uname -m)\" in aarch64) P=linux_arm64 ;; *) P=linux_amd64 ;; esac; Z=\"terraform_${V}_${P}.zip\"; { curl -fsSL -o \"$W/$Z\" \"https://releases.hashicorp.com/terraform/$V/$Z\" && curl -fsSL -o \"$W/sums\" \"https://releases.hashicorp.com/terraform/$V/terraform_${V}_SHA256SUMS\" && ( cd \"$W\" && grep \" $Z\\$\" sums | sha256sum -c --quiet - ) && unzip -qo \"$W/$Z\" -d \"$W/bin\"; } >> \"$L\" 2>&1 || { echo TERRAFORM_INSTALL_FAILED; exit 1; }; export PATH=\"$W/bin:$PATH\"; command -v jq > /dev/null || { echo JQ_ABSENT; exit 1; }; aws ssm get-parameter --name /secret/agent-platform-terraform-personal-tfvars --with-decryption --query Parameter.Value --output text > \"$W/vars.tfvars\" 2>> \"$L\" && test -s \"$W/vars.tfvars\" || { echo TFVARS_ABSENT; exit 1; }; A=$(aws sts get-caller-identity --query Account --output text 2>> \"$L\"); test -n \"$A\" || { echo IDENTITY_FAILED; exit 1; }; B=\"$W/repo/terraform/bootstrap\"; terraform -chdir=\"$B\" init -input=false -lockfile=readonly -backend-config=\"region=$R\" > /dev/null 2>> \"$L\" || { echo INIT_FAILED; exit 1; }; terraform -chdir=\"$B\" plan -lock=false -input=false -no-color -detailed-exitcode -var-file=\"$W/vars.tfvars\" -var \"account_id=$A\" -var \"aws_profile=\" -out=\"$W/head.bin\" > \"$W/plan.txt\" 2>> \"$L\"; echo \"HEAD_PLAN_EXIT $?\"; grep -E '^Plan: ' \"$W/plan.txt\"; terraform -chdir=\"$B\" show -json \"$W/head.bin\" > \"$W/plan.json\" 2>> \"$L\"; jq -r '.resource_changes[] | select(.change.actions != [\"no-op\"]) | \"\\(.change.actions | join(\",\")) \\(.address)\"' \"$W/plan.json\" | LC_ALL=C sort; echo \"PR_HEAD_SHA $PR_HEAD_SHA\" )"
+    expected: >-
+      SCREEN_OK; HEAD_PLAN_EXIT 2; a Plan line; exactly two action lines: update aws_iam_policy.agent_session_boundary
+      and update aws_iam_policy.agent_session_observe; the sha. VP 10's G0 is exactly these two addresses, sorted, each
+      followed by one space.
+    fix_if: >-
+      SCREEN_REFUSED: nothing initialised; if main moved under terraform/bootstrap the build updates the branch and
+      re-posts. A setup line: the operator reads $HOME/afc-tf.err and re-pastes. Any other address or action: stop,
+      do not merge, report to the planning thread (unrelated bootstrap drift is folded or applied first by the
+      operator, never by this plan).
+    hermetic: false
+    graduation: not-applicable
+  - step: 8
+    phase: pre-deploy
+    action: >-
+      Deploy disposition (Decision 79), as PLAN-reader-busy-retry VP 7. The DuckLake code-deploy gate watches
+      src/common/ducklake_*.py, so the merge redeploys unchanged DuckLake Lambda code. The active data-pipeline
+      artifact bundles src/ (so the new module rides its next zip) but none of the touched paths is in
+      PROD_SOURCE_PATHSPECS and scripts/ops_portal is not in its includes, so deploy-prod-lambdas does not fire. No
+      Lambda handler imports the client, the retry module, the lookup or the writer transport at runtime.
+    command: grep -rln "ducklake_reader_client\|ducklake_reader_retry\|ducklake_api_cause\|writer_transport" src/data src/lambdas; echo "importers_exit=$?"; grep -c "src/common/ducklake_\*.py" scripts/convergence_health/code_drift.py; sed -n '/^PROD_SOURCE_PATHSPECS/,/^)/p' scripts/convergence_health/code_drift.py | grep -c "src/common\|scripts/ops_portal\|terraform/"; grep -c "scripts/ops_portal" src/lambdas/data-pipeline/manifest.yaml
+    expected: no file listed; importers_exit=1; a count of at least 1; then 0; then 0
+    fix_if: a Lambda imports one at runtime or a touched path enters PROD_SOURCE_PATHSPECS or the manifest; then add that Lambda's build, deploy and smoke step (Decision 79) before handoff
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time deploy disposition for this diff; the deploy gates' own pathspec tests guard the channels.
+  - step: 9
+    phase: post-deploy
+    action: >-
+      After the merge and before VP 10, as agent-platform-session: the shipped lookup on a random UUID answers
+      "lookup failed" with the AWS error code only, proving the fail-soft path live while the grant is absent.
+    command: |-
+      OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python - <<'PY'
+      import time, uuid
+      import boto3
+      from scripts.telemetry_capture.read_route import content_reader
+      from src.common.ducklake_reader_client import signing_scope
+      from src.common.ducklake_reader_retry import api_explainer
+      r = content_reader("agent_platform")
+      service, region = signing_scope(r._reader_url(), r._region)
+      explain = api_explainer(service, region, boto3.Session(profile_name="agent_platform"))
+      print("CAUSE", explain([str(uuid.uuid4())], time.time()))
+      PY
+    expected: a CAUSE line containing "lookup failed" and "AccessDeniedException", and no ARN or 12-digit run.
+    fix_if: an exception escapes or the line carries AWS message text; fix the helper (build PR) before VP 10.
+    hermetic: false
+    graduation: not-applicable
+  - step: 10
+    phase: post-deploy
+    action: >-
+      OPERATOR STEP, CloudShell, in the sitting after the merge, at merge sha M: VP 7's lines at M (depth-2 fetch,
+      screened on HEAD^..HEAD), a saved plan applied only when its address list equals VP 7's, then a fresh plan.
+      The operator's paste is the direction for the apply (Decision 283 cl.3). One
+      platform-security-agent-session-iam-change email follows.
+    command: "( set -o pipefail; M=<full merge sha>; G0='aws_iam_policy.agent_session_boundary aws_iam_policy.agent_session_observe '; W=\"${TMPDIR:-/tmp}/afc\"; L=\"$HOME/afc-tf.err\"; rm -rf \"$W\"; mkdir -p \"$W/bin\"; : > \"$L\"; trap 'rm -rf \"$W\"' EXIT; unset AWS_PROFILE; git init -q \"$W/repo\" 2>> \"$L\"; { git -C \"$W/repo\" fetch -q --depth 2 https://github.com/otl-labs/ontheloop.git \"$M\" && git -C \"$W/repo\" checkout -q --detach FETCH_HEAD; } 2>> \"$L\" || { echo CLONE_FAILED; exit 1; }; X=$(git -C \"$W/repo\" diff HEAD^ HEAD -- 'terraform/*.tf' 2>> \"$L\" | grep -E '^\\+' | grep -cE 'data \"(external|http)\"|provider \"|required_providers|module \"|provisioner|local-exec|^\\+\\s*(data|import|removed|check|terraform)\\b'); [ \"$X\" = 0 ] || { echo SCREEN_REFUSED; exit 1; }; echo SCREEN_OK; R=$(python3 -I \"$W/repo/scripts/settings/read_setting.py\" \"$W/repo/ontheloop/project.yaml\" clouds.aws.region 2>> \"$L\") || { echo REGION_UNREADABLE; exit 1; }; export AWS_REGION=\"$R\" AWS_DEFAULT_REGION=\"$R\"; V=$(tr -d '[:space:]' < \"$W/repo/config/terraform-version\"); case \"$(uname -m)\" in aarch64) P=linux_arm64 ;; *) P=linux_amd64 ;; esac; Z=\"terraform_${V}_${P}.zip\"; { curl -fsSL -o \"$W/$Z\" \"https://releases.hashicorp.com/terraform/$V/$Z\" && curl -fsSL -o \"$W/sums\" \"https://releases.hashicorp.com/terraform/$V/terraform_${V}_SHA256SUMS\" && ( cd \"$W\" && grep \" $Z\\$\" sums | sha256sum -c --quiet - ) && unzip -qo \"$W/$Z\" -d \"$W/bin\"; } >> \"$L\" 2>&1 || { echo TERRAFORM_INSTALL_FAILED; exit 1; }; export PATH=\"$W/bin:$PATH\"; aws ssm get-parameter --name /secret/agent-platform-terraform-personal-tfvars --with-decryption --query Parameter.Value --output text > \"$W/vars.tfvars\" 2>> \"$L\" && test -s \"$W/vars.tfvars\" || { echo TFVARS_ABSENT; exit 1; }; A=$(aws sts get-caller-identity --query Account --output text 2>> \"$L\"); test -n \"$A\" || { echo IDENTITY_FAILED; exit 1; }; B=\"$W/repo/terraform/bootstrap\"; terraform -chdir=\"$B\" init -input=false -lockfile=readonly -backend-config=\"region=$R\" > /dev/null 2>> \"$L\" || { echo INIT_FAILED; exit 1; }; terraform -chdir=\"$B\" plan -input=false -no-color -var-file=\"$W/vars.tfvars\" -var \"account_id=$A\" -var \"aws_profile=\" -out=\"$W/apply.bin\" > \"$W/plan.txt\" 2>> \"$L\"; grep -E '^Plan: ' \"$W/plan.txt\"; G=$(terraform -chdir=\"$B\" show -json \"$W/apply.bin\" | jq -r '.resource_changes[] | select(.change.actions != [\"no-op\"]) | .address' | LC_ALL=C sort | tr '\\n' ' '); [ \"$G\" = \"$G0\" ] || { echo APPLY_SKIPPED; exit 1; }; terraform -chdir=\"$B\" apply -input=false -no-color \"$W/apply.bin\" > /dev/null 2>> \"$L\" && echo APPLY_DONE || { echo APPLY_FAILED; exit 1; }; terraform -chdir=\"$B\" plan -lock=false -input=false -no-color -detailed-exitcode -var-file=\"$W/vars.tfvars\" -var \"account_id=$A\" -var \"aws_profile=\" > /dev/null 2>> \"$L\"; echo \"REPLAN_EXIT $?\"; echo \"M $M\" )"
+    expected: SCREEN_OK; a Plan line; APPLY_DONE; REPLAN_EXIT 0; M.
+    fix_if: >-
+      APPLY_SKIPPED: nothing applied; report the differing addresses. APPLY_FAILED: report the error class from
+      $HOME/afc-tf.err (never its ARNs). REPLAN_EXIT 2: report the error class; never -target.
+    hermetic: false
+    graduation: not-applicable
+  - step: 11
+    phase: post-deploy
+    action: >-
+      After VP 10, as agent-platform-session through the signed API: POSTS (default 24) concurrent raw signed POSTs
+      of the first content verb at the content route (reserved concurrency 1), then the shipped lookup on the 500
+      answers' request ids and on one other answer's, and a logs:GetLogEvents probe on the same group. Empty params
+      (no session or row id), so no transcript text is served or printed; each call writes one access-log line as
+      agent-platform-session, an expected caller. Output is status counts, the lookup's own lines and an error code.
+    command: |-
+      OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python - <<'PY'
+      import collections, concurrent.futures as cf, json, os, time
+      import boto3, requests
+      from botocore.auth import SigV4Auth
+      from botocore.awsrequest import AWSRequest
+      from botocore.exceptions import ClientError
+      from scripts.telemetry_capture.read_route import CONTENT_VERBS, content_reader
+      from src.common.ducklake_api_cause import LOG_GROUP, REQUEST_ID_HEADER
+      from src.common.ducklake_reader_client import signing_scope
+      from src.common.ducklake_reader_retry import api_explainer
+      r = content_reader("agent_platform")
+      url = r._reader_url()
+      session = boto3.Session(profile_name="agent_platform")
+      creds = session.get_credentials().get_frozen_credentials()
+      service, region = signing_scope(url, r._region)
+      explain = api_explainer(service, region, session)
+      payload = json.dumps({"action": "named_read", "verb": sorted(CONTENT_VERBS)[0], "params": {}})
+      def post(_):
+          req = AWSRequest(method="POST", url=url, data=payload, headers={"Content-Type": "application/json"})
+          SigV4Auth(creds, service, region).add_auth(req)
+          resp = requests.post(url, data=payload, headers=dict(req.headers), timeout=60)
+          return resp.status_code, resp.headers.get(REQUEST_ID_HEADER)
+      n = int(os.environ.get("POSTS", "24"))
+      started = time.time()
+      with cf.ThreadPoolExecutor(n) as pool:
+          answers = list(pool.map(post, range(n)))
+      print("STATUS", dict(sorted(collections.Counter(s for s, _ in answers).items())))
+      failed = [i for s, i in answers if s == 500 and i][:6]
+      other = [i for s, i in answers if s != 500 and i][:1]
+      print("THROTTLE_CAUSE", explain(failed, started) if failed else ("NO_REQUEST_ID" if any(s == 500 for s, _ in answers) else "NO_500"))
+      print("OTHER_CAUSE", explain(other, started) if other else "NO_OTHER")
+      try:
+          session.client("logs", region_name=region).get_log_events(logGroupName=LOG_GROUP, logStreamName="probe", limit=1)
+          print("GET_LOG_EVENTS ALLOWED")
+      except ClientError as exc:
+          print("GET_LOG_EVENTS", exc.response["Error"]["Code"])
+      PY
+    expected: >-
+      A STATUS line with at least one 500; THROTTLE_CAUSE naming status=500, errorType=INTEGRATION_FAILURE,
+      integrationStatus=429 and the throttle label; OTHER_CAUSE either NO_OTHER or the lookup's line for the reader's own
+      answer to empty params (its fields are recorded on the PR, not asserted); GET_LOG_EVENTS AccessDeniedException; no caller ARN and no 12-digit run anywhere. Posted counts-only on the merged PR naming M.
+    fix_if: >-
+      NO_500: re-run once with POSTS=48; still none, report (the throttle path changed). NO_REQUEST_ID: 500s came
+      back without x-amzn-RequestId, so premise (2) is false; stop and report to the planning thread. A "no line yet" cause: re-run
+      the lookup once after 60 s. "lookup failed" AccessDenied after VP 10: the grant's resource ARN form is wrong;
+      report to the planning thread for an amendment. GET_LOG_EVENTS ALLOWED: stop and report (the grant is wider than
+      declared).
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: src/common/ducklake_api_cause.py
+    behavior: the lookup reports status, errorType, integrationStatus, integrationError and resourcePath for the request ids and never the caller
+    verification_step: 1
+    test_selector: tests/test_ducklake_api_cause.py::test_lookup_reports_cause_fields_without_caller
+    red_green_expectation: red before (module absent), green after
+  - source: src/common/ducklake_reader_retry.py
+    behavior: an untyped final failure over the API carries the cause; typed ones make no lookup
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_reader_retry.py::test_loop_untyped_failure_names_api_cause
+    red_green_expectation: red before (no explain hook), green after
+  - source: src/common/ducklake_reader_client.py
+    behavior: exhausted busy retries over the API route name the access-log cause with every attempt's request id
+    verification_step: 2
+    test_selector: tests/common/ducklake_reader_client/test_reader_busy.py::test_busy_exhausted_names_api_cause
+    red_green_expectation: red before (no lookup), green after
+  - source: scripts/ops_portal/writer_transport.py
+    behavior: a final untyped writer failure over the API names the cause
+    verification_step: 4
+    test_selector: tests/ops_data_portal/test_writer_transport.py::TestDuckLakeTransportHelpers::test_ducklake_write_untyped_failure_names_api_cause
+    red_green_expectation: red before (no lookup), green after
+  - source: terraform/bootstrap/agent_session_user.tf
+    behavior: the session reads the API access log with logs:FilterLogEvents only
+    verification_step: 3
+    test_selector: tests/checks/iam_tf/test_agent_session_user.py::test_agent_session_reads_api_access_log_by_filter_only
+    red_green_expectation: red before (no statement), green after
+constraints:
+  - >-
+    The lookup output never carries the caller field, an AWS error message, an ARN, a 12-digit run or any other
+    docs/contracts/public-identity.yaml#confidential class the never-commit shape patterns match (Decision 290 cl.2;
+    the text reaches agent transcripts and PR comments).
+  - >-
+    Best-effort only: the original status and body text always stay in the message; the lookup adds at most one
+    FilterLogEvents call per 3 s for 20 s, once per failed operation (never per retry attempt, never on success).
+    Added latency on a failure is at most 20 s plus one in-flight call; no in-scope caller runs under a deadline
+    (the hook-path capture writer, which does, is rec-6444).
+  - >-
+    Retry behaviour is unchanged: is_busy, BUSY_MAX_ATTEMPTS, _READER_TRANSIENT_STATUS and the writer's transient set
+    stay as they are (tests/ops_data_portal/test_reader_transient.py). Failing fast on a non-429 cause is rec-6445.
+  - >-
+    No API Gateway, stage, log group or Lambda change (the content reader's reserved concurrency in
+    terraform/bootstrap/telemetry_content_reader.tf; Decision 255's resources).
+  - >-
+    Neither src/common/ducklake_api_cause.py nor src/common/ducklake_reader_retry.py imports boto3 or botocore
+    (Decision 293 cl.2: vendor SDK exceptions never gain an edge; the adapter is ducklake_reader_client.py).
+    ducklake_api_cause.py is part of the ops_verbs.function_url adapter's execute_api transport: it is reached only
+    through api_explainer with the adapter's own session, and no core module calls it directly.
+  - Gated words are exactly the approved sidecar's; a change to them needs a new approval run (Decision 246).
+  - src/common/ducklake_reader_client.py grows at most 2 SLOC (Decision 128); logic goes in ducklake_reader_retry.py and ducklake_api_cause.py.
+  - Agents never apply terraform/bootstrap (Decision 283 cl.3, Decision 257); VP 6, 7 and 10 are the operator's CloudShell blocks.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - >-
+    Operator 2026-12-21 17:28Z ("write the plan"): grant as planned; the Decision 256 note says why the read is direct.
+    A server-side lookup verb is the normal choice, but here it would sit behind the very path that is failing.
+  - >-
+    red_overlap at write (2026-12-21 17:3xZ): blocked by past-SLO reds rec-6261, rec-6361, rec-6423, rec-6424,
+    rec-6426 (no shared files) and overlap reds rec-6430, rec-6432 (shared only via transitive tests/checks/ci_guards
+    and tests/checks/_common residue). Deferral: none is in this plan's scope or repaired by it; the build re-runs
+    red_overlap at its start and stops on a red sharing its scope files.
+  - >-
+    Rescope (operator, 2026-12-21 16:12-16:18Z): agents tell error types apart without him. API Gateway documents
+    $context.integrationStatus for access logs only, so its answer cannot split a throttle from a broken route.
+  - >-
+    Premises and their traces: (1) throttles log status 500, errorType INTEGRATION_FAILURE, integrationStatus 429
+    (rec-6277 context, operator read 2026-12-16; UNPROVEN in-tree until VP 11's THROTTLE_CAUSE line); (2) every API
+    answer carries x-amzn-RequestId (signed POST 2026-12-21, 200 and 500; UNPROVEN in-tree until VP 9 and VP 11);
+    (3) the session cannot read the API access log today (agent_session_user.tf ObservabilityLogStreamRead covers
+    /aws/lambda/agent-platform-* only; re-proven by VP 9's AccessDeniedException).
+  - >-
+    Blind Fable consult 2 (/mnt/project-files/apigw-throttle-rec-6277/advisor-brief-2/ADVICE.md): client-side read
+    is the right primary; its overlooked points are folded into Scope; its rejected alternatives are listed there.
+  - >-
+    Decision-scout r1 FLAGS_FOUND (WARN 256: gated Update note; NOTE 293: no SDK import; cite 290) and r2 FLAGS_FOUND
+    (cite 246, 293; SPIRIT NOTE 293: adapter membership in constraints), all folded. Decisions triaged: 257 of 257.
+    Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.5 3/5. r3-r5 NO_FLAGS.
+  - >-
+    Build note (Decision 235): dropping test_reader_busy.py's "rec-6277" assert gets a planned-change disposition citing test_obligations[2].
+  - >-
+    Gated: docs/DECISIONS.md (Decision 256 note), one sidecar, one approval run (approved-text-approval.yml) after
+    plan-critique PROCEED; the build applies the sidecar's words verbatim (validate_merge_step).
+  - >-
+    scripts/telemetry_capture/transport.py (the capture writer on the hook path) is out of scope: it runs under a
+    hook deadline that a 20 s lookup would break; rec-6444 (Low, dep rec-6277) owns it.
+  - "Approvals at build start: none for the build session. It runs no admin credential and no terraform state command (VP 4's terraform fmt -check reads text only); VP 6, 7 and 10 are the operator's own CloudShell blocks; VP 9 and 11 use the routine agent_platform profile."
+  - "V3 resolution: VP 7's operator-run pre-merge plan at the PR head substitutes for pre-merge post-deploy evidence; behavioural acceptance is VP 10's apply and VP 11's live lookup, whose counts-only output is posted on the merged PR naming M."
+  - "Graduated shards kept, node ids unchanged: reader-busy-classifier, reader-busy-client-retry (their test files gain cases; their nodes are untouched)."
+  - >-
+    src/common/ducklake_reader_client.py is NEAR_CAP (489 of 500 SLOC at planning): the build measures against main.
+    PLAN-aws-profile-resolver-reads-setting (unbuilt) also scopes it, PLAN-aws-profile-literals-use-resolver
+    scopes writer_transport.py, and four unbuilt plans add DECISIONS.md text elsewhere; whichever builds second rebases.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:19036493629f7cf1f0e59b9991f9fc237ec55264e8d36ee0b8e40eb0c674533b'}
+  - {gate: wording-check, round: 1, verdict: PASS, digest: 9cc3c252cdf81495dd116d32e112aba37697f6b2e04a948edb226302b2b724a3, base: 701b85478d99c883d53be77ab37fb2e456e92efd, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:cd1d68771d44711bf6f0974541c151273fc4ffbf0131d941a0651a5c12ca6c21'}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:d48b3c481fa1b133dc58c86882b57a93eef8423dda3e0dc95e2d280013421641'}
+  - {gate: wording-check, round: 2, verdict: PASS, digest: 332a425a4194e374c22384dd3b5dc694afe5f08ae24cc0c115ad30ebdaa72189, base: 519460ba6930a9a666a21c6fc9671d4b42e13bec, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:197a9dea0f7ecf4b2f6a8dcc5b9eb74f3e9fce51af994ff1ae116d8a71f78700'}
+  - {gate: decision-scout, round: 5, verdict: NO_FLAGS, scout_input_fingerprint: 'v1:dec3b3957efcffc3d8301640d5f0550b9ec86ac047108939a7f240f89d593e7d'}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156996107535
+    findings:
+      - {id: "5d:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "BUILD NOTE: the retry loop reads the request id header with getattr(resp, 'headers', {}) so fake responses without headers still work", disposition: build-note}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "BUILD NOTE: the for-expression wraps the whole ApiAccessLogCauseRead statement (as DuckLakeApiInvoke does), so count 0 emits no statement rather than an empty Resource list", disposition: build-note}
+      - {id: "5d:context[Build_note_(Decision_235)]", severity: nit, origin: mechanical, anchor: "context[Build_note_(Decision_235)]", subject: "BUILD NOTE: the planned-change weakening disposition cites test_obligations[2] (the client node that replaces the removed assert)", disposition: build-note}
+      - {id: "12b:verification_plan[step=8]", severity: nit, origin: judgement, anchor: "verification_plan[step=8]", subject: "BUILD NOTE: VP 8's report names the data-pipeline Lambda and checks the touched paths against deploy-prod-lambdas' PROD_SOURCE_PATHSPECS", disposition: build-note}
+      - {id: "6:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "BUILD NOTE: integrationError redaction also strips every class in docs/contracts/public-identity.yaml#confidential the shape patterns cover, not only ARNs and 12-digit runs", disposition: build-note}
+      - {id: "12c:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "BUILD NOTE: VP 6's ADMIN_CHAIN_OK token is the deploy-paths.yaml pre_merge_live_plan token for the operator's break-glass sign-in, used as in PLAN-telemetry-content-reader-api-lock", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157009344677
+    findings:
+      - {id: "5d:verification_plan[step=7].command", severity: blocking, origin: judgement, anchor: "verification_plan[step=7].command", subject: "VP 7 and VP 10 read the region through scripts/settings/read_setting.py from ontheloop/project.yaml clouds.aws.region (config/aws-region left main with rec-5587); the screen path list follows", disposition: fixed}
+      - {id: "5d:verification_plan[step=10].command", severity: nit, origin: judgement, anchor: "verification_plan[step=10].command", subject: "G0 is the literal two-address, space-terminated list VP 7 expects", disposition: fixed}
+      - {id: "12b:verification_plan[step=8]", severity: nit, origin: judgement, anchor: "verification_plan[step=8]", subject: "VP 8 asserts no touched path is in PROD_SOURCE_PATHSPECS and scripts/ops_portal is not in the data-pipeline includes", disposition: fixed}
+      - {id: "12o:verification_plan[step=8]", severity: nit, origin: judgement, anchor: "verification_plan[step=8]", subject: "VP 8 graduation waive with a reason", disposition: fixed}
+      - {id: "6:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "redaction covers every public-identity.yaml#confidential class the never-commit shapes match", disposition: applied-wording}
+      - {id: "5d:context[Evidence]", severity: nit, origin: judgement, anchor: "context[Evidence]", subject: "each premise names its trace and the VP that re-proves it (UNPROVEN until then)", disposition: applied-wording}
+      - {id: "10:verification_plan[step=11]", severity: nit, origin: judgement, anchor: "verification_plan[step=11]", subject: "constraints bound the added failure latency (20 s plus one call, once per failed operation) and name the deadline caller left to rec-6444", disposition: applied-wording}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157024176489
+    findings:
+      - {id: "5d:verification_plan[step=11].expected", severity: blocking, origin: judgement, anchor: "verification_plan[step=11].expected", subject: "OTHER_CAUSE no longer asserts integrationStatus=200: NO_OTHER or the reader's own answer line, recorded not asserted", disposition: fixed}
+      - {id: "5d:verification_plan[step=4].command", severity: nit, origin: judgement, anchor: "verification_plan[step=4].command", subject: "BUILD NOTE: header reads use getattr(resp, 'headers', {}) (round 1 note repeated)", disposition: build-note}
+      - {id: "5d:verification_plan[step=11].command", severity: nit, origin: judgement, anchor: "verification_plan[step=11].command", subject: "500s without a request id print NO_REQUEST_ID (premise (2) false), separate from NO_500", disposition: fixed}
+      - {id: "12b:verification_plan[step=8]", severity: nit, origin: judgement, anchor: "verification_plan[step=8]", subject: "no manifest exclude: the client and retry modules it belongs with are bundled too; excluding only the lookup splits the adapter; no handler imports them (VP 8)", disposition: disputed}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/157038991896
+    findings:
+      - {id: "5d:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "BUILD NOTE: read the request id header with getattr(resp, 'headers', {}) so existing fakes without headers pass", disposition: build-note}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "BUILD NOTE: wrap the whole ApiAccessLogCauseRead statement in the for-expression so SIT (count 0) emits no statement", disposition: build-note}
+      - {id: "12n:scope[5].purpose", severity: nit, origin: judgement, anchor: "scope[5].purpose", subject: "BUILD NOTE: in ducklake_reader_client.py extend the existing retry-module import line; the explain kwarg is the one added line", disposition: build-note}
+      - {id: "5d:verification_plan[step=7].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=7].fix_if", subject: "BUILD NOTE: a SCREEN_REFUSED from drift on ontheloop/project.yaml or config/terraform-version is handled like terraform/bootstrap drift (update branch, re-post)", disposition: build-note}
+      - {id: "5d:verification_plan[step=9].command", severity: nit, origin: judgement, anchor: "verification_plan[step=9].command", subject: "BUILD NOTE: VP 9 and VP 11 may take the profile from resolve_aws_profile(None, default='agent_platform') instead of the literal name", disposition: build-note}
+      - {id: "10:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "BUILD NOTE: raw query reach to the whole log (caller field included) is the operator's accepted trade-off (2026-12-21 17:28Z); the helper alone never prints caller", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - docs/DECISIONS.md -- apply the approved sidecar's Decision 256 note verbatim, DATE filled.
+  - terraform/bootstrap/agent_session_user.tf -- add the ApiAccessLogCauseRead statement, per Scope.
+  - src/common/ducklake_api_cause.py -- the lookup, per Scope.
+  - src/common/ducklake_reader_retry.py, src/common/ducklake_reader_client.py, scripts/ops_portal/writer_transport.py -- wire the lookup, per Scope.
+  - Tests per Scope; new graduated registry shards for VP 1-3.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results, VP 11''s lines'
+rollback: >-
+  Revert the merge and have the operator run VP 10's block at the revert sha (removes the grant). Reverting the code
+  alone is also safe: the grant is read-only and unused without it.

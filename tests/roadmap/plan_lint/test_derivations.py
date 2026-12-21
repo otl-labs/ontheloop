@@ -23,9 +23,16 @@ _FAKE = Entry(
 _MODULE = "scripts/checks/fake/validate_thing.py"
 
 
-def _derive(root: Path, plan: dict, *, report: bool = False) -> plan_lint.LintResult:
+def _derive(root: Path, plan: dict, *, report: bool = False, homes: bool = True) -> plan_lint.LintResult:
+    from scripts import test_coverage_checker as tcc
+
     fx.write_contract(root)
-    with patch.object(registry, "_ALL_ENTRIES", {_FAKE.name: _FAKE}):
+    with patch.object(registry, "_ALL_ENTRIES", {_FAKE.name: _FAKE}), patch.object(tcc, "ROOT", root):
+        if homes:
+            for row in plan["scope"]:
+                home = tcc.map_source_to_test(root / row["file"]) if row["file"].endswith(".py") else None
+                if home is not None and home.suffix == ".py" and not home.exists():
+                    fx.write(root, home.relative_to(root).as_posix(), "")
         return plan_lint.derive(plan, root, report=report)
 
 
@@ -238,3 +245,208 @@ def test_undeclared_reach_never_builds_the_full_graph(tmp_path: Path) -> None:
     with patch("scripts.dependency_graph.build_graph", side_effect=AssertionError("built")):
         result = _derive(tmp_path, fx.make_plan((_MODULE, "Modify", "p")), report=True)
     assert any("validate_thing" in line for line in result.advisory)
+
+
+_SRC = "scripts/checks/misc/widget.py"
+_HOME = "tests/checks/misc/test_widget.py"
+_OTHER = "tests/roadmap/plan_lint/test_other.py"
+
+
+def _coverage(root: Path, plan: dict) -> list[str]:
+    return [g for g in _derive(root, plan, homes=False).gating if "coverage home" in g]
+
+
+def _coverage_repo(root: Path, *, home: bool = True) -> None:
+    fx.write(root, _SRC, "def widget():\n    pass\n")
+    if home:
+        fx.write(root, _HOME, "def test_widget():\n    pass\n")
+
+
+def test_modified_source_without_mirror_test_in_scope_is_flagged(tmp_path: Path) -> None:
+    _coverage_repo(tmp_path)
+    lines = _coverage(tmp_path, fx.coverage_plan(_SRC, _OTHER + "::test_x"))
+    assert len(lines) == 1 and lines[0].startswith("coverage home unscoped:") and _SRC in lines[0] and _HOME in lines[0]
+
+
+class TestCoverageHome:
+    def test_obligation_selector_outside_the_home_is_flagged(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        lines = _coverage(tmp_path, fx.coverage_plan(_SRC, _OTHER + "::TestX::test_y"))
+        assert len(lines) == 1 and _OTHER in lines[0]
+
+    def test_home_in_scope_discharges(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        assert _coverage(tmp_path, fx.coverage_plan(_SRC, _OTHER, (_HOME, "Modify", "p"))) == []
+
+    def test_package_home_with_a_row_under_it_discharges(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        pkg = "tests/checks/misc/pkg"
+        with patch("scripts.test_coverage_checker.map_source_to_test", return_value=tmp_path / pkg):
+            plan = fx.coverage_plan(_SRC, _OTHER, (f"{pkg}/test_a.py", "Modify", "p"))
+            fx.write(tmp_path, f"{pkg}/test_a.py", "")
+            with patch("scripts.test_coverage_checker.ROOT", tmp_path):
+                assert [g for g in _derive(tmp_path, plan).gating if "coverage home" in g] == []
+                bare = fx.coverage_plan(_SRC, _OTHER)
+                assert len([g for g in _derive(tmp_path, bare).gating if "unscoped" in g]) == 1
+
+    def test_kept_line_discharges(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        plan = fx.coverage_plan(_SRC, _OTHER, context=[f"{_HOME}\nkept: existing tests reach the lines"])
+        assert _coverage(tmp_path, plan) == []
+
+    def test_selector_or_command_in_the_home_is_clean(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        assert _coverage(tmp_path, fx.coverage_plan(_SRC, _HOME + "::test_widget")) == []
+        plan = fx.coverage_plan(_SRC, "")
+        plan["test_obligations"][0]["command"] = f"pytest {_HOME} -q"
+        assert _coverage(tmp_path, plan) == []
+
+    def test_manifest_with_no_def_is_exempt(self, tmp_path: Path) -> None:
+        source = "scripts/checks/roadmap/_manifest.py"
+        fx.write(tmp_path, source, "ENTRIES = ()\n")
+        fx.write(tmp_path, "tests/checks/roadmap/test__manifest.py", "")
+        assert _coverage(tmp_path, fx.coverage_plan(source, _OTHER)) == []
+        fx.write(tmp_path, source, "def f():\n    pass\n")
+        assert len(_coverage(tmp_path, fx.coverage_plan(source, _OTHER))) == 1
+
+    def test_obligation_with_no_test_path_or_unmapped_source_yields_nothing(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        assert _coverage(tmp_path, fx.coverage_plan(_SRC, "bin/venv-python -m x")) == []
+        fx.write(tmp_path, "scripts/ops_portal/thing.py", "X = 1\n")
+        assert _coverage(tmp_path, fx.coverage_plan("scripts/ops_portal/thing.py", _OTHER)) == []
+
+    def test_malformed_obligations_are_skipped(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        plan = fx.coverage_plan(_SRC, _OTHER)
+        for bad in ("nope", [None, "x", {"source": 3}, {"source": _SRC, "test_selector": 4, "command": ["a"]}]):
+            plan["test_obligations"] = bad
+            assert _coverage(tmp_path, plan) == []
+
+    def test_modify_row_with_missing_home_is_flagged(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path, home=False)
+        lines = _coverage(tmp_path, fx.coverage_plan(_SRC, _HOME))
+        assert len(lines) == 1 and lines[0].startswith("coverage home missing:") and _HOME in lines[0]
+
+    def test_create_row_source_not_on_disk(self, tmp_path: Path) -> None:
+        plan = fx.coverage_plan(_SRC, _HOME, action="Create")
+        lines = _coverage(tmp_path, plan)
+        assert len(lines) == 1 and lines[0].startswith("coverage home missing:")
+        plan = fx.coverage_plan(_SRC, _HOME, (_HOME, "Create", "p"), action="Create")
+        assert _coverage(tmp_path, plan) == []
+
+    def test_existing_home_clears_missing(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        assert _coverage(tmp_path, fx.coverage_plan(_SRC, _HOME)) == []
+
+
+_AD90_ID = "graduation-sources-route-to-test-packages"
+_AD90_SHARD = f"{fx.SHARD_DIR}/{_AD90_ID}.yaml"
+_AD90_FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "plan_lint_ad90ac3a_plan.yaml"
+
+
+def _ad90_plan() -> dict:
+    import yaml
+
+    return yaml.safe_load(_AD90_FIXTURE.read_text(encoding="utf-8"))
+
+
+def _walk(root: Path, plan: dict, *, data_only: bool = False) -> list[str]:
+    fx.write_contract(root)
+    result = plan_lint.derive(plan, root, data_only=data_only)
+    return [g for g in result.gating if "graduation walk" in g]
+
+
+def _walk_plan(*steps: dict) -> dict:
+    graduate = {"step": 1, "command": "x", "graduation": "graduate", "graduation_check_id": "my-shard"}
+    return fx.make_plan(("scripts/a.py", "Modify", "p"), verification_plan=[graduate, *steps])
+
+
+def test_premerge_step_asserting_walk_written_shard_is_flagged(tmp_path: Path) -> None:
+    lines = _walk(tmp_path, _ad90_plan())
+    assert len(lines) == 2
+    assert lines[0].startswith("verification_plan step 3 ") and lines[1].startswith("verification_plan step 5 ")
+    assert all(_AD90_ID in line and "scope as Create" in line and "after_merge true" in line for line in lines)
+
+
+def test_data_only_derive_evaluates_premerge_walk_shard(tmp_path: Path) -> None:
+    from scripts.roadmap.plan_lint import _DATA_ONLY_ROWS, _DISPATCH
+
+    assert "premerge_walk_shard" in _DISPATCH and "premerge_walk_shard" in _DATA_ONLY_ROWS
+    fx.write_contract(tmp_path)
+    result = plan_lint.derive(_ad90_plan(), tmp_path, data_only=True)
+    assert not any(a.startswith("premerge_walk_shard:") for a in result.advisory)
+    assert len([g for g in result.gating if "graduation walk" in g]) == 2
+
+
+def test_real_contract_premerge_walk_shard_row_is_gating() -> None:
+    from scripts.roadmap.plan_lint._rows import load_rows
+
+    rows, _, error = load_rows(current().project_root / "docs/contracts/plan-obligations.yaml")
+    assert error is None and rows["premerge_walk_shard"]["gating"] is True
+
+
+class TestPremergeWalkShard:
+    def test_shard_on_base_exits(self, tmp_path: Path) -> None:
+        fx.write(tmp_path, _AD90_SHARD, "check_id: x\n")
+        assert _walk(tmp_path, _ad90_plan()) == []
+
+    def test_deprecated_shard_does_not_count(self, tmp_path: Path) -> None:
+        fx.write(tmp_path, f"{fx.SHARD_DIR}/deprecated/{_AD90_ID}.yaml", "check_id: x\n")
+        assert len(_walk(tmp_path, _ad90_plan())) == 2
+
+    def test_create_row_in_scope_exits(self, tmp_path: Path) -> None:
+        plan = _ad90_plan()
+        plan["scope"].append({"file": _AD90_SHARD, "action": "Create", "purpose": "p"})
+        assert _walk(tmp_path, plan) == []
+
+    def test_after_merge_steps_exit(self, tmp_path: Path) -> None:
+        plan = _ad90_plan()
+        for step in plan["verification_plan"]:
+            if step["step"] in (3, 5):
+                step.update(phase="post-deploy", after_merge=True, after_merge_reason="r")
+        assert _walk(tmp_path, plan) == []
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "approved_text verify --slug my-shard",
+            "test -f ontheloop/verification_registry/entries/my-shard.yaml",
+            "admitted: my-shard-2",
+        ],
+    )
+    def test_non_matches_give_no_line(self, tmp_path: Path, command: str) -> None:
+        assert _walk(tmp_path, _walk_plan({"step": 2, "command": command})) == []
+
+    def test_admitted_prefix_and_load_entries_quoted_forms_match(self, tmp_path: Path) -> None:
+        plan = _walk_plan(
+            {"step": 2, "command": "grep -F 'admitted: my-shard' log"},
+            {"step": 3, "command": "x", "expected_literals": ["admitted: my-shard"]},
+            {"step": 4, "command": "python -c \"load_entries(); e['my-shard']\""},
+            {"step": 5, "command": "load_entries my-shard-2 'my-shard_v2'"},
+        )
+        assert [g.split()[2] for g in _walk(tmp_path, plan)] == ["2", "3", "4"]
+
+    def test_graduating_step_itself_gives_no_line(self, tmp_path: Path) -> None:
+        plan = _walk_plan()
+        plan["verification_plan"][0]["command"] = "grep 'admitted: my-shard' x"
+        assert _walk(tmp_path, plan) == []
+
+    @pytest.mark.parametrize(
+        "vp",
+        [
+            None,
+            "text",
+            [None, "s", 3],
+            [{"step": 1, "graduation": "graduate", "graduation_check_id": 5}],
+            [
+                {"step": 1, "graduation": "graduate", "graduation_check_id": "a"},
+                {"command": 7, "expected_literals": "s"},
+                {"command": "x", "expected_literals": [1, None]},
+            ],
+        ],
+    )
+    def test_malformed_input_gives_no_line_and_never_raises(self, tmp_path: Path, vp: object) -> None:
+        plan = fx.make_plan(("scripts/a.py", "Modify", "p"), verification_plan=vp)
+        fx.write_contract(tmp_path)
+        result = plan_lint.derive(plan, tmp_path)
+        assert not [g for g in result.gating if "graduation walk" in g or "raised" in g]
