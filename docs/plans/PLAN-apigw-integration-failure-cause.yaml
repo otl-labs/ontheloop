@@ -14,7 +14,7 @@ plan_path: docs/plans/PLAN-apigw-integration-failure-cause.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6277 (Medium, ws-agents-in-github), follow-on of rec-5913. No
   tier_item is targeted and no exit criterion closes.
-cites: [dec:55, dec:79, dec:126, dec:128, dec:239, dec:255, dec:257]
+cites: [dec:55, dec:79, dec:128, dec:239, dec:255, dec:257, dec:270, dec:283]
 scope:
   - file: terraform/bootstrap/agent_ducklake_api.tf
     action: Modify
@@ -67,7 +67,10 @@ acceptance_criteria:
   - >-
     The client retries a declared-body throttle and an empty integration_status, fails at once on a declared body
     naming any other integration status, and still retries 429 and the old default body.
-  - When busy retries run out, ReaderBusyError names the verb, the cause and the request id.
+  - >-
+    When busy retries run out, ReaderBusyError names the verb, the cause and the request id; with integration_status
+    absent or empty it says the throttle is unconfirmed and that a persistent integration failure may be a broken route
+    (look up the request id in the API access log).
   - >-
     Whether API Gateway renders $context.integrationStatus in a gateway response body is recorded as RENDERED or
     EMPTY from the live probe.
@@ -166,7 +169,7 @@ verification_plan:
     action: >-
       OPERATOR STEP, CloudShell, in the sitting after the merge, at merge sha M: VP 7's lines at M (depth-2 fetch,
       screened on HEAD^..HEAD), a saved plan applied only when its address list equals VP 7's, then a fresh plan.
-      The operator's paste is the direction for the apply (Decision 126 cl.1). One platform-security-ducklake-api-change
+      The operator's paste is the direction for the apply (Decision 283 cl.3). One platform-security-ducklake-api-change
       email follows.
     command: "( set -o pipefail; M=<full merge sha>; G0='<address list recorded from VP 7, space-terminated>'; W=\"${TMPDIR:-/tmp}/gwr\"; L=\"$HOME/gwr-tf.err\"; rm -rf \"$W\"; mkdir -p \"$W/bin\"; : > \"$L\"; trap 'rm -rf \"$W\"' EXIT; unset AWS_PROFILE; git init -q \"$W/repo\" 2>> \"$L\"; { git -C \"$W/repo\" fetch -q --depth 2 https://github.com/otl-labs/ontheloop.git \"$M\" && git -C \"$W/repo\" checkout -q --detach FETCH_HEAD; } 2>> \"$L\" || { echo CLONE_FAILED; exit 1; }; X=$(git -C \"$W/repo\" diff HEAD^ HEAD -- 'terraform/*.tf' 2>> \"$L\" | grep -E '^\\+' | grep -cE 'data \"(external|http)\"|provider \"|required_providers|module \"|provisioner|local-exec|^\\+\\s*(data|import|removed|check|terraform)\\b'); [ \"$X\" = 0 ] || { echo SCREEN_REFUSED; exit 1; }; echo SCREEN_OK; R=$(tr -d '[:space:]' < \"$W/repo/config/aws-region\"); export AWS_REGION=\"$R\" AWS_DEFAULT_REGION=\"$R\"; V=$(tr -d '[:space:]' < \"$W/repo/config/terraform-version\"); case \"$(uname -m)\" in aarch64) P=linux_arm64 ;; *) P=linux_amd64 ;; esac; Z=\"terraform_${V}_${P}.zip\"; { curl -fsSL -o \"$W/$Z\" \"https://releases.hashicorp.com/terraform/$V/$Z\" && curl -fsSL -o \"$W/sums\" \"https://releases.hashicorp.com/terraform/$V/terraform_${V}_SHA256SUMS\" && ( cd \"$W\" && grep \" $Z\\$\" sums | sha256sum -c --quiet - ) && unzip -qo \"$W/$Z\" -d \"$W/bin\"; } >> \"$L\" 2>&1 || { echo TERRAFORM_INSTALL_FAILED; exit 1; }; export PATH=\"$W/bin:$PATH\"; aws ssm get-parameter --name /secret/agent-platform-terraform-personal-tfvars --with-decryption --query Parameter.Value --output text > \"$W/vars.tfvars\" 2>> \"$L\" && test -s \"$W/vars.tfvars\" || { echo TFVARS_ABSENT; exit 1; }; A=$(aws sts get-caller-identity --query Account --output text 2>> \"$L\"); test -n \"$A\" || { echo IDENTITY_FAILED; exit 1; }; B=\"$W/repo/terraform/bootstrap\"; terraform -chdir=\"$B\" init -input=false -lockfile=readonly -backend-config=\"region=$R\" > /dev/null 2>> \"$L\" || { echo INIT_FAILED; exit 1; }; terraform -chdir=\"$B\" plan -input=false -no-color -var-file=\"$W/vars.tfvars\" -var \"account_id=$A\" -var \"aws_profile=\" -out=\"$W/apply.bin\" > \"$W/plan.txt\" 2>> \"$L\"; grep -E '^Plan: ' \"$W/plan.txt\"; G=$(terraform -chdir=\"$B\" show -json \"$W/apply.bin\" | jq -r '.resource_changes[] | select(.change.actions != [\"no-op\"]) | .address' | LC_ALL=C sort | tr '\\n' ' '); [ \"$G\" = \"$G0\" ] || { echo APPLY_SKIPPED; exit 1; }; terraform -chdir=\"$B\" apply -input=false -no-color \"$W/apply.bin\" > /dev/null 2>> \"$L\" && echo APPLY_DONE || { echo APPLY_FAILED; exit 1; }; terraform -chdir=\"$B\" plan -lock=false -input=false -no-color -detailed-exitcode -var-file=\"$W/vars.tfvars\" -var \"account_id=$A\" -var \"aws_profile=\" > /dev/null 2>> \"$L\"; echo \"REPLAN_EXIT $?\"; echo \"M $M\" )"
     expected: SCREEN_OK; a Plan line; APPLY_DONE; REPLAN_EXIT 0; M.
@@ -180,8 +183,10 @@ verification_plan:
     phase: post-deploy
     action: >-
       Forced throttle as agent-platform-session through the signed API: 24 concurrent raw signed POSTs of the first
-      content verb at the content route (reserved concurrency 1), each answer reduced to status, the declared body's
-      keys and integration_status; then the client survives the same burst.
+      content verb at the content route (reserved concurrency 1, Decision 270 cl.1 route), each answer reduced to
+      status, the declared body's keys and integration_status. The probe sends empty params (no session or row id),
+      so no transcript text is served or printed; each call writes one Decision 239 cl.4 access-log line as
+      agent-platform-session, an expected role.
     command: |-
       OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python - <<'PY'
       import collections, concurrent.futures as cf, json
@@ -253,7 +258,7 @@ constraints:
   - _READER_TRANSIENT_STATUS and the writer's transient set stay {502, 503, 504} (tests/ops_data_portal/test_reader_transient.py).
   - No change to reserved concurrency (Decision 239 cl.1) or to any other API Gateway resource.
   - src/common/ducklake_reader_client.py takes no net SLOC (Decision 128); logic goes in ducklake_reader_retry.py.
-  - Agents never apply terraform/bootstrap (Decision 126, Decision 257); VP 6, 7 and 9 are the operator's CloudShell blocks.
+  - Agents never apply terraform/bootstrap (Decision 283 cl.3, Decision 257); VP 6, 7 and 9 are the operator's CloudShell blocks.
   - No rescue agents or workaround loops (Decision 55).
 context:
   - >-
@@ -271,8 +276,17 @@ context:
     src/common/ducklake_reader_client.py is NEAR_CAP (489 of 500 SLOC at planning): the build measures against main
     and nets zero there (the cause text moves into busy_cause). PLAN-aws-profile-resolver-reads-setting (unbuilt) also
     scopes it; whichever builds second rebases.
-  - Decision-scout verdict + CITE list (verbatim decision ids) -- pending round 1.
-gate_rounds: []
+  - >-
+    EMPTY disposition (scout r1 SPIRIT 55): if VP 10 prints EMPTY, every INTEGRATION_FAILURE stays busy-or-broken; the
+    exhausted ReaderBusyError says so with the request id (never a silent "busy"), and the operator-side split is
+    rec-5162's access-log alarms on integrationStatus. The follow-on (rec-6286 extended at "write the plan", dep
+    rec-6277) drops the unrendered field and the default-body fallback; no gap is hidden.
+  - >-
+    Decision-scout r1 FLAGS_FOUND (NOTE 270: VP 10 serves no transcript text, folded; SPIRIT 55: EMPTY disposition,
+    folded; dec:126 superseded by 283, cite swapped). Decisions triaged: 257 of 257. Roadmap items intersected: 3;
+    CONFLICT: 0; RELATED: 3. Serves: NS.5 4/5. CITE: 55, 79, 128, 239, 255, 257, 270, 283.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:6328e540dc8b9efcc2e81e5fb6f66ec0948d5b3a58c890eed9dd1d332ea42701'}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
