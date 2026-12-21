@@ -284,3 +284,157 @@ def test_trailing_shell_comment_is_not_argv(tmp_path: Path) -> None:
     assert not refused("pytest tests/unrelated.py::t # tests/test_new.py", tmp_path)
     assert refused("pytest tests/test_new.py # note\ntrue", tmp_path)
     assert not refused("pytest tests/unrelated.py --junit-xml tests/test_new.py", tmp_path)
+
+
+CO_ADDOPTS_V = 'addopts = ["-v", "--strict-markers"]'
+CO_VERBATIM = (
+    "git fetch origin main --quiet && R=$(pwd) && B=$(git merge-base HEAD origin/main) && W0=$(mktemp -d) && "
+    "T=$(git diff --name-only --diff-filter=M \"$B\" HEAD -- tests | tr '\\n' ' ') && test -n \"$T\" && "
+    '(cd "$W0" && PYTHONDONTWRITEBYTECODE=1 "$R/bin/venv-python" -m pytest --collect-only -q $T '
+    "| grep '::' | sort > \"$W0.ids\")"
+)
+
+
+def _co_root(tmp_path: Path, body: str = CO_ADDOPTS_V) -> Path:
+    (tmp_path / "pyproject.toml").write_text(f"[tool.pytest.ini_options]\n{body}\n", encoding="utf-8")
+    return tmp_path
+
+
+def _co(command: str, root: Path) -> tuple[list[int], int]:
+    return rv.collect_only_scan(command, root)
+
+
+def test_collect_only_single_q_node_id_step_is_refused(tmp_path: Path) -> None:
+    root = _co_root(tmp_path)
+    rel = _write(root, [_step(1, "true"), _step(2, CO_VERBATIM, hermetic=False)])
+    failed: list[str] = []
+    rv.rule_v_pre_pass([rel], root, {rel}, set(), failed)
+    assert len(failed) == 1
+    assert failed[0].startswith(f"vp-collect-only-verbosity {rel}:2:")
+    assert "net verbosity 0" in failed[0]
+
+
+def test_collect_only_at_node_id_verbosity_passes(tmp_path: Path) -> None:
+    root = _co_root(tmp_path)
+    assert _co(CO_VERBATIM.replace("-q $T", "-qq $T"), root) == ([], 0)
+    assert _co(CO_VERBATIM.replace("-q $T", "-q -o addopts= $T"), root) == ([], 0)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("pytest --co -q t | cat", [0]),
+        ("pytest --collect-on -q t | cat", [0]),
+        ("pytest --collect-only --quiet --quiet t | cat", []),
+        ("pytest --collect-only --quiet t | cat", [0]),
+        ("pytest --collect-only -o addopts=-v -q t | cat", [0]),
+        ("pytest --collect-only -o addopts=-v -qq t | cat", [-1]),
+        ("pytest --collect-only t | cat", [1]),
+        ("pytest --collect-only -qqq t | cat", [-2]),
+        ("pytest -q t | cat", []),
+        ("pytest --collect-only -q -k x t | cat", [0]),
+    ],
+)
+def test_collect_only_verbosity_forms(command: str, expected: list[int], tmp_path: Path) -> None:
+    refused, _ = _co(command, _co_root(tmp_path))
+    assert refused == [n for n in expected if n != -1]
+
+
+def test_collect_only_verbosity_forms_other_config(tmp_path: Path) -> None:
+    no_key = _co_root(tmp_path, "x = 1")
+    assert _co("pytest --collect-only -q t | cat", no_key) == ([], 0)
+    assert _co("pytest --collect-only t | cat", no_key) == ([0], 0)
+    str_root = _co_root(tmp_path, 'addopts = "-v --tb=short"')
+    assert _co("pytest --collect-only -q t | cat", str_root) == ([0], 0)
+
+
+def test_collect_only_post_deploy_step_is_refused(tmp_path: Path) -> None:
+    root = _co_root(tmp_path)
+    rel = _write(root, [_step(1, CO_VERBATIM, hermetic=False, phase="post-deploy")])
+    failed: list[str] = []
+    rv.rule_v_pre_pass([rel], root, {rel}, set(), failed)
+    assert len(failed) == 1
+
+
+def test_collect_only_unrecognised_prefix_is_excluded(tmp_path: Path) -> None:
+    assert _co("echo pytest --collect-only | cat", _co_root(tmp_path)) == ([], 1)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("pytest --collect-only -q t | cat", [0]),
+        ("pytest --collect-only -q t > ids.txt", [0]),
+        ("pytest --collect-only -q t &> ids.txt", [0]),
+        ("pytest --collect-only -q t >ids.txt", [0]),
+        ("ids=$(pytest --collect-only -q t)", [0]),
+        ("$(pytest --collect-only -q t)", [0]),
+        ("pytest --collect-only -q t", []),
+        ("pytest --collect-only -q t > /dev/null", []),
+        ("pytest --collect-only -q t 2> err.txt", []),
+        ("pytest --collect-only -q t 2>&1", []),
+        ("pytest --collect-only -q t && cat x", []),
+    ],
+)
+def test_collect_only_stdout_consumption(command: str, expected: list[int], tmp_path: Path) -> None:
+    assert _co(command, _co_root(tmp_path))[0] == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "PYTEST_ADDOPTS= pytest --collect-only -q t | cat",
+        "export PYTEST_ADDOPTS=-qq; pytest --collect-only -q t | cat",
+        "pytest --collect-only -c other.ini -q t | cat",
+        "pytest --collect-only --verbosity=1 t | cat",
+        "pytest --collect-only --verb t | cat",
+        "pytest --collect-only --qui t | cat",
+        "pytest --collect-only -xq t | cat",
+        "`pytest --collect-only -q t` | cat",
+        "py.test --collect-only -q t | cat",
+        "sh -c 'pytest --collect-only -q t' | cat",
+    ],
+)
+def test_collect_only_unreadable_forms_are_excluded(command: str, tmp_path: Path) -> None:
+    refused, excluded = _co(command, _co_root(tmp_path))
+    assert refused == []
+    assert excluded >= 1
+
+
+def test_collect_only_unreadable_config_is_excluded(tmp_path: Path) -> None:
+    assert _co("pytest --collect-only -q t | cat", _co_root(tmp_path, "addopts = 3")) == ([], 1)
+    assert _co("pytest --collect-only -q t | cat", tmp_path / "missing") == ([], 1)
+
+
+def test_resolved_plan_collect_only_finding_is_advisory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _co_root(tmp_path)
+    rel = _write(root, [_step(1, CO_VERBATIM, hermetic=False), _step(2, "sh -c 'pytest --collect-only -q' | cat")])
+    failed: list[str] = []
+    rv.rule_v_pre_pass([rel], root, set(), {rel}, failed)
+    out = capsys.readouterr().out
+    assert failed == []
+    assert "ADVISORY: 1 resolved plan(s) carry a vp-collect-only-verbosity finding" in out
+    assert "EXCLUDED: 1 collect-only segment(s) -- vp-collect-only-verbosity lint did not examine them" in out
+
+
+def test_node_ids_print_only_at_net_verbosity_minus_one(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    (tmp_path / "test_one.py").write_text("def test_one():\n    pass\n", encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = -v\n", encoding="utf-8")
+
+    def run(flag: str) -> str:
+        cmd = [sys.executable, "-m", "pytest", "--collect-only", flag, "-p", "no:randomly", "-p", "no:cacheprovider"]
+        done = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True, check=False)
+        return done.stdout
+
+    assert "test_one.py::test_one" in run("-qq")
+    assert "test_one.py::test_one" not in run("-q")
+
+
+def test_contract_names_the_collect_only_lint() -> None:
+    contract = yaml.safe_load(Path("docs/contracts/vp-red-before.yaml").read_text(encoding="utf-8"))
+    assert "vp-collect-only-verbosity" in str(contract["collect_only_verbosity_lint"])
+    assert contract["contract"]["contract_version"] >= 11
+    assert "PLAN-vp-collect-only-verbosity-lint" in str(contract["amendment_log"])
