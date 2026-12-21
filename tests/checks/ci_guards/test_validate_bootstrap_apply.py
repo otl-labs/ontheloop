@@ -10,7 +10,7 @@ import pytest
 
 from scripts.checks.ci_guards import validate_bootstrap_apply as v
 
-Tree = tuple[dict[str, Any] | None, dict[str, str], str, str, str]
+Tree = tuple[dict[str, Any] | None, dict[str, str], str, str, str, list[str]]
 
 
 @pytest.fixture(scope="module")
@@ -32,9 +32,50 @@ def test_real_tree_passes_every_predicate(tree: Tree) -> None:
     assert [x for group in v.run_all(*tree) for x in group] == []
 
 
+def test_real_tree_runs_a_daily_check(tree: Tree, wf: dict[str, Any]) -> None:
+    assert [x for g in (v.check_triggers(wf, tree[5]), v.check_apply_reach(wf)) for x in g] == []
+    assert wf["on"]["schedule"] == [{"cron": tree[5][0]}] and len(tree[5]) == 1
+
+
 def test_a_pull_request_trigger_is_refused(wf: dict[str, Any]) -> None:
     wf["on"]["pull_request"] = {}
     assert any(x.startswith("a:") for x in v.check_triggers(wf))
+
+
+def test_a_schedule_cron_other_than_the_register_row_is_refused(wf: dict[str, Any], tree: Tree) -> None:
+    wf["on"]["schedule"] = [{"cron": "0 0 * * *"}]
+    assert any("register" in x for x in v.check_triggers(wf, tree[5]))
+
+
+def test_a_second_schedule_cron_is_refused(wf: dict[str, Any], tree: Tree) -> None:
+    wf["on"]["schedule"].append({"cron": "5 5 * * *"})
+    assert any(x.startswith("a:") for x in v.check_triggers(wf, tree[5]))
+    assert any("exactly one row" in x for x in v.check_triggers(wf, tree[5] * 2))
+    assert any("exactly one row" in x for x in v.check_triggers(wf, []))
+
+
+def test_a_apply_input_not_boolean_or_not_false_default_is_refused(wf: dict[str, Any], tree: Tree) -> None:
+    inputs = wf["on"]["workflow_dispatch"]["inputs"]
+    inputs["apply"]["type"] = "string"
+    inputs["prove_gate"]["default"] = True
+    assert len([x for x in v.check_triggers(wf, tree[5]) if "boolean" in x]) == 2
+    inputs["apply"] = {"type": "boolean", "default": 0}
+    assert any("input apply" in x for x in v.check_triggers(wf, tree[5]))
+
+
+def test_k_apply_job_reachable_by_schedule_or_no_input_is_refused(wf: dict[str, Any]) -> None:
+    wf["jobs"]["apply"]["if"] = "${{ github.ref == 'refs/heads/main' && needs.preview.outputs.has_changes == 'true' }}"
+    assert any(x.startswith("k:") for x in v.check_apply_reach(wf))
+    wf["jobs"]["apply"]["if"] = v.APPLY_IF.replace("github.event_name == 'push' ||", "github.event_name == 'schedule' ||")
+    assert any(x.startswith("k:") for x in v.check_apply_reach(wf))
+
+
+def test_k_concurrency_back_at_workflow_level_is_refused(wf: dict[str, Any]) -> None:
+    wf["concurrency"] = {"group": v.CONCURRENCY_GROUP, "cancel-in-progress": False}
+    assert any("workflow level" in x for x in v.check_apply_reach(wf))
+    del wf["concurrency"]
+    del wf["jobs"]["apply"]["concurrency"]
+    assert any("apply job must carry" in x for x in v.check_apply_reach(wf))
 
 
 def test_a_extra_dispatch_input_or_path_is_refused(wf: dict[str, Any]) -> None:
