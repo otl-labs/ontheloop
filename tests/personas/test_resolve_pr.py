@@ -112,6 +112,33 @@ def test_agent_admission_needs_the_id_and_a_write_role(
     assert resolved["reason"] == "author is not an admin, a maintainer or the configured agent account"
 
 
+def test_allowlist_reads_the_agent_row_under_the_named_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from scripts.paths import contract_rel
+
+    cfg = tmp_path / contract_rel("project-configuration.yaml")
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text("settings:\n  - id: gates.agent_user.id\n    defaults: {local: 21, cloud: 21}\n", encoding="utf-8")
+    other = tmp_path / "ws" / "main" / cfg.parent.relative_to(tmp_path)
+    other.mkdir(parents=True)
+    (other / cfg.name).write_text(cfg.read_text().replace("21", "22"), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path / "ws"))
+    monkeypatch.setattr(resolve_pr, "request", _fake([_row()], role="write"))
+    assert resolve_pr.is_allowlisted(REPO, "a", "t", 21, root=tmp_path) is True
+    assert resolve_pr.is_allowlisted(REPO, "a", "t", 22, root=tmp_path) is False
+    assert resolve_pr.is_allowlisted(REPO, "a", "t", 22) is True
+
+    def with_user(body: dict) -> object:
+        def fake(method: str, url: str, token: str | None, *a: object, **k: object) -> tuple[int, bytes]:
+            return 200, json.dumps({"role_name": "write", **body}).encode()
+
+        return fake
+
+    monkeypatch.setattr(resolve_pr, "request", with_user({"user": {"id": 21}}))
+    assert resolve_pr.is_allowlisted(REPO, "a", "t", None, root=tmp_path) is True
+    monkeypatch.setattr(resolve_pr, "request", with_user({}))
+    assert resolve_pr.is_allowlisted(REPO, "a", "t", None, root=tmp_path) is False
+
+
 def test_agent_user_id_reads_the_row_and_fails_closed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from scripts.paths import contract_rel
 

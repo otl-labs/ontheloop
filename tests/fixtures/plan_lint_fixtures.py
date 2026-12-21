@@ -22,6 +22,7 @@ ROWS = {
     "accounting_baseline_strike": True,
     "class_d_amendment_entry": True,
     "registry_shard_disposition": True,
+    "premerge_walk_shard": True,
     "coverage_home_missing": True,
     "coverage_home_unscoped": True,
     "size_headroom": False,

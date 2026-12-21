@@ -274,6 +274,12 @@ class TestCoverageHome:
         lines = _coverage(tmp_path, fx.coverage_plan(_SRC, _OTHER + "::TestX::test_y"))
         assert len(lines) == 1 and _OTHER in lines[0]
 
+    def test_created_mirror_test_is_the_home_when_the_flat_home_is_absent(self, tmp_path: Path) -> None:
+        source, mirror = "src/lambdas/zz_fixture/search.py", "tests/lambdas/zz_fixture/test_search.py"
+        fx.write(tmp_path, source, "X = 1\n")
+        plan = fx.coverage_plan(source, mirror + "::test_x", (mirror, "Create", "p"), action="Create")
+        assert _coverage(tmp_path, plan) == []
+
     def test_home_in_scope_discharges(self, tmp_path: Path) -> None:
         _coverage_repo(tmp_path)
         assert _coverage(tmp_path, fx.coverage_plan(_SRC, _OTHER, (_HOME, "Modify", "p"))) == []
@@ -337,3 +343,116 @@ class TestCoverageHome:
     def test_existing_home_clears_missing(self, tmp_path: Path) -> None:
         _coverage_repo(tmp_path)
         assert _coverage(tmp_path, fx.coverage_plan(_SRC, _HOME)) == []
+
+
+_AD90_ID = "graduation-sources-route-to-test-packages"
+_AD90_SHARD = f"{fx.SHARD_DIR}/{_AD90_ID}.yaml"
+_AD90_FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "plan_lint_ad90ac3a_plan.yaml"
+
+
+def _ad90_plan() -> dict:
+    import yaml
+
+    return yaml.safe_load(_AD90_FIXTURE.read_text(encoding="utf-8"))
+
+
+def _walk(root: Path, plan: dict, *, data_only: bool = False) -> list[str]:
+    fx.write_contract(root)
+    result = plan_lint.derive(plan, root, data_only=data_only)
+    return [g for g in result.gating if "graduation walk" in g]
+
+
+def _walk_plan(*steps: dict) -> dict:
+    graduate = {"step": 1, "command": "x", "graduation": "graduate", "graduation_check_id": "my-shard"}
+    return fx.make_plan(("scripts/a.py", "Modify", "p"), verification_plan=[graduate, *steps])
+
+
+def test_premerge_step_asserting_walk_written_shard_is_flagged(tmp_path: Path) -> None:
+    lines = _walk(tmp_path, _ad90_plan())
+    assert len(lines) == 2
+    assert lines[0].startswith("verification_plan step 3 ") and lines[1].startswith("verification_plan step 5 ")
+    assert all(_AD90_ID in line and "scope as Create" in line and "after_merge true" in line for line in lines)
+
+
+def test_data_only_derive_evaluates_premerge_walk_shard(tmp_path: Path) -> None:
+    from scripts.roadmap.plan_lint import _DATA_ONLY_ROWS, _DISPATCH
+
+    assert "premerge_walk_shard" in _DISPATCH and "premerge_walk_shard" in _DATA_ONLY_ROWS
+    fx.write_contract(tmp_path)
+    result = plan_lint.derive(_ad90_plan(), tmp_path, data_only=True)
+    assert not any(a.startswith("premerge_walk_shard:") for a in result.advisory)
+    assert len([g for g in result.gating if "graduation walk" in g]) == 2
+
+
+def test_real_contract_premerge_walk_shard_row_is_gating() -> None:
+    from scripts.roadmap.plan_lint._rows import load_rows
+
+    rows, _, error = load_rows(current().project_root / "docs/contracts/plan-obligations.yaml")
+    assert error is None and rows["premerge_walk_shard"]["gating"] is True
+
+
+class TestPremergeWalkShard:
+    def test_shard_on_base_exits(self, tmp_path: Path) -> None:
+        fx.write(tmp_path, _AD90_SHARD, "check_id: x\n")
+        assert _walk(tmp_path, _ad90_plan()) == []
+
+    def test_deprecated_shard_does_not_count(self, tmp_path: Path) -> None:
+        fx.write(tmp_path, f"{fx.SHARD_DIR}/deprecated/{_AD90_ID}.yaml", "check_id: x\n")
+        assert len(_walk(tmp_path, _ad90_plan())) == 2
+
+    def test_create_row_in_scope_exits(self, tmp_path: Path) -> None:
+        plan = _ad90_plan()
+        plan["scope"].append({"file": _AD90_SHARD, "action": "Create", "purpose": "p"})
+        assert _walk(tmp_path, plan) == []
+
+    def test_after_merge_steps_exit(self, tmp_path: Path) -> None:
+        plan = _ad90_plan()
+        for step in plan["verification_plan"]:
+            if step["step"] in (3, 5):
+                step.update(phase="post-deploy", after_merge=True, after_merge_reason="r")
+        assert _walk(tmp_path, plan) == []
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "approved_text verify --slug my-shard",
+            "test -f ontheloop/verification_registry/entries/my-shard.yaml",
+            "admitted: my-shard-2",
+        ],
+    )
+    def test_non_matches_give_no_line(self, tmp_path: Path, command: str) -> None:
+        assert _walk(tmp_path, _walk_plan({"step": 2, "command": command})) == []
+
+    def test_admitted_prefix_and_load_entries_quoted_forms_match(self, tmp_path: Path) -> None:
+        plan = _walk_plan(
+            {"step": 2, "command": "grep -F 'admitted: my-shard' log"},
+            {"step": 3, "command": "x", "expected_literals": ["admitted: my-shard"]},
+            {"step": 4, "command": "python -c \"load_entries(); e['my-shard']\""},
+            {"step": 5, "command": "load_entries my-shard-2 'my-shard_v2'"},
+        )
+        assert [g.split()[2] for g in _walk(tmp_path, plan)] == ["2", "3", "4"]
+
+    def test_graduating_step_itself_gives_no_line(self, tmp_path: Path) -> None:
+        plan = _walk_plan()
+        plan["verification_plan"][0]["command"] = "grep 'admitted: my-shard' x"
+        assert _walk(tmp_path, plan) == []
+
+    @pytest.mark.parametrize(
+        "vp",
+        [
+            None,
+            "text",
+            [None, "s", 3],
+            [{"step": 1, "graduation": "graduate", "graduation_check_id": 5}],
+            [
+                {"step": 1, "graduation": "graduate", "graduation_check_id": "a"},
+                {"command": 7, "expected_literals": "s"},
+                {"command": "x", "expected_literals": [1, None]},
+            ],
+        ],
+    )
+    def test_malformed_input_gives_no_line_and_never_raises(self, tmp_path: Path, vp: object) -> None:
+        plan = fx.make_plan(("scripts/a.py", "Modify", "p"), verification_plan=vp)
+        fx.write_contract(tmp_path)
+        result = plan_lint.derive(plan, tmp_path)
+        assert not [g for g in result.gating if "graduation walk" in g or "raised" in g]
