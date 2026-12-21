@@ -27,7 +27,8 @@ scope:
       EventRead gains optional_params (a subset of params a caller may omit; an omitted one binds None) and list_params
       (name -> allowed values; a value is a non-empty list of unique allowed strings). bind_values refuses a missing
       required param or an unknown key, names the param never the value (EventReadInputError), and validates new int
-      names through _INT_MIN (last_steps 1, from_step 0, to_step 0, radius 0, max_row_bytes 1). _described_params
+      names through _INT_MIN (last_steps 1, from_step 0, to_step 0, radius 0, max_row_bytes 1), and validates
+      around_event_id as a canonical ULID as it does event_id. _described_params
       lists only required params under required and types a list param as an array of its enum. event_read_version
       adds the two fields to its definition only when non-empty, so every existing verb's read_version is unchanged.
   - file: src/common/ducklake_content_read_verbs.py
@@ -40,7 +41,8 @@ scope:
       observation_id differs from the previous such row's; rows before the first call are step 0), and returns only the
       anchored steps and purposes with step and total_steps. slice_values() enforces exactly one anchor (last_steps,
       from_step with optional to_step, or around_event_id with optional radius, default 2, at most 20) and the
-      defaults (purposes all but tool_output, max_row_bytes 4096 up to 1,000,000, max_bytes 32768 up to 5,000,000).
+      defaults (purposes all but tool_output, max_row_bytes 4096 up to 1,000,000, max_bytes 32768 up to 5,000,000),
+      and refuses to_step below from_step and radius without around_event_id.
       content_read_version includes the new fields only when non-empty.
   - file: src/lambdas/ducklake_telemetry_content_reader/slice.py
     action: Create
@@ -58,7 +60,8 @@ scope:
     action: Modify
     purpose: >-
       Route transcript_slice_masked to slice.serve_slice after slice_values; the read window is decided from the
-      session id before any connection (in_read_window); describe advertises the slice verb's optional and list params.
+      session id before any connection (in_read_window); the answer is rows: [envelope], as session_transcript_masked
+      answers; describe advertises the slice verb's optional and list params.
       Docstring says three verbs.
     new_imports: [src.lambdas.ducklake_telemetry_content_reader.slice]
   - file: src/lambdas/ducklake_telemetry_content_reader/manifest.yaml
@@ -86,8 +89,9 @@ scope:
   - file: tests/common/test_content_slice_verb.py
     action: Create
     purpose: >-
-      Over a real DuckDB catalog built from the golden corpus (tests/fixtures/telemetry_read_db, duckdb importorskip like
-      test_session_reassembly.py): test_slice_last_k_turns_returns_masked_rows_in_order (rec-6274's acceptance: the
+      Over a real DuckDB catalog built from the golden corpus (loaded through tests/fixtures/telemetry_golden_chain.py over
+      tests/fixtures/telemetry_read_db.py; module-level duckdb importorskip like
+      tests/lambdas/ducklake_telemetry_content_reader/test_session_reassembly.py): test_slice_last_k_turns_returns_masked_rows_in_order (rec-6274's acceptance: the
       last K steps' rows in content order, masked); test_step_count_equals_model_calls_owning_assistant_rows (every
       golden session); test_around_event_and_step_range_anchor; test_purposes_filter_and_tool_output_default.
   - file: tests/common/ducklake_event_reads/test_binding.py
@@ -156,8 +160,10 @@ verification_plan:
       (vp-red-before.yaml hermetic_authoring (iii)), so the full tier carries the pass count.
     fix_if: a node fails
     hermetic: false
-    graduation: graduate
-    graduation_check_id: transcript-slice-golden
+    graduation: waive
+    graduation_waiver_reason: >-
+      The module skips at import without duckdb, which requirements-fast.txt excludes, so a registry row over these nodes
+      cannot be admitted in venv-less PR CI; the full tier runs the four nodes on every main push.
   - step: 2
     phase: pre-deploy
     action: Optional and list params, slice anchors, capping and the handler and CLI paths.
@@ -199,7 +205,7 @@ verification_plan:
       bound-name set extended with the slice names (scope row for tests/common/test_ducklake_content_read_verbs.py).
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-2 graduate the new behaviour.
+    graduation_waiver_reason: These suites already run in the fast and full tiers; step 2 graduates the new behaviour and the full tier runs step 1's nodes.
   - step: 4
     phase: pre-deploy
     action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
@@ -279,7 +285,7 @@ test_obligations:
     test_selector: tests/common/test_content_slice_verb.py::test_slice_last_k_turns_returns_masked_rows_in_order
     red_green_expectation: red before (verb absent), green after
   - source: src/lambdas/ducklake_telemetry_content_reader/slice.py
-    behavior: mask before cap, marker-safe cap, budget stop
+    behavior: the whole payload is masked before any cap (marker-safe cap and budget stop are step 2's sibling nodes)
     verification_step: 2
     test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_slice.py::test_mask_runs_before_the_cap
     red_green_expectation: red before (module absent), green after
@@ -355,7 +361,26 @@ gate_rounds:
       - {id: "5d:scope[src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_content_read_verbs.py]", subject: "binding session scopes one UTC day: say so in slice_values' docstring and the CLI help, and in step 6 pick runs whose session started on the read's UTC day", disposition: build-note}
       - {id: "5d:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "step 5 also checks the record job concluded success; step 7 reads a telemetry production hold (deploy job green, telemetry-smoke skipped) as a hold and re-runs after it clears", disposition: build-note}
       - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/slice.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/slice.py]", subject: "keep the default 32768-byte guarantee; document that a near-cap max_bytes may answer 413 under JSON escaping, as serve_session does", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156926751055
+    findings:
+      - {id: "5d:verification_plan[step=1].graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[step=1].graduation", subject: "step 1 waives graduation: a duckdb-guarded multi-node row cannot be admitted in venv-less PR CI (contract: when unsure, waive); the full tier runs the nodes", disposition: fixed}
+      - {id: "5d:tests/common/test_ducklake_content_read_verbs.py", severity: nit, origin: mechanical, anchor: "tests/common/test_ducklake_content_read_verbs.py", subject: "assertion-changed weakening candidate for the pinned bound-name node recorded as refactor", disposition: fixed}
+      - {id: "5d:scope[src/common/ducklake_event_reads.py].around_event_id", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_event_reads.py].around_event_id", subject: "around_event_id validated as a ULID; slice_values refuses to_step below from_step and radius without around_event_id", disposition: fixed}
+      - {id: "5d:verification_plan[step=7].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=7].fix_if", subject: "a telemetry production hold (deploy green, held=true, telemetry-smoke skipped) is a hold: re-run step 7 after it clears; RCA only a failed or truly skipped deploy or smoke job", disposition: build-note}
+      - {id: "5d:verification_plan[step=6].command", severity: nit, origin: judgement, anchor: "verification_plan[step=6].command", subject: "step 6 also fetches the elided row with transcript_row_masked and fails on a masked_sha256 mismatch or served_bytes above 32768", disposition: build-note}
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/slice.py].envelope", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/slice.py].envelope", subject: "handler answers rows: [envelope], stated in the handler scope row", disposition: fixed}
+      - {id: "5d:verification_plan[step=1].action", severity: nit, origin: judgement, anchor: "verification_plan[step=1].action", subject: "golden loader and reassembly test paths named exactly in the test scope row", disposition: fixed}
+      - {id: "12c-1:test_obligations[3].test_selector", severity: nit, origin: mechanical, anchor: "test_obligations[3].test_selector", subject: "obligation behaviour narrowed to what its node asserts", disposition: fixed}
+      - {id: "12n:scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", severity: nit, origin: mechanical, anchor: "scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", subject: "keep the handler tests and param validation lean; re-measure SLOC at build time", disposition: build-note}
 weakening_dispositions:
+  - candidate: "[assertion-changed] tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
+    disposition: refactor
+    cite: "tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
   - candidate: "[test-removed] tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_served_set_is_the_two_content_verbs_and_nothing_else"
     disposition: refactor
     cite: "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_served_set_is_the_content_verbs_and_nothing_else"
