@@ -55,11 +55,13 @@ scope:
       is one cron equal to the register row whose workflow is terraform-bootstrap-apply.yml
       (config/lambda/scheduled_workflow_dispatcher/schedules.yaml, read by the registered check's tree loader), and no
       such row or two such rows is itself a finding; on.schedule is a list of exactly one mapping whose only key is
-      cron; the dispatch inputs are exactly {prove_gate, apply}, each type boolean with default false; still no
+      cron; the dispatch inputs are exactly {prove_gate, apply}, each type boolean with default False by identity (is
+      False, so default 0 fails); still no
       pull_request*, workflow_call or workflow_run. New rule (k): the apply job's if, whitespace-normalised, equals the
       one allowed expression in the workflow's scope row (4), so its way-in disjuncts are exactly github.event_name ==
       'push', inputs.apply and inputs.prove_gate and any other disjunct is a finding; and the apply job carries the
-      concurrency group terraform-bootstrap-apply with cancel-in-progress false while the workflow level carries none.
+      concurrency group terraform-bootstrap-apply with cancel-in-progress false while neither the workflow level nor the
+      preview job carries one.
       Docstring lists (a) and (k).
     new_imports: []
   - file: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
@@ -88,12 +90,15 @@ scope:
       The workflow-dispatcher smoke step's literal list of register schedule names gains terraform-bootstrap-apply in
       sorted position (between telemetry-verification and terraform-drift); without it the first prod deploy after the
       merge fails its smoke check (the handler returns every register row). No other line changes.
-  - file: tests/verify_ci_workflow/test_dispatcher_smoke_list.py
-    action: Create
+  - file: tests/convergence_health/test_sensor_liveness_dispatch.py
+    action: Modify
     purpose: >-
-      test_smoke_list_equals_register: parses the list literal from deploy-prod-lambdas.yml's workflow-dispatcher smoke
-      step and asserts it equals sorted(register schedules), so a register row can no longer land without its smoke
-      name (red with the new row and the old list, green after).
+      test_dispatched_loops_use_the_tightened_floor walks every real tight register row. _aws_cron_period learns a
+      literal hour (cron(51 0 * * ? *) is 86400 s; today it handles only * and */n), and the per-row assertion becomes
+      threshold == min(shared, 2 x period + 3600) <= shared for every tight row, keeping the strict < shared for rows
+      where 2 x period + 3600 < shared (every row tight today); for a 24 h row the tight floor equals the shared
+      two-day clamp, so strict < cannot hold. The success-leg equality and the non-tight hourly comparison are
+      unchanged.
   - file: tests/checks/ci_guards/test_validate_bootstrap_apply.py
     action: Modify
     purpose: >-
@@ -152,10 +157,11 @@ verification_plan:
     graduation_waiver_reason: validate_bootstrap_apply runs in the fast tier on every change to the workflow or the check
   - step: 3
     phase: pre-deploy
-    action: run the register check, the stack's row node, the smoke-list node, the adjudication real-tree node and the dispatch guard suite
+    action: run the register check, the stack's row node, the prod smoke-list node, the tight-floor sensor node, the adjudication real-tree node and the dispatch guard suite
     command: >-
       bin/venv-python -m pytest "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man"
-      tests/verify_ci_workflow/test_dispatcher_smoke_list.py::test_smoke_list_equals_register
+      tests/verify_ci_workflow/test_deploy_gate_wiring.py::test_prod_smoke_job_freshness_and_smoke_cover_the_workflow_dispatcher
+      tests/convergence_health/test_sensor_liveness_dispatch.py::test_dispatched_loops_use_the_tightened_floor
       tests/checks/ci_guards/test_validate_ci_rca_adjudication.py::TestHappyPath::test_real_repo_state_passes
       tests/verify_ci_workflow/test_dispatch_bot_guard.py -q && bin/venv-python -c "from pathlib import Path;
       from scripts.checks.misc.validate_schedule_register import validate_schedule_register as v; f=[]; v(f, Path('.'));
@@ -254,6 +260,10 @@ verification_plan:
     after_merge: true
     after_merge_reason: the window opens the day after the merge
     after_merge_due_days: 9
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/convergence_health/test_sensor_liveness_dispatch.py::test_dispatched_loops_use_the_tightened_floor"
+    disposition: planned-change
+    cite: "test_obligations[7]"
 test_obligations:
   - source: scripts/ci/terraform_bootstrap_apply_gate.py
     behavior: check mode fails on any planned change, labels out_of_band versus unapplied, ignores drift-only rows and leaves push and apply dispatch unchanged
@@ -288,8 +298,13 @@ test_obligations:
   - source: .github/workflows/deploy-prod-lambdas.yml
     behavior: the dispatcher smoke list names every register schedule
     verification_step: 3
-    test_selector: tests/verify_ci_workflow/test_dispatcher_smoke_list.py::test_smoke_list_equals_register
+    test_selector: tests/verify_ci_workflow/test_deploy_gate_wiring.py::test_prod_smoke_job_freshness_and_smoke_cover_the_workflow_dispatcher
     red_green_expectation: red with the new register row and the old list, green after
+  - source: tests/convergence_health/test_sensor_liveness_dispatch.py
+    behavior: every tight register row's cadence threshold equals min(shared, 2 x period + 3600), strictly tighter where the arithmetic allows
+    verification_step: 3
+    test_selector: tests/convergence_health/test_sensor_liveness_dispatch.py::test_dispatched_loops_use_the_tightened_floor
+    red_green_expectation: red with the new daily tight row and the old parser and strict assertion (IndexError on hour 0), green after
 constraints:
   - No terraform/bootstrap file and no IAM role or policy changes; bootstrap-preview keeps its trust and grants (Decision 257 cl.3)
   - The apply job never runs on a schedule or a no-input dispatch; no step is added to it
@@ -314,7 +329,7 @@ context:
   - "Until rec-5974 the GitHub cron also fires (event schedule, a check run too); the Lambda's 900 s skip window dedupes only near-simultaneous ticks, so up to two check runs a day."
   - "Red-overlap (red_overlap 2026-12-21 ~14:10Z, verdict blocked): deferred. slo_breached rec-6261, rec-6361, rec-6423, rec-6424 share no file; overlap rec-6426 (mypy bump) and rec-6430 (post-merge proof gate) share only transitive tests/checks/ci_guards selections, none of this plan's files, and neither is repaired here. The build re-runs red_overlap."
   - "Identity of live steps: VP 4, 5, 6 and 8 are read-only gh api reads under the session's GitHub token; none assumes an AWS role. VP 5 and VP 8 find the build's squash commit by the slug, so the build PR's title starts feat(bootstrap-drift-check):."
-  - "Dual-run disclosure: the PR subscription delivered the decision_scout wake headline for f5bc1e54 at 2026-12-21 13:47Z, after the in-session scout r1 had returned and its result was committed locally, for 12e6cbcb at 14:01Z, after scout r1 was recorded and before scout r2 was dispatched, and for 5f4fcbc2 at 14:10Z, after scout r2 had returned and was committed; none informs a fix or gate row."
+  - "Dual-run disclosure: the PR subscription delivered the decision_scout wake headline for f5bc1e54 at 2026-12-21 13:47Z, after the in-session scout r1 had returned and its result was committed locally, for 12e6cbcb at 14:01Z, after scout r1 was recorded and before scout r2 was dispatched, for 5f4fcbc2 at 14:10Z, after scout r2 had returned and was committed, and for 162551e1 at 14:24Z, after the critique r2 fixes were pushed; none informs a fix or gate row."
   - "First apply: the new not-fired alarm starts in ALARM until its first tick (one email, as rec-5972's)."
 item_outcomes:
   pipeline: true
@@ -327,7 +342,7 @@ item_outcomes:
     - {outcome: "skipped: a schedule or workflow_dispatch run on main started inside the 900 s window does the slot's work; one with apply or prove_gate ticked runs the same preview and lists the same rows for the operator's approval", ends: delivered}
     - {outcome: "run twice until rec-5974: the bot and GitHub's cron (hours late, outside the window) both run the check; both pass or both fail on the same plan", ends: delivered}
     - {outcome: "not fired at the slot (rule deleted or disabled, or EventBridge misses it): the two-day not-fired alarm turns red", ends: red}
-    - {outcome: "fired but not delivered (EventBridge cannot invoke the dispatcher; no alarm turns red): GitHub's cron still runs the check until rec-5974, after which the tight cadence floor files a loop_liveness_stale rec", ends: named_loss, bound: {kind: age, limit: "172800 s (the two-day cadence threshold, VP 3) since the last credited run", failing_step: 3}}
+    - {outcome: "fired but not delivered (EventBridge cannot invoke the dispatcher; no alarm turns red): GitHub's cron still runs the check until rec-5974, after which the tight cadence floor files a loop_liveness_stale rec", ends: named_loss, bound: {kind: age, limit: "172800 s (the two-day cadence threshold) since the last credited run; VP 3 runs test_dispatched_loops_use_the_tightened_floor, which judges this row at that threshold, and the graduated sensor tests prove a peer past it files the rec", failing_step: 3}}
     - {outcome: "raised in the dispatcher (unknown schedule before the register deploys, token or GitHub error): the Lambda Errors alarm turns red", ends: red}
     - {outcome: "intro anchor: the workflow has no schedule or bot run yet, so the first hourly convergence-health ticks after the merge judge it from the file's first commit (weeks old) and file loop_liveness_stale recs on the cadence and success legs before the first 00:51Z slot; their stored acceptance is the liveness probe, which passes once a check runs and passes (VP 6); the proof session then closes them with ops_data_portal --update-rec and reads them back", ends: red}
     - {outcome: "disabled: the SIT copy (rule DISABLED) dispatches nothing", ends: named_loss, accepted_by: "dec:267"}
@@ -362,16 +377,28 @@ gate_rounds:
       - {id: "5d:item_outcomes.outcomes[6]", severity: blocking, origin: mechanical, anchor: "item_outcomes.outcomes[6]", subject: "intro-anchor loop_liveness_stale recs at the first ticks after merge: new outcome row, VP 6 asserts both legs fresh and the proof session closes the recs", disposition: fixed}
       - {id: "5c:scope[scripts/checks/ci_guards/validate_bootstrap_apply.py]", severity: blocking, origin: mechanical, anchor: "scope[scripts/checks/ci_guards/validate_bootstrap_apply.py]", subject: "rule (a) holds both inputs to boolean default false and on.schedule to one cron-only mapping; new red node in VP 2", disposition: fixed}
       - {id: "5d:verification_plan[step8].command", severity: nit, origin: judgement, anchor: "verification_plan[step8].command", subject: "created filter uses an ISO range", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156852030198
+    findings:
+      - {id: "5d:scope[config/lambda/scheduled_workflow_dispatcher/schedules.yaml]", severity: blocking, origin: mechanical, anchor: "scope[config/lambda/scheduled_workflow_dispatcher/schedules.yaml]", subject: "tight daily row breaks test_sensor_liveness_dispatch.py; file added to scope with exact-equality assertion and literal-hour parser; disposition pre-recorded", disposition: fixed}
+      - {id: "5d:scope[tests/verify_ci_workflow/test_dispatcher_smoke_list.py]", severity: nit, origin: judgement, anchor: "scope[tests/verify_ci_workflow/test_dispatcher_smoke_list.py]", subject: "duplicate guard dropped; obligation points at test_deploy_gate_wiring.py's existing node", disposition: fixed}
+      - {id: "5d:item_outcomes.outcomes[5]", severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[5]", subject: "VP 3 runs the sensor node that judges the row at the threshold", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/ci_guards/validate_bootstrap_apply.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/ci_guards/validate_bootstrap_apply.py]", subject: "default compared by identity; preview-job concurrency refused", disposition: fixed}
+      - {id: "5b:pre_implementation_checklist", severity: nit, origin: judgement, anchor: "pre_implementation_checklist", subject: "all seven cited sections listed", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
-  - only the plan-cited decision sections (257, 267, 297)
+  - only the plan-cited decision sections (235, 238, 257, 267, 277, 297, 298)
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
   - Gate - add the check mode and CLI flags to scripts/ci/terraform_bootstrap_apply_gate.py; write tests/test_terraform_bootstrap_apply_gate_check.py; run VP 1
   - Workflow and fence - edit the workflow per its scope row and validate_bootstrap_apply rules (a) and (k) with their tests; run VP 2
-  - Register and stack - add the register row and the four HCL blocks; add terraform-bootstrap-apply to deploy-prod-lambdas.yml's smoke list and write tests/verify_ci_workflow/test_dispatcher_smoke_list.py; update the taxonomy rationale; run terraform fmt on the file and VP 3
+  - Register and stack - add the register row and the four HCL blocks; add terraform-bootstrap-apply to deploy-prod-lambdas.yml's smoke list (held to the register by test_deploy_gate_wiring.py); amend test_sensor_liveness_dispatch.py per its scope row; update the taxonomy rationale; run terraform fmt on the file and VP 3
   - Open the PR titled feat(bootstrap-drift-check) - ...; run VP 4 on its head and state the guard verdict in the PR body before merging
   - Squash-merge with Resolves - rec-3358 only after VP 6 passes, through a proof PR (the plan is proof-gated); then VP 5 and VP 6 when due
   - Execute Verification Plan - run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
