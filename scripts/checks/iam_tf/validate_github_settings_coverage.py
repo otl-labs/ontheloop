@@ -264,8 +264,8 @@ def coverage_findings(
         for attr in sorted(ignored):
             if f"{resource_type}.{attr}" not in by_hand:
                 findings.append(f"{address}: ignored attribute {attr} has no by_hand row")
-    for address, row in sorted(managed.items(), key=lambda kv: str(kv[0])):
-        findings += _managed_findings(str(address), row, decl)
+    for managed_address, row in sorted(managed.items(), key=lambda kv: str(kv[0])):
+        findings += _managed_findings(str(managed_address), row, decl)
     return findings
 
 
