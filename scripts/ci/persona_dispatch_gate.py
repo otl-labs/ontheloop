@@ -3,7 +3,8 @@
 
 Stops a workflow_dispatch that is not a maintainer's own user dispatch from reaching an LLM step.
 Module-scope imports are stdlib only: the reconcile and sandbox apply jobs run plain python3. yaml is
-imported inside the --own-failure path only (ci-rca, which runs under bin/venv-python).
+imported inside the --own-failure path only (ci-rca, which runs under bin/venv-python); resolve_pr is imported inside the
+user-dispatch path (Decision 309: admin, maintainer or the agent account qualifies; a re-run needs both parties).
 
 Exit 0: admitted or not a dispatch (refused=false). Exit 1: deliberate refusal (refused=true, fail
 closed, including any unreadable input). Exit 2: unexpected exception (writes nothing; the marker is
@@ -109,6 +110,33 @@ def _own_failure(args: argparse.Namespace, event: dict[str, Any]) -> str:
     raise Refusal("run has not failed")
 
 
+def _qualifies(repo: str, login: str, user_id: Any, token: str, root: Path) -> bool:
+    from scripts.personas import resolve_pr  # noqa: PLC0415 - keeps module scope stdlib
+
+    return resolve_pr.is_allowlisted(repo, login, token, user_id, root=root)
+
+
+def _admit_user(args: argparse.Namespace, event: dict[str, Any], triggering: str) -> str:
+    token = os.environ.get("GH_TOKEN", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not token or not repo:
+        raise Refusal("dispatch admission needs GH_TOKEN and GITHUB_REPOSITORY")
+    sender = event.get("sender") or {}
+    login = str(sender.get("login") or "")
+    if not login:
+        raise Refusal("dispatch sender has no login")
+    sender_id = sender.get("id")
+    root = Path(args.root)
+    failing = []
+    if not _qualifies(repo, login, sender_id if isinstance(sender_id, int) else 0, token, root):
+        failing.append(login)
+    if triggering != login and not _qualifies(repo, triggering, None, token, root):
+        failing.append(triggering)
+    if failing:
+        raise Refusal(f"{', '.join(failing)} is not an admin, a maintainer or the configured agent account")
+    return f"user {login} {triggering}"
+
+
 def decide(args: argparse.Namespace) -> str | None:
     """Return the admission kind, None for a non-dispatch event; raise Refusal otherwise."""
     if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
@@ -119,7 +147,7 @@ def decide(args: argparse.Namespace) -> str | None:
     triggering = os.environ.get("GITHUB_TRIGGERING_ACTOR", "")
     sender_type = (event.get("sender") or {}).get("type")
     if sender_type == "User" and triggering and not triggering.endswith("[bot]"):
-        return "user"
+        return _admit_user(args, event, triggering)
     if args.own_failure:
         return _own_failure(args, event)
     raise Refusal(f"dispatch by sender.type={sender_type}, triggering actor {triggering or 'unknown'}")
@@ -139,6 +167,7 @@ def _emit(refused: bool, line: str, *, error: bool = False) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=".")
     parser.add_argument("--own-failure", action="store_true")
     parser.add_argument("--run-json")
     parser.add_argument("--jobs-json")
@@ -155,7 +184,10 @@ def main(argv: list[str] | None = None) -> int:
     if kind is None:
         _emit(False, "persona dispatch gate: not a workflow_dispatch event")
     else:
-        _emit(False, f"{ADMITTED}: {kind} {os.environ.get('GITHUB_ACTOR', '')}")
+        _emit(
+            False,
+            f"{ADMITTED}: {kind}" if kind.startswith("user ") else f"{ADMITTED}: {kind} {os.environ.get('GITHUB_ACTOR', '')}",
+        )
     return 0
 
 

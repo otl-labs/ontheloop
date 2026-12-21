@@ -84,15 +84,21 @@ def agent_user_id(root: Path | None = None) -> int | None:
     return value if isinstance(value, int) else None
 
 
-def is_allowlisted(repo: str, login: str, token: str | None, author_id: int = 0) -> bool:
+def is_allowlisted(repo: str, login: str, token: str | None, author_id: int | None = 0, *, root: Path | None = None) -> bool:
+    """Admin or maintainer, or the configured agent account; author_id None takes the id from the permission response."""
     try:
         status, raw = request("GET", f"/repos/{repo}/collaborators/{login}/permission", token)
         if status != 200:
             return False
-        role = json.loads(raw).get("role_name")
+        body = json.loads(raw)
+        role = body.get("role_name")
         if role in ALLOWED_ROLES:
             return True
-        return role in AGENT_ROLES and author_id > 0 and author_id == agent_user_id()
+        if author_id is None:
+            author_id = (body.get("user") or {}).get("id")
+        if role not in AGENT_ROLES or not isinstance(author_id, int) or isinstance(author_id, bool) or author_id <= 0:
+            return False
+        return author_id == (agent_user_id() if root is None else agent_user_id(root))
     except Exception:  # noqa: BLE001 - any error is fail closed
         return False
 
