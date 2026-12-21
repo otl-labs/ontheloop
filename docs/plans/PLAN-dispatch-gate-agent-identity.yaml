@@ -37,7 +37,8 @@ scope:
       and the configuration root from a new --root argument (default "."), and, when GITHUB_TRIGGERING_ACTOR differs
       from sender.login, the re-runner passes is_allowlisted on its own too, its id taken from the permission
       response (author_id=None); otherwise Refusal naming each failing login and that it is not an admin, a maintainer
-      or the configured agent account. The admitted line names both logins. resolve_pr is imported inside the dispatch
+      or the configured agent account. The admitted line keeps its prefix and appends the re-runner:
+      "PERSONA_DISPATCH_ADMITTED: user <sender login> <re-runner login>" (step 3 greps the prefix). resolve_pr is imported inside the dispatch
       path so module scope stays stdlib (the existing ast test pins it). Input forms, each refused (exit 1) unless
       noted: GH_TOKEN missing or empty; GITHUB_REPOSITORY missing or empty; sender missing, sender.type not User or
       sender.login empty; triggering actor ending in [bot]; permission read non-200 (403, 404), network error or
@@ -51,7 +52,8 @@ scope:
       is_allowlisted gains a keyword argument root: Path | None = None passed to agent_user_id(root), so a caller whose
       trusted checkout is not GITHUB_WORKSPACE/main (the dispatch gate) names it, and author_id may be None, meaning
       the agent comparison uses the permission response's user.id (probed 2026-12-21: the response carries
-      user.id); every current caller is unchanged.
+      user.id); every current caller is unchanged. Call agent_user_id() when root is None and agent_user_id(root)
+      otherwise, so the file's zero-argument agent_user_id stubs keep working.
   - file: .github/workflows/subagent-review-smoke.yml
     action: Modify
     purpose: >-
@@ -75,7 +77,10 @@ scope:
   - file: .github/workflows/ci-rca.yml
     action: Modify
     purpose: >-
-      persona_gate step already holds GH_TOKEN and runs under bin/venv-python (PyYAML present); add --root . only.
+      persona_gate step already holds GH_TOKEN and runs under bin/venv-python (PyYAML present), but by file path, so
+      sys.path[0] is scripts/ci and the repo root is not importable (the trap reconcile.yml records for
+      reconcile_target.py): add PYTHONPATH: ${{ github.workspace }} to the step's env and --root . to the gate call.
+      The run line keeps naming persona_dispatch_gate.py (the trigger-policy check reads it), so -m is not used.
   - file: tests/ci/test_persona_dispatch_gate.py
     action: Modify
     purpose: >-
@@ -90,7 +95,8 @@ scope:
       sys.modules) and resolve_pr.request stubbed, an agent-id write-role dispatcher is refused (exit 1, refused=true)
       and an admin dispatcher is still admitted; a separate case refuses a missing GH_TOKEN without any request. No
       case reaches the network. Add test_every_dispatch_gate_step_passes_token_and_root: for each step in the four workflows
-      whose run names persona_dispatch_gate.py, env carries GH_TOKEN and run passes --root; where the job has no venv
+      whose run names persona_dispatch_gate.py, env carries GH_TOKEN, the repo root is importable (PYTHONPATH in env
+      or as a run prefix, naming the same root --root names) and run passes --root; where the job has no venv
       (subagent-review-smoke, terraform-apply-sandbox, reconcile x2) run installs pyyaml constrained by a requirements.txt
       before the gate (red before: no step passes --root).
   - file: tests/personas/test_resolve_pr.py
@@ -207,7 +213,7 @@ test_obligations:
     test_selector: tests/ci/test_persona_dispatch_gate.py::test_every_dispatch_gate_step_passes_token_and_root
     red_green_expectation: red before (no gate step passes --root), green after
   - source: .github/workflows/ci-rca.yml
-    behavior: the gate step passes --root (GH_TOKEN and the venv are already there)
+    behavior: the gate step sets PYTHONPATH to the workspace and passes --root (GH_TOKEN and the venv are already there)
     verification_step: 2
     test_selector: tests/ci/test_persona_dispatch_gate.py::test_every_dispatch_gate_step_passes_token_and_root
     red_green_expectation: red before (no gate step passes --root), green after
@@ -236,6 +242,7 @@ context:
   - "Permission probe 2026-12-21: GET repos/otl-labs/ontheloop/collaborators/otl-labs-agent/permission returns header X-Accepted-Github-Permissions: metadata=read, which every GITHUB_TOKEN holds whatever its permissions block, so the smoke job's contents: read and reconcile's job scopes suffice; no workflow permission changes."
   - closes_criteria is empty on purpose - rec-6352 is the ad_hoc_rec driver; T4.2 c10 is already met and gets a dated annotation only, and T4.32:c1 is named for the trigger-policy check it owns, not closed here.
   - docs/ROADMAP-PLATFORM.yaml NEAR_CAP row - its real ceiling is validate_platform_roadmap's 10,000 lines (Decision 114); the build adds at most two lines.
+  - "Build note (critique r2 nit): the Decision says the agent account qualifies with write or maintain while the shared AGENT_ROLES also admits admin for that id; an admin is admitted on the admin leg anyway, so the enforced set matches. Leave the approved words and AGENT_ROLES alone and say so in the build report."
   - Kept graduated shards (their tests stay and still pass) - persona-dispatch-gate, agent-login-author-allowlisted, persona-verdict-fixture-run-units.
   - gates.agent_user.id readers row is not edited - the gate reads it only through scripts/personas/resolve_pr.py, already listed.
 gate_rounds:
@@ -262,6 +269,17 @@ gate_rounds:
   - {gate: wording-check, round: 1, verdict: FAIL, digest: 198cf846de319ec4163d3a7c5e98d63e52e86c249ffd09498f989f86e1745864, base: 8aad317027e40ff4cf66761b4d45e7b9e891a605, selection: complete}  # pragma: allowlist secret
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:62778905a64d14910aa973fc9382ee39b4cda1b3423623f4f99712bc96dab9b1"}
   - {gate: wording-check, round: 2, verdict: PASS, digest: 198cf846de319ec4163d3a7c5e98d63e52e86c249ffd09498f989f86e1745864, base: 8aad317027e40ff4cf66761b4d45e7b9e891a605, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156862545113
+    findings:
+      - {id: "5d:scope[.github/workflows/ci-rca.yml]", severity: blocking, origin: mechanical, anchor: "scope[.github/workflows/ci-rca.yml]", subject: "ci-rca's gate step runs by file path; add PYTHONPATH and make the wiring test require an importable root on every gate step", disposition: fixed}
+      - {id: "5d:scope[tests/personas/test_resolve_pr.py]", severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_resolve_pr.py]", subject: "call agent_user_id() when root is None so zero-argument stubs keep working", disposition: fixed}
+      - {id: "5d:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "the admitted line's format is pinned on the gate row", disposition: fixed}
+      - {id: "6:scope[scripts/personas/resolve_pr.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/resolve_pr.py]", subject: "approved words stay; the enforced set matches via the admin leg", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
