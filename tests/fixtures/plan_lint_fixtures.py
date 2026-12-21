@@ -22,6 +22,8 @@ ROWS = {
     "accounting_baseline_strike": True,
     "class_d_amendment_entry": True,
     "registry_shard_disposition": True,
+    "coverage_home_missing": True,
+    "coverage_home_unscoped": True,
     "size_headroom": False,
     "unbuilt_same_file": False,
     "acceptance_decidable": False,
@@ -50,6 +52,18 @@ def write_contract(root: Path, gating: dict[str, bool] | None = None, frozen: li
 def make_plan(*rows: tuple[str, str, str], **extra: Any) -> dict[str, Any]:
     scope = [{"file": f, "action": a, "purpose": p} for f, a, p in rows]
     return {"schema_version": 4, "plan_type": "IMPLEMENTATION", "slug": "fixture", "scope": scope, **extra}
+
+
+def coverage_plan(
+    source: str, selector: str, *rows: tuple[str, str, str], action: str = "Modify", **extra: Any
+) -> dict[str, Any]:
+    """A plan with one governed source row, further scope rows and one test obligation on the source.
+
+    Exercised by the TestCoverageHome nodes, which build every coverage fixture plan through it.
+    """
+    plan = make_plan((source, action, "p"), *rows, **extra)
+    plan["test_obligations"] = [{"source": source, "behavior": "b", "test_selector": selector}]
+    return plan
 
 
 def write_baseline(root: Path, names: list[str]) -> None:

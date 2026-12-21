@@ -1,11 +1,14 @@
 """Gating derivations (pre_glob_closure, accounting_baseline_strike, class_d_amendment_entry,
-registry_shard_disposition) plus the advisory frozen_companions row. Each takes plan_lint's Ctx and returns lines."""
+registry_shard_disposition, coverage_home_missing, coverage_home_unscoped) plus the advisory frozen_companions row.
+Each takes plan_lint's Ctx and returns lines."""
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import json
-from pathlib import Path
+import re
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 import yaml
@@ -128,6 +131,111 @@ def registry_shard_disposition(ctx: Ctx) -> list[str]:
         rel = f"{role_rel('verification_registry')}entries/{shard.name}"
         if hit and rel not in in_scope and check_id not in plan_text:
             lines.append(f"graduated shard {check_id} names {hit[0]}; put {rel} in scope or name {check_id} as kept")
+    return lines
+
+
+_TEST_PATH = re.compile(r"tests/[\w./-]+?\.py(?![\w])")
+_SKIPPED_NAMES = frozenset({"__init__.py", "conftest.py"})
+
+
+def _governed_homes(ctx: Ctx) -> dict[str, str | None]:
+    """Governed source -> repo-relative coverage home (None when the mirror map gives none)."""
+    from scripts import test_coverage_checker as tcc  # noqa: PLC0415
+
+    homes: dict[str, str | None] = {}
+    for row in ctx.scope:
+        file = row["file"]
+        if not file.endswith(".py"):
+            continue
+        if row["action"] == "Modify":
+            governed = bool(tcc.get_changed_source_files(files=[file], root=ctx.root))
+        elif row["action"] == "Create":
+            path = PurePosixPath(file)
+            governed = path.parts[0] in ("src", "scripts") and path.name not in _SKIPPED_NAMES
+        else:
+            continue
+        if not governed:
+            continue
+        home = tcc.map_source_to_test(tcc.ROOT / file)
+        try:
+            homes[file] = home.resolve().relative_to(tcc.ROOT.resolve()).as_posix() if home is not None else None
+        except ValueError:
+            homes[file] = None
+    return homes
+
+
+def _under(rel: str, home: str) -> bool:
+    return rel == home or rel.startswith(home + "/")
+
+
+def _home_exists(ctx: Ctx, home: str) -> bool:
+    path = ctx.root / home
+    if home.endswith(".py"):
+        return path.is_file()
+    return path.is_dir() and any(path.rglob("test_*.py"))
+
+
+def coverage_home_missing(ctx: Ctx) -> list[str]:
+    lines = []
+    for source, home in _governed_homes(ctx).items():
+        if home is None or _home_exists(ctx, home):
+            continue
+        if any(r["action"] == "Create" and _under(r["file"], home) for r in ctx.scope):
+            continue
+        lines.append(
+            f"coverage home missing: {source} maps to {home}, which does not exist and has no Create row; "
+            f"put {home} in scope as a Create row"
+        )
+    return lines
+
+
+def _strings(node: Any) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [t for v in node.values() for t in _strings(v)]
+    if isinstance(node, list):
+        return [t for v in node for t in _strings(v)]
+    return []
+
+
+def _manifest_without_def(ctx: Ctx, source: str) -> bool:
+    if not source.endswith("/_manifest.py"):
+        return False
+    try:
+        tree = ast.parse((ctx.root / source).read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return False
+    return not any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) for n in tree.body)
+
+
+def coverage_home_unscoped(ctx: Ctx) -> list[str]:
+    obligations = ctx.plan.get("test_obligations")
+    if not isinstance(obligations, list):
+        return []
+    homes = _governed_homes(ctx)
+    text = "\n".join(_strings(ctx.plan))
+    lines, seen = [], set()
+    for row in obligations:
+        if not isinstance(row, dict) or not isinstance(row.get("source"), str):
+            continue
+        source = row["source"]
+        home = homes.get(source)
+        if home is None or source in seen or _manifest_without_def(ctx, source):
+            continue
+        tests = [
+            t for key in ("test_selector", "command") if isinstance(row.get(key), str) for t in _TEST_PATH.findall(row[key])
+        ]
+        if not tests or any(_under(t, home) for t in tests):
+            continue
+        if any(_under(r["file"], home) for r in ctx.scope) or re.search(re.escape(home) + r"\s+kept", text):
+            continue
+        seen.add(source)
+        lines.append(
+            f"coverage home unscoped: {source} maps to {home}, but its test obligation names {tests[0]} and {home} "
+            f'is neither in scope nor named kept; put {home} in scope, or write "{home} kept" when existing tests '
+            "reach the new lines"
+        )
     return lines
 
 
