@@ -66,9 +66,13 @@ scope:
   purpose: function_to_category row for validate_github_settings_coverage (environment, as validate_github_settings_apply).
 - file: tests/checks/iam_tf/test_validate_github_settings_coverage.py
   action: Create
-  purpose: Mirror test. Holds rec-6427's acceptance node test_every_terraform_github_type_and_ignored_attribute_is_listed
-    (the rec's acceptance is updated to this path at write time) plus a red case per rule on synthetic input and a
-    live-tree green node.
+  purpose: >-
+    Mirror test (100% coverage of the new module). rec-6427's acceptance node
+    test_every_terraform_github_type_and_ignored_attribute_is_listed runs the check on the live tree and on the live
+    tree with one managed row and one ignore_changes row removed (red). Synthetic red nodes, one per rule (version
+    mismatch, unlisted address, unlisted ignored attribute, managed address absent from the HCL, managed attribute that
+    is ignored, duplicate id, missing per-state key, pending_move without a rec id, bad state or scope), a lookup node per
+    apply path, and test_check_is_registered_in_the_fast_tier.
 - file: docs/contracts/release-classification.yaml
   action: Modify
   purpose: destinations.paths.stays gains config/change_surface/github/settings_coverage.yaml (this repository's
@@ -77,16 +81,21 @@ scope:
     (contract-population.yaml amendment_log_retention), never a raise.
 - file: AGENTS.md
   action: Modify
-  purpose: One GitHub settings line under Role and environment (approved-text sidecar, Decision 246).
+  purpose: >-
+    One GitHub settings line under Role and environment (approved-text sidecar, Decision 246). The root ambient load set
+    (AGENTS.md plus CLAUDE.md) sits at its 16,607 B prose budget, so the same sidecar drops the Temporary Operational
+    Constraints section (Lambda per-Lambda gating, Decision 79), which the planning skill's Lambda Deployment paragraph
+    already states; net -3 B, no raise. The lookup command lives in the list file's header comment, not in AGENTS.md.
 - file: terraform/github/CLAUDE.md
   action: Modify
-  purpose: The fork pull request approval section keeps the required value quoted (gated text, Decision 279) and points
-    at the list's by_hand row for the UI path and check; the stale benjamin-blake/theseus name becomes otl-labs/ontheloop
-    (Decision 218) (approved-text sidecar). At its 4,230 B prose budget, so the edit shrinks the file and its
-    config/prose_budgets.yaml entry is lowered to the measured bytes (ratchet-down).
+  purpose: >-
+    The fork pull request approval section keeps the required value quoted (gated text, Decision 279) and points at the
+    list's by_hand row for the UI path and check (approved-text sidecar). At its 4,230 B prose budget, so the edit
+    shrinks the file and its config/prose_budgets.yaml entry is lowered to the measured bytes (ratchet-down). The stale
+    benjamin-blake/theseus name stays for rec-3903's sweep (github-org-transfer.yaml pins it as a sweep location).
 - file: config/prose_budgets.yaml
   action: Modify
-  purpose: terraform/github/CLAUDE.md's entry lowered to its measured bytes (and AGENTS.md's, if it carries one).
+  purpose: terraform/github/CLAUDE.md's and root_ambient_load_set's entries lowered to their measured bytes.
 - file: docs/plans/approved/github-settings-coverage.yaml
   action: Create
   purpose: Approved-text sidecar for the AGENTS.md and terraform/github/CLAUDE.md blocks.
@@ -95,20 +104,145 @@ bundled_recommendations:
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-- DRAFT for the alignment sign-off; completed after "write the plan".
+- config/change_surface/github/settings_coverage.yaml carries surveyed_provider_version equal to the integrations/github
+  version in terraform/github/.terraform.lock.hcl and one row for every repository-scope resource type of that provider
+  version, every github_repository attribute and block, the two ruleset keys the provider does not model, the fork pull
+  request approval policy, each GitHub App the repository registers, and the agent account accepting its invitation;
+  every resource address declared under terraform/github has a managed row and every repo.tf ignore_changes attribute a
+  by_hand row.
+- validate_github_settings_coverage passes on the live tree, fails with a finding naming the row or address for each
+  rule's red input, is registered pre=True in the iam_tf manifest, and has a function_to_category row.
+- The lookup prints, for a managed row, its address and how a change applies as derived from the apply gate's constants
+  (ruleset - operator admin tier; gate types - CI apply once named in gate_change; others - CI apply), and for a by_hand row
+  its reason, UI path and check.
+- AGENTS.md and terraform/github/CLAUDE.md carry the sidecar's three blocks verbatim (Benjamin's 15:59Z choice - a setting
+  with no row gets its row in a PR before any hand ask); terraform/github/CLAUDE.md's prose budget equals its measured
+  bytes.
+- release-classification.yaml lists the new file under destinations.paths.stays, stays within its byte and line budgets,
+  and validate_release_classification passes.
 verification_plan:
 - step: 1
   phase: pre-deploy
-  action: DRAFT placeholder; the full verification plan is written after "write the plan".
-  command: bin/venv-python -m pytest tests/checks/iam_tf/test_validate_github_settings_coverage.py -q
-  expected: exit 0
-  fix_if: a node fails
+  action: rec-6427 acceptance node (live tree green, live tree minus one managed row and one ignore_changes row red).
+  command: bin/venv-python -m pytest "tests/checks/iam_tf/test_validate_github_settings_coverage.py::test_every_terraform_github_type_and_ignored_attribute_is_listed" -q
+  expected: exit 0; red before (the module and the list do not exist)
+  expected_literals:
+  - 1 passed
+  fix_if: the node fails; fix the list or the check, never the node
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: graduate
+  graduation_check_id: github-settings-coverage-listed
+- step: 2
+  phase: pre-deploy
+  action: The whole mirror suite passes and the new module is fully covered.
+  command: bin/venv-python -m pytest tests/checks/iam_tf/test_validate_github_settings_coverage.py -q && bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage --files scripts/checks/iam_tf/validate_github_settings_coverage.py
+  expected: exit 0, every node passed and no coverage gap reported
+  fix_if: a node fails or a line is uncovered; add the case or fix the code, never weaken an assertion
   hermetic: false
+  after_merge: false
+  after_merge_reason: null
   graduation: waive
-  graduation_waiver_reason: draft placeholder
+  graduation_waiver_reason: The mirror suite runs in pr-validate for these files; step 1 graduates the behaviour.
+- step: 3
+  phase: pre-deploy
+  action: >-
+    Completeness against the real provider schema. In a scratch directory outside the repository, init a root pinned to
+    the lock's integrations/github version and compare its schema with the list: every resource type with a repository,
+    repository_id or repositories attribute (plus github_repository), and every github_repository attribute and block
+    that is optional or required, has a row, and the list names no type the schema lacks.
+  command: >-
+    D=$(mktemp -d) && V=$(grep -A1 'integrations/github' terraform/github/.terraform.lock.hcl | grep -o '[0-9][0-9.]*' | head -1)
+    && printf 'terraform {\n required_providers {\n github = { source = "integrations/github", version = "%s" }\n }\n}\n' "$V" > "$D/main.tf"
+    && timeout 300 terraform -chdir="$D" init -backend=false -input=false > /dev/null
+    && terraform -chdir="$D" providers schema -json > "$D/schema.json"
+    && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage --survey "$D/schema.json"; rc=$?; rm -rf "$D"; exit $rc
+  expected: exit 0 and prints survey_missing=0 survey_unknown=0
+  fix_if: a missing or unknown type or attribute is printed; add or correct its row, never drop the survey rule
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: Needs a provider download from the Terraform registry; the offline version stamp in step 1 forces a re-survey on any provider change.
+- step: 4
+  phase: pre-deploy
+  action: The lookup answers for a managed gate-type row, the ruleset and a by_hand row.
+  command: bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage --lookup collaborator && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage --lookup ruleset && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage --lookup fork_pr_approval
+  expected: exit 0; prints the collaborator address with its gate_change apply path, the main_protection ruleset with the admin tier, and the fork pull request approval row with its ui_path
+  expected_literals:
+  - github_repository_collaborator.agent
+  - gate_change
+  - github_repository_ruleset.main_protection
+  - admin tier
+  - ui_path
+  fix_if: a row or apply path is missing; fix the list or the derivation
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: The mirror suite's lookup nodes pin the same outputs and run in pr-validate.
+- step: 5
+  phase: pre-deploy
+  action: The new check, the ledger check and the prose limits pass on the head tree.
+  command: >-
+    bin/venv-python -c "import importlib; f = []; importlib.import_module('scripts.checks.iam_tf.validate_github_settings_coverage').validate_github_settings_coverage(f); assert not f, f"
+    && bin/venv-python -c "import importlib; f = []; importlib.import_module('scripts.checks.contracts.validate_release_classification').validate_release_classification(f); assert not f, f"
+    && bin/venv-python -c "import importlib; f = []; importlib.import_module('scripts.checks.prose.prose_limits').validate_prose_limits(f); assert not f, f"
+    && echo checks_green
+  expected: exit 0 and prints checks_green
+  fix_if: a finding prints; fix the named file, never the check or a budget raise
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: All three checks run in the fast tier on every change to these files.
+- step: 6
+  phase: pre-deploy
+  action: Full presubmit tier on the committed clean tree, backgrounded with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+- source: scripts/checks/iam_tf/validate_github_settings_coverage.py
+  behavior: every terraform/github address and ignore_changes attribute must have its row, checked offline
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_validate_github_settings_coverage.py::test_every_terraform_github_type_and_ignored_attribute_is_listed
+  red_green_expectation: red before (module absent), green after
+- source: config/change_surface/github/settings_coverage.yaml
+  behavior: the live list covers the live terraform/github root and the pinned provider version
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_validate_github_settings_coverage.py::test_every_terraform_github_type_and_ignored_attribute_is_listed
+  red_green_expectation: red before (file absent), green after
+- source: scripts/checks/iam_tf/_manifest.py
+  behavior: the check is registered in the fast tier
+  verification_step: 2
+  test_selector: tests/checks/iam_tf/test_validate_github_settings_coverage.py::test_check_is_registered_in_the_fast_tier
+  red_green_expectation: red before (no entry), green after
+- source: ontheloop/ci_rca/taxonomy.yaml
+  behavior: the new check has a function_to_category row
+  verification_step: 6
+  command: bin/venv-python -m scripts.validate
+  red_green_expectation: red before (validate_ci_rca_taxonomy names the unmapped check), green after
+- source: docs/contracts/release-classification.yaml
+  behavior: the new config file has one destinations home under stays
+  verification_step: 5
+  command: bin/venv-python -c "import importlib; f = []; importlib.import_module('scripts.checks.contracts.validate_release_classification').validate_release_classification(f); assert not f, f"
+  red_green_expectation: red before (unclassified config file), green after
 constraints:
 - No Terraform resource changes; terraform/github .tf files are read, never edited.
-- The apply gate's GATE_TYPES and NON_GATE_TYPES stay code constants (security control; consult Q5).
+- The apply gate's GATE_TYPES, NON_GATE_TYPES and RULESET stay code constants (security control; consult Q5); the check
+  reads them by AST and never imports or edits the gate.
+- No stored apply path and no restated project-configuration value in the list (Decision 301 cl.4).
+- The check is offline and stdlib plus yaml - no provider download, no live rec read in the fast tier.
+- The list carries no confidential class (Decision 290) - no account ids, emails or secret names beyond what
+  project-configuration.yaml already publishes.
+- No rescue agents or workaround loops (Decision 55).
 context:
 - Blind Fable consult /mnt/project-files/github-settings-coverage/advisor-brief/ADVICE.md.
 - "Decision-scout r1 FLAGS_FOUND: WARN 248 (folded: apply_path per managed row, checked against the apply gate), WARN
@@ -120,11 +254,50 @@ context:
   RELATED: 3. Serves: NS.4 4/5."
 - "Decision-scout r3 NO_FLAGS. CITE 248, 283, 307, 301, 246, 279, 275. Decisions triaged: 257 of 257. Roadmap items
   intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.4 4/5."
+- "Operator sign-off: Benjamin said write the plan 2026-12-21 15:59Z and chose add-the-row-first on the card at 15:59Z
+  (an agent needing an unlisted GitHub setting adds its row in a PR before any hand ask)."
+- "Survey facts (12-21, provider 6.12.1 schema): 88 resource types, about 45 repository-scope; github_repository has 35
+  optional or required attributes plus pages, security_and_analysis and template blocks; repo.tf ignore_changes holds 19
+  attributes. Org-scope rows are only the few the repository relies on; others get rows when first needed."
+- "Seed by_hand rows: repo.tf ignore_changes attributes (merge settings: reason operator_choice; deprecated
+  ignore_vulnerability_alerts_during_read and archived: not_a_setting), ruleset dismissal_restriction and
+  require_extra_approval_for_unattributed_changes (provider_gap, rec-4624), fork_pr_approval (provider_gap, org
+  default), Actions and Environment secret values (secret_value, Decision 237), repo variable DEPLOY_ROLE_PROVISIONED
+  (operator_choice), App registrations (provider_gap; ref their project-configuration rows), agent invitation accept
+  (account). The agent collaborator grant is managed (github_repository_collaborator.agent)."
+- "rec-6427's acceptance names tests/test_github_settings_coverage.py; the build updates it to the mirror node path via
+  ops_data_portal --update-rec and reads it back (repo rule: new check modules have a mirror test under tests/checks/)."
+- "Size: scripts/checks/ci_guards/_manifest.py is 499 of 500 SLOC, so the check lives in iam_tf (185 SLOC). terraform/
+  github/CLAUDE.md is at its 4,230 B budget; the sidecar shrinks it. release-classification.yaml has 45 B headroom:
+  compact amendment_log rows first (Decisions 275, 282)."
+- "Selection budget (12-21, 5 source paths): n_selected 226, predicted outcome breadth_waived, declared here."
+- "red_overlap at plan write (12-21 ~16:0xZ): blocked by slo_breached reds rec-6261, rec-6361, rec-6423, rec-6424,
+  rec-6426 (no shared files) and overlap reds rec-6430 (fix merged #3173, closure pending) and rec-6432 (shared only via
+  transitive ci_guards test residue). Deferral: this plan touches none of their files or causes; their repairs stay with
+  their owners (Benjamin's 12-20 00:03Z ruling covers rec-6361)."
+- "Unbuilt plans sharing files (plan_obligations): PLAN-ci-rca-taxonomy-split (taxonomy, release-classification),
+  PLAN-dual-run-repository-only and PLAN-folder-agents-md-prep (release-classification), PLAN-personal-detail-commit-guards
+  (AGENTS.md): whichever builds second rebases; a sidecar block whose before text moved needs a new approval run."
+- "Follow-on idea, not filed: the PR-time terraform/github plan job has the provider and could run --survey on each
+  provider bump; the offline version stamp already forces it by hand."
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3da5ef1b7b4e72670899d5ef13b2d66bded272a152eee474184245e567a2bc98"}
 - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b620e32c2985c94c31ff61515cb18b6a97b424cc46b6000a08048dbcb7f8079b"}
 - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:9a9e69536d2ab5b7600cf0709c9e52c66d5eaaa29494f72d3d17e441c29a047a"}
+- {gate: wording-check, round: 1, verdict: FAIL, digest: 4758a66ec96f8b67b96be0ddcbd3f6efc176c0ffeb7555c72d342ed0bf7176a5, base: d6bc826ae8da9e935ebf2c8b614fbe454fb78d09, selection: complete}  # pragma: allowlist secret
+- {gate: wording-check, round: 2, verdict: PASS, digest: 5e6b1d084aa6c257e8f76e5e8142cb134dc0e7a309c5728e759c66c5c9f8560e, base: d6bc826ae8da9e935ebf2c8b614fbe454fb78d09, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
 - Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- Decisions 246, 248, 275, 279, 283, 301, 307 read (cited sections only)
+- terraform/github/*.tf, .terraform.lock.hcl and scripts/ci/terraform_github_apply_gate.py read
+- validate_github_settings_apply rule (l) read (the AST pattern for the gate constants)
 execution_steps:
-- DRAFT
+- 'Survey: dump the provider schema as step 3 does and draft the rows; write config/change_surface/github/settings_coverage.yaml (flow-style rows, under the config class size limits).'
+- 'Write scripts/checks/iam_tf/validate_github_settings_coverage.py: validate_github_settings_coverage(failures) with Decision 170 examined/skipped accounting, the offline rules, --lookup and --survey; register it in scripts/checks/iam_tf/_manifest.py (pre=True, pre_globs on the list, terraform/github/**, the gate script, the module, COMMON_GLOBS) and add its ontheloop/ci_rca/taxonomy.yaml row.'
+- Write the mirror test with the nodes the scope names; reach 100% coverage.
+- Add the release-classification.yaml stays entry and amendment_log row after compacting older rows to free bytes.
+- Apply the approved-text sidecar blocks to AGENTS.md and terraform/github/CLAUDE.md verbatim; lower the terraform/github/CLAUDE.md and root_ambient_load_set entries in config/prose_budgets.yaml to their measured bytes. Put the --lookup command in the list file's header comment.
+- Update rec-6427's acceptance to the mirror node path and read it back.
+- Execute the Verification Plan; on an unrecoverable failure stop and RCA (Decision 55).
+- 'Report: what was implemented, verification results.'
