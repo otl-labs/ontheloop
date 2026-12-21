@@ -13,12 +13,15 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import yaml
 
 from scripts.ops_portal.closure_gate import (
+    ACCEPTANCE_VERDICTS,
     ARTIFACT_KINDS,
+    CLOSURE_BASES,
     FAILS,
     HOLDS,
     KIND_STRENGTH,
@@ -29,6 +32,8 @@ from scripts.ops_portal.closure_gate import (
     _fixture_kind_fact,
     _resolved_set,
     assert_acceptance_verdict,
+    assert_closure_basis,
+    basis_record_for,
     changed_files,
     closure_stamps_applicable,
     is_escape_classified,
@@ -505,3 +510,85 @@ def test_bound_statuses_read_the_contract(tmp_path) -> None:
         assert _bound_statuses() == STATUS_TRANSITIONS["ops_recommendations"]["resolved"]
     finally:
         _resolved_set.cache_clear()
+
+
+_NOW = datetime(2026, 12, 20, tzinfo=timezone.utc)
+
+
+def _stored(**over) -> dict:  # noqa: ANN003
+    row = {
+        "id": "rec-1",
+        "status": "open",
+        "source": "ci_rca",
+        "created_timestamp": (_NOW - timedelta(days=60)).isoformat(),
+        "context_v2_json": json.dumps({"last_seen": (_NOW - timedelta(days=45)).isoformat()}),
+    }
+    row.update(over)
+    return row
+
+
+def _basis(existing: dict, *, status: str = "closed", record=None, sha=None, merged_extra=None) -> None:  # noqa: ANN001
+    merged = {**existing, "status": status, **(merged_extra or {})}
+    assert_closure_basis(existing, merged, "rec-1", sha, basis_record_for("rec-1") if record is None else record, now=_NOW)
+
+
+def _refused(existing: dict, match: str, **kw) -> None:  # noqa: ANN003
+    with pytest.raises(AcceptanceVerdictRefused, match=match):
+        _basis(existing, **kw)
+
+
+def test_basis_closes_inactive_ci_rca_rec() -> None:
+    _basis(_stored())
+
+
+def test_basis_refused_for_active_rec() -> None:
+    _refused(_stored(context_v2_json=json.dumps({"last_seen": (_NOW - timedelta(days=5)).isoformat()})), "not inactive")
+
+
+def test_basis_refused_for_young_rec() -> None:
+    _refused(_stored(created_timestamp=(_NOW - timedelta(days=10)).isoformat(), context_v2_json=None), "not inactive")
+
+
+def test_basis_refused_for_other_source() -> None:
+    _refused(_stored(source="planning"), "not ci_rca")
+
+
+def test_unknown_basis_refused() -> None:
+    _refused(_stored(), "unknown basis", record={"rec_id": "rec-1", "basis": "vibes"})
+
+
+def test_basis_for_other_rec_refused() -> None:
+    _refused(_stored(), "names", record=basis_record_for("rec-2"))
+
+
+def test_basis_with_closing_sha_refused() -> None:
+    _refused(_stored(), "commit-bound", sha="abc1234")
+
+
+def test_basis_on_non_close_refused() -> None:
+    _refused(_stored(), "only a close", status="open")
+
+
+def test_basis_and_verdict_keys_refused() -> None:
+    _refused(_stored(), "exactly rec_id and basis", record={**basis_record_for("rec-1"), "verdict": HOLDS})
+
+
+def test_basis_reclose_is_noop() -> None:
+    _basis(_stored(status="closed", source="planning"))
+
+
+def test_basis_ignores_write_supplied_last_seen() -> None:
+    active = _stored(context_v2_json=json.dumps({"last_seen": (_NOW - timedelta(days=1)).isoformat()}))
+    old = json.dumps({"last_seen": (_NOW - timedelta(days=99)).isoformat()})
+    _refused(active, "not inactive", merged_extra={"context_v2_json": old})
+
+
+def test_verdict_record_path_unchanged() -> None:
+    existing = _stored()
+    with pytest.raises(AcceptanceVerdictRefused, match="acceptance_verdict record"):
+        assert_closure_basis(existing, {**existing, "status": "closed"}, "rec-1", None, {"verdict": HOLDS, "rec_id": "rec-1"})
+    assert_closure_basis(existing, {**existing, "status": "closed"}, "rec-1", None, None)
+
+
+def test_closure_bases_disjoint_from_acceptance_verdicts() -> None:
+    assert CLOSURE_BASES.isdisjoint(ACCEPTANCE_VERDICTS)

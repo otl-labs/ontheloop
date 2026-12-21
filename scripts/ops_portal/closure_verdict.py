@@ -2,7 +2,7 @@
 
 Client-side only. update_rec stays the one enforcement site for Decision 201's acceptance gate (cl.2); the refusal of a
 non-holds record here is a derived pre-check for a clearer message, never authoritative. update_rec is authoritative
-for a supplied record; the absent-verdict refusal lives only in the CLI until rec-3999 pins the direct callers. The rule
+for a supplied record; the absent-verdict refusal lives only in the CLI until rec-6403 pins the direct callers. The rule
 reads no rec row: it binds on the requested status. The approval reference is an unverified attribution (shape only);
 verifying it is rec-6347's.
 """

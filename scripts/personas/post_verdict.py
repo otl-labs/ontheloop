@@ -38,7 +38,14 @@ def _read(path: Path) -> Any:
 def judge(root: Path, route_id: str, result: Any, allowlisted: bool) -> tuple[str, str, str]:
     """Return (conclusion, title, summary) for one route."""
     if not allowlisted:
-        return "failure", "author not on allowlist", "No persona ran: the pull request author is not an admin or maintainer."
+        return (
+            "failure",
+            "author not on allowlist",
+            (
+                "No persona ran: the pull request author is not an admin, a maintainer or the configured agent account "
+                "(gates.agent_user.id)."
+            ),
+        )
     if not isinstance(result, dict) or result.get("route") != route_id:
         return "failure", "no result", "The run produced no usable result for this route."
     if result.get("failure"):

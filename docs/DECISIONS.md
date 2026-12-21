@@ -2,6 +2,89 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 308: The inactivity sweep closes on a named basis that update_rec recomputes from the stored row, and every other update_rec caller is pinned by a census (amends Decision 201 clauses 2 and 3) (Decided)
+
+```yaml
+number: 308
+status: Decided
+decided_date: "2026-12-20"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 201, an entry with no kind (Decision 279 cl.2), and changes what update_rec's closure gate
+    admits; undone, the sweep closes with no checked ground again and nothing stops a new verdict-less closer.
+amends: [201]
+plan: sweep-close-names-its-basis
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 201 cl.2 (what the one enforcement site accepts) and cl.3 (who owns the remaining
+    fail-open), ratified clauses that change only by an entry; git-ops.yaml trailer_acceptance_gate (considered)
+    carries the field semantics, never the rule.
+```
+
+**Status:** Decided
+**Date:** 2026-12-20
+**Warehouse ID:** dec-308 (per Decision 84 backfill)
+
+**Problem:** Decision 201 cl.3 left non-trailer update_rec callers failing open, owned by rec-3999. The weekly ci_rca
+inactivity sweep is one: it closes a rec whose failure has not recurred for 30 days with no record at all. No
+acceptance verdict can state its ground, which is that a failure stopped recurring, not that a check holds, and
+running each rec's acceptance inside the sweep's writer-credentialed job would break cl.4's credential split. About
+fifteen other machine closers also close with no record, and nothing stops a new one.
+
+**Intent:** update_rec admits a machine close only on ground its gate can recompute, and every closer that still
+supplies none is listed, so the unchecked set can only shrink.
+
+**Decision:**
+1. **A closure basis is a second record kind, not an acceptance verdict (amends Decision 201 cl.2).** update_rec's
+   gate accepts, in the same argument as a verdict record, a basis record {rec_id, basis}. The one basis is
+   stale_no_recurrence (closure_gate.py CLOSURE_BASES). The gate recomputes it from the stored row, never from the
+   write: it admits a first-hop close of a source=ci_rca rec whose stored last_seen (else created_timestamp) and
+   created_timestamp meet ci-rca-lifecycle.yaml timestamp_inactivity at write time, and refuses it on a non-close,
+   for another rec, with an unknown basis or beside a closing sha. Cl.1's vocabulary and its
+   intersection with vp-red-before.yaml are unchanged: a basis close records that a failure stopped recurring,
+   never that an acceptance holds (Decision 189).
+2. **The inactivity sweep supplies the basis.** Its fail-open under cl.3 ends. A refused close leaves the rec open;
+   the sweep finishes its pass, then fails its run naming each refused rec, because the gate and the sweep
+   disagreeing about one row is a defect or a recurrence that arrived mid-run, never an expected outcome (Decision
+   298 cl.2).
+3. **The remaining fail-open is pinned (amends Decision 201 cl.3).** tests/test_machine_closer_census.py lists every
+   module under scripts/ and src/ that calls update_rec or passes a close funnel as verdict-bound, residual or
+   non-closing, and fails on an unlisted one. The residual (closers that supply no record, a re-close of an already
+   closed rec, a close of a proof-gated rec before its proof, and the CLI's client-side close rule) is owned by
+   rec-6403. Decision 201's reversal condition (b) reads against the census's residual list: it shrinks, never grows.
+4. **Coverage (Decision 181 cl.2).** Clause 1: tests/ops_data_portal/test_closure_gate.py's basis nodes. Clause 2:
+   tests/test_ci_rca_inactivity_sweep.py::test_sweep_close_passes_basis_record_through_gate. Clause 3: the census
+   test, which is lexical: a closer reaching update_rec under another name is not seen, a residual owned by rec-6403.
+   The gate runs in the portal client, beside Decision 186's and 201's sites; moving it into the writer's own
+   transaction (Decision 210 cl.2 and cl.5) is rec-6403's, and a session writing around the portal stays Decision
+   186's declared client-side gap.
+
+**Options considered:** Evaluate each inactive rec's acceptance in the sweep and close on holds -- rejected: the
+writer job would run rec-authored commands (Decision 201 cl.4), and most ci_rca acceptances are junit-routed and
+yield no record there, so stale recs would pile up. A fifth ACCEPTANCE_VERDICTS member -- rejected: it breaks cl.1's
+intersection with vp-red-before.yaml and mixes two axes. The sweep proposes and never closes -- rejected: the
+operator chose unattended closes on dates, rechecked by the gate (2026-12-19).
+
+```yaml reversal-conditions
+decision: 308
+review_by: 2027-06-25
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: basis-close-recurs
+    kind: manual
+    description: "More than two ci_rca recs closed on stale_no_recurrence in a quarter see their fingerprint fail again within 30 days: re-decide the window or the basis (clause 1)."
+  - id: census-residual-grows
+    kind: manual
+    description: "The census's residual list is longer at review_by than when this Decision merged: escalate, never re-defer (clause 3; Decision 201 reversal condition (b))."
+```
+
+**Related:** Decisions 103, 142, 163, 181, 186, 189, 201 (amended), 210, 254, 298; rec-3999, rec-6403, rec-3096.
+
+---
+
+
 ## Decision 307: Agents act on GitHub under an identity of their own, never a human's or an admin's -- server-side rules are the guarantee, hooks only warn, and the human keeps admin bypass (amends Decision 217 clause 3 and Decision 83) (Decided)
 
 ```yaml
@@ -8127,6 +8210,8 @@ residuals), 168 (`git-ops.yaml` evaluator binding), 55/72 (no rescue loops). Roa
 rec-3867, rec-3999, rec-4000, rec-4001.
 
 > **Amended by Decision 254 (2026-11-12):** Clause 4's per-push census and closure become range-aware: the covering main-validate run censuses the still-open junit-routed recs (git-ops.yaml trailer_acceptance_gate) of the merge commits in its range; a junit verdict binds to the first completed run whose range holds the merge commit, and clause 2's closing sha is that merge commit (Decision 254 cl.4).
+
+> **Amended by Decision 308 (2026-12-20):** Clause 2's gate also accepts a closure-basis record (stale_no_recurrence), recomputed from the stored row and never an acceptance verdict; the inactivity sweep supplies it, and clause 3's remaining fail-open is pinned by tests/test_machine_closer_census.py and owned by rec-6403 (Decision 308 cl.1-3).
 
 ---
 
