@@ -438,3 +438,10 @@ def test_contract_names_the_collect_only_lint() -> None:
     assert "vp-collect-only-verbosity" in str(contract["collect_only_verbosity_lint"])
     assert contract["contract"]["contract_version"] >= 11
     assert "PLAN-vp-collect-only-verbosity-lint" in str(contract["amendment_log"])
+
+
+def test_collect_only_option_forms(tmp_path: Path) -> None:
+    root = _co_root(tmp_path)
+    assert _co("pytest --collect-only --override-ini=addopts=-v -q t | cat", root) == ([0], 0)
+    assert _co("pytest --collect-only --cov=scripts -qq t | cat", root) == ([], 0)
+    assert _co('pytest --collect-only -o "addopts=a\'b" -q t | cat', root) == ([], 1)
