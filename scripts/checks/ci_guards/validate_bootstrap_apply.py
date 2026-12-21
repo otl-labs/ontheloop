@@ -344,4 +344,4 @@ def validate_bootstrap_apply(failed: list[str]) -> None:
         failed.append(f"bootstrap-apply: {violation}")
     registry.examined(len(groups), unit="invariants")
     if not violations:
-        print("  PASS: predicates (a)-(j)")
+        print("  PASS: predicates (a)-(k)")

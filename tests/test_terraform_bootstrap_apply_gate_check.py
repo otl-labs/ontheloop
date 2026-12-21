@@ -96,3 +96,10 @@ class TestCheckMode:
         p = plan(role_row(tags={"k": SENTINEL}))
         _, out, gh = run(p, "schedule")
         assert SENTINEL not in out and SENTINEL not in gh
+
+
+def test_protected_row_in_check_mode_is_a_failed_check_not_a_cloudshell_ask() -> None:
+    p = plan(role_row(name="PlatformAdmin"))
+    rc, out, gh = run(p, "schedule")
+    assert rc == 1 and "BOOTSTRAP_NOT_CONVERGED rows=1" in out and "verdict=NOT_CONVERGED" in gh
+    assert "CLOUDSHELL_REQUIRED" not in out and "CLOUDSHELL_REQUIRED" not in gh
