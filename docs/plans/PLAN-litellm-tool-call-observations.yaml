@@ -21,114 +21,368 @@ scope:
   - file: src/turn_capture/litellm_tools.py
     action: Create
     purpose: >-
-      Pure builder of litellm tool_call rows (rules LM-9..LM-12): per events turn whose message carries tool_calls, one
-      open and one close row per call. entity_ref '<session>/call/<turn>/tool/<i>' (refs.py builder; the provider
-      tool_call id goes in metadata, never the ref, since a provider id can repeat within a run); external_ref
-      role_ref(<hung-on model_call entity_ref>, n, tool_call_open|tool_call_close) with n the call's tool_input block
-      index from LT-3, so the existing tool_use rollup's tool_input join works unchanged. Open at the turn's
-      ended_at_ms, close at the next turn's started_at_ms (else the end record's ended_at_ms), metadata timing=round
-      and the round's call count (per-call timing is not in the events). parent_observation_ref NULL (litellm has no
-      turn rows; the turn number in metadata). Close outcome from the tool text when content is readable: 'error:'
-      -> error, 'refused:' -> blocked, else success; no text -> interrupted with output_capture no_result; with no
-      readable content, read_tree calls take their outcome from events reads and others success, metadata
-      outcome_basis text|events. output_capture unavailable on a close with a returned text and no identity columns
-      (no digest or byte count of tool output enters the public rows file, Decision 290 cl.2).
+      tool_rows(build, refs, content) -> list of telemetry_observations rows, pure (stdlib plus src.turn_capture), rules
+      LM-9..LM-12 in its docstring. LM-9 rows: for each events turn whose message.tool_calls is a non-empty list, one
+      open and one close row per call i (0-based, in message order), observation_type tool_call, name the call's
+      function.name (a non-string name: row name NULL and diagnostic tool_call_unnamed). entity_ref
+      refs.litellm_tool_ref(session, turn, i) ('<session>/call/<turn>/tool/<i>'), never the provider id, which can
+      repeat within a run (identity hashes entity_ref, src/telemetry/identity.py); external_ref
+      refs.role_ref(<hung-on model_call entity_ref>, n, tool_call_open | tool_call_close) where the hung-on row is
+      call_refs' success row for the turn (else its last row) and n the call's tool_input block index from
+      litellm_transcripts' LT-3 numbering (shared helper), so tool_use_rollup's open-to-tool_input join
+      (src/common/ducklake_event_read_sql.py TOOL_USE_ROLLUP_SQL) works unchanged; a turn with no model_call row
+      (attempts_unknown) uses '<entity_ref>/tool_call_open|close' and counts tool_call_unjoined. sequence = i;
+      parent_observation_ref NULL (litellm has no turn rows; contract NULL = root); model on the open row = the hung-on
+      row's model. Metadata (canonical_json): tool_call_id (provider id, string or omitted), turn, timing 'round',
+      round_calls (the round's call count), and on the close outcome_basis. LM-10 timing: open at the turn's
+      ended_at_ms (model response time, before tools ran); close at the next events turn's started_at_ms, else the end
+      record's ended_at_ms, else the open time with diagnostic tool_call_unclosed_time (a partial run: no end, no next
+      turn). LM-11 close outcome: with content (content.jsonl text, content_status ok) the call's tool reply is the
+      role tool line whose tool_call_id equals the call's provider id within the same turn; reply text starting
+      'error:' -> error, 'refused:' -> blocked, else success (outcome_basis text); no reply line -> interrupted with
+      output_capture no_result. Without readable content (None, or the call's reply line absent while a later
+      tool_result_bytes entry shows a reply): outcome_basis events: index < len(turn.tool_result_bytes) -> success,
+      except a read_tree call whose matching reads record has result refused|cap|deadline|binary -> blocked (refused)
+      or error (cap, deadline, binary); else interrupted/no_result. The two prefixes are module constants pinned to the
+      backend's texts by one test importing both sides (the producer never imports src/persona_backends, package
+      boundary). LM-12 output columns: a close with a reply carries output_capture unavailable and NO output_bytes,
+      output_sha256 or output_lines (operator card 2026-12-21 16:19Z: no digest or byte count of tool output in the
+      public rows file, Decision 290 cl.2); the text stays in the private transcript. source_ordinal: tool rows follow
+      the model_call rows in turn order (open then close per call), session/agent close rows follow them.
   - file: src/turn_capture/litellm_producer.py
     action: Modify
     purpose: >-
-      map_run(events, host_run, content=None) appends litellm_tools rows after the model_call rows (model_call
-      ordinals unchanged, close rows shift past the tool rows); PARSER_VERSION 3, PRODUCER_VERSION litellm-3;
-      PREVIOUS_VERSIONS names (2, litellm-2) for the send transition; docstring gains LM-9..LM-12.
+      map_run(events, host_run, content=None) appends litellm_tools.tool_rows after model_calls; model_call ordinals
+      unchanged, closes = len(calls) + len(tool rows) + 1. PARSER_VERSION 3, PRODUCER_VERSION litellm-3,
+      PREVIOUS_VERSIONS = ((2, "litellm-2"),) for the send transition (removal rec-6440). Docstring LM-8 extended for
+      tool rows and LM-9..LM-12 pointer to litellm_tools. call_refs unchanged.
   - file: src/turn_capture/refs.py
     action: Modify
-    purpose: litellm_tool_ref(session, turn, index) builder.
+    purpose: litellm_tool_ref(session_ref, turn, index) -> '<session_ref>/call/<turn>/tool/<index>' (the only composer of that grammar).
   - file: src/turn_capture/litellm_transcripts.py
     action: Modify
     purpose: >-
-      Expose the LT-3 tool_input block-numbering helper litellm_tools reuses; tool_result rows hang on their tool_call
-      (observation_ref the tool_call entity_ref, the contract's general rule) instead of the model_call; LT-2's
-      harness-authored-text note points at the child rec that owns origin.
+      Expose the LT-3 tool_input block numbering as a helper litellm_tools reuses (assistant rows unchanged); LT-2
+      tool_result rows take observation_ref = the tool_call entity_ref of the call whose provider id their line's
+      tool_call_id names in that turn (the contract's general rule, telemetry_transcripts.yaml observation_id note),
+      falling back to the model_call ref with diagnostic tool_result_unmatched when none matches; the LT-2
+      harness-authored-text note names rec-6439 as origin's owner. LT-7 'unchanged' wording replaced: versions are the
+      producer's.
   - file: scripts/personas/telemetry_rows.py
     action: Modify
-    purpose: optional --content PATH passed to map_run.
+    purpose: optional --content PATH (UTF-8 text) passed to map_run; unreadable file -> content None (map_run's events basis), never a refusal.
   - file: scripts/personas/keyed_run.py
     action: Modify
-    purpose: _telemetry writes result["content"] beside events.json and passes --content when content_status is ok.
+    purpose: >-
+      _telemetry(..., content) writes result["content"] to telemetry-in/<route>/content.jsonl and adds --content when
+      result content_status is ok and content is a str; otherwise no --content. NEAR_CAP (headroom 11 SLOC at plan
+      time): keep the change to the call site and _telemetry's argv; measure at build time; if it would cross 500,
+      move _telemetry's argv building into telemetry_rows (a run_from_result helper) instead of raising the budget.
   - file: scripts/personas/telemetry_send.py
     action: Modify
     purpose: >-
-      _validate accepts the current or the PREVIOUS_VERSIONS triple, so docs written before the bump still send. A
-      Decision 235 cl.1 loosening named for the operator; bounded by a removal rec due after the results artifacts'
-      1-day retention has passed.
+      _validate accepts (producer, parser_version, producer_version) equal to the current triple or one of
+      PREVIOUS_VERSIONS (imported from litellm_producer), nothing else. A Decision 235 cl.1 loosening the operator
+      confirmed with this plan, bounded by rec-6440 (removal once pre-bump documents age past the 1-day artifact
+      retention). NEAR_CAP (headroom 4 SLOC): a one-condition change; measure at build time.
   - file: docs/contracts/telemetry_observations.yaml
     action: Modify
     purpose: >-
-      entity_ref note per producer (litellm tool_call ref grammar); output_capture semantics note (litellm unavailable =
-      text held only in the private transcript); populated_by names the litellm producer on tool_call fields;
-      realization.produced.litellm gains sequence/output_capture as emitted.
+      entity_ref note: litellm tool_call entity_ref grammar '<session>/call/<turn>/tool/<i>' (claude_code keeps
+      toolUseId); output_capture: amendment_log semantics entry (semantic_break false, change_class
+      governance_note_add) -- for the litellm producer unavailable means the reply text is held only in the private
+      transcript, never in the public rows file (Decision 290 cl.2); populated_by on name/sequence/outcome/output_capture
+      names the litellm producer too; realization.produced.litellm gains sequence and output_capture. NEAR_CAP (2
+      effective lines): first compact this contract's amendment_log rows to terse rows per
+      contract-population.yaml amendment_log_retention, never a raise.
   - file: docs/contracts/telemetry_transcripts.yaml
     action: Modify
-    purpose: line 92 note -- litellm tool_result rows now reference their tool_call; origin owner moves to the child rec.
+    purpose: >-
+      observation_id note (line ~92): litellm tool_result rows reference their tool_call (prompt and system still the
+      model_call; no turn rows); origin populated_by (line ~168): harness-authored tool texts keep origin tool until
+      rec-6439; amendment_log row.
   - file: docs/contracts/telemetry-metadata-keys.yaml
     action: Modify
-    purpose: litellm tool_call keys (tool_call_id, turn, timing, round_calls, outcome_basis), since 3.
+    purpose: >-
+      Rows for producer litellm, observation_type tool_call: tool_call_id, turn, timing, round_calls (open and close),
+      outcome_basis (close), since 3; plus a new amendment_log entry (Class D contract).
   - file: config/session_capture/parser_versions.yaml
     action: Modify
-    purpose: litellm current 3 with history row and golden digest; transcript golden folded in (rec-6173), comment removed.
-  - file: tests/turn_capture/test_litellm_tool_call_observations.py
+    purpose: >-
+      litellm current 3; history row version 3 with the new golden digest and reason (tool_call rows; transcript cases
+      folded into this golden, rec-6173); the transcript-golden comment at lines 76-78 removed.
+  - file: tests/fixtures/turn_capture_litellm_cases.py
+    action: Modify
+    purpose: >-
+      Builders gain an optional content.jsonl file; two new cases (tool_round_outcomes: error, refused, success and
+      an interrupted call in one round, plus a read_tree reads record; tool_round_no_content: events basis) and the
+      two folded transcript cases (tool_round_with_repair, content_absent_and_hash_mismatch) as registry cases whose
+      expected_rows hold map_run plus map_transcripts rows and whose case file carries expected_diagnostics.
+  - file: tests/fixtures/turn_capture/golden/litellm/index.json
+    action: Modify
+    purpose: case list gains the four cases; purpose text says expected_rows cover map_run and map_transcripts rows.
+  - file: tests/fixtures/turn_capture/golden/litellm/tool_round_outcomes.json
     action: Create
-    purpose: rec-6102 acceptance node test_each_tool_call_emits_an_observation plus outcome, timing, ref and no-identity tests.
-  - file: tests/fixtures/session_capture_scenarios.py
-    action: Modify
-    purpose: GAPS litellm_events {turn}; ENCODINGS pass content to map_run.
-  - file: tests/turn_capture/test_session_capture_conformance.py
-    action: Modify
-    purpose: _litellm passes content to map_run; test_oracle_is_pinned asserts the narrowed GAPS.
-  - file: tests/turn_capture/test_litellm_producer.py
-    action: Modify
-    purpose: version constants and ordinal shift.
+    purpose: new registry case (generated by the builders, never hand-edited).
+  - file: tests/fixtures/turn_capture/golden/litellm/tool_round_no_content.json
+    action: Create
+    purpose: new registry case (generated).
+  - file: tests/fixtures/turn_capture/golden/litellm/tool_round_with_repair.json
+    action: Create
+    purpose: folded transcript case (rec-6173), regenerated at parser_version 3.
+  - file: tests/fixtures/turn_capture/golden/litellm/content_absent_and_hash_mismatch.json
+    action: Create
+    purpose: folded transcript case (rec-6173), regenerated at parser_version 3.
+  - file: tests/fixtures/turn_capture/golden/litellm_transcripts/index.json
+    action: Delete
+    purpose: rec-6173 fold (acceptance requires the directory gone).
+  - file: tests/fixtures/turn_capture/golden/litellm_transcripts/tool_round_with_repair.json
+    action: Delete
+    purpose: rec-6173 fold.
+  - file: tests/fixtures/turn_capture/golden/litellm_transcripts/content_absent_and_hash_mismatch.json
+    action: Delete
+    purpose: rec-6173 fold.
   - file: tests/turn_capture/test_litellm_transcripts_golden.py
     action: Delete
     purpose: >-
-      rec-6173 fold; the registry golden pins transcript rows. Named for the operator under Decision 235 cl.1: every
-      assertion it holds (expected diagnostics, zero loss, digest moves only with parser_version) moves to the
-      registry golden test or stays; none is dropped.
+      rec-6173 fold, a Decision 235 cl.1 item confirmed with this plan: each assertion moves, none is dropped --
+      per-case recomputed rows equal expected rows (registry digest test over map_run plus map_transcripts rows),
+      tool_round_with_repair maps with zero loss diagnostics and every case's expected_diagnostics match
+      (test_litellm_golden_covers_transcript_rows), digest/version agreement and 'a changed digest needs a
+      parser_version change against main' (registry_problems' append-only check, already enforced for this producer).
+  - file: tests/telemetry/test_parser_version_registry.py
+    action: Modify
+    purpose: >-
+      _litellm_digests maps each case through map_run(events, host_run, content) and map_transcripts; new node
+      test_litellm_golden_covers_transcript_rows (rec-6173's acceptance): the registry golden holds telemetry_transcripts
+      rows, tool_round_with_repair recomputes with zero LT-4 loss diagnostics and every case's expected_diagnostics
+      equal the recomputed diagnostics.
+  - file: tests/turn_capture/test_litellm_tool_call_observations.py
+    action: Create
+    purpose: >-
+      rec-6102 acceptance test_each_tool_call_emits_an_observation (one open and one close per call, named, entity and
+      external refs, ordinals) plus test_close_outcome_reads_the_reply_prefix, test_events_basis_without_content,
+      test_round_timing_and_unclosed_time, test_rows_carry_no_output_identity,
+      test_prefixes_match_the_backend_texts (imports src.persona_backends budget_notice and the backend's unknown-tool
+      text), test_open_joins_its_tool_input_row (open external_ref minus '/tool_call_open' equals the call's tool_input
+      transcript row external_ref).
+  - file: tests/fixtures/session_capture_scenarios.py
+    action: Modify
+    purpose: GAPS litellm_events frozenset({"turn"}); the comment about the producer gap removed.
+  - file: tests/turn_capture/test_session_capture_conformance.py
+    action: Modify
+    purpose: _litellm passes evidence content to map_run; test_oracle_is_pinned asserts GAPS litellm_events == {"turn"}.
+  - file: tests/turn_capture/test_litellm_producer.py
+    action: Modify
+    purpose: version constants (3, litellm-3, PREVIOUS_VERSIONS) and the close-ordinal shift with tool rows.
+  - file: tests/turn_capture/test_litellm_transcripts.py
+    action: Modify
+    purpose: tool_result rows reference their tool_call entity; unmatched tool_call_id falls back with tool_result_unmatched.
   - file: tests/personas/test_telemetry_rows.py
     action: Modify
-    purpose: --content passthrough.
+    purpose: --content passthrough; unreadable --content maps on the events basis; test_rows_document_has_no_tool_output_identity.
   - file: tests/personas/test_keyed_run.py
     action: Modify
-    purpose: content file written and passed only when content_status is ok.
+    purpose: >-
+      content.jsonl written and --content passed only when content_status is ok; the kept
+      test_public_rows_file_is_identical_under_either_policy reads its case from the folded registry case path.
+  - file: tests/personas/test_transcript_stage.py
+    action: Modify
+    purpose: GOLDEN path moves to the folded registry case (tests/fixtures/turn_capture/golden/litellm/tool_round_with_repair.json); assertions unchanged.
   - file: tests/personas/test_telemetry_send.py
     action: Modify
-    purpose: previous triple accepted, any other refused.
+    purpose: test_previous_rows_version_is_accepted (a v2 litellm-2 doc validates and sends) and test_other_rows_versions_are_refused (v1, v4, mixed pairs refused as invalid).
 bundled_recommendations: [rec-6173]
 followon_recs: []
 infrastructure_dependencies: []
+item_outcomes:
+  pipeline: true
+  outcomes:
+    - {outcome: "tool_rows_sent: a rows document at the current version whose run made tool calls; the sweep sends its tool_call open and close rows with the run's other rows", ends: delivered}
+    - {outcome: "previous_version_sent: a rows document written at (2, litellm-2) before the merge and swept after it; validates and sends (it holds no tool rows by design)", ends: delivered}
+    - {outcome: "other_version_invalid: a rows document at any other version; the sweep's existing invalid outcome, red", ends: red}
+    - outcome: >-
+        inherited, not restated: every other sweep outcome keeps the ends, bound or accepting rec its row carries in
+        PLAN-persona-telemetry-send and PLAN-sweep-hidden-runs item_outcomes; this plan changes only which versions
+        validate and which rows a document holds. The ends: delivered here is grammar-only and claims nothing about
+        those rows
+      ends: delivered
+  denominator: >-
+    Run grain: GitHub's listing of main's persona-verdict.yml runs created in the window, read by
+    scripts.personas.telemetry_send_reconcile itself (never by the sweep), classed by the sweeps' end lines and the
+    warehouse's root sessions; the window straddles the merge so pre-bump documents are in it.
+  reconcile_step: 8
 acceptance_criteria:
-  - A litellm persona run with tool calls maps to one tool_call open and one close row per call, named by the tool.
-  - GAPS litellm_events is {turn} and the conformance suite passes.
-  - No tool output digest or byte count appears in the rows document.
-  - A rows document at parser_version 2 still validates in telemetry_send; any other version is refused.
+  - tests/turn_capture/test_litellm_tool_call_observations.py::test_each_tool_call_emits_an_observation passes (rec-6102's acceptance).
+  - tests/turn_capture/test_session_capture_conformance.py::test_oracle_is_pinned passes with GAPS litellm_events == {turn}, and every adapter meets every scenario (tool_round included) with no tool_call gap.
+  - tests/telemetry/test_parser_version_registry.py::test_litellm_golden_covers_transcript_rows passes and tests/fixtures/turn_capture/golden/litellm_transcripts no longer exists (rec-6173's acceptance).
+  - No row in a rows document written by scripts/personas/telemetry_rows.py carries output_bytes, output_sha256 or output_lines on a litellm tool_call row.
+  - telemetry_send validates documents at (3, litellm-3) and (2, litellm-2) and refuses every other version.
+  - No persona image input changes (config/persona_image.yaml build.copy paths untouched).
 verification_plan:
   - step: 1
     phase: pre-deploy
     action: run rec-6102's acceptance nodes
-    command: bin/venv-python -m pytest "tests/turn_capture/test_litellm_tool_call_observations.py::test_each_tool_call_emits_an_observation" "tests/turn_capture/test_session_capture_conformance.py::test_oracle_is_pinned" -q
-    expected: two tests pass; red before (no module; GAPS still declares tool_call)
-    fix_if: a call has no row or the wrong name; fix litellm_tools, never the test
+    command: >-
+      bin/venv-python -m pytest "tests/turn_capture/test_litellm_tool_call_observations.py::test_each_tool_call_emits_an_observation"
+      "tests/turn_capture/test_session_capture_conformance.py::test_oracle_is_pinned" -q
+    expected: two tests pass; red before, since the new test module does not exist and main's oracle still declares tool_call
+    fix_if: a call has no row, the wrong name or ref, or GAPS still declares tool_call; fix litellm_tools or the fixture GAPS, never the expected rows
     hermetic: true
     graduation: graduate
     graduation_check_id: litellm-tool-call-observations
+  - step: 2
+    phase: pre-deploy
+    action: run the discriminating outcome, timing, join, identity and backend-text nodes
+    command: >-
+      bin/venv-python -m pytest "tests/turn_capture/test_litellm_tool_call_observations.py::test_close_outcome_reads_the_reply_prefix"
+      "tests/turn_capture/test_litellm_tool_call_observations.py::test_events_basis_without_content"
+      "tests/turn_capture/test_litellm_tool_call_observations.py::test_round_timing_and_unclosed_time"
+      "tests/turn_capture/test_litellm_tool_call_observations.py::test_rows_carry_no_output_identity"
+      "tests/turn_capture/test_litellm_tool_call_observations.py::test_prefixes_match_the_backend_texts"
+      "tests/turn_capture/test_litellm_tool_call_observations.py::test_open_joins_its_tool_input_row" -q
+    expected: six tests pass; red before (module absent)
+    fix_if: an outcome, time, join or identity column is wrong; fix litellm_tools; a backend-text mismatch means the prefix constants drifted from src/persona_backends, fix the constant
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: litellm-tool-call-outcomes
+  - step: 3
+    phase: pre-deploy
+    action: run rec-6173's acceptance (golden fold) and the registry suite
+    command: >-
+      bin/venv-python -m pytest "tests/telemetry/test_parser_version_registry.py::test_litellm_golden_covers_transcript_rows" -q
+      && test ! -d tests/fixtures/turn_capture/golden/litellm_transcripts && echo FOLDED
+    expected: one test passes and FOLDED prints; red before (node absent, directory present)
+    fix_if: a folded case's rows or diagnostics differ; regenerate from the builders, never hand-edit expected rows
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: litellm-golden-covers-transcripts
+  - step: 4
+    phase: pre-deploy
+    action: run the send transition and public-file nodes
+    command: >-
+      bin/venv-python -m pytest "tests/personas/test_telemetry_send.py::test_previous_rows_version_is_accepted"
+      "tests/personas/test_telemetry_send.py::test_other_rows_versions_are_refused"
+      "tests/personas/test_telemetry_rows.py::test_rows_document_has_no_tool_output_identity" -q
+    expected: three tests pass; red before (nodes absent)
+    fix_if: a v2 document is refused, another version admitted, or an identity column reaches the rows file; fix telemetry_send._validate or litellm_tools
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: litellm-rows-version-transition
+  - step: 5
+    phase: pre-deploy
+    action: run the whole mirror suites the change touches, the package boundary and the kept shards' nodes
+    command: >-
+      bin/venv-python -m pytest tests/turn_capture/test_litellm_tool_call_observations.py tests/turn_capture/test_litellm_producer.py
+      tests/turn_capture/test_litellm_transcripts.py tests/turn_capture/test_session_capture_conformance.py
+      tests/turn_capture/test_package_boundary.py tests/telemetry/test_parser_version_registry.py
+      tests/personas/test_telemetry_rows.py tests/personas/test_keyed_run.py tests/personas/test_transcript_stage.py
+      tests/personas/test_telemetry_send.py -q
+    expected: every test passes
+    fix_if: any failure; fix the code, never a kept shard's node or a golden by hand
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: steps 1-4 graduate the discriminating nodes; these whole files run in every tier as ordinary tests
+  - step: 6
+    phase: pre-deploy
+    action: prove no persona image input changed and the contracts, realization and metadata registries agree
+    command: >-
+      git diff --name-only origin/main...HEAD > /tmp/rec6102-changed.txt
+      && ! grep -E '^(src/persona_backends/|scripts/run_persona.py|scripts/llm/|docs/contracts/personas/|docs/contracts/inference-provider.yaml|src/turn_capture/litellm_usage.py)' /tmp/rec6102-changed.txt
+      && bin/venv-python -m scripts.validate --pre
+    expected: no image input path listed and validate --pre exits 0 (field realization, metadata keys, contract size, SLOC and plan checks)
+    fix_if: an image input changed (move the change out; rec-6439 owns backend work) or a registry check fails; fix the contract row, never the check
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: after merge, read the first persona-verdict run on main whose rows were sent at parser_version 3 and confirm tool_call rows arrived
+    command: >-
+      : "${D:?set D to the first closed UTC day after the merge}" && bin/venv-python -m scripts.telemetry_usage tools --from "$D" --to "$D" --by-agent
+    expected: >-
+      rows for workflow persona-verdict whose tool_name values include read_tree or read_input with call_count above 0;
+      arrival only (step 8 is the completeness reconcile)
+    fix_if: no litellm tool rows on a day with persona runs that used tools; read one run's rows file artifact and the sweep's end line, then file a rec
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: tool_call rows reach the warehouse only from persona runs on main after the merge, sent by the hourly sweep
+    after_merge_due_days: 3
+  - step: 8
+    phase: post-deploy
+    action: reconcile the sweep over a closed window straddling the merge (Decision 298 cl.5)
+    command: >-
+      : "${T0:?set T0 to 12 h before the merge}" && T1=$(date -u -d "$T0 + 24 hours" +%Y-%m-%dT%H:%M:%SZ) && TOK=$(gh auth token)
+      && test -n "$TOK" && GH_TOKEN="$TOK" bin/venv-python -m scripts.personas.telemetry_send_reconcile --repo otl-labs/ontheloop --from "$T0" --to "$T1"
+    expected: >-
+      exit 0 with unaccounted=0 and no run classed invalid: every pre-bump document in the window sent
+      (previous_version_sent) and every post-bump one sent with its tool rows; inherited named losses as their own rows
+      bound them
+    fix_if: an invalid run whose document is (2, litellm-2) means the admission failed; an unaccounted run is the reconcile's own red; file a rec with the run ids
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: the window must straddle the merge and close before it can be reconciled
+    after_merge_due_days: 3
+test_obligations:
+  - source: src/turn_capture/litellm_tools.py
+    behavior: one open and one close tool_call row per call, named, with refs, round timing, outcome and no output identity
+    verification_step: 1
+    test_selector: tests/turn_capture/test_litellm_tool_call_observations.py::test_each_tool_call_emits_an_observation
+    red_green_expectation: red before (no module), green after
+  - source: src/turn_capture/litellm_producer.py
+    behavior: map_run takes content, appends tool rows after model_calls, close ordinals shift, version 3, PREVIOUS_VERSIONS
+    verification_step: 5
+    test_selector: tests/turn_capture/test_litellm_producer.py::test_map_run_appends_tool_rows_after_model_calls
+    red_green_expectation: red before (map_run takes no content), green after
+  - source: src/turn_capture/refs.py
+    behavior: litellm_tool_ref composes '<session>/call/<turn>/tool/<i>'
+    verification_step: 1
+    test_selector: tests/turn_capture/test_litellm_tool_call_observations.py::test_each_tool_call_emits_an_observation
+    red_green_expectation: red before (no builder), green after
+  - source: src/turn_capture/litellm_transcripts.py
+    behavior: tool_result rows reference their tool_call entity; unmatched ids fall back with a diagnostic; tool_input numbering shared
+    verification_step: 5
+    test_selector: tests/turn_capture/test_litellm_transcripts.py::test_tool_result_rows_reference_their_tool_call
+    red_green_expectation: red before (rows reference the model_call), green after
+  - source: scripts/personas/telemetry_rows.py
+    behavior: --content reaches map_run; no output identity in the rows document
+    verification_step: 4
+    test_selector: tests/personas/test_telemetry_rows.py::test_rows_document_has_no_tool_output_identity
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/personas/keyed_run.py
+    behavior: content.jsonl passed to telemetry_rows only when content_status is ok
+    verification_step: 5
+    test_selector: tests/personas/test_keyed_run.py::test_telemetry_passes_content_only_when_ok
+    red_green_expectation: red before (no --content), green after
+  - source: scripts/personas/telemetry_send.py
+    behavior: the current and the previous version validate; no other
+    verification_step: 4
+    test_selector: tests/personas/test_telemetry_send.py::test_previous_rows_version_is_accepted
+    red_green_expectation: red before (v2 refused once the code is at v3), green after
+  - source: config/session_capture/parser_versions.yaml
+    behavior: litellm current 3 with the recomputed golden digest; transcript rows in the registry golden
+    verification_step: 3
+    test_selector: tests/telemetry/test_parser_version_registry.py::test_litellm_golden_covers_transcript_rows
+    red_green_expectation: red before (node absent), green after
 constraints:
-  - No persona-image input changes (config/persona_image.yaml build.copy); no re-pin.
-  - No tool output identity in the public rows file (Decision 290 cl.2).
-  - No new accepted value on any contract field (no writer deploy).
+  - No persona image input changes (config/persona_image.yaml build.copy); no re-pin; calibration windows untouched. Backend per-call capture is rec-6439.
+  - No digest or byte count of tool output in the public rows file (operator card 2026-12-21 16:19Z; Decision 290 cl.2).
+  - No new accepted value on any contract field (Decision 210 cl.4), so no writer deploy.
+  - "Decision 235 cl.1 items named for and confirmed by the operator with this plan (2026-12-21 16:19Z 'write the plan'): (1) telemetry_send accepts the previous rows version, bounded by rec-6440; (2) tests/turn_capture/test_litellm_transcripts_golden.py deleted in the rec-6173 fold with every assertion moved (scope row lists each). Nothing else is loosened."
+  - Goldens are regenerated from the builders, never hand-edited; a NEAR_CAP file is relieved by decomposition or compaction, never a budget raise.
   - No rescue agents or workaround loops (Decision 55)
 context:
-  - Consult /mnt/project-files/persona-tool-call-capture-rec-6102/advisor-brief/ADVICE.md (F1-F8).
-  - "Decision-scout r1 FLAGS_FOUND: WARN 235 (previous-version admission, golden fold named for the operator), WARN 298 (item_outcomes ledger + after-merge reconcile owed). CITE 199, 207, 210, 290, 300, 305. Decisions triaged: 257 of 257. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4."
-  - output_capture unavailable gains a litellm meaning (text only in the private transcript) -- an amendment_log semantics entry on the field, not only a note (scout 210 caution).
+  - "Operator: approach and card 2026-12-21 16:19Z (name, timing, outcome only in the public file) then 'write the plan' 16:19Z, thread cmsg_013uUnYHc1Muc8Nd9vFP7qXy9wrboG8MLZNFCpgBXn6ykx. Presentation /mnt/project-files/persona-tool-call-capture-rec-6102/PRESENTATION.md."
+  - "Decision-scout r1 FLAGS_FOUND: WARN 235 (previous-version admission and golden-test deletion -> named in constraints for the operator, removal rec-6440), WARN 298 (item_outcomes ledger + after-merge reconcile step 8 added). CITE 199, 207, 210, 290, 300, 305. Decisions triaged: 257 of 257. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: mission 4/5."
+  - "Blind consult /mnt/project-files/persona-tool-call-capture-rec-6102/advisor-brief/ADVICE.md (F1-F8): no output identity public, text-prefix outcome with events fallback, round timing, previous-triple admission in the same PR, origin to a child rec, synthetic entity ref with tool_input-keyed external_ref, parent NULL, one plan."
+  - "Follow-ons filed 2026-12-21 (read back): rec-6439 (Low; backend per-call outcome, timing and reply author; persona image input, after calibration; takes rec-6102's harness-text origin half), rec-6440 (Medium; drop PREVIOUS_VERSIONS after the 1-day artifact retention). rec-6102 context narrowed to match."
+  - "Kept graduated shards (nodes unchanged): keyed-run-registry-key, persona-findings-actions-lane-units, persona-transcript-stage (its keyed_run and transcript_stage nodes keep their names; only the fixture path moves to the folded case), plan-critic-add-sequence, project-ref-in-project-settings, session-capture-content-facts, session-capture-suite-scenarios, litellm-transcript-rows-each-turn, telemetry-parser-version-registry, parser-v3-declared-prefixes-match-corpus, telemetry-parser-cap-agreement."
+  - "Unbuilt plans also scoping keyed_run.py (PLAN-persona-chain-onto-resolver) and telemetry_send.py + its test (PLAN-persona-telemetry-aged-out, PLAN-persona-telemetry-send): whichever builds second takes main in; telemetry_send.py has 4 SLOC headroom, so check the others' growth at build time."
+  - "Results artifacts keep 1 day (telemetry_send.RETENTION) and the sweep runs hourly, so pre-bump documents swept after the merge exist for at most about a day; an invalid doc is counted and never re-sent (telemetry_send.py ~:397-405), which is why the admission is needed."
+  - "keyed_run._telemetry has the launcher result in scope at its call site (scripts/personas/keyed_run.py ~:517, result.get('events')); content_status is ok|absent|oversize_or_unreadable (~:538)."
+  - "Red overlap (scripts.ci_rca.red_overlap, 2026-12-21 16:3xZ, main d6bc826): blocked. slo_breached rec-6261, rec-6361, rec-6423, rec-6424, rec-6426; overlap rec-6432 on shared transitively selected tests only (tests/checks/_common, tests/checks/ci_guards), none a file this plan edits. Deferral rationale: this plan repairs none of them and touches none of their files; the build re-runs red_overlap at its start and waits while any red is slo_breached (Decision 226 cl.4), except where the operator's standing 2026-12-20 rule lets builds defer rec-6361."
+  - "output_capture unavailable gains a litellm meaning (reply text held only in the private transcript): an amendment_log semantics entry on the field, not only a note (scout 210 caution)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:15b88790de9ad6d5c54870d5db4b1f69018b92a0b2ce62d193e9341422bf776b"}
 pre_implementation_checklist:
@@ -138,4 +392,15 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Draft; completed after the operator's "write the plan".
+  - "refs.py: add litellm_tool_ref."
+  - "litellm_transcripts.py: expose the LT-3 tool_input numbering helper; re-hang tool_result rows on their tool_call (LT-2), fallback diagnostic tool_result_unmatched; docstring LT-2/LT-7."
+  - "litellm_tools.py: create per the scope row (LM-9..LM-12); prefix constants beside a comment naming the backend texts."
+  - "litellm_producer.py: map_run(..., content=None) appends tool rows; versions 3 / litellm-3; PREVIOUS_VERSIONS; docstring."
+  - "telemetry_rows.py --content; keyed_run._telemetry writes content.jsonl and passes it when content_status is ok (measure SLOC first)."
+  - "telemetry_send._validate admits current or PREVIOUS_VERSIONS (measure SLOC first)."
+  - "Tests: new module and the edits the scope rows name; conformance GAPS {turn}; fixture builders gain content.jsonl, the two new cases and the two folded cases; regenerate the litellm golden from the builders; delete the litellm_transcripts golden directory and its test; point test_keyed_run and test_transcript_stage at the folded case."
+  - "parser_versions.yaml: current 3, history row with the recomputed digest and reason; remove the transcript-golden comment."
+  - "Contracts: telemetry_observations.yaml (compact amendment_log first; entity_ref note, output_capture semantics entry, populated_by, realization), telemetry_transcripts.yaml notes, telemetry-metadata-keys.yaml rows + amendment_log."
+  - "Execute Verification Plan steps 1-6 pre-merge; loop until pass; on an unrecoverable failure stop and RCA (Decision 55). Steps 7-8 after merge on the proof PR; squash body carries 'Resolves: rec-6102, rec-6173'."
+  - "Report: what was implemented, verification results"
+rollback: Revert the build squash; v3 rows already sent stay valid under their own parser_version (Decision 207 grain), and telemetry_send at v2 would then refuse v3 documents still in artifacts for up to a day (revert telemetry_send last or keep PREVIOUS_VERSIONS symmetric for that day).
