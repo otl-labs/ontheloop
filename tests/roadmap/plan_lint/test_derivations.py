@@ -23,9 +23,16 @@ _FAKE = Entry(
 _MODULE = "scripts/checks/fake/validate_thing.py"
 
 
-def _derive(root: Path, plan: dict, *, report: bool = False) -> plan_lint.LintResult:
+def _derive(root: Path, plan: dict, *, report: bool = False, homes: bool = True) -> plan_lint.LintResult:
+    from scripts import test_coverage_checker as tcc
+
     fx.write_contract(root)
-    with patch.object(registry, "_ALL_ENTRIES", {_FAKE.name: _FAKE}):
+    with patch.object(registry, "_ALL_ENTRIES", {_FAKE.name: _FAKE}), patch.object(tcc, "ROOT", root):
+        if homes:
+            for row in plan["scope"]:
+                home = tcc.map_source_to_test(root / row["file"]) if row["file"].endswith(".py") else None
+                if home is not None and home.suffix == ".py" and not home.exists():
+                    fx.write(root, home.relative_to(root).as_posix(), "")
         return plan_lint.derive(plan, root, report=report)
 
 
@@ -238,3 +245,95 @@ def test_undeclared_reach_never_builds_the_full_graph(tmp_path: Path) -> None:
     with patch("scripts.dependency_graph.build_graph", side_effect=AssertionError("built")):
         result = _derive(tmp_path, fx.make_plan((_MODULE, "Modify", "p")), report=True)
     assert any("validate_thing" in line for line in result.advisory)
+
+
+_SRC = "scripts/checks/misc/widget.py"
+_HOME = "tests/checks/misc/test_widget.py"
+_OTHER = "tests/roadmap/plan_lint/test_other.py"
+
+
+def _coverage(root: Path, plan: dict) -> list[str]:
+    return [g for g in _derive(root, plan, homes=False).gating if "coverage home" in g]
+
+
+def _coverage_repo(root: Path, *, home: bool = True) -> None:
+    fx.write(root, _SRC, "def widget():\n    pass\n")
+    if home:
+        fx.write(root, _HOME, "def test_widget():\n    pass\n")
+
+
+def test_modified_source_without_mirror_test_in_scope_is_flagged(tmp_path: Path) -> None:
+    _coverage_repo(tmp_path)
+    lines = _coverage(tmp_path, fx.coverage_plan(_SRC, _OTHER + "::test_x"))
+    assert len(lines) == 1 and lines[0].startswith("coverage home unscoped:") and _SRC in lines[0] and _HOME in lines[0]
+
+
+class TestCoverageHome:
+    def test_obligation_selector_outside_the_home_is_flagged(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        lines = _coverage(tmp_path, fx.coverage_plan(_SRC, _OTHER + "::TestX::test_y"))
+        assert len(lines) == 1 and _OTHER in lines[0]
+
+    def test_home_in_scope_discharges(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        assert _coverage(tmp_path, fx.coverage_plan(_SRC, _OTHER, (_HOME, "Modify", "p"))) == []
+
+    def test_package_home_with_a_row_under_it_discharges(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        pkg = "tests/checks/misc/pkg"
+        with patch("scripts.test_coverage_checker.map_source_to_test", return_value=tmp_path / pkg):
+            plan = fx.coverage_plan(_SRC, _OTHER, (f"{pkg}/test_a.py", "Modify", "p"))
+            fx.write(tmp_path, f"{pkg}/test_a.py", "")
+            with patch("scripts.test_coverage_checker.ROOT", tmp_path):
+                assert [g for g in _derive(tmp_path, plan).gating if "coverage home" in g] == []
+                bare = fx.coverage_plan(_SRC, _OTHER)
+                assert len([g for g in _derive(tmp_path, bare).gating if "unscoped" in g]) == 1
+
+    def test_kept_line_discharges(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        plan = fx.coverage_plan(_SRC, _OTHER, context=[f"{_HOME}\nkept: existing tests reach the lines"])
+        assert _coverage(tmp_path, plan) == []
+
+    def test_selector_or_command_in_the_home_is_clean(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        assert _coverage(tmp_path, fx.coverage_plan(_SRC, _HOME + "::test_widget")) == []
+        plan = fx.coverage_plan(_SRC, "")
+        plan["test_obligations"][0]["command"] = f"pytest {_HOME} -q"
+        assert _coverage(tmp_path, plan) == []
+
+    def test_manifest_with_no_def_is_exempt(self, tmp_path: Path) -> None:
+        source = "scripts/checks/roadmap/_manifest.py"
+        fx.write(tmp_path, source, "ENTRIES = ()\n")
+        fx.write(tmp_path, "tests/checks/roadmap/test__manifest.py", "")
+        assert _coverage(tmp_path, fx.coverage_plan(source, _OTHER)) == []
+        fx.write(tmp_path, source, "def f():\n    pass\n")
+        assert len(_coverage(tmp_path, fx.coverage_plan(source, _OTHER))) == 1
+
+    def test_obligation_with_no_test_path_or_unmapped_source_yields_nothing(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        assert _coverage(tmp_path, fx.coverage_plan(_SRC, "bin/venv-python -m x")) == []
+        fx.write(tmp_path, "scripts/ops_portal/thing.py", "X = 1\n")
+        assert _coverage(tmp_path, fx.coverage_plan("scripts/ops_portal/thing.py", _OTHER)) == []
+
+    def test_malformed_obligations_are_skipped(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        plan = fx.coverage_plan(_SRC, _OTHER)
+        for bad in ("nope", [None, "x", {"source": 3}, {"source": _SRC, "test_selector": 4, "command": ["a"]}]):
+            plan["test_obligations"] = bad
+            assert _coverage(tmp_path, plan) == []
+
+    def test_modify_row_with_missing_home_is_flagged(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path, home=False)
+        lines = _coverage(tmp_path, fx.coverage_plan(_SRC, _HOME))
+        assert len(lines) == 1 and lines[0].startswith("coverage home missing:") and _HOME in lines[0]
+
+    def test_create_row_source_not_on_disk(self, tmp_path: Path) -> None:
+        plan = fx.coverage_plan(_SRC, _HOME, action="Create")
+        lines = _coverage(tmp_path, plan)
+        assert len(lines) == 1 and lines[0].startswith("coverage home missing:")
+        plan = fx.coverage_plan(_SRC, _HOME, (_HOME, "Create", "p"), action="Create")
+        assert _coverage(tmp_path, plan) == []
+
+    def test_existing_home_clears_missing(self, tmp_path: Path) -> None:
+        _coverage_repo(tmp_path)
+        assert _coverage(tmp_path, fx.coverage_plan(_SRC, _HOME)) == []
