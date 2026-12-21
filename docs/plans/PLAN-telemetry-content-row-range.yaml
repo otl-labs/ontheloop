@@ -1,0 +1,141 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: telemetry-content-row-range
+intent: >-
+  Let an agent read one part of a long transcript row (a byte range of its masked text) instead of the whole row, so a
+  question about one point in a persona run costs kilobytes of context, not up to 64 KiB inline or megabytes from the blob
+  tier. CLI only: the content reader's transcript_row_masked verb already pages masked bytes by offset and max_bytes;
+  telemetry_content row exposes neither. Step 1 of the 2026-12-16 transcript-search consult split.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-telemetry-content-row-range.yaml
+phase: >-
+  T4.32 (persona foundation: reading persona evidence for the flip comparison Decision 229 cl.4 calls for; closes no
+  criterion). rec-6273 (Medium, ws-agents-in-github, tag transcript-search).
+closes_criteria: []
+cites: [dec:101, dec:231, dec:239]
+scope:
+  - file: scripts/telemetry_content.py
+    action: Modify
+    purpose: >-
+      row gains --offset (int >= 0, default 0) and --max-bytes (int in 4..PAGE_BYTES, refused by argparse outside it, so
+      the server's silent clamp to 3 MiB never shortens a page). With neither flag, row behaves as today (fetch_row pages to
+      the end and verifies masked_sha256 over the whole text; fetch_row, fetch_session and _read_run are unchanged). With
+      either flag, a new sibling fetch_row_range makes exactly one transcript_row_masked call at (offset, max_bytes), drops
+      any leading UTF-8 continuation bytes (at most 3) and any incomplete trailing sequence, and prints only the whole
+      characters inside the frame, never decoding with errors=replace. The header line reads, in this order:
+      session, rows=1, offset (first printed byte), length (printed bytes), masked_bytes (whole row), next_offset (first
+      byte not printed, or none at the row's end), masked_sha256 (the server's whole-row value), verified (yes when the
+      served range is the whole row and the hash matches, exit 2 on a mismatch as today; partial otherwise), mask_counts
+      (whole-row counts, so named in the docstring) and detector. An omitted row prints length=0 masked_bytes=0
+      next_offset=none. An offset at or past the row's end stays the server's refusal on the existing exit-1 path. The
+      module docstring documents the flags, the header and that a paging caller compares masked_sha256 and masked_bytes
+      across pages (masking is recomputed per call). Expected about 310 of 500 SLOC (270 on main 8aad317).
+  - file: tests/test_telemetry_content.py
+    action: Modify
+    purpose: >-
+      Mirror tests with the existing Fake reader: a multi-byte range trimmed to whole characters with the paging header and
+      next_offset continuity across two calls; a whole-row range verified and a partial range reported partial with no
+      exit 2; out-of-bounds flags refused by argparse; no flags keeps the full read (the existing
+      test_row_command_reassembles_pages stays green unchanged).
+bundled_recommendations: [rec-6273]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    telemetry_content row with --offset and --max-bytes makes one content call and prints only whole UTF-8 characters of
+    that masked byte range, with a header carrying offset, length, masked_bytes, next_offset, the whole-row masked_sha256
+    and verified=partial, so a caller can page by next_offset and lose no byte.
+  - A range covering the whole row is hash-verified (verified=yes; a mismatch exits 2), and row without the flags behaves exactly as before.
+  - --offset below 0 and --max-bytes outside 4..3 MiB are refused before any reader call.
+  - Against the live content reader, a ranged read of a real transcript row returns the same bytes as the matching slice of the full read.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Range, header, UTF-8 trimming, verification and flag bounds in the mirror tests (fast tier).
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_telemetry_content.py::test_row_byte_range_prints_whole_characters_and_paging_header
+      tests/test_telemetry_content.py::test_row_full_range_verifies_hash_and_partial_reports_partial
+      tests/test_telemetry_content.py::test_row_range_flags_are_bounded
+      tests/test_telemetry_content.py::test_row_command_reassembles_pages
+      -q
+    expected: All four tests pass; the first three are new and fail before the change (unknown flags).
+    fix_if: A test fails or a node is not collected.
+    hermetic: true
+    expected_literals: [4 passed]
+    graduation: graduate
+    graduation_check_id: telemetry-content-row-byte-range
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Live read: take one transcript key of a recent code-review run from persona_runs_window, read the row whole and as a
+      ranged page from the deployed content reader, and compare the ranged text with the same span of the whole text.
+    command: |
+      bin/venv-python - <<'EOF'
+      import io, re
+      from datetime import date, timedelta
+      from scripts import telemetry_content as cli
+      from scripts.telemetry_capture.read_route import content_reader, make_routed_reader
+      day = (date.today() - timedelta(days=1)).isoformat()
+      runs = make_routed_reader("agent_platform").named("persona_runs_window", persona="code-review", day_from=day, day_to=day)
+      def body(text): return text.split("\n")[2:-2]
+      for run in runs:
+          for k in run["transcript_keys"][:20]:
+              key = ["--profile", "agent_platform", "row", run["session_id"], k["producer"], k["event_id"], str(k["parser_version"])]
+              part = io.StringIO()
+              assert cli.main(key + ["--offset", "7", "--max-bytes", "100"], out=part) == 0
+              head = part.getvalue().split("\n")[1]
+              if int(re.search(r"masked_bytes=(\d+)", head).group(1)) < 300:
+                  continue
+              text, _ = cli.fetch_row(content_reader("agent_platform"), run["session_id"], k["producer"], k["event_id"], k["parser_version"])
+              o, n = (int(re.search(rf" {f}=(\d+)", head).group(1)) for f in ("offset", "length"))
+              want = "\n".join(text.encode()[o : o + n].decode().splitlines())
+              print(k["producer"], head)
+              print("match=yes" if want == "\n".join(body(part.getvalue())) and "verified=partial" in head else "match=no")
+              raise SystemExit(0)
+      raise SystemExit("no row of 300 masked bytes or more")
+      EOF
+    expected: >-
+      Exit 0; prints one ranged header (offset 7 or up to 3 bytes later, length at most 100, masked_bytes, next_offset,
+      verified=partial) and match=yes.
+    fix_if: match=no, a non-zero exit, or a ranged header without next_offset.
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/telemetry_content.py
+    behavior: a ranged row read prints whole characters of one masked byte range with a paging header and never claims a partial hash verified
+    verification_step: 1
+    test_selector: tests/test_telemetry_content.py::test_row_byte_range_prints_whole_characters_and_paging_header
+    red_green_expectation: red before (row refuses --offset), green after
+constraints:
+  - >-
+    The content reader (handler, masked.py, ducklake_content_read_verbs.py, manifest) and the event-read verbs are unchanged:
+    no reader deploy (Decision 239 cl.5-6, Decision 272 protective set).
+  - Masked text only; offsets are masked-byte offsets the server already serves; the frame and its escaping are unchanged.
+  - Error lines name an error type only, never a value (Decision 101).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout: pending."
+  - >-
+    Live recon 2026-12-21 (day 2026-12-20, 166 persona runs): the rec's --tool filter cannot be served from metadata.
+    litellm runs carry no tool_call observations (rec-6102), claude_code persona sub-agents show agent_name
+    general-purpose in tool_use_rollup with no per-session grain, and transcript_keys carry no tool name. Pending the
+    operator's answer: rec-6273 narrowed to the row range, per-run tool names to a new rec.
+  - "Blind consult: /mnt/project-files/transcript-search-rec-6273/advisor-brief/ADVICE.md (Q1 narrow + new rec; Q2 one-call sibling, unverified partial, whole-character trim, refuse > 3 MiB; Q3 rec-6210 separate, this plan first)."
+  - "Kept graduated shards (assertions additive only): persona-runs-window-binding-and-cli."
+  - "Same-file open recs, not bundled: rec-6210 (--max-runs bounds, content-call cap), rec-6270 (--pr filter, canonical persona ids). Whichever builds second rebases."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/telemetry_content.py -- add the row flags, fetch_row_range and the header per the scope row.
+  - tests/test_telemetry_content.py -- add the three tests named in VP 1.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
