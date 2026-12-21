@@ -99,7 +99,10 @@ scope:
     action: Modify
     purpose: >-
       test_registries_are_disjoint_and_hold_exactly_the_two_verbs becomes
-      test_registries_are_disjoint_and_hold_exactly_the_three_verbs (no shard names it); test_slice_values_needs_exactly_one_anchor_and_bounded_caps.
+      test_registries_are_disjoint_and_hold_exactly_the_three_verbs (no shard names it); test_slice_values_needs_exactly_one_anchor_and_bounded_caps;
+      test_rendered_sql_has_no_placeholder_and_binds_only_known_names extends its pinned bound-name set with exactly the slice
+      names (last_steps, from_step, to_step, around_event_id, radius, purposes, max_row_bytes) and asserts the slice SQL binds
+      only them plus the shared names.
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_slice.py
     action: Create
     purpose: >-
@@ -126,7 +129,7 @@ scope:
   - file: tests/telemetry_fact_index/test_verb_outputs.py
     action: Modify
     purpose: test_slice_declarations_equal_what_serve_slice_returns (envelope and row keys of a stub slice).
-bundled_recommendations: []
+bundled_recommendations: [rec-6274]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
@@ -148,10 +151,11 @@ verification_plan:
       "tests/common/test_content_slice_verb.py::test_step_count_equals_model_calls_owning_assistant_rows"
       "tests/common/test_content_slice_verb.py::test_around_event_and_step_range_anchor"
       "tests/common/test_content_slice_verb.py::test_purposes_filter_and_tool_output_default" -q
-    expected: exit 0; red before (verb absent)
+    expected: >-
+      exit 0 with all four nodes passing; red before (verb absent). Not hermetic, because the module skips without duckdb
+      (vp-red-before.yaml hermetic_authoring (iii)), so the full tier carries the pass count.
     fix_if: a node fails
-    hermetic: true
-    expected_literals: ["4 passed"]
+    hermetic: false
     graduation: graduate
     graduation_check_id: transcript-slice-golden
   - step: 2
@@ -172,11 +176,13 @@ verification_plan:
       "tests/telemetry_fact_index/test_verb_outputs.py::test_slice_declarations_equal_what_serve_slice_returns"
       "tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_staged_import_closure_is_complete"
       "tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py::test_contract_names_the_served_verbs"
-      "tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs" -q
+      "tests/checks/contracts/test_validate_read_engine_verbs.py::TestRealContractRoster::test_real_contract_matches_registry_and_names_v4_verbs"
+      "tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
+      "tests/common/test_ducklake_content_read_verbs.py::test_slice_values_needs_exactly_one_anchor_and_bounded_caps" -q
     expected: exit 0; red before (no optional params, no slice verb)
     fix_if: a node fails
     hermetic: true
-    expected_literals: ["14 passed"]
+    expected_literals: ["16 passed"]
     graduation: graduate
     graduation_check_id: transcript-slice-unit
   - step: 3
@@ -186,9 +192,11 @@ verification_plan:
       bin/venv-python -m pytest tests/common/ducklake_event_reads tests/common/test_ducklake_content_read_verbs.py
       tests/lambdas/ducklake_telemetry_content_reader tests/test_telemetry_content.py tests/telemetry_fact_index -q &&
       bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id persona-runs-window-binding-and-cli
-      --root .
-    expected: exit 0 for both
-    fix_if: an existing node fails; fix the code, never the pinned assertion
+      --root . | grep -q '"passed": true'
+    expected: the suites exit 0 and the graduated rerun prints passed true
+    fix_if: >-
+      an existing node fails; fix the code, never loosen an assertion. The one planned assertion change is the pinned
+      bound-name set extended with the slice names (scope row for tests/common/test_ducklake_content_read_verbs.py).
     hermetic: false
     graduation: waive
     graduation_waiver_reason: These suites already run in the fast and full tiers; steps 1-2 graduate the new behaviour.
@@ -308,8 +316,12 @@ test_obligations:
   - source: ontheloop/verification_registry/entries/persona-runs-window-binding-and-cli.yaml
     behavior: the graduated record re-runs green with the renamed node, claim kept
     verification_step: 3
-    command: bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id persona-runs-window-binding-and-cli --root .
-    red_green_expectation: red after the node rename without this repoint (the record names a missing node), green after
+    command: >-
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id persona-runs-window-binding-and-cli
+      --root . | grep -q '"passed": true'
+    red_green_expectation: >-
+      red after the node rename without this repoint (the rerun prints passed false because the record names a missing node,
+      so grep exits 1), green after
 constraints:
   - Masking stays inside the deployed function over the whole payload before any cap (Decision 239 cl.2); no caller SQL.
   - The content reader ships only through deploy-telemetry-content.yml with the operator's approval (Decision 239 cl.5, Decision 272).
@@ -326,6 +338,23 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:45e8040b499608693eca6be041b4bba55a7d5d2109fb45a15833781b54d02b57"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:32aa1eefe12490154e6f6b351389c4cfc029b43c2de495d88951756e50e4f969"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156917169303
+    findings:
+      - {id: "5d:verification_plan[step=1].hermetic", severity: blocking, origin: mechanical, anchor: "verification_plan[step=1].hermetic", subject: "step 1 is hermetic false (duckdb importorskip module, hermetic_authoring (iii)); graduation kept, pass count carried by the full tier", disposition: fixed}
+      - {id: "12c-1:test_obligations[9].red_green_expectation", severity: blocking, origin: mechanical, anchor: "test_obligations[9].red_green_expectation", subject: "the graduated-rerun obligation and step 3 pipe the rerun JSON to grep for passed true, so a red record fails", disposition: fixed}
+      - {id: "5d:verification_plan[step=3].fix_if", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3].fix_if", subject: "the pinned bound-name set is extended with the slice names in the scope row; step 2 runs that node and the slice_values node (16 passed); step 3 fix_if names the one planned assertion change", disposition: fixed}
+      - {id: "12k:bundled_recommendations", severity: blocking, origin: mechanical, anchor: "bundled_recommendations", subject: "rec-6274 bundled, closed by the build merge's Resolves trailer", disposition: fixed}
+      - {id: "12n:scope[src/common/ducklake_event_reads.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_event_reads.py]", subject: "keep the new param validation in one small helper and reuse the existing session column shape so ducklake_event_reads.py and test_handler.py stay under 500 SLOC; re-measure at build time", disposition: build-note}
+      - {id: "5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/ducklake_telemetry_content_reader.yaml]", subject: "keep read_masked out of contract.description and verbs.named_read.payload_schema_ref; name only the three verbs there", disposition: build-note}
+      - {id: "6:scope[src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_content_read_verbs.py]", subject: "the build PR body states the Decision 239 cl.1 reading: the slice is a masked subset of one session tree, same function, window and access line", disposition: build-note}
+      - {id: "5d:scope[src/common/ducklake_content_read_verbs.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_content_read_verbs.py]", subject: "binding session scopes one UTC day: say so in slice_values' docstring and the CLI help, and in step 6 pick runs whose session started on the read's UTC day", disposition: build-note}
+      - {id: "5d:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "step 5 also checks the record job concluded success; step 7 reads a telemetry production hold (deploy job green, telemetry-smoke skipped) as a hold and re-runs after it clears", disposition: build-note}
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/slice.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/slice.py]", subject: "keep the default 32768-byte guarantee; document that a near-cap max_bytes may answer 413 under JSON escaping, as serve_session does", disposition: build-note}
 weakening_dispositions:
   - candidate: "[test-removed] tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_served_set_is_the_two_content_verbs_and_nothing_else"
     disposition: refactor
