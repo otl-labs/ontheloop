@@ -203,7 +203,8 @@ def _row_findings(rows: list[Any], config_ids: set[str] | None) -> list[str]:
             findings.append(f"row {index}: id missing or not a string")
         elif rid in seen:
             findings.append(f"{label}: duplicate id")
-        seen.add(rid)
+        if isinstance(rid, str):
+            seen.add(rid)
         state = row.get("state")
         if state not in STATES:
             findings.append(f"{label}: state {state!r} not one of {', '.join(STATES)}")
@@ -254,18 +255,18 @@ def coverage_findings(
             f"surveyed_provider_version {doc.get('surveyed_provider_version')!r} is not the lock file's {match.group(1)}"
         )
     decl = declared(tf_texts, findings)
-    managed = {r.get("address"): r for r in rows if r.get("state") == "managed"}
+    managed = {r["address"]: r for r in rows if r.get("state") == "managed" and isinstance(r.get("address"), str)}
     for address in sorted(decl):
         if address not in managed:
             findings.append(f"{address}: declared under {TF_DIR} but has no managed row")
-    by_hand = {r.get("setting") for r in rows if r.get("state") == "by_hand"}
+    by_hand = {r["setting"] for r in rows if r.get("state") == "by_hand" and isinstance(r.get("setting"), str)}
     for address, (_keys, ignored) in sorted(decl.items()):
         resource_type = address.split(".", 1)[0]
         for attr in sorted(ignored):
             if f"{resource_type}.{attr}" not in by_hand:
                 findings.append(f"{address}: ignored attribute {attr} has no by_hand row")
-    for managed_address, row in sorted(managed.items(), key=lambda kv: str(kv[0])):
-        findings += _managed_findings(str(managed_address), row, decl)
+    for managed_address, row in sorted(managed.items()):
+        findings += _managed_findings(managed_address, row, decl)
     return findings
 
 
@@ -316,7 +317,7 @@ def tree_findings(root: Path) -> tuple[list[str], int]:
     doc = _load_yaml(list_path, findings) if list_path.exists() else None
     if not list_path.exists():
         return [f"{LIST_PATH}: missing"], 0
-    if doc is None:
+    if doc is None and findings:
         return findings, 0
     tf_texts: dict[str, str] = {}
     for path in sorted((root / TF_DIR).glob("*.tf")):
@@ -369,7 +370,7 @@ def lookup(root: Path, text: str) -> list[str]:
             lines.append(f"  reason: {row.get('reason')}")
             lines.append(f"  ui_path: {row.get('ui_path')}")
             lines.append(f"  verify: {row.get('verify')}")
-    return lines or [f"no row matches {text!r}"]
+    return [f"- {f}" for f in findings] + (lines or [f"no row matches {text!r}"])
 
 
 def survey(root: Path, schema_path: Path) -> tuple[list[str], list[str]]:

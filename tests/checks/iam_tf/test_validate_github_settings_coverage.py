@@ -115,14 +115,31 @@ def test_every_terraform_github_type_and_ignored_attribute_is_listed() -> None:
     doc = yaml.safe_load((ROOT / mod.LIST_PATH).read_text(encoding="utf-8"))
     tf = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / mod.TF_DIR).glob("*.tf")}
     lock = (ROOT / mod.LOCK_PATH).read_text(encoding="utf-8")
-    ids = {"a.b"}
     without_managed = copy.deepcopy(doc)
     without_managed["rows"] = [r for r in doc["rows"] if r.get("address") != "github_repository_collaborator.agent"]
     assert _has(mod.coverage_findings(without_managed, tf, lock, None), "github_repository_collaborator.agent")
     without_ignored = copy.deepcopy(doc)
     without_ignored["rows"] = [r for r in doc["rows"] if r.get("setting") != "github_repository.description"]
     assert _has(mod.coverage_findings(without_ignored, tf, lock, None), "ignored attribute description")
-    assert ids
+
+
+def test_unhashable_row_fields_are_findings_not_raises() -> None:
+    rows = _good_rows() + [
+        _row(id=["x"], scope="repository", setting=["y"], state="managed", address={"z": 1}),
+        _row(
+            id="u1",
+            scope="repository",
+            setting={"a": 1},
+            state="by_hand",
+            reason_class="operator_choice",
+            reason="r",
+            ui_path="u",
+            verify="v",
+        ),
+    ]
+    findings = _findings(_doc(rows))
+    assert _has(findings, "id missing or not a string")
+    assert _has(findings, "setting missing")
 
 
 def test_good_synthetic_tree_has_no_findings() -> None:
@@ -289,6 +306,11 @@ class TestLookup:
         (root / mod.GATE_PATH).write_text("def (", encoding="utf-8")
         assert not any("applies:" in line for line in mod.lookup(root, "collaborator"))
 
+    def test_unreadable_gate_script_is_printed(self, tmp_path: Path) -> None:
+        root = _tree(tmp_path)
+        (root / mod.GATE_PATH).unlink()
+        assert any("terraform_github_apply_gate.py: unreadable" in line for line in mod.lookup(root, "collaborator"))
+
     def test_missing_gate_and_bad_list(self, tmp_path: Path) -> None:
         root = _tree(tmp_path, doc={"rows": [_good_rows()[1], "skip"]})
         (root / mod.GATE_PATH).unlink()
@@ -316,6 +338,10 @@ class TestTreeFindings:
         assert _has(findings, "bad.tf: unreadable")
         assert _has(findings, "project-configuration.yaml: unreadable")
         assert _has(findings, "no settings list")
+
+    def test_empty_list_file_is_a_finding(self, tmp_path: Path) -> None:
+        findings, _ = mod.tree_findings(_tree(tmp_path, list_text="# only a comment\n"))
+        assert _has(findings, "not a mapping with a rows list")
 
     def test_non_mapping_list_counts_zero_rows(self, tmp_path: Path) -> None:
         findings, examined = mod.tree_findings(_tree(tmp_path, doc=["x"]))
