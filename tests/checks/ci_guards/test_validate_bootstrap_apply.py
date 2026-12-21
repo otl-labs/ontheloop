@@ -187,7 +187,7 @@ def test_f_a_role_trust_not_using_the_shared_refs_local_is_refused(tree: Tree) -
 def test_registered_check_passes_on_the_real_tree(capsys: pytest.CaptureFixture[str]) -> None:
     failed: list[str] = []
     v.validate_bootstrap_apply(failed)
-    assert failed == [] and "PASS: predicates (a)-(k)" in capsys.readouterr().out
+    assert failed == [] and "PASS: predicates (a)-(j)" in capsys.readouterr().out
 
 
 def test_registered_check_reports_violations(monkeypatch: pytest.MonkeyPatch, tree: Tree) -> None:
