@@ -184,6 +184,7 @@ def _governed_homes(ctx: Ctx) -> dict[str, str | None]:
     from scripts import test_coverage_checker as tcc  # noqa: PLC0415
 
     homes: dict[str, str | None] = {}
+    planned = frozenset((tcc.ROOT / r["file"]).resolve() for r in ctx.scope if r["action"] == "Create")
     for row in ctx.scope:
         file = row["file"]
         if not file.endswith(".py"):
@@ -197,7 +198,7 @@ def _governed_homes(ctx: Ctx) -> dict[str, str | None]:
             continue
         if not governed:
             continue
-        home = tcc.map_source_to_test(tcc.ROOT / file)
+        home = tcc.map_source_to_test(tcc.ROOT / file, planned=planned)
         try:
             homes[file] = home.resolve().relative_to(tcc.ROOT.resolve()).as_posix() if home is not None else None
         except ValueError:
