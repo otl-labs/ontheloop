@@ -1,6 +1,6 @@
 """Gating derivations (pre_glob_closure, accounting_baseline_strike, class_d_amendment_entry,
-registry_shard_disposition, coverage_home_missing, coverage_home_unscoped) plus the advisory frozen_companions row.
-Each takes plan_lint's Ctx and returns lines."""
+registry_shard_disposition, premerge_walk_shard, coverage_home_missing, coverage_home_unscoped) plus the advisory
+frozen_companions row. Each takes plan_lint's Ctx and returns lines."""
 
 from __future__ import annotations
 
@@ -131,6 +131,47 @@ def registry_shard_disposition(ctx: Ctx) -> list[str]:
         rel = f"{role_rel('verification_registry')}entries/{shard.name}"
         if hit and rel not in in_scope and check_id not in plan_text:
             lines.append(f"graduated shard {check_id} names {hit[0]}; put {rel} in scope or name {check_id} as kept")
+    return lines
+
+
+def _step_texts(step: dict[str, Any]) -> list[str]:
+    literals = step.get("expected_literals")
+    texts = [step["command"]] if isinstance(step.get("command"), str) else []
+    if isinstance(literals, list):
+        texts += [t for t in literals if isinstance(t, str)]
+    return texts
+
+
+def _names_shard(text: str, check_id: str) -> bool:
+    token = re.escape(check_id)
+    if re.search(rf"admitted:\s*{token}(?![\w-])", text):
+        return True
+    return "load_entries" in text and re.search(rf"""(['"]){token}\\?\1""", text) is not None
+
+
+def premerge_walk_shard(ctx: Ctx) -> list[str]:
+    steps = ctx.plan.get("verification_plan")
+    if not isinstance(steps, list):
+        return []
+    steps = [s for s in steps if isinstance(s, dict)]
+    in_scope = {r["file"] for r in ctx.scope if r["action"] == "Create"}
+    lines = []
+    for graduate in steps:
+        check_id = graduate.get("graduation_check_id")
+        if graduate.get("graduation") != "graduate" or not isinstance(check_id, str) or not check_id:
+            continue
+        rel = f"{role_rel('verification_registry')}entries/{check_id}.yaml"
+        if (ctx.root / rel).is_file() or rel in in_scope:
+            continue
+        for step in steps:
+            if step is graduate or step.get("after_merge") is True:
+                continue
+            if any(_names_shard(text, check_id) for text in _step_texts(step)):
+                lines.append(
+                    f"verification_plan step {step.get('step')} asserts shard {check_id}, which only the graduation walk "
+                    f"writes after every pre-merge step passes; put {rel} in scope as Create, move the step to "
+                    "post-deploy with after_merge true and an after_merge_reason, or drop the assertion"
+                )
     return lines
 
 
