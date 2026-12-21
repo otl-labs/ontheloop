@@ -29,11 +29,13 @@ scope:
       cl.4). kind_of(url, shapes) maps the contract's evidence_url_shapes name (actions_run_or_job, check_run,
       pr_comment) to its ids, reading (name, pattern) pairs from post-merge-proof.yaml under a root parameter (the
       shared evidence_shapes returns patterns without names), so tests inject a contract; a mapped kind that yields
-      no parseable ids refuses. refusals(row, merge_time, get, deadline, shapes) returns printable refusal lines: run
-      (GET actions/runs/{id}),
-      job (GET actions/jobs/{id}, whose run_id equals the URL's run) and check run (GET check-runs/{id}) need
-      repository otl-labs/ontheloop (scripts.repo_identity), status completed, conclusion success and head_sha equal to
-      the row's sha (the row sha already carries the ancestry rule); PR comment (GET issues/comments/{id}) needs its
+      no parseable ids refuses. refusals(row, merge_time, get, deadline, shapes) returns printable refusal lines.
+      Every read is a repository-pinned path under repos/<scripts.repo_identity full name>/ (actions/runs/{id},
+      actions/jobs/{id}, check-runs/{id}, issues/comments/{id}), so an object of another repository reads 404 and
+      refuses; only the run body carries a repository key, and a run whose repository.full_name differs refuses (job,
+      check-run and comment bodies carry none, so their binding is the pinned path). Run, job (whose run_id equals
+      the URL's run) and check run need status completed, conclusion success and head_sha equal to the row's sha
+      (the row sha already carries the ancestry rule); PR comment needs its
       issue number to equal the URL's PR, author_association OWNER, MEMBER or COLLABORATOR, created_at not before the
       implementation merge's committer time, and a body naming at least the row sha's first 7 hex characters. Any
       HTTP error, timeout, unparsable body or an expired deadline (one approved_text_provenance.Deadline of 20 s
@@ -44,17 +46,19 @@ scope:
       <slug> step N <accepted|refused: reason> auth=<token|anonymous>". refusals runs only on a row whose
       evidence_url already matched a contract shape (after row_errors; a URL matching no shape stays a row error),
       and a shape name kind_of does not map is refused ("evidence kind <name> is not read back"), never passed.
-      CLI --slug S reads every PASS row of that proof file on disk (the live probe), exit 1 on any refusal.
+      CLI --slug S reads every PASS row of that proof file on disk (the live probe) and exits 1 on any refusal
+      whatever the mode: the exit status is the probe's own contract, and the mode governs only _file_leg's
+      contribution to failed.
     new_imports: [scripts.roadmap.approved_text_github, scripts.roadmap.approved_text_provenance, scripts.repo_identity]
   - file: scripts/checks/verification/validate_post_merge_proof.py
     action: Modify
     purpose: >-
       _file_leg, outside push context, passes each PASS row that is not an unchanged base PASS row (new rows and
       UNPROVEN or FAIL rows turned PASS) to proof_evidence.refusals; enforce-mode refusals join errors, advisory ones
-      print. Base PASS rows are immutable already and are never re-read. The registry declaration names the read rows
-      (registry.examined) and only the push-context skip declares skipped(reason); advisory mode keeps examined(n),
-      its refusal lines printed as warnings (check-accounting.yaml's discrimination rule), so the existing examined
-      count assertions hold (Decision 170).
+      print. Base PASS rows are immutable already and are never re-read. The registry declaration stays
+      examined(len(slugs) + count) as today (the existing count == 2 node holds); only the push-context skip declares
+      skipped(reason), and advisory mode prints its refusal lines as warnings (check-accounting.yaml's discrimination
+      rule, Decision 170).
     new_imports: [scripts.checks.verification.proof_evidence]
   - file: docs/contracts/post-merge-proof.yaml
     action: Modify
@@ -74,14 +78,17 @@ scope:
   - file: docs/contracts/structural-assumptions.yaml
     action: Modify
     purpose: >-
-      New SA row for the proof evidence reader: GitHub's REST shapes for runs, jobs, check runs and issue comments
-      (head_sha, status, conclusion, run_id, repository.full_name, issue_url, author_association, created_at, body),
-      the github.com URL shapes, and the pr-validate token scopes; the forge-neutral core takes conclusions, shas,
-      times and association only (Decision 234's forge hedge). A new amendment_log entry names this plan.
+      New SA row for the proof evidence reader, terse enough for the pinned row_limit (800 B of compact JSON): the
+      fields each GitHub REST object carries (run: repository.full_name, head_sha, status, conclusion; job: run_id,
+      head_sha, status, conclusion; check run: head_sha, status, conclusion; comment: issue_url, author_association,
+      created_at, body), the repository-pinned request paths, and the pr-validate token scopes; the forge-neutral
+      core takes conclusions, shas, times and association only (Decision 234's forge hedge). A new amendment_log
+      entry names this plan.
   - file: tests/checks/verification/test_proof_evidence.py
     action: Create
     purpose: >-
-      Unit nodes, named in step 1, with an injected getter: each kind accepted on a good body; refused on another repository, a
+      Unit nodes, named in step 1, with an injected getter whose good bodies follow the real REST shapes (only the
+      run body carries a repository; tests/fixtures/approved_text_github/runs.json and jobs.json): each kind accepted on a good body; refused on another repository, a
       non-success or incomplete conclusion (cancelled included), a head_sha other than the row sha, a job whose run_id
       differs, a comment on another PR, a NONE or CONTRIBUTOR author, a comment created before the merge, a body
       without the sha prefix; HTTP error and an expired deadline refuse; advisory mode fails nothing; push context
@@ -232,6 +239,7 @@ context:
   - "Blind consult 2026-12-21 (/mnt/project-files/proof-evidence-readback/advisor-brief/ADVICE.md): read in pr-validate only (every merge route crosses a required check; premerge adds nothing); comments as a binding floor, not proof, residual declared; run head_sha equals row sha (no compare call); token: consult advised prove-then-widen; this plan widens to explicit read scopes (public data, read-only) and proves the read on the first proof PR (step 4)."
   - "Plan-critique r1 (Actions lane, check run 156884576007, REVISE): three blocking. Fixed: test obligations for the contract, ci.yml and structural-assumptions rows; an unmapped shape name refuses; step 1's registry shard is now named in execution steps, which the build may write without a scope row because docs/contracts/implement-scope-boundary.yaml sanctions the shard ontheloop/verification_registry/entries/{graduation_check_id}.yaml for a graduated step, written by the build's Verification Graduation walk after the VP gate, so it can never be a pre-declared scope row (execution steps name it)."
   - "Plan-critique r2 (check run 156898567637, PROCEED, 3 nits): wording applied in one bookkeeping head (shape names read under a root, ids-less kinds refuse, advisory keeps examined(n), the proof row cites a completed run, check-run body untraced live)."
+  - "Plan-critique r3 (bookkeeping head baea0fcd, check run 156913570978, REVISE): one blocking, fixed: job, check-run and comment bodies carry no repository key, so the repository binding is the repository-pinned request path and only a run body's repository.full_name is compared; three nits fixed (CLI exit status, examined count unchanged, SA row ceiling)."
   - "A proof PR cannot edit its own judge: _pull_request_legs already refuses any path but the proof file and the roadmap (scout NOTE NS.6 answered)."
   - "Check runs can only be created by GitHub Apps, never an agent's user token, so no App pin is added (scout RELATED 264/271)."
   - "Decision-scout round 2 FLAGS_FOUND. CITE adds 181 (cl.2 residual rows each with an owner rec), 226 (cl.3 build waits on a clear red_overlap), 264 (cl.1 green pr-validate is what makes a refusal bind), 307 (cl.3/cl.7 agents can write collaborator comments: the residual's source). NOTE 208 folded: one 20 s deadline per check run, charged to the 270 s non-test half; the GitHub reads are 1-5 calls in normal running and an expiry fails the row anyway (fail closed); reversal of the half's sizing stays with rec-4093. NOTE NS.6 (comment path is agent-writable) is the operator's comment-evidence choice. Decisions triaged: 257 of 257. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
@@ -262,6 +270,17 @@ gate_rounds:
       - {id: "5d:scope[tests/checks/verification/test_validate_post_merge_proof.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/checks/verification/test_validate_post_merge_proof.py].purpose", subject: "advisory mode keeps examined(n); only the push skip declares skipped, so the examined-count node holds", disposition: applied-wording}
       - {id: "5c:scope[scripts/checks/verification/proof_evidence.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/proof_evidence.py].purpose", subject: "shape names read under a root parameter; a kind with no parseable ids refuses; check-run body untraced live", disposition: applied-wording}
       - {id: "10:verification_plan[3].action", severity: nit, origin: judgement, anchor: "verification_plan[3].action", subject: "the proof row cites a completed run on its sha, never the proof PR head's own run", disposition: applied-wording}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156913570978
+    findings:
+      - {id: "5d:scope[scripts/checks/verification/proof_evidence.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/verification/proof_evidence.py].purpose", subject: "repository bound by the pinned request path; only the run body's repository.full_name is compared; SA row and good bodies follow the real shapes", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/verification/proof_evidence.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/proof_evidence.py].purpose", subject: "CLI exits 1 on any refusal whatever the mode; mode governs only _file_leg", disposition: fixed}
+      - {id: "5d:scope[scripts/checks/verification/validate_post_merge_proof.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/validate_post_merge_proof.py].purpose", subject: "examined stays len(slugs) + count", disposition: fixed}
+      - {id: "12n:scope[docs/contracts/structural-assumptions.yaml].purpose", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/structural-assumptions.yaml].purpose", subject: "SA row names the 800 B row_limit", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
