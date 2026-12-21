@@ -103,6 +103,8 @@ verification_plan:
     expected: all parametrised cases pass
     fix_if: any admission row differs from the Decision 205 note
     hermetic: true
+    graduation: graduate
+    graduation_check_id: dispatch-gate-agent-identity-truth-table
   - step: 2
     phase: pre-deploy
     action: Gate, allowlist and trigger policy suites
@@ -110,13 +112,22 @@ verification_plan:
     expected: all pass, including test_live_tree_is_green
     fix_if: a gate step's if or run no longer matches the policy check
     hermetic: true
+    graduation: waive
+    graduation_waiver_reason: >-
+      Whole existing suites that already pass on the un-implemented tree and are already graduated as
+      persona-dispatch-gate and agent-login-author-allowlisted; step 1 graduates the new behaviour.
   - step: 3
     phase: post-deploy
     action: Live agent dispatch on main reaches the gate and is admitted
     command: >-
-      gh api -X POST repos/otl-labs/ontheloop/actions/workflows/subagent-review-smoke.yml/dispatches -f ref=main, then
-      read the run's smoke job log for the PERSONA_DISPATCH_ADMITTED line naming the agent login
-    expected: persona_gate step success and the admitted marker
+      W=repos/otl-labs/ontheloop/actions;
+      gh api -X POST $W/workflows/subagent-review-smoke.yml/dispatches -f ref=main && sleep 30 &&
+      RUN=$(gh api "$W/workflows/subagent-review-smoke.yml/runs?event=workflow_dispatch&branch=main&actor=otl-labs-agent&per_page=1" --jq '.workflow_runs[0].id') &&
+      until [ "$(gh api $W/runs/$RUN --jq .status)" = completed ]; do sleep 20; done &&
+      JOB=$(gh api $W/runs/$RUN/jobs --jq '.jobs[] | select(.name=="smoke") | .id') &&
+      gh api $W/jobs/$JOB --jq '.steps[] | select(.name=="Persona dispatch gate (Decision 205 cl.1)") | .conclusion' &&
+      gh api $W/jobs/$JOB/logs | grep -c 'PERSONA_DISPATCH_ADMITTED: user otl-labs-agent'
+    expected: the gate step prints success and the grep count is at least 1, run from a session acting as otl-labs-agent
     fix_if: refused -> read the refusal reason (token, PyYAML, root, row)
     hermetic: false
     after_merge: true
@@ -145,6 +156,7 @@ context:
   - Live fact (rec-6293 proof #3166, 2026-12-20/21) - threads act as otl-labs-agent, role write; the operator is the only admin.
   - Same allowlist as the PR-author check (resolve_pr.is_allowlisted, T4.2 c9 amendment 2026-12-20); rec-6420 and rec-6421 touch agent_user_id and land in either order.
   - Workflow files are CODEOWNERS paths - the build PR needs the operator's approval.
+  - "Red-overlap deferral - red_overlap exit 1 (2026-12-21 on 8aad3170), blocked by rec-6261, rec-6361, rec-6423 and rec-6424 (slo_breached, shared paths none) and by rec-6426, rec-6430 and rec-6432 (overlap through fast-tier test selection only, no shared source file). This plan repairs none of them and edits none of their files. Past the SLO they alarm rather than block (Decision 254 cl.6); red_overlap is a build-start check, so the build re-runs it. rec-6430 (ours, Critical) reds main's fast tier until fixed."
   - Kept graduated shards (their tests stay and still pass) - persona-dispatch-gate, agent-login-author-allowlisted, persona-verdict-fixture-run-units.
   - gates.agent_user.id readers row is not edited - the gate reads it only through scripts/personas/resolve_pr.py, already listed.
 gate_rounds:
