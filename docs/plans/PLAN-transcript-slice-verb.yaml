@@ -6,8 +6,9 @@ slug: transcript-slice-verb
 intent: >-
   An agent reading one point of a run (the last steps before a turn-limit timeout, or the steps around a search hit)
   fetches a masked slice of one session, about 32 KiB by default, instead of the whole session tree (budget 5,000,000
-  bytes): a new closed content-reader verb transcript_slice_masked, the registry's first optional and list parameters
-  (which rec-6272's search verb reuses), and a telemetry_content slice command (rec-6274).
+  bytes): a new closed content-reader verb transcript_slice_masked, generic optional and list parameters in the
+  EventRead registry (today's one optional flag, include_tool_output, is handled in the content handler outside it;
+  rec-6272's search verb reuses them), and a telemetry_content slice command (rec-6274).
 plan_type: IMPLEMENTATION
 verification_tier: V3
 plan_path: docs/plans/PLAN-transcript-slice-verb.yaml
@@ -16,7 +17,7 @@ phase: >-
   2026-12-16 transcript-search consult split; rec-6272 depends on it. No tier_item is targeted and no exit criterion
   closes.
 closes_criteria: []
-cites: [dec:239, dec:272, dec:79, dec:84, dec:55]
+cites: [dec:239, dec:272, dec:284, dec:55, dec:79, dec:84]
 amends: []
 introduces: []
 scope:
@@ -193,8 +194,9 @@ verification_plan:
   - step: 5
     phase: post-deploy
     action: >-
-      The merge changes the content reader's protective set, so deploy-telemetry-content.yml wakes on the first green
-      main run (export RUN_ID, RUN_HEAD); the operator approves its telemetry-content-deploy Environment (an admin step
+      The merge changes the content reader's protective set, so deploy-telemetry-content.yml wakes after CI and deploys
+      the newest main commit whose full tier passed (Decision 249; Decision 254 cl.5's last-green ref); RUN_ID is its
+      first run whose head contains the merge (export RUN_ID, RUN_HEAD); the operator approves its telemetry-content-deploy Environment (an admin step
       that needs his words naming it); its deploy job reads back the live CodeSha256 equal to the built digest.
     command: >-
       git merge-base --is-ancestor "$MERGE_SHA" "$RUN_HEAD" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/jobs?per_page=20"
@@ -212,9 +214,8 @@ verification_plan:
   - step: 6
     phase: post-deploy
     action: >-
-      Live: for the newest litellm and the newest claude_code persona run with rows in the last two UTC days (the
-      persona listing, served by the telemetry reader that deploy-ducklake-lambdas.yml redeploys with the new
-      ducklake_event_reads.py), slice --last 3 reports total_steps equal to the listing's calls=N, serves steps N-2..N,
+      Live: for the newest litellm and the newest claude_code persona run with rows in the last two UTC days (from the
+      persona listing), slice --last 3 reports total_steps equal to the listing's calls=N, serves steps N-2..N,
       and served_bytes at most 32768; one elided row's masked_sha256 equals transcript_row_masked's for the same key.
     command: bin/venv-python -m scripts.telemetry_content slice "$SID" --last 3
     expected: total_steps=N matching the listing, served_steps=N-2..N, served_bytes<=32768, exit 0, for both runs
@@ -225,6 +226,29 @@ verification_plan:
     after_merge: true
     after_merge_due_days: 7
     after_merge_reason: Runs only once step 5's operator-approved deploy is live.
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Decision 79 for ducklake_telemetry_reader (its bundle gains the changed ducklake_event_reads.py): the first
+      deploy-ducklake-lambdas.yml run whose gate log line reads "DEPLOY-GATE deploy ... sha=<S>" with MERGE_SHA an
+      ancestor of S (export DUCKLAKE_RUN); every job in it concludes success (a skipped deploy or smoke job fails the
+      step, since a gate skip still concludes the run success), the telemetry smoke job included; then a live
+      persona listing answers through the redeployed reader.
+    command: >-
+      J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$DUCKLAKE_RUN/jobs?per_page=100") && test -z "$(printf %s "$J" |
+      jq -r '.jobs[] | select(.conclusion != "success") | .name')" && G=$(gh api
+      "repos/otl-labs/ontheloop/actions/jobs/$(printf %s "$J" | jq -r '[.jobs[] | select(.name | test("^gate"))][0].id')/logs"
+      | grep -o 'DEPLOY-GATE deploy reason=[^ ]* sha=[0-9a-f]*' | sed 's/.*sha=//') && test -n "$G" && git merge-base
+      --is-ancestor "$MERGE_SHA" "$G" && bin/venv-python -m scripts.telemetry_content persona all --from "$(date -u -d
+      yesterday +%F)" --to "$(date -u -d yesterday +%F)" --counts && echo ducklake_deploy_ok
+    expected: every job success, the gate sha contains the merge, the counts print, and ducklake_deploy_ok prints
+    fix_if: a skipped or failed deploy or smoke job - read its log and RCA (Decision 55); never deploy by hand
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time read of this merge's channel run; the channel's own smoke jobs are the standing check.
+    after_merge: true
+    after_merge_due_days: 7
+    after_merge_reason: The DuckLake channel deploys only main commits after CI.
 test_obligations:
   - source: src/common/ducklake_event_reads.py
     behavior: optional params bind None when omitted; list params refuse unknown, duplicate and empty values
@@ -263,13 +287,24 @@ constraints:
 context:
   - "Existence check: the position of a transcript row among its session's model calls -> stored: none (telemetry_observations.sequence is null for model_call; a persona run is one turn); reached by: observation_id_join_observations_to_transcripts (thinking, response and tool_input rows are owned by the model_call); served by: neither, derived at read inside the content reader; searched: telemetry_transcripts.yaml, telemetry_observations.yaml, _joins.yaml, both reader registries, telemetry_facts. Counted read 2026-12-21 (session_tree_rows): litellm plan-critique 01MA62HBHTF6511ENX9RZW62YX 24 steps = 24 model_calls = listing calls=24; claude_code code-review 01MA8720DTNE1WR3TKNCQRD6GH 5 steps = 5 model_calls = calls=5."
   - "Step means one model call, what a persona's max_turns counts; telemetry's turn observation is one user prompt, so a persona run has one turn and the name turn is not used."
-  - "Lambda deploy assessment (Decision 79): compute_affected_artifacts names ducklake_telemetry_content_reader (operator_gated channel, VP 5) and ducklake_telemetry_reader (src/common/ducklake_event_reads.py; deploy-ducklake-lambdas.yml redeploys it after merge, proven live by VP 6's listing)."
+  - "Lambda deploy assessment (Decision 79): compute_affected_artifacts names ducklake_telemetry_content_reader (operator_gated channel, VP 5) and ducklake_telemetry_reader (src/common/ducklake_event_reads.py; deploy-ducklake-lambdas.yml redeploys it after merge, VP 7 reads back its gate sha and smoke jobs)."
   - "Graduated shards kept unchanged (their nodes keep their names and assertions): telemetry-content-reader-access-log, telemetry-content-reader-every-byte-masked, telemetry-content-session-reassembly, telemetry-transcript-content-registry, telemetry-tree-binding-and-row-cap, telemetry-verb-outputs-declared. persona-runs-window-binding-and-cli is in scope for one renamed node."
   - rec-6273 (telemetry_content CLI row byte ranges, planned in parallel) also edits scripts/telemetry_content.py in other functions; whichever merges second takes main in.
   - rec-6272 (search verb) reuses optional_params and list_params; rec-6431 is a duplicate of rec-5333 awaiting closure.
   - "red_overlap at planning (2026-12-21T13:5xZ): blocked by reds past their repair SLO, rec-6261, rec-6361, rec-6423, rec-6424, and overlap reds rec-6426, rec-6430, rec-6432 whose shared paths are tests/checks files outside this scope. Deferral: this plan repairs none, touches none of their files and worsens none; their repair stays with their owners; red_overlap is a build-start check (Decision 254), so the build re-runs it."
-  - "Decision-scout verdict + CITE list: pending round 1."
-gate_rounds: []
+  - "Decision-scout r1 FLAGS_FOUND; Decisions triaged: 257 of 257; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: NS.5 4/5. CITE: 239, 272, 284, 84, 79, 55. Decision 239 cl.1 and cl.7 read: a slice of one session is a subset of the session-tree read, so no amendment (a cross-session search under rec-6272 would need one). NOTE 79 (the telemetry reader redeploy was proven only by a listing that also passes on old code): fixed, VP 7 reads back the channel run. Scout points also fixed: weakening_dispositions for the three renamed nodes; VP 5 names the last-green ref (Decision 254 cl.5); the intent no longer calls these the first optional params."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:45e8040b499608693eca6be041b4bba55a7d5d2109fb45a15833781b54d02b57"}
+weakening_dispositions:
+  - candidate: "[test-removed] tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_served_set_is_the_two_content_verbs_and_nothing_else"
+    disposition: refactor
+    cite: "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_served_set_is_the_content_verbs_and_nothing_else"
+  - candidate: "[test-removed] tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_describe_lists_the_two_verbs_and_the_optional_flag"
+    disposition: refactor
+    cite: "tests/lambdas/ducklake_telemetry_content_reader/test_handler.py::test_describe_lists_the_content_verbs_and_their_optional_params"
+  - candidate: "[test-removed] tests/common/test_ducklake_content_read_verbs.py::test_registries_are_disjoint_and_hold_exactly_the_two_verbs"
+    disposition: refactor
+    cite: "tests/common/test_ducklake_content_read_verbs.py::test_registries_are_disjoint_and_hold_exactly_the_three_verbs"
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
