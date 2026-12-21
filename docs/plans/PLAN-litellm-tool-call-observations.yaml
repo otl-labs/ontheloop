@@ -41,7 +41,8 @@ scope:
       tests/persona_backends/test_tool_result_capture.py turns [1, 1, 2, 2, 3, 3]), so the reply lookup reads content
       turn N+1. LM-10 timing: open at turn N's ended_at_ms (model response time, before tools ran); close at turn N+1's
       started_at_ms, else the end record's ended_at_ms, else the open time with diagnostic tool_call_unclosed_time (a
-      partial run: no end, no next turn). LM-11 close outcome: with content (content.jsonl text, content_status ok) the
+      partial run: no end, no next turn). A call whose provider id is not a string matches no reply line and takes the events
+      basis. LM-11 close outcome: with content (content.jsonl text, content_status ok) the
       call's tool reply is the role tool line at content turn N+1 whose tool_call_id equals the call's provider id;
       reply text starting 'error:' -> error, 'refused:' -> blocked, else success (outcome_basis text). With no such
       line (no content, or the run ended before the next call so the replies were never sent or logged) the events
@@ -95,7 +96,8 @@ scope:
       PRODUCER_VERSION) or (producer == PRODUCER and (parser_version, producer_version) in PREVIOUS_VERSIONS), with
       PREVIOUS_VERSIONS a tuple of (parser_version, producer_version) pairs imported from litellm_producer, never a
       set, so a foreign producer at (2, litellm-2) is refused and a list- or object-valued version is refused as
-      invalid, never a TypeError. A Decision
+      invalid, never a TypeError; parser_version must also be an int and not a bool (type(v) is int), so 2.0 or True is
+      refused. Row-level parser_version is outside this guard, as on main (the writer's grain check holds it). A Decision
       235 cl.1 loosening the operator confirmed with this plan, bounded by rec-6440 (removal once pre-bump documents
       age past the 1-day artifact retention). NEAR_CAP (headroom 4 SLOC): a one-condition change; measure at build
       time; if it would cross 500, move the accepted-triple predicate into litellm_producer (a versions_accepted(doc)
@@ -162,13 +164,20 @@ scope:
     purpose: >-
       Builders gain an optional content.jsonl file, written through the real ContentLog with replies at content turn
       N+1 for calls in events turn N (the backend's numbering); two new cases (tool_round_outcomes: error, refused, success and
-      an interrupted call in one round, plus a read_tree reads record; tool_round_no_content: events basis) and the
-      two folded transcript cases (tool_round_with_repair, content_absent_and_hash_mismatch) as registry cases whose
-      expected_rows hold map_run plus map_transcripts rows; every one of the twelve cases carries expected_diagnostics
-      (the builders write it for every case; the eight content-less cases recompute content_absent 1). The two new
-      cases write a low-entropy rendered_prompt_sha256 (as _local_container_run does); the two folded cases keep their
+      an interrupted call in one round, plus a read_tree reads record; its events are authored as constants in the
+      builder, the way the folded cases are, with four tool_calls and three tool_result_bytes entries so the fourth
+      call closes interrupted, and its content is written by ContentLog, so the fast-tier recomputation spawns nothing;
+      tool_round_no_content: events basis) and two folded transcript cases as registry cases: tool_round_with_repair,
+      and system_hash_mismatch, which keeps the old content_absent_and_hash_mismatch file's hash-mismatch evidence
+      (content present, header digest ffff...); the old file's content_absent evidence is the nine content-less
+      registry cases (the eight existing ones and tool_round_no_content), each recomputing content_absent 1 with its
+      transcript rows from events alone. LITELLM_BUILDERS gains entries for all four (test_cases_match_builders
+      compares each index case with its builder). Every case's expected_rows hold map_run plus map_transcripts rows,
+      and every one of the twelve cases carries expected_diagnostics (the builders write it for every case). The two new
+      cases write a low-entropy rendered_prompt_sha256 (as _local_container_run does); tool_round_with_repair keeps its
       system line's real digest in the header, because test_transcript_stage's system_hash_mismatch parameter needs
-      a base case whose system line hashes to it. Their new paths are new detect-secrets findings: the hook regenerates
+      a base case whose system line hashes to it (system_hash_mismatch's header is the low-entropy ffff...). Its new
+      path is a new detect-secrets finding: the hook regenerates
       .secrets.baseline as the sanctioned companion (implement-scope-boundary.yaml secrets_baseline_regeneration fires,
       since this scope holds baseline keys such as the deleted litellm_transcripts goldens), never a hand edit.
   - file: tests/fixtures/turn_capture/golden/litellm/index.json
@@ -207,9 +216,9 @@ scope:
   - file: tests/fixtures/turn_capture/golden/litellm/tool_round_with_repair.json
     action: Create
     purpose: folded transcript case (rec-6173), regenerated at parser_version 3.
-  - file: tests/fixtures/turn_capture/golden/litellm/content_absent_and_hash_mismatch.json
+  - file: tests/fixtures/turn_capture/golden/litellm/system_hash_mismatch.json
     action: Create
-    purpose: folded transcript case (rec-6173), regenerated at parser_version 3.
+    purpose: folded transcript case (rec-6173), the old content_absent_and_hash_mismatch file's hash-mismatch run, regenerated at parser_version 3.
   - file: tests/fixtures/turn_capture/golden/litellm_transcripts/index.json
     action: Delete
     purpose: rec-6173 fold (acceptance requires the directory gone).
@@ -227,6 +236,11 @@ scope:
       tool_round_with_repair maps with zero loss diagnostics and every case's expected_diagnostics match
       (test_litellm_golden_covers_transcript_rows), digest/version agreement and 'a changed digest needs a
       parser_version change against main' (registry_problems' append-only check, already enforced for this producer).
+      The old content_absent case's evidence moves to the nine content-less registry cases and its hash-mismatch case
+      to system_hash_mismatch. The registry golden's normalise() drops content_sha256 and producer_version
+      (index.json normalised_out), which the old test compared literally; test_litellm_golden_covers_transcript_rows
+      pins both instead: every recomputed transcript row with content carries content_sha256 equal to the SHA-256 of
+      its content computed in the test, and every row carries producer_version litellm-3.
   - file: tests/telemetry/test_parser_version_registry.py
     action: Modify
     purpose: >-
@@ -234,8 +248,9 @@ scope:
       host_run, content), content None when the case has no content.jsonl (map_transcripts still writes the assistant
       rows from events), so every case's expected_rows hold both tables; new node
       test_litellm_golden_covers_transcript_rows (rec-6173's acceptance): the registry golden holds telemetry_transcripts
-      rows, tool_round_with_repair recomputes with zero LT-4 loss diagnostics and every case's expected_diagnostics
-      equal the recomputed diagnostics. LITELLM_CASES gains the four case names in index order
+      rows, tool_round_with_repair recomputes with zero LT-4 loss diagnostics, every case's expected_diagnostics
+      equal the recomputed diagnostics, and every recomputed transcript row with content carries content_sha256 equal
+      to the SHA-256 of its content and producer_version litellm-3 (the two columns normalise() drops). LITELLM_CASES gains the four case names in index order
       (test_litellm_cases_match_index).
   - file: tests/turn_capture/test_litellm_tool_call_observations.py
     action: Create
@@ -396,7 +411,7 @@ verification_plan:
     graduation_waiver_reason: steps 1-4 graduate the discriminating nodes; these whole files run in every tier as ordinary tests
   - step: 6
     phase: pre-deploy
-    action: prove no persona image input changed and the contracts, realization and metadata registries agree
+    action: prove no persona image input changed (the diff grep, the discriminating half) and the contracts, realization and metadata registries agree (validate --pre, the repo-wide half)
     command: >-
       git diff --name-only origin/main...HEAD > /tmp/rec6102-changed.txt
       && ! grep -E '^(src/persona_backends/|scripts/run_persona.py|scripts/llm/|docs/contracts/personas/|docs/contracts/inference-provider.yaml|src/turn_capture/litellm_usage.py)' /tmp/rec6102-changed.txt
@@ -437,12 +452,12 @@ verification_plan:
     after_merge_due_days: 3
 test_obligations:
   - source: src/turn_capture/litellm_tools.py
-    behavior: one open and one close tool_call row per call, named, with refs, round timing, outcome and no output identity
+    behavior: one open and one close tool_call row per call, named, with entity and external refs and ordinals (timing, outcome and output identity are step 2's nodes)
     verification_step: 1
     test_selector: tests/turn_capture/test_litellm_tool_call_observations.py::test_each_tool_call_emits_an_observation
     red_green_expectation: red before (no module), green after
   - source: src/turn_capture/litellm_producer.py
-    behavior: map_run takes content, appends tool rows after model_calls, close ordinals shift, version 3, PREVIOUS_VERSIONS
+    behavior: map_run takes content and appends tool rows after model_calls with the close ordinals shifted
     verification_step: 5
     test_selector: tests/turn_capture/test_litellm_producer.py::test_map_run_appends_tool_rows_after_model_calls
     red_green_expectation: red before (map_run takes no content), green after
@@ -480,7 +495,7 @@ constraints:
   - No persona image input changes (config/persona_image.yaml build.copy); no re-pin; calibration windows untouched. Backend per-call capture is rec-6439.
   - No digest or byte count of tool output in the public rows file (operator card 2026-12-21 16:19Z; Decision 290 cl.2).
   - No new accepted value on any contract field (Decision 210 cl.4), so no writer deploy.
-  - "Decision 235 cl.1 items named for and confirmed by the operator with this plan (2026-12-21 16:19Z 'write the plan'): (1) telemetry_send accepts the previous rows version, bounded by rec-6440; (2) tests/turn_capture/test_litellm_transcripts_golden.py deleted in the rec-6173 fold with every assertion moved (scope row lists each). Nothing else is loosened."
+  - "Decision 235 cl.1 items named for and confirmed by the operator with this plan (2026-12-21 16:19Z 'write the plan'): (1) telemetry_send accepts the previous rows version, bounded by rec-6440; (2) tests/turn_capture/test_litellm_transcripts_golden.py deleted in the rec-6173 fold with every assertion moved (scope row lists each; content_sha256 and producer_version, which the registry's normalise() drops, are pinned by the named node). Nothing else is loosened."
   - Goldens are regenerated from the builders, never hand-edited; a NEAR_CAP file is relieved by decomposition or compaction, never a budget raise.
   - No rescue agents or workaround loops (Decision 55)
 context:
@@ -507,6 +522,7 @@ gate_rounds:
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1dfce46d556ddd1ac688d6a62fd1b46b899e5d1d62277c262d4f15e69e0d8052"}
   - {gate: decision-scout, round: 4, verdict: NO_FLAGS, scout_input_fingerprint: "v1:2bb7161e8f00d0fffc8b2741baa1c00bb6c3b83cc9c3e971ec8fb4b921c9e10d"}
   - {gate: plan-critique, round: 3, verdict: REVISE, blocking: 3, nits: 6, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/156975800361", findings: [{id: "5d:scope[12].purpose", severity: blocking, origin: judgement, anchor: "scope[12].purpose and scope[24].purpose", subject: "folded cases keep the real system digest; the detect-secrets hook regenerates .secrets.baseline as the sanctioned companion (secrets_baseline_regeneration); parenthetical corrected", disposition: fixed}, {id: "5d:scope[8].purpose", severity: blocking, origin: mechanical, anchor: "scope[8].purpose", subject: "content_omitted_reason dropped from the litellm realization row", disposition: fixed}, {id: "12c-1:test_obligations[6]", severity: blocking, origin: mechanical, anchor: "test_obligations[6] and scope[39].purpose", subject: "node renamed test_current_and_previous_rows_versions_are_accepted; sends a (3, litellm-3) and a (2, litellm-2) document", disposition: fixed}, {id: "5d:verification_plan[7]", severity: nit, origin: judgement, anchor: "verification_plan step 7 expected", subject: "workflow column dropped", disposition: fixed}, {id: "12n:scope[7].purpose", severity: nit, origin: judgement, anchor: "scope[7].purpose", subject: "compaction blocks named with the edits' measured cost and margin", disposition: fixed}, {id: "5d:scope[30].purpose", severity: nit, origin: judgement, anchor: "scope[30].purpose", subject: "all twelve cases carry expected_diagnostics", disposition: fixed}, {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "reads pair by read_tree order; unequal counts give tool_reads_unpaired; mixed round tested", disposition: fixed}, {id: "5d:scope[34].purpose", severity: nit, origin: mechanical, anchor: "scope[34].purpose", subject: "test_golden_rows compares every table except telemetry_transcripts", disposition: fixed}, {id: "12n:scope[39].purpose", severity: nit, origin: judgement, anchor: "scope[39].purpose", subject: "parametrized nodes, table fallback, never a raise", disposition: fixed}]}
+  - {gate: plan-critique, round: 4, verdict: REVISE, blocking: 1, nits: 7, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/156983754362", findings: [{id: "5d:scope[25].purpose", severity: blocking, origin: judgement, anchor: "scope[25].purpose", subject: "folded file renamed system_hash_mismatch (hash-mismatch run); content_absent evidence is the nine content-less cases; content_sha256 and producer_version pinned by the named node; constraint updated", disposition: fixed}, {id: "5d:scope[11].purpose", severity: nit, origin: judgement, anchor: "scope[11].purpose (tool_round_outcomes interrupted call)", subject: "events authored as builder constants (4 calls, 3 result bytes), content by ContentLog, no subprocess", disposition: fixed}, {id: "5d:scope[35].purpose", severity: nit, origin: mechanical, anchor: "scope[35].purpose", subject: "LITELLM_BUILDERS gains the four entries for test_cases_match_builders", disposition: fixed}, {id: "5d:scope[11].purpose-contentless-count", severity: nit, origin: mechanical, anchor: "scope[11].purpose (content-less case count)", subject: "recounted: nine content-less cases", disposition: fixed}, {id: "5c:scope[6].purpose", severity: nit, origin: mechanical, anchor: "scope[6].purpose", subject: "parser_version must be an int and not a bool; row-level version stated outside the guard", disposition: fixed}, {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0] and [1]", subject: "behaviour text narrowed to what each selector asserts", disposition: fixed}, {id: "12o:verification_plan[5]", severity: nit, origin: mechanical, anchor: "verification_plan[5] (step 6)", subject: "action names the discriminating and repo-wide halves", disposition: fixed}, {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose (LM-11 text basis)", subject: "a call with no string provider id takes the events basis", disposition: fixed}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
