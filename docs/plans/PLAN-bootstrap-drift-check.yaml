@@ -14,7 +14,7 @@ plan_path: docs/plans/PLAN-bootstrap-drift-check.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-3358.
   Closes no roadmap criterion.
-cites: [dec:257, dec:267, dec:297]
+cites: [dec:238, dec:257, dec:267, dec:277, dec:297]
 amends: []
 introduces: []
 closes_criteria: []
@@ -62,8 +62,9 @@ scope:
     action: Modify
     purpose: >-
       New row terraform-bootstrap-apply (workflow terraform-bootstrap-apply.yml, cron "51 */24 * * *", aws_cron
-      "cron(51 0 * * ? *)", skip_window_seconds 900, alarm_period_seconds 86400, alarm_evaluation_periods 2; no
-      liveness_floor), shaped as the decision-census row.
+      "cron(51 0 * * ? *)", skip_window_seconds 900, alarm_period_seconds 86400, alarm_evaluation_periods 2,
+      liveness_floor tight), shaped as the decision-census row plus the tight floor the stack test requires of every row
+      outside _TIGHT_FLOOR_PENDING_REC_5974 (that set never grows).
   - file: terraform/personal/scheduled_workflow_dispatch_daily.tf
     action: Modify
     purpose: >-
@@ -130,9 +131,12 @@ verification_plan:
       bin/venv-python -m pytest "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man"
       tests/verify_ci_workflow/test_dispatch_bot_guard.py -q && bin/venv-python -c "from pathlib import Path;
       from scripts.checks.misc.validate_schedule_register import validate_schedule_register as v; f=[]; v(f, Path('.'));
-      print('FINDINGS', len(f))"
-    expected: both pytest selections pass (the workflow now classifies as a register workflow and names no bot) and the register check prints no finding
-    expected_literals: ["FINDINGS 0"]
+      print('FINDINGS', len(f))" && bin/venv-python -c "from scripts.convergence_health.sensor_liveness_dispatch import
+      cadence_floor as c; print('TIGHT_FLOOR', c('terraform-bootstrap-apply.yml', 10**9, 86400))"
+    expected: >-
+      both pytest selections pass (the workflow now classifies as a register workflow and names no bot), the register
+      check prints no finding, and the liveness sensor judges the row's cadence at two days plus its one-hour lag
+    expected_literals: ["FINDINGS 0", "TIGHT_FLOOR 176400"]
     fix_if: a row lacks a rule or alarm, the workflow still names the bot, or the cron differs; align the three, never the test
     hermetic: true
     graduation: waive
@@ -184,6 +188,32 @@ verification_plan:
     after_merge: true
     after_merge_reason: the first tick fires at 00:51Z on the day after the merge
     after_merge_due_days: 3
+  - step: 7
+    phase: pre-deploy
+    action: fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 73), then the full tier before hand-off, started in the background from the top-level session with a 2 h limit
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the fast tier exits 0 with every weakening candidate recorded; verify-head reports a completed full run for HEAD with exit 0
+    fix_if: diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning
+    hermetic: false
+    graduation: not-applicable
+  - step: 8
+    phase: post-deploy
+    action: reconcile the first closed seven UTC days after the merge day (item_outcomes reconcile step)
+    command: >-
+      git fetch -q origin main && M=$(git log origin/main --format='%H %s' | grep -v ' plan(' | grep -m1 'bootstrap-drift-check' | cut -d' ' -f1) && test -n "$M" &&
+      D0=$(TZ=UTC git log -1 --date=format-local:%F --format=%cd "$M") && U=0 && for i in 1 2 3 4 5 6 7; do D=$(date -u -d "$D0 +$i day" +%F);
+      L=$(gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-bootstrap-apply.yml/runs?branch=main&created=$D&per_page=100"
+      --jq '[.workflow_runs[] | select(.event == "schedule" or (.event == "workflow_dispatch" and (.actor.login | endswith("[bot]")))) | select(.conclusion == "success" or .conclusion == "failure") | .conclusion] | join(",")');
+      echo "SLOT $D ${L:-none}"; test -n "$L" || U=$((U+1)); done; echo "UNACCOUNTED $U"
+    expected: >-
+      seven SLOT lines and UNACCOUNTED 0: each daily slot (the denominator) has at least one scheduled or dispatcher
+      check run that concluded; a failure slot is the red outcome and its rows go to the coordinator as findings
+    fix_if: a slot reads none; read that day's not-fired and Errors alarm history to name its outcome, and RCA if neither turned red
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: the window opens the day after the merge
+    after_merge_due_days: 9
 test_obligations:
   - source: scripts/ci/terraform_bootstrap_apply_gate.py
     behavior: check mode fails on any planned change, labels out_of_band versus unapplied, ignores drift-only rows and leaves push and apply dispatch unchanged
@@ -220,11 +250,14 @@ constraints:
   - The apply job never runs on a schedule or a no-input dispatch; no step is added to it
   - The check prints names only, never values (Decision 238 cl.4); plan files stay deleted, never uploaded
   - Terraform blocks are literal (Decision 238 cl.4 screen); no count, for_each or file read
-  - The workflow's on.schedule stays under both adapters (Decision 297 cl.4); no liveness_floor on the new row
+  - The workflow's on.schedule stays under both adapters (Decision 297 cl.4); the new row carries liveness_floor tight and _TIGHT_FLOOR_PENDING_REC_5974 gains nothing
   - No extra parallel jobs (operator standing rule); no rescue agents or workaround loops (Decision 55)
   - Agents never run terraform apply (Decision 283); the merge-time CI apply is the only apply
 context:
-  - "Decision-scout verdict + CITE list: pending round 1."
+  - "Decision-scout r1 FLAGS_FOUND on f5bc1e54; Decisions triaged: 257 of 257; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves: NS.9 3/5. CITE: 257, 267, 297, 238, 277."
+  - "Scout flag 235 NOTE (fixed by naming): this plan loosens validate_bootstrap_apply rule (a), a CONTENT-map surface (Decision 235 cl.1), to admit one schedule cron equal to the register row and a second input apply, and drops the preview job's dispatcher-bot refusal (a register workflow may not name the bot). The stronger fence is new rule (k): the apply job is reachable only by push or a dispatch with apply or prove_gate ticked, and stays behind tf-bootstrap-apply's approval. Operator confirmation: the approved approach (scheduled preview, apply job allowlisted to push and dispatch) and the notice in this thread naming the register and the rule (a) change; any build weakening candidate on these nodes is disposed planned-change citing acceptance_criteria[3]."
+  - "Scout flag 267 SPIRIT NOTE (accepted residual, Decision 267 cl.5 extended to this workflow): the bot can now start a workflow that holds the apply job. The handler sends no inputs, so its runs are checks; a bot dispatch carrying apply would still wait for the operator's tf-bootstrap-apply approval (outside the agent loop). Rule (k) cannot refuse the bot by name: tests/verify_ci_workflow/test_dispatch_bot_guard.py fails any register workflow naming it."
+  - "Decision 277 cl.5 (no episode without a signal): the workflow stays ci_rca excluded, so a red check reaches an owner through the loop liveness success leg (next line), and a slot that never fires through the not-fired alarm."
   - "Operator: approach approved 'perfect, write the plan' 2026-12-21 13:30Z (thread message cmsg_013uUnYHc1Muc8Nd9vFP7qXyU6qen2Ew79wHHA2DEGpEnX); fail only on planned changes, drift-only rows never fail (his 13:05Z ruling for every root). Notice posted 13:5xZ: scheduling goes through the register (Decision 297) and alerts through loop liveness, not CI RCA."
   - "rec-4043 dependency dropped as stale (rec-3358 context 2026-12-20): Decision 257 cl.3 already gives bootstrap-preview the state read on every bootstrap push."
   - "The rec's one-shot sweep is done (rec-3358 context 2026-12-20): one undeclared grant, PlatformDev AgentPlatformRuntime; detection of that class is rec-6428 (bootstrap) and rec-6429 (personal), which depend on this rec."
@@ -235,7 +268,23 @@ context:
   - "Until rec-5974 the GitHub cron also fires (event schedule, a check run too); the Lambda's 900 s skip window dedupes only near-simultaneous ticks, so up to two check runs a day."
   - "Red-overlap (red_overlap 2026-12-21 ~14:10Z, verdict blocked): deferred. slo_breached rec-6261, rec-6361, rec-6423, rec-6424 share no file; overlap rec-6426 (mypy bump) and rec-6430 (post-merge proof gate) share only transitive tests/checks/ci_guards selections, none of this plan's files, and neither is repaired here. The build re-runs red_overlap."
   - "First apply: the new not-fired alarm starts in ALARM until its first tick (one email, as rec-5972's)."
-gate_rounds: []
+item_outcomes:
+  pipeline: true
+  denominator: >-
+    the daily 00:51Z slots of the new register row (one per UTC day), counted outside the pipeline by EventBridge's
+    schedule; VP 8 reconciles the first seven closed days after the merge day
+  outcomes:
+    - {outcome: "dispatched by the bot (or run by GitHub's cron): the check finds no planned change and passes", ends: delivered}
+    - {outcome: "the check finds a planned change (out_of_band or unapplied rows) or cannot plan (credentials, init, analyzer REFUSED): the run fails red, and the loop liveness success leg files a loop_liveness_stale rec if no check passes within its floor", ends: red}
+    - {outcome: "skipped: a schedule or workflow_dispatch run on main started inside the 900 s window does the slot's work; one with apply or prove_gate ticked runs the same preview and lists the same rows for the operator's approval", ends: delivered}
+    - {outcome: "run twice until rec-5974: the bot and GitHub's cron (hours late, outside the window) both run the check; both pass or both fail on the same plan", ends: delivered}
+    - {outcome: "not fired at the slot (rule deleted or disabled, or EventBridge misses it): the two-day not-fired alarm turns red", ends: red}
+    - {outcome: "fired but not delivered (EventBridge cannot invoke the dispatcher; no alarm turns red): GitHub's cron still runs the check until rec-5974, after which the tight cadence floor files a loop_liveness_stale rec", ends: named_loss, bound: {kind: age, limit: "176400 s (two days plus the sensor's hour) since the last credited run", failing_step: 3}}
+    - {outcome: "raised in the dispatcher (unknown schedule before the register deploys, token or GitHub error): the Lambda Errors alarm turns red", ends: red}
+    - {outcome: "disabled: the SIT copy (rule DISABLED) dispatches nothing", ends: named_loss, accepted_by: "dec:267"}
+  reconcile_step: 8
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d169dfe0b6fb86b8d55d33f2e7fd00415401a2ba3143a435d18638f93f4ea4e9"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
