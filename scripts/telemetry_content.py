@@ -2,6 +2,8 @@
 
     bin/venv-python -m scripts.telemetry_content session <session_id> [--include-tool-output]
     bin/venv-python -m scripts.telemetry_content row <session_id> <producer> <event_id> <parser_version>
+    bin/venv-python -m scripts.telemetry_content slice <session_id> (--last K | --from-step A [--to-step B] |
+        --around EVENT_ID [--radius N]) [--purposes p,q] [--max-row-bytes N] [--max-bytes N]
     bin/venv-python -m scripts.telemetry_content persona KEY|all --from DAY --to DAY [--producer litellm|claude_code]
         [--counts] [--read [--include-tool-output] [--max-runs N]]
 
@@ -11,6 +13,11 @@ dropped). Its header reads session, rows, offset (first printed byte), length (p
 next_offset (first byte not printed, or none at the row's end), masked_sha256 (whole-row value), verified (yes only when the
 range is the whole row and the hash matches; partial otherwise; omitted for an omitted row), mask_counts (whole-row counts) and
 detector. A paging caller compares masked_sha256 and masked_bytes across pages, because masking is recomputed per call.
+
+slice prints a few model-call steps of ONE session (not its tree; the session's UTC day), about 32 KiB by default: each row
+under a header naming step, purpose, event_id, masked_bytes and elided_bytes, a row above --max-row-bytes cut to head and tail
+with an elision line, and one machine line truncated= total_steps= served_steps= next_from_step= served_bytes=. A step is one
+model call. Rows that are not elided are verified against masked_sha256 (exit 2 on a mismatch).
 
 persona lists verdict-persona runs (telemetry reader persona_runs_window, windows of at most 7 days, halved on 413, 504 and
 reader out-of-memory) one lean line per run and a totals line, or per-day counts with --counts. --read prints each run's
@@ -165,6 +172,56 @@ def fetch_session(reader: Any, session_id: str, include_tool_output: bool) -> tu
         offset = nxt
 
 
+def fetch_slice(reader: Any, args: argparse.Namespace) -> dict[str, Any]:
+    params: dict[str, Any] = {"session_id": args.session_id}
+    for name, value in (
+        ("last_steps", args.last),
+        ("from_step", args.from_step),
+        ("to_step", args.to_step),
+        ("around_event_id", args.around),
+        ("radius", args.radius),
+        ("max_row_bytes", args.max_row_bytes),
+        ("max_bytes", args.max_bytes),
+    ):
+        if value is not None:
+            params[name] = value
+    if args.purposes:
+        params["purposes"] = args.purposes.split(",")
+    (env,) = reader.named("transcript_slice_masked", **params)
+    for row in env["rows"]:
+        if (
+            row["text"] is not None
+            and not row["elided_bytes"]
+            and _sha256(row["text"].encode("utf-8")) != row["masked_sha256"]
+        ):
+            raise HashMismatch("masked_sha256 mismatch")
+    return env
+
+
+def _run_slice(args: argparse.Namespace, reader: Any, out: TextIO) -> int:
+    env = fetch_slice(reader, args)
+    nonce = secrets.token_hex(8)
+    lines: list[str] = []
+    for row in env["rows"]:
+        lines.append(
+            f"[step {row['step']} {row['purpose']} {row['event_id']} masked_bytes={row['masked_bytes']} "
+            f"elided_bytes={row['elided_bytes']}]"
+        )
+        lines.extend((row["text"] or "").splitlines())
+    header = (
+        f"session={args.session_id} rows={len(env['rows'])} detector={env.get('detector')} "
+        f"conflicted_grain_keys={len(env['conflicts'])}"
+    )
+    _framed(lines, nonce, header, out)
+    served = f"{env['first_step']}..{env['last_step']}" if env["first_step"] else "-"
+    print(
+        f"truncated={str(env['truncated']).lower()} total_steps={env['total_steps']} served_steps={served} "
+        f"next_from_step={_num(env['next_from_step'])} served_bytes={env['served_bytes']}",
+        file=out,
+    )
+    return 0
+
+
 def _framed(lines: list[str], nonce: str, header: str, out: TextIO) -> None:
     print(f"{FRAME_PREFIX} BEGIN {nonce} ===", file=out)
     print(header, file=out)
@@ -307,6 +364,8 @@ def _run_persona(args: argparse.Namespace, reader: Any, lister: Any, out: TextIO
 def run(args: argparse.Namespace, reader: Any, out: TextIO, lister: Any = None) -> int:
     if args.command == "persona":
         return _run_persona(args, reader, lister, out)
+    if args.command == "slice":
+        return _run_slice(args, reader, out)
     nonce = secrets.token_hex(8)
     if args.command == "session":
         rows, last = fetch_session(reader, args.session_id, args.include_tool_output)
@@ -366,6 +425,17 @@ def _parser() -> argparse.ArgumentParser:
     session = sub.add_parser("session")
     session.add_argument("session_id")
     session.add_argument("--include-tool-output", action="store_true")
+    sl = sub.add_parser("slice")
+    sl.add_argument("session_id")
+    anchor = sl.add_mutually_exclusive_group(required=True)
+    anchor.add_argument("--last", type=int)
+    anchor.add_argument("--from-step", dest="from_step", type=int)
+    anchor.add_argument("--around")
+    sl.add_argument("--to-step", dest="to_step", type=int)
+    sl.add_argument("--radius", type=int)
+    sl.add_argument("--purposes")
+    sl.add_argument("--max-row-bytes", dest="max_row_bytes", type=int)
+    sl.add_argument("--max-bytes", dest="max_bytes", type=int)
     row = sub.add_parser("row")
     row.add_argument("session_id")
     row.add_argument("producer")

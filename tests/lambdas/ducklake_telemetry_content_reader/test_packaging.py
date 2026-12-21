@@ -91,13 +91,15 @@ def test_staged_import_closure_is_complete(tmp_path: Path) -> None:
         cwd=tmp_path,
     )
     assert done.returncode == 0, done.stderr[-400:]
-    assert "session_transcript_masked" in done.stdout
+    assert "session_transcript_masked" in done.stdout and "transcript_slice_masked" in done.stdout
 
 
 def test_contract_names_the_served_verbs() -> None:
     text = (_ROOT / "docs/contracts/ducklake_telemetry_content_reader.yaml").read_text(encoding="utf-8")
     contract = yaml.safe_load(text)
     described = contract["contract"]["description"] + contract["verbs"]["named_read"]["payload_schema_ref"]
-    named = set(re.findall(r"\b(?:transcript_row_masked|session_transcript_masked|\w+_masked)\b", described))
+    named = set(
+        re.findall(r"\b(?:transcript_row_masked|session_transcript_masked|transcript_slice_masked|\w+_masked)\b", described)
+    )
     assert named == set(handler.SERVED_VERBS)
     assert set(contract["verbs"]) == {"describe", "named_read"}
