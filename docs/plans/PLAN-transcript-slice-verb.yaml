@@ -42,7 +42,10 @@ scope:
       anchored steps and purposes with step and total_steps. slice_values() enforces exactly one anchor (last_steps,
       from_step with optional to_step, or around_event_id with optional radius, default 2, at most 20) and the
       defaults (purposes all but tool_output, max_row_bytes 4096 up to 1,000,000, max_bytes 32768 up to 5,000,000),
-      and refuses to_step below from_step and radius without around_event_id.
+      and refuses to_step below from_step and radius without around_event_id. slice_values returns the values with
+      those defaults applied, and those are what execute_entry binds, so an omitted purposes never binds NULL.
+      total_steps is the number of model-call steps (step 0 rows are numbered 0 and never counted); first_step and
+      last_step are 0 only when no call-bearing row is served.
       content_read_version includes the new fields only when non-empty.
   - file: src/lambdas/ducklake_telemetry_content_reader/slice.py
     action: Create
@@ -82,7 +85,8 @@ scope:
     action: Modify
     purpose: >-
       The served set, describe and named_read payload name transcript_slice_masked and its params, defaults and caps;
-      an amendment_log row (field_add, semantic_break false).
+      an amendment_log row (field_add, semantic_break false). contract.description and named_read.payload_schema_ref
+      name only the three verbs, never read_masked (test_contract_names_the_served_verbs matches any _masked word there).
   - file: docs/contracts/read-engine.yaml
     action: Modify
     purpose: verbs.telemetry_transcripts gains transcript_slice_masked, with a new amendment_log entry (field_add, semantic_break false).
@@ -144,7 +148,8 @@ acceptance_criteria:
     hash of its whole masked payload.
   - Existing verbs' params, describe output and read_version are unchanged.
   - After the operator-approved deploy, a live slice of a real litellm and a real claude_code persona run reports
-    total_steps equal to the persona listing's calls and serves at most 32768 text bytes by default.
+    total_steps equal to the number of model_call observations that own the run's thinking, response or tool_input
+    rows, and serves at most 32768 text bytes by default.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -223,8 +228,9 @@ verification_plan:
       first run whose head contains the merge (export RUN_ID, RUN_HEAD); the operator approves its telemetry-content-deploy Environment (an admin step
       that needs his words naming it); its deploy job reads back the live CodeSha256 equal to the built digest.
     command: >-
-      git merge-base --is-ancestor "$MERGE_SHA" "$RUN_HEAD" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/jobs?per_page=20"
-      --jq '.jobs[] | [.name, .conclusion] | @tsv' && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" >
+      git merge-base --is-ancestor "$MERGE_SHA" "$RUN_HEAD" && test -z "$(gh api
+      "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/jobs?per_page=20" --jq '.jobs[] | select(.name | test("^(deploy|record)"))
+      | select(.conclusion != "success") | .name')" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN_ID/logs" >
       /tmp/content-run.zip && unzip -p /tmp/content-run.zip | grep -q 'OK readback: live CodeSha256 equals the built digest'
       && echo readback_ok
     expected: the run's head contains the merge commit, its deploy and record jobs read success, and readback_ok prints
@@ -239,11 +245,19 @@ verification_plan:
     phase: post-deploy
     action: >-
       Live: for the newest litellm and the newest claude_code persona run with rows in the last two UTC days (from the
-      persona listing), slice --last 3 reports total_steps equal to the listing's calls=N, serves steps N-2..N,
-      and served_bytes at most 32768; one elided row's masked_sha256 equals transcript_row_masked's for the same key.
+      persona listing) whose session started on the read's UTC day and whose listing shows calls=3 or more, slice
+      --last 3 reports total_steps=N, the number of model_call observations that own the run's thinking, response or
+      tool_input rows (the golden oracle; read with the telemetry reader's session_tree_rows verb, as measured at
+      planning: 24 and 5). N equals the listing's calls less any cold-start probe and failed-attempt model_call rows,
+      which own no transcript row, so such a difference is expected. It serves steps N-2..N and served_bytes at most
+      32768. When a served row is elided, its masked_sha256 equals transcript_row_masked's for the same key; with no
+      elided row that check is recorded as not exercised.
     command: bin/venv-python -m scripts.telemetry_content slice "$SID" --last 3
-    expected: total_steps=N matching the listing, served_steps=N-2..N, served_bytes<=32768, exit 0, for both runs
-    fix_if: a mismatch in total_steps - stop and RCA the step boundary against the run's model_call observations (Decision 55)
+    expected: total_steps=N (model_calls owning assistant rows), served_steps=N-2..N, served_bytes<=32768, exit 0, for both runs
+    fix_if: >-
+      total_steps differs from the model_call observations that own assistant rows - stop and RCA the step boundary
+      against them (Decision 55); a difference from the listing's calls explained by probe or failed-attempt rows is
+      not a defect
     hermetic: false
     graduation: waive
     graduation_waiver_reason: Needs the deployed content reader and real runs; steps 1-2 carry the regression.
@@ -266,7 +280,10 @@ verification_plan:
       --is-ancestor "$MERGE_SHA" "$G" && bin/venv-python -m scripts.telemetry_content persona all --from "$(date -u -d
       yesterday +%F)" --to "$(date -u -d yesterday +%F)" --counts && echo ducklake_deploy_ok
     expected: every job success, the gate sha contains the merge, the counts print, and ducklake_deploy_ok prints
-    fix_if: a skipped or failed deploy or smoke job - read its log and RCA (Decision 55); never deploy by hand
+    fix_if: >-
+      a telemetry production hold (deploy job green with held=true, telemetry-smoke skipped) is a hold, not a failure -
+      re-run this step on the first run after the hold clears; a failed or otherwise skipped deploy or smoke job - read its
+      log and RCA (Decision 55); never deploy by hand
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A one-time read of this merge's channel run; the channel's own smoke jobs are the standing check.
@@ -275,12 +292,12 @@ verification_plan:
     after_merge_reason: The DuckLake channel deploys only main commits after CI.
 test_obligations:
   - source: src/common/ducklake_event_reads.py
-    behavior: optional params bind None when omitted; list params refuse unknown, duplicate and empty values
+    behavior: optional params bind None when omitted (list refusals are step 2's sibling node)
     verification_step: 2
     test_selector: tests/common/ducklake_event_reads/test_binding.py::test_optional_params_may_be_omitted_and_bind_none
     red_green_expectation: red before (bind_values demands exactly the params), green after
   - source: src/common/ducklake_content_read_verbs.py
-    behavior: the slice SQL returns the anchored steps' rows in content order with the step count of model calls
+    behavior: the slice SQL returns the anchored steps' rows in content order (the step count is step 1's sibling node)
     verification_step: 1
     test_selector: tests/common/test_content_slice_verb.py::test_slice_last_k_turns_returns_masked_rows_in_order
     red_green_expectation: red before (verb absent), green after
@@ -377,6 +394,24 @@ gate_rounds:
       - {id: "5d:verification_plan[step=1].action", severity: nit, origin: judgement, anchor: "verification_plan[step=1].action", subject: "golden loader and reassembly test paths named exactly in the test scope row", disposition: fixed}
       - {id: "12c-1:test_obligations[3].test_selector", severity: nit, origin: mechanical, anchor: "test_obligations[3].test_selector", subject: "obligation behaviour narrowed to what its node asserts", disposition: fixed}
       - {id: "12n:scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", severity: nit, origin: mechanical, anchor: "scope[tests/lambdas/ducklake_telemetry_content_reader/test_handler.py]", subject: "keep the handler tests and param validation lean; re-measure SLOC at build time", disposition: build-note}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 10
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156934977306
+    findings:
+      - {id: "5d:verification_plan[step=6].expected", severity: blocking, origin: judgement, anchor: "verification_plan[step=6].expected", subject: "step 6 and the live acceptance criterion use the golden oracle (model_calls owning assistant rows); a gap to the listing's calls from probe or failed-attempt rows is expected", disposition: fixed}
+      - {id: "5d:verification_plan[step=6].action", severity: nit, origin: judgement, anchor: "verification_plan[step=6].action", subject: "runs need calls 3 or more and a same-day session start; the elided-row hash check is recorded as not exercised when no row is elided", disposition: fixed}
+      - {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "the command fails unless the deploy and record jobs concluded success", disposition: fixed}
+      - {id: "5d:verification_plan[step=7].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=7].fix_if", subject: "a telemetry production hold is re-run after it clears, never RCA'd", disposition: fixed}
+      - {id: "5d:verification_plan[step=2].expected_literals", severity: nit, origin: mechanical, anchor: "verification_plan[step=2].expected_literals", subject: "the sixteen step 2 nodes stay single tests (loops over cases, never parametrize) so 16 passed holds", disposition: build-note}
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/slice.py]", severity: nit, origin: judgement, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/slice.py]", subject: "slice_values returns the defaulted values that execute_entry binds", disposition: fixed}
+      - {id: "5d:plan.intent", severity: nit, origin: judgement, anchor: "plan.intent", subject: "total_steps counts model-call steps only; step 0 rows are never counted", disposition: fixed}
+      - {id: "5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/ducklake_telemetry_content_reader.yaml]", subject: "description and payload_schema_ref name only the three verbs, never read_masked", disposition: fixed}
+      - {id: "12c-1:test_obligations[0].behavior", severity: nit, origin: mechanical, anchor: "test_obligations[0].behavior", subject: "behaviour narrowed to the selected node", disposition: fixed}
+      - {id: "12c-1:test_obligations[1].behavior", severity: nit, origin: mechanical, anchor: "test_obligations[1].behavior", subject: "behaviour narrowed to the selected node", disposition: fixed}
+      - {id: "12n:scope[src/common/ducklake_event_reads.py]", severity: nit, origin: mechanical, anchor: "scope[src/common/ducklake_event_reads.py]", subject: "one small validation helper; re-measure both near-cap files at build time", disposition: build-note}
 weakening_dispositions:
   - candidate: "[assertion-changed] tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names"
     disposition: refactor
