@@ -1,0 +1,54 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: offline-rec-filing
+intent: 'Let agent sessions file recommendations while the writer is unreachable: allocate the next rec id on the client from a counter
+  kept in logs/.rec-counter, queue writes that cannot reach the writer in a gitignored outbox under logs/ and replay the outbox on
+  the next sync, so a failed file_rec never has to fail loudly. The writer gains an idempotency table keyed by client id, declared
+  in terraform/personal.'
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-offline-rec-filing.yaml
+phase: ops_write_resilience (no tier_item claimed)
+scope:
+- file: scripts/ops_data_portal.py
+  action: Modify
+  purpose: Allocate ids client-side and route unreachable writes to the outbox.
+- file: scripts/ops/outbox.py
+  action: Create
+  purpose: Outbox append and replay keyed by client id.
+- file: terraform/personal/writer_idempotency.tf
+  action: Create
+  purpose: The idempotency table the replay uses.
+- file: tests/ops/test_outbox.py
+  action: Create
+  purpose: Queue, replay and duplicate-id cases.
+bundled_recommendations: []
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- An unreachable writer queues the rec and the next sync replays it exactly once.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: Outbox cases pass.
+  command: bin/venv-python -m pytest tests/ops/test_outbox.py -q
+  expected: exit 0; every test passes.
+  fix_if: A test fails; fix the code, never the assertion.
+  hermetic: true
+  expected_literals:
+  - passed
+  graduation: waive
+  graduation_waiver_reason: covered by the unit tests, which run in every tier
+constraints:
+- Replay is idempotent on the client id.
+pre_implementation_checklist:
+- Branch confirmed not on main
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Add the counter and outbox.
+- Declare the table.
+- Add the cases.
+rollback: Revert the build commit and delete the outbox files.
