@@ -64,7 +64,7 @@ def _unresolved(head_sha: str, reason: str) -> dict[str, Any]:
 
 
 def agent_user_id(root: Path | None = None) -> int | None:
-    """The agent account's id from the checked-out main's configuration row, never the cwd or the PR head."""
+    """The agent account's id from the row under root (default: the checked-out main, never the cwd or the PR head)."""
     from scripts.paths import contract_rel  # noqa: PLC0415 - keeps the module's import surface stdlib
     from scripts.session import merge_checks  # noqa: PLC0415
 

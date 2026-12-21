@@ -156,6 +156,7 @@ ROLES = {
         ("agent", 9, None, 9, True),
         ("agent", 9, "boss", 9, True),
         ("boss", 1, "agent", 9, True),
+        ("agentadmin", 9, None, 9, True),
         ("agent", 9, None, "missing", False),
         ("boss", 1, None, "missing", True),
         ("other", 10, None, 9, False),
