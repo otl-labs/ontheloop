@@ -1,0 +1,131 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: transcript-search-verb
+intent: >-
+  An agent looking for text in a verdict-persona run (a finding, a file path, an error) asks the content reader to search
+  one session's masked transcript and gets back only the matches (grain key, step, purpose, masked byte offset, a short
+  masked snippet) plus match counts, instead of fetching the whole session into its context: a new closed content-reader
+  verb transcript_search_masked (literal match on masked text only, capped hits, snippets and scan budget, one truncation
+  line naming what was not searched) and telemetry_content search commands, one session and a persona listing searched
+  run by run (rec-6272).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-transcript-search-verb.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6272 (Medium, ws-agents-in-github, tag transcript-search), step 3 of the
+  2026-12-16 transcript-search consult split; depends on rec-6274 (PLAN-transcript-slice-verb, merged #3176, build not
+  started); rec-6275 follows it. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:239, dec:272, dec:79, dec:55, dec:84]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_event_reads.py
+    action: Modify
+    purpose: >-
+      EventRead gains text_params (name -> (min_bytes, max_bytes); a value is a str with no NUL whose UTF-8 length is in
+      range) and bool_params (a value is a bool); bind_values validates them and names the param, never the value;
+      _described_params types them; event_read_version adds the fields only when non-empty, so every existing verb's
+      read_version is unchanged.
+  - file: src/common/ducklake_content_read_verbs.py
+    action: Modify
+    purpose: >-
+      CONTENT_READS gains transcript_search_masked (binding session): params session_id, pattern (3 to 256 UTF-8 bytes),
+      optional case_insensitive (bool), purposes (list, transcript purpose values), from_row, max_hits, snippet_bytes.
+      SEARCH_SQL reuses the slice verb's ordered, step-numbered rows of one session (no anchor) filtered by purposes,
+      paged by from_row. search_values() applies the defaults (purposes all but tool_output, max_hits 20 up to 200,
+      snippet_bytes 200 up to 1000, from_row 0) and refuses a pattern with fewer than 3 non-space characters.
+  - file: src/lambdas/ducklake_telemetry_content_reader/search.py
+    action: Create
+    purpose: >-
+      serve_search(rows, values, remaining_ms): for each row mask the WHOLE payload with read_masked first (Decision 239
+      cl.2), then find the pattern in the masked UTF-8 bytes (ASCII-only case folding when case_insensitive, so offsets
+      stay exact); at most 3 hits per row plus a per-row match count; each hit carries the grain key, step, purpose,
+      masked byte offset and a snippet cut on UTF-8 boundaries and never inside a [REDACTED:...] marker; stops at
+      max_hits, a scanned-bytes cap or remaining time below masked.MIN_REMAINING_MS; envelope {hits, counts (total,
+      per purpose, rows matched), rows_scanned, rows_unscanned, truncated, next_from_row, detector, data_class}. The
+      pattern never reaches SQL or a log. Returns masked.Served for the access log (field set unchanged).
+    new_imports: [src.lambdas.ducklake_telemetry_content_reader.masked]
+  - file: src/lambdas/ducklake_telemetry_content_reader/handler.py
+    action: Modify
+    purpose: Route transcript_search_masked to search.serve_search after search_values; describe advertises its params.
+    new_imports: [src.lambdas.ducklake_telemetry_content_reader.search]
+  - file: src/lambdas/ducklake_telemetry_content_reader/manifest.yaml
+    action: Modify
+    purpose: includes gains search.py; the description names the four verbs.
+  - file: scripts/telemetry_content.py
+    action: Modify
+    purpose: >-
+      search SESSION_ID PATTERN [--ignore-case] [--purposes p,q] [--max-hits N] [--snippet-bytes N] [--counts]; and
+      persona PERSONA --from D --to D --search PATTERN [--max-runs N] searching each listed run in sequence (one content
+      call per run, never concurrent). Prints framed hits and ends with one machine line: truncated= total_hits=
+      returned= rows_scanned= rows_unscanned= next_from_row= content_calls=.
+  - file: scripts/telemetry_fact_index/verb_outputs.py
+    action: Modify
+    purpose: DECLARED_CONTENT_VERBS and CONTENT_MAPS gain transcript_search_masked's envelope and hit keys.
+  - file: docs/contracts/ducklake_telemetry_content_reader.yaml
+    action: Modify
+    purpose: The served set, describe and named_read payload name transcript_search_masked, its params, defaults and caps; amendment_log row.
+  - file: docs/contracts/read-engine.yaml
+    action: Modify
+    purpose: verbs.telemetry_transcripts gains transcript_search_masked, with an amendment_log entry.
+  - file: tests/common/test_content_search_verb.py
+    action: Create
+    purpose: >-
+      Over a real DuckDB golden catalog holding a planted masked-class value: test_search_matches_masked_text_only (rec-6272's
+      acceptance: the raw value finds nothing, text around it is found and the snippet holds the redaction marker);
+      test_hit_round_trips_to_row_and_slice.
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_search.py
+    action: Create
+    purpose: Unit tests for serve_search caps, snippets, ASCII folding, budget stop and counts.
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_handler.py
+    action: Modify
+    purpose: The served-set and describe tests name four verbs; search is served masked with one access line; input errors are 400 before connect.
+  - file: tests/common/ducklake_event_reads/test_binding.py
+    action: Modify
+    purpose: Text and bool params validate without echo; existing verbs' read_version unchanged.
+  - file: tests/common/test_ducklake_content_read_verbs.py
+    action: Modify
+    purpose: Registry holds the four verbs; search_values defaults and refusals; search SQL binds only known names.
+  - file: tests/test_telemetry_content.py
+    action: Modify
+    purpose: The search and persona --search commands frame hits and print the truncation line.
+  - file: tests/telemetry_fact_index/test_verb_outputs.py
+    action: Modify
+    purpose: Search declarations equal what serve_search returns.
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_packaging.py
+    action: Modify
+    purpose: The staged bundle serves the search verb; the contract names the served verbs.
+bundled_recommendations: [rec-6272]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6272's acceptance node passes over a real DuckDB catalog.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Draft; completed after "write the plan".
+    command: bin/venv-python -m pytest "tests/common/test_content_search_verb.py::test_search_matches_masked_text_only" -q
+    expected: exit 0
+    fix_if: the node fails
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Draft placeholder; the duckdb-guarded module cannot graduate in venv-less PR CI.
+constraints:
+  - Masking stays inside the deployed function over the whole payload before any match or snippet (Decision 239 cl.2); no caller SQL.
+  - The content reader ships only through deploy-telemetry-content.yml with the operator's approval (Decision 239 cl.5, Decision 272).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - Draft for the decision scout and the operator's alignment sign-off.
+  - "Build after rec-6274's build merges: this plan reuses its optional_params, list_params and slice step numbering."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Draft; completed after "write the plan".
