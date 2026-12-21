@@ -52,8 +52,13 @@ scope:
     The check and the lookup. Offline rules: surveyed_provider_version equals terraform/github/.terraform.lock.hcl's
     integrations/github version; every resource address declared under terraform/github has a managed row; every repo.tf
     ignore_changes attribute has a by_hand row; every managed address or attribute exists in the HCL (an attribute row
-    is set in repo.tf and not ignored); ids unique; required keys per state; pending_move names a rec id (format only, no
-    live read). --lookup <text> prints each matching row's id, state and address, or ui_path; for a managed row it also
+    is set in repo.tf and not ignored); ids unique; required keys per state and no key outside the state's allowed set
+    (so a stored apply_path or a by_hand address fails); a ref resolves to a docs/contracts/project-configuration.yaml
+    row id; reason, ui_path and verify are non-empty strings (verify is the operator's one proving check, prose, not a
+    check name); pending_move names a rec id (format only, no live read). Input forms: an ignore_changes entry that is
+    not a bare attribute name (ignore_changes = all, or any expression) is a finding naming it, never skipped; a list
+    file that is missing, not YAML, or not a mapping with a rows list is one finding naming the file, never a raise.
+    --lookup <text> prints each matching row's id, state and address, or ui_path; for a managed row it also
     prints how a change applies, derived by resource type from scripts/ci/terraform_github_apply_gate.py's constants
     read by AST as rule (l) of validate_github_settings_apply does (RULESET: refused in CI, operator admin tier;
     GATE_TYPES: CI apply once the operator names it in gate_change; other NON_GATE_TYPES: CI apply).
@@ -71,21 +76,30 @@ scope:
     test_every_terraform_github_type_and_ignored_attribute_is_listed runs the check on the live tree and on the live
     tree with one managed row and one ignore_changes row removed (red). Synthetic red nodes, one per rule (version
     mismatch, unlisted address, unlisted ignored attribute, managed address absent from the HCL, managed attribute that
-    is ignored, duplicate id, missing per-state key, pending_move without a rec id, bad state or scope), a lookup node per
+    is ignored, duplicate id, missing per-state key, extra key such as a stored apply_path, unresolved ref, empty verify,
+    pending_move without a rec id, bad state or scope, ignore_changes = all, malformed list file), a lookup node per
     apply path, and test_check_is_registered_in_the_fast_tier.
 - file: docs/contracts/release-classification.yaml
   action: Modify
-  purpose: destinations.paths.stays gains config/change_surface/github/settings_coverage.yaml (this repository's
-    deployment file; Decision 301 cl.2), with a new amendment_log entry. NEAR_CAP (49,107 of 49,152 B on main
-    2267fd8b), so the build frees the bytes first by compacting older amendment_log rows to terse rows
-    (contract-population.yaml amendment_log_retention), never a raise.
+  purpose: >-
+    destinations.paths.stays gains config/change_surface/github/settings_coverage.yaml (this repository's
+    deployment file; Decision 301 cl.2), with a new terse amendment_log row. NEAR_CAP (49,107 of 49,152 B on main
+    701b8547) and the entry plus its row need about 215 B. amendment_compact selects no row (four full rows, all inside
+    keep_full 5, compactable=0 bytes_freed=0), so the build hand-compacts the two largest full rows losslessly (Decision
+    282 cl.3) to the terse summaries _amendment_terse.derive_terse returns - 2026-12-03 PLAN-scheduling-port-adapter-choice
+    to "PLAN-scheduling-port-adapter-choice (rec-5970); T4.24" (frees 160 B) and 2026-12-07 PLAN-agent-surface-registry
+    to "PLAN-agent-surface-registry (rec-6100)" (frees 129 B) - and measures the file before adding the entry, never a
+    raise.
 - file: AGENTS.md
   action: Modify
   purpose: >-
     One GitHub settings line under Role and environment (approved-text sidecar, Decision 246). The root ambient load set
     (AGENTS.md plus CLAUDE.md) sits at its 16,607 B prose budget, so the same sidecar drops the Temporary Operational
     Constraints section (Lambda per-Lambda gating, Decision 79), which the planning skill's Lambda Deployment paragraph
-    already states; net -3 B, no raise. The lookup command lives in the list file's header comment, not in AGENTS.md.
+    already states. Measured against main 701b8547 by applying the sidecar: 223 B added, 226 B removed, AGENTS.md
+    16,596 -> 16,593 B and root_ambient_load_set 16,607 -> 16,604 B (net -3 B, no raise); reproduce with diff of main's
+    AGENTS.md against the applied copy, or bin/venv-python -m scripts.preflight.prose_context S1. The lookup command
+    lives in the list file's header comment, not in AGENTS.md.
 - file: terraform/github/CLAUDE.md
   action: Modify
   purpose: >-
@@ -116,8 +130,8 @@ acceptance_criteria:
   (ruleset - operator admin tier; gate types - CI apply once named in gate_change; others - CI apply), and for a by_hand row
   its reason, UI path and check.
 - AGENTS.md and terraform/github/CLAUDE.md carry the sidecar's three blocks verbatim (Benjamin's 15:59Z choice - a setting
-  with no row gets its row in a PR before any hand ask); terraform/github/CLAUDE.md's prose budget equals its measured
-  bytes.
+  with no row gets its row in a PR before any hand ask); the terraform/github/CLAUDE.md and root_ambient_load_set prose
+  budgets each equal their measured bytes.
 - release-classification.yaml lists the new file under destinations.paths.stays, stays within its byte and line budgets,
   and validate_release_classification passes.
 verification_plan:
@@ -148,23 +162,26 @@ verification_plan:
 - step: 3
   phase: pre-deploy
   action: >-
-    Completeness against the real provider schema. In a scratch directory outside the repository, init a root pinned to
-    the lock's integrations/github version and compare its schema with the list: every resource type with a repository,
-    repository_id or repositories attribute (plus github_repository), and every github_repository attribute and block
-    that is optional or required, has a row, and the list names no type the schema lacks.
+    Completeness against the real provider schema, with no Terraform init in the session (Decision 119). The planner
+    dumped integrations/github 6.12.1's schema (terraform providers schema -json, public provider data) to
+    /mnt/project-files/github-settings-coverage/provider-schema-integrations-github-6.12.1.json, sha256
+    20674e3eb95a0a95cd1b79b61a4629a2b2f083aefab9e72f1e28c376852a0a51. The step checks that file's hash and version,
+    then compares it with the list: every resource type with a repository, repository_id or repositories attribute (plus
+    github_repository), and every github_repository attribute and block that is optional or required, has a row, and the
+    list names no type the schema lacks. A later provider bump re-dumps the schema where the provider is reachable (the
+    terraform-github-plan.yml job, or an ADMIN session with Decision 120's mirror) and records the new file and hash here.
   command: >-
-    D=$(mktemp -d) && V=$(grep -A1 'integrations/github' terraform/github/.terraform.lock.hcl | grep -o '[0-9][0-9.]*' | head -1)
-    && printf 'terraform {\n required_providers {\n github = { source = "integrations/github", version = "%s" }\n }\n}\n' "$V" > "$D/main.tf"
-    && timeout 300 terraform -chdir="$D" init -backend=false -input=false > /dev/null
-    && terraform -chdir="$D" providers schema -json > "$D/schema.json"
-    && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage --survey "$D/schema.json"; rc=$?; rm -rf "$D"; exit $rc
+    F=/mnt/project-files/github-settings-coverage/provider-schema-integrations-github-6.12.1.json
+    && echo "20674e3eb95a0a95cd1b79b61a4629a2b2f083aefab9e72f1e28c376852a0a51  $F" | sha256sum -c -
+    && grep -q 'version     = "6.12.1"' terraform/github/.terraform.lock.hcl
+    && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage --survey "$F"
   expected: exit 0 and prints survey_missing=0 survey_unknown=0
   fix_if: a missing or unknown type or attribute is printed; add or correct its row, never drop the survey rule
   hermetic: false
   after_merge: false
   after_merge_reason: null
   graduation: waive
-  graduation_waiver_reason: Needs a provider download from the Terraform registry; the offline version stamp in step 1 forces a re-survey on any provider change.
+  graduation_waiver_reason: Reads a schema file outside the repository. On a provider bump the step 1 version stamp fails until surveyed_provider_version moves, and the person moving it re-runs this survey on a new schema file; the stamp does not re-check rows itself.
 - step: 4
   phase: pre-deploy
   action: The lookup answers for a managed gate-type row, the ruleset and a by_hand row.
@@ -261,9 +278,10 @@ context:
   intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.4 4/5."
 - "Operator sign-off: Benjamin said write the plan 2026-12-21 15:59Z and chose add-the-row-first on the card at 15:59Z
   (an agent needing an unlisted GitHub setting adds its row in a PR before any hand ask)."
-- "Survey facts (12-21, provider 6.12.1 schema): 88 resource types, about 45 repository-scope; github_repository has 35
-  optional or required attributes plus pages, security_and_analysis and template blocks; repo.tf ignore_changes holds 19
-  attributes. Org-scope rows are only the few the repository relies on; others get rows when first needed."
+- "Survey facts (12-21, from the step 3 schema file): 88 resource types, 40 with a repository, repository_id or
+  repositories attribute; github_repository has 37 optional or required attributes plus pages, security_and_analysis
+  and template blocks; repo.tf ignore_changes holds 20 attributes (repo.tf lines 22-47). The build re-derives every
+  count from the file, not from this line. Org-scope rows are only the few the repository relies on; others get rows when first needed."
 - "Seed by_hand rows: repo.tf ignore_changes attributes (merge settings: reason operator_choice; deprecated
   ignore_vulnerability_alerts_during_read and archived: not_a_setting), ruleset dismissal_restriction and
   require_extra_approval_for_unattributed_changes (provider_gap, rec-4624), fork_pr_approval (provider_gap, org
@@ -273,8 +291,8 @@ context:
 - "rec-6427's acceptance names tests/test_github_settings_coverage.py; the build updates it to the mirror node path via
   ops_data_portal --update-rec and reads it back (repo rule: new check modules have a mirror test under tests/checks/)."
 - "Size: scripts/checks/ci_guards/_manifest.py is 499 of 500 SLOC, so the check lives in iam_tf (185 SLOC). terraform/
-  github/CLAUDE.md is at its 4,230 B budget; the sidecar shrinks it. release-classification.yaml has 45 B headroom:
-  compact amendment_log rows first (Decisions 275, 282)."
+  github/CLAUDE.md is at its 4,230 B budget; the sidecar shrinks it to 3,992 B. release-classification.yaml has 45 B
+  headroom: the two lossless hand compactions in its scope row free about 289 B (Decision 282 cl.3)."
 - "Selection budget (12-21, 5 source paths): n_selected 226, predicted outcome breadth_waived, declared here."
 - "red_overlap at plan write (12-21 ~16:0xZ): blocked by slo_breached reds rec-6261, rec-6361, rec-6423, rec-6424,
   rec-6426 (no shared files) and overlap reds rec-6430 (fix merged #3173, closure pending) and rec-6432 (shared only via
@@ -291,6 +309,21 @@ gate_rounds:
 - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:9a9e69536d2ab5b7600cf0709c9e52c66d5eaaa29494f72d3d17e441c29a047a"}
 - {gate: wording-check, round: 1, verdict: FAIL, digest: 4758a66ec96f8b67b96be0ddcbd3f6efc176c0ffeb7555c72d342ed0bf7176a5, base: d6bc826ae8da9e935ebf2c8b614fbe454fb78d09, selection: complete}  # pragma: allowlist secret
 - {gate: wording-check, round: 2, verdict: PASS, digest: 5e6b1d084aa6c257e8f76e5e8142cb134dc0e7a309c5728e759c66c5c9f8560e, base: d6bc826ae8da9e935ebf2c8b614fbe454fb78d09, selection: complete}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 4
+  nits: 4
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/156924632646
+  findings:
+    - {id: "5c:verification_plan[3]", severity: blocking, origin: judgement, anchor: "verification_plan[3]", subject: "no init in the session (Decision 119); step 3 reads the planner's recorded schema file in project files, hash-checked; re-dump route on a provider bump named", disposition: fixed}
+    - {id: "5d:scope[AGENTS.md]", severity: blocking, origin: judgement, anchor: "scope[AGENTS.md]", subject: "recomputed against main 701b8547 by applying the sidecar - 223 B added, 226 B removed, net -3 B (S1 16,604); figures and reproduce command in the scope row", disposition: fixed}
+    - {id: "12n:scope[docs/contracts/release-classification.yaml]", severity: blocking, origin: judgement, anchor: "scope[docs/contracts/release-classification.yaml]", subject: "tool confirmed compactable=0; relief is two lossless hand compactions (Decision 282 cl.3) naming rows and terse summaries, about 289 B freed, measured before the entry", disposition: fixed}
+    - {id: "5c:scope[scripts/checks/iam_tf/validate_github_settings_coverage.py]", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/iam_tf/validate_github_settings_coverage.py]", subject: "input forms stated - non-bare ignore_changes entry, key outside the state's set, unresolved ref, empty verify, malformed list file each a finding; red nodes added", disposition: fixed}
+    - {id: "5d:context[Survey facts]", severity: nit, origin: mechanical, anchor: "context[Survey facts]", subject: "20 attributes", disposition: applied-wording}
+    - {id: "5d:context[Survey facts provider schema]", severity: nit, origin: judgement, anchor: "context[Survey facts provider schema]", subject: "counts re-derived from the recorded schema file (88, 40, 37); the build re-derives them", disposition: applied-wording}
+    - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "criterion 4 pins root_ambient_load_set too", disposition: applied-wording}
+    - {id: "12o:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "waiver says the stamp forces the version to move and a re-survey by hand, not a row re-check", disposition: applied-wording}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -298,10 +331,10 @@ pre_implementation_checklist:
 - terraform/github/*.tf, .terraform.lock.hcl and scripts/ci/terraform_github_apply_gate.py read
 - validate_github_settings_apply rule (l) read (the AST pattern for the gate constants)
 execution_steps:
-- 'Survey: dump the provider schema as step 3 does and draft the rows; write config/change_surface/github/settings_coverage.yaml (flow-style rows, under the config class size limits).'
+- 'Survey: read the step 3 schema file (check its sha256 first) and draft the rows; write config/change_surface/github/settings_coverage.yaml (flow-style rows, under the config class size limits).'
 - 'Write scripts/checks/iam_tf/validate_github_settings_coverage.py: validate_github_settings_coverage(failures) with Decision 170 examined/skipped accounting, the offline rules, --lookup and --survey; register it in scripts/checks/iam_tf/_manifest.py (pre=True, pre_globs on the list, terraform/github/**, the gate script, the module, COMMON_GLOBS) and add its ontheloop/ci_rca/taxonomy.yaml row.'
 - Write the mirror test with the nodes the scope names; reach 100% coverage.
-- Add the release-classification.yaml stays entry and amendment_log row after compacting older rows to free bytes.
+- In release-classification.yaml, hand-compact the two full rows its scope row names to their derive_terse summaries, measure the bytes freed with wc -c, then add the stays entry and one terse amendment_log row naming this PLAN and rec-6427.
 - Apply the approved-text sidecar blocks to AGENTS.md and terraform/github/CLAUDE.md verbatim; lower the terraform/github/CLAUDE.md and root_ambient_load_set entries in config/prose_budgets.yaml to their measured bytes. Put the --lookup command in the list file's header comment.
 - Update rec-6427's acceptance to the mirror node path and read it back.
 - Execute the Verification Plan; on an unrecoverable failure stop and RCA (Decision 55).
