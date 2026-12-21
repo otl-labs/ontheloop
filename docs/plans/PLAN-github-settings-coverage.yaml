@@ -64,8 +64,9 @@ scope:
     GATE_TYPES: CI apply once the operator names it in gate_change; other NON_GATE_TYPES: CI apply).
 - file: scripts/checks/iam_tf/_manifest.py
   action: Modify
-  purpose: Registers the check in the fast tier with pre_globs on the list, terraform/github/**, the apply gate script and
-    the check module.
+  purpose: Registers the check with pre=True and full_segment='full_after_lint' (as every iam_tf Entry), pre_globs on
+    the list, terraform/github/**, the apply gate script, docs/contracts/project-configuration.yaml (the ref rule's
+    input), scripts/checks/registry.py, the check module and COMMON_GLOBS.
 - file: ontheloop/ci_rca/taxonomy.yaml
   action: Modify
   purpose: function_to_category row for validate_github_settings_coverage (environment, as validate_github_settings_apply).
@@ -88,8 +89,9 @@ scope:
     keep_full 5, compactable=0 bytes_freed=0), so the build hand-compacts the two largest full rows losslessly (Decision
     282 cl.3) to the terse summaries _amendment_terse.derive_terse returns - 2026-12-03 PLAN-scheduling-port-adapter-choice
     to "PLAN-scheduling-port-adapter-choice (rec-5970); T4.24" (frees 160 B) and 2026-12-07 PLAN-agent-surface-registry
-    to "PLAN-agent-surface-registry (rec-6100)" (frees 129 B) - and measures the file before adding the entry, never a
-    raise.
+    to "PLAN-agent-surface-registry (rec-6100)" (frees 129 B) - and measures the file with wc -c before and after each
+    compaction and before adding the entry (the byte figures are estimates), never a raise. The stays entry goes in
+    sorted position (between config/agent/fast_tier/module_costs.json and config/claude-cli-version).
 - file: AGENTS.md
   action: Modify
   purpose: >-
@@ -125,7 +127,8 @@ acceptance_criteria:
   every resource address declared under terraform/github has a managed row and every repo.tf ignore_changes attribute a
   by_hand row.
 - validate_github_settings_coverage passes on the live tree, fails with a finding naming the row or address for each
-  rule's red input, is registered pre=True in the iam_tf manifest, and has a function_to_category row.
+  rule's red input, is registered pre=True with full_segment full_after_lint and pre_globs that include
+  docs/contracts/project-configuration.yaml in the iam_tf manifest, and has a function_to_category row.
 - The lookup prints, for a managed row, its address and how a change applies as derived from the apply gate's constants
   (ruleset - operator admin tier; gate types - CI apply once named in gate_change; others - CI apply), and for a by_hand row
   its reason, UI path and check.
@@ -176,7 +179,11 @@ verification_plan:
     && grep -q 'version     = "6.12.1"' terraform/github/.terraform.lock.hcl
     && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage --survey "$F"
   expected: exit 0 and prints survey_missing=0 survey_unknown=0
-  fix_if: a missing or unknown type or attribute is printed; add or correct its row, never drop the survey rule
+  fix_if: >-
+    a missing or unknown type or attribute is printed - add or correct its row, never drop the survey rule; the schema
+    file is missing or its hash does not match - re-dump integrations/github 6.12.1 with terraform providers schema -json
+    where the provider is reachable (the terraform-github-plan.yml job, or an ADMIN session with Decision 120's mirror),
+    record the new file and hash here and re-derive the counts from it; never substitute another provider version
   hermetic: false
   after_merge: false
   after_merge_reason: null
@@ -213,7 +220,7 @@ verification_plan:
   after_merge: false
   after_merge_reason: null
   graduation: waive
-  graduation_waiver_reason: All three checks run in the fast tier on every change to these files.
+  graduation_waiver_reason: All three are fast-tier checks that run on this change's files; the new check is glob-gated on its pre_globs.
 - step: 6
   phase: pre-deploy
   action: Full presubmit tier on the committed clean tree, backgrounded with a 2 h limit.
@@ -324,6 +331,18 @@ gate_rounds:
     - {id: "5d:context[Survey facts provider schema]", severity: nit, origin: judgement, anchor: "context[Survey facts provider schema]", subject: "counts re-derived from the recorded schema file (88, 40, 37); the build re-derives them", disposition: applied-wording}
     - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "criterion 4 pins root_ambient_load_set too", disposition: applied-wording}
     - {id: "12o:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "waiver says the stamp forces the version to move and a re-survey by hand, not a row re-check", disposition: applied-wording}
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 4
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/156932958235
+  findings:
+    - {id: "5c:execution_steps[1]", severity: blocking, origin: judgement, anchor: "execution_steps[1]", subject: "pre_globs gain docs/contracts/project-configuration.yaml and scripts/checks/registry.py; Entry carries full_segment full_after_lint; scope, step and criterion updated", disposition: fixed}
+    - {id: "5b:verification_plan[1]", severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "graduation shard named in execution_steps as the sanctioned companion", disposition: applied-wording}
+    - {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "fix_if covers a missing or hash-mismatched schema file with the re-dump route", disposition: applied-wording}
+    - {id: "12o:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "waiver says the new check is glob-gated", disposition: applied-wording}
+    - {id: "5d:scope[docs/contracts/release-classification.yaml]", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/release-classification.yaml]", subject: "sorted position named; bytes measured with wc -c around each compaction", disposition: applied-wording}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -332,8 +351,8 @@ pre_implementation_checklist:
 - validate_github_settings_apply rule (l) read (the AST pattern for the gate constants)
 execution_steps:
 - 'Survey: read the step 3 schema file (check its sha256 first) and draft the rows; write config/change_surface/github/settings_coverage.yaml (flow-style rows, under the config class size limits).'
-- 'Write scripts/checks/iam_tf/validate_github_settings_coverage.py: validate_github_settings_coverage(failures) with Decision 170 examined/skipped accounting, the offline rules, --lookup and --survey; register it in scripts/checks/iam_tf/_manifest.py (pre=True, pre_globs on the list, terraform/github/**, the gate script, the module, COMMON_GLOBS) and add its ontheloop/ci_rca/taxonomy.yaml row.'
-- Write the mirror test with the nodes the scope names; reach 100% coverage.
+- 'Write scripts/checks/iam_tf/validate_github_settings_coverage.py: validate_github_settings_coverage(failures) with Decision 170 examined/skipped accounting, the offline rules, --lookup and --survey; register it in scripts/checks/iam_tf/_manifest.py (pre=True, full_segment full_after_lint, pre_globs on the list, terraform/github/**, the gate script, docs/contracts/project-configuration.yaml, scripts/checks/registry.py, the module, COMMON_GLOBS) and add its ontheloop/ci_rca/taxonomy.yaml row.'
+- Write the mirror test with the nodes the scope names; reach 100% coverage. Step 1 graduates, so the implement walk writes ontheloop/verification_registry/entries/github-settings-coverage-listed.yaml (sanctioned companion, no scope row; its test_selector node is new in the diff).
 - In release-classification.yaml, hand-compact the two full rows its scope row names to their derive_terse summaries, measure the bytes freed with wc -c, then add the stays entry and one terse amendment_log row naming this PLAN and rec-6427.
 - Apply the approved-text sidecar blocks to AGENTS.md and terraform/github/CLAUDE.md verbatim; lower the terraform/github/CLAUDE.md and root_ambient_load_set entries in config/prose_budgets.yaml to their measured bytes. Put the --lookup command in the list file's header comment.
 - Update rec-6427's acceptance to the mirror node path and read it back.
