@@ -55,7 +55,7 @@ scope:
       segment); -c or --config-file (another config); --verbosity; an abbreviated --quiet, --verbose,
       --override-ini or --config-file; a short-option cluster holding q or v with other letters (for example -xq); a
       pyproject addopts value that is neither a list nor a string (a string is split with shlex); and any segment
-      whose text holds both the word pytest and a collect-only token but no marker _find_marker recognises (a
+      whose text matches pytest or py\.test (so pytest.exe too) and holds a collect-only token but no marker _find_marker recognises (a
       backtick substitution, py.test, pytest.exe). A quoted string naming pytest (sh -c, python -c) is already
       counted EXCLUDED by the tokenizer rules. Named residuals, not seen: flags hidden in a $VAR token (read as a
       positional), and ids collected other than through pytest --collect-only.
@@ -72,7 +72,8 @@ scope:
       is refused with the vp-collect-only-verbosity prefix and step id. Plus test_collect_only_at_node_id_verbosity_passes
       (the same command with -qq, and with -q -o addopts=, is not refused), test_collect_only_verbosity_forms
       (--co and an abbreviated --collect-on, --quiet --quiet, -o addopts=-v with -q refused at net 0, a pyproject
-      lacking an addopts key reading 0 so a lone -q passes and no flag is refused, a string-valued addopts split, a
+      lacking an addopts key reading 0 so a lone -q passes and no flag is refused, a string-valued addopts split, the
+      4fa07dd3 command in a phase: post-deploy step refused the same way, a
       non-collect-only pytest -q never read, an echo pytest --collect-only prefix counted EXCLUDED), test_collect_only_stdout_consumption (piped, redirected to
       a file, &> to a file, and inside $( ) are checked; no consumer, > /dev/null and 2> file are not), test_collect_only_unreadable_forms_are_excluded
       (PYTEST_ADDOPTS= in the segment, export PYTEST_ADDOPTS in an earlier segment, -c, --verbosity, --verb, -xq,
@@ -153,8 +154,9 @@ verification_plan:
       bin/venv-python -c "from pathlib import Path; from scripts.checks.verification import _vp_replay_rule_v as rv;
       r = Path('.'); bad = 'docs/plans/PLAN-sloc-convergence-health-tests.yaml'; good = 'docs/plans/PLAN-ops-schema-move-to-ops-verbs.yaml';
       f = []; rv.rule_v_pre_pass([bad], r, {bad}, set(), f); g = []; rv.rule_v_pre_pass([good], r, {good}, set(), g);
-      print('bad', sum(x.startswith('vp-collect-only-verbosity') for x in f)); print('good', sum(x.startswith('vp-collect-only-verbosity') for x in g))"
-    expected: Prints a bad count of at least 1 and a good count of 0.
+      b = sum(x.startswith('vp-collect-only-verbosity') for x in f); n = sum(x.startswith('vp-collect-only-verbosity') for x in g);
+      print('bad', b); print('good', n); assert b >= 1 and n == 0"
+    expected: Prints a bad count of at least 1 and a good count of 0, and exits 0 (the assert fails the command otherwise).
     expected_literals: ["good 0"]
     fix_if: bad 0 (the lint misses the idiom against the real addopts) or good above 0 (the -o addopts= form is refused).
     hermetic: true
@@ -168,22 +170,24 @@ verification_plan:
       > /tmp/rv_base.py && cp scripts/checks/verification/_vp_replay_rule_v.py /tmp/rv_head.py && cp /tmp/rv_base.py
       scripts/checks/verification/_vp_replay_rule_v.py; bin/venv-python -m pytest
       tests/checks/verification/test__vp_replay_rule_v.py::test_collect_only_single_q_node_id_step_is_refused -q > /dev/null
-      2>&1; echo "rc=$?"; cp /tmp/rv_head.py scripts/checks/verification/_vp_replay_rule_v.py && git diff --quiet HEAD --
+      2>&1; echo "rc=$?"; cp /tmp/rv_head.py scripts/checks/verification/_vp_replay_rule_v.py && cmp -s /tmp/rv_head.py
       scripts/checks/verification/_vp_replay_rule_v.py && echo restored
     expected: >-
       Prints rc=1 (the node fails inside the test against the base module, the test file importing the module as rv
       only), then restored.
     fix_if: >-
       rc=0 (the node does not discriminate), rc=2 (the test file gained a module-level import of a new name: move it
-      inside the test) or no restored line (the checkout was left changed).
+      inside the test) or no restored line (the copy back failed: restore the module from /tmp/rv_head.py by hand).
     hermetic: false
     graduation: waive
     graduation_waiver_reason: PR-relative against origin/main, vacuous once merged
   - step: 5
     phase: pre-deploy
-    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    action: >-
+      Commit locally (no push) first, since --verify-head attests only a full run that started on a clean, committed
+      tree; then run the full tier and the HEAD attestation, backgrounded from the top-level session with a 2 h limit.
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
-    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    expected: the full tier exits 0 on the committed, clean tree and the validation result attests the current HEAD's tree
     fix_if: any failure; fix and rerun the full tier from the start
     hermetic: false
     graduation: waive
@@ -232,6 +236,19 @@ gate_rounds:
       - {id: "10:scope[0]", anchor: "scope[0]", severity: nit, origin: judgement, disposition: fixed, subject: "abbreviations, &> redirects, backticks, py.test, cross-segment PYTEST_ADDOPTS, non-list addopts enumerated; looser prefix gate stated"}
       - {id: "5d:verification_plan[3]", anchor: "verification_plan[3]", severity: nit, origin: judgement, disposition: fixed, subject: "test file keeps module import as rv; rc=2 named in fix_if"}
       - {id: "12o:verification_plan[1]", anchor: "verification_plan[1]", severity: nit, origin: judgement, disposition: fixed, subject: "acceptance node split out as graduate VP 1; the rest waived as a deliberate duplicate"}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156930433605
+    blocking: 2
+    nits: 3
+    category_consistency: []
+    findings:
+      - {id: "5d:verification_plan[3]", anchor: "verification_plan[3]", severity: blocking, origin: judgement, disposition: fixed, subject: "restore check is cmp -s against the saved copy, not git diff HEAD; fix_if reworded"}
+      - {id: "5d:verification_plan[4]", anchor: "verification_plan[4]", severity: blocking, origin: judgement, disposition: fixed, subject: "VP 5 action and execution step commit locally (no push) before the full tier"}
+      - {id: "5d:scope[0]", anchor: "scope[0]", severity: nit, origin: judgement, disposition: applied-wording, subject: "unrecognised-marker mention matches pytest or py.test"}
+      - {id: "12c:verification_plan[2]", anchor: "verification_plan[2]", severity: nit, origin: judgement, disposition: fixed, subject: "VP 3 asserts bad >= 1 and good == 0 inside the command"}
+      - {id: "12c-1:acceptance_criteria[2]", anchor: "acceptance_criteria[2]", severity: nit, origin: judgement, disposition: fixed, subject: "a post-deploy step case added to test_collect_only_verbosity_forms"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -243,5 +260,5 @@ execution_steps:
   - tests/checks/verification/test__vp_replay_rule_v.py - add the eight nodes per scope row 2.
   - Add the graduated shard for VP 1 (graduation_check_id vp-collect-only-single-q-node-id-refused) through the graduation walk.
   - docs/contracts/vp-red-before.yaml - add collect_only_verbosity_lint, the version bump, the terse amendment_log row and the Decision 282 compaction (amendment_compact --rows 1 --write).
-  - Execute Verification Plan - run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - Execute Verification Plan - run each step; loop until pass; commit locally (no push) before VP 5; on unrecoverable failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
