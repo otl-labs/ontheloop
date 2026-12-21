@@ -1,0 +1,255 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: "bootstrap-drift-check"
+intent: >-
+  terraform/bootstrap, which owns the CI deployer's authority, PlatformDev, PlatformAdmin and the IAM-change detector,
+  gets a daily read-only check that fails whenever Terraform would change something there: the existing bootstrap-preview
+  job runs on a schedule register row (Decision 297) in a check mode that never reaches the apply job, so a live grant
+  that drifts from the HCL, or a merged change left unapplied, is detected rather than discovered (rec-3358).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-bootstrap-drift-check.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-3358.
+  Closes no roadmap criterion.
+cites: [dec:257, dec:267, dec:297]
+amends: []
+introduces: []
+closes_criteria: []
+scope:
+  - file: .github/workflows/terraform-bootstrap-apply.yml
+    action: Modify
+    purpose: >-
+      (1) on gains schedule with exactly one cron "51 */24 * * *" (the register row's cron) and workflow_dispatch gains a
+      second boolean input apply (default false). (2) The preview job's if drops the dispatcher-bot refusal clause
+      (a register workflow never names the bot, tests/verify_ci_workflow/test_dispatch_bot_guard.py) and keeps
+      github.ref == 'refs/heads/main'. (3) The preview step passes the run's choice to the gate: env APPLY_INPUT
+      ${{ inputs.apply }} and PROVE_INPUT ${{ inputs.prove_gate }} beside EVENT_NAME, and the run line adds
+      --apply-input "$APPLY_INPUT" --prove-input "$PROVE_INPUT". (4) The apply job's if becomes github.ref ==
+      'refs/heads/main' && (github.event_name == 'push' || inputs.apply || inputs.prove_gate) &&
+      (needs.preview.outputs.has_changes == 'true' || inputs.prove_gate), so a scheduled run or a no-input dispatch
+      (the dispatcher's) never reaches the approval. (5) The workflow-level concurrency block moves onto the apply job
+      unchanged (group terraform-bootstrap-apply, cancel-in-progress false), so a check run can neither cancel nor queue
+      behind an apply waiting for approval; the preview is read-only and plans with -lock=false. (6) The header comment
+      says what a check run is and that an apply by hand is a dispatch with apply ticked.
+  - file: scripts/ci/terraform_bootstrap_apply_gate.py
+    action: Modify
+    purpose: >-
+      preview gains keyword arguments apply_input and prove_input (CLI --apply-input, --prove-input, default "") and a
+      check mode, on when event_name != "push" and neither input is "true". In check mode: no rows prints
+      BOOTSTRAP_CHECK converged and exits 0; any row prints the same names-only table, one line per row
+      "- <address> <out_of_band|unapplied>" (out_of_band when the normalised address is in
+      plan_names_core.drift_addresses(plan, normalise=True), else unapplied), then
+      "::error::BOOTSTRAP_NOT_CONVERGED rows=<n> out_of_band=<k> unapplied=<m>", writes has_changes=false and
+      verdict=NOT_CONVERGED and exits 1. An analyzer REFUSED verdict keeps its exit 1. Push and apply-ticked or
+      prove_gate dispatch runs behave exactly as today. Drift-only rows (resource_drift with no planned change) never
+      form a row (build_rows skips no-op actions), so they never fail (Benjamin's 2026-12-21 ruling). Docstring line for
+      preview updated.
+  - file: scripts/checks/ci_guards/validate_bootstrap_apply.py
+    action: Modify
+    purpose: >-
+      Rule (a) becomes: triggers are exactly push to main (the listed paths), schedule and workflow_dispatch; the schedule
+      is one cron equal to the register row whose workflow is terraform-bootstrap-apply.yml
+      (config/lambda/scheduled_workflow_dispatcher/schedules.yaml, read by the registered check's tree loader); the
+      dispatch inputs are exactly {prove_gate, apply}; still no pull_request*, workflow_call or workflow_run. New rule
+      (k): the apply job's if names github.event_name == 'push' and inputs.apply as the only ways in besides
+      inputs.prove_gate and never names 'schedule' as allowed, and the apply job carries the concurrency group
+      terraform-bootstrap-apply with cancel-in-progress false. Docstring lists (a) and (k).
+    new_imports: []
+  - file: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
+    action: Modify
+    purpose: >-
+      New row terraform-bootstrap-apply (workflow terraform-bootstrap-apply.yml, cron "51 */24 * * *", aws_cron
+      "cron(51 0 * * ? *)", skip_window_seconds 900, alarm_period_seconds 86400, alarm_evaluation_periods 2; no
+      liveness_floor), shaped as the decision-census row.
+  - file: terraform/personal/scheduled_workflow_dispatch_daily.tf
+    action: Modify
+    purpose: >-
+      The row's four literal blocks shaped as decision-census's: aws_cloudwatch_event_rule
+      workflow_dispatch_terraform_bootstrap_apply (cron(51 0 * * ? *), sandbox ENABLED / sit DISABLED), its event
+      target (input schedule = "terraform-bootstrap-apply"), aws_lambda_permission and the two-day not-fired alarm. No
+      IAM role or policy, no count or for_each.
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: >-
+      The terraform-bootstrap-apply row stays ci_rca excluded; its rationale adds that a red scheduled check reaches an
+      owner through the loop liveness success leg (scripts/convergence_health/sensor_liveness.py), so a ci-rca watch
+      would double-record it.
+  - file: tests/checks/ci_guards/test_validate_bootstrap_apply.py
+    action: Modify
+    purpose: >-
+      Red cases for the new (a) and (k): a schedule cron that differs from the register row, a second cron, a third
+      dispatch input, an apply-job if admitting schedule or lacking the event clause, and the concurrency block moved
+      back to workflow level. The real-tree node test_real_tree_runs_a_daily_check asserts the live workflow passes
+      both rules and its cron equals the register row.
+  - file: tests/test_terraform_bootstrap_apply_gate_check.py
+    action: Create
+    purpose: >-
+      Check-mode tests for preview on synthetic plans: schedule with no rows exits 0 and prints BOOTSTRAP_CHECK
+      converged; schedule with one created row exits 1 with unapplied=1; an updated row whose address is in
+      resource_drift is labelled out_of_band; a drift-only plan (resource_drift, no planned change) exits 0; a
+      workflow_dispatch with no inputs is a check; apply_input "true" and prove_input "true" keep today's output; push
+      is unchanged; no value from the plan is printed (a sentinel string in an attribute never reaches stdout).
+bundled_recommendations: []
+followon_recs: []
+infrastructure_dependencies:
+  - "terraform/personal: four new resources (event rule, target, Lambda permission, CloudWatch alarm) applied by the merge-time terraform-apply-sandbox run from the PR's reviewed plan; no IAM role or policy change"
+  - "data-pipeline.zip carries the register (src/lambdas/data-pipeline/manifest.yaml includes config/lambda/scheduled_workflow_dispatcher/); deploy-prod-lambdas deploys it after main's CI, before the rule's first tick at 00:51Z"
+  - "No terraform/bootstrap file changes, so admin_out_of_band.pre_merge_live_plan does not apply; bootstrap-preview's trust and grants are unchanged"
+acceptance_criteria:
+  - A scheduled or dispatcher-started run of terraform-bootstrap-apply.yml runs only the preview job; it fails when the bootstrap plan holds any planned change and passes when it holds none, and the apply job is skipped either way.
+  - A drift-only row (resource_drift with no planned change) never fails a check run.
+  - Push runs and dispatches with apply or prove_gate ticked behave as before.
+  - The register, the EventBridge stack and the workflow's cron agree, and validate_bootstrap_apply holds the new trigger and apply-job rules.
+  - rec-3358's acceptance node passes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: run the gate's check-mode tests
+    command: bin/venv-python -m pytest tests/test_terraform_bootstrap_apply_gate_check.py tests/test_terraform_bootstrap_apply_gate.py -q
+    expected: all pass; the new file is red before the gate change (no apply_input keyword, no check mode) and green after
+    fix_if: a check-mode case exits 0 on a planned change, or a push case changes output; fix the gate, never the case
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: both files sit in the fast tier's diff-aware selection for the gate script on every change to it
+  - step: 2
+    phase: pre-deploy
+    action: run the fence's tests, including the real-tree node rec-3358's acceptance names
+    command: bin/venv-python -m pytest tests/checks/ci_guards/test_validate_bootstrap_apply.py -q
+    expected: all pass, including test_real_tree_runs_a_daily_check and every new red case
+    fix_if: a red case passes on its bad input; the predicate misses it, fix the predicate
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: validate_bootstrap_apply runs in the fast tier on every change to the workflow or the check
+  - step: 3
+    phase: pre-deploy
+    action: run the register check, the stack's row node and the dispatch guard suite
+    command: >-
+      bin/venv-python -m pytest "tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man"
+      tests/verify_ci_workflow/test_dispatch_bot_guard.py -q && bin/venv-python -c "from pathlib import Path;
+      from scripts.checks.misc.validate_schedule_register import validate_schedule_register as v; f=[]; v(f, Path('.'));
+      print('FINDINGS', len(f))"
+    expected: both pytest selections pass (the workflow now classifies as a register workflow and names no bot) and the register check prints no finding
+    expected_literals: ["FINDINGS 0"]
+    fix_if: a row lacks a rule or alarm, the workflow still names the bot, or the cron differs; align the three, never the test
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: the graduated record scheduled-workflow-dispatch-stack and the fast tier's register check cover these on every change
+  - step: 4
+    phase: pre-deploy
+    action: read the PR's trusted terraform/personal plan comment for the current head
+    command: >-
+      PR=$(gh api "repos/otl-labs/ontheloop/pulls?head=otl-labs:$(git branch --show-current)&state=open" --jq '.[0].number') && test -n "$PR" &&
+      HEAD=$(git rev-parse HEAD) && gh api --paginate "repos/otl-labs/ontheloop/issues/$PR/comments?per_page=100"
+      | jq -rs --arg h "$HEAD" '[add[] | select(.body | contains("terraform/personal speculative plan (trusted")) | select(.body | contains($h))] | last | .body // "NO_COMMENT_FOR_HEAD"'
+      | grep -E "NO_COMMENT_FOR_HEAD|^State:|^Predicted guard verdict:|to import, |^[|] aws_"
+    expected: >-
+      the comment for the PR head shows State CHANGES, "0 to import, 4 to add, 0 to change, 0 to destroy", and exactly
+      four aws_ rows, all workflow_dispatch_terraform_bootstrap_apply; the predicted guard verdict is read and stated
+      in the PR body (UNPROVEN until read: whether the Lambda permission routes to tf-gated-apply)
+    fix_if: NO_COMMENT_FOR_HEAD (wait for the trusted plan run), or any other address or a change/destroy; stop and re-read the HCL
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: after merge, confirm the register is deployed and the rule applied
+    command: >-
+      git fetch -q origin main && M=$(git log origin/main --format='%H %s' | grep -v ' plan(' | grep -m1 'bootstrap-drift-check' | cut -d' ' -f1) && test -n "$M" &&
+      for W in deploy-prod-lambdas terraform-apply-sandbox; do gh api "repos/otl-labs/ontheloop/actions/workflows/$W.yml/runs?branch=main&per_page=50"
+      --jq '.workflow_runs[] | "\(.head_sha) \(.conclusion)"' | while read -r S C; do git merge-base --is-ancestor "$M" "$S" && echo "$W $C" && break; done | head -1; done
+    expected: one line each, deploy-prod-lambdas success and terraform-apply-sandbox success, for a run whose head contains the merge
+    fix_if: a failure or no run; read that run's log and stop before the first tick (the handler raises unknown schedule on an undeployed row)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: the deploy and the apply run only on main after the merge
+    after_merge_due_days: 1
+  - step: 6
+    phase: post-deploy
+    action: read the first dispatcher-started check run after the merge
+    command: >-
+      R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-bootstrap-apply.yml/runs?event=workflow_dispatch&branch=main&per_page=20"
+      --jq '[.workflow_runs[] | select(.actor.login | endswith("[bot]"))] | first | .id') && test -n "$R" && test "$R" != null &&
+      gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '.jobs[] | "\(.name) \(.conclusion)"' &&
+      gh run view "$R" --log | grep -v 'echo ' | grep -cE "BOOTSTRAP_CHECK converged|BOOTSTRAP_NOT_CONVERGED"
+    expected: >-
+      preview success and apply skipped, and the log holds one check verdict line (count at least 1). A
+      BOOTSTRAP_NOT_CONVERGED run (preview failure, apply skipped) also passes this step: it is the probe working, and
+      its rows are reported to the coordinator as findings for the operator
+    fix_if: no bot run by the due date (rule or Lambda not firing; read the not-fired alarm), or the apply job ran or waited for approval; stop and RCA
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: the first tick fires at 00:51Z on the day after the merge
+    after_merge_due_days: 3
+test_obligations:
+  - source: scripts/ci/terraform_bootstrap_apply_gate.py
+    behavior: check mode fails on any planned change, labels out_of_band versus unapplied, ignores drift-only rows and leaves push and apply dispatch unchanged
+    verification_step: 1
+    test_selector: tests/test_terraform_bootstrap_apply_gate_check.py
+    red_green_expectation: red before (no check mode), green after
+  - source: scripts/checks/ci_guards/validate_bootstrap_apply.py
+    behavior: rule (a) admits exactly the register cron and the two inputs; rule (k) keeps the apply job off scheduled and no-input runs and serialised
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_bootstrap_apply.py
+    red_green_expectation: red before (no schedule allowed, no rule k), green after
+  - source: .github/workflows/terraform-bootstrap-apply.yml
+    behavior: the workflow runs a daily check that never reaches the apply job
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_bootstrap_apply.py::test_real_tree_runs_a_daily_check
+    red_green_expectation: red before (no schedule), green after
+  - source: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
+    behavior: the new row has a rule, target, permission and not-fired alarm equal to it
+    verification_step: 3
+    test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man
+    red_green_expectation: red with the row and no HCL, green after
+  - source: terraform/personal/scheduled_workflow_dispatch_daily.tf
+    behavior: the row's four literal blocks match the register
+    verification_step: 3
+    test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man
+    red_green_expectation: red before, green after
+  - source: ontheloop/ci_rca/taxonomy.yaml
+    behavior: the workflow stays adjudicated (excluded) with a rationale naming its scheduled-red owner
+    verification_step: 3
+    test_selector: tests/verify_ci_workflow/test_dispatch_bot_guard.py
+    waiver_reason: rationale-only text change; validate_ci_rca_adjudication already requires the row and reads no rationale content
+constraints:
+  - No terraform/bootstrap file and no IAM role or policy changes; bootstrap-preview keeps its trust and grants (Decision 257 cl.3)
+  - The apply job never runs on a schedule or a no-input dispatch; no step is added to it
+  - The check prints names only, never values (Decision 238 cl.4); plan files stay deleted, never uploaded
+  - Terraform blocks are literal (Decision 238 cl.4 screen); no count, for_each or file read
+  - The workflow's on.schedule stays under both adapters (Decision 297 cl.4); no liveness_floor on the new row
+  - No extra parallel jobs (operator standing rule); no rescue agents or workaround loops (Decision 55)
+  - Agents never run terraform apply (Decision 283); the merge-time CI apply is the only apply
+context:
+  - "Decision-scout verdict + CITE list: pending round 1."
+  - "Operator: approach approved 'perfect, write the plan' 2026-12-21 13:30Z (thread message cmsg_013uUnYHc1Muc8Nd9vFP7qXyU6qen2Ew79wHHA2DEGpEnX); fail only on planned changes, drift-only rows never fail (his 13:05Z ruling for every root). Notice posted 13:5xZ: scheduling goes through the register (Decision 297) and alerts through loop liveness, not CI RCA."
+  - "rec-4043 dependency dropped as stale (rec-3358 context 2026-12-20): Decision 257 cl.3 already gives bootstrap-preview the state read on every bootstrap push."
+  - "The rec's one-shot sweep is done (rec-3358 context 2026-12-20): one undeclared grant, PlatformDev AgentPlatformRuntime; detection of that class is rec-6428 (bootstrap) and rec-6429 (personal), which depend on this rec."
+  - "Alert path: a failing check run shows red in Actions; scripts/convergence_health/sensor_liveness.py derives scheduled peers from on.schedule and its success leg files a loop_liveness_stale rec when a loop fires but never succeeds (threshold 2x cadence, floor 24 h, so about 48 h). terraform-bootstrap-apply stays ci_rca excluded."
+  - "A no-input workflow_dispatch becomes a check (was: apply if changes). No doc or skill describes a bootstrap dispatch (grep 2026-12-21); the header states the new rule."
+  - "Unbuilt plans sharing files (whichever builds second rebases): PLAN-ci-rca-taxonomy-split (taxonomy.yaml), PLAN-dispatched-loop-liveness-floor (schedules.yaml)."
+  - "Overlap: rec-6112 and rec-5113 (scheduler register move) and rec-5974 (schedule stand-down) touch the register or every scheduled workflow later; this row follows today's register shape."
+  - "Until rec-5974 the GitHub cron also fires (event schedule, a check run too); the Lambda's 900 s skip window dedupes only near-simultaneous ticks, so up to two check runs a day."
+  - "Red-overlap (red_overlap 2026-12-21 ~14:10Z, verdict blocked): deferred. slo_breached rec-6261, rec-6361, rec-6423, rec-6424 share no file; overlap rec-6426 (mypy bump) and rec-6430 (post-merge proof gate) share only transitive tests/checks/ci_guards selections, none of this plan's files, and neither is repaired here. The build re-runs red_overlap."
+  - "First apply: the new not-fired alarm starts in ALARM until its first tick (one email, as rec-5972's)."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections (257, 267, 297)
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Gate - add the check mode and CLI flags to scripts/ci/terraform_bootstrap_apply_gate.py; write tests/test_terraform_bootstrap_apply_gate_check.py; run VP 1
+  - Workflow and fence - edit the workflow per its scope row and validate_bootstrap_apply rules (a) and (k) with their tests; run VP 2
+  - Register and stack - add the register row and the four HCL blocks; update the taxonomy rationale; run terraform fmt on the file and VP 3
+  - Open the PR; run VP 4 on its head and state the guard verdict in the PR body before merging
+  - Squash-merge with Resolves - rec-3358 only after VP 6 passes, through a proof PR (the plan is proof-gated); then VP 5 and VP 6 when due
+  - Execute Verification Plan - run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the squash commit; the merge-time apply destroys the four resources, the workflow loses its schedule and the
+  apply job's guard and concurrency return to today's shape. Nothing in terraform/bootstrap changes either way.
