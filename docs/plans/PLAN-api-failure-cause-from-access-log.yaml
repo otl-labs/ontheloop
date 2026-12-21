@@ -15,8 +15,19 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-6277 (Medium, ws-agents-in-github), rescoped 2026-12-21 by the
   operator from a gateway-response 429 mapping to an agent read of the access log; follow-on of rec-5913. No
   tier_item is targeted and no exit criterion closes.
-cites: [dec:55, dec:79, dec:128, dec:239, dec:255, dec:256, dec:257, dec:283]
+cites: [dec:55, dec:79, dec:128, dec:239, dec:255, dec:256, dec:257, dec:283, dec:290]
 scope:
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      Gated. The sidecar's dated Update note after Decision 256's Decision 270 amendment line (Decision 177;
+      decision-entry.yaml amendment_forms blockquote_update): clause 2's log reads add logs:FilterLogEvents on the
+      DuckLake API access log group and name its session consumer. No other Decision text changes.
+  - file: docs/plans/approved/api-failure-cause-from-access-log.yaml
+    action: Create
+    purpose: >-
+      The approved-text sidecar for the Decision 256 note (Decision 246); added by the plan PR, never edited by the
+      build.
   - file: terraform/bootstrap/agent_session_user.tf
     action: Modify
     purpose: >-
@@ -38,7 +49,8 @@ scope:
       busy"); every other value is reported raw. No line by the deadline returns "API access log: no line yet for
       request id(s) ... (delivery lag; look up later)". It is strictly best-effort: any exception returns "API access
       log lookup failed: <exception class> <AWS error code>", never the exception message (an AccessDenied message
-      carries the caller ARN).
+      carries the caller ARN). It imports no boto3 or botocore (Decision 293 cl.2): the logs client comes from the
+      session passed in, and the error code is read from the exception's response attribute by duck typing.
     new_imports: []
   - file: src/common/ducklake_reader_retry.py
     action: Modify
@@ -144,10 +156,10 @@ verification_plan:
     graduation_check_id: agent-session-api-access-log-read
   - step: 4
     phase: pre-deploy
-    action: Existing reader, writer and session suites unchanged in behaviour (kept shards included); terraform text formatted.
-    command: bin/venv-python -m pytest tests/common/ducklake_reader_client tests/common/test_ducklake_reader_retry.py tests/ops_data_portal/test_writer_transport.py tests/ops_data_portal/test_reader_transient.py tests/personas/test_dual_run_reader_resilience.py tests/checks/iam_tf/test_agent_session_user.py -q && terraform fmt -check terraform/bootstrap && echo FMT_OK
-    expected: exit 0 and FMT_OK
-    fix_if: any suite red, or fmt lists a file
+    action: Existing reader, writer and session suites unchanged in behaviour (kept shards included); terraform text formatted; no vendor SDK import in the new or retry module.
+    command: bin/venv-python -m pytest tests/common/ducklake_reader_client tests/common/test_ducklake_reader_retry.py tests/ops_data_portal/test_writer_transport.py tests/ops_data_portal/test_reader_transient.py tests/personas/test_dual_run_reader_resilience.py tests/checks/iam_tf/test_agent_session_user.py -q && terraform fmt -check terraform/bootstrap && echo FMT_OK && ! grep -nE "^\s*(import|from) (boto3|botocore)" src/common/ducklake_api_cause.py src/common/ducklake_reader_retry.py && echo NO_SDK_IMPORT
+    expected: exit 0, FMT_OK and NO_SDK_IMPORT
+    fix_if: any suite red, fmt lists a file, or a vendor SDK import is listed (Decision 293; move it behind the passed session)
     hermetic: true
     graduation: not-applicable
   - step: 5
@@ -326,7 +338,13 @@ constraints:
     Retry behaviour is unchanged: is_busy, BUSY_MAX_ATTEMPTS, _READER_TRANSIENT_STATUS and the writer's transient set
     stay as they are (tests/ops_data_portal/test_reader_transient.py). Failing fast on a non-429 cause is follow-on
     work.
-  - No API Gateway, stage, log group or Lambda change (Decision 239 cl.1 concurrency, Decision 255 resources).
+  - >-
+    No API Gateway, stage, log group or Lambda change (the content reader's reserved concurrency in
+    terraform/bootstrap/telemetry_content_reader.tf; Decision 255's resources).
+  - >-
+    Neither src/common/ducklake_api_cause.py nor src/common/ducklake_reader_retry.py imports boto3 or botocore
+    (Decision 293 cl.2: vendor SDK exceptions never gain an edge; the adapter is ducklake_reader_client.py).
+  - Gated words are exactly the approved sidecar's; a change to them needs a new approval run (Decision 246).
   - src/common/ducklake_reader_client.py grows at most 2 SLOC (Decision 128); logic goes in ducklake_reader_retry.py and ducklake_api_cause.py.
   - Agents never apply terraform/bootstrap (Decision 283 cl.3, Decision 257); VP 6, 7 and 10 are the operator's CloudShell blocks.
   - No rescue agents or workaround loops (Decision 55).
@@ -348,9 +366,14 @@ context:
     UUID validation of ids, single-action grant. Rejected alternatives: server-side verb, DuckLake log stream,
     X-Ray, Logs Insights, a gateway response body, the Throttles metric.
   - >-
-    Scout question: Decision 256 cl.2 lists the session grants as "CloudWatch metric and agent-platform Lambda log
-    reads" and says a new grant names its session consumer; Decision 255 cl.4 calls this group the caller record.
-    Whether the grant needs a dated Update note on Decision 256 (gated wording) is for the decision scout to rule.
+    Decision-scout r1 FLAGS_FOUND at v1:19036493 (WARN 256: the grant is outside cl.2's listed log reads, so a dated
+    Update note on Decision 256 names it and its consumer, folded as the gated sidecar; NOTE 293: no vendor SDK import
+    in the new modules, folded as a constraint and VP 4's check; cite 290 added; the content reader's concurrency is
+    Terraform's, not Decision 239's, reworded). Decisions triaged: 257 of 257. Roadmap items intersected: 3;
+    CONFLICT: 0; RELATED: 3. Serves: NS.5 3/5.
+  - >-
+    Gated: docs/DECISIONS.md (Decision 256 note), one sidecar, one approval run (approved-text-approval.yml) after
+    plan-critique PROCEED; the build applies the sidecar's words verbatim (validate_merge_step).
   - >-
     scripts/telemetry_capture/transport.py (the capture writer on the hook path) is out of scope: it runs under a
     hook deadline that a 20 s lookup would break; a follow-on rec is filed at "write the plan".
@@ -359,7 +382,10 @@ context:
   - "Graduated shards kept, node ids unchanged: reader-busy-classifier, reader-busy-client-retry (their test files gain cases; their nodes are untouched)."
   - >-
     src/common/ducklake_reader_client.py is NEAR_CAP (489 of 500 SLOC at planning): the build measures against main.
-    PLAN-aws-profile-resolver-reads-setting (unbuilt) also scopes it; whichever builds second rebases.
+    PLAN-aws-profile-resolver-reads-setting (unbuilt) also scopes it, PLAN-aws-profile-literals-use-resolver
+    scopes writer_transport.py, and four unbuilt plans add DECISIONS.md text elsewhere; whichever builds second rebases.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:19036493629f7cf1f0e59b9991f9fc237ec55264e8d36ee0b8e40eb0c674533b'}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -367,6 +393,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
+  - docs/DECISIONS.md -- apply the approved sidecar's Decision 256 note verbatim, DATE filled.
   - terraform/bootstrap/agent_session_user.tf -- add the ApiAccessLogCauseRead statement, per Scope.
   - src/common/ducklake_api_cause.py -- the lookup, per Scope.
   - src/common/ducklake_reader_retry.py, src/common/ducklake_reader_client.py, scripts/ops_portal/writer_transport.py -- wire the lookup, per Scope.
