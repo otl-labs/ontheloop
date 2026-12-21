@@ -72,11 +72,12 @@ def test_budget_stops_with_next_from_step() -> None:
     envelope = _serve(rows, max_bytes=250)
     assert [r["step"] for r in envelope["rows"]] == [1, 2] and envelope["truncated"] is True
     assert (envelope["next_from_step"], envelope["first_step"], envelope["last_step"]) == (3, 1, 2)
+    assert envelope["partial_step"] is None
     assert envelope["served_bytes"] <= 250
     one = _serve([_row(5, "b" * 500)], max_bytes=100)
     assert len(one["rows"]) == 1 and one["served_bytes"] <= 100
     slow = sl.serve_slice(rows, _VALUES, lambda: 1.0)[0][0]
-    assert len(slow["rows"]) == 1 and slow["next_from_step"] == 1 + 1
+    assert len(slow["rows"]) == 1 and slow["next_from_step"] == 2 and slow["partial_step"] is None
     empty = _serve([{**_row(0, ""), "event_id": None}])
     assert empty["rows"] == [] and empty["total_steps"] == 9 and (empty["first_step"], empty["last_step"]) == (0, 0)
 
@@ -98,3 +99,12 @@ def test_omitted_row_has_no_text_and_keeps_its_reason() -> None:
     row = {**_row(1, ""), "content": None, "content_uri": None, "content_omitted_reason": "too_large"}
     (served,) = _serve([row])["rows"]
     assert served["text"] is None and served["omitted_reason"] == "too_large" and served["masked_sha256"] is None
+
+
+def test_a_stop_inside_a_served_step_resumes_at_the_next_step() -> None:
+    rows = [_row(1, "a" * 100, "E1"), _row(1, "b" * 100, "E2"), _row(2, "c" * 100, "E3")]
+    envelope = _serve(rows, max_bytes=150)
+    assert [r["event_id"] for r in envelope["rows"]] == ["E1"] and envelope["truncated"] is True
+    assert (envelope["next_from_step"], envelope["partial_step"]) == (2, 1)
+    resumed = _serve(rows[2:], max_bytes=150)
+    assert [r["event_id"] for r in resumed["rows"]] == ["E3"] and resumed["truncated"] is False

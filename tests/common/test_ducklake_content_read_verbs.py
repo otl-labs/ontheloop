@@ -156,6 +156,8 @@ def test_slice_values_needs_exactly_one_anchor_and_bounded_caps() -> None:
         {"around_event_id": _EVENT, "radius": 21},
         {"last_steps": 1, "max_row_bytes": 1_000_001},
         {"last_steps": 1, "max_bytes": 5_000_001},
+        {"last_steps": 1, "max_bytes": 255},
+        {"last_steps": 1, "max_row_bytes": 10},
         {"last_steps": 0},
         {"last_steps": 1, "purposes": []},
         {"last_steps": 1, "purposes": ["prompt", "prompt"]},

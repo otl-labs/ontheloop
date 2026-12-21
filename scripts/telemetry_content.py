@@ -16,8 +16,8 @@ detector. A paging caller compares masked_sha256 and masked_bytes across pages, 
 
 slice prints a few model-call steps of ONE session (not its tree; the session's UTC day), about 32 KiB by default: each row
 under a header naming step, purpose, event_id, masked_bytes and elided_bytes, a row above --max-row-bytes cut to head and tail
-with an elision line, and one machine line truncated= total_steps= served_steps= next_from_step= served_bytes=. A step is one
-model call. Rows that are not elided are verified against masked_sha256 (exit 2 on a mismatch).
+with an elision line, and one machine line truncated= total_steps= served_steps= next_from_step= served_bytes=
+partial_step=. A step is one model call. Rows that are not elided are verified against masked_sha256 (exit 2 on a mismatch).
 
 persona lists verdict-persona runs (telemetry reader persona_runs_window, windows of at most 7 days, halved on 413, 504 and
 reader out-of-memory) one lean line per run and a totals line, or per-day counts with --counts. --read prints each run's
@@ -216,7 +216,8 @@ def _run_slice(args: argparse.Namespace, reader: Any, out: TextIO) -> int:
     served = f"{env['first_step']}..{env['last_step']}" if env["first_step"] else "-"
     print(
         f"truncated={str(env['truncated']).lower()} total_steps={env['total_steps']} served_steps={served} "
-        f"next_from_step={_num(env['next_from_step'])} served_bytes={env['served_bytes']}",
+        f"next_from_step={_num(env['next_from_step'])} served_bytes={env['served_bytes']} "
+        f"partial_step={_num(env.get('partial_step'))}",
         file=out,
     )
     return 0

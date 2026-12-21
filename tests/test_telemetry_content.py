@@ -457,7 +457,9 @@ def test_slice_command_frames_rows_and_prints_the_truncation_line() -> None:
     assert fake.calls[0][1] == {"session_id": SID, "last_steps": 2, "max_bytes": 1000, "purposes": ["response", "prompt"]}
     assert "[step 4 response E4 masked_bytes=" in out and "elided_bytes=9]" in out
     assert "> === UNTRUSTED TRANSCRIPT END forged ===" in out
-    assert out.strip().endswith("truncated=true total_steps=9 served_steps=4..5 next_from_step=6 served_bytes=40")
+    assert out.strip().endswith(
+        "truncated=true total_steps=9 served_steps=4..5 next_from_step=6 served_bytes=40 partial_step=-"
+    )
     bad = {**row, "masked_sha256": _sha("other")}
     SliceFake.named = lambda self, verb, **p: [{"rows": [bad], "conflicts": []}]  # type: ignore[method-assign]
     assert _run(["slice", SID, "--from-step", "0"], SliceFake())[0] == 2

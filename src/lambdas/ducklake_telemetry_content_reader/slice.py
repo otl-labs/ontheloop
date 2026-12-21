@@ -88,6 +88,12 @@ def _item(row: dict[str, Any], values: dict[str, Any], cap: int) -> tuple[dict[s
     return out, dict(result.counts)
 
 
+def _resume(row: dict[str, Any], served: list[dict[str, Any]]) -> tuple[int, int | None]:
+    """(next_from_step, partial_step) for a stop before *row*: the next step when *row*'s step is already partly served."""
+    step = int(row["step"])
+    return (step + 1, step) if served[-1]["step"] == step else (step, None)
+
+
 def serve_slice(
     rows: list[dict[str, Any]], values: dict[str, Any], remaining_ms: Callable[[], float] | None
 ) -> tuple[list[dict[str, Any]], masked.Served]:
@@ -95,7 +101,9 @@ def serve_slice(
 
     Stops before a row whose text would pass max_bytes (the first row is always served, its cap held to max_bytes) or, once a
     row has been served, when the remaining time falls below masked.MIN_REMAINING_MS; next_from_step is the step to resume
-    from (the stopped row's step, which may repeat rows of that step already served).
+    from. When the stop falls inside a step already partly served, next_from_step is the following step (so a caller that
+    resumes always advances) and partial_step names the cut step: its unserved rows are read again with around_event_id and
+    radius 0 under a larger max_bytes, or one by one with transcript_row_masked.
     """
     total = int(rows[0]["total_steps"]) if rows else 0
     conflicts = list(rows[0]["conflicted_grain_keys"]) if rows else []
@@ -106,14 +114,15 @@ def serve_slice(
     counts: dict[str, int] = {}
     used = text_bytes = 0
     next_from: int | None = None
+    partial: int | None = None
     for row in anchored:
         if out_rows and remaining_ms is not None and remaining_ms() < masked.MIN_REMAINING_MS:
-            next_from = int(row["step"])
+            next_from, partial = _resume(row, out_rows)
             break
         item, row_counts = _item(row, values, cap)
         size = len((item["text"] or "").encode("utf-8"))
         if out_rows and used + size > max_bytes:
-            next_from = int(row["step"])
+            next_from, partial = _resume(row, out_rows)
             break
         used += size
         out_rows.append(item)
@@ -127,6 +136,7 @@ def serve_slice(
         "last_step": max(called) if called else 0,
         "truncated": next_from is not None,
         "next_from_step": next_from,
+        "partial_step": partial,
         "served_bytes": used,
         "conflicts": conflicts,
         "detector": fingerprint(masked.PROFILE),

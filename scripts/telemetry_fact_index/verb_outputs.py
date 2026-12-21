@@ -48,6 +48,7 @@ _SLICE_ENVELOPE_KEYS = (
     "last_step",
     "truncated",
     "next_from_step",
+    "partial_step",
     "served_bytes",
     "conflicts",
     "detector",

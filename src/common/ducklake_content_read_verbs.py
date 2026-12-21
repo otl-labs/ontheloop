@@ -63,6 +63,7 @@ SESSION_TRANSCRIPT_SQL = compose(
 PURPOSES = ("prompt", "system", "thinking", "response", "tool_input", "tool_result", "tool_output")
 DEFAULT_PURPOSES = tuple(p for p in PURPOSES if p != "tool_output")
 SLICE_RADIUS_DEFAULT, SLICE_RADIUS_MAX = 2, 20
+SLICE_BYTES_MIN = 256  # below this an elision line alone would pass the cap
 SLICE_ROW_BYTES, SLICE_ROW_BYTES_MAX = 4096, 1_000_000
 SLICE_BYTES, SLICE_BYTES_MAX = 32768, 5_000_000
 _ANCHORS = ("last_steps", "from_step", "around_event_id")
@@ -126,8 +127,8 @@ def slice_values(values: dict[str, Any]) -> dict[str, Any]:
         ("max_bytes", SLICE_BYTES, SLICE_BYTES_MAX),
     ):
         out[name] = default if values.get(name) is None else values[name]
-        if out[name] > top:
-            raise EventReadInputError(verb, name, f"must be at most {top}")
+        if not SLICE_BYTES_MIN <= out[name] <= top:
+            raise EventReadInputError(verb, name, f"must be from {SLICE_BYTES_MIN} to {top}")
     out["purposes"] = list(DEFAULT_PURPOSES) if values.get("purposes") is None else values["purposes"]
     return out
 
