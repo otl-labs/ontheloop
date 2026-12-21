@@ -12,6 +12,7 @@ import yaml
 from scripts.checks import _common, validation_result
 from scripts.session import handoff_evidence
 from scripts.session.handoff_push_parse import ParsedPush, parse_canonical
+from tests.fixtures.worktree_root import worktree_root
 
 _GIT_ENV = ["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 
@@ -69,9 +70,7 @@ def _commit_file(worktree: Path, rel_path: str, content: str, message: str = "ch
 def _write_real_evidence(worktree: Path, *, ok: bool = True) -> None:
     """Use 2a's REAL clear()/write_completed() against `worktree`'s own evidence path."""
     path = validation_result.evidence_path_for(worktree)
-    orig_root = validation_result._common.ROOT
-    try:
-        validation_result._common.ROOT = worktree
+    with worktree_root(worktree):
         validation_result.clear(path)
         validation_result.write_completed_visible(
             started_at=validation_result.utc_now(),
@@ -79,8 +78,6 @@ def _write_real_evidence(worktree: Path, *, ok: bool = True) -> None:
             failed_checks=[] if ok else ["some_check"],
             path=path,
         )
-    finally:
-        validation_result._common.ROOT = orig_root
 
 
 class TestPushDecision:
@@ -144,16 +141,12 @@ class TestPushDecision:
         sha = _commit_file(wt, "src/thing.py", "print(1)\n")
         (wt / "uncommitted.txt").write_text("dirty\n", encoding="utf-8")
         path = validation_result.evidence_path_for(wt)
-        orig_root = validation_result._common.ROOT
-        try:
-            validation_result._common.ROOT = wt
+        with worktree_root(wt):
             validation_result.clear(path)
             (wt / "uncommitted.txt").unlink()
             validation_result.write_completed_visible(
                 started_at=validation_result.utc_now(), exit_code=0, failed_checks=[], path=path
             )
-        finally:
-            validation_result._common.ROOT = orig_root
         verdict = handoff_evidence.decide_push(wt, sha)
         assert verdict.kind == "deny"
         assert verdict.rule == "dirty_start"
