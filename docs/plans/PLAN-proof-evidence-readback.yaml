@@ -1,0 +1,323 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: proof-evidence-readback
+intent: >-
+  A post-merge proof PASS row is believed only when GitHub confirms its evidence: in pull-request CI,
+  validate_post_merge_proof reads each new PASS row's linked Actions run, job, check run or PR comment and refuses the
+  row unless the link belongs to this repository and either (run, job, check run) completed with success on exactly
+  the row's sha, or (PR comment) sits on the linked PR, was written by an owner, member or collaborator after the
+  implementation merge, and names the row's sha. Today the check reads only the URL's shape (rec-6413, rec-5857), and
+  since rec-6406 agents merge proof PRs with no human look. A comment stays self-attested (declared residual).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-proof-evidence-readback.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6413 (Medium, ws-agents-in-github), a residual of rec-6406 and of
+  PLAN-post-merge-proof (rec-5854). No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:170, dec:181, dec:226, dec:234, dec:246, dec:264, dec:281, dec:307]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/verification/proof_evidence.py
+    action: Create
+    purpose: >-
+      Evidence read-back for one PASS row: forge-neutral rules over (conclusion, status, head sha, repository, issue
+      number, association, created time, body) plus a GitHub reader that maps the REST bodies onto them (Decision 234
+      cl.4). kind_of(url, shapes) maps the contract's evidence_url_shapes name (actions_run_or_job, check_run,
+      pr_comment) to its ids. One seam: _file_leg builds (name, compiled pattern) pairs once per run from
+      post-merge-proof.yaml under its root (the shared evidence_shapes returns patterns without names) and passes
+      them as shapes to refusals and kind_of, so tests inject the pairs; a mapped kind that yields
+      no parseable ids refuses. refusals(row, merge_time, get, deadline, shapes) returns printable refusal lines.
+      Every read is a repository-pinned path under repos/<scripts.repo_identity full name>/ (actions/runs/{id},
+      actions/jobs/{id}, check-runs/{id}, issues/comments/{id}), so an object of another repository reads 404 and
+      refuses; only the run body carries a repository key, and a run whose repository.full_name differs refuses (job,
+      check-run and comment bodies carry none, so their binding is the pinned path). Run, job (whose run_id equals
+      the URL's run) and check run need status completed, conclusion success and head_sha equal to the row's sha
+      (the row sha already carries the ancestry rule); PR comment needs its
+      issue number to equal the URL's PR, author_association OWNER, MEMBER or COLLABORATOR, created_at not before the
+      implementation merge's committer time, and a body naming at least the row sha's first 7 hex characters. Any
+      HTTP error, timeout, unparsable body or an expired deadline (one approved_text_provenance.Deadline of 20 s
+      for the whole check run, charged to the fast tier's 270 s non-test half, Decisions 208 and 281) is a refusal naming the reason (fail closed, Decision
+      246 cl.3 shape). The reader reuses approved_text_github.http_get with its own token env PROOF_EVIDENCE_GH_TOKEN
+      (anonymous when unset). Mode reuses approved_text_provenance.mode: enforce in pull_request CI, advisory elsewhere
+      (lines printed, nothing failed), skip in push context. Each read prints one line "proof evidence: <mode>
+      <slug> step N <accepted|refused: reason> auth=<token|anonymous>". refusals runs only on a row whose
+      evidence_url already matched a contract shape (after row_errors; a URL matching no shape stays a row error),
+      and a shape name kind_of does not map is refused ("evidence kind <name> is not read back"), never passed.
+      CLI --slug S reads every PASS row of that proof file on disk (the live probe) and exits 1 on any refusal
+      whatever the mode: the exit status is the probe's own contract, and the mode governs only _file_leg's
+      contribution to failed.
+    new_imports: [scripts.roadmap.approved_text_github, scripts.roadmap.approved_text_provenance, scripts.repo_identity]
+  - file: scripts/checks/verification/validate_post_merge_proof.py
+    action: Modify
+    purpose: >-
+      _file_leg, outside push context, passes each PASS row that is not an unchanged base PASS row (new rows and
+      UNPROVEN or FAIL rows turned PASS) to proof_evidence.refusals; enforce-mode refusals join errors, advisory ones
+      print. Base PASS rows are immutable already and are never re-read. The registry declaration stays
+      examined(len(slugs) + count) in every mode, as today (the existing count == 2 node holds): the push-context
+      evidence skip prints its line and declares no skipped, because the other legs still examined the domain, and
+      advisory mode prints its refusal lines as warnings (check-accounting.yaml's discrimination rule, Decision 170).
+    new_imports: [scripts.checks.verification.proof_evidence]
+  - file: docs/contracts/post-merge-proof.yaml
+    action: Modify
+    purpose: >-
+      New evidence_readback key stating the per-kind rules, modes and fail-closed reads above; the residual row owned
+      by rec-5857 is removed; residual rows (owner rec-6436) name what stays unchecked: a PR comment is
+      written by the same agent that writes and merges the proof, so it binds the claim to a sha and a time but does
+      not prove it (Decision 307 cl.3); nothing binds a step to the workflow or job it cites, and a workflow_run run's
+      head_sha is main's head, not the commit it examined; evidence edited, deleted or re-run after merge is not
+      re-read; historic PASS rows on main are not re-read; an admin-bypass merge skips the check. amendment_log row.
+  - file: .github/workflows/ci.yml
+    action: Modify
+    purpose: >-
+      pr-validate job permissions gain checks read and pull-requests read (check runs and PR comments; both public
+      data on this repository); the fast-tier step's env gains PROOF_EVIDENCE_GH_TOKEN from github.token beside
+      APPROVED_TEXT_GH_TOKEN. No other job or step changes.
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      New SA row for the proof evidence reader, terse enough for the pinned row_limit (800 B of compact JSON): the
+      fields each GitHub REST object carries (run: repository.full_name, head_sha, status, conclusion; job: run_id,
+      head_sha, status, conclusion; check run: head_sha, status, conclusion; comment: issue_url, author_association,
+      created_at, body), the repository-pinned request paths, and the pr-validate token scopes; the forge-neutral
+      core takes conclusions, shas, times and association only (Decision 234's forge hedge). owning_item T4.24:c9 and
+      location scripts/checks/verification/proof_evidence.py, as the approved_text_github row; the fixed keys leave
+      about 640 characters of assumption text. A new amendment_log
+      entry names this plan.
+  - file: tests/checks/verification/test_proof_evidence.py
+    action: Create
+    purpose: >-
+      Unit nodes, named in step 1, with an injected getter whose good bodies follow the real REST shapes (only the
+      run body carries a repository; tests/fixtures/approved_text_github/runs.json and jobs.json): each kind accepted on a good body; refused on another repository, a
+      non-success or incomplete conclusion (cancelled included), a head_sha other than the row sha, a job whose run_id
+      differs, a comment on another PR, a NONE or CONTRIBUTOR author, a comment created before the merge, a body
+      without the sha prefix; HTTP error and an expired deadline refuse; advisory mode fails nothing; push context
+      reads nothing; an unmapped shape name refuses. Holds rec-5857's acceptance node
+      test_a_pass_row_is_refused_unless_its_run_succeeded_at_its_sha, plus two contract nodes:
+      test_contract_evidence_readback_covers_every_evidence_shape (post-merge-proof.yaml carries evidence_readback,
+      every evidence_url_shapes name maps to a reader kind, and no residual row is owned by rec-5857) and
+      test_structural_assumption_row_names_the_proof_evidence_reader (the new SA row names proof_evidence.py and the
+      REST fields it reads).
+  - file: tests/checks/verification/test_validate_post_merge_proof.py
+    action: Modify
+    purpose: >-
+      rec-6413 acceptance node test_a_pass_row_whose_evidence_run_did_not_succeed_is_refused (enforce mode, a failed
+      run refuses the new PASS row; an unchanged base PASS row is not re-read). A file-level autouse fixture stubs
+      proof_evidence's getter and clears PROOF_EVIDENCE_GH_TOKEN, so the existing PASS-row nodes stay hermetic
+      under --disable-socket (approved_text_github's sender does not catch pytest-socket's error). The existing push
+      node also asserts the declaration stays examined in push context (never skipped).
+  - file: tests/test_approved_text_approval_workflow.py
+    action: Modify
+    purpose: >-
+      TestPrValidate pins the new permission set (contents, actions, checks, pull-requests all read) and that only the
+      fast-tier step carries PROOF_EVIDENCE_GH_TOKEN, never GH_TOKEN.
+bundled_recommendations: [rec-6413, rec-5857]
+followon_recs: [rec-6434, rec-6435, rec-6436]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - In pull-request CI a new PASS row whose linked run, job or check run did not complete with success, belongs to another repository, or ran on a commit other than the row's sha fails validate_post_merge_proof.
+  - A new PASS row citing a PR comment fails unless the comment is on that PR, by an owner, member or collaborator, created after the implementation merge, and names the row's sha.
+  - An unreadable link fails the row in pull-request CI; locally the result is printed and fails nothing; push context reads nothing.
+  - Unchanged base PASS rows are never re-read.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Acceptance and unit nodes (node selectors, so the hermetic step never re-runs a whole in-scope file).
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/verification/test_proof_evidence.py::test_a_pass_row_is_refused_unless_its_run_succeeded_at_its_sha
+      tests/checks/verification/test_proof_evidence.py::test_each_evidence_kind_is_accepted_on_a_good_body
+      tests/checks/verification/test_proof_evidence.py::test_run_job_and_check_run_refusals
+      tests/checks/verification/test_proof_evidence.py::test_comment_refusals
+      tests/checks/verification/test_proof_evidence.py::test_unreadable_links_and_an_expired_deadline_refuse
+      tests/checks/verification/test_proof_evidence.py::test_an_unmapped_shape_name_refuses
+      tests/checks/verification/test_proof_evidence.py::test_advisory_mode_fails_nothing_and_push_context_reads_nothing
+      tests/checks/verification/test_proof_evidence.py::test_contract_evidence_readback_covers_every_evidence_shape
+      tests/checks/verification/test_proof_evidence.py::test_structural_assumption_row_names_the_proof_evidence_reader
+      "tests/checks/verification/test_validate_post_merge_proof.py::test_a_pass_row_whose_evidence_run_did_not_succeed_is_refused"
+      tests/test_approved_text_approval_workflow.py::TestPrValidate -q
+    expected: exit 0; red before (proof_evidence absent)
+    fix_if: a node fails; fix the code, never the node
+    hermetic: true
+    after_merge: false
+    after_merge_reason: null
+    graduation: graduate
+    graduation_check_id: proof-evidence-readback-units
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Live read-only probe against three existing proof files with the session's GitHub token: transcript-staging-fence
+      (a run row and a comment row) reads accepted; rec-open-set-drop-in-progress step 7 reads refused (its deploy run
+      48818888883 ran on d563726c, not the row sha 38ec42a6); scout-input-hide-recorded-verdict step 3 reads refused
+      (its run concluded cancelled). The step's report records each run's head_sha and conclusion and the comment's
+      author_association, created_at and body, so the three outcomes are evidence-backed.
+    command: >-
+      export PROOF_EVIDENCE_GH_TOKEN="$(gh auth token)";
+      bin/venv-python -m scripts.checks.verification.proof_evidence --slug transcript-staging-fence &&
+      ! bin/venv-python -m scripts.checks.verification.proof_evidence --slug rec-open-set-drop-in-progress &&
+      ! bin/venv-python -m scripts.checks.verification.proof_evidence --slug scout-input-hide-recorded-verdict
+    expected: the first exits 0 with every row accepted; the second and third exit non-zero, naming step 7's head sha differing from the row sha and step 3's cancelled conclusion
+    fix_if: >-
+      a real link misreads; fix the reader against the live body, never loosen a rule. The three outcomes are live
+      GitHub facts read 2026-12-21: re-measure them at build start, and if one changed, amend the plan to re-point
+      the probe to a proof file that fails for the intended reason, never loosen a rule
+    hermetic: false
+    after_merge: false
+    after_merge_reason: null
+    graduation: waive
+    graduation_waiver_reason: Live GitHub read; step 1 graduates the rules with injected bodies.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun the full tier from the start
+    hermetic: false
+    after_merge: false
+    after_merge_reason: null
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 4
+    phase: post-deploy
+    action: >-
+      Live: the first proof PR whose head is pushed after the implementation merge (this plan's own proof PR
+      qualifies) shows the read-back in enforce mode in its pr-validate log, with the PR's token scopes.
+      <proof PR head sha> is that PR's head commit. The command reads under the thread's gh login (read-only); the
+      read-back it greps for ran in pr-validate under github.token with contents, actions, checks and pull-requests
+      read. The proof row must cite a run that completed on a commit equal to the row sha (for this plan, the
+      main-validate push run on the implementation merge commit, or an earlier proof-branch commit's completed run),
+      never the proof PR head's own run, which is still in progress when pr-validate reads it. Open the proof PR
+      only after the cited run has concluded (main-validate can take up to 90 minutes), or re-run pr-validate once it
+      has, since an in-progress run refuses fail-closed. The check-run body shape (head_sha, status, conclusion; no
+      repository key, bound by the pinned request path) stays untraced live until the first check-run row is read.
+    command: >-
+      run=$(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci.yml/runs -f head_sha=<proof PR head sha>
+      -f event=pull_request --jq '.workflow_runs[0].id');
+      job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "pr-validate") | .id');
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -E "proof evidence: (enforce|refused|accepted)"
+    expected: lines read proof evidence enforce and accepted for each new PASS row, none read refused or unreadable
+    fix_if: >-
+      an unreadable line (token scope) or a refusal of a true row; RCA from the job log, never re-run to green. A
+      refusal naming a cited run still in progress is a timing wait, not an RCA: re-run pr-validate once that run
+      has concluded
+    hermetic: false
+    after_merge: true
+    after_merge_reason: The read-back runs in pr-validate on a proof PR, which only exists after a build merges; the token scopes are only exercised there.
+    after_merge_due_days: 14
+test_obligations:
+  - source: scripts/checks/verification/proof_evidence.py
+    behavior: a run row is accepted only when its run succeeded at the row sha in this repository (the other kinds and unreadable links refuse on their rules, step 1's other nodes)
+    verification_step: 1
+    test_selector: tests/checks/verification/test_proof_evidence.py::test_a_pass_row_is_refused_unless_its_run_succeeded_at_its_sha
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/checks/verification/validate_post_merge_proof.py
+    behavior: new PASS rows are read back in pull-request CI; base PASS rows are not
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_post_merge_proof.py::test_a_pass_row_whose_evidence_run_did_not_succeed_is_refused
+    red_green_expectation: red before (shape-only check passes the row), green after
+  - source: docs/contracts/post-merge-proof.yaml
+    behavior: evidence_readback states the read-back rules, every evidence shape maps to a reader kind, and the rec-5857 residual row is gone
+    verification_step: 1
+    test_selector: tests/checks/verification/test_proof_evidence.py::test_contract_evidence_readback_covers_every_evidence_shape
+    red_green_expectation: red before (no evidence_readback key; residual row owned by rec-5857), green after
+  - source: .github/workflows/ci.yml
+    behavior: pr-validate holds contents, actions, checks and pull-requests read, and only the fast-tier step carries PROOF_EVIDENCE_GH_TOKEN
+    verification_step: 1
+    test_selector: tests/test_approved_text_approval_workflow.py::TestPrValidate
+    red_green_expectation: red before (the pin holds only contents and actions read), green after
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: the new row names the proof evidence reader and the GitHub REST fields and URL shapes it assumes
+    verification_step: 1
+    test_selector: tests/checks/verification/test_proof_evidence.py::test_structural_assumption_row_names_the_proof_evidence_reader
+    red_green_expectation: red before (no row names proof_evidence.py), green after
+constraints:
+  - Evidence URL shapes stay read from post-merge-proof.yaml evidence_url_shapes, never restated.
+  - Reuse approved_text_github.http_get and approved_text_provenance.mode and Deadline; no new HTTP client.
+  - No extra CI job or parallel job (2026-11-27 job-slot ruling); the read rides the existing pr-validate step.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "rec-5857 (S, Medium) is the same residual filed 2026-12-01 (premerge read-back); bundled, its acceptance and file re-pointed 2026-12-21 to tests/checks/verification/test_proof_evidence.py::test_a_pass_row_is_refused_unless_its_run_succeeded_at_its_sha and scripts/checks/verification/proof_evidence.py (read back)."
+  - "Operator choices 2026-12-21: agent-written PR comments stay accepted as evidence, their self-attestation declared as a residual (comment-evidence card, option A). Long-term direction agreed the same day: once SIT stands, the SIT-to-PROD promotion pipeline re-runs each merged plan's after-merge verification and records the proof itself (rec-6434, offered to CI Reform), a blocking promotion persona judges that evidence and reviews the promoted diff (rec-6435, held until CI Reform's pipeline is complete), and proof-gated recs close on PROD promotion from those rows (rec-6436, owner of this plan's residual rows). This plan is the interim floor and retires when closure reads pipeline rows."
+  - "Precedent: the approved-text provenance lookup (rec-4769) reads GitHub from a fast-tier check in pr-validate with a dedicated token env, enforce on pull_request, advisory elsewhere, skip on push."
+  - "Registry shards kept, not edited (their nodes stay): approved-text-approval-workflow-shape, plan-phase-cost-acceptance, post-merge-proof-check-units, post-merge-proof-merge-units."
+  - "Unbuilt plans sharing files (plan_obligations): ci.yml with PLAN-batched-main-validate-vehicle, PLAN-config-role-reads-remaining, PLAN-main-validate-timeout-and-unbuffered-log; structural-assumptions.yaml with PLAN-approved-text-resolver, PLAN-decisions-checks-onto-resolver, PLAN-persona-chain-onto-resolver, PLAN-preflight-reads-through-resolver, PLAN-small-check-domains-onto-resolver: whichever builds second rebases."
+  - "Deferral (Decision 226 cl.3): red_overlap at plan write is blocked by rec-6430 (Critical, ours, fixed by the rec-6293 proof thread; proof rows citing squashed PR-branch shas red main through row_errors in this same check) and by rec-6426 and rec-6432 (shared test selection only). This plan repairs none of them; the build starts only on a clear red_overlap verdict and rebases on rec-6430's fix. It adds no row-sha rule of its own."
+  - "Historic read 2026-12-21 of 36 proof files (65 PASS rows): 37 cite PR comments, all agent-written (COLLABORATOR); 8 of them lack the row sha and 1 predates its merge. Of 28 run rows, 1 cites a cancelled run and 4 cite runs on another commit (late declare or PR head). Under these rules about 14 of 65 would be refused; none is re-read (base rows are immutable)."
+  - "Blind consult 2026-12-21 (/mnt/project-files/proof-evidence-readback/advisor-brief/ADVICE.md): read in pr-validate only (every merge route crosses a required check; premerge adds nothing); comments as a binding floor, not proof, residual declared; run head_sha equals row sha (no compare call); token: consult advised prove-then-widen; this plan widens to explicit read scopes (public data, read-only) and proves the read on the first proof PR (step 4)."
+  - "Plan-critique r1 (Actions lane, check run 156884576007, REVISE): three blocking. Fixed: test obligations for the contract, ci.yml and structural-assumptions rows; an unmapped shape name refuses; step 1's registry shard is now named in execution steps, which the build may write without a scope row because docs/contracts/implement-scope-boundary.yaml sanctions the shard ontheloop/verification_registry/entries/{graduation_check_id}.yaml for a graduated step, written by the build's Verification Graduation walk after the VP gate, so it can never be a pre-declared scope row (execution steps name it)."
+  - "Plan-critique r2 (check run 156898567637, PROCEED, 3 nits): wording applied in one bookkeeping head (shape names read under a root, ids-less kinds refuse, advisory keeps examined(n), the proof row cites a completed run, check-run body untraced live)."
+  - "Plan-critique r3 (bookkeeping head baea0fcd, check run 156913570978, REVISE): one blocking, fixed: job, check-run and comment bodies carry no repository key, so the repository binding is the repository-pinned request path and only a run body's repository.full_name is compared; three nits fixed (CLI exit status, examined count unchanged, SA row ceiling)."
+  - "Plan-critique r4 (check run 156926689118, PROCEED, 5 nits): wording applied in one bookkeeping head after main was brought in by update-branch (scout fingerprint unchanged): step 4's check-run shape and proof-PR timing, examined in every mode, SA row owner and location, step 2's report fields."
+  - "The update-branch head 54e33cab (main brought in after r4, plan text unchanged) read REVISE (check run 156934966078): it repeated r4's nits, one as blocking (the push-context skipped declaration, already applied here as examined in every mode), and added a wording nit (one shape seam). All are applied in this bookkeeping head, which records r4 as the series' last round."
+  - "A proof PR cannot edit its own judge: _pull_request_legs already refuses any path but the proof file and the roadmap (scout NOTE NS.6 answered)."
+  - "Check runs can only be created by GitHub Apps, never an agent's user token, so no App pin is added (scout RELATED 264/271)."
+  - "Decision-scout round 2 FLAGS_FOUND. CITE adds 181 (cl.2 residual rows each with an owner rec), 226 (cl.3 build waits on a clear red_overlap), 264 (cl.1 green pr-validate is what makes a refusal bind), 307 (cl.3/cl.7 agents can write collaborator comments: the residual's source). NOTE 208 folded: one 20 s deadline per check run, charged to the 270 s non-test half; the GitHub reads are 1-5 calls in normal running and an expiry fails the row anyway (fail closed); reversal of the half's sizing stays with rec-4093. NOTE NS.6 (comment path is agent-writable) is the operator's comment-evidence choice. Decisions triaged: 257 of 257. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
+  - "Decision-scout round 1 FLAGS_FOUND. CITE: 170 (examined/skipped declaration), 234 (cl.4 forge-neutral core), 246 (cl.3 enforce/advisory read mode), 281 (fast tier is the merge gate; reads fit its budget). WARN 226 folded into the deferral line. SPIRIT WARN 307 (agent writes the comment that makes its own row believed) put to the operator as the comment-evidence choice. NOTE NS.6 answered above. Decisions triaged: 257 of 257. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d0ffd3af47129f7560f0d3a07282abbc2e93ace560eeda5e916982684356c8ec"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a63cbacbb1a6afb6c1d400c9cd57937c690cf59bd332af1fae69e22b8e971e22"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156884576007
+    findings:
+      - {id: "12c-1:test_obligations", severity: blocking, origin: mechanical, anchor: "test_obligations", subject: "obligations added for post-merge-proof.yaml, ci.yml and structural-assumptions.yaml, each red before", disposition: fixed}
+      - {id: "5d:verification_plan[0].graduation_check_id", severity: blocking, origin: mechanical, anchor: "verification_plan[0].graduation_check_id", subject: "execution steps name the shard the graduation walk writes; implement-scope-boundary.yaml sanctions it without a scope row", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/verification/proof_evidence.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/verification/proof_evidence.py].purpose", subject: "refusals runs after a shape match; an unmapped shape name refuses; a contract node maps every shape", disposition: fixed}
+      - {id: "5d:scope[tests/checks/verification/test_validate_post_merge_proof.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/checks/verification/test_validate_post_merge_proof.py].purpose", subject: "autouse fixture stubs the getter and clears the token", disposition: fixed}
+      - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "re-measure the live outcomes at build start; re-point by amendment, never loosen", disposition: fixed}
+      - {id: "5c:verification_plan[3].command", severity: nit, origin: mechanical, anchor: "verification_plan[3].command", subject: "command derives the job id from the proof PR head; action names both identities", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156898567637
+    findings:
+      - {id: "5d:scope[tests/checks/verification/test_validate_post_merge_proof.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/checks/verification/test_validate_post_merge_proof.py].purpose", subject: "advisory mode keeps examined(n); only the push skip declares skipped, so the examined-count node holds", disposition: applied-wording}
+      - {id: "5c:scope[scripts/checks/verification/proof_evidence.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/proof_evidence.py].purpose", subject: "shape names read under a root parameter; a kind with no parseable ids refuses; check-run body untraced live", disposition: applied-wording}
+      - {id: "10:verification_plan[3].action", severity: nit, origin: judgement, anchor: "verification_plan[3].action", subject: "the proof row cites a completed run on its sha, never the proof PR head's own run", disposition: applied-wording}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156913570978
+    findings:
+      - {id: "5d:scope[scripts/checks/verification/proof_evidence.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/verification/proof_evidence.py].purpose", subject: "repository bound by the pinned request path; only the run body's repository.full_name is compared; SA row and good bodies follow the real shapes", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/verification/proof_evidence.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/proof_evidence.py].purpose", subject: "CLI exits 1 on any refusal whatever the mode; mode governs only _file_leg", disposition: fixed}
+      - {id: "5d:scope[scripts/checks/verification/validate_post_merge_proof.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/validate_post_merge_proof.py].purpose", subject: "examined stays len(slugs) + count", disposition: fixed}
+      - {id: "12n:scope[docs/contracts/structural-assumptions.yaml].purpose", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/structural-assumptions.yaml].purpose", subject: "SA row names the 800 B row_limit", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156926689118
+    findings:
+      - {id: "5d:verification_plan[3].action", severity: nit, origin: judgement, anchor: "verification_plan[3].action", subject: "check-run body shape named without a repository key", disposition: applied-wording}
+      - {id: "5d:scope[scripts/checks/verification/validate_post_merge_proof.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/validate_post_merge_proof.py].purpose", subject: "examined in every mode; the push evidence skip prints and declares no skipped", disposition: applied-wording}
+      - {id: "10:verification_plan[3].action", severity: nit, origin: judgement, anchor: "verification_plan[3].action", subject: "open the proof PR after the cited run concludes, or re-run pr-validate", disposition: applied-wording}
+      - {id: "5d:scope[docs/contracts/structural-assumptions.yaml].purpose", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/structural-assumptions.yaml].purpose", subject: "owning_item T4.24:c9 and location named", disposition: applied-wording}
+      - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "step 2's report records the live fields behind each outcome", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Create scripts/checks/verification/proof_evidence.py per its scope row.
+  - Wire _file_leg in validate_post_merge_proof.py per its scope row.
+  - Edit ci.yml, post-merge-proof.yaml and structural-assumptions.yaml per their scope rows.
+  - Write the test nodes per their scope rows.
+  - Verification Graduation walk writes ontheloop/verification_registry/entries/proof-evidence-readback-units.yaml for
+    step 1 (plan_slug proof-evidence-readback, guard_target scripts/checks/verification/proof_evidence.py, check_spec
+    running step 1's command), sanctioned by implement-scope-boundary.yaml's graduated-shard row.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
