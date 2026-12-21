@@ -27,7 +27,8 @@ scope:
       (a register workflow never names the bot, tests/verify_ci_workflow/test_dispatch_bot_guard.py) and keeps
       github.ref == 'refs/heads/main'. (3) The preview step passes the run's choice to the gate: env APPLY_INPUT
       ${{ inputs.apply }} and PROVE_INPUT ${{ inputs.prove_gate }} beside EVENT_NAME, and the run line adds
-      --apply-input "$APPLY_INPUT" --prove-input "$PROVE_INPUT". (4) The apply job's if becomes github.ref ==
+      --apply-input "$APPLY_INPUT" --prove-input "$PROVE_INPUT" on its existing continuation line, so the preview::gate
+      body stays at its 6 effective lines (config/composite_action_body_baseline.yaml ceiling). (4) The apply job's if becomes github.ref ==
       'refs/heads/main' && (github.event_name == 'push' || inputs.apply || inputs.prove_gate) &&
       (needs.preview.outputs.has_changes == 'true' || inputs.prove_gate), so a scheduled run or a no-input dispatch
       (the dispatcher's) never reaches the approval. (5) The workflow-level concurrency block moves onto the apply job
@@ -37,10 +38,12 @@ scope:
   - file: scripts/ci/terraform_bootstrap_apply_gate.py
     action: Modify
     purpose: >-
-      preview gains keyword arguments apply_input and prove_input (CLI --apply-input, --prove-input, default "") and a
-      check mode, on when event_name != "push" and neither input is "true". In check mode: no rows prints
-      BOOTSTRAP_CHECK converged, writes has_changes=false and verdict=NO_CHANGES (as today, so
-      tests/test_terraform_bootstrap_apply_gate.py's empty-plan case stays green) and exits 0; any row prints the same names-only table, one line per row
+      preview gains keyword arguments apply_input and prove_input (CLI --apply-input, --prove-input, default None) and a
+      check mode, on only when both are given (not None), event_name != "push" and neither is "true"; the workflow
+      always passes both, so a scheduled or no-input run is a check, while a call without the flags keeps today's
+      preview (so tests/test_terraform_bootstrap_apply_gate.py and tests/test_terraform_bootstrap_apply_gate_analyzer.py,
+      which call it without them, stay green unchanged). In check mode: no rows prints BOOTSTRAP_CHECK converged, writes
+      has_changes=false and verdict=NO_CHANGES and exits 0; any row prints the same names-only table, one line per row
       "- <address> <out_of_band|unapplied>" (out_of_band when the normalised address is in
       plan_names_core.drift_addresses(plan, normalise=True), else unapplied), then
       "::error::BOOTSTRAP_NOT_CONVERGED rows=<n> out_of_band=<k> unapplied=<m>", writes has_changes=false and
@@ -114,7 +117,7 @@ scope:
       Class TestCheckMode (the selector VP 1 names): check-mode tests for preview on synthetic plans: schedule with no rows exits 0 and prints BOOTSTRAP_CHECK
       converged; schedule with one created row exits 1 with unapplied=1; an updated row whose address is in
       resource_drift is labelled out_of_band; a drift-only plan (resource_drift, no planned change) exits 0; a
-      workflow_dispatch with no inputs is a check; apply_input "true" and prove_input "true" keep today's output; push
+      workflow_dispatch with both flags empty is a check; a call without the flags keeps today's preview; apply_input "true" and prove_input "true" keep today's output; push
       is unchanged; no value from the plan is printed (a sentinel string in an attribute never reaches stdout).
 bundled_recommendations: [rec-3358]
 followon_recs: []
@@ -132,8 +135,8 @@ verification_plan:
   - step: 1
     phase: pre-deploy
     action: run the gate's check-mode tests
-    command: bin/venv-python -m pytest tests/test_terraform_bootstrap_apply_gate_check.py::TestCheckMode tests/test_terraform_bootstrap_apply_gate.py -q
-    expected: all pass, including the existing file's empty-plan case (check mode, has_changes=false, verdict=NO_CHANGES); the new class is red before the gate change (no apply_input keyword, no check mode) and green after
+    command: bin/venv-python -m pytest tests/test_terraform_bootstrap_apply_gate_check.py::TestCheckMode tests/test_terraform_bootstrap_apply_gate.py tests/test_terraform_bootstrap_apply_gate_analyzer.py -q
+    expected: all pass, the two existing gate files unchanged (calls without the new flags keep today's preview); the new class is red before the gate change (no apply_input keyword, no check mode) and green after
     fix_if: a check-mode case exits 0 on a planned change, or a push case changes output; fix the gate, never the case
     hermetic: true
     graduation: waive
@@ -200,8 +203,8 @@ verification_plan:
     command: >-
       git fetch -q origin main && M=$(git log origin/main --format='%H %s' | grep -v ' plan(' | grep -m1 'bootstrap-drift-check' | cut -d' ' -f1) && test -n "$M" &&
       for W in deploy-prod-lambdas terraform-apply-sandbox; do gh api "repos/otl-labs/ontheloop/actions/workflows/$W.yml/runs?branch=main&per_page=50"
-      --jq '.workflow_runs[] | "\(.head_sha) \(.conclusion)"' | while read -r S C; do git merge-base --is-ancestor "$M" "$S" && echo "$W $C" && break; done | head -1; done
-    expected: one line each, deploy-prod-lambdas success and terraform-apply-sandbox success, for a run whose head contains the merge
+      --jq '.workflow_runs[] | "\(.head_sha) \(.conclusion)"' | tac | while read -r S C; do git merge-base --is-ancestor "$M" "$S" && echo "$W $C" && break; done | head -1; done
+    expected: one line each, deploy-prod-lambdas success and terraform-apply-sandbox success, for the oldest listed run whose head contains the merge (the merge-triggered one; tac reverses the newest-first listing)
     fix_if: >-
       a failure or no run: read that run's log and stop before the first tick (the handler raises unknown schedule on
       an undeployed row). terraform-apply-sandbox printing null (waiting on tf-gated-apply because its plan review
@@ -219,8 +222,8 @@ verification_plan:
       --jq '[.workflow_runs[] | select(.actor.login | endswith("[bot]"))] | first | .id') && test -n "$R" && test "$R" != null &&
       gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '.jobs[] | "\(.name) \(.conclusion)"' &&
       gh run view "$R" --log | grep -v 'echo ' | grep -cE "BOOTSTRAP_CHECK converged|BOOTSTRAP_NOT_CONVERGED" &&
-      bin/venv-python -m scripts.convergence_health --assert-liveness terraform-bootstrap-apply.yml &&
-      bin/venv-python -m scripts.convergence_health --assert-liveness terraform-bootstrap-apply.yml success
+      GH_TOKEN=${GH_TOKEN:-$(gh auth token)} bin/venv-python -m scripts.convergence_health --assert-liveness terraform-bootstrap-apply.yml &&
+      GH_TOKEN=${GH_TOKEN:-$(gh auth token)} bin/venv-python -m scripts.convergence_health --assert-liveness terraform-bootstrap-apply.yml success
     expected: >-
       preview success and apply skipped, the log holds one check verdict line (count at least 1), and both liveness
       legs read fresh, so the intro-anchor loop_liveness_stale recs filed before the first slot now pass their stored
@@ -400,6 +403,17 @@ gate_rounds:
       - {id: "5d:item_outcomes.outcomes[5]", severity: nit, origin: judgement, anchor: "item_outcomes.outcomes[5]", subject: "bound names the rec-filing signal at 172800 s; VP 3 proves only the arithmetic", disposition: applied-wording}
       - {id: "5d:scope[tests/checks/ci_guards/test_validate_bootstrap_apply.py]", severity: nit, origin: judgement, anchor: "scope[tests/checks/ci_guards/test_validate_bootstrap_apply.py]", subject: "BUILD NOTE: give check_triggers a defaulted register parameter, or adapt its two one-argument callers in the test file (test_missing_workflow_..., test_a_extra_dispatch_...)", disposition: build-note}
       - {id: "5d:verification_plan[step6].command", severity: nit, origin: judgement, anchor: "verification_plan[step6].command", subject: "BUILD NOTE: run VP 6's two --assert-liveness probes with GH_TOKEN=${GH_TOKEN:-$(gh auth token)} so they use the same identity as the gh reads", disposition: build-note}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/156897813013
+    findings:
+      - {id: "5d:scope[scripts/ci/terraform_bootstrap_apply_gate.py].purpose", severity: blocking, origin: mechanical, anchor: "scope[scripts/ci/terraform_bootstrap_apply_gate.py].purpose", subject: "check mode needs both flags given (default None), so flagless calls in the analyzer tests keep today's preview; VP 1 runs that file", disposition: fixed}
+      - {id: "5c:verification_plan[step6].command", severity: nit, origin: mechanical, anchor: "verification_plan[step6].command", subject: "probes run with GH_TOKEN=${GH_TOKEN:-$(gh auth token)} (round 4 build note applied)", disposition: fixed}
+      - {id: "5d:scope[.github/workflows/terraform-bootstrap-apply.yml].purpose", severity: nit, origin: mechanical, anchor: "scope[.github/workflows/terraform-bootstrap-apply.yml].purpose", subject: "new flags ride the existing continuation line; preview::gate stays at 6 effective lines", disposition: fixed}
+      - {id: "5d:verification_plan[step5].command", severity: nit, origin: judgement, anchor: "verification_plan[step5].command", subject: "oldest descendant run (merge-triggered) selected via tac", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
